@@ -214,6 +214,24 @@ CLI and native/shared clients. Existing assessment/coverage selection remains th
 freshness authority; findings alone are candidates. See the
 [management record](testing/management-overlays.md) for current checks and limits.
 
+## Maintenance generation composition at schema25
+
+The scan worker invokes the existing generation admission outside the writer and
+yields to the existing provider dispatcher. Finding lineage, current owner decision,
+permissions, exact base, captured automatic limits and actual settlement are
+checked through the shared storage/guard ports. Explicit owner Retry creates
+new linked work; it does not reset or resume a predecessor candidate.
+
+Unpublished file/preview delivery reuses the guarded renderer, byte pins and
+permanent origin ledger. A candidate channel is derived from the immutable
+draft revision, not inserted as a published version. Browser and native consumers
+use the same closed routes. The preview offers only display readiness, without
+personal/context/native operations. Report reads project existing records with
+separate stored/current bases; they start no provider work. Pure count/snapshot
+projection lives behind the storage ports so SQLite does not import authenticated
+scan services; reads and terminal writes share that one projection.
+See [Maintenance generation](testing/maintenance-generation.md).
+
 ## Owner decisions at schema24
 
 Finding decisions reuse the serialized receipt writer and canonical management

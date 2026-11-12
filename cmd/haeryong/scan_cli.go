@@ -139,6 +139,17 @@ func findingsCLIInput(opt options) (string, error) {
 }
 
 func scanCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+	if opt.command[0] == "scan" && len(opt.command) > 1 {
+		route, err := maintenanceReadCLIInput(opt)
+		if err != nil {
+			return err
+		}
+		var data json.RawMessage
+		if _, err := api.JSON(ctx, "GET", route, "", nil, &data); err != nil {
+			return productError(err)
+		}
+		return emit(data)
+	}
 	if opt.command[0] == "scan" {
 		body, err := scanCLIInput(opt)
 		if err != nil {

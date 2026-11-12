@@ -20,8 +20,17 @@ import (
 )
 
 func generationCommand(ctx context.Context, opt options, emit func(any) error) (resultErr error) {
-	if len(opt.command) != 1 || opt.flags["request-file"] == "" {
+	retry := len(opt.command) == 3 && opt.command[0] == "drafts" && opt.command[1] == "retry" && operationID.MatchString(opt.command[2])
+	if (!retry && len(opt.command) != 1) || opt.flags["request-file"] == "" {
 		return invalid("generate requires --request-file PATH")
+	}
+	target, explicit := "/api/v1/generations", ""
+	if retry {
+		target = "/api/v1/drafts/" + opt.command[2] + "/retry"
+		explicit = opt.flags["if-match"]
+		if explicit != "" && !draftETag.MatchString(explicit) {
+			return invalid("strong predecessor draft If-Match required")
+		}
 	}
 	selected, state, e := selectedClient(ctx, opt)
 	if e != nil {
@@ -35,7 +44,7 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	if e != nil {
 		return e
 	}
-	intent := clientstate.CommandIntent{Method: "POST", Target: "/api/v1/generations", SourcePath: path, ProjectID: opt.flags["project"]}
+	intent := clientstate.CommandIntent{Method: "POST", Target: target, SourcePath: path, ProjectID: opt.flags["project"], ExpectedRevision: explicit}
 	key := opt.flags["operation-id"]
 	if key == "" {
 		key, e = service.NewID()
@@ -66,9 +75,9 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	// Release only after the complete frozen preparation journal has been saved.
 	j, e := state.Load(key)
 	if errors.Is(e, domain.ErrNotFound) {
-		j, e = captureGenerationRequest(ctx, selected, state, identity, path, opt.flags["project"], key)
+		j, e = captureGenerationRequest(ctx, selected, state, identity, path, opt.flags["project"], key, target, explicit)
 	} else if e == nil {
-		if j.Purpose != "generation" || j.Generation == nil || j.Generation.SourcePath != path || j.Generation.ExplicitProject != opt.flags["project"] || j.Generation.Launcher.LibraryID != identity.LibraryID || (j.Generation.Launcher.PrincipalID != identity.PrincipalID && j.Identity.PrincipalID != identity.PrincipalID) {
+		if j.Purpose != "generation" || j.Target != target || explicit != "" && j.Preconditions["If-Match"] != explicit || j.Generation == nil || j.Generation.SourcePath != path || j.Generation.ExplicitProject != opt.flags["project"] || j.Generation.Launcher.LibraryID != identity.LibraryID || (j.Generation.Launcher.PrincipalID != identity.PrincipalID && j.Identity.PrincipalID != identity.PrincipalID) {
 			e = transfer.ErrIntent
 		}
 	}
@@ -145,7 +154,7 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 		return e
 	}
 	if j.Response == nil {
-		response, id, e := mutationConditions(ctx, api, state, key, "POST", "/api/v1/generations", json.RawMessage(j.FinalBody), nil)
+		response, id, e := mutationConditions(ctx, api, state, key, "POST", j.Target, json.RawMessage(j.FinalBody), j.Preconditions)
 		if e != nil {
 			return afterDefinitive(recordedError(productError(e), response, id, nil), id, acknowledge)
 		}
@@ -153,7 +162,7 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	}
 	return followGeneration(ctx, api, state, j, intent, opt.flags["operation-id"] == "", emit)
 }
-func captureGenerationRequest(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, path, explicitProject, key string) (transfer.Journal, error) {
+func captureGenerationRequest(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, path, explicitProject, key string, destination ...string) (transfer.Journal, error) {
 	var j transfer.Journal
 	selection, e := state.Association()
 	if e != nil && !errors.Is(e, domain.ErrNotFound) {
@@ -183,6 +192,9 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 	if request.ProjectID == "" || explicitProject != "" && request.ProjectID != explicitProject {
 		return j, transfer.ErrIntent
 	}
+	if request.FindingID != "" && (!request.BasePresent || request.Intent != "draft") {
+		return j, invalid("finding generation requires explicit original base or null base and draft intent")
+	}
 	if request.DocumentID != nil {
 		doc, e := api.Document(ctx, *request.DocumentID)
 		if e != nil {
@@ -202,6 +214,33 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 		return j, transfer.ErrIntent
 	}
 	j = transfer.Journal{OperationID: key, Purpose: "generation", Method: "POST", Target: "/api/v1/generations", Identity: identity, Selection: transfer.Selection{ProjectID: request.ProjectID, DocumentID: request.DocumentID}, BaseVersionID: request.BaseVersionID, Phase: "capturing", Generation: &transfer.GenerationLaunch{SourcePath: path, ExplicitProject: explicitProject, Launcher: identity}}
+	if len(destination) > 0 {
+		j.Target = destination[0]
+	}
+	if j.Target != "/api/v1/generations" {
+		if len(destination) != 2 || request.FindingID == "" {
+			return j, transfer.ErrIntent
+		}
+		id := strings.TrimSuffix(strings.TrimPrefix(j.Target, "/api/v1/drafts/"), "/retry")
+		if !operationID.MatchString(id) {
+			return j, transfer.ErrIntent
+		}
+		var predecessor domain.DraftView
+		if _, e = api.JSON(ctx, "GET", "/api/v1/drafts/"+id, "", nil, &predecessor); e != nil {
+			return j, e
+		}
+		if predecessor.Lineage == nil || predecessor.Lineage.FindingID != request.FindingID || (predecessor.State != "failed" && predecessor.State != "rejected") {
+			return j, transfer.ErrIntent
+		}
+		etag := destination[1]
+		if etag == "" {
+			etag = predecessor.ETag
+		}
+		if !draftETag.MatchString(etag) {
+			return j, transfer.ErrIntent
+		}
+		j.Preconditions = map[string]string{"If-Match": etag}
+	}
 	if request.BodyRef == nil {
 		if strings.TrimSpace(request.Prompt) == "" {
 			return j, invalid("generation prompt is required")
@@ -311,6 +350,17 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 	var request generation.Request
 	if json.Unmarshal(j.Generation.Request, &request) != nil {
 		return nil, transfer.ErrIntent
+	}
+	if request.FindingID != "" {
+		if actor.Scope.Kind != "owner" {
+			return nil, domain.ErrDenied
+		}
+		j.Identity = j.Generation.Launcher
+		j.Generation.DispatchReady = true
+		if e := state.Save(*j); e != nil {
+			return nil, e
+		}
+		return selected, nil
 	}
 	versions := []string{}
 	seen := map[string]bool{}

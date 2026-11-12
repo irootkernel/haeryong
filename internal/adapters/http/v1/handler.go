@@ -276,7 +276,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "assessments":
 			allowed = []string{"target_set_id", "scope_kind", "page_path", "region_id", "cursor", "limit"}
 			if len(p) == 4 && p[3] == "coverage" {
-				allowed = []string{"coverage_set_id", "attempt_run_id", "cursor", "limit"}
+				allowed = []string{"coverage_set_id", "attempt_run_id", "scan_job_id", "cursor", "limit"}
 			}
 		case "reading-position", "reader-preference":
 			allowed = []string{}
@@ -371,6 +371,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			failure(w, r, &query.Error{Reason: "coverage_set_id_required"})
 			return
 		}
+		o.ScanJobID = values.Get("scan_job_id")
 		data, err = h.Core.AssessmentCoverage(r.Context(), token, p[1], coverageSet, values.Get("attempt_run_id"), o)
 		version = p[1]
 	case p[0] == "versions" && len(p) == 5 && p[2] == "source-evidence" && p[4] == "verifications":

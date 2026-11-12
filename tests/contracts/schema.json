@@ -10453,6 +10453,9 @@
               "minimum": 0
             }
           }
+        },
+        "snapshot_basis": {
+          "$ref": "#/$defs/scan_snapshot_basis"
         }
       }
     },
@@ -10920,6 +10923,879 @@
               "type": "null"
             }
           ]
+        }
+      }
+    },
+    "scan_snapshot_basis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "as_of",
+        "run_revision",
+        "metric_known"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "progress",
+            "terminal",
+            "legacy_unmeasured"
+          ]
+        },
+        "as_of": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "metric_known": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    "maintenance_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "as_of",
+        "basis",
+        "drafts",
+        "drafts_by_state",
+        "drafts_by_admission",
+        "provider_attempts",
+        "automatic_attempts",
+        "explicit_attempts",
+        "usage",
+        "affected_reviewed_versions"
+      ],
+      "properties": {
+        "as_of": {
+          "$ref": "#/$defs/time"
+        },
+        "basis": {
+          "enum": [
+            "current_authority"
+          ]
+        },
+        "drafts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "drafts_by_state": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "preparing": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "ready": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "published": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rejected": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "drafts_by_admission": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [],
+          "properties": {
+            "scan_policy": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "owner_selected": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "owner_retry": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "provider_attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "automatic_attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "explicit_attempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "usage": {
+          "type": "null"
+        },
+        "affected_reviewed_versions": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "maintenance_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "run_snapshot",
+        "snapshot_basis",
+        "current",
+        "members_url",
+        "items_url",
+        "findings_url",
+        "drafts_url",
+        "etag"
+      ],
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "run_snapshot": {
+          "$ref": "#/$defs/scan_report"
+        },
+        "snapshot_basis": {
+          "$ref": "#/$defs/scan_snapshot_basis"
+        },
+        "current": {
+          "$ref": "#/$defs/maintenance_counts"
+        },
+        "members_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "items_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "findings_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "drafts_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "etag": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "review_impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "finding_id",
+        "assessment_id",
+        "draft_id",
+        "review_revision",
+        "reviewed_at"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "evidenced_discrepancy",
+            "published_discrepancy",
+            "actionable_new_version",
+            "admitted_new_version"
+          ]
+        },
+        "finding_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/finding_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assessment_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "draft_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "review_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reviewed_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "scan_member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "availability",
+        "project_id",
+        "document_id",
+        "version_id",
+        "exclusion_reason",
+        "materialized_units",
+        "required_units",
+        "enumeration_state",
+        "coverage",
+        "reviewed_impact"
+      ],
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "unavailable"
+          ]
+        },
+        "project_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "version_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exclusion_reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "materialized_units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "required_units": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "enumeration_state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/coverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reviewed_impact": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/review_impact"
+          }
+        }
+      }
+    },
+    "scan_item_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ordinal",
+        "availability",
+        "unit_kind",
+        "version_id",
+        "page_path",
+        "region_id",
+        "state",
+        "reason",
+        "finding_id"
+      ],
+      "properties": {
+        "ordinal": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "unavailable"
+          ]
+        },
+        "unit_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "page_path": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/path"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finding_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/finding_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "scan_members_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "next_cursor",
+        "etag"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scan_member"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etag": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "scan_items_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "next_cursor",
+        "etag"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scan_item_view"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etag": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "draft_lineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "finding_revision",
+        "scan_job_id",
+        "admission_kind",
+        "root_draft_id",
+        "predecessor_draft_id"
+      ],
+      "properties": {
+        "finding_id": {
+          "$ref": "#/$defs/finding_id"
+        },
+        "finding_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scan_job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "admission_kind": {
+          "enum": [
+            "scan_policy",
+            "owner_selected",
+            "owner_retry"
+          ]
+        },
+        "root_draft_id": {
+          "$ref": "#/$defs/id"
+        },
+        "predecessor_draft_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "draft_view": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "draft_id",
+        "project_id",
+        "document_id",
+        "base_version_id",
+        "job_id",
+        "state",
+        "intent",
+        "revision",
+        "created_at",
+        "updated_at",
+        "payload_sha256",
+        "metadata_sha256",
+        "published_version_id",
+        "failure_reason",
+        "etag"
+      ],
+      "properties": {
+        "draft_id": {
+          "$ref": "#/$defs/id"
+        },
+        "project_id": {
+          "$ref": "#/$defs/id"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base_version_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "state": {
+          "enum": [
+            "preparing",
+            "ready",
+            "published",
+            "rejected",
+            "failed"
+          ]
+        },
+        "intent": {
+          "enum": [
+            "draft",
+            "publish"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "created_at": {
+          "$ref": "#/$defs/time"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/time"
+        },
+        "payload_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "metadata_sha256": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/sha256"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "published_version_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "failure_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "etag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "generation_link": {
+          "$ref": "#/$defs/draft_lineage"
+        }
+      }
+    },
+    "generation_body_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "object_id",
+        "bytes_sha256",
+        "byte_size",
+        "media_type"
+      ],
+      "properties": {
+        "object_id": {
+          "$ref": "#/$defs/id"
+        },
+        "bytes_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "byte_size": {
+          "$ref": "#/$defs/decimal"
+        },
+        "media_type": {
+          "enum": [
+            "text/plain"
+          ]
+        }
+      }
+    },
+    "generation_source_path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "read_id": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "generation_source_selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_id",
+        "paths"
+      ],
+      "properties": {
+        "source_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "working_copy": {
+          "type": "boolean"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/generation_source_path"
+          }
+        }
+      }
+    },
+    "generation_sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "source_intent": {
+          "enum": [
+            "historical",
+            "moving_target"
+          ]
+        },
+        "source_mode": {
+          "enum": [
+            "pinned",
+            "current"
+          ]
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "selections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/generation_source_selection"
+          }
+        }
+      }
+    },
+    "generation_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "document_id",
+        "intent",
+        "source_selection"
+      ],
+      "properties": {
+        "project_id": {
+          "$ref": "#/$defs/id"
+        },
+        "document_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "base_version_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "intent": {
+          "enum": [
+            "publish",
+            "draft"
+          ]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "body_ref": {
+          "$ref": "#/$defs/generation_body_ref"
+        },
+        "title": {
+          "type": "string"
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "source_selection": {
+          "$ref": "#/$defs/generation_sources"
+        },
+        "explanation_references": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/explanation_reference"
+          }
+        },
+        "finding_id": {
+          "$ref": "#/$defs/finding_id"
+        },
+        "expected_finding_revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "draft_retry_request": {
+      "$ref": "#/$defs/generation_request"
+    },
+    "generation_accepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "job_id",
+        "draft_id",
+        "intent",
+        "job_url"
+      ],
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/id"
+        },
+        "job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "draft_id": {
+          "$ref": "#/$defs/id"
+        },
+        "intent": {
+          "enum": [
+            "publish",
+            "draft"
+          ]
+        },
+        "job_url": {
+          "type": "string",
+          "minLength": 1
         }
       }
     }

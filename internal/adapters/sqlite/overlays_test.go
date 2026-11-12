@@ -334,7 +334,7 @@ var _ = It("T00804 populated schema22 upgrades additively and missing active-key
 		Expect(e).NotTo(HaveOccurred())
 	}
 	Expect(objects.Close()).To(Succeed())
-	_, e = s.db.Exec(dropDecisionSchema + "DELETE FROM schema_migrations WHERE revision=24;DROP TABLE finding_effects;DROP TABLE management_effect_history;DROP TABLE topic_assignments;DROP TABLE overlay_relations;DROP TABLE topics;DELETE FROM schema_migrations WHERE revision=23;UPDATE libraries SET schema_revision=22;PRAGMA user_version=22")
+	_, e = s.db.Exec(dropDecisionSchema + "DELETE FROM schema_migrations WHERE revision>22;DROP TABLE finding_effects;DROP TABLE management_effect_history;DROP TABLE topic_assignments;DROP TABLE overlay_relations;DROP TABLE topics;UPDATE libraries SET schema_revision=22;PRAGMA user_version=22")
 	Expect(e).NotTo(HaveOccurred())
 	f.restart()
 	after, e := f.s.Version(ctx, a)

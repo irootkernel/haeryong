@@ -85,6 +85,11 @@ func (w *Worker) stepInspectAndRepair(ctx context.Context, j domain.Job) error {
 				} else if pending {
 					return tx.UpdateScanRun(run)
 				}
+				if pending, err := w.policyDraftPending(tx, curJob, run); err != nil {
+					return err
+				} else if pending {
+					return tx.UpdateScanRun(run)
+				}
 				// All items are terminal; complete the scan run unless an unresolved maintenance attempt remains.
 				settledInTx = true
 				if curJob.ProviderAttempts != nil && curJob.ProviderAttempts.Unknown > 0 {

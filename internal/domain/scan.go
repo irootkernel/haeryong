@@ -129,6 +129,7 @@ type ScanFindingSummary struct {
 }
 
 type ScanReport struct {
+	SnapshotBasis               *ScanSnapshotBasis   `json:"snapshot_basis,omitempty"`
 	JobID                       string               `json:"job_id,omitempty"`
 	Stage                       string               `json:"stage"`
 	EnumerationComplete         bool                 `json:"enumeration_complete"`
@@ -193,6 +194,7 @@ type ScanRun struct {
 	PrincipalID          string             `json:"principal_id"`
 	AuthKind             string             `json:"auth_kind"`
 	CapturedScope        CredentialScope    `json:"-"`
+	MutationProjectID    string             `json:"-"`
 	ScopeHash            string             `json:"scope_hash"`
 	TargetSetID          string             `json:"target_set_id,omitempty"`
 	RequestedScopeJSON   json.RawMessage    `json:"requested_scope"`

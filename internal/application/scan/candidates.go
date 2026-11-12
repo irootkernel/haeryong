@@ -2608,6 +2608,11 @@ func (w *Worker) stepUnitSemanticEvaluation(
 		if err != nil {
 			return err
 		}
+		reserved, err := app.PendingScanGenerationAttempts(tx, j.ID)
+		if err != nil {
+			return err
+		}
+		usedAttempts += reserved
 		if maxAttempts > 0 && usedAttempts >= maxAttempts {
 			curRun.Report.BudgetExhausted = true
 			if err := tx.UpdateScanRun(curRun); err != nil {

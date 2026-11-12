@@ -495,3 +495,13 @@ criterion composition and Coordinator delegated member acceptance establish this
 bounded Task05 delivery. No commit or native finalization is recorded here.
 Task06 drafts/full report/assembled exit and overall Epic/Stage B acceptance
 retain their ordered owners.
+
+The TASK-008-06 implementation candidate is described in
+[Maintenance generation](testing/maintenance-generation.md): selected-finding
+draft lineage/Retry, automatic scan children, isolated candidate preview and
+complete run reports. The record distinguishes the original FAILED common,
+current affected-check composition, finite scheduler assessments, separately
+released production/preview observations and actual native chooser/Replace.
+Controlled partial browser reads, explicit publication, normal successor cleanup
+and final independent criterion judgment retain their separate scope. This entry records no member,
+Epic or whole Stage B acceptance.

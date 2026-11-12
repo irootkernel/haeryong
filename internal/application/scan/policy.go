@@ -349,11 +349,12 @@ func ComputeAuthorizedScopeHash(actor domain.Session, libraryID string, scope do
 	}
 
 	type actorKey struct {
-		PrincipalID string   `json:"principal_id,omitempty"`
-		AuthKind    string   `json:"auth_kind,omitempty"`
-		Actions     []string `json:"actions,omitempty"`
-		ProjectIDs  []string `json:"project_ids,omitempty"`
-		VersionIDs  []string `json:"version_ids,omitempty"`
+		PrincipalID       string   `json:"principal_id,omitempty"`
+		AuthKind          string   `json:"auth_kind,omitempty"`
+		MutationProjectID string   `json:"mutation_project_id,omitempty"`
+		Actions           []string `json:"actions,omitempty"`
+		ProjectIDs        []string `json:"project_ids,omitempty"`
+		VersionIDs        []string `json:"version_ids,omitempty"`
 	}
 	var ak *actorKey
 	if actor.PrincipalID != "" || actor.Scope.Kind != "" {
@@ -368,6 +369,7 @@ func ComputeAuthorizedScopeHash(actor domain.Session, libraryID string, scope do
 			sort.Strings(pids)
 			vids := append([]string(nil), actor.Scope.VersionIDs...)
 			sort.Strings(vids)
+			ak.MutationProjectID = actor.MutationProjectID
 			ak.Actions = actions
 			ak.ProjectIDs = pids
 			ak.VersionIDs = vids

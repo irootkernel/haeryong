@@ -49,6 +49,11 @@ type Request struct {
 	Model           string                        `json:"model,omitempty"`
 	Effort          string                        `json:"effort,omitempty"`
 	Sources         source.CaptureRequest         `json:"source_selection"`
+	FindingID       string                        `json:"finding_id,omitempty"`
+	FindingRevision *int64                        `json:"expected_finding_revision,omitempty"`
+	scanID          string
+	retryDraft      string
+	retryETag       string
 }
 
 func encode(v any) []byte { b, _ := json.Marshal(v); return b }
@@ -68,11 +73,15 @@ type normalization struct {
 }
 
 func (s *Service) Start(ctx context.Context, token, key string, input Request) (domain.Response, error) {
-	actor, e := s.Auth.Authenticate(ctx, token)
+	gate := generationAccess{s: s, token: token, key: key, input: input}
+	actor, e := gate.authenticate(ctx)
 	if e != nil {
 		return domain.Response{}, e
 	}
 	if !input.DocumentPresent || input.ProjectID == "" || (input.Intent != "publish" && input.Intent != "draft") || s.Identity == nil || s.Skill.SkillPath == "" || len(s.Skill.SkillSHA) != 64 || s.Skill.SkillVersion == "" {
+		return domain.Response{}, sec.ErrInvalid
+	}
+	if (input.FindingID == "") != (input.FindingRevision == nil) || input.FindingRevision != nil && (*input.FindingRevision < 1 || input.Intent != "draft" || !input.BasePresent) {
 		return domain.Response{}, sec.ErrInvalid
 	}
 	if _, e = app.NormalizeTarget("body", s.promptTarget(key, input)); e != nil {
@@ -83,11 +92,19 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		return domain.Response{}, e
 	}
 	body := map[string]any{"project_id": input.ProjectID, "document_id": input.DocumentID, "intent": input.Intent, "prompt_sha256": prompt.Hash, "prompt_byte_size": prompt.Size, "title": input.Title, "provider_id": input.ProviderID, "model": input.Model, "effort": input.Effort, "source_selection": input.Sources, "explanation_references": input.PriorReferences}
+	if input.FindingID != "" {
+		body["finding_id"] = input.FindingID
+		body["expected_finding_revision"] = input.FindingRevision
+	}
 	if input.BasePresent {
 		body["base_version_id"] = input.BaseVersionID
 	}
 	request := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key}, Method: "POST", Target: "/api/v1/generations", Body: encode(body)}
-	if response, found, e := app.Replay(ctx, s.Store, s.Auth.Authority(token), request); e != nil || found {
+	if input.retryDraft != "" {
+		request.Target = "/api/v1/drafts/" + input.retryDraft + "/retry"
+		request.Preconditions = map[string]string{"if-match": input.retryETag}
+	}
+	if response, found, e := app.Replay(ctx, s.Store, gate.authority(), request); e != nil || found {
 		return response, e
 	}
 	prompt, release, e := s.preparePrompt(ctx, token, key, input, prompt)
@@ -97,8 +114,8 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 	}
 	fresh := false
 	var n normalization
-	response, e := app.ExecuteNormalized(ctx, s.Store, s.Auth.Authority(token), request, func(tx app.WriteTx) ([]byte, error) {
-		current, e := s.Auth.AuthenticateWrite(ctx, tx, token)
+	response, e := app.ExecuteNormalized(ctx, s.Store, gate.authority(), request, func(tx app.WriteTx) ([]byte, error) {
+		current, e := gate.current(ctx, tx)
 		if e != nil {
 			return nil, e
 		}
@@ -138,6 +155,12 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		g := domain.GenerationIntent{ProjectID: input.ProjectID, DocumentID: input.DocumentID, Intent: input.Intent, Title: input.Title, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano)}
 		for _, dst := range []*string{&g.JobID, &g.DraftID, &g.VersionID, &g.AllocatedDocumentID, &g.CaptureOperationID} {
 			*dst, e = service.NewID()
+			if e != nil {
+				return nil, e
+			}
+		}
+		if input.FindingID != "" {
+			g.Link, e = s.findingAdmission(tx, current, input, g)
 			if e != nil {
 				return nil, e
 			}
@@ -248,6 +271,11 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		if e != nil {
 			return nil, e
 		}
+		if g.Link != nil && g.Link.AdmissionKind == "scan_policy" {
+			if err := app.GuardScanGeneration(tx, *g.Link, scope, "", true); err != nil {
+				return nil, err
+			}
+		}
 		n = normalization{Intent: g, Scope: scope, ConfigRevision: cfg.Revision, PermissionsRevision: project.Project.PermissionsRevision, ContextPermissions: contextPermissions}
 		return encode(n), nil
 	}, func(tx app.WriteTx, r domain.Receipt) (domain.Response, error) {
@@ -256,8 +284,23 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		}
 		g := n.Intent
 		j := domain.Job{ID: g.JobID, Kind: "generation", Scope: encode(n.Scope), ConfigRevision: n.ConfigRevision, Permissions: map[string]int64{g.ProjectID: n.PermissionsRevision}}
+		if g.Link != nil && g.Link.AdmissionKind == "scan_policy" {
+			j.ParentID = g.Link.ScanJobID
+		}
+		if g.Link != nil && g.Link.PredecessorDraftID != nil {
+			prior, e := tx.Draft(*g.Link.PredecessorDraftID)
+			if e != nil {
+				return domain.Response{}, e
+			}
+			j.ParentID = prior.JobID
+		}
 		for project, revision := range n.ContextPermissions {
 			j.Permissions[project] = revision
+		}
+		if g.Link != nil {
+			for project, revision := range g.Link.Permissions {
+				j.Permissions[project] = revision
+			}
 		}
 		if e := tx.CreateJob(j); e != nil {
 			return domain.Response{}, e
@@ -272,11 +315,36 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 			}
 		}
 		d := domain.Draft{ID: g.DraftID, ProjectID: g.ProjectID, JobID: g.JobID, ProposedVersionID: g.VersionID, DocumentID: g.DocumentID, BaseVersionID: g.BaseVersionID, AllocatedDocumentID: g.AllocatedDocumentID, State: "preparing", Intent: g.Intent, CreatedAt: g.CreatedAt, UpdatedAt: g.CreatedAt}
+		if g.Link != nil {
+			lineage := g.Link.DraftLineage
+			d.Lineage = &lineage
+		}
 		if e := tx.CreateDraft(d); e != nil {
 			return domain.Response{}, e
 		}
 		if e := tx.CreateGenerationIntent(g); e != nil {
 			return domain.Response{}, e
+		}
+		if g.Link != nil {
+			if e := tx.CreateGenerationLink(*g.Link); e != nil {
+				return domain.Response{}, e
+			}
+			if g.Link.PredecessorDraftID == nil {
+				f, e := tx.Finding(g.Link.FindingID)
+				if e != nil {
+					return domain.Response{}, e
+				}
+				expected := f.Revision
+				f.Revision++
+				f.Status = "applied"
+				f.ApprovalRequired = false
+				f.Reason = "draft_admitted"
+				f.AppliedRef = encode(map[string]string{"draft_id": d.ID, "job_id": j.ID})
+				f.UpdatedAt = g.CreatedAt
+				if e = tx.ReviseFinding(f, expected); e != nil {
+					return domain.Response{}, e
+				}
+			}
 		}
 		if !g.AdmissionReady {
 			if e := tx.PauseProviderJob(j.ID, "source_capture_pending"); e != nil {
@@ -300,6 +368,13 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		var scope domain.ProviderScope
 		if json.Unmarshal(j.Scope, &scope) != nil {
 			return domain.ErrInvalidTarget
+		}
+		currentIntent, e := tx.GenerationIntent(j.ID)
+		if e != nil {
+			return e
+		}
+		if e = app.GuardGenerationLink(tx, currentIntent, scope); e != nil {
+			return e
 		}
 		if e = auth.AuthorizeAccepted(tx, scope.PrincipalID, scope.AuthEpoch, "body", scope.Target, scope.CredentialScope); e != nil {
 			return e

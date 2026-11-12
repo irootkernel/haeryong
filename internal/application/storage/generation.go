@@ -5,6 +5,10 @@ import "haeryong.local/haeryong/internal/domain"
 // GenerationTx stores typed local application intent on the existing job and
 // whole unpublished candidates. It does not own provider dispatch or retry.
 type GenerationTx interface {
+	CreateGenerationLink(domain.GenerationLink) error
+	GenerationLink(string) (domain.GenerationLink, error)
+	GenerationLinks(string, string, int) ([]domain.GenerationLink, error)
+	GenerationSuccessor(string) (domain.GenerationLink, bool, error)
 	CreateGenerationIntent(domain.GenerationIntent) error
 	GenerationIntent(string) (domain.GenerationIntent, error)
 	AdmitGeneration(domain.Job) error

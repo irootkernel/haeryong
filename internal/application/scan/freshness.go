@@ -276,6 +276,11 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 				if e != nil {
 					return false, e
 				}
+				reserved, e := app.PendingScanGenerationAttempts(tx, j.ID)
+				if e != nil {
+					return false, e
+				}
+				count += reserved
 				limit := StricterPositiveInt(run.EffectivePolicy.MaxProviderAttemptsPerRun, current.MaxProviderAttemptsPerRun)
 				if limit > 0 && count >= limit {
 					run.Report.BudgetExhausted = true

@@ -86,6 +86,9 @@ func (t *writeTx) AdmitGeneration(next domain.Job) error {
 	if e = t.exec(`UPDATE jobs SET scope=?,permissions_revisions=?,state='queued',error='',revision=revision+1 WHERE job_id=?`, next.Scope, jsonBytes(next.Permissions), next.ID); e != nil {
 		return e
 	}
+	if e = t.authorizeFindingRetry(g); e != nil {
+		return e
+	}
 	return t.jobUpdated(next.ID)
 }
 
@@ -245,7 +248,7 @@ func (t *writeTx) UpdateDraft(v domain.Draft, expected int64) error {
 	if expected != old.Revision {
 		return domain.ErrPrecondition
 	}
-	if old.ProjectID != v.ProjectID || old.JobID != v.JobID || old.AllocatedDocumentID != v.AllocatedDocumentID || old.Intent != v.Intent || old.CreatedAt != v.CreatedAt || !reflect.DeepEqual(old.DocumentID, v.DocumentID) || !reflect.DeepEqual(old.BaseVersionID, v.BaseVersionID) {
+	if old.ProjectID != v.ProjectID || old.JobID != v.JobID || old.AllocatedDocumentID != v.AllocatedDocumentID || old.Intent != v.Intent || old.CreatedAt != v.CreatedAt || !reflect.DeepEqual(old.Lineage, v.Lineage) || !reflect.DeepEqual(old.DocumentID, v.DocumentID) || !reflect.DeepEqual(old.BaseVersionID, v.BaseVersionID) {
 		return domain.ErrInvalidTarget
 	}
 	allowed := old.State == "preparing" && (v.State == "ready" || v.State == "rejected" || v.State == "failed") || old.State == "ready" && (v.State == "ready" || v.State == "rejected" || v.State == "published")

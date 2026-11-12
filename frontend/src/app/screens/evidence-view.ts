@@ -425,7 +425,7 @@ export function compareWithOverlay(summary: CoverageSummary, overlay: Applicable
  * protocol-relative references) are rejected; an absolute URL is accepted
  * only when its origin equals the current service origin.
  */
-export function coverageUnitsParams(unitsUrl: string | null, versionId: string, coverageSetId: string | null, origin: string | null): { coverageSetId: string; attemptRunId?: string } | null {
+export function coverageUnitsParams(unitsUrl: string | null, versionId: string, coverageSetId: string | null, origin: string | null): { coverageSetId: string; attemptRunId?: string; scanJobId?: string } | null {
   if (typeof unitsUrl !== "string" || unitsUrl === "") return null;
   let path: string, search: string;
   if (unitsUrl.startsWith("/")) {
@@ -444,12 +444,14 @@ export function coverageUnitsParams(unitsUrl: string | null, versionId: string, 
   if (path !== `/api/v1/versions/${versionId}/assessments/coverage`) return null;
   const params = new URLSearchParams(search);
   const ids = params.getAll("coverage_set_id");
-  const extraKeys = [...params.keys()].filter((key) => key !== "coverage_set_id" && key !== "attempt_run_id");
+  const extraKeys = [...params.keys()].filter((key) => key !== "coverage_set_id" && key !== "attempt_run_id" && key !== "scan_job_id");
   if (ids.length !== 1 || ids[0] === "" || extraKeys.length > 0) return null;
   if (coverageSetId !== null && ids[0] !== coverageSetId) return null;
   const attempts = params.getAll("attempt_run_id");
   if (attempts.length > 1 || (attempts.length === 1 && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(attempts[0]!))) return null;
-  return { coverageSetId: ids[0], ...(attempts.length === 1 ? { attemptRunId: attempts[0] } : {}) };
+  const scans = params.getAll("scan_job_id");
+  if (scans.length > 1 || (scans.length === 1 && (attempts.length > 0 || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(scans[0]!)))) return null;
+  return { coverageSetId: ids[0], ...(attempts.length === 1 ? { attemptRunId: attempts[0] } : {}), ...(scans.length === 1 ? { scanJobId: scans[0] } : {}) };
 }
 
 export interface SelectionKey {

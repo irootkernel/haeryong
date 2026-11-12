@@ -130,6 +130,73 @@ File/page listings and issue details can be cursor/stream resources instead of o
 
 Event-history retention may expire replay cursors. Completed job detail can be trimmed only while preserving published answers/assessment provenance, owner decisions, minimal operation receipts, unknown attempts and necessary recovery facts. Backup/export and source input pins have their own completion/release rules; a generic diagnostic timer cannot silently release them.
 
+### Maintenance automatic children and owner generation (TASK-008-06)
+
+Draft-mode manual scans use the existing generation/provider dispatcher. Captured
+and current stricter automatic attempt, time and concurrency limits include the
+actual automatic children and pending admission reservations. A reservation is
+not a reported provider attempt. Parent settlement waits for owned child work;
+paused/unknown external work retains its recovery state. No additional global
+one-slot policy or scheduler is introduced.
+
+Explicit owner selected-finding Create and new-linked Retry are ordinary new
+generation operations. A completed scan supplies origin/report attribution but
+no automatic clock, quota reset or extra assessment requirement. The predecessor
+generation owns explicit Retry linkage; the scan association remains separately
+recorded. Current source, permissions, owner decision and base are rechecked.
+A saved-result continuation may reserve the exact next child generation while
+its parent is queued by the same owner Resume transaction. Actual callbacks still
+require the current running parent and child; paused, cancelled, unknown or held
+work gains no callback authority from that reservation. Continuation reuses the
+saved output and does not Execute again.
+
+### Maintenance report snapshot and current counts (TASK-008-06)
+
+GET/HEAD /jobs/{id}/maintenance-report separates run_snapshot (the persisted
+scan job.result) and its snapshot_basis from current metadata counts. New scan
+admission records a measured progress basis in the creation transaction;
+progress refreshes update it and actual terminal settlement freezes it with
+as_of and run_revision. A queued scan cancelled before its first worker refresh
+already has this admission measurement. Historical terminal rows with no stored
+basis remain legacy_unmeasured: required integer wire values are retained, but
+zero is not presented as a historical measurement. Reads never backfill them
+from today's drafts or personal state.
+
+The stored snapshot includes the drafts, affected_reviewed_versions and
+provider_attempts known at that measurement. Later origin-linked work or Review
+changes affect current, not the terminal job.result. Current is derived from a
+complete metadata read under current owner visibility, with its own as_of and
+basis current_authority; list-page prefixes are not a counting basis.
+
+ScanReport.provider_attempts and current.provider_attempts are nonnegative
+integers. The separate Job.provider_attempts operational summary remains an
+object. Current attribution counts distinct retained attempt IDs, excluding
+proven cancel_before_dispatch cancellations, and separates automatic_attempts
+from explicit_attempts. Attribution to a scan is not automatic budget ownership.
+Current drafts count distinct linked draft IDs, including failed, rejected,
+published and successor drafts, with drafts_by_state and drafts_by_admission.
+Candidate/history revisions do not add drafts. Usage is separate and nullable;
+the current projection emits usage:null rather than inferring observations from
+attempt counts. Snapshot findings count actual rows/statuses; applied overlays
+count distinct actual overlay/assessment effects.
+
+Current affected_reviewed_versions deduplicates currently visible exact versions
+that remain personally Reviewed and have a run-linked evidenced/published
+discrepancy or actionable/admitted new-version impact on that base. Mere thematic
+links and new-document context do not contribute. Historical rejected, stale,
+blocked or undone suggestions alone do not contribute; admitted updates retain
+their original base attribution, including after separate publication.
+Member reviewed_impact rows expose the contributing finding/assessment/draft
+IDs, impact kind and current Review revision/time. The snapshot count retains
+the personal state measured then; neither count transfers Review to a successor
+or establishes freshness or the owner's beliefs.
+
+The members and items resources enumerate the fixed roster and materialized work
+ordinals with exclusions/outcomes; unavailable targets keep nonidentifying
+placeholders. Captured denominators are unchanged by source absence, no HTML,
+unattempted work or budget limits. Membership and deterministic completion never
+stand in for a source capture or semantic assessment.
+
 ## Source check events (TASK-004-01)
 
 Additive delivery uses the existing transactional outbox, not a new job kind.

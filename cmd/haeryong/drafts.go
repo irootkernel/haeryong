@@ -23,6 +23,9 @@ func draftCommand(ctx context.Context, opt options, emit func(any) error) (resul
 		return invalid("use drafts list/show/history/reject/replace/publish")
 	}
 	verb := args[1]
+	if verb == "retry" {
+		return generationCommand(ctx, opt, emit)
+	}
 	api, state, e := selectedClient(ctx, opt)
 	if e != nil {
 		return e
@@ -32,6 +35,12 @@ func draftCommand(ctx context.Context, opt options, emit func(any) error) (resul
 	if verb == "list" {
 		if len(args) != 2 {
 			return invalid("drafts list takes no draft ID")
+		}
+		if job := opt.flags["job"]; job != "" {
+			if !operationID.MatchString(job) {
+				return invalid("canonical scan job ID required")
+			}
+			q.Set("scan_job_id", job)
 		}
 		if project := opt.flags["project"]; project != "" {
 			q.Set("project_id", project)

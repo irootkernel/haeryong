@@ -106,7 +106,10 @@ func (t *writeTx) CreateScanRun(run domain.ScanRun, versions []domain.ScanCaptur
 			}
 		}
 	}
-	return t.SetJobResult(run.JobID, run.ReportJSON)
+	if err := t.SetJobResult(run.JobID, run.ReportJSON); err != nil {
+		return err
+	}
+	return t.captureMaintenanceSnapshot(run, false)
 }
 
 func (t *writeTx) ScanRun(jobID string) (domain.ScanRun, error) {
@@ -143,17 +146,30 @@ func (t *writeTx) ScanRun(jobID string) (domain.ScanRun, error) {
 	_ = json.Unmarshal(run.ReportJSON, &run.Report)
 	if j, err := t.Job(jobID); err == nil && len(j.Scope) > 0 {
 		var js struct {
-			CredScope domain.CredentialScope `json:"credential_scope"`
+			CredScope         domain.CredentialScope `json:"credential_scope"`
+			MutationProjectID string                 `json:"mutation_project_id"`
 		}
 		if json.Unmarshal(j.Scope, &js) == nil {
 			run.CapturedScope = js.CredScope
+			run.MutationProjectID = js.MutationProjectID
 		}
 	}
 	return run, nil
 }
 
 func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
-	if err := t.refreshScanReportCounts(&run); err != nil {
+	stored, err := t.ScanRun(run.JobID)
+	if err != nil {
+		return err
+	}
+	job, err := t.Job(run.JobID)
+	if err != nil {
+		return err
+	}
+	frozen := terminal(job.State) || stored.Report.SnapshotBasis != nil && stored.Report.SnapshotBasis.Kind == "terminal"
+	if frozen {
+		run.Report = stored.Report
+	} else if err := t.refreshScanReportCounts(&run); err != nil {
 		return err
 	}
 	run.DenominatorJSON = jsonBytes(run.Denominator)
@@ -168,7 +184,13 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	); err != nil {
 		return err
 	}
-	return t.SetJobResult(run.JobID, run.ReportJSON)
+	if err := t.SetJobResult(run.JobID, run.ReportJSON); err != nil {
+		return err
+	}
+	if frozen {
+		return nil
+	}
+	return t.captureMaintenanceSnapshot(run, false)
 }
 
 const capturedVersionColumns = `job_id,version_ordinal,project_id,document_id,version_id,content_set_id,manifest_sha256,metadata_sha256,source_basis,source_intent,selected_mode,selection_source,target_set_id,requested_selection,targets_json,exclusion_reason,page_count,region_count,entry_count,source_count,unit_count,enum_state,enum_after_path,enum_after_region,entry_after_path,source_after_idx,materialized_units,entries_checked,captured_at`
@@ -1433,7 +1455,7 @@ func (t *writeTx) RecordPreparedMaintenanceOutput(jobID, attemptID string, outpu
 
 func (t *writeTx) ScanProviderAttemptCount(scanJobID, excludeAttemptID string) (int, error) {
 	var n int
-	err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id WHERE j.parent_id=? AND j.kind='maintenance' AND (?='' OR a.attempt_id!=?) AND NOT (a.state='cancelled' AND a.reason='cancel_before_dispatch' AND a.may_have_dispatched=0)`, scanJobID, excludeAttemptID, excludeAttemptID).Scan(&n)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id WHERE j.parent_id=? AND (j.kind='maintenance' OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.admission_kind='scan_policy'))) AND (?='' OR a.attempt_id!=?) AND NOT (a.state='cancelled' AND a.reason='cancel_before_dispatch' AND a.may_have_dispatched=0)`, scanJobID, excludeAttemptID, excludeAttemptID).Scan(&n)
 	return n, err
 }
 

@@ -551,6 +551,13 @@ func (s *Service) captureAndAdmit(ctx context.Context, token, key, project strin
 			if g.AdmissionReady || g.ProjectID != project || g.CaptureOperationID != key || !bytes.Equal(g.SourceSelection, requestedSelection) {
 				return domain.Session{}, domain.ErrStaleWorker
 			}
+			var scope domain.ProviderScope
+			if json.Unmarshal(j.Scope, &scope) != nil {
+				return domain.Session{}, domain.ErrInvalidTarget
+			}
+			if e = app.GuardGenerationLink(tx, g, scope); e != nil {
+				return domain.Session{}, e
+			}
 		case "question":
 			q, e := tx.QuestionByJob(j.ID)
 			if e != nil {

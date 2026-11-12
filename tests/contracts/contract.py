@@ -228,6 +228,52 @@ def validate(name, value, code='INVALID_REQUEST'):
             if data < rule.get('minimum', data) or data > rule.get('maximum', data):
                 fail(code, at, 'number outside typed range')
     walk(SCHEMA['$defs'][name], value, '')
+    if name in ('generation_request', 'draft_retry_request'):
+        if ('prompt' in value) == ('body_ref' in value):
+            fail(code, '/prompt', 'exactly one prompt selector is required')
+        if 'prompt' in value and not value['prompt'].strip():
+            fail(code, '/prompt', 'blank prompt')
+        bound = 'finding_id' in value or 'expected_finding_revision' in value
+        if bound or name == 'draft_retry_request':
+            for field in ('finding_id', 'expected_finding_revision', 'base_version_id'):
+                if field not in value:
+                    fail(code, '/' + field, 'finding-bound draft requires explicit controls')
+            if value['intent'] != 'draft':
+                fail(code, '/intent', 'finding-bound work is unpublished draft intent')
+        if value['document_id'] is None and value.get('base_version_id') is not None:
+            fail(code, '/base_version_id', 'new document has no existing base')
+        if value['document_id'] is not None and 'base_version_id' in value and value['base_version_id'] is None:
+            fail(code, '/base_version_id', 'an explicit existing-document base cannot be null')
+        for reference in value.get('explanation_references', []):
+            validate('explanation_reference', reference, code)
+    if name == 'scan_snapshot_basis':
+        legacy = value['kind'] == 'legacy_unmeasured'
+        if legacy:
+            if value['as_of'] is not None or value['run_revision'] != 0 or any(value['metric_known'].values()):
+                fail(code, '/as_of', 'legacy basis cannot fabricate measurements')
+        elif value['as_of'] is None or value['run_revision'] < 1:
+            fail(code, '/as_of', 'measured basis requires actual time and positive revision')
+    if name == 'scan_report' and 'snapshot_basis' in value:
+        validate('scan_snapshot_basis', value['snapshot_basis'], code)
+    if name == 'maintenance_report':
+        validate('scan_report', value['run_snapshot'], code)
+        validate('scan_snapshot_basis', value['snapshot_basis'], code)
+        stored = value['run_snapshot'].get('snapshot_basis')
+        if stored is not None and stored != value['snapshot_basis']:
+            fail(code, '/snapshot_basis', 'report exposes the stored snapshot basis')
+    if name in ('scan_members_page', 'scan_items_page'):
+        for item in value['items']:
+            validate('scan_member' if name == 'scan_members_page' else 'scan_item_view', item, code)
+    if name in ('scan_member', 'scan_item_view') and value['availability'] == 'unavailable':
+        masked = ('project_id', 'document_id', 'version_id', 'exclusion_reason', 'coverage') if name == 'scan_member' else ('version_id', 'page_path', 'region_id', 'reason', 'finding_id')
+        if any(value[field] is not None for field in masked):
+            fail(code, '/availability', 'unavailable rows disclose no masked identity or evidence')
+        if name == 'scan_member' and (value['enumeration_state'] != 'unavailable' or value['reviewed_impact']):
+            fail(code, '/reviewed_impact', 'unavailable member discloses no impact provenance')
+    if name == 'draft_lineage' and (value['admission_kind'] == 'owner_retry') != (value['predecessor_draft_id'] is not None):
+        fail(code, '/predecessor_draft_id', 'only an explicit linked retry names a predecessor')
+    if name == 'draft_view' and 'generation_link' in value:
+        validate('draft_lineage', value['generation_link'], code)
     if name == 'topic_assignment_change' and value['pinned'] and value['decision'] == 'rejected':
         fail(code, '/pinned', 'rejected assignments cannot remain pinned')
     if name == 'scan_request' and ('finding_id' in value or 'expected_finding_revision' in value):

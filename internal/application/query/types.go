@@ -14,6 +14,7 @@ type Bytes interface {
 type Options struct {
 	Cursor, Project, Lifecycle, Directory, Kind, Review, Revisit string
 	Limit                                                        int
+	ScanJobID                                                    string
 }
 type List[T any] struct {
 	Items      []T     `json:"items"`

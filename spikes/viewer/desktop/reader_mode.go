@@ -278,6 +278,65 @@ func runReader(base, state, dist, port string, appPath string, selfcheck bool, p
 	options.Mac.WebviewPreferences.JavaScriptCanOpenWindowsAutomatically.Set(true)
 	options.Mac.WebviewPreferences.TabFocusesLinks.Set(true)
 	window := app.Window.NewWithOptions(options)
+
+	// The production picker presenter: real Wails NSOpenPanel/NSSavePanel
+	// with cancel/path fidelity and no extension restrictions. Hidden files
+	// stay visible — the library preserves hidden entries.
+	service.SetPickerPresenter(&facade.PickerPresenter{
+		ChooseSource: func(mode string) (string, bool, error) {
+			dialog := app.Dialog.OpenFile()
+			dialog.AttachToWindow(window)
+			dialog.SetTitle("Haeryong 가져오기")
+			dialog.CanChooseFiles(mode == "file" || mode == "archive")
+			dialog.CanChooseDirectories(mode == "directory")
+			dialog.ShowHiddenFiles(true)
+			dialog.CanCreateDirectories(false)
+			path, err := dialog.PromptForSingleSelection()
+			if err != nil {
+				return "", false, err
+			}
+			if path == "" {
+				return "", true, nil
+			}
+			return path, false, nil
+		},
+		ChooseDestination: func(suggestedName string, mode string) (string, bool, error) {
+			if mode == "directory" {
+				// Directory destinations are real directory NSOpenPanels:
+				// the selected path must be a directory (Go re-verifies
+				// IsDir); an NSSavePanel could only ever propose a file.
+				dialog := app.Dialog.OpenFile()
+				dialog.AttachToWindow(window)
+				dialog.SetTitle("Haeryong 내보내기 폴더")
+				dialog.CanChooseFiles(false)
+				dialog.CanChooseDirectories(true)
+				dialog.ShowHiddenFiles(true)
+				dialog.CanCreateDirectories(false)
+				path, err := dialog.PromptForSingleSelection()
+				if err != nil {
+					return "", false, err
+				}
+				if path == "" {
+					return "", true, nil
+				}
+				return path, false, nil
+			}
+			dialog := app.Dialog.SaveFile()
+			dialog.AttachToWindow(window)
+			dialog.SetMessage("Haeryong 내보내기")
+			dialog.ShowHiddenFiles(true)
+			dialog.CanCreateDirectories(false)
+			dialog.SetFilename(suggestedName)
+			path, err := dialog.PromptForSingleSelection()
+			if err != nil {
+				return "", false, err
+			}
+			if path == "" {
+				return "", true, nil
+			}
+			return path, false, nil
+		},
+	})
 	var focusOwnedReader sync.Once
 	window.RegisterHook(events.Common.WindowClosing, func(_ *application.WindowEvent) {
 		service.CloseOwned()

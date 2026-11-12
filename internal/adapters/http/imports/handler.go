@@ -31,6 +31,7 @@ type handler struct {
 	core       *importer.Service
 	generation *generation.Service
 	questions  *questions.Service
+	preview    http.Handler
 }
 
 func New(core *importer.Service) http.Handler { return &handler{core: core} }

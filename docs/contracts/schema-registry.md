@@ -1150,20 +1150,56 @@ selected immutable navigation target without rewriting author file bytes.
 The reference DTO, payload/manifest identities and public schema remain unchanged.
 
 The draft projection is
-`{draft_id,project_id,document_id,base_version_id,job_id,state,intent,revision,created_at,updated_at,payload_sha256,metadata_sha256,published_version_id,failure_reason,etag}`.
+`{draft_id,project_id,document_id,base_version_id,job_id,state,intent,revision,created_at,updated_at,payload_sha256,metadata_sha256,published_version_id,failure_reason,etag,generation_link?}`.
 Document/base, output digests, published version and failure reason are nullable.
 The reserved new-document identity and private output paths are not exposed.
 Revision is a positive integer and the validator covers the complete projected
 snapshot. Existing draft state/action unions and ready-only replacement remain
 unchanged. History returns these snapshots in revision order.
+Optional generation_link is absent for unbound historical drafts; otherwise it is
+DraftLineage {finding_id,finding_revision,scan_job_id,admission_kind,
+root_draft_id,predecessor_draft_id:null|ID}. Admission kind is scan_policy,
+owner_selected or owner_retry. Lineage is immutable: a successor retains the root,
+names its immediate predecessor and preserves the original finding revision;
+the Retry request separately validates the current finding revision. Link
+presence records admission, not candidate success, publication or Review.
 
 GenerationStart native payload is `{request,operation_id}`. Draft list accepts
-only optional project_id/cursor; get takes draft_id; history adds optional cursor.
+only optional project_id/scan_job_id/cursor; get takes draft_id; history adds optional cursor.
 DraftPatch takes `{draft_id,body,etag,operation_id}`; DraftPublish takes
-`{draft_id,etag,operation_id}`. JobResume takes
+`{draft_id,etag,operation_id}`. DraftRetry takes
+`{draft_id,request,etag,operation_id}`, where request is the full closed
+GenerationRequest with paired finding_id/expected_finding_revision,
+intent:draft and explicit captured base (null for a new document). Retry is a
+new linked admission with the predecessor validator, not a draft PATCH or job
+resume. JobResume takes
 `{job_id,decision,expected_attempt_generation,etag,operation_id}` with the existing
 resume decision union and positive generation. No payload permits a generic
 route, native credential or source-management handle.
+
+DraftFile is {path,kind:file|directory|symlink,byte_size:string,bytes_sha256?,
+link_target?,media_type?,preview:html|download|unavailable}. DraftFilesPage is
+{items:DraftFile[],next_cursor:null|string,etag}; its validator is separate from
+the individual draft validator. Required revision selects the exact current
+ready sealed candidate. DraftRenderSessionView extends RenderSessionView with
+{draft_id,revision,page_path}; its version_id is an opaque candidate channel,
+not a PublishedVersion ID or Reader route. No reserved new-document identity is
+exposed by preview.
+
+Closed native candidate operations are draftFiles {draft_id,revision,cursor?},
+draftFile {draft_id,revision,path}, draftRenderSessionCreate
+{draft_id,page_path,etag,operation_id}, and draftRenderSessionRenew /
+draftRenderSessionClose {draft_id,session_id}. Revision is a positive integer;
+renew/close cannot substitute a published version_id or arbitrary route. These
+candidate operations require owner or existing exact-draft draft.write/
+draft.publish read authority, with matching project/draft and current
+lifecycle/source dependency and session-attachment checks. Delivery snapshots
+retain the monotonic Trash generations of output and origin/prior documents;
+Restore cannot revive an old session that missed the Trash interval. Known-session
+cleanup and fresh exact-candidate authorization stay separate. version.read alone
+grants no candidate access; no new grant or action is issued. Create maps to the keyed POST, renew to the scoped
+POST-renew, and close to scoped DELETE204; published Reader POST-close is
+unchanged. See [draft delivery and retry](http-api.md#finding-bound-draft-generation-and-retry-task-008-06).
 
 Task04 enables features.generation only when its real factory is wired. The
 provider status input/output format describes the native provider transport;
@@ -1347,6 +1383,64 @@ contract definitions in `tests/contracts/schema.json` add `scan_request`,
   (`{job_id, kind?, status?, limit?, cursor?, passive?}`). See
   [scan inventory evidence](../testing/scan-inventory.md).
 
+## Maintenance report and membership projections (TASK-008-06)
+
+These read DTOs use the existing scan/job records. Required ScanReport.drafts,
+affected_reviewed_versions and provider_attempts remain nonnegative integers.
+ScanReport adds optional snapshot_basis; MaintenanceReport exposes its basis
+explicitly even for legacy rows.
+
+- MaintenanceReport is {job_id,run_snapshot:ScanReport,snapshot_basis,current,
+  members_url,items_url,findings_url,drafts_url,etag}. The URLs discover the
+  complete run resources from its job ID; run_snapshot preserves stored totals
+  while current-authority projection masks unreadable identities/private source
+  selectors.
+- ScanSnapshotBasis is {kind:progress|terminal|legacy_unmeasured,
+  as_of:null|timestamp,run_revision:integer,metric_known}.
+  The metric_known map associates metric names with boolean knowledge flags.
+  Measured bases record the actual time/revision and knowledge flags for drafts,
+  affected_reviewed_versions, provider_attempts and usage. Legacy missing basis
+  projects as_of:null, run_revision:0 and false flags; it does not reinterpret
+  historical zero counters as measured state. Terminal measurements stay frozen.
+- MaintenanceCounts is {as_of,basis:current_authority,drafts,drafts_by_state,
+  drafts_by_admission,provider_attempts,automatic_attempts,explicit_attempts,
+  usage,affected_reviewed_versions}. Counts and map values are nonnegative
+  integers; drafts_by_admission distinguishes scan_policy, owner_selected and
+  owner_retry. Usage is separate nullable data, currently emitted as null.
+  provider_attempts is never a usage or operational-summary object.
+- `ScanPage<T>` is {items:T[],next_cursor:null|string,etag}. Members and items
+  use opaque, current-authority-bound ordinal cursors, not an ordinal as an
+  authorization grant. Page size does not cap total membership.
+- ScanMember is {ordinal,availability:available|unavailable,
+  project_id:null|ID,document_id:null|ID,version_id:null|ID,
+  exclusion_reason:null|string,materialized_units,required_units,
+  enumeration_state,coverage,reviewed_impact:ReviewImpact[]}. Coverage is null or
+  {coverage_set_id,unit_kind,eligible,assessed,complete,units_url}; its exact
+  target/kind/page/region tuples and run-bound contributions remain inspectable
+  through units_url. Preserve coverage_set_id and scan_job_id; the latter selects
+  only this scan's contributions and cannot be combined with observation
+  attempt_run_id.
+  This run-specific view does not replace applicable freshness selection.
+  Unavailable members retain ordinal/materialization/required counts but mask
+  identities, exclusion reason and coverage, use enumeration_state:unavailable
+  and have empty reviewed_impact.
+- ReviewImpact is {kind,finding_id:null|ID,assessment_id:null|ID,
+  draft_id:null|ID,review_revision,reviewed_at:null|timestamp}. Kind is
+  evidenced_discrepancy, published_discrepancy, actionable_new_version or
+  admitted_new_version. Contributors carry current personal Review provenance;
+  affected_reviewed_versions deduplicates exact versions rather than contributor
+  rows. No impact transfers Review or becomes an assessment itself.
+- ScanItemView is {ordinal,availability:available|unavailable,unit_kind,
+  version_id:null|ID,page_path:null|string,region_id:null|string,state,
+  reason:null|string,finding_id:null|ID}. Unavailable items retain ordinal,
+  unit_kind and state while masking the remaining fields. Captured members with
+  work not yet materialized remain discoverable through members and its counts.
+- Closed native reads are jobMaintenanceReport {job_id,passive?},
+  jobMembersList {job_id,cursor?,impact?:reviewed,passive?} and jobItemsList
+  {job_id,cursor?,passive?}. They accept no arbitrary URL, method, limit or
+  generation controls. HTTP query controls and current-authority masking are
+  shared with the [report routes](http-api.md#maintenance-report-and-membership-reads-task-008-06).
+
 ## Bounded relationship, topic, and content-gap finding projections (TASK-008-02)
 
 The API remains v1 and package schema 1.0 while the physical SQLite schema
@@ -1361,9 +1455,11 @@ include:
 - `ScanReport` (`scan_report`): gains required integer
   `inspected_candidate_relations >= 0` (counting distinct shortlisted candidate
   targets whose HTML/region excerpts were inspected before provider evaluation)
-  and optional `provider_attempts` (`provider_attempt_summary`) aggregated
-  across child `maintenance` jobs (`latest_state` preserves `outcome_unknown`
-  over terminal states when any child attempt remains unresolved).
+  and retains required nonnegative integer `provider_attempts`. The separate
+  Job's optional `provider_attempts` (`provider_attempt_summary`) aggregates
+  child `maintenance` attempts (`latest_state` preserves `outcome_unknown`
+  over terminal states when any child attempt remains unresolved); that object
+  is not the `ScanReport.provider_attempts` field.
   `semantic.status` reports `assessed` when semantic candidate evaluation
   completes for eligible versions, or `unable_to_verify` with `semantic.reason`
   in `provider_unavailable` | `provider_attempt_budget_exhausted` |

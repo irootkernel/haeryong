@@ -2,7 +2,7 @@
 // existing ranged transfer engine; only the service owns generation and publish.
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ApiError } from "./types.ts";
-import type { GenerationRequest, GenerationAccepted, HaeryongClient } from "./types.ts";
+import type { GenerationRequest, GenerationAccepted, HaeryongClient, FindingView, DraftView } from "./types.ts";
 import { BrowserJournalStore, JournalReadError, JournalWriteError, TransferEngine, TRANSPORT_ENTRY, journalAuthority, journalKey } from "./transfer.ts";
 import type { ImportJournal, PlannedInput, JournalStore, TransferCallbacks } from "./transfer.ts";
 import { reconcileSourceWrite } from "./source-operations.ts";
@@ -22,6 +22,9 @@ export interface GenerationRecord {
   dispatchReady: boolean;
   /** Omitted only in pre-correction recovery records; never inferred from current auth. */
   runtimeGeneration?: string;
+  retry?:{draft_id:string;etag:string;root_draft_id:string};
+  refused?:{status:number;code:string};
+  refusalAcknowledged?:boolean;
   resume?:GenerationResume;
   resumeHistory?:GenerationResume[];
 }
@@ -73,12 +76,13 @@ export class GenerationSubmission {
     this.client=client;this.journal=journal;this.libraryId=libraryId;this.principalId=principalId;this.lock=lock;this.runtimeGeneration=runtimeGeneration;
     this.transfers=new TransferEngine(client,uploads);
   }
-  capture(request:GenerationRequest,prompt:string,guard:()=>void):GenerationRecord {
+  capture(request:GenerationRequest,prompt:string,guard:()=>void,retry?:GenerationRecord["retry"]):GenerationRecord {
     if(!prompt.trim() || request.prompt!==undefined || request.body_ref!==undefined)throw new Error("새 요청에는 별도로 선택한 본문이 필요합니다.");
     const runtimeGeneration=this.runtimeGeneration();
     requireOriginalRuntime(runtimeGeneration,runtimeGeneration);
     const bytes=new TextEncoder().encode(prompt);
     const record:GenerationRecord={operationId:crypto.randomUUID(),request:structuredClone(request),promptSHA:digest(bytes),promptSize:bytes.byteLength,dispatchReady:false,runtimeGeneration};
+    if(retry)record.retry=structuredClone(retry);
     guard();this.journal.save(record);return record;
   }
   async send(record:GenerationRecord,prompt:string,callbacks:TransferCallbacks):Promise<GenerationAccepted> {
@@ -98,9 +102,11 @@ export class GenerationSubmission {
       catch(error){
         // An explicit GET 404 means the original durable request is not yet
         // observable. Retry may only reuse its exact saved key/body below.
+        if(error instanceof ApiError){record.refused={status:error.status,code:error.code};this.journal.save(record);throw error;}
         if(!(error instanceof Error && error.cause instanceof ApiError && error.cause.status===404))throw error;
       }
     }
+    if(record.refused)throw new Error("원래 생성 요청의 거부가 확정되었습니다. 기록을 보존하고 새 동작을 명시적으로 선택하세요.");
     requireOriginalRuntime(record.runtimeGeneration,this.runtimeGeneration());
     if(!record.request.body_ref){
       const bytes=new TextEncoder().encode(prompt);
@@ -128,7 +134,9 @@ export class GenerationSubmission {
       this.journal.save(record);
     }
     callbacks.guard?.();requireOriginalRuntime(record.runtimeGeneration,this.runtimeGeneration());record.dispatchReady=true;this.journal.save(record);
-    const result=await this.client.generationStart(record.request,record.operationId);
+    let result:GenerationAccepted;
+    try{result=record.retry?await this.client.draftRetry(record.retry.draft_id,record.request,record.retry.etag,record.operationId):await this.client.generationStart(record.request,record.operationId);}
+    catch(error){if(error instanceof ApiError && [400,403,404,409,412,428].includes(error.status) && !["OPERATION_RECONCILIATION_REQUIRED","OPERATION_CONFLICT"].includes(error.code)){record.refused={status:error.status,code:error.code};this.journal.save(record);}throw error;}
     record.accepted=result;this.journal.save(record);return result;
   }
 }
@@ -187,4 +195,28 @@ export function resumeRefusalText(refusal:{status:number;code:string}):string {
   if(refusal.status===412)return "작업 상태가 바뀌어 원래 재개 결정이 거부되었습니다. 거부를 확인하고 현재 작업에서 새 결정을 선택하세요.";
   if(refusal.status===409&&refusal.code==="INVALID_TRANSITION")return "현재 작업 상태에서는 원래 재개 결정을 실행할 수 없습니다. 거부를 확인한 뒤 현재 상태에서 가능한 새 결정을 선택하세요.";
   return "원래 재개 결정의 실패가 확정되었습니다. 원래 기록을 보존하고 현재 작업 상태를 확인하세요.";
+}
+
+export function acknowledgeGenerationRefusal(journal:GenerationJournal,expected:GenerationRecord):void {
+ const current=journal.read().find(row=>row.operationId===expected.operationId);
+ if(!current||!expected.refused||JSON.stringify(current)!==JSON.stringify(expected))throw new JournalReadError("original refused generation changed");
+ journal.save({...structuredClone(current),refusalAcknowledged:true});
+}
+export interface FindingGenerationBinding {finding:FindingView;predecessor?:DraftView}
+/** Automatic admission refusal does not consume the owner\'s explicit Create. */
+export function ownerContentCreateEligible(f:Pick<FindingView,"kind"|"status"|"reason">):boolean {
+ return ["new_version_proposal","new_document_proposal"].includes(f.kind)&&(f.status==="proposed"||f.status==="blocked"&&["generation_admission_refused","generation_unavailable"].includes(f.reason??""));
+}
+export function findingGenerationTarget(binding:FindingGenerationBinding):Pick<GenerationRequest,"project_id"|"document_id"|"base_version_id"|"intent"|"finding_id"|"expected_finding_revision"> {
+ const {finding:f,predecessor:d}=binding;
+ if(!["new_version_proposal","new_document_proposal"].includes(f.kind)||!Number.isSafeInteger(f.revision)||f.revision<1)throw new Error("정확한 콘텐츠 제안을 확인해 주세요.");
+ if(d){
+  if(!["failed","rejected"].includes(d.state)||d.generation_link?.finding_id!==f.finding_id||!d.etag)throw new Error("실패 또는 거부된 원래 연결 초안만 새 연결로 재시도할 수 있습니다.");
+ }else if(!ownerContentCreateEligible(f))throw new Error("현재 제안을 다시 확인하세요. 자동 접수 거절 이외의 차단·과거 제안은 새 생성으로 바꾸지 않습니다.");
+ const proposal=f.proposal as {origin_unit?:{project_id?:string;document_id?:string;version_id?:string}}|null,origin=proposal?.origin_unit;
+ if(!origin?.project_id||origin.project_id!==f.project_id)throw new Error("제안의 정확한 원래 프로젝트가 필요합니다.");
+ const document=f.kind==="new_version_proposal"?origin.document_id:null,base=f.kind==="new_version_proposal"?origin.version_id:null;
+ if(f.kind==="new_version_proposal"&&(!document||!base))throw new Error("제안의 정확한 문서와 원래 버전이 필요합니다.");
+ if(d&&(d.project_id!==origin.project_id||d.document_id!==document||d.base_version_id!==base))throw new Error("재시도는 원래 대상과 기준을 유지합니다.");
+ return {project_id:origin.project_id,document_id:document??null,base_version_id:base??null,intent:"draft",finding_id:f.finding_id,expected_finding_revision:f.revision};
 }

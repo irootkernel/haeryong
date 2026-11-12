@@ -632,7 +632,7 @@ func (s *Service) AssessmentCoverage(ctx context.Context, token, versionID, cove
 		if err != nil {
 			return err
 		}
-		c, limit, _, err := s.cursorStart(ctx, token, tx, "assessment-coverage:"+versionID+":"+coverageSetID+":"+attemptRunID, o, el.ProjectID)
+		c, limit, _, err := s.cursorStart(ctx, token, tx, "assessment-coverage:"+versionID+":"+coverageSetID+":"+attemptRunID+":"+o.ScanJobID, o, el.ProjectID)
 		if err != nil {
 			return err
 		}
@@ -653,6 +653,38 @@ func (s *Service) AssessmentCoverage(ctx context.Context, token, versionID, cove
 		}
 		if set.VersionID != versionID {
 			return missingSet
+		}
+		// A Maintenance scan is not an observation run. Its fixed coverage
+		// locator uses a separate selector and only this run's contributions.
+		scanUnits := []domain.AssessmentUnit{}
+		if o.ScanJobID != "" {
+			if record.Scope.Kind != "owner" {
+				return domain.ErrDenied
+			}
+			if attemptRunID != "" || set.Origin != "freshness:"+o.ScanJobID {
+				return &Error{Reason: "scan_job_id"}
+			}
+			if _, err := tx.ScanRun(o.ScanJobID); err != nil {
+				return err
+			}
+			scanUnits, err = tx.MaintenanceAssessmentUnits(o.ScanJobID, versionID)
+			if err != nil {
+				return err
+			}
+		}
+		contributionFor := func(unit domain.RequiredUnit) (domain.AssessmentUnit, bool, error) {
+			if o.ScanJobID == "" {
+				return tx.LatestAssessmentUnit(versionID, set.TargetSetID, unit)
+			}
+			var selected domain.AssessmentUnit
+			found := false
+			for _, candidate := range scanUnits {
+				if candidate.TargetSetID == set.TargetSetID && candidate.Kind == unit.Kind && candidate.PagePath == unit.PagePath && candidate.RegionID == unit.RegionID {
+					selected = candidate
+					found = true
+				}
+			}
+			return selected, found, nil
 		}
 		overlay := map[string]string{}
 		if attemptRunID != "" {
@@ -761,7 +793,7 @@ func (s *Service) AssessmentCoverage(ctx context.Context, token, versionID, cove
 					}
 				}
 			}
-			if contribution, ok, e := tx.LatestAssessmentUnit(versionID, set.TargetSetID, unit); e != nil {
+			if contribution, ok, e := contributionFor(unit); e != nil {
 				return e
 			} else if ok {
 				view["outcome"] = contribution.Outcome

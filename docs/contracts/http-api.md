@@ -117,15 +117,24 @@ In the last column, `K` means a required Idempotency-Key; `N` means a named natu
 | POST /versions/{id}/questions | owner, remembered/default or explicit source mode and exact page/context | Records pinned/current choice, page/region, requested targets/read set and durable job; 202 with question_id/job_id; missing source cannot count as verified | K |
 | GET /versions/{id}/questions | owner | Saved question summaries, exact context, job state and latest completed answer identity | - |
 | GET /questions/{id} | owner | Original question, target/read context, completed answers/citations, limitations, separately labelled partial/error state | - |
-| POST /generations | owner or current generation.request scope | Explicit scope and publication/draft intent; durable job | K |
+| POST /generations | owner or current generation.request scope; finding-bound requests owner-only | Explicit scope and publication/draft intent; finding-bound intent is draft; durable job | K |
 | GET /drafts and GET /drafts/{id} | owner or current draft.write/draft.publish scope for the exact draft | Unpublished candidates/status with individual validators and captured base | - |
 | PATCH /drafts/{id} | owner or current draft.write scope + draft If-Match | Reject preparing/ready work or replace a ready candidate from sealed result staging; retain prior candidate/history and captured base, never publish implicitly | K |
 | POST /drafts/{id}/publish | owner or current draft.publish scope + draft If-Match | Publish ready candidate only if base is current; 409 on stale base, draft remains available | K |
+| POST /drafts/{id}/retry | owner + predecessor draft If-Match | Full finding-bound generation request; failed/rejected predecessor, new linked job/draft, captured base retained | K |
+| GET/HEAD /drafts/{id}/files | owner or existing exact-draft read authority, exact revision | Complete paginated sealed candidate inventory | - |
+| GET/HEAD /drafts/{id}/file | owner or existing exact-draft read authority, exact revision and path | Guarded attachment stream; no management-origin inline HTML | - |
+| POST /drafts/{id}/render-sessions | owner or existing exact-draft read authority + draft If-Match | Exact ready candidate/page in isolated renderer; 201 | K |
+| POST /drafts/{id}/render-sessions/{session}/renew | originating owner/workflow authority, exact draft/session | Recheck candidate and current authority; renew existing lease | - |
+| DELETE /drafts/{id}/render-sessions/{session} | authenticated owning principal, exact draft/session | Close candidate delivery; 204 | - |
 | POST /scans | owner or project-scoped scan.request grant | Captured scope/depth/current target set/config_revision; no policy/budget expansion; durable 202 job | K |
 | GET /jobs and GET /jobs/{id} | owner/scoped job principal | Confirmed state, coverage, attempts, cancellation/unknown-outcome reason and individual ETag | - |
 | POST /jobs/{id}/cancel | owner or current job.cancel scope for the exact job | Durable cancel intent; late result application fenced; external cancellation may remain unknown | K |
 | POST /jobs/{id}/resume | owner + current job If-Match + explicit reconciliation/retry decision | Safe resumed work only; new external attempt requires its recorded authorization | K |
 | GET /jobs/{id}/findings | owner | Exact context, evidence, approval_required and individual finding/overlay validators | - |
+| GET/HEAD /jobs/{id}/maintenance-report | owner | Stored run snapshot/basis, current counts and resource links | - |
+| GET/HEAD /jobs/{id}/members | owner | Complete fixed roster by cursor; optional impact=reviewed; unavailable placeholders preserve counts | - |
+| GET/HEAD /jobs/{id}/items | owner | Stored work-unit ordinals/outcomes by cursor; current-authority identity masking | - |
 | POST /findings/{id}/decisions | owner + finding If-Match | Body decision approve/reject; apply authorized overlay atomically, publication stays separate | K |
 | POST /overlays/{id}/undo | owner + current overlay If-Match | Conflict-safe reversal, not replay of obsolete metadata | K |
 | GET /configuration | owner | Effective redacted policy, config_revision and ETag | - |
@@ -868,7 +877,7 @@ does not establish actual availability or grant an unimplemented paid action.
 ## Generation and drafts implementation (TASK-006-04)
 
 POST /generations accepts the closed JSON object
-`{project_id,document_id,base_version_id?,intent,prompt?|body_ref?,title?,provider_id?,model?,effort?,source_selection,explanation_references?}`.
+`{project_id,document_id,base_version_id?,intent,prompt?|body_ref?,title?,provider_id?,model?,effort?,source_selection,explanation_references?,finding_id?,expected_finding_revision?}`.
 `document_id` is required and explicitly nullable. A non-null document requires
 its captured existing published base; a new document cannot name another base.
 `intent` is exactly `publish` or `draft`. Exactly one prompt selector is required;
@@ -907,7 +916,7 @@ unknown effects, cancellation and explicit resume decisions. features.generation
 is set only by the wired production factory; it is not provider entitlement or
 quota availability. Task05 composes features.questions separately.
 
-GET /drafts supports optional project_id/cursor; GET /drafts/{id}/history supports
+GET /drafts supports optional project_id/scan_job_id/cursor; GET /drafts/{id}/history supports
 cursor. Lists are `{items,next_cursor}` with cursors bound to library, runtime,
 principal/current scope, current visible-project permission generations, filter
 and resource. Individual drafts expose the registry projection and strong ETag;
@@ -920,12 +929,118 @@ the old prepared candidate or label the replacement published. History retains
 prior candidate inventories. Publication is atomic with its receipt and outbox.
 
 Closed shared native operations are generationStart, draftList, draftGet,
-draftHistory, draftPatch, draftPublish and jobResume. Their operation-specific
+draftHistory, draftPatch, draftPublish, draftRetry, draftFiles, draftFile,
+draftRenderSessionCreate, draftRenderSessionRenew, draftRenderSessionClose and
+jobResume. Their operation-specific
 payloads contain no arbitrary URL/method. Unknown/duplicate/malformed fields do
 not reach HTTP. Owner-only resume retains the existing job ETag, exact expected
 attempt generation and original operation key; no new resume authority is given
 to a generation workflow bearer.
 
+
+### Finding-bound draft generation and retry (TASK-008-06)
+
+The optional finding_id and positive expected_finding_revision must occur
+together. Their presence requires current owner authority before finding lookup,
+revision disclosure or replay, intent=draft and an explicitly supplied
+base_version_id. A new_version_proposal keeps its origin project/document/version
+as destination and base; a new_document_proposal keeps the origin project with
+explicit document_id:null and base_version_id:null. Create requires an applicable
+proposed content finding, or a content finding blocked solely by automatic
+admission refusal (generation_admission_refused or generation_unavailable).
+The latter retains its refusal reason and current revision until explicit owner
+admission succeeds; all current dependency, owner-material and source/base guards
+still apply. Other blocked or historical findings require the appropriate new
+assessment/decision, not a force option. Ordinary unbound generation keeps
+its existing workflow scope and publish/draft behavior.
+
+Explicit owner Create and Retry use ordinary generation accounting and current
+source/provider/output authority. Automatic content_generation disabled/propose/
+draft controls automatic nomination/dispatch; it does not prohibit an otherwise
+authorized explicit owner request or charge it to a completed scan's clock.
+Automatic work uses captured/current policy and allowance without owner-token
+fallback. Admission creates a preparing draft, generation job and immutable link;
+the finding's applied_ref identifies root admission, not readiness, publication
+or personal Review.
+
+Separate draft publication revalidates the retained finding, origin/prior version
+visibility, dependency permission generations and exact owner decision/material
+during metadata preparation and in the final publication writer. A ready automatic
+child can publish after its parent scan and generation job have completed; it
+neither restarts those jobs nor reuses an automatic run clock. Current publication
+authority, captured base, candidate CAS and immutable history remain required.
+For finding-linked ready drafts, publication additionally retains the original
+generation authorization epoch and every project permission revision captured by
+that generation job, alongside the current publisher grant. A change to that
+epoch or any captured project permission revision refuses with ordinary 403;
+the existing draft and history remain intact. Authority is never silently rebound
+and the old generation is not repeated. Explicitly Reject, then request a NEW
+linked Retry only when all current guards permit it.
+
+POST /drafts/{id}/retry accepts the full closed generation request above,
+including prompt or body_ref, source selection, the current finding pair and
+explicit original destination/base. It requires Idempotency-Key and the strong
+If-Match of a failed/rejected linked predecessor. A successful 202 names NEW
+job/draft IDs and preserves the root and predecessor lineage, original history
+and root finding applied_ref. It neither resets the predecessor nor resumes its
+rejected/cancelled job. Each predecessor admits at most one successor. A new-key
+attempt after that returns409 INVALID_TRANSITION with
+reason=draft_retry_successor_exists. Exact same-key receipt replay precedes old
+precondition reevaluation; changed intent under that key conflicts. A moved base
+returns409 VERSION_CONFLICT without rebasing. Missing/malformed/stale draft
+validators retain the existing 428/400/412 rules.
+
+Preparing describes candidate completeness independently from the linked job.
+A cancelled or terminal job may retain a preparing draft and saved result; it is
+not relabelled failed. The explicit normal route for new linked work is Reject
+preparing/ready with its current validator, then Retry the rejected predecessor
+with the full request and original base. Conditional failed-state Retry remains
+valid when that state exists; job recovery and retained result history keep their
+existing semantics.
+
+Clients retain the exact request, key, predecessor validator and original runtime
+in the existing generation journal before dispatch. Lost acknowledgement first
+reads GET /operations/{id}, then refreshes current job/draft state. Refresh or
+reconnect never automatically sends a new Create/Retry. A missing receipt across
+a changed/unknown runtime permits no resend. Same-runtime recovery may reuse only
+the exact saved request after an explicit recovery action. Confirmed refusal is
+retained before explicit acknowledgement permits a new action; uncertainty keeps
+the original request. Authority changes clear protected late results.
+
+### Sealed draft files and isolated preview (TASK-008-06)
+
+GET/HEAD /drafts/{id}/files requires positive revision and optional cursor;
+/drafts/{id}/file requires revision and path. No other query controls are allowed.
+Files returns {items,next_cursor,etag} with the registry's DraftFile entries;
+continue through next_cursor:null. Both routes require owner or existing exact-
+draft draft.write/draft.publish read authority for the current ready sealed
+candidate, including matching project/draft, current lifecycle, origin-version
+and permission dependencies. version.read or possession of an ID alone grants
+no candidate access. No new grant or action is issued. Historical inventories do not grant byte delivery.
+File delivery uses no-store attachment bytes, digest/ETag and existing range
+semantics, with authority checked throughout streaming. It never executes HTML
+on the management origin; native saving uses the scoped explicit destination.
+
+POST /drafts/{id}/render-sessions carries {page_path}, Idempotency-Key and the
+current strong draft If-Match. Its 201 response extends RenderSessionView with
+draft_id, revision and page_path. The returned version_id is an opaque candidate
+channel identity, NEVER a published Reader locator; the loader's document identity
+is draft_id. Opening a preview creates no published version or public reserved
+new-document identity. Relative pages/assets use the same isolated candidate.
+Renew uses POST /drafts/{id}/render-sessions/{session}/renew with an empty control;
+close uses DELETE /drafts/{id}/render-sessions/{session} with an empty control and
+returns204. Published Reader sessions retain their existing POST-close route.
+
+List, stream and renew recheck exact candidate/current authority. Existing
+sessions and file streams also retain monotonic Trash generations for their
+output and origin/prior document dependencies. Trash then Restore with no
+intervening protected request keeps the old delivery invalid; fresh current
+authorization may open a new delivery. Replacement, rejection, publication or
+authority loss invalidates old delivery. Close never
+reassigns a permanent candidate origin to another candidate. Renderer exhaustion
+or unavailable ingress returns FEATURE_NOT_READY with the existing renderer
+reason, without an unsafe fallback. Already delivered bytes cannot be recalled;
+confirmed204, late404, unconfirmed close and lease expiry remain distinct facts.
 
 ### Generation caller recovery and source chooser
 
@@ -1146,6 +1261,47 @@ hides workflow scan jobs when the workflow principal's project/version scope no
 longer covers all active captured targets. See
 [scan inventory evidence](../testing/scan-inventory.md).
 
+## Maintenance report and membership reads (TASK-008-06)
+
+These owner-only scan reads authenticate before looking up the job and accept
+GET or HEAD. They require no mutation key and start no source read, provider
+attempt or background work.
+
+| Resource under /api/v1/jobs/{id} | Query | Data |
+| --- | --- | --- |
+| /maintenance-report | None | MaintenanceReport with labelled run_snapshot, snapshot_basis, current counts and members/items/findings/drafts URLs |
+| /members | cursor?, impact?:reviewed | `ScanPage<ScanMember>` in captured version-ordinal order |
+| /items | cursor? | `ScanPage<ScanItemView>` in stored work-unit ordinal order |
+
+Unknown, repeated or empty query values are invalid; these list routes expose no
+limit parameter. Follow next_cursor until null rather than treating a page as
+the complete roster. Cursors bind the library/runtime, owner principal/scope,
+current project permissions and visibility, run revision/scope, resource, filter
+and position. A changed binding returns 400 INVALID_REQUEST; restart the read
+instead of combining pages from different authority states.
+
+Membership does not require a source capture. Captured source-less,
+metadata-less, no-version/no-HTML, excluded and unattempted members remain
+discoverable. Hidden or purged targets retain nonidentifying rows and counts;
+their identities, coverage locator and detailed reasons are masked. Available
+member coverage includes the exact units_url; preserve coverage_set_id and
+scan_job_id when following it. scan_job_id binds contributions to that scan;
+it is distinct from the existing observation attempt_run_id selector. The
+selectors cannot be combined, and a foreign run/coverage pairing is invalid.
+
+The report projects the persisted job.result with current-authority identity and
+source-selector masking, while preserving captured totals. Current counts have
+their own as_of/current_authority basis and may differ from the frozen run
+snapshot. See [snapshot accounting](jobs-events.md#maintenance-report-snapshot-and-current-counts-task-008-06)
+and the [report DTOs](schema-registry.md#maintenance-report-and-membership-projections-task-008-06).
+Responses carry strong ETag values and honor If-None-Match; HEAD sends no body.
+
+The closed native reads are jobMaintenanceReport {job_id},
+jobMembersList {job_id,cursor?,impact?:reviewed} and jobItemsList
+{job_id,cursor?}. Each also accepts the existing optional passive control through
+the native read wrapper. Unknown/duplicate/null payload fields are rejected;
+the wrapper constructs only these fixed GET routes with Go-held credentials.
+
 ## Management read delivery (TASK-008-04)
 
 GET/HEAD `/api/v1/versions/{id}/related` now returns a `management_page`
@@ -1201,8 +1357,11 @@ captured/current project permission generation inside the final writer.
 Current undone Topic PUT is409 INVALID_TRANSITION, reason
 undone_requires_reassessment_approve; pinned+rejected is400. Historical finding
 transitions, owner/policy/version conflicts and unverified retained proof are
-refused without force. Content approval remains503 FEATURE_NOT_READY with
-finding_draft_owned_by_task06. Other safe failures use the existing error schema.
+refused without force. After normal authentication, current visibility and
+individual ETag checks, content approval returns409 INVALID_TRANSITION with
+reason=content_requires_draft_generation. It starts no provider/draft/publication
+work; the separate owner Create draft request owns that intent. Other safe
+failures use the existing error schema.
 
 Exact authorized receipt replay precedes old precondition reevaluation. Same-key
 different intent conflicts. Applicable stale/blocked refusals commit a failed

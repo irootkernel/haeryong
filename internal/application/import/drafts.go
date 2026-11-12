@@ -3,9 +3,7 @@ package importer
 import (
 	"bufio"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"io"
 	"strconv"
 
@@ -17,29 +15,13 @@ import (
 
 // DraftView excludes private generation/transport paths and reserved document IDs.
 // Its validator belongs to this complete public draft snapshot.
-type DraftView struct {
-	ID                 string  `json:"draft_id"`
-	ProjectID          string  `json:"project_id"`
-	DocumentID         *string `json:"document_id"`
-	BaseVersionID      *string `json:"base_version_id"`
-	JobID              string  `json:"job_id"`
-	State              string  `json:"state"`
-	Intent             string  `json:"intent"`
-	Revision           int64   `json:"revision"`
-	CreatedAt          string  `json:"created_at"`
-	UpdatedAt          string  `json:"updated_at"`
-	PayloadSHA         *string `json:"payload_sha256"`
-	MetadataSHA        *string `json:"metadata_sha256"`
-	PublishedVersionID *string `json:"published_version_id"`
-	FailureReason      *string `json:"failure_reason"`
-	ETag               string  `json:"etag"`
-}
+type DraftView = domain.DraftView
 
-func draftView(d domain.Draft) DraftView {
-	v := DraftView{ID: d.ID, ProjectID: d.ProjectID, DocumentID: d.DocumentID, BaseVersionID: d.BaseVersionID, JobID: d.JobID, State: d.State, Intent: d.Intent, Revision: d.Revision, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, PayloadSHA: strptr(d.PayloadSHA), MetadataSHA: strptr(d.MetadataHash), PublishedVersionID: strptr(d.PublishedVersionID), FailureReason: strptr(d.FailureReason)}
-	v.ETag = fmt.Sprintf("\"draft-%x\"", sha256.Sum256(encoded(v)))
-	return v
-}
+func draftView(d domain.Draft) DraftView { return domain.ViewDraft(d) }
+
+// DraftValidator is shared by generation retry admission, so retry CAS uses the
+// same complete public snapshot as reject/replace/publish.
+func DraftValidator(d domain.Draft) string { return draftView(d).ETag }
 func (s *Service) draftCurrent(ctx context.Context, tx app.WriteTx, token, id, method, action string) (domain.Draft, error) {
 	r, e := s.Auth.AuthenticateWrite(ctx, tx, token)
 	if e != nil {
@@ -209,6 +191,9 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		if d.State != "ready" {
 			return domain.ErrTransition
 		}
+		if e = app.GuardGenerationPublication(tx, d); e != nil {
+			return e
+		}
 		g, e = tx.GenerationIntent(d.JobID)
 		if e != nil {
 			return e
@@ -229,7 +214,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		if draftView(current).ETag != etag {
 			return domain.ErrPrecondition
 		}
-		return nil
+		return app.GuardGenerationPublication(tx, current)
 	}
 	preparation, e := s.prepareMetadataGuarded(ctx, token, metadata, d.ContentSetID, check)
 	if e != nil {
@@ -279,6 +264,9 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		}
 		if current.State != "ready" {
 			return domain.Response{}, domain.ErrTransition
+		}
+		if e = app.GuardGenerationPublication(tx, current); e != nil {
+			return domain.Response{}, e
 		}
 		base, e := generationBaseCurrent(tx, g)
 		if e != nil {

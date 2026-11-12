@@ -5,6 +5,9 @@ import "haeryong.local/haeryong/internal/domain"
 // QueryReadTx supplies bounded reads in the same transaction as current
 // authentication and target visibility checks. No SQL handle crosses this port.
 type QueryReadTx interface {
+	MaintenanceAttempts(scan string) (map[string]string, error)
+	MaintenanceAssessmentUnits(scan, version string) ([]domain.AssessmentUnit, error)
+	MaintenanceAssessmentUnitsByVersion(scan string) (map[string][]domain.AssessmentUnit, error)
 	QueryProject(id string) (domain.QueryProject, error)
 	QueryDocument(id string) (domain.QueryDocument, error)
 	QueryProjects(scope domain.CredentialScope, afterUpdated, afterID string, limit int) ([]domain.QueryProject, error)

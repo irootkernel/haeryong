@@ -6,7 +6,7 @@ import { BrowserContextJournal, ContextTransferHost, freshContextVerifier } from
 import { featureEnabled } from "../app/screens/library-data.ts";
 import type { ReaderPageContext, ReferenceActivation } from "../app/screens/reader-navigation.ts";
 import { ViewerChannel } from "./channel.ts";
-import { RenderSessionLease, renderDeliveryRefused } from "./render-session.ts";
+import { RenderSessionLease, renderDeliveryRefused, draftSessionClient, draftCandidateIdentity } from "./render-session.ts";
 import { useReviewInvalidation } from "../app/screens/review-refresh.ts";
 import { ReaderLocationTracker, type ReaderLocation } from "./reader-location.ts";
 
@@ -300,6 +300,7 @@ export function IsolatedViewer(props: ViewerProps) {
       if (!active) return;
       setWaiting(null);
       guard(); origin = new URL(session.render_origin).origin;
+      if (frame.current) frame.current.dataset.renderOrigin = origin;
       const artifact = "/" + initial.page.split("/").map(encodeURIComponent).join("/") + (initial.query ? "?" + initial.query : "") + (initial.fragment ? "#" + initial.fragment : "");
       const handoff = form.current;
       if (!handoff) throw new Error("페이지 열기 준비를 완료하지 못했습니다.");
@@ -317,4 +318,48 @@ export function IsolatedViewer(props: ViewerProps) {
     {failure === null && <><form ref={form} method="POST" target={frameName} hidden><input type="hidden" name="secret" /></form>
     <iframe key={retry} ref={frame} name={frameName} title="결과 뷰어" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-top-navigation-by-user-activation" /></>}
   </section>;
+}
+
+/** Unpublished preview reuses only the display handshake, without personal/context/native operations. */
+export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHandle}:{controller:ShellController;draft:import("../client/types.ts").DraftView;pagePath:string;onClose():void;onNotice(message:string):void;closeHandle?:{current:(()=>Promise<void>)|null}}) {
+ const frame=useRef<HTMLIFrameElement>(null),form=useRef<HTMLFormElement>(null);
+ const [name]=useState(()=>"haeryong-draft-"+crypto.randomUUID()),[failure,setFailure]=useState<string|null>(null),[loaded,setLoaded]=useState(false),[closing,setClosing]=useState(false),[retired,setRetired]=useState(false);
+ const callbacks=useRef({onClose,onNotice});callbacks.current={onClose,onNotice};
+ const retire=useRef<()=>void>(()=>{}),identity=draftCandidateIdentity(draft);
+ const lease=useMemo(()=>{
+  const authority=controller.captureDispatchAuthority();
+  return new RenderSessionLease({client:draftSessionClient(controller.client,draft,pagePath),version:identity,owner:JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,controller.state.session?.session_id]),context:"draft:"+pagePath,storage:localStorage,guard:()=>controller.requireVerifiedDispatch(authority),failure:error=>{retire.current();setFailure(message(error));void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));},closed:status=>callbacks.current.onNotice(status==="confirmed-closed"?"미리보기 종료 응답 204 확인 · origin 소유는 영구 보존":"미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),notice:notice=>callbacks.current.onNotice(notice.message)});
+ },[controller,identity,pagePath]);
+ useReviewInvalidation(controller,true,()=>lease.revalidate());
+ useEffect(()=>{
+  let active=true,origin:string|null=null,channel:string|null=null,display:ViewerChannel|null=null,generation=0,announcement:string|null=null;const authority=controller.captureDispatchAuthority();
+  const clear=()=>{if(!active)return;active=false;generation++;display?.dispose();display=null;window.removeEventListener("message",receive);setLoaded(false);setRetired(true);if(frame.current)frame.current.src="about:blank";};
+  retire.current=clear;
+  const stop=()=>{clear();return lease.stop();};if(closeHandle)closeHandle.current=stop;
+  const receive=(event:MessageEvent)=>{
+   if(!active||!controller.isCurrentDispatchAuthority(authority)||event.source!==frame.current?.contentWindow||event.origin!==origin)return;
+   const data=event.data as Record<string,unknown>|null;
+   if(data?.type!=="viewer.loaded"||data.document_id!==draft.draft_id||data.version_id!==channel||typeof data.page_path!=="string"||!uuid(data.render_instance_id)||!uuid(data.announcement_id))return;
+   if(announcement===data.announcement_id)return;announcement=data.announcement_id;
+   const own=++generation;display?.dispose();setLoaded(false);
+   const guard=()=>{if(!active||own!==generation)throw new Error("이전 미리보기 연결입니다.");controller.requireVerifiedDispatch(authority);};
+   const next=new ViewerChannel({frame:frame.current!.contentWindow!,origin:origin!,page:{document_id:draft.draft_id,version_id:channel!,page_path:data.page_path},guard,
+    ready(){guard();next.referenceNavigation();setLoaded(true);},display(){},
+    error(_code,text){guard();setFailure(text);}
+   });
+   display=next;next.accept(event);
+  };
+  window.addEventListener("message",receive);
+  const off=controller.subscribe(()=>{if(!controller.isCurrentDispatchAuthority(authority)){clear();void lease.stop().catch(error=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(error)));}});
+  void lease.start().then(session=>{
+   if(!active)return;controller.requireVerifiedDispatch(authority);origin=new URL(session.render_origin).origin;channel=session.version_id;
+   if(frame.current)frame.current.dataset.renderOrigin=origin;
+   const target=form.current;if(!target)throw new Error("미리보기 준비를 완료하지 못했습니다.");
+   target.action=session.handoff.url+"?page="+encodeURIComponent("/"+pagePath.split("/").map(encodeURIComponent).join("/"));
+   (target.elements.namedItem("secret") as HTMLInputElement).value=session.handoff.secret;target.submit();
+  }).catch(error=>{if(active){clear();setFailure(message(error));}void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));});
+  return()=>{clear();off();if(closeHandle?.current===stop)closeHandle.current=null;void lease.stop().catch(error=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(error)));};
+ },[controller,identity,pagePath,lease]);
+ const close=async()=>{retire.current();setClosing(true);try{await lease.stop();callbacks.current.onClose();}catch(error){setFailure("종료 미확인: "+message(error));}finally{setClosing(false);}};
+ return <section className="draft-preview" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();void close();}}} aria-label="미게시 초안 격리 미리보기"><h4>{pagePath} · revision {draft.revision}</h4><p>후보 페이지의 스크립트·상대 자산을 격리된 origin에서 표시합니다. 발행·개인 Review는 별도입니다.</p>{failure?<p role="alert">{failure}</p>:!loaded&&!retired?<p role="status">미리보기 연결 중…</p>:null}<button type="button" disabled={closing} onClick={()=>void close()}>{closing?"종료 확인 중…":"미리보기 닫기"}</button>{!retired&&!failure?<><form ref={form} method="POST" target={name} hidden><input type="hidden" name="secret"/></form><iframe ref={frame} name={name} title="미게시 초안" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-top-navigation-by-user-activation"/></>:null}</section>;
 }

@@ -17,6 +17,7 @@ import (
 type draftCursor struct {
 	Binding  string `json:"binding"`
 	After    string `json:"after,omitempty"`
+	Path     string `json:"path,omitempty"`
 	Revision int64  `json:"revision,omitempty"`
 }
 
@@ -78,7 +79,7 @@ func (s *Service) draftCursor(ctx context.Context, tx app.WriteTx, token, resour
 		d := json.NewDecoder(bytes.NewReader(raw))
 		d.DisallowUnknownFields()
 		var extra any
-		if d.Decode(&c) != nil || d.Decode(&extra) != io.EOF || c.Binding != binding || c.Revision < 0 || c.After != "" && !idPattern.MatchString(c.After) {
+		if d.Decode(&c) != nil || d.Decode(&extra) != io.EOF || c.Binding != binding || c.Revision < 0 || c.After != "" && !idPattern.MatchString(c.After) || c.Path != "" && !domain.ValidReferencePath(&c.Path) {
 			return c, actor, sec.ErrInvalid
 		}
 		canonical, _ := json.Marshal(c)
@@ -93,21 +94,57 @@ func nextDraftCursor(c draftCursor) *string {
 	v := base64.RawURLEncoding.EncodeToString(raw)
 	return &v
 }
-func (s *Service) DraftPage(ctx context.Context, token, project, cursor string) (out Page[DraftView], err error) {
+func (s *Service) DraftPage(ctx context.Context, token, project, cursor string, scanJob ...string) (out Page[DraftView], err error) {
 	out.Items = []DraftView{}
 	if project != "" && !idPattern.MatchString(project) {
 		return out, sec.ErrInvalid
 	}
 	err = s.Store.Write(ctx, func(tx app.WriteTx) error {
-		c, actor, e := s.draftCursor(ctx, tx, token, "drafts", project, cursor)
+		scanID := ""
+		if len(scanJob) > 0 {
+			scanID = scanJob[0]
+		}
+		if len(scanJob) > 1 || scanID != "" && !idPattern.MatchString(scanID) {
+			return sec.ErrInvalid
+		}
+		c, actor, e := s.draftCursor(ctx, tx, token, "drafts:"+scanID, project, cursor)
 		if e != nil {
 			return e
 		}
-		if c.Revision != 0 {
+		if c.Revision != 0 || c.Path != "" {
 			return sec.ErrInvalid
 		}
 		if e = s.Auth.Authority(token).AuthorizeWrite(ctx, tx, domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID}, Method: "GET", Target: "/api/v1/drafts"}); e != nil {
 			return e
+		}
+		if scanID != "" {
+			if actor.Scope.Kind != "owner" {
+				return domain.ErrDenied
+			}
+			if _, e := tx.ScanRun(scanID); e != nil {
+				return e
+			}
+			links, e := tx.GenerationLinks(scanID, c.After, 64)
+			if e != nil {
+				return e
+			}
+			for _, link := range links {
+				d, e := s.draftCurrent(ctx, tx, token, link.DraftID, "GET", "")
+				if e != nil {
+					if e == domain.ErrNotFound {
+						continue
+					}
+					return e
+				}
+				if project == "" || d.ProjectID == project {
+					out.Items = append(out.Items, draftView(d))
+				}
+			}
+			if len(links) == 64 {
+				c.After = links[len(links)-1].DraftID
+				out.NextCursor = nextDraftCursor(c)
+			}
+			return nil
 		}
 		rows, e := tx.Drafts(project, c.After, 64, actor.Scope)
 		if e != nil {
@@ -138,7 +175,7 @@ func (s *Service) DraftHistoryPage(ctx context.Context, token, id, cursor string
 		if e != nil {
 			return e
 		}
-		if c.After != "" {
+		if c.After != "" || c.Path != "" {
 			return sec.ErrInvalid
 		}
 		rows, e := tx.DraftHistory(id, c.Revision, 64)

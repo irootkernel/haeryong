@@ -291,6 +291,7 @@ func (s *Service) StartScan(ctx context.Context, token, key string, rawBody []by
 				"auth_epoch":          snap.AuthEpoch,
 				"auth_kind":           current.Scope.Kind,
 				"credential_scope":    current.Scope,
+				"mutation_project_id": current.MutationProjectID,
 				"project_ids":         snap.RequestedScope.ProjectIDs,
 				"document_id":         singleDoc,
 				"document_ids":        snap.RequestedScope.DocumentIDs,
@@ -342,6 +343,7 @@ func (s *Service) StartScan(ctx context.Context, token, key string, rawBody []by
 				PrincipalID:          current.PrincipalID,
 				AuthKind:             current.Scope.Kind,
 				CapturedScope:        current.Scope,
+				MutationProjectID:    current.MutationProjectID,
 				ScopeHash:            scopeHash,
 				TargetSetID:          primaryTS,
 				RequestedScope:       snap.RequestedScope,
@@ -1171,122 +1173,11 @@ func (s *Service) ListJobFindings(ctx context.Context, token string, filter doma
 	return out, err
 }
 
-func checkVersionVisibleForFinding(tx app.WriteTx, actor domain.Session, verID string) bool {
-	if verID == "" {
-		return true
-	}
-	if tomb, err := tx.TombstonedVersion(verID); err != nil || tomb {
-		return false
-	}
-	v, err := tx.PublishedVersion(verID)
-	if err != nil {
-		return false
-	}
-	doc, err := tx.Document(v.DocumentID)
-	if err != nil || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" {
-		return false
-	}
-	if pScope, err := tx.Scope(doc.ProjectID); err != nil || pScope.Project.Lifecycle == "trash" || pScope.Project.Lifecycle == "purged" {
-		return false
-	}
-	if actor.Scope.Kind != "" && actor.Scope.Kind != "owner" {
-		if _, _, err := app.CheckSourceVersion(tx, actor, verID); err != nil {
-			return false
-		}
-	}
-	return true
+func checkVersionVisibleForFinding(tx app.WriteTx, actor domain.Session, version string) bool {
+	return app.FindingVersionVisible(tx, actor, version)
 }
-
 func visibleFindingForActor(tx app.WriteTx, actor domain.Session, f domain.Finding) bool {
-	if f.Reason == "document_purged" {
-		return false
-	}
-	if pScope, err := tx.Scope(f.ProjectID); err != nil || pScope.Project.Lifecycle == "trash" || pScope.Project.Lifecycle == "purged" {
-		return false
-	}
-	if f.DocumentID != nil && *f.DocumentID != "" {
-		doc, err := tx.Document(*f.DocumentID)
-		if err != nil || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" {
-			return false
-		}
-	}
-	if f.VersionID != nil && *f.VersionID != "" {
-		if !checkVersionVisibleForFinding(tx, actor, *f.VersionID) {
-			return false
-		}
-	}
-	var prop struct {
-		Purged           bool   `json:"purged"`
-		TargetProjectID  string `json:"target_project_id"`
-		TargetDocumentID string `json:"target_document_id"`
-		TargetVersionID  string `json:"target_version_id"`
-		OriginUnit       *struct {
-			ProjectID  string `json:"project_id"`
-			DocumentID string `json:"document_id"`
-			VersionID  string `json:"version_id"`
-		} `json:"origin_unit"`
-	}
-	if len(f.Proposal) > 0 && json.Unmarshal(f.Proposal, &prop) == nil {
-		if prop.Purged {
-			return false
-		}
-		if prop.TargetProjectID != "" {
-			if pScope, err := tx.Scope(prop.TargetProjectID); err != nil || pScope.Project.Lifecycle == "trash" || pScope.Project.Lifecycle == "purged" {
-				return false
-			}
-		}
-		if prop.TargetDocumentID != "" {
-			doc, err := tx.Document(prop.TargetDocumentID)
-			if err != nil || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" {
-				return false
-			}
-		}
-		if prop.TargetVersionID != "" {
-			if !checkVersionVisibleForFinding(tx, actor, prop.TargetVersionID) {
-				return false
-			}
-		}
-		if prop.OriginUnit != nil {
-			if prop.OriginUnit.ProjectID != "" {
-				if pScope, err := tx.Scope(prop.OriginUnit.ProjectID); err != nil || pScope.Project.Lifecycle == "trash" || pScope.Project.Lifecycle == "purged" {
-					return false
-				}
-			}
-			if prop.OriginUnit.DocumentID != "" {
-				doc, err := tx.Document(prop.OriginUnit.DocumentID)
-				if err != nil || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" {
-					return false
-				}
-			}
-			if prop.OriginUnit.VersionID != "" {
-				if !checkVersionVisibleForFinding(tx, actor, prop.OriginUnit.VersionID) {
-					return false
-				}
-			}
-		}
-	}
-	if len(f.Evidence) > 0 {
-		var evArr []struct {
-			VersionID string `json:"version_id"`
-		}
-		if json.Unmarshal(f.Evidence, &evArr) == nil {
-			for _, ev := range evArr {
-				if ev.VersionID != "" && !checkVersionVisibleForFinding(tx, actor, ev.VersionID) {
-					return false
-				}
-			}
-		} else {
-			var evObj struct {
-				VersionID string `json:"version_id"`
-			}
-			if json.Unmarshal(f.Evidence, &evObj) == nil && evObj.VersionID != "" {
-				if !checkVersionVisibleForFinding(tx, actor, evObj.VersionID) {
-					return false
-				}
-			}
-		}
-	}
-	return true
+	return app.FindingVisible(tx, actor, f)
 }
 
 func nullableStr(s string) *string {

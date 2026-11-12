@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ApiError, DispatchBlockedError, NetworkError } from "../client/types.ts";
 import type { RenderSessionView } from "../client/types.ts";
-import { RenderSessionLease, renderDeliveryRefused } from "./render-session.ts";
+import { RenderSessionLease, renderDeliveryRefused, draftSessionClient, draftCandidateIdentity } from "./render-session.ts";
 const storage = () => {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); }, values };
@@ -358,4 +358,23 @@ test("lifecycle: scheduled renewal refusal is terminal until explicit navigation
   };
   const lease=new RenderSessionLease({client,version:"version",owner:crypto.randomUUID(),context:"lease",storage:storage(),guard(){},failure:failed});
   try {await lease.start();await failure;await lease.revalidate();assert.equal(opens,1);assert.equal(renews,2);}finally{await lease.stop();}
+});
+
+
+const candidate=(revision=1):import("../client/types.ts").DraftView=>({draft_id:"draft",project_id:"project",document_id:null,base_version_id:null,job_id:"job",state:"ready",intent:"draft",revision,created_at:"",updated_at:"",payload_sha256:String(revision).repeat(64),metadata_sha256:null,published_version_id:null,failure_reason:null,etag:`"candidate-${revision}"`});
+test("T00806 candidate channel is opaque; renewal/close use exact draft-scoped route and replacement has separate lease identity",async()=>{
+ const calls:unknown[]=[],closed:string[]=[];const client={draftRenderSessionCreate:async(id:string,page:string,etag:string,key:string)=>{calls.push([id,page,etag,key]);return{...view(etag),version_id:"opaque candidate channel",draft_id:id,revision:etag.includes("2")?2:1,page_path:page};},draftRenderSessionRenew:async(...args:unknown[])=>{calls.push(["renew",...args]);},draftRenderSessionClose:async(...args:unknown[])=>{calls.push(["close",...args]);}};
+ const journal=storage(),a=candidate(),b=candidate(2);assert.notEqual(draftCandidateIdentity(a),draftCandidateIdentity(b));
+ const one=new RenderSessionLease({client:draftSessionClient(client,a,"pages/first.html"),version:draftCandidateIdentity(a),owner:"owner",context:"draft:first",storage:journal,guard(){},failure(){},closed:status=>closed.push(status)});
+ assert.equal((await one.start()).version_id,"opaque candidate channel");await one.stop();assert.equal(closed[0],"confirmed-closed");assert.deepEqual(calls[1],["renew","draft",'"candidate-1"']);assert.deepEqual(calls[2],["close","draft",'"candidate-1"']);
+ const two=new RenderSessionLease({client:draftSessionClient(client,b,"pages/second.html"),version:draftCandidateIdentity(b),owner:"owner",context:"draft:second",storage:journal,guard(){},failure(){}});await two.start();await two.stop();assert.notEqual((calls[0] as unknown[])[3],(calls[3] as unknown[])[3]);assert.equal((calls[3] as unknown[])[1],"pages/second.html");
+});
+test("T00806 late candidate Open closes only its learned session; old404 remains observed-unavailable rather than204",async()=>{
+ const pending: {resolve?:(view:import("../client/types.ts").DraftRenderSessionView)=>void}={};const old=new Promise<import("../client/types.ts").DraftRenderSessionView>(resolve=>{pending.resolve=resolve;});const closed:unknown[]=[],statuses:string[]=[];
+ const client={draftRenderSessionCreate:async()=>old,draftRenderSessionRenew:async()=>{},draftRenderSessionClose:async(id:string,session:string)=>{closed.push([id,session]);throw new ApiError(404,"NOT_FOUND",false);}};
+ const lease=new RenderSessionLease({client:draftSessionClient(client,candidate(),"pages/first.html"),version:draftCandidateIdentity(candidate()),owner:"owner",context:"draft:late",storage:storage(),guard(){},failure(){},closed:status=>statuses.push(status)});const opening=lease.start(),stopping=lease.stop();pending.resolve!({...view("late-old"),draft_id:"draft",revision:1,page_path:"pages/first.html"});await opening;await stopping;assert.deepEqual(closed,[["draft","late-old"]]);assert.deepEqual(statuses,["observed-unavailable"]);
+});
+test("T00806 mismatched candidate reply cannot attach and closes its own scoped session",async()=>{
+ const closed:unknown[]=[];const client={draftRenderSessionCreate:async()=>({...view(),draft_id:"other",revision:2,page_path:"other.html"}),draftRenderSessionRenew:async()=>{throw new Error("must not renew");},draftRenderSessionClose:async(...args:unknown[])=>{closed.push(args);}};
+ await assert.rejects(draftSessionClient(client,candidate(),"pages/first.html").renderSessionOpen("ignored","K"),/다른 초안/);assert.deepEqual(closed,[["draft","delivery"]]);
 });

@@ -72,4 +72,10 @@ TASK-001-07 deliberately executes between TASK-001-05 and TASK-001-06 so real va
 | 60 | [TASK-010-05](EPIC-010/TASK-010-05.md) | Complete operator documentation and owner acceptance walkthrough | TASK-010-04 |
 | 61 | [TASK-010-06](EPIC-010/TASK-010-06.md) | Close integrated release gate and publish handoff evidence | TASK-010-05 |
 
+[TASK-008-06](EPIC-008/TASK-008-06.md) is done under delegated bounded member
+acceptance, with its evidence and limits in the
+[maintenance generation record](../testing/maintenance-generation.md).
+EPIC-008 remains in_progress; member completion does not close the assembled
+Epic or establish whole Stage B/physical-device acceptance.
+
 The [execution protocol](../execution-protocol.md) owns the shared definition of done and evidence semantics. Each task contains its unique checks; acceptance IDs indicate contribution until the complete owning-stage scenario passes.

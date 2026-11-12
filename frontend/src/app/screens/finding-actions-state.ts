@@ -51,7 +51,7 @@ export function actionError(error: unknown): string {
     document_updated: "문서가 변경되었습니다. 원래 버전과 새 평가 대상을 명시적으로 검토하세요.",
     effect_not_undoable: "현재 관리 결정은 실행 취소할 수 없습니다. 최신 상태와 고정 여부를 확인하세요.",
     historical_finding: "과거 발견 항목은 다시 적용하지 않습니다. 새 평가를 요청하세요.",
-    finding_draft_owned_by_task06: "콘텐츠 제안의 초안 생성은 아직 제공하지 않습니다.",
+    content_requires_draft_generation: "콘텐츠 제안은 별도의 초안 만들기를 선택하세요. 승인은 초안 생성이나 발행을 실행하지 않습니다.",
   };
   const guidance = error.status === 412 ? "상태가 변경되었습니다. 입력을 유지했습니다. 현재 상태를 불러온 뒤 검토하세요." : reasons[reason] ?? (
     error.status === 409 ? "요청이 충돌했습니다. 원래 요청을 유지했습니다. 현재 상태와 비교한 뒤 새 결정을 선택하세요." :

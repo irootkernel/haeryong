@@ -29,6 +29,28 @@ function fixture(verify: (ref: string) => Promise<boolean> = async () => false) 
   return { requested, outgoing, gate(features?: Record<string, boolean>) { host.referenceNavigation(featureEnabled(features, "references") ? id => requested.push(id) : undefined); }, host, frame, binding, announcement, connections, display, errors, connect, send, counts: () => ({ ready, transfers }), deactivate() { active = false; }, close() { host.dispose(); child?.close(); } };
 }
 
+
+test("unpublished display handshake has no context or personal transfer host", async () => {
+  let child: MessagePort | null = null, ready = 0;
+  const outgoing: { type: string; payload: DisplayContext }[] = [], display: DisplayContext[] = [];
+  const frame = { postMessage(_message: unknown, target: string, ports: MessagePort[]) {
+    assert.equal(target, origin); child = ports[0]!; child.onmessage = ({ data }) => outgoing.push(data); child.start();
+  } } as unknown as Window;
+  const host = new ViewerChannel({ frame, origin, page, guard() {}, ready() { ready++; host.referenceNavigation(); },
+    display(_type, payload) { display.push(payload); }, error(code) { assert.fail(code); } });
+  const binding = { ...page, render_instance_id: crypto.randomUUID() };
+  try {
+    host.accept({ source: frame, origin, data: { type: "viewer.loaded", announcement_id: crypto.randomUUID(), ...binding } });
+    const send = (sequence: number, type: string, payload: DisplayContext) => child!.postMessage({ protocol_version: "1.0", ...binding, sequence, type, payload });
+    send(1, "viewer.ready", { profile: "html_js_v1" }); await until(() => ready === 1 && outgoing.length === 1);
+    assert.deepEqual(outgoing[0], { ...outgoing[0], type: "reference.navigation", payload: { enabled: false } });
+    send(2, "context.transfer.begin", { transfer_id: "forged" });
+    send(3, "state.changed", { context_ref: "foreign" });
+    send(4, "state.changed", { state: "ordinary display" }); await until(() => display.length === 1);
+    await wait(); assert.equal(outgoing.length, 1); assert.equal(display[0]!.state, "ordinary display");
+  } finally { host.dispose(); (child as MessagePort | null)?.close(); }
+});
+
 test("window handshake requires the exact frame, origin and immutable page before assigning a private port", async () => {
   const f = fixture();
   try {

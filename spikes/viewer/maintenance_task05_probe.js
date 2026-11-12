@@ -3,6 +3,8 @@
   const rows = [];
   let stage = "bootstrap", pageError = false;
   const native = typeof window.haeryongNativeCall === "function";
+  let task06FrameTarget = null;
+  const currentFrame = () => document.querySelector((task06FrameTarget?.frame_scope ?? "section.reader-content") + " iframe.reader-frame");
   let frameObservation = null, announcedFrame = null, pageAnnouncement = null, readyChannel = null;
   const frameIdentity = value => value && typeof value === "object" ? Object.fromEntries(
     ["document_id", "version_id", "page_path", "render_instance_id"].filter(key => typeof value[key] === "string").map(key => [key, value[key]])) : null;
@@ -12,15 +14,18 @@
     return observedPost.call(this, value, ...rest);
   };
   addEventListener("message", event => {
-    const frame = document.querySelector("section.reader-content iframe.reader-frame");
-    if (event.source === frame?.contentWindow && event.data?.type === "viewer.loaded") {
+    const frame = currentFrame();
+    const frameOrigin = frame?.dataset.renderOrigin ?? (frame?.src ? new URL(frame.src, location.href).origin : null);
+    if (event.source === frame?.contentWindow && event.data?.type === "viewer.loaded" &&
+        (!C.task06_actions || frameOrigin !== location.origin && event.origin === frameOrigin)) {
       announcedFrame = event.source; pageAnnouncement = frameIdentity(event.data); readyChannel = null;
     }
   });
   const frameReady = target => {
-    const viewer = document.querySelector("section.reader-content"), frame = viewer?.querySelector("iframe.reader-frame");
-    const route = new URL(target.route, location.origin), parts = route.pathname.split("/");
-    const expected = { document_id: target.document_id ?? parts[2], version_id: target.version_id ?? parts[4], page_path: route.searchParams.get("page") };
+    const viewer = document.querySelector(target.frame_scope ?? "section.reader-content"), frame = viewer?.querySelector("iframe.reader-frame");
+    const route = target.kind === "draft" ? null : new URL(target.route, location.origin), parts = route?.pathname.split("/");
+    const expected = target.kind === "draft" ? {document_id:target.draft_id,version_id:target.version_id,page_path:target.page_path}
+      : {document_id:target.document_id ?? parts[2],version_id:target.version_id ?? parts[4],page_path:route.searchParams.get("page")};
     const rect = frame?.getBoundingClientRect();
     let visible = !!rect && rect.width > 0 && rect.height > 0;
     for (let node = frame; node; node = node.parentElement) {
@@ -53,11 +58,55 @@
   const same = (a, b) => JSON.stringify(stable(a)) === JSON.stringify(stable(b));
   const check = (condition, name) => { stage = name; if (!condition) throw new Error(name); };
   const log = name => rows.push({ name, status: "pass" });
-  const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const nativeStage = async name => {
+    if (!native || !C.task06_actions) return;
+    await new Promise((resolve, reject) => {
+      let finished = false;
+      const fail = (kind, error) => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        stage = `task06-native-report-${kind}:${name}`;
+        reject(error ?? new Error(stage));
+      };
+      const timer = setTimeout(() => fail("timeout"), 45000);
+      Promise.resolve().then(() => window.haeryongNativeCall(701101, [{Rows:[{name,status:"pending"}]}])).then(value => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve(value);
+      }, error => fail("rejected", error));
+    });
+  };
+  const settle = () => new Promise((resolve, reject) => {
+    if (native && C.task06_actions) {
+      // Actual DOM/action guards below own readiness, not compositor frames.
+      let finished = false;
+      const timer = setTimeout(() => {
+        if (finished) return;
+        finished = true;
+        stage = "task06-native-event-loop-timeout";
+        reject(new Error(stage));
+      }, 45000);
+      setTimeout(() => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      }, 0);
+      return;
+    }
+    requestAnimationFrame(() => requestAnimationFrame(resolve));
+  });
   const wait = async predicate => { const end = Date.now() + 45000; while (Date.now() < end) { if (await predicate()) return; await new Promise(resolve => setTimeout(resolve, 100)); } throw new Error(stage); };
   const button = (name, root = document) => [...root.querySelectorAll("button")].find(node => node.textContent.trim() === name);
   const activate = async (name, root = document) => { const node = button(name, root); check(node && !node.disabled, `enabled:${name}`); node.focus(); node.click(); await settle(); };
-  const navigate = async route => { history.pushState({ haeryongReaderContext: crypto.randomUUID() }, "", route); dispatchEvent(new PopStateEvent("popstate")); await settle(); };
+  const navigate = async route => {
+    history.pushState({ haeryongReaderContext: crypto.randomUUID() }, "", route); dispatchEvent(new PopStateEvent("popstate"));
+    await nativeStage("task06.native.route-before-event-loop-turn");
+    await settle();
+    await nativeStage("task06.native.route-event-loop-turn-complete");
+  };
   const control = async (action, value = {}) => { const response = await fetch(C.control_origin + "/__maintenance_probe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...value }) }); check(response.ok, "local-probe-control"); return response.json(); };
 
   const receiptRoot = operationId => {
@@ -220,12 +269,117 @@
       await control("denied", { enabled: false });
     }
   }
+
+  async function task06Actions() {
+    const plan = C.task06_actions;
+    check(plan.schema === "haeryong.task06-finite-actions/v1" && plan.preparation_only === false, "task06-exact-opt-in");
+    if (native) check(window.__haeryongNativeTransport === "HAEYONG_NATIVE_TRANSPORT_BOUND", "task06-actual-native-transport");
+    window.__task06InputQueue = [];
+    const input = async step => {
+      if (native) {
+        // A real native chooser callback is checked separately by the driver.
+        // This activation is deliberately labelled programmatic, never keyboard/touch.
+        check(["native_picker","activate","fill","select","check"].includes(step.kind), "task06-native-input-needs-actual-adapter");
+        check(step.mode === "native_programmatic", "task06-no-synthetic-keyboard-claim");
+        const node = document.querySelector(step.selector);
+        check(node && !node.disabled, "task06-native-exact-control");
+        if (step.kind==="fill" || step.kind==="select") {
+          const type = node instanceof HTMLSelectElement ? HTMLSelectElement : node instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement;
+          Object.getOwnPropertyDescriptor(type.prototype,"value").set.call(node,step.value);
+          node.dispatchEvent(new Event(step.kind==="select"?"change":"input",{bubbles:true}));
+          check(node.value===step.value,"task06-native-real-field-value");
+        } else if (step.kind==="check") {
+          check(node instanceof HTMLInputElement && node.type==="checkbox" && typeof step.value==="boolean","task06-native-real-checkbox");
+          if(node.checked!==step.value)node.click();
+          check(node.checked===step.value,"task06-native-real-checkbox-value");
+        } else node.click();
+        await settle();
+        await control("task06-input", {receipt:{kind:step.kind,mode:step.mode,selector:step.selector,physical_input:false}});
+      } else {
+        await new Promise((resolve, reject) => {
+          const id = crypto.randomUUID();
+          window.__task06InputQueue.push({id, step, resolve, reject});
+        });
+      }
+    };
+    const bind = (value, values) => {
+      if (Array.isArray(value)) return value.map(v=>bind(v,values));
+      if (value && typeof value==="object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,bind(v,values)]));
+      if (typeof value==="string") {
+        const full=value.match(/^\$\{([a-z][a-z0-9_]*)\}$/);
+        if(full){check(Object.hasOwn(values,full[1]),"task06-binding-not-yet-observed");return values[full[1]];}
+        return value.replace(/\$\{([a-z][a-z0-9_]*)\}/g,(_,k)=>{check(typeof values[k]==="string"||typeof values[k]==="number","task06-unresolved-identity");return String(values[k]);});
+      }
+      return value;
+    };
+    const observedBinding = async value => {
+      const names = [...JSON.stringify(value).matchAll(/\$\{([a-z][a-z0-9_]*)\}/g)].map(m=>m[1]);
+      let values = {};
+      await wait(async()=>{values=(await control("task06-state")).bindings;return names.every(k=>Object.hasOwn(values,k));});
+      return bind(value,values);
+    };
+    for (const item of plan.cases) {
+      if (item.route) {
+        await nativeStage("task06.native.before-route-bindings");
+        const route = await observedBinding(item.route);
+        await nativeStage("task06.native.route-bindings-ready");
+        await navigate(route);
+      }
+      stage = "task06-case:" + item.id;
+      await control("task06-arm", {case_id:item.id});
+      for (const rawStep of item.ui_steps) {
+        const step = await observedBinding(rawStep);
+        stage = "task06:" + item.id + ":" + step.kind;
+        if (step.kind === "frame_prepare") {
+          task06FrameTarget = {...step.target};
+          announcedFrame = pageAnnouncement = readyChannel = null;
+        } else if (step.kind === "wait_text") {
+          await wait(() => document.querySelector(step.selector)?.textContent.includes(step.text));
+        } else if (step.kind === "frame") {
+          const state = await control("task06-state");
+          const target = {...step.target};
+          if (target.kind === "draft") {
+            check(target.draft_id === state.bindings.draft_id && target.revision === state.bindings.draft_revision,
+                  "task06-exact-current-candidate");
+            check(task06FrameTarget?.frame_scope === target.frame_scope, "task06-prepare-frame-observer-before-open");
+            target.document_id = target.draft_id;
+            target.version_id = state.bindings.candidate_channel_id;
+            check(typeof target.version_id === "string" && target.version_id.length > 0, "task06-channel-is-opaque-not-reader-version");
+          }
+          task06FrameTarget = target;
+          await wait(() => frameReady(target));
+          rows.push({name:"task06.actual-current-frame",status:"pass",detail:{...frameObservation,kind:target.kind,draft_id:target.draft_id??null,revision:target.revision??null}});
+        } else if (step.kind === "closed") {
+          await wait(() => !document.querySelector(step.frame_scope + " iframe.reader-frame"));
+          task06FrameTarget = null;
+          await control("task06-render-closed");
+        } else if (step.kind === "late_clear") {
+          for (const selector of step.selectors) check(!document.querySelector(selector), "task06-retired-candidate-cleared");
+          check(!document.querySelector(step.frame_scope + " iframe.reader-frame"), "task06-no-retired-frame");
+        } else if (step.kind === "report_complete") {
+          // Expected visible counts/exclusions originate in the bound fixture,
+          // never a prefix of current rows used as its own oracle.
+          for (const [selector, text] of step.visible) await wait(() => document.querySelector(selector)?.textContent.includes(text));
+          check(Array.isArray(step.visible) && step.visible.length > 0, "task06-complete-report-visible-oracle");
+        } else {
+          const receipt = await input(step);
+          if (receipt) await control("task06-input", {receipt});
+        }
+      }
+      await wait(async () => (await control("task06-state")).requests_complete === true);
+      await control("task06-verify", {case_id:item.id});
+      log("task06.actual-finite-case:" + item.id + ":" + plan.evidence_class);
+    }
+  }
+
   window.addEventListener("error", () => { pageError = true; });
   window.addEventListener("unhandledrejection", () => { pageError = true; });
   try {
+    await nativeStage("task06.native.guard-bridge-injected");
     await wait(() => document.querySelector('.service-state[data-state="verified"]'));
+    await nativeStage("task06.native.service-verified");
     if (native) check(window.__haeryongNativeTransport === "HAEYONG_NATIVE_TRANSPORT_BOUND", "actual-native-transport");
-    await task05Actions();
+    if (C.task06_actions) await task06Actions(); else await task05Actions();
   } catch {
     rows.push({ name: "task05.failure." + stage, status: "fail", detail: frameObservation });
   }

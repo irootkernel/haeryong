@@ -30,6 +30,7 @@ type GenerationIntent struct {
 	PreparedVersion                                  *Version
 	Title                                            string
 	PriorReferences                                  []GenerationReference
+	Link                                             *GenerationLink
 }
 
 // ExplanationReference pins an immutable explanation separately from source
@@ -63,6 +64,7 @@ type Draft struct {
 	ManifestSHA, FailureReason              string
 	PublishedVersionID                      string
 	Metadata                                json.RawMessage
+	Lineage                                 *DraftLineage
 }
 
 // WorkflowSelection remembers resource choices, never a frozen operation base

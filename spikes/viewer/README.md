@@ -427,3 +427,29 @@ this does not establish a retrospective cause for the earlier failures. Native
 UI campaigns still require visible execution. Private Show/Focus experiments and
 an unqualified App subscription repair are absent from shipping source; mocked
 visibility or frame success is never accepted.
+
+## Separately released manual ReaderMode observation
+
+An explicitly authorized operator may use the existing `--reader` mode without
+`--reader-probe` or `--reader-close-on-done`, with an exact production-service
+`--base`, owned `--state`, frozen `--reader-dist`, explicit `--reader-path` and
+measured window dimensions. `--close-after` bounds the normal window lifetime;
+an outer command watchdog must also fit the service owner's actual stop window.
+The existing owner credential remains only in the owned mode0600 native-session
+file, never arguments or logs. Do not start or stop the separately owned service.
+
+For a manual candidate replacement, attach CUA to the observed running owned app
+before triggering the picker. Select the exact full draft UUID from the current
+roster and reobserve its revision/base before using the real attached chooser.
+Select only the approved complete tree; require the actual selected callback,
+Go-owned handle, inventory and range-byte hashes, then activate Replace once.
+Retain partial upload or mutation facts instead of blindly repeating the flow.
+Publication remains a separate explicit action. An app-identity envelope around
+unchanged fixture bytes is not an installed or packaged-product qualification.
+
+Without a probe, native call/network observation files are disabled. Existing
+filesystem/picker receipts and normal public before/after reads remain available;
+do not turn a missing HTTP inventory into a zero-request or captured-response
+claim. Observe actual windowClose, normal process Wait, positive known-PID
+absence and removal of only owned credentials. A successful readonly AX snapshot
+or process exit alone proves neither selection/Replace nor whole qualification.

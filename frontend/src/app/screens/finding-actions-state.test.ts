@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { FindingActionState, effectChoices, findingChoices, reassessmentRequest } from "./finding-actions-state.ts";
+import { actionError, FindingActionState, effectChoices, findingChoices, reassessmentRequest } from "./finding-actions-state.ts";
 import type { ActionController } from "./finding-actions-state.ts";
 import { SourceWriteIntents } from "../../client/source-write-intents.ts";
 import { PendingSourceWriteError } from "../../client/source-operations.ts";
@@ -133,4 +133,8 @@ test("dispose during dispatch retains the original intent; new selection recover
   wait.resolve(result()); await pending; assert.equal(old.result, null);
   const current = new FindingActionState(h.controller, "finding:fnd-test"); await current.recover();
   assert.equal(current.result?.operation_id, "key"); assert.equal(calls, 1); assert.equal(reads, 1);
+});
+
+test("T00806 content approve refusal is stable and points to separate draft creation without offering approve",()=>{
+ const f=finding({kind:"new_version_proposal"});assert.deepEqual(findingChoices(f),["reject"]);assert.match(actionError(new ApiError(409,"INVALID_TRANSITION",false,0,{reason:"content_requires_draft_generation"})),/별도의 초안 만들기/);assert.deepEqual(findingChoices({...f,status:"blocked"}),[]);
 });

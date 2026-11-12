@@ -1,4 +1,4 @@
-import type {FindingActionResult,TopicAssignmentChange,ManagementEffect,ManagementFilter} from "./types.ts";
+import type {MaintenanceReport,ScanPage,ScanMember,ScanItemView,DraftFileEntry,DraftRenderSessionView,FindingActionResult,TopicAssignmentChange,ManagementEffect,ManagementFilter} from "./types.ts";
 import type {ScanRequest,ScanAccepted,FindingView,JobFindingsFilter,QuestionRequest,QuestionAccepted,QuestionView,AnswerView,RetainedSourceRead,GenerationRequest,GenerationAccepted,DraftView,DraftPatch} from "./types.ts";
 import { providerStatus as verifiedProviderStatus } from "./provider-status.ts";
 import type { ProviderStatus, LifecyclePlanRequest,LifecycleCommitRequest,LifecyclePlanView,LifecycleResult,LifecyclePageRequest,TrashRequest,TrashItem, AnnotationCreate, AnnotationPatch, AnnotationView, AnnotationStream, RevisitView, ReviewView, ReviewRequest, ReviewCondition, ReviewEvent, DocumentFilter,
@@ -248,7 +248,16 @@ export class HttpHaeryongClient implements HaeryongClient {
   questionContextStream(id:string):Promise<AnnotationStream>{return this.#savedTextStream(`/api/v1/questions/${encodeURIComponent(id)}/context`);}
   answerBodyStream(id:string):Promise<AnnotationStream>{return this.#savedTextStream(`/api/v1/answers/${encodeURIComponent(id)}/body`);}
   answerCitationStream(id:string,index:number):Promise<AnnotationStream>{if(!Number.isSafeInteger(index)||index<0)throw Error("Invalid citation index");return this.#savedTextStream(`/api/v1/answers/${encodeURIComponent(id)}/citations/${index}/source`);}
-  draftList(projectId?:string,cursor?:string):Promise<ListPage<DraftView>>{return this.#request("GET",this.#collection("/api/v1/drafts",{project_id:projectId,cursor}));}
+  draftList(projectId?:string,cursor?:string,scanJobId?:string):Promise<ListPage<DraftView>>{return this.#request("GET",this.#collection("/api/v1/drafts",{project_id:projectId,cursor,scan_job_id:scanJobId}));}
+  draftRetry(id:string,request:GenerationRequest,etag:string,key:string):Promise<GenerationAccepted>{return this.#noteWrite("POST",`/api/v1/drafts/${encodeURIComponent(id)}/retry`,request,key,{"If-Match":etag},true);}
+  draftFiles(id:string,revision:number,cursor?:string):Promise<ScanPage<DraftFileEntry>>{return this.#request("GET",this.#collection(`/api/v1/drafts/${encodeURIComponent(id)}/files`,{revision:String(revision),cursor}));}
+  draftFile(id:string,revision:number,path:string):Promise<PackageStream>{return this.#stream(`/api/v1/drafts/${encodeURIComponent(id)}/file?${new URLSearchParams({revision:String(revision),path})}`);}
+  draftRenderSessionCreate(id:string,pagePath:string,etag:string,key:string):Promise<DraftRenderSessionView>{return this.#request("POST",`/api/v1/drafts/${encodeURIComponent(id)}/render-sessions`,{page_path:pagePath},{"If-Match":etag,"Idempotency-Key":key});}
+  async draftRenderSessionRenew(id:string,sessionId:string):Promise<void>{await this.#request("POST",`/api/v1/drafts/${encodeURIComponent(id)}/render-sessions/${encodeURIComponent(sessionId)}/renew`,{});}
+  async draftRenderSessionClose(id:string,sessionId:string):Promise<void>{await this.#request("DELETE",`/api/v1/drafts/${encodeURIComponent(id)}/render-sessions/${encodeURIComponent(sessionId)}`);}
+  jobMaintenanceReport(id:string):Promise<MaintenanceReport>{return this.#request("GET",`/api/v1/jobs/${encodeURIComponent(id)}/maintenance-report`);}
+  jobMembersList(id:string,cursor?:string,impact?:"reviewed"):Promise<ScanPage<ScanMember>>{return this.#request("GET",this.#collection(`/api/v1/jobs/${encodeURIComponent(id)}/members`,{cursor,impact}));}
+  jobItemsList(id:string,cursor?:string):Promise<ScanPage<ScanItemView>>{return this.#request("GET",this.#collection(`/api/v1/jobs/${encodeURIComponent(id)}/items`,{cursor}));}
   draftGet(id:string):Promise<DraftView>{return this.#request("GET",`/api/v1/drafts/${encodeURIComponent(id)}`);}
   draftHistory(id:string,cursor?:string):Promise<ListPage<DraftView>>{return this.#request("GET",this.#collection(`/api/v1/drafts/${encodeURIComponent(id)}/history`,{cursor}));}
   draftPatch(id:string,body:DraftPatch,etag:string,key:string):Promise<DraftView>{return this.#noteWrite("PATCH",`/api/v1/drafts/${encodeURIComponent(id)}`,body,key,{"If-Match":etag});}
@@ -385,8 +394,8 @@ export class HttpHaeryongClient implements HaeryongClient {
     return this.#request("GET", this.#collection(`/api/v1/versions/${encodeURIComponent(versionId)}/assessments`, params));
   }
 
-  assessmentCoverage(versionId: string, coverageSetId: string, cursor?: string, attemptRunId?: string): Promise<ListPage<CoverageUnit>> {
-    return this.#request("GET", this.#collection(`/api/v1/versions/${encodeURIComponent(versionId)}/assessments/coverage`, { coverage_set_id: coverageSetId, ...(attemptRunId === undefined ? {} : { attempt_run_id: attemptRunId }), cursor }));
+  assessmentCoverage(versionId: string, coverageSetId: string, cursor?: string, attemptRunId?: string, scanJobId?: string): Promise<ListPage<CoverageUnit>> {
+    return this.#request("GET", this.#collection(`/api/v1/versions/${encodeURIComponent(versionId)}/assessments/coverage`, { coverage_set_id: coverageSetId, ...(attemptRunId === undefined ? {} : { attempt_run_id: attemptRunId }), ...(scanJobId === undefined ? {} : { scan_job_id: scanJobId }), cursor }));
   }
 
   renderBootstrap(versionId: string, pagePath?: string): Promise<RenderBootstrapView> {
@@ -419,9 +428,9 @@ export class HttpHaeryongClient implements HaeryongClient {
   trashList(request:TrashRequest={}):Promise<ListPage<TrashItem>>{return this.#request("GET",this.#collection("/api/v1/trash",{cursor:request.cursor,limit:request.limit===undefined?undefined:String(request.limit),project_id:request.project_id}));}
   revisitGet(id:string):Promise<RevisitView>{return this.#request("GET",`/api/v1/documents/${encodeURIComponent(id)}/revisit`);}
   revisitPut(id:string,flag:boolean,condition:ReviewCondition,key:string):Promise<RevisitView>{return this.#noteWrite("PUT",`/api/v1/documents/${encodeURIComponent(id)}/revisit`,{flag},key,"ifMatch" in condition?{"If-Match":condition.ifMatch}:{"If-None-Match":"*"});}
-  #noteWrite<T>(method:string,path:string,body:unknown,key:string,conditions:Record<string,string>={}):Promise<T>{
+  #noteWrite<T>(method:string,path:string,body:unknown,key:string,conditions:Record<string,string>={},acceptCreatedJob=false):Promise<T>{
     const era=this.#era;
-    return sourceWrite<T>(key,async()=>{const r=await this.#exchange(method,path,body,{"Idempotency-Key":key,...conditions});return {kind:r.status===202?"accepted":"committed",body:r.data};},id=>{if(era!==this.#era)throw new StaleResponseError();return this.operation(id);});
+    return sourceWrite<T>(key,async()=>{const r=await this.#exchange(method,path,body,{"Idempotency-Key":key,...conditions});return {kind:r.status===202?"accepted":"committed",body:r.data};},id=>{if(era!==this.#era)throw new StaleResponseError();return this.operation(id);},acceptCreatedJob);
   }
   annotationBodyStream(id:string,revision:number):Promise<AnnotationStream>{return this.#annotationStream(id,revision,"body");}
   annotationContextStream(id:string,revision:number):Promise<AnnotationStream>{return this.#annotationStream(id,revision,"context");}

@@ -101,18 +101,38 @@ func (s *ReaderService) generationOperation(operation string, payload json.RawMe
 			s.receipt(operation, map[string]any{"status": result.status})
 		}
 		return decision(result)
+	case "draftRetry":
+		var in struct {
+			ID          string          `json:"draft_id"`
+			Request     json.RawMessage `json:"request"`
+			ETag        string          `json:"etag"`
+			OperationID string          `json:"operation_id"`
+		}
+		if e := decodeGenerationPayload(payload, &in, "draft_id", "request", "etag", "operation_id"); e != nil {
+			return nil, e
+		}
+		request, e := generation.DecodeRequest(bytes.NewReader(in.Request))
+		if e != nil || !generationID.MatchString(in.ID) || !generationID.MatchString(in.OperationID) || !generationETag.MatchString(in.ETag) || !generationID.MatchString(request.ProjectID) || request.DocumentID != nil && !generationID.MatchString(*request.DocumentID) || request.Intent != "draft" || request.FindingID == "" || request.FindingRevision == nil || *request.FindingRevision < 1 || !request.BasePresent {
+			return nil, generationInvalid()
+		}
+		result := s.request("POST", "/api/v1/drafts/"+url.PathEscape(in.ID)+"/retry", nil, map[string]string{"Idempotency-Key": in.OperationID, "If-Match": in.ETag}, in.Request, auth)
+		if result.werr == nil {
+			s.receipt(operation, map[string]any{"status": result.status})
+		}
+		return decision(result)
 	case "draftList":
 		var in struct {
 			Project string `json:"project_id"`
 			Cursor  string `json:"cursor"`
+			ScanID  string `json:"scan_job_id"`
 		}
 		if e := decodeGenerationPayload(payload, &in); e != nil {
 			return nil, e
 		}
-		if in.Project != "" && !generationID.MatchString(in.Project) {
+		if in.Project != "" && !generationID.MatchString(in.Project) || in.ScanID != "" && !generationID.MatchString(in.ScanID) {
 			return nil, generationInvalid()
 		}
-		return plain(s.request("GET", "/api/v1/drafts", collection(map[string]string{"project_id": in.Project, "cursor": in.Cursor}), nil, nil, auth))
+		return plain(s.request("GET", "/api/v1/drafts", collection(map[string]string{"project_id": in.Project, "cursor": in.Cursor, "scan_job_id": in.ScanID}), nil, nil, auth))
 	case "draftGet", "draftHistory":
 		// Get has no cursor field; each operation has its own exact shape.
 		var id, cursor string

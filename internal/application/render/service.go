@@ -68,6 +68,8 @@ type Binding struct {
 	ContentSetID  string
 	PayloadSHA256 string
 	Origin        string
+	DraftID       string
+	DraftRevision int64
 }
 
 // Server serves one renderer origin; product wiring supplies the HTTP
@@ -142,6 +144,7 @@ type delivery struct {
 	PrincipalID     string
 	Generation      string
 	TrashGeneration int64
+	DraftLifecycle  map[string]int64
 	LeaseExpires    time.Time
 	closed          bool
 	offer           *handoff
@@ -163,6 +166,7 @@ type snapshot struct {
 	principalID     string
 	generation      string
 	trashGeneration int64
+	draftLifecycle  map[string]int64
 	leaseExpires    time.Time
 	closed          bool
 }
@@ -189,6 +193,7 @@ func (d *delivery) copy() snapshot {
 		leaseExpires:    d.LeaseExpires,
 		closed:          d.closed,
 		trashGeneration: d.TrashGeneration,
+		draftLifecycle:  d.DraftLifecycle,
 	}
 }
 
@@ -368,6 +373,10 @@ func (s *Service) Open(ctx context.Context, token, key, versionID string) (domai
 // OpenWithIngress performs a render-session open under the trusted ingress
 // context supplied by product wiring.
 func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID string, ingress Ingress) (domain.Response, error) {
+	return s.open(ctx, token, key, versionID, ingress, nil)
+}
+
+func (s *Service) open(ctx context.Context, token, key, versionID string, ingress Ingress, candidate *draftSelection) (domain.Response, error) {
 	if !validOperationKey(key) {
 		return domain.Response{}, sec.ErrInvalid
 	}
@@ -376,6 +385,13 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 		return domain.Response{}, err
 	}
 	preconditions := map[string]string{}
+	target := "/api/v1/versions/" + versionID + "/render-sessions"
+	var requestBody []byte
+	if candidate != nil {
+		target = "/api/v1/drafts/" + candidate.ID + "/render-sessions"
+		preconditions["if-match"] = candidate.ETag
+		requestBody, _ = json.Marshal(map[string]string{"page_path": candidate.Page})
+	}
 	authority := s.auth.Authority(token)
 	if ingress.Remote {
 		var preMapping appconfig.RendererMapping
@@ -387,11 +403,11 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 			if err := s.auth.Authority(token).AuthorizeWrite(ctx, tx, domain.Request{
 				Key:    domain.OperationKey{PrincipalID: writer.PrincipalID, OperationID: key},
 				Method: "POST",
-				Target: "/api/v1/versions/" + versionID + "/render-sessions",
+				Target: target, Body: requestBody,
 			}); err != nil {
 				return err
 			}
-			if _, err := visibleVersion(tx, versionID); err != nil {
+			if _, _, err := renderTarget(tx, versionID, candidate); err != nil {
 				return err
 			}
 			var routeErr error
@@ -408,11 +424,9 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 		if err != nil {
 			return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
 		}
-		preconditions = map[string]string{
-			"ingress_mode":    "remote",
-			"parent_origin":   canonicalParent,
-			"delivery_origin": canonicalDelivery,
-		}
+		preconditions["ingress_mode"] = "remote"
+		preconditions["parent_origin"] = canonicalParent
+		preconditions["delivery_origin"] = canonicalDelivery
 		authority = remoteOpenAuthority{
 			base:         s.auth.Authority(token),
 			service:      s,
@@ -422,17 +436,13 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 			wantUpstream: preMapping.Upstream,
 		}
 	}
-	request := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key}, Method: "POST", Target: "/api/v1/versions/" + versionID + "/render-sessions", Preconditions: preconditions}
+	request := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key}, Method: "POST", Target: target, Body: requestBody, Preconditions: preconditions}
 	return app.Execute(ctx, s.store, authority, request, nil, func(tx app.WriteTx, receipt domain.Receipt) (domain.Response, error) {
 		writer, err := s.auth.AuthenticateWrite(ctx, tx, token)
 		if err != nil {
 			return domain.Response{}, err
 		}
-		version, err := tx.PublishedVersion(versionID)
-		if err != nil {
-			return domain.Response{}, err
-		}
-		document, err := tx.Document(version.DocumentID)
+		version, document, err := renderTarget(tx, versionID, candidate)
 		if err != nil {
 			return domain.Response{}, err
 		}
@@ -523,13 +533,31 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 		}
 		origin := origins.Origin(record.Port)
 		binding := Binding{LibraryID: library.ID, VersionID: version.ID, DocumentID: version.DocumentID, ContentSetID: version.ContentSetID, PayloadSHA256: version.PayloadSHA, Origin: origin}
+		if candidate != nil {
+			binding.DraftID = candidate.ID
+			binding.DraftRevision = candidate.Revision
+		}
 		if err := s.ensureListener(binding, remoteOrigin, remoteParent); err != nil {
 			// The reservation stays recorded and sticky; only the bind failed.
 			return domain.Response{}, err
 		}
-		lifecycle, err := tx.LifecycleDocument(document.ID)
-		if err != nil {
-			return domain.Response{}, err
+		trashGeneration := int64(0)
+		var draftLifecycle map[string]int64
+		if candidate != nil {
+			d, err := app.DraftCandidate(tx, candidate.ID, candidate.Revision)
+			if err != nil {
+				return domain.Response{}, err
+			}
+			draftLifecycle, err = app.DraftCandidateLifecycle(tx, d)
+			if err != nil {
+				return domain.Response{}, err
+			}
+		} else {
+			lifecycle, err := tx.LifecycleDocument(document.ID)
+			if err != nil {
+				return domain.Response{}, err
+			}
+			trashGeneration = lifecycle.TrashGeneration
 		}
 		deliveryOrigin := origin
 		parentOrigin := s.ManagementOrigin()
@@ -553,7 +581,7 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 		} else {
 			upstreamOrigin = origin
 		}
-		view, err := s.newDelivery(writer, binding, deliveryOrigin, parentOrigin, upstreamOrigin, ingress.Remote, library.RuntimeGeneration, lifecycle.TrashGeneration)
+		view, err := s.newDelivery(writer, binding, deliveryOrigin, parentOrigin, upstreamOrigin, ingress.Remote, library.RuntimeGeneration, trashGeneration, draftLifecycle)
 		if err != nil {
 			return domain.Response{}, err
 		}
@@ -579,6 +607,17 @@ func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID str
 		})
 		if err != nil {
 			return domain.Response{}, err
+		}
+		if candidate != nil {
+			var fields map[string]any
+			if err := json.Unmarshal(body, &fields); err != nil {
+				return domain.Response{}, err
+			}
+			fields["draft_id"], fields["revision"], fields["page_path"] = candidate.ID, candidate.Revision, candidate.Page
+			body, err = json.Marshal(fields)
+			if err != nil {
+				return domain.Response{}, err
+			}
 		}
 		return domain.Response{Status: 201, Body: body}, nil
 	})
@@ -903,8 +942,13 @@ const (
 func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) authorityCheck {
 	var check authorityCheck
 	err := s.store.Write(ctx, func(tx app.WriteTx) error {
-		err := s.auth.DeliveryAuthorityCurrent(ctx, tx, current.authorityKind, current.ownerSession, current.principalID, current.binding.VersionID)
-		if err == nil {
+		var err error
+		if current.binding.DraftID != "" {
+			err = s.draftAuthorityCurrent(tx, current)
+		} else {
+			err = s.auth.DeliveryAuthorityCurrent(ctx, tx, current.authorityKind, current.ownerSession, current.principalID, current.binding.VersionID)
+		}
+		if err == nil && current.binding.DraftID == "" {
 			d, e := tx.LifecycleDocument(current.binding.DocumentID)
 			err = e
 			if err == nil && d.TrashGeneration != current.trashGeneration {
@@ -998,7 +1042,7 @@ func (s *Service) ConsumeHandoff(ctx context.Context, versionID, origin, secret 
 	return &DeliveryView{ID: current.ID, VersionID: current.binding.VersionID, Origin: current.deliveryOrigin, OwnerSession: current.ownerSession, PrincipalID: current.principalID}, nil
 }
 
-func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOrigin, parentOrigin, upstreamOrigin string, remote bool, generation string, trashGeneration int64) (openView, error) {
+func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOrigin, parentOrigin, upstreamOrigin string, remote bool, generation string, trashGeneration int64, draftLifecycle map[string]int64) (openView, error) {
 	id := randomUUID()
 	// The stored hash is over the SAME cookie secret issued at handoff.
 	cookieSecret, secretHash := randomToken()
@@ -1022,6 +1066,7 @@ func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOr
 		PrincipalID:     writer.PrincipalID,
 		Generation:      generation,
 		TrashGeneration: trashGeneration,
+		DraftLifecycle:  draftLifecycle,
 		LeaseExpires:    now.Add(s.opts.Lease),
 		offer:           &handoff{secretHash: handoffHash, value: handoffSecret, ExpiresAt: now.Add(s.opts.HandoffTTL)},
 	}

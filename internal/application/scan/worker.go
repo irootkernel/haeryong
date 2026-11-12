@@ -16,12 +16,13 @@ import (
 )
 
 type Worker struct {
-	Store    app.Store
-	Bytes    search.ObjectReader
-	Sources  *source.Service
-	Identity func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
-	Now      func() time.Time
-	StepHook func(jobID, stage string)
+	Store     app.Store
+	Bytes     search.ObjectReader
+	Sources   *source.Service
+	Identity  func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
+	Now       func() time.Time
+	StepHook  func(jobID, stage string)
+	AutoDraft func(context.Context, string, string) error
 }
 
 func NewWorker(store app.Store, bytes search.ObjectReader) *Worker {
@@ -129,6 +130,9 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 
 	if !run.EnumerationComplete {
 		return w.stepInventory(ctx, j)
+	}
+	if handled, err := w.processPolicyDrafts(ctx, j); err != nil || handled {
+		return err
 	}
 	return w.stepInspectAndRepair(ctx, j)
 }
@@ -301,6 +305,24 @@ func (w *Worker) cancelActiveRepairChildren(tx app.WriteTx, scanJobID, reason, n
 	for _, m := range mIntents {
 		if err := cancelChildID(m.JobID); err != nil {
 			return err
+		}
+	}
+	after := ""
+	for {
+		links, err := tx.GenerationLinks(scanJobID, after, 256)
+		if err != nil {
+			return err
+		}
+		for _, link := range links {
+			after = link.DraftID
+			if link.AdmissionKind == "scan_policy" {
+				if err := cancelChildID(link.JobID); err != nil {
+					return err
+				}
+			}
+		}
+		if len(links) < 256 {
+			break
 		}
 	}
 	afterOrd := 0

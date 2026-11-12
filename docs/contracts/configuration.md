@@ -92,6 +92,18 @@ Ordinary transactional edge/backlink consistency never depends on a scan setting
 
 content_generation is disabled/propose/draft. Disabled starts no maintenance generation. Propose stores a scope/reason/evidence finding for owner decision without creating a generation attempt. Draft may start generation within the captured approved source/provider/output scope and budget, and retains an unpublished candidate; it cannot publish it. Missing required authority or capability produces a visible blocked finding/job instead of automatic expansion. There is no maintenance auto-publish mode. Explicit owner generation/import is a separate operation. Automatic policy cannot write personal review or expand source disclosure or billing mode by itself. Auto freshness retains its configurable meaning, including scoped aligned assessments when policy permits them; it never implies owner Reviewed or global correctness.
 
+The manual scan's existing dispatcher implements draft-mode children under the
+captured policy and current stricter limits. Child settlement precedes parent
+completion; no scheduler or automatic publication is added. Explicit owner
+selected-finding generation and new-linked Retry are separate operations, including
+when maintenance generation is disabled. A completed scan supplies provenance,
+not a renewed automatic clock or attempt allowance. Current source/provider
+authority still applies to every new request. An automatic admission refusal
+remains inspectable without consuming an otherwise authorized explicit owner
+Create. Workflow automatic generation requires the accepted issuer-selected
+mutation project and generation action, restricted by the current workflow;
+read-project unions and owner credentials cannot supply missing authority.
+
 Project, source roots, provider and disclosure choices are selected once and reused within their configured scope. Routine source reads and already approved provider work do not trigger per-read approval. Project overrides can narrow scopes/budgets/action modes; a package or generated script cannot change owner settings. Managed workflow credentials carry only their configured publication/read/job scope and do not carry personal review or purge authority.
 
 source.default_retention uses reference_only/selected_snapshot. A reference/digest is not retained bytes. Active job pins protect only permitted retained or execution-temporary objects that actually exist; they do not turn reference-only sources into permanent snapshots. If requested pinned/current bytes are unavailable, pause/fail or report unable_to_verify; explanation-only commentary cannot claim the requested source was checked. Execution-temporary capture is bounded to the job and cleaned once safe. Permanent selected snapshots follow the remembered owner retention choice.

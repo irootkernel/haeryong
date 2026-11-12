@@ -232,6 +232,16 @@
       "id": "CP02",
       "test_prefix": "test_local_copy_request_has_one_explicit_selector_and_no_generic_host_read",
       "scope": "TASK-005-05 additive host-local copy/status synthetic schema fixtures; not production execution proof"
+    },
+    {
+      "id": "MW06-SNAPSHOT",
+      "test_prefix": "test_task06_measured_and_legacy_snapshot_contracts",
+      "scope": "TASK-008-06 closed measured/legacy report DTO contract; synthetic fixtures only, not runtime evidence"
+    },
+    {
+      "id": "MW06-GENERATION",
+      "test_prefix": "test_task06_full_generation_and_retry_requests_are_closed",
+      "scope": "TASK-008-06 finding-bound generation and full explicit linked Retry request shapes; no authority or provider model substitute"
     }
   ],
   "source_owners": [

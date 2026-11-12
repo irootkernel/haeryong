@@ -891,14 +891,22 @@ export interface GenerationRequest {
  project_id:string;document_id:string|null;base_version_id?:string|null;intent:"publish"|"draft";
  prompt?:string;body_ref?:BodyReference;title?:string;provider_id?:string;model?:string;effort?:string;
  source_selection:GenerationSourceSelection;explanation_references?:GenerationReference[];
+ finding_id?:string;expected_finding_revision?:number;
 }
 export interface GenerationAccepted {operation_id:string;job_id:string;draft_id:string;intent:"publish"|"draft";job_url:string}
 export interface DraftView {
  draft_id:string;project_id:string;document_id:string|null;base_version_id:string|null;job_id:string;
  state:"preparing"|"ready"|"published"|"rejected"|"failed";intent:"draft"|"publish";revision:number;
  created_at:string;updated_at:string;payload_sha256:string|null;metadata_sha256:string|null;
- published_version_id:string|null;failure_reason:string|null;etag:string;
+ published_version_id:string|null;failure_reason:string|null;etag:string;generation_link?:DraftLineage;
 }
+export interface DraftLineage {finding_id:string;finding_revision:number;scan_job_id:string;admission_kind:"scan_policy"|"owner_selected"|"owner_retry";root_draft_id:string;predecessor_draft_id:string|null}
+export interface DraftFileEntry {path:string;kind:"file"|"directory"|"symlink";byte_size:string;bytes_sha256?:string;link_target?:string;media_type?:string;preview:"html"|"download"|"unavailable"}
+export interface DraftRenderSessionView extends RenderSessionView {draft_id:string;revision:number;page_path:string}
+export interface ScanPage<T> extends ListPage<T> {etag:string}
+export interface ScanMember {ordinal:number;availability:string;project_id:string|null;document_id:string|null;version_id:string|null;exclusion_reason:string|null;materialized_units:number;required_units:number;enumeration_state:string;coverage:FreshnessCoverage|null;reviewed_impact:{kind:string;finding_id:string|null;assessment_id:string|null;draft_id:string|null}[]}
+export interface ScanItemView {ordinal:number;availability:string;unit_kind:string;version_id:string|null;page_path:string|null;region_id:string|null;state:string;reason:string|null;finding_id:string|null}
+export interface MaintenanceReport {job_id:string;run_snapshot:Record<string,unknown> & {drafts:number;affected_reviewed_versions:number;provider_attempts:number};snapshot_basis:{kind:"progress"|"terminal"|"legacy_unmeasured";as_of:string|null;run_revision:number;metric_known:Record<string,boolean>};current:{as_of:string;basis:string;drafts:number;drafts_by_state:Record<string,number>;drafts_by_admission:Record<string,number>;provider_attempts:number;automatic_attempts:number;explicit_attempts:number;usage:unknown|null;affected_reviewed_versions:number};members_url:string;items_url:string;findings_url:string;drafts_url:string;etag:string}
 export type DraftPatch={action:"reject"}|{action:"replace";upload_id:string;metadata_ref?:BodyReference};
 
 export interface QuestionRequest {
@@ -1057,8 +1065,17 @@ export interface HaeryongClient {
   answerCitationStream(id:string,index:number):Promise<AnnotationStream>;
   retainedSourceReads(projectId:string,sourceId:string,cursor?:string):Promise<ListPage<RetainedSourceRead>>;
   generationStart(request:GenerationRequest,operationId:string):Promise<GenerationAccepted>;
-  draftList(projectId?:string,cursor?:string):Promise<ListPage<DraftView>>;
+  draftList(projectId?:string,cursor?:string,scanJobId?:string):Promise<ListPage<DraftView>>;
   draftGet(id:string):Promise<DraftView>;
+  draftRetry(id:string,request:GenerationRequest,etag:string,operationId:string):Promise<GenerationAccepted>;
+  draftFiles(id:string,revision:number,cursor?:string):Promise<ScanPage<DraftFileEntry>>;
+  draftFile(id:string,revision:number,path:string):Promise<PackageStream>;
+  draftRenderSessionCreate(id:string,pagePath:string,etag:string,operationId:string):Promise<DraftRenderSessionView>;
+  draftRenderSessionRenew(id:string,sessionId:string):Promise<void>;
+  draftRenderSessionClose(id:string,sessionId:string):Promise<void>;
+  jobMaintenanceReport(jobId:string):Promise<MaintenanceReport>;
+  jobMembersList(jobId:string,cursor?:string,impact?:"reviewed"):Promise<ScanPage<ScanMember>>;
+  jobItemsList(jobId:string,cursor?:string):Promise<ScanPage<ScanItemView>>;
   draftHistory(id:string,cursor?:string):Promise<ListPage<DraftView>>;
   draftPatch(id:string,body:DraftPatch,etag:string,operationId:string):Promise<DraftView>;
   draftPublish(id:string,etag:string,operationId:string):Promise<DraftView>;
@@ -1105,7 +1122,7 @@ export interface HaeryongClient {
   versionEvidence(versionId: string, evidenceId: string): Promise<EvidenceItemView>;
   evidenceVerifications(versionId: string, evidenceId: string, cursor?: string): Promise<ListPage<VerificationRecord>>;
   versionAssessments(versionId: string, filter?: AssessmentFilter & { cursor?: string }): Promise<AssessmentsView>;
-  assessmentCoverage(versionId: string, coverageSetId: string, cursor?: string, attemptRunId?: string): Promise<ListPage<CoverageUnit>>;
+  assessmentCoverage(versionId: string, coverageSetId: string, cursor?: string, attemptRunId?: string, scanJobId?: string): Promise<ListPage<CoverageUnit>>;
   renderBootstrap(versionId: string, pagePath?: string): Promise<RenderBootstrapView>;
   renderSessionOpen(versionId: string, operationId: string): Promise<RenderSessionView>;
   renderSessionRenew(versionId: string, sessionId: string): Promise<void>;

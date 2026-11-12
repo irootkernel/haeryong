@@ -1,6 +1,6 @@
 import type { DispatchAuthority, ShellController } from "../../client/controller.ts";
 import { ApiError, DispatchBlockedError, StaleResponseError } from "../../client/types.ts";
-import type { ApplicableFreshness, AssessmentRecord, AssessmentsView, ConfigurationView, CoverageUnit, FindingStatus, FindingView, HaeryongClient, JobFindingsFilter, JobView, ListPage, ProjectView, ScanAccepted, ScanRequest } from "../../client/types.ts";
+import type { ApplicableFreshness, AssessmentRecord, AssessmentsView, ConfigurationView, CoverageUnit, MaintenanceReport, ScanMember, ScanItemView, DraftView, FindingStatus, FindingView, HaeryongClient, JobFindingsFilter, JobView, ListPage, ProjectView, ScanAccepted, ScanRequest } from "../../client/types.ts";
 import { coverageUnitsParams } from "./evidence-view.ts";
 import { pinnedReaderURL, UUID } from "../routes.ts";
 
@@ -135,7 +135,7 @@ class Pages<T> {
     } catch (error) {
       if (current()) {
         if (accessError(error)) this.fence.denied();
-        else { this.#failedRefresh = refresh; this.state = { ...before, loading: false, error: problem(error) }; this.changed(); }
+        else { this.#failedRefresh = refresh || error instanceof ApiError&&[400,409,410,412].includes(error.status); this.state = { ...before, loading: false, error: problem(error) }; this.changed(); }
       } else if (run === this.#request) {
         this.state = { ...before, loading: false }; this.changed();
       }
@@ -145,6 +145,15 @@ class Pages<T> {
 }
 
 export class MaintenanceState {
+  readonly members: Pages<ScanMember>;
+  readonly reviewedMembers: Pages<ScanMember>;
+  readonly items: Pages<ScanItemView>;
+  readonly drafts: Pages<DraftView>;
+  readonly memberCoverage=new Map<number,Pages<CoverageUnit>>();
+  report:MaintenanceReport|null=null;
+  reportError:string|null=null;
+  reportLoading=false;
+  #reportRequest=0;
   readonly jobs: Pages<JobView>;
   readonly findings: Pages<FindingView>;
   readonly projects: Pages<ProjectView>;
@@ -173,6 +182,10 @@ export class MaintenanceState {
     this.controller = controller; this.jobId = jobId;
     this.#fence = new ReadFence(controller, () => this.clearProtected());
     this.#authority = controller.captureDispatchAuthority();
+    this.members=new Pages(this.#fence,this.#emit,(client,cursor)=>client.jobMembersList(jobId!,cursor??undefined),row=>String(row.ordinal));
+    this.reviewedMembers=new Pages(this.#fence,this.#emit,(client,cursor)=>client.jobMembersList(jobId!,cursor??undefined,"reviewed"),row=>String(row.ordinal));
+    this.items=new Pages(this.#fence,this.#emit,(client,cursor)=>client.jobItemsList(jobId!,cursor??undefined),row=>String(row.ordinal));
+    this.drafts=new Pages(this.#fence,this.#emit,(client,cursor)=>client.draftList(undefined,cursor??undefined,jobId),row=>row.draft_id);
     this.jobs = new Pages(this.#fence, this.#emit, async (client, cursor) => {
       if (!client.jobsList || cursor !== null) throw new Error("이 서비스는 작업 목록의 다음 페이지 조회를 제공하지 않습니다.");
       const page = await client.jobsList();
@@ -203,7 +216,7 @@ export class MaintenanceState {
   subscribe(listener: () => void) { this.#listeners.add(listener); return () => { this.#listeners.delete(listener); }; }
   #emit = () => { for (const listener of this.#listeners) listener(); };
   snapshot() {
-    return { jobs: this.jobs.state, findings: this.findings.state, projects: this.projects.state,
+    return { report:this.report,reportError:this.reportError,reportLoading:this.reportLoading,memberCoverage:Object.fromEntries([...this.memberCoverage].map(([id,page])=>[id,page.state])),members:this.members.state,reviewedMembers:this.reviewedMembers.state,items:this.items.state,drafts:this.drafts.state,jobs: this.jobs.state, findings: this.findings.state, projects: this.projects.state,
       job: this.job, jobLoading: this.jobLoading, jobError: this.jobError, configuration: this.configuration,
       optionsError: this.optionsError, optionsLoading: this.optionsLoading, scanBusy: this.scanBusy,
       scanError: this.scanError, accepted: this.accepted, unconfirmedOperation: this.unconfirmedOperation,
@@ -212,6 +225,7 @@ export class MaintenanceState {
   dispose() { this.#off?.(); this.#off = null; this.#fence.disposed = true; this.#fence.retire(); this.#listeners.clear(); }
   clearProtected() {
     this.#fence.retire(); this.#jobRequest++; this.#optionsRequest++;
+    this.#reportRequest++;this.report=null;this.reportError=null;this.reportLoading=false;this.members.clear();this.memberCoverage.forEach(page=>page.clear());this.memberCoverage.clear();this.reviewedMembers.clear();this.items.clear();this.drafts.clear();
     this.jobs.clear(); this.findings.clear(); this.projects.clear(); this.job = null;
     this.configuration = null; this.accepted = null; this.jobLoading = false; this.optionsLoading = false;
     this.jobError = null; this.optionsError = null; this.scanError = null; this.scanBusy = false;
@@ -225,7 +239,27 @@ export class MaintenanceState {
     if (this.controller.state.capabilities?.features.scans !== true) return;
     this.accessLost = false;
     if (!this.jobId) return this.jobs.refresh(passive, rethrow);
-    await Promise.all([this.#loadJob(passive, rethrow), this.findings.refresh(passive, rethrow)]);
+    await Promise.all([this.#loadJob(passive, rethrow),this.loadReport(passive,rethrow), this.findings.refresh(passive, rethrow),...(this.members.state.loadedPages?[this.members.refresh(passive,rethrow)]:[]),...(this.reviewedMembers.state.loadedPages?[this.reviewedMembers.refresh(passive,rethrow)]:[]),...(this.items.state.loadedPages?[this.items.refresh(passive,rethrow)]:[]),...(this.drafts.state.loadedPages?[this.drafts.refresh(passive,rethrow)]:[])]);
+  }
+  async loadMemberCoverage(member:ScanMember){
+    if(!member.version_id||!member.coverage)throw new Error("조회 가능한 고정 커버리지가 없습니다.");
+    const version=member.version_id,coverage=member.coverage;
+    const locator=coverageUnitsParams(coverage.units_url,version,coverage.coverage_set_id,this.controller.client.publicOrigin??null);
+    if(!locator||locator.scanJobId!==this.jobId||locator.attemptRunId!==undefined)throw new Error("정확한 고정 커버리지 주소를 확인하지 못했습니다.");
+    let pages=this.memberCoverage.get(member.ordinal);
+    if(!pages){pages=new Pages(this.#fence,this.#emit,(client,cursor)=>client.assessmentCoverage(version,locator.coverageSetId,cursor??undefined,undefined,locator.scanJobId),unit=>JSON.stringify([unit.kind,unit.page_path,unit.region_id]));this.memberCoverage.set(member.ordinal,pages);}
+    await pages.more();
+  }
+  async loadReport(passive=false,rethrow=false){
+    let ticket:ReadTicket;try{ticket=this.#fence.capture();}catch(error){if(rethrow)throw error;return;}
+    const seq=++this.#reportRequest;this.reportLoading=true;this.reportError=null;this.#emit();
+    try{
+      const report=await (passive?this.controller.passiveClient:this.controller.client).jobMaintenanceReport(this.jobId!);
+      if(seq!==this.#reportRequest||!this.#fence.current(ticket))throw new StaleResponseError();
+      if(report.job_id!==this.jobId)throw new Error("다른 스캔의 보고서를 적용하지 않았습니다.");
+      this.report=report;
+    }catch(error){if(seq===this.#reportRequest&&this.#fence.current(ticket)){if(accessError(error))this.clearProtected();else this.reportError=problem(error);}if(rethrow)throw error;}
+    finally{if(seq===this.#reportRequest){this.reportLoading=false;this.#emit();}}
   }
   async #loadJob(passive: boolean, rethrow: boolean) {
     let ticket: ReadTicket;

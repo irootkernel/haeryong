@@ -24,17 +24,25 @@ func (h *handler) generationRoutes(w http.ResponseWriter, r *http.Request, token
 	if h.generation == nil || path != "generations" && path != "drafts" && !strings.HasPrefix(path, "drafts/") {
 		return false
 	}
+	if len(parts) >= 3 && parts[0] == "drafts" && (parts[2] == "files" || parts[2] == "file" || parts[2] == "render-sessions") {
+		if h.preview == nil {
+			fail(w, domain.ErrFeatureNotReady)
+		} else {
+			h.preview.ServeHTTP(w, r)
+		}
+		return true
+	}
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
 	if isRead && parts[0] == "drafts" {
 		var value any
 		var err error
 		switch {
 		case len(parts) == 1:
-			if !only(q, "project_id", "cursor") || q.Has("project_id") && q.Get("project_id") == "" || q.Has("cursor") && q.Get("cursor") == "" {
+			if !only(q, "project_id", "cursor", "scan_job_id") || q.Has("project_id") && q.Get("project_id") == "" || q.Has("cursor") && q.Get("cursor") == "" {
 				fail(w, session.ErrInvalid)
 				return true
 			}
-			value, err = h.core.DraftPage(r.Context(), token, q.Get("project_id"), q.Get("cursor"))
+			value, err = h.core.DraftPage(r.Context(), token, q.Get("project_id"), q.Get("cursor"), q.Get("scan_job_id"))
 		case len(parts) == 2:
 			if !only(q) {
 				fail(w, session.ErrInvalid)
@@ -75,7 +83,7 @@ func (h *handler) generationRoutes(w http.ResponseWriter, r *http.Request, token
 		}
 		return true
 	}
-	mutation := path == "generations" && r.Method == http.MethodPost || len(parts) == 2 && parts[0] == "drafts" && r.Method == http.MethodPatch || len(parts) == 3 && parts[0] == "drafts" && parts[2] == "publish" && r.Method == http.MethodPost
+	mutation := path == "generations" && r.Method == http.MethodPost || len(parts) == 2 && parts[0] == "drafts" && r.Method == http.MethodPatch || len(parts) == 3 && parts[0] == "drafts" && (parts[2] == "publish" || parts[2] == "retry") && r.Method == http.MethodPost
 	if !mutation {
 		fail(w, domain.ErrNotFound)
 		return true
@@ -114,6 +122,16 @@ func (h *handler) generationRoutes(w http.ResponseWriter, r *http.Request, token
 	}
 	if !draftValidator.MatchString(etag) {
 		fail(w, session.ErrInvalid)
+		return true
+	}
+	if len(parts) == 3 && parts[2] == "retry" {
+		input, err := generation.DecodeRequest(r.Body)
+		if err != nil {
+			fail(w, err)
+			return true
+		}
+		response, err := h.generation.Retry(r.Context(), token, key, parts[1], etag, input)
+		durable(w, response, err)
 		return true
 	}
 	if len(parts) == 3 {

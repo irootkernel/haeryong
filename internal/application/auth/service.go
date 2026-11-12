@@ -840,7 +840,11 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 				}
 			}
 		}
-		if data.VersionID != "" {
+		candidate, err := candidateRenderResponse(tx, record, r, response, data.VersionID)
+		if err != nil {
+			return err
+		}
+		if data.VersionID != "" && !candidate {
 			if err := visibleTarget(tx, "/api/v1/versions/"+data.VersionID); err != nil {
 				return err
 			}
@@ -1057,53 +1061,9 @@ func (s *Service) AuthenticateWrite(ctx context.Context, tx app.WriteTx, token s
 // version to remain published under a non-trash lifecycle. Definitive
 // denials use the ordinary nondisclosing errors; anything else is transient.
 func (s *Service) DeliveryAuthorityCurrent(ctx context.Context, tx app.WriteTx, kind, authorityID, principalID, versionID string) error {
-	state, err := tx.AuthState()
+	scope, err := s.deliveryScopeCurrent(tx, kind, authorityID, principalID)
 	if err != nil {
 		return err
-	}
-	scope := domain.CredentialScope{}
-	switch kind {
-	case "owner":
-		record, err := tx.SessionByID(authorityID)
-		if err != nil {
-			return err
-		}
-		if record.PrincipalID != principalID || record.PrincipalID != state.OwnerID {
-			return domain.ErrDenied
-		}
-		if _, err := sec.Check(record, state, s.now()); err != nil {
-			return err
-		}
-	case "workflow":
-		credential, err := tx.ScopedCredential(authorityID)
-		if err != nil {
-			return err
-		}
-		if credential.PrincipalID != principalID {
-			return domain.ErrDenied
-		}
-		principal, err := tx.WorkflowPrincipal(credential.PrincipalID)
-		if err != nil {
-			return err
-		}
-		if credential.Revoked || !principal.Active || credential.AuthEpoch != state.AuthEpoch {
-			return sec.ErrRevoked
-		}
-		if credential.ExpiresAt != nil && !s.now().Before(*credential.ExpiresAt) {
-			return sec.ErrExpired
-		}
-		for id, revision := range credential.Permissions {
-			current, err := tx.Scope(id)
-			if err != nil {
-				return err
-			}
-			if current.Project.PermissionsRevision != revision {
-				return domain.ErrDenied
-			}
-		}
-		scope = RestrictScope(credential.Scope, principal.Scope)
-	default:
-		return domain.ErrDenied
 	}
 	version, err := tx.PublishedVersion(versionID)
 	if err != nil {
@@ -1122,6 +1082,61 @@ func (s *Service) DeliveryAuthorityCurrent(ctx context.Context, tx app.WriteTx, 
 		}
 	}
 	return nil
+}
+
+// deliveryScopeCurrent shares current owner/workflow credential checks between
+// published-version and exact-draft delivery without widening captured scope.
+func (s *Service) deliveryScopeCurrent(tx app.WriteTx, kind, authorityID, principalID string) (domain.CredentialScope, error) {
+	state, err := tx.AuthState()
+	if err != nil {
+		return domain.CredentialScope{}, err
+	}
+	scope := domain.CredentialScope{}
+	switch kind {
+	case "owner":
+		scope.Kind = "owner"
+		record, err := tx.SessionByID(authorityID)
+		if err != nil {
+			return domain.CredentialScope{}, err
+		}
+		if record.PrincipalID != principalID || record.PrincipalID != state.OwnerID {
+			return domain.CredentialScope{}, domain.ErrDenied
+		}
+		if _, err := sec.Check(record, state, s.now()); err != nil {
+			return domain.CredentialScope{}, err
+		}
+	case "workflow":
+		credential, err := tx.ScopedCredential(authorityID)
+		if err != nil {
+			return domain.CredentialScope{}, err
+		}
+		if credential.PrincipalID != principalID {
+			return domain.CredentialScope{}, domain.ErrDenied
+		}
+		principal, err := tx.WorkflowPrincipal(credential.PrincipalID)
+		if err != nil {
+			return domain.CredentialScope{}, err
+		}
+		if credential.Revoked || !principal.Active || credential.AuthEpoch != state.AuthEpoch {
+			return domain.CredentialScope{}, sec.ErrRevoked
+		}
+		if credential.ExpiresAt != nil && !s.now().Before(*credential.ExpiresAt) {
+			return domain.CredentialScope{}, sec.ErrExpired
+		}
+		for id, revision := range credential.Permissions {
+			current, err := tx.Scope(id)
+			if err != nil {
+				return domain.CredentialScope{}, err
+			}
+			if current.Project.PermissionsRevision != revision {
+				return domain.CredentialScope{}, domain.ErrDenied
+			}
+		}
+		scope = RestrictScope(credential.Scope, principal.Scope)
+	default:
+		return domain.CredentialScope{}, domain.ErrDenied
+	}
+	return scope, nil
 }
 
 // personalWriteTarget identifies owner personal writes that report an exact

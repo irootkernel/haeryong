@@ -8,10 +8,10 @@ parser.add_argument('--stages',default='selfcheck,app,seed,restart,crash,evidenc
 parser.add_argument('--existing-records',type=pathlib.Path,help='Explicit saved-record campaign manifest; requires evidence-only')
 parser.add_argument('--saved-record-subset',action='store_true',help='Observe available saved cases; retain missing campaign obligations explicitly')
 parser.add_argument('--saved-browser-cli',type=pathlib.Path,help=argparse.SUPPRESS)
-parser.add_argument('--maintenance-records',type=pathlib.Path,help='Explicit Task04 saved-record Maintenance observer; requires separate runtime release')
+parser.add_argument('--maintenance-records',type=pathlib.Path,help='Explicit saved-record or Task06 finite Maintenance observer; requires separate runtime release')
 args=parser.parse_args()
 if args.maintenance_records:
- assert args.stages=='maintenance' and not args.existing_records and not args.saved_record_subset and args.provider_binary is None,'Maintenance is an exclusive explicitly released saved-record mode'
+ assert args.stages=='maintenance' and not args.existing_records and not args.saved_record_subset and args.provider_binary is None,'Maintenance is an exclusive explicitly released finite mode'
  module=pathlib.Path(__file__).resolve().with_name('maintenance_saved.py')
  spec=importlib.util.spec_from_file_location('maintenance_saved',module)
  observer=importlib.util.module_from_spec(spec);spec.loader.exec_module(observer)

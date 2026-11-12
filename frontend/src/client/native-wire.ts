@@ -215,7 +215,7 @@ export function createNativePort(wire: NativeWire): NativePort {
     }
     const value = await invoke(operation, wirePayload);
     if (operation === "packageStream") return stream(value);
-    if (operation === "fileStream") {
+    if (operation === "fileStream" || operation === "draftFile") {
       // The delivered file representation may carry its own strong validator
       // beside the stream handle. A malformed validator is dropped rather
       // than half-trusted: the download adapter then fails typed

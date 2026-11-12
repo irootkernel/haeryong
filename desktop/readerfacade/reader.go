@@ -112,6 +112,7 @@ type readerStream struct {
 	answerID     string
 	citationPath string
 	epoch        string
+	draftFile    *draftFileRef
 }
 
 type readerSubscription struct {
@@ -160,6 +161,7 @@ type ReaderService struct {
 	lastEventGen    uint64
 	lastEventCursor string
 	renders         []renderRef
+	draftRenders    []*draftRenderRef
 	diagnostics     ReceiptObserver
 	client          *http.Client
 	// M3 owner-selected filesystem handles (TASK-003-05): opaque,
@@ -605,7 +607,7 @@ func passiveAllowedOperation(operation string) bool {
 		"revisitGet", "reviewGet", "reviewHistory", "personalGet",
 		"listUploads", "uploadDetail", "uploadEntries", "uploadRanges", "uploadPins",
 		"jobGet", "verifyContextFresh", "packageStream", "fileStream",
-		"draftList", "draftGet", "draftHistory", "jobFindingsList", "jobsList", "versionRelated", "topicAssignmentsList",
+		"draftFiles", "draftFile", "draftList", "draftGet", "draftHistory", "jobFindingsList", "jobMaintenanceReport", "jobMembersList", "jobItemsList", "jobsList", "versionRelated", "topicAssignmentsList",
 		"questionList", "questionGet", "questionAnswers", "answerGet",
 		"questionTextStream", "questionContextStream", "answerBodyStream", "answerCitationStream":
 		return true
@@ -866,10 +868,14 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 		return s.findingDecisionOperation(operation, payload, auth)
 	case "jobsList", "versionRelated", "topicAssignmentsList":
 		return s.managementOperation(operation, payload, auth)
-	case "generationStart", "draftList", "draftGet", "draftHistory", "draftPatch", "draftPublish", "jobResume", "scanStart", "jobFindingsList":
+	case "jobMaintenanceReport", "jobMembersList", "jobItemsList":
+		return s.maintenanceReportOperation(operation, payload, auth)
+	case "generationStart", "draftRetry", "draftList", "draftGet", "draftHistory", "draftPatch", "draftPublish", "jobResume", "scanStart", "jobFindingsList":
 		return s.generationOperation(operation, payload, auth)
 	case "questionStart", "questionList", "questionGet", "questionAnswers", "answerGet", "questionTextStream", "questionContextStream", "answerBodyStream", "answerCitationStream":
 		return s.questionOperation(operation, payload, auth)
+	case "draftFiles", "draftFile", "draftRenderSessionCreate", "draftRenderSessionRenew", "draftRenderSessionClose":
+		return s.draftPreviewOperation(operation, payload, auth)
 	case "providerStatus":
 		var in struct{}
 		if werr := decodeReferencePayload(payload, &in); werr != nil {
@@ -1162,6 +1168,7 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 			VersionID     string `json:"version_id"`
 			CoverageSetID string `json:"coverage_set_id"`
 			AttemptRunID  string `json:"attempt_run_id"`
+			ScanJobID     string `json:"scan_job_id"`
 			Cursor        string `json:"cursor"`
 		}
 		if werr := decodePayload(payload, &in); werr != nil {
@@ -1170,7 +1177,7 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 		if in.CoverageSetID == "" {
 			return nil, &wireError{Status: 400, Code: "NATIVE_PAYLOAD_INVALID", Retryable: false}
 		}
-		return plain(s.request("GET", "/api/v1/versions/"+url.PathEscape(in.VersionID)+"/assessments/coverage", collection(map[string]string{"coverage_set_id": in.CoverageSetID, "attempt_run_id": in.AttemptRunID, "cursor": in.Cursor}), nil, nil, auth))
+		return plain(s.request("GET", "/api/v1/versions/"+url.PathEscape(in.VersionID)+"/assessments/coverage", collection(map[string]string{"coverage_set_id": in.CoverageSetID, "attempt_run_id": in.AttemptRunID, "scan_job_id": in.ScanJobID, "cursor": in.Cursor}), nil, nil, auth))
 	case "renderBootstrap":
 		var in struct {
 			VersionID string  `json:"version_id"`
@@ -1204,7 +1211,7 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 					s.mu.Lock()
 					s.renders = append(s.renders, renderRef{VersionID: in.VersionID, SessionID: session})
 					s.mu.Unlock()
-					s.receipt("renderSessionOpen", map[string]any{"version_id": in.VersionID, "session_id": session})
+					s.receipt("renderSessionOpen", map[string]any{"version_id": in.VersionID, "session_id": session, "method": "POST", "path": "/api/v1/versions/" + url.PathEscape(in.VersionID) + "/render-sessions", "status": result.status})
 				}
 			}
 		}
@@ -1230,18 +1237,18 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 			return nil, werr
 		}
 		result := s.request("POST", "/api/v1/versions/"+url.PathEscape(in.VersionID)+"/render-sessions/"+url.PathEscape(in.SessionID)+"/close", nil, nil, jsonBody(map[string]any{}), auth)
-		if result.werr == nil {
+		if result.werr == nil && result.status == http.StatusNoContent {
 			s.mu.Lock()
 			kept := s.renders[:0]
 			for _, ref := range s.renders {
-				if ref.SessionID != in.SessionID {
+				if ref.VersionID != in.VersionID || ref.SessionID != in.SessionID {
 					kept = append(kept, ref)
 				}
 			}
 			s.renders = kept
 			s.mu.Unlock()
-			s.receipt("renderSessionClose", map[string]any{"version_id": in.VersionID, "session_id": in.SessionID})
 		}
+		s.receipt("renderSessionClose", map[string]any{"version_id": in.VersionID, "session_id": in.SessionID, "method": "POST", "path": "/api/v1/versions/" + url.PathEscape(in.VersionID) + "/render-sessions/" + url.PathEscape(in.SessionID) + "/close", "status": result.status})
 		return result.value, result.werr
 	case "lifecyclePlan", "lifecyclePlanCommit":
 		var in struct {
@@ -1717,6 +1724,8 @@ func (s *ReaderService) attach() (any, *wireError) {
 		return nil, &wireError{Status: 409, Code: "NATIVE_SESSION_REPLACED", Retryable: false}
 	}
 	previousAttachment := s.attachmentID
+	draftRenders := s.draftRenders
+	s.draftRenders = nil
 	s.generation++
 	s.cancelReferenceReadsLocked()
 	s.attachmentID = attachment
@@ -1728,6 +1737,7 @@ func (s *ReaderService) attach() (any, *wireError) {
 	s.logoutSeen = false
 	s.mu.Unlock()
 	s.releaseOwnedHandles(previousAttachment)
+	s.closeDraftRenders(draftRenders, "reattach")
 	s.receipt("attachSession", map[string]any{"attachment_prefix": attachment[:8]})
 	return map[string]any{
 		"attachment_id": attachment,
@@ -1893,6 +1903,8 @@ func (s *ReaderService) activateAdoptedCredential(credential client.Credential, 
 	s.subs = map[string]*readerSubscription{}
 	renders := s.renders
 	s.renders = nil
+	draftRenders := s.draftRenders
+	s.draftRenders = nil
 	s.mu.Unlock()
 	s.releaseOwnedHandles(previousAttachment)
 	for _, stream := range streams {
@@ -1908,6 +1920,7 @@ func (s *ReaderService) activateAdoptedCredential(credential client.Credential, 
 			s.request("POST", "/api/v1/versions/"+url.PathEscape(ref.VersionID)+"/render-sessions/"+url.PathEscape(ref.SessionID)+"/close", nil, nil, []byte("{}"), auth)
 		}
 	}
+	s.closeDraftRenders(draftRenders, "adopt")
 	s.receipt("adoptActivation", map[string]any{"endpoint": credential.Endpoint})
 }
 
@@ -1935,6 +1948,7 @@ func (s *ReaderService) dispose(captured string) *wireError {
 	// belong to a newer attachment.
 	var streams []*readerStream
 	var renders []renderRef
+	var draftRenders []*draftRenderRef
 	dropFile := false
 	if mine {
 		dropFile = s.logoutSeen
@@ -1950,6 +1964,8 @@ func (s *ReaderService) dispose(captured string) *wireError {
 		s.subs = map[string]*readerSubscription{}
 		renders = s.renders
 		s.renders = nil
+		draftRenders = s.draftRenders
+		s.draftRenders = nil
 	}
 	cleanupBearer := s.token
 	cleanupEndpoint := s.base
@@ -1997,6 +2013,7 @@ func (s *ReaderService) dispose(captured string) *wireError {
 		}
 		s.receipt("disposeClosedRenders", map[string]any{"count": len(renders)})
 	}
+	s.closeDraftRenders(draftRenders, "dispose")
 	s.receipt("disposeSession", map[string]any{"captured_match": mine, "credential_file_dropped": dropped && dropFile})
 	if mine && tracksAttempts {
 		// Owned disposal quiesces any in-flight Go-held pairing attempt of
@@ -2235,6 +2252,9 @@ func (s *ReaderService) validatePull(stream *readerStream) *wireError {
 	if epoch != stream.epoch {
 		// A daemon restart/generation change invalidates prefetched bytes.
 		return &wireError{Status: 409, Code: "STREAM_DAEMON_ERA_CHANGED", Retryable: false}
+	}
+	if stream.draftFile != nil {
+		return s.validateDraftFilePull(stream)
 	}
 	target := "/api/v1/versions/" + url.PathEscape(stream.versionID)
 	if stream.annotationID != "" {
@@ -2575,6 +2595,8 @@ func (s *ReaderService) CloseOwned() {
 	s.cancelReferenceReadsLocked()
 	renders := s.renders
 	s.renders = nil
+	draftRenders := s.draftRenders
+	s.draftRenders = nil
 	streams := make([]*readerStream, 0, len(s.streams))
 	for _, stream := range s.streams {
 		streams = append(streams, stream)
@@ -2605,12 +2627,13 @@ func (s *ReaderService) CloseOwned() {
 	rows := []map[string]any{}
 	for _, ref := range renders {
 		result := s.request("POST", "/api/v1/versions/"+url.PathEscape(ref.VersionID)+"/render-sessions/"+url.PathEscape(ref.SessionID)+"/close", nil, nil, []byte("{}"), authority{token: token, endpoint: endpoint})
-		rows = append(rows, map[string]any{"version_id": ref.VersionID, "session_id": ref.SessionID, "status": result.status})
+		rows = append(rows, map[string]any{"version_id": ref.VersionID, "session_id": ref.SessionID, "status": result.status, "method": "POST", "path": "/api/v1/versions/" + url.PathEscape(ref.VersionID) + "/render-sessions/" + url.PathEscape(ref.SessionID) + "/close"})
 	}
 	for _, stream := range streams {
 		stream.cancel()
 		stream.body.Close()
 	}
+	rows = append(rows, s.closeDraftRenders(draftRenders, "windowClose")...)
 	s.receipt("windowClose", map[string]any{"rows": rows, "streams_closed": len(streams)})
 }
 

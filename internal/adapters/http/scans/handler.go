@@ -58,7 +58,7 @@ func (h *handler) Handles(r *http.Request) bool {
 	if len(p) == 1 && p[0] == "scans" && r.Method == http.MethodPost {
 		return true
 	}
-	if len(p) == 3 && p[0] == "jobs" && p[1] != "" && p[2] == "findings" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+	if len(p) == 3 && p[0] == "jobs" && p[1] != "" && (p[2] == "findings" || maintenanceReadResource(p[2])) && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		return true
 	}
 	return false
@@ -113,6 +113,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := route(r)
+	if len(p) == 3 && p[0] == "jobs" && maintenanceReadResource(p[2]) {
+		h.maintenanceRead(w, r, token, p[1], p[2])
+		return
+	}
 	if p[0] == "findings" || p[0] == "overlays" || p[0] == "topic-assignments" {
 		h.decision(w, r, token, p)
 		return

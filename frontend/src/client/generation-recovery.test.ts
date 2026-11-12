@@ -1,12 +1,49 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {GenerationSubmission,requireOriginalRuntime,recoverGenerationResume,dispatchGenerationResume,acknowledgeGenerationResume,resumeRefusalText} from "./generation.ts";
+import {GenerationSubmission,findingGenerationTarget,ownerContentCreateEligible,acknowledgeGenerationRefusal,requireOriginalRuntime,recoverGenerationResume,dispatchGenerationResume,acknowledgeGenerationResume,resumeRefusalText} from "./generation.ts";
 import type {GenerationRecord} from "./generation.ts";
 import {recoverDraftAction,dispatchDraftAction,acknowledgeDraftRefusal,captureDraftAuthority,DraftActionOwner,draftRefusalText} from "./draft-actions.ts";
 import type {PendingDraft} from "./draft-actions.ts";
 import {ApiError,NetworkError,DispatchBlockedError} from "./types.ts";
-import type {HaeryongClient,DocumentView,ProjectSourceView,JobView,DraftView} from "./types.ts";
-import {refreshGenerationMountedState,refreshDraftMountedState,generationSourceMode} from "../app/screens/generation-context.ts";
+import type {FindingView,HaeryongClient,DocumentView,ProjectSourceView,JobView,DraftView} from "./types.ts";
+import {refreshGenerationMountedState,refreshDraftMountedState,generationSourceMode,draftStateLabel,readDraftLinkedJob} from "../app/screens/generation-context.ts";
+
+test("T806CREATE01 automatic refusal preserves explicit owner target while other blocked or historical content stays refused",()=>{
+ const finding={finding_id:"fnd-selected",kind:"new_version_proposal",project_id:"p",revision:2,status:"blocked",reason:"generation_admission_refused",proposal:{origin_unit:{project_id:"p",document_id:"d",version_id:"v"}}} as FindingView;
+ for(const reason of ["generation_admission_refused","generation_unavailable"]){
+  const current={...finding,reason};assert.equal(ownerContentCreateEligible(current),true);
+  assert.deepEqual(findingGenerationTarget({finding:current}),{project_id:"p",document_id:"d",base_version_id:"v",intent:"draft",finding_id:"fnd-selected",expected_finding_revision:2});
+ }
+ for(const status of ["blocked","rejected","stale","applied","undone"] as const){
+  const current={...finding,status,reason:status==="blocked"?"source_authority_changed":"generation_admission_refused"};
+  assert.equal(ownerContentCreateEligible(current),false);assert.throws(()=>findingGenerationTarget({finding:current}));
+ }
+ assert.equal(ownerContentCreateEligible({...finding,kind:"topic_assignment"}),false);
+});
+
+test("T806DRAFT01 preparing remains an incomplete candidate when its real linked job is paused failed or cancelled",async()=>{
+ const draft={draft_id:"draft",job_id:"job",state:"preparing" as const};
+ for(const state of ["queued","running","paused","completed","failed","cancelled"] as const){
+  let guards=0;
+  const job={job_id:"job",state,error:state==="cancelled"?"cancel_requested":null} as unknown as JobView;
+  const client={jobGet:async(id:string)=>{assert.equal(id,"job");return job;}};
+  assert.equal(await readDraftLinkedJob(client,draft,()=>{guards++;},()=>true),job);
+  assert.equal(guards,1);assert.equal(draft.state,"preparing");
+  assert.equal(draftStateLabel(draft.state),"미완성 후보");
+  assert.doesNotMatch(draftStateLabel(draft.state),/생성 중/);
+ }
+});
+test("T806DRAFT02 linked job reads refuse selection changes wrong job identity and late authority loss",async()=>{
+ const draft={draft_id:"d",job_id:"original"};
+ let resolve!:(job:JobView)=>void;
+ const held=new Promise<JobView>(done=>{resolve=done;});
+ let current=true;
+ const reading=readDraftLinkedJob({jobGet:async()=>held},draft,()=>{},()=>current);
+ current=false;resolve({job_id:"original",state:"cancelled"} as JobView);
+ await assert.rejects(reading,error=>error instanceof Error&&error.name==="StaleResponseError");
+ await assert.rejects(readDraftLinkedJob({jobGet:async()=>({job_id:"other"} as JobView)},draft,()=>{},()=>true));
+ await assert.rejects(readDraftLinkedJob({jobGet:async()=>({job_id:"original"} as JobView)},draft,()=>{throw new ApiError(403,"PERMISSION_DENIED",false);},()=>true),error=>error instanceof ApiError&&error.status===403);
+});
 const journal=()=>{const rows=new Map<string,GenerationRecord>();return {read:()=>[...rows.values()].map(r=>structuredClone(r)),save:(r:GenerationRecord)=>{rows.set(r.operationId,structuredClone(r));}};};
 const lock=async<T>(_name:string,action:()=>Promise<T>)=>action();
 const accepted={operation_id:"K",job_id:"j",draft_id:"d",intent:"draft" as const,job_url:"/api/v1/jobs/j"};
@@ -383,4 +420,41 @@ test("TASK00704DRAFT01 mounted Draft passive refresh updates list/selected/histo
  });
  assert.equal(selectedOverwritten,false);
  assert.equal(historyOverwritten,false);
+});
+
+
+const contentFinding=(overrides:Partial<FindingView>={}):FindingView=>({finding_id:"f",job_id:"scan",kind:"new_version_proposal",origin:"ai",project_id:"p",document_id:"d",version_id:"old",evidence:{},evidence_fingerprint:"e",rationale:"gap",uncertainty:"bounded",captured_config_revision:1,permissions_revision:1,proposal:{origin_unit:{project_id:"p",document_id:"d",version_id:"old"}},status:"proposed",approval_required:true,applied_ref:null,revision:3,etag:'"f3"',created_at:"",updated_at:"",...overrides});
+const retryDraft=():DraftView=>({draft_id:"predecessor",project_id:"p",document_id:"d",base_version_id:"old",job_id:"original-job",state:"rejected",intent:"draft",revision:4,created_at:"",updated_at:"",payload_sha256:null,metadata_sha256:null,published_version_id:null,failure_reason:null,etag:'"d4"',generation_link:{finding_id:"f",finding_revision:2,scan_job_id:"scan",admission_kind:"owner_selected",root_draft_id:"root",predecessor_draft_id:null}});
+test("T00806 binding uses exact typed origin, explicit null new-document destination and never latest",()=>{
+ assert.deepEqual(findingGenerationTarget({finding:contentFinding()}),{project_id:"p",document_id:"d",base_version_id:"old",intent:"draft",finding_id:"f",expected_finding_revision:3});
+ assert.deepEqual(findingGenerationTarget({finding:contentFinding({kind:"new_document_proposal"})}),{project_id:"p",document_id:null,base_version_id:null,intent:"draft",finding_id:"f",expected_finding_revision:3});
+ for(const bad of [{status:"blocked"},{status:"applied"},{proposal:{}},{project_id:"neighbor"},{revision:0}])assert.throws(()=>findingGenerationTarget({finding:contentFinding(bad as Partial<FindingView>)}));
+ const finding=contentFinding({status:"applied"}),predecessor=retryDraft();assert.equal(findingGenerationTarget({finding,predecessor}).expected_finding_revision,3);
+ for(const bad of [{state:"ready"},{base_version_id:"latest"},{document_id:null},{generation_link:undefined}])assert.throws(()=>findingGenerationTarget({finding,predecessor:{...predecessor,...bad} as DraftView}));
+});
+test("T00806 retry journal freezes predecessor ETag/root, body/base/K and reconciles lost ACK across restart without generationStart",async()=>{
+ const records=journal(),calls:unknown[]=[];let found=false;
+ const body={...request,...findingGenerationTarget({finding:contentFinding({status:"applied"}),predecessor:retryDraft()})};
+ const row:GenerationRecord={operationId:"retryK",request:body,promptSHA:"",promptSize:0,dispatchReady:false,runtimeGeneration:"r",retry:{draft_id:"predecessor",etag:'"d4"',root_draft_id:"root"}};records.save(row);
+ const client={draftRetry:async(...args:unknown[])=>{calls.push(args);throw new NetworkError();},generationStart:async()=>{throw new Error("retry must not call ordinary generationStart");},operation:async(id:string)=>{if(!found)return missing();return {operation_id:id,state:"completed",original_status:202,result_metadata:{...accepted,operation_id:id,draft_id:"successor"}};}} as unknown as HaeryongClient;
+ const submission=new GenerationSubmission(client,records,"l","p",undefined,lock,()=>"r");
+ await assert.rejects(submission.send(row,"",{}),NetworkError);assert.deepEqual(calls,[["predecessor",body,'"d4"',"retryK"]]);assert.equal(records.read()[0]!.dispatchReady,true);
+ found=true;const restored=new GenerationSubmission(client,records,"l","p",undefined,lock,()=>"restored");assert.equal((await restored.send(records.read()[0]!,"different current prompt",{})).draft_id,"successor");assert.equal(calls.length,1);assert.equal(records.read()[0]!.retry!.root_draft_id,"root");
+});
+test("T00806 retry stale/base refusal is durable and never automatically rebased or resent; authority guard prevents dispatch",async()=>{
+ const records=journal(),row:GenerationRecord={operationId:"retryK",request:structuredClone(request),promptSHA:"",promptSize:0,dispatchReady:false,runtimeGeneration:"r",retry:{draft_id:"predecessor",etag:'"d4"',root_draft_id:"root"}};records.save(row);let posts=0;
+ const client={draftRetry:async()=>{posts++;throw new ApiError(412,"PRECONDITION_FAILED",false);},operation:async()=>missing()} as unknown as HaeryongClient;
+ const submission=new GenerationSubmission(client,records,"l","p",undefined,lock,()=>"r");
+ await assert.rejects(submission.send(row,"",{guard:()=>{throw new DispatchBlockedError();}}),DispatchBlockedError);assert.equal(posts,0);
+ await assert.rejects(submission.send(row,"",{}),ApiError);assert.equal(records.read()[0]!.refused?.status,412);
+ await assert.rejects(submission.send(row,"",{}),/거부/);assert.equal(posts,1);assert.equal(row.retry!.etag,'"d4"');
+});
+test("T00806 scoped passive Draft refresh preserves scan filter and exact selection/history",async()=>{
+ const calls:unknown[]=[];const d=retryDraft();let list:DraftView[]=[];
+ await refreshDraftMountedState({passiveClient:{draftList:async(...args:unknown[])=>{calls.push(args);return{items:[d],next_cursor:null};},draftGet:async()=>d} as unknown as HaeryongClient,scanJobId:"scan",project:"p",selectedId:"predecessor",includeHistory:false,canApply:()=>true,isCurrentProject:()=>true,isCurrentSelected:()=>true,isHistoryOpen:()=>false,applyList:rows=>{list=rows;},applySelected:()=>{},applyHistory:()=>{}});
+ assert.deepEqual(calls,[["p",undefined,"scan"]]);assert.equal(list[0]!.generation_link!.root_draft_id,"root");
+});
+
+test("T00806 generation refusal acknowledgement preserves old base/key/body and refuses changed journal",()=>{
+ const j=journal(),row:GenerationRecord={operationId:"old",request:structuredClone(request),promptSHA:"hash",promptSize:3,dispatchReady:true,runtimeGeneration:"r",refused:{status:409,code:"VERSION_CONFLICT"},retry:{draft_id:"old-draft",etag:'"old"',root_draft_id:"root"}};j.save(row);acknowledgeGenerationRefusal(j,row);assert.equal(j.read()[0]!.refusalAcknowledged,true);assert.deepEqual(j.read()[0]!.request,row.request);assert.equal(j.read()[0]!.retry!.etag,'"old"');assert.throws(()=>acknowledgeGenerationRefusal(j,row));
 });

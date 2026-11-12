@@ -177,3 +177,49 @@ explicit review. Current Undo is disclosed; only a NEW explicitly scoped
 reassessment proposal and a separate current guarded approve may supersede it.
 The original finding remains terminal. Direct Topic PUT on undone is refused.
 No flow changes Review or publishes content. See [decision evidence](../testing/finding-decisions.md).
+
+
+## Finding-bound draft creation, retry and preview (TASK-008-06)
+
+From an existing scan, read its report and complete members/items/findings/linked
+draft pages without starting AI work. Keep the captured run snapshot, its known
+measurement basis and current-authority counts visibly separate. Choose an
+applicable content finding → Create draft → inspect the exact origin target/base,
+finding revision, prompt/source choices and draft intent → submit explicitly.
+Ordinary owner Create is independent of the automatic disabled/propose/draft
+setting and the completed scan clock, while current authority and generation
+accounting still apply. Content Approve cannot substitute for this flow.
+
+Admission names a job and preparing draft, not a ready candidate. Preparing
+means the candidate is incomplete; inspect its separate linked job state,
+root/predecessor and revision history. A cancelled/paused/interrupted/unknown
+job does not become a failed draft. For new work after a cancelled or terminal
+incomplete candidate, explicitly reject the preparing draft, then prepare the
+new linked Retry from that rejected predecessor with its original target/base.
+The original job/result/history remain separate.
+For a ready sealed candidate, enumerate Files to completion, open an isolated
+HTML page, follow relative pages/assets, or explicitly save a downloadable file.
+Preview is unpublished; its opaque channel cannot navigate the published Reader.
+Close/Escape retires the owned preview and restores opener focus. A changed
+candidate, selection or authority clears old presentation and refuses late reads;
+retain confirmed, late-not-found and unconfirmed close outcomes distinctly.
+
+Reject preparing/ready work explicitly. Replace ready files through the existing
+whole-directory upload/seal flow, retaining the captured base and older revision
+history. Replacement invalidates the old preview. Publish is a separate explicit
+current-revision action and preserves the original base precondition; a moved
+base is a visible conflict, never automatic rebase. No action transfers Review.
+Only a published_version_id resolved under current authority opens the Reader.
+
+A linked failed/rejected predecessor permits explicit Retry preparation with a
+full generation request, current finding revision and predecessor ETag, keeping
+the original destination/base. Submit with a new operation key → recover the new
+job/draft admission → display immutable root/predecessor lineage. Never reset the root finding or automatically resume rejected/cancelled work.
+
+After a lost reply, retain the original request/key/validator/runtime, read its
+operation receipt and then current state. Reconnect and passive refresh do not
+repeat a mutation. A missing receipt across a changed or unknown runtime stays
+receipt-only; same-runtime explicit recovery reuses the exact saved request.
+Confirmed refusal remains history before the owner acknowledges it and prepares
+a new action. Keyboard/touch controls retain the target/base and refusal details
+on narrow layouts; closing a local screen does not cancel an admitted job.

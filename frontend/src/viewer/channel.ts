@@ -7,7 +7,7 @@ export interface ChannelOptions {
   origin: string;
   page: Omit<PageBinding, "render_instance_id">;
   guard(): void;
-  contexts(binding: PageBinding, guard: () => void): ContextTransferHost;
+  contexts?(binding: PageBinding, guard: () => void): ContextTransferHost;
   ready(payload: DisplayContext): void;
   display(type: "state.changed" | "region.selected" | "region.focused", payload: DisplayContext): void;
   error(code: string, message: string): void;
@@ -64,7 +64,7 @@ export class ViewerChannel {
     const generation = this.#generation;
     const guard = () => { this.#options.guard(); if (generation !== this.#generation || !this.#port) throw new Error("Inactive page channel"); };
     const channel = new MessageChannel(); this.#port = channel.port1;
-    this.#contexts = this.#options.contexts(this.#binding, guard);
+    this.#contexts = this.#options.contexts?.(this.#binding, guard) ?? null;
     channel.port1.onmessage = ({ data: message }) => { void this.#receive(message, generation).catch(() => undefined); };
     channel.port1.onmessageerror = () => { if (generation === this.#generation) this.#options.error("PAGE_CHANNEL_ERROR", "페이지 연결을 다시 열어 주세요."); };
     channel.port1.start();
@@ -84,7 +84,7 @@ export class ViewerChannel {
     }
     if (!this.#ready) return;
     if (["context.transfer.begin", "context.transfer.chunk", "context.transfer.end", "context.transfer.abort"].includes(type)) {
-      if (typeof payload.transfer_id !== "string" || !payload.transfer_id) return;
+      if (!this.#contexts || typeof payload.transfer_id !== "string" || !payload.transfer_id) return;
       this.#received = data.sequence as number;
       try {
         const reply = await this.#contexts!.handle(type, payload);
@@ -104,7 +104,7 @@ export class ViewerChannel {
       if (payload.context_ref !== undefined && typeof payload.context_ref !== "string") return;
       this.#received = data.sequence as number;
       this.#displaySequence = data.sequence as number;
-      if (typeof payload.context_ref === "string" && !(await this.#contexts!.acceptsEcho(payload.context_ref))) return;
+      if (typeof payload.context_ref === "string" && (!this.#contexts || !(await this.#contexts.acceptsEcho(payload.context_ref)))) return;
       if (generation !== this.#generation || this.#displaySequence !== data.sequence) return;
       this.#options.guard(); this.#options.display(type, payload); return;
     }

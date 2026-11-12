@@ -342,3 +342,50 @@ and source selection. Saved request/key/old ETag survive409/412 until deliberate
 review; GET receipt recovery never automatically repeats a mutation. Authority/
 selection changes clear protected late results. Repair pending is not applied;
 content draft/publication remains Task06. See [scoped decision evidence](../testing/finding-decisions.md).
+
+
+## Task06 finding-bound draft controls
+
+On the selected scan, show its linked drafts with state, root and predecessor;
+selecting one opens the existing Generation/Draft controls for that exact draft.
+Show the captured destination/base and individual revision independently from
+current display names. Content findings offer owner Create draft rather than
+generic Approve. Create prepares a full finding-bound intent:draft request with
+the displayed current finding revision; it does not silently dispatch on opening
+or refreshing Maintenance. Automatic disabled/propose/draft policy is labelled
+separately from the owner's explicit generation request and its allowance.
+
+A preparing draft is an incomplete candidate, not a claim that generation is
+active. Show its linked job ID and an explicit current job-state read separately;
+retain actual paused/cancelled/terminal state without mapping it to failed.
+Selection or authority loss clears protected late job reads. For further work on
+a cancelled or terminal incomplete candidate, explicitly Reject preparing/ready,
+then prepare a new linked Retry from the rejected predecessor with its original
+base. The existing job and retained result keep their own recovery history.
+
+A linked failed/rejected predecessor offers a separate explicit Retry preparation
+with its current ETag, original target/base and current finding revision. Explain
+that submission creates a new job/draft and retains root/predecessor history;
+do not present it as resetting a historical finding or resuming rejected work.
+
+A ready sealed candidate exposes complete paginated Files and isolated page
+preview, ordinary relative page/asset navigation and explicit attachment saving.
+Label it Unpublished with draft ID/revision; never create a Reader link from the
+opaque candidate channel. Candidate/selection/authority changes retire the old
+preview and protected late responses. Close and Escape return focus to the
+opener; unconfirmed server close is labelled separately from closed delivery.
+Keep Reject for preparing/ready, sealed whole-directory Replace for ready,
+paginated revision History and a separate Publish action. Replacement preserves
+the captured base/history; stale base requires deliberate new linked work.
+Generation, preview, replacement and Publish do not transfer personal Review.
+
+Label run_snapshot and its basis/as-of separately from current-authority counts
+and current Review impact; later explicit drafts/retries do not rewrite a frozen
+terminal snapshot. Missing legacy measurements remain unknown. Each paginated
+list shows loaded count and completion/error state, retaining earlier pages on
+failure. On compact layouts, wrap identifiers and controls without hiding scope,
+base or refusal details. Use labelled keyboard-operable buttons, visible focus,
+status/error announcements and existing 44 px touch targets; no action depends
+on hover. Lost replies use saved-request receipt recovery and a fresh current
+read; conflicts preserve intent until an explicit owner decision. Runtime or
+authority changes cannot turn refresh into automatic Create, Retry or Publish.

@@ -77,3 +77,9 @@ frontmatter retain identity, order, dependencies and status.
 ## Manual maintenance execution sources
 
 Detailed SOT: [EPIC-008 execution dossier](todo/TODO-EPIC-008.md). It links canonical requirements, the six ordered members, integration boundaries and required evidence without changing their owners or lifecycle. Preparation does not start TASK-008-01 or establish Stage B passage.
+
+[TASK-008-06](tasks/EPIC-008/TASK-008-06.md) is done under delegated bounded
+member acceptance. Its [maintenance generation record](testing/maintenance-generation.md)
+preserves original failures and source-qualified check, UI and quality scopes.
+EPIC-008 remains in_progress pending assembled integration and overall acceptance;
+this member progress does not establish whole Stage B or physical-device proof.

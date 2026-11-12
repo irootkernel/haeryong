@@ -1,3 +1,7 @@
+import {GenerationControl} from "./generation-control.tsx";
+import {DraftControl} from "./generation-drafts.tsx";
+import {findingGenerationTarget,ownerContentCreateEligible} from "../../client/generation.ts";
+import type {FindingGenerationBinding} from "../../client/generation.ts";
 import { FindingActions, MaintenanceRecovery } from "./finding-actions.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
@@ -17,6 +21,8 @@ export function MaintenanceScreen({ controller, jobId }: { controller: ShellCont
 function MaintenanceSelection({ controller, jobId }: { controller: ShellController; jobId?: string }) {
   const [model] = useState(() => new MaintenanceState(controller, jobId));
   const [snap, setSnap] = useState(() => model.snapshot());
+  const [binding,setBinding]=useState<FindingGenerationBinding|null>(null);
+  const [selectedDraftId,setSelectedDraftId]=useState<string|undefined>();
   const [scanOpen, setScanOpen] = useState(false);
   const [scanActivationError, setScanActivationError] = useState<string | null>(null);
   useEffect(() => {
@@ -32,11 +38,12 @@ function MaintenanceSelection({ controller, jobId }: { controller: ShellControll
   useReviewInvalidation(controller, true, refreshPassive, () => model.scanBusy);
   const enabled = controller.state.phase === "verified" && controller.state.capabilities?.features.scans === true;
   const visible = enabled && !snap.accessLost;
+  useEffect(()=>{const authority=controller.captureDispatchAuthority();return controller.subscribe(()=>{if(!controller.isCurrentDispatchAuthority(authority)){setBinding(null);setSelectedDraftId(undefined);setScanOpen(false);}});},[controller]);
   const grouped = FINDING_GROUPS.map(group => ({ ...group, rows: snap.findings.items.filter(finding => (group.kinds as readonly string[]).includes(finding.kind)) }));
   const unknown = snap.findings.items.filter(finding => !FINDING_GROUPS.some(group => (group.kinds as readonly string[]).includes(finding.kind)));
   return <section className="panel maintenance-screen" aria-label="관리 및 발견 항목">
     <h1>{jobId ? "스캔 발견 항목" : "관리"}</h1>
-    <p className="muted">저장된 작업과 발견 항목을 표시합니다. 화면 열기와 새로고침은 스캔·소스 읽기·AI 실행을 시작하지 않습니다. 전체 실행 간 최종 보고서는 아직 제공하지 않습니다.</p>
+    <p className="muted">저장된 작업과 발견 항목을 표시합니다. 화면 열기와 새로고침은 스캔·소스 읽기·AI 실행을 시작하지 않습니다. 보고서는 이 작업의 캡처된 기록과 현재 권한으로 읽은 집계를 구분합니다.</p>
     <div className="form-row">
       {jobId && <button type="button" onClick={() => navigate("/maintenance")}>관리 목록으로</button>}
       <button type="button" disabled={!enabled} onClick={() => { void model.refresh(); }}>목록/작업 새로고침</button>
@@ -63,6 +70,16 @@ function MaintenanceSelection({ controller, jobId }: { controller: ShellControll
       {snap.jobLoading && <p role="status">작업을 확인하는 중…</p>}
       {snap.jobError && <p role="alert">작업 확인 실패: {snap.jobError} — 이전에 확인된 상태가 있으면 유지합니다.</p>}
       {snap.job && <JobReport job={snap.job} />}
+      <section aria-label="전체 스캔 보고서"><h2>캡처된 실행 기록과 현재 집계</h2>
+        {snap.reportLoading&&<p role="status">현재 보고서 확인 중…</p>}{snap.reportError&&<p role="alert">{snap.reportError} · 앞선 확인 기록을 유지합니다.</p>}
+        {snap.report?<><h3>실행 당시 기록 · {snap.report.snapshot_basis.kind}</h3><p>시각 {snap.report.snapshot_basis.as_of??"측정 시각 없음"} · run revision {snap.report.snapshot_basis.run_revision}</p><p>미측정 과거 값은 측정된 0이 아닙니다.</p><RecordFields value={snap.report.snapshot_basis.metric_known} fields={Object.keys(snap.report.snapshot_basis.metric_known)}/><RecordFields value={snap.report.run_snapshot} fields={Object.keys(snap.report.run_snapshot)}/>
+        <h3>현재 집계 · {snap.report.current.basis}</h3><p>조회 시각 {snap.report.current.as_of} · 이후 명시적 초안·재시도 및 현재 개인 Review가 반영될 수 있습니다. 실행 당시 기록을 수정하지 않습니다.</p><RecordFields value={snap.report.current as unknown as Record<string,unknown>} fields={["drafts","drafts_by_state","drafts_by_admission","provider_attempts","automatic_attempts","explicit_attempts","affected_reviewed_versions"]}/><p>관측 사용량: {snap.report.current.usage===null?"확인되지 않음":renderAssessmentText(snap.report.current.usage)}</p></>:<p>전체 보고서를 아직 확인하지 못했습니다.</p>}
+      </section>
+      <details><summary>캡처 멤버 · 제외·열거 이유와 고정 커버리지</summary><PageControls page={snap.members} noun="캡처 멤버" onMore={()=>{void model.members.more();}}/>{snap.members.items.map(row=><article key={row.ordinal}><h3>멤버 {row.ordinal} · {row.availability}</h3><RecordFields value={row as unknown as Record<string,unknown>} fields={["project_id","document_id","version_id","exclusion_reason","enumeration_state","materialized_units","required_units","coverage"]}/>{row.coverage?.units_url&&row.version_id?<><button type="button" onClick={()=>{void model.loadMemberCoverage(row).catch(error=>setScanActivationError(String(error)));}}>이 멤버의 고정 평가 단위 확인</button>{snap.memberCoverage[row.ordinal]?<><PageControls page={snap.memberCoverage[row.ordinal]!} noun="고정 평가 단위" onMore={()=>{void model.loadMemberCoverage(row).catch(error=>setScanActivationError(String(error)));}}/>{snap.memberCoverage[row.ordinal]!.items.map((unit,index)=><div key={index}>{renderAssessmentText(unit)}</div>)}</>:null}</>:null}</article>)}</details>
+      <details><summary>전체 작업 단위 · 미시도·차단·실패 포함</summary><PageControls page={snap.items} noun="작업 단위" onMore={()=>{void model.items.more();}}/>{snap.items.items.map(row=><article key={row.ordinal}><h3>단위 {row.ordinal} · {row.unit_kind} · {row.state}</h3><RecordFields value={row as unknown as Record<string,unknown>} fields={["availability","version_id","page_path","region_id","reason","finding_id"]}/></article>)}</details>
+      <details><summary>현재 Reviewed 영향과 기여 근거</summary><PageControls page={snap.reviewedMembers} noun="Reviewed 영향 멤버" onMore={()=>{void model.reviewedMembers.more();}}/>{snap.reviewedMembers.items.map(row=><article key={row.ordinal}><h3>멤버 {row.ordinal} · {row.version_id??"사용할 수 없음"}</h3>{renderAssessmentText(row.reviewed_impact)}</article>)}<p>영향 집계는 개인 Review를 다른 버전으로 이전하지 않습니다.</p></details>
+      <h2>이 스캔에 연결된 모든 초안과 재시도</h2><PageControls page={snap.drafts} noun="연결 초안" onMore={()=>{void model.drafts.more();}}/>{snap.drafts.items.map(row=><p key={row.draft_id}><button type="button" onClick={()=>{setSelectedDraftId(row.draft_id);void model.projects.refresh();}}>{row.draft_id} · {row.state}</button> · root {row.generation_link?.root_draft_id??"연결 기록 없음"} · 이전 {row.generation_link?.predecessor_draft_id??"없음"}</p>)}
+      <DraftControl key={JSON.stringify(controller.captureDispatchAuthority())} controller={controller} projects={snap.projects.items} initialDraftId={selectedDraftId} scanJobId={jobId}/>
       <div className="form-row" aria-label="발견 항목 필터">
         <label>종류<select value={snap.filter.kind ?? ""} onChange={event => { void model.setFilter({ ...snap.filter, kind: event.target.value as FindingKind || undefined }); }}>
           <option value="">모든 종류</option>
@@ -76,10 +93,11 @@ function MaintenanceSelection({ controller, jobId }: { controller: ShellControll
       {grouped.map(group => <section key={group.id} aria-label={group.label} className="maintenance-group">
         <h2>{group.label} · 불러온 {group.rows.length}건</h2>
         {group.rows.length === 0 && <p className="muted">현재 불러온 페이지에는 이 종류의 항목이 없습니다.{!snap.findings.complete && " 아직 전체 열거가 끝나지 않았습니다."}</p>}
-        {group.rows.map(finding => <FindingCard key={finding.finding_id} finding={finding} job={snap.job} controller={controller} onChanged={() => model.refresh()} onDenied={() => model.clearProtected()} />)}
+        {group.rows.map(finding => <FindingCard key={finding.finding_id} finding={finding} job={snap.job} controller={controller} onChanged={() => model.refresh()} onDenied={() => model.clearProtected()} onCreate={finding=>{try{const next={finding};findingGenerationTarget(next);setBinding(next);void model.projects.refresh();}catch(error){setScanActivationError(String(error));}}} onDraft={setSelectedDraftId} />)}
       </section>)}
-      {unknown.length > 0 && <section aria-label="해석할 수 없는 발견 항목"><h2>해석할 수 없는 종류</h2>{unknown.map(row => <FindingCard key={row.finding_id} finding={row} job={snap.job} controller={controller} onChanged={() => model.refresh()} onDenied={() => model.clearProtected()} />)}</section>}
+      {unknown.length > 0 && <section aria-label="해석할 수 없는 발견 항목"><h2>해석할 수 없는 종류</h2>{unknown.map(row => <FindingCard key={row.finding_id} finding={row} job={snap.job} controller={controller} onChanged={() => model.refresh()} onDenied={() => model.clearProtected()} onCreate={finding=>{try{const next={finding};findingGenerationTarget(next);setBinding(next);void model.projects.refresh();}catch(error){setScanActivationError(String(error));}}} onDraft={setSelectedDraftId} />)}</section>}
     </>}
+    {binding&&visible&&<GenerationControl key={JSON.stringify([binding.finding.finding_id,binding.finding.revision,controller.captureDispatchAuthority()])} controller={controller} projects={snap.projects.items} initialProjectId={binding.finding.project_id} binding={binding} onClose={()=>{setBinding(null);void model.refresh();}}/>}
     {scanOpen && enabled && !snap.accessLost && <ScanDialog key={JSON.stringify(controller.captureDispatchAuthority())} controller={controller} model={model} onClose={() => setScanOpen(false)} />}
   </section>;
 }
@@ -112,7 +130,7 @@ function JobReport({ job }: { job: JobView }) {
   </section>;
 }
 
-function FindingCard({ finding, job, controller, onChanged, onDenied }: { finding: FindingView; job: JobView | null; controller: ShellController; onChanged(): void | Promise<void>; onDenied(): void }) {
+function FindingCard({ finding, job, controller, onChanged, onDenied, onCreate, onDraft }: { finding: FindingView; job: JobView | null; controller: ShellController; onChanged(): void | Promise<void>; onDenied(): void;onCreate(finding:FindingView):void;onDraft(id:string):void }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const proposal = object(finding.proposal), assessment = freshnessProposal(finding);
   const scope = assessment ? assessment.scope as FindingScope : null;
@@ -149,6 +167,8 @@ function FindingCard({ finding, job, controller, onChanged, onDenied }: { findin
       {ownLink && <button type="button" className="link" onClick={() => navigate(ownLink)}>원래 버전/페이지/영역 열기</button>}
       {targetLink && <button type="button" className="link" onClick={() => navigate(targetLink)}>정확한 관계 대상 열기</button>}
     </div>
+    {content&&ownerContentCreateEligible(finding)&&<button type="button" disabled={controller.state.session?.scope.kind!=="owner"||controller.state.capabilities?.features.generation!==true} id={`finding-create-${finding.finding_id}`} onClick={()=>onCreate(finding)}>초안 만들기</button>}
+    {content&&typeof object(finding.applied_ref)?.draft_id==="string"&&<button type="button" onClick={()=>onDraft(String(object(finding.applied_ref)!.draft_id))}>연결된 초안 열기</button>}
     <FindingActions controller={controller} finding={finding} onChanged={onChanged} onDenied={onDenied} />
   </article>;
 }

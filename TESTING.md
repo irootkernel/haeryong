@@ -173,8 +173,17 @@ collected test, with source-bound JSON reports through the pytest contract hook.
 
 | Language/layer | Framework and dependency authority | Runner |
 | --- | --- | --- |
-| Go unit/integration/additional persistence | Ginkgo v2.33.0 and Gomega v1.43.1 pinned in root `go.mod` and `go.sum`; the Ginkgo CLI is a module-managed Go tool. Native `testing.T` remains only for suite bootstrap and the existing subprocess fixture dispatcher, not a second scenario runner. | Ginkgo CLI above; native Gomega assertions and Ginkgo specs |
+| Go unit/integration/additional persistence | Ginkgo v2.33.0 and Gomega v1.43.1 pinned in root `go.mod` and `go.sum`; the Ginkgo CLI is a module-managed Go tool. Native `testing.T` remains only for suite bootstrap and the existing subprocess fixture dispatcher, not a second scenario runner. The separately selected controlled UI launcher has the narrow exception below. | Ginkgo CLI above; native Gomega assertions and Ginkgo specs |
 | Python unit/integration/E2E | `pytest>=9.1.1` and existing `PyYAML>=6.0.3` in `requirements-test.txt`; strict root `pytest.ini`; no Python lockfile or upper framework bound is introduced. | Native pytest collection, fixtures and assertions |
+
+The layer inspector additionally permits only
+`cmd/haeryong/controlled_ui_launcher_test.go` with the exact build constraint
+`//go:build haeryong_controlled_ui` and the sole exact entrypoint
+`func TestTask06ControlledUILauncher(t *testing.T)`. This explicitly selected
+synthetic UI launcher is excluded from default Go test membership and the common
+Ginkgo tuple inventory. The exception does not bypass scenario labels, apply to
+other paths or tags, or admit another native test entrypoint. Canonical common
+commands retain their default tags and existing layer enforcement.
 
 Existing unittest scenario bodies are rewritten rather than merely collected by
 pytest's unittest adapter. Go scenario bodies become Ginkgo specs; no wrapper
@@ -285,3 +294,51 @@ in package.json and check_build.py. The opt-in maintenance_saved.py and
 maintenance_task05_probe.js require exact CO-bound controlled cases, immutable
 consumer binaries/prepared bundles and a separate runtime grant; ordinary
 checks do not run them. See [finding decisions](docs/testing/finding-decisions.md).
+
+## Task06 focused composition checks
+
+T806GEN01/02, T806PREVIEW01 and T806LIVE51 are persistence-labelled real-store
+specs under internal/application/import. T806SCOPE01–05 are also registered
+persistence specs there, exercising existing exact-draft grant reads, current
+revocation/expiry/restriction, closed receipt delivery and published delivery
+preservation. T806C01PUB01/02, LIFE01, BUDGET01, WORKFLOW01, RESUME01 and
+RACE01 cover linked publication barriers, unobserved output/origin Trash-Restore,
+automatic refusal versus owner Create, exact workflow authority, saved-result
+resume across reopen and concurrent admissions/successors/publication.
+T806H01–04 cover automatic elapsed ceilings, shared queued reservations and
+capacity release, post-admission send/apply narrowing, and parent cancellation
+with definite saved-result versus unknown child/pin settlement.
+T806PROMPT01 captures real automatic retained prompt bytes with a controlled
+provider; GGEN09 retains its original cancelled-job/saved-result/preparing-draft
+expectation. T806EOJ01 extends that normal saved-result cancellation path with a
+finding-linked preparing candidate: explicit Reject, NEW linked Retry, exact
+base/request/history across restart, and no old Execute or late Apply. These are
+labelled persistence cases, not provider/UI gate evidence.
+T806SAT01–04 distinguish maintenance-only saturation settlement, actual unknown
+child/parent pause, shared Coordinator execution through collection, and a normal
+Dispatcher/WorkJobs interleaving with an automatic generation queued behind
+another provider phase. They preserve current authority, capacity and fixed
+membership while checking progress without spurious owner resume.
+T806COVER01 uses two real stored scans over the same coverage tuple to check
+scan-isolated contributions, unchanged default/latest and not_checked semantics,
+mixed attempt/scan refusal and typed scan/filter cursor binding.
+T06REPORT covers application, SQLite,
+HTTP/CLI and desktop read projections. The existing schema RF06/SC10 fixtures
+include schema25. The common layer selector discovers these labelled specs;
+the normal E2E collector discovers tests/e2e/test_maintenance_workflow.py.
+The frontend's existing channel, render-session, generation, transport and
+Maintenance test entries remain in package.json/check_build.py; no second test
+runner is introduced.
+
+The 51-member progress oracle keeps the complete workload and result assertions,
+with a 300-second overall bound and a separate 60-second monotonic-progress
+check. Earlier 90-second readiness failures remain negative historical evidence,
+not a product latency requirement or proof of deadlock. Controlled native/browser
+drivers stay opt-in and require their separate release. See
+[Maintenance generation](docs/testing/maintenance-generation.md) for the original
+FAILED common/current affected-check composition, actual consumer observations
+and remaining gates. No-probe manual native observation uses the existing
+ReaderMode CLI and separately released CUA; it emits filesystem/picker receipts,
+but the probe-only full HTTP/native-call inventory is unavailable. Actual public
+pre/postconditions are not a fabricated PATCH response capture, and a wrapper
+exit alone is not feature acceptance.

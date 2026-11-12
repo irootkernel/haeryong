@@ -254,3 +254,13 @@ explicit. These are schema checks, not lifecycle privacy or semantic proof.
 APIv1/package1.0 and the original semantic producer remain
 unchanged. The selected manifest records the exact changed schema/test bytes;
 pure fixture success does not establish application or corpus quality passage.
+
+## Task06 maintenance and linked draft shapes
+
+The existing closed schema includes optional measured/legacy ScanReport snapshot
+basis, current-authority report counts and masked member/item pages, immutable
+draft lineage and full finding-bound Generation/Retry requests. The selected
+maintenance fixture and supplemental semantic cases distinguish unknown legacy
+measurements, current versus frozen totals, closed controls and explicit nullable
+new-document bases. They are pure contract assertions, not provider or failed-
+draft production evidence.

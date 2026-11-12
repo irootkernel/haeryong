@@ -25,12 +25,12 @@ func (s *Service) promptTarget(key string, input Request) []byte {
 	return encode(map[string]any{"action": "generation", "operation_id": key, "project_id": input.ProjectID, "document_id": input.DocumentID})
 }
 func (s *Service) promptAuthority(ctx context.Context, tx app.WriteTx, token, key string, input Request) error {
-	actor, e := s.Auth.AuthenticateWrite(ctx, tx, token)
+	actor, e := (generationAccess{s: s, token: token, key: key, input: input}).current(ctx, tx)
 	if e != nil {
 		return e
 	}
 	r := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key}, Method: "POST", Target: "/api/v1/generations", Body: encode(map[string]any{"project_id": input.ProjectID, "document_id": input.DocumentID})}
-	if e = s.Auth.Authority(token).AuthorizeWrite(ctx, tx, r); e != nil {
+	if e = (generationAccess{s: s, token: token, key: key, input: input}).authority().AuthorizeWrite(ctx, tx, r); e != nil {
 		return e
 	}
 	return app.AuthorizeTarget(tx, s.promptTarget(key, input))

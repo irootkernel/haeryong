@@ -36,7 +36,7 @@ func (s *Service) ResolveVersionContent(ctx context.Context, versionID, name str
 	}
 	var out ResolvedContent
 	err := s.store.Write(ctx, func(tx app.WriteTx) error {
-		version, err := visibleVersion(tx, versionID)
+		version, err := s.contentVersion(tx, versionID)
 		if err != nil {
 			return err
 		}

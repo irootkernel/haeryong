@@ -656,3 +656,49 @@ def test_unreaped_fatal_cleanup_keeps_unknown_raw_child_status(tmp_path, monkeyp
     status = json.loads((tmp_path / "unknown.status.json").read_text())
     assert status["timed_out"] is True and status["exit_code"] is None and status["signal"] is None
     assert not later and not checks.failures
+
+
+@pytest.mark.parametrize("case", [
+    "approved", "ordinary", "other_path", "missing_tag", "wrong_tag",
+    "combined_tag", "wrong_entrypoint", "extra_entrypoint", "unlabelled_scenario",
+])
+def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypatch, case):
+    from tests import run_checks as r
+
+    root = tmp_path / "repository"
+    for name in ("cmd", "internal", "tests/integration"):
+        (root / name).mkdir(parents=True)
+    regular = root / "internal/regular/cases_test.go"
+    regular.parent.mkdir()
+    regular.write_text("package regular\n" + "".join(
+        f'var _ = It("{layer}", Label("{layer}"), func() {{}})\n'
+        for layer in ("unit", "integration", "persistence")))
+    relative = "cmd/haeryong/controlled_ui_launcher_test.go"
+    tag = "//go:build haeryong_controlled_ui\n\n"
+    entrypoint = "func TestTask06ControlledUILauncher(t *testing.T) {"
+    extra = ""
+    if case == "ordinary":
+        relative, tag = "cmd/haeryong/ordinary_test.go", ""
+    elif case == "other_path":
+        relative = "internal/other/controlled_ui_launcher_test.go"
+    elif case == "missing_tag":
+        tag = ""
+    elif case == "wrong_tag":
+        tag = "//go:build haeryong_provider_live\n\n"
+    elif case == "combined_tag":
+        tag = "//go:build haeryong_controlled_ui || darwin\n\n"
+    elif case == "wrong_entrypoint":
+        entrypoint = "func TestOther(t *testing.T) {"
+    elif case == "extra_entrypoint":
+        extra = "\nfunc TestOther(t *testing.T) {}\n"
+    elif case == "unlabelled_scenario":
+        extra = '\nvar _ = It("missing layer", func() {})\n'
+    selected = root / relative
+    selected.parent.mkdir(parents=True, exist_ok=True)
+    selected.write_text(tag + "package main\n\n" + entrypoint + "\n}\n" + extra)
+    monkeypatch.setattr(r, "ROOT", root)
+    if case == "approved":
+        r.validate_layers()
+    else:
+        with pytest.raises(RuntimeError):
+            r.validate_layers()

@@ -890,3 +890,35 @@ terminal records remain separate from current effect state. Coherent backups
 include the new tables; purge removes dependent decision/history/bases/current
 links and scrubs origin/scope associations. Inert unavailable markers cannot be
 reaccepted. See [finding decision evidence](testing/finding-decisions.md).
+
+## Finding generation lineage (TASK-008-06, schema revision 25)
+
+Migration 25 adds finding_generations beside the existing generation_intents,
+drafts, findings and scan_runs. Its generation job and draft are unique; one
+root is allowed per finding and one successor per predecessor draft. The row
+records scan_policy, owner_selected or owner_retry, exact original finding/root,
+predecessor, captured decision basis and dependency permission generations.
+Deleting its owning finding cascades the link row. Immutable draft/history
+lineage does not become current authority or permit access to a purged origin.
+Historical migration bytes remain unchanged; known-table/DDL and prior-schema
+RF06/SC10 inventories include this additive table.
+
+Automatic generation retains the scan as parent; an explicit owner retry uses
+the predecessor generation job as parent and retains its scan association in
+lineage. This separates automatic budget ownership from report attribution.
+The accepted scan job scope also retains its issuer-selected mutation_project_id
+beside credential_scope. Current workflow restrictions intersect that captured
+scope; no migration backfills mutation authority into legacy scans.
+New-document drafts expose null document/base identities until publication;
+their private allocated identity is not a published version. Replacement keeps
+the draft/root and records a new candidate revision; Retry allocates a new job
+and draft. Existing provider attempts and draft history remain the only execution
+and candidate state records. Candidate delivery snapshots retain the monotonic
+Trash generations of output and origin/prior document dependencies. A later
+Restore can authorize a fresh delivery but cannot revive an old delivery that
+missed the Trash interval. This is delivery authority, not a new candidate state.
+
+Progress measurements and the frozen terminal measurement live in the existing
+scan_runs.report and jobs.result. Later owner work affects labelled current
+projection, never the stored terminal totals. ScanReport.provider_attempts
+remains an integer. See [Maintenance generation](testing/maintenance-generation.md).

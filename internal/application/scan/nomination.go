@@ -1138,6 +1138,11 @@ func (w *Worker) stepGlobalNominationPrephase(
 		if err != nil {
 			return status, err
 		}
+		reserved, err := app.PendingScanGenerationAttempts(tx, j.ID)
+		if err != nil {
+			return status, err
+		}
+		usedAttempts += reserved
 		if maxAttempts > 0 && usedAttempts >= maxAttempts {
 			run.Report.BudgetExhausted = true
 			if err := tx.UpdateScanRun(*run); err != nil {

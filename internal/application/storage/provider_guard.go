@@ -123,6 +123,9 @@ func guardProviderAuthority(tx WriteTx, j domain.Job, a domain.ProviderAttempt) 
 		if !g.AdmissionReady {
 			return domain.ErrReconciliation
 		}
+		if e = guardGenerationLink(tx, g, scope, j.State == "queued"); e != nil {
+			return e
+		}
 		d, e := tx.Draft(g.DraftID)
 		if e != nil {
 			return e

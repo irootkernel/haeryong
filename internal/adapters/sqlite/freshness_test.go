@@ -1268,9 +1268,22 @@ var _ = DescribeTable("T-008-03 actual missing or denied source retains unavaila
 		Fail("Unavailable source must not submit a model request")
 		return "", nil
 	}
+	coordinator := &work.ProviderCoordinator{Store: s, Bytes: bytes, Driver: driver, MaintenanceSource: func(c context.Context, id string) error {
+		return sources.CaptureMaintenanceAndAdmit(c, id, codex.SemanticRequestSHA)
+	}, Prepare: w.PrepareMaintenance, Apply: w.ApplyMaintenance}
+	DeferCleanup(func() { Expect(coordinator.StopProviders()).To(Succeed()) })
 	job := startScanJob(scan.New(s, auth, f.bytes, nil), owner.Token, domain.ScanRequest{VersionID: v, Depth: "full_scope", SourceMode: "current"})
 	for turn := 0; turn < 64; turn++ {
 		Expect(w.Process(ctx, job)).To(Succeed())
+		var intents []domain.MaintenanceIntent
+		Expect(s.Write(ctx, func(tx app.WriteTx) error { var e error; intents, e = tx.MaintenanceIntentsByScan(job); return e })).To(Succeed())
+		for _, intent := range intents {
+			child, e := s.Job(ctx, intent.JobID)
+			Expect(e).NotTo(HaveOccurred())
+			if child.State == "queued" || child.State == "running" || child.State == "paused" && child.Error == "source_capture_pending" {
+				Expect(coordinator.Process(ctx, child.ID)).To(Succeed())
+			}
+		}
 		j, err := s.Job(ctx, job)
 		Expect(err).NotTo(HaveOccurred())
 		if j.State == "completed" {

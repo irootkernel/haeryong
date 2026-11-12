@@ -1,4 +1,4 @@
-import type {FindingActionResult,TopicAssignmentChange,ManagementEffect,ManagementFilter} from "./types.ts";
+import type {MaintenanceReport,ScanPage,ScanMember,ScanItemView,DraftFileEntry,DraftRenderSessionView,FindingActionResult,TopicAssignmentChange,ManagementEffect,ManagementFilter} from "./types.ts";
 import type {ScanRequest,ScanAccepted,FindingView,JobFindingsFilter,FindingKind,FindingStatus,QuestionRequest,QuestionAccepted,QuestionView,AnswerView,RetainedSourceRead,GenerationRequest,GenerationAccepted,DraftView,DraftPatch} from "./types.ts";
 import { providerStatus as verifiedProviderStatus } from "./provider-status.ts";
 // Narrow native transport boundary. The desktop companion (TASK-003-05) binds
@@ -126,7 +126,7 @@ export type PackageStreamRequest = { version_id: string };
 export type VersionEvidenceRequest = { version_id: string; evidence_id: string };
 export type EvidenceVerificationsRequest = { version_id: string; evidence_id: string; cursor?: string };
 export type VersionAssessmentsRequest = { version_id: string; target_set_id?: string; scope_kind?: "version" | "page" | "region"; page_path?: string; region_id?: string; cursor?: string };
-export type AssessmentCoverageRequest = { version_id: string; coverage_set_id: string; attempt_run_id?: string; cursor?: string };
+export type AssessmentCoverageRequest = { version_id: string; coverage_set_id: string; attempt_run_id?: string; scan_job_id?: string; cursor?: string };
 export type SuppliedMetadataProof = { etag: string | null };
 export type CreateContextUploadCall = { binding: ContextBinding; operation_id: string };
 export type ConsumeContextCall = { binding: ContextBinding; upload_id: string; operation_id: string };
@@ -159,7 +159,15 @@ export interface NativePort {
   call(operation:"versionRelated",payload:ManagementFilter & {version_id:string}):Promise<ListPage<ManagementEffect>>;
   call(operation:"topicAssignmentsList",payload:ManagementFilter):Promise<ListPage<ManagementEffect>>;
   call(operation:"jobFindingsList",payload:{job_id:string;kind?:FindingKind;status?:FindingStatus;cursor?:string;limit?:number}):Promise<ListPage<FindingView>>;
-  call(operation:"draftList",payload:{project_id?:string;cursor?:string}):Promise<ListPage<DraftView>>;
+  call(operation:"draftList",payload:{project_id?:string;cursor?:string;scan_job_id?:string}):Promise<ListPage<DraftView>>;
+  call(operation:"draftRetry",payload:{draft_id:string;request:GenerationRequest;etag:string;operation_id:string}):Promise<DecisionResult>;
+  call(operation:"draftFiles",payload:{draft_id:string;revision:number;cursor?:string}):Promise<ScanPage<DraftFileEntry>>;
+  call(operation:"draftFile",payload:{draft_id:string;revision:number;path:string}):Promise<PackageStream>;
+  call(operation:"draftRenderSessionCreate",payload:{draft_id:string;page_path:string;etag:string;operation_id:string}):Promise<DraftRenderSessionView>;
+  call(operation:"draftRenderSessionRenew"|"draftRenderSessionClose",payload:{draft_id:string;session_id:string}):Promise<void>;
+  call(operation:"jobMaintenanceReport",payload:{job_id:string}):Promise<MaintenanceReport>;
+  call(operation:"jobMembersList",payload:{job_id:string;cursor?:string;impact?:"reviewed"}):Promise<ScanPage<ScanMember>>;
+  call(operation:"jobItemsList",payload:{job_id:string;cursor?:string}):Promise<ScanPage<ScanItemView>>;
   call(operation:"draftGet",payload:{draft_id:string}):Promise<DraftView>;
   call(operation:"draftHistory",payload:{draft_id:string;cursor?:string}):Promise<ListPage<DraftView>>;
   call(operation:"draftPatch",payload:{draft_id:string;body:DraftPatch;etag:string;operation_id:string}):Promise<DecisionResult>;
@@ -265,6 +273,7 @@ export const NATIVE_OPERATIONS = [
  "findingDecision","topicAssignmentSet","overlayUndo",
  "versionRelated","topicAssignmentsList","jobsList","scanStart","jobFindingsList",
  "questionStart","questionList","questionGet","questionAnswers","answerGet","questionTextStream","questionContextStream","answerBodyStream","answerCitationStream",
+ "draftRetry","draftFiles","draftFile","draftRenderSessionCreate","draftRenderSessionRenew","draftRenderSessionClose","jobMaintenanceReport","jobMembersList","jobItemsList",
  "retainedSourceReads","generationStart","draftList","draftGet","draftHistory","draftPatch","draftPublish",
   "lifecyclePlan", "lifecyclePlanGet", "lifecyclePlanCommit", "trashList",
   "annotationList", "annotationGet", "annotationHistory", "annotationCreate", "annotationPatch", "annotationDelete", "annotationBodyStream", "annotationContextStream", "revisitGet", "revisitPut",
@@ -355,7 +364,7 @@ export const NATIVE_PASSIVE_READ_OPERATIONS = new Set<string>([
   "revisitGet", "reviewGet", "reviewHistory", "personalGet",
   "listUploads", "uploadDetail", "uploadEntries", "uploadRanges", "uploadPins",
   "jobGet", "verifyContextFresh", "packageStream", "fileStream",
-  "draftList", "draftGet", "draftHistory",
+  "draftList", "draftGet", "draftHistory", "draftFiles", "draftFile", "jobMaintenanceReport", "jobMembersList", "jobItemsList",
   "versionRelated","topicAssignmentsList","jobsList","jobFindingsList",
   "questionList", "questionGet", "questionAnswers", "answerGet",
   "questionTextStream", "questionContextStream", "answerBodyStream", "answerCitationStream",
@@ -618,7 +627,7 @@ export class NativeHaeryongClient implements HaeryongClient, CredentialAware {
   trashList(request:TrashRequest={}):Promise<ListPage<TrashItem>>{return this.#fresh(this.#port.call("trashList",{request}),this.#era);}
   revisitGet(id:string):Promise<RevisitView>{return this.#fresh(this.#port.call("revisitGet",{document_id:id}),this.#era);}
   revisitPut(id:string,flag:boolean,condition:ReviewCondition,key:string):Promise<RevisitView>{return this.#savedWrite(key,()=>this.#port.call("revisitPut",{document_id:id,flag,precondition:"ifMatch" in condition?{if_match:condition.ifMatch}:{create:true},operation_id:key}));}
-  #savedWrite<T>(key:string,dispatch:()=>Promise<DecisionResult>):Promise<T>{const era=this.#era;return sourceWrite<T>(key,()=>this.#fresh(dispatch(),era),id=>{if(era!==this.#era)throw new StaleResponseError();return this.operation(id);});}
+  #savedWrite<T>(key:string,dispatch:()=>Promise<DecisionResult>,acceptCreatedJob=false):Promise<T>{const era=this.#era;return sourceWrite<T>(key,()=>this.#fresh(dispatch(),era),id=>{if(era!==this.#era)throw new StaleResponseError();return this.operation(id);},acceptCreatedJob);}
   annotationBodyStream(id:string,revision:number):Promise<AnnotationStream>{return this.#savedStream("annotationBodyStream",id,revision);}
   annotationContextStream(id:string,revision:number):Promise<AnnotationStream>{return this.#savedStream("annotationContextStream",id,revision);}
   async #savedStream(operation:"annotationBodyStream"|"annotationContextStream",id:string,revision:number):Promise<AnnotationStream>{const era=this.#era;const s=await this.#freshStream(()=>this.#port.call(operation,{annotation_id:id,revision}),era);return {...s,body:eraGuardedStream(s.body,()=>era!==this.#era)};}
@@ -653,7 +662,16 @@ export class NativeHaeryongClient implements HaeryongClient, CredentialAware {
   questionTextStream(id:string):Promise<AnnotationStream>{return this.#fresh(this.#port.call("questionTextStream",{question_id:id}),this.#era);}
   questionContextStream(id:string):Promise<AnnotationStream>{return this.#fresh(this.#port.call("questionContextStream",{question_id:id}),this.#era);}
   answerBodyStream(id:string):Promise<AnnotationStream>{return this.#fresh(this.#port.call("answerBodyStream",{answer_id:id}),this.#era);}
-  draftList(projectId?:string,cursor?:string):Promise<ListPage<DraftView>>{return this.#fresh(this.#port.call("draftList",{...(projectId?{project_id:projectId}:{}),...(cursor?{cursor}:{})}),this.#era);}
+  draftList(projectId?:string,cursor?:string,scanJobId?:string):Promise<ListPage<DraftView>>{return this.#fresh(this.#port.call("draftList",{...(projectId?{project_id:projectId}:{}),...(cursor?{cursor}:{}),...(scanJobId?{scan_job_id:scanJobId}:{})}),this.#era);}
+  draftRetry(id:string,request:GenerationRequest,etag:string,key:string):Promise<GenerationAccepted>{return this.#savedWrite(key,()=>this.#port.call("draftRetry",{draft_id:id,request,etag,operation_id:key}),true);}
+  draftFiles(id:string,revision:number,cursor?:string):Promise<ScanPage<DraftFileEntry>>{return this.#fresh(this.#port.call("draftFiles",{draft_id:id,revision,...(cursor?{cursor}:{})}),this.#era);}
+  draftFile(id:string,revision:number,path:string):Promise<PackageStream>{const era=this.#era;return this.#freshStream(()=>this.#port.call("draftFile",{draft_id:id,revision,path}),this.#era).then(stream=>({...stream,body:eraGuardedStream(stream.body,()=>era!==this.#era)}));}
+  draftRenderSessionCreate(id:string,pagePath:string,etag:string,key:string):Promise<DraftRenderSessionView>{return this.#fresh(this.#port.call("draftRenderSessionCreate",{draft_id:id,page_path:pagePath,etag,operation_id:key}),this.#era);}
+  draftRenderSessionRenew(id:string,sessionId:string):Promise<void>{return this.#fresh(this.#port.call("draftRenderSessionRenew",{draft_id:id,session_id:sessionId}),this.#era);}
+  draftRenderSessionClose(id:string,sessionId:string):Promise<void>{return this.#fresh(this.#port.call("draftRenderSessionClose",{draft_id:id,session_id:sessionId}),this.#era);}
+  jobMaintenanceReport(id:string):Promise<MaintenanceReport>{return this.#fresh(this.#port.call("jobMaintenanceReport",{job_id:id}),this.#era);}
+  jobMembersList(id:string,cursor?:string,impact?:"reviewed"):Promise<ScanPage<ScanMember>>{return this.#fresh(this.#port.call("jobMembersList",{job_id:id,...(cursor?{cursor}:{}),...(impact?{impact}:{})}),this.#era);}
+  jobItemsList(id:string,cursor?:string):Promise<ScanPage<ScanItemView>>{return this.#fresh(this.#port.call("jobItemsList",{job_id:id,...(cursor?{cursor}:{})}),this.#era);}
   draftGet(id:string):Promise<DraftView>{return this.#fresh(this.#port.call("draftGet",{draft_id:id}),this.#era);}
   draftHistory(id:string,cursor?:string):Promise<ListPage<DraftView>>{return this.#fresh(this.#port.call("draftHistory",{draft_id:id,...(cursor?{cursor}:{})}),this.#era);}
   draftPatch(id:string,body:DraftPatch,etag:string,key:string):Promise<DraftView>{return this.#savedWrite(key,()=>this.#port.call("draftPatch",{draft_id:id,body,etag,operation_id:key}));}
@@ -775,8 +793,8 @@ export class NativeHaeryongClient implements HaeryongClient, CredentialAware {
     }), this.#era);
   }
 
-  assessmentCoverage(versionId: string, coverageSetId: string, cursor?: string, attemptRunId?: string): Promise<ListPage<CoverageUnit>> {
-    return this.#fresh(this.#port.call("assessmentCoverage", { version_id: versionId, coverage_set_id: coverageSetId, ...(attemptRunId === undefined ? {} : { attempt_run_id: attemptRunId }), cursor }), this.#era);
+  assessmentCoverage(versionId: string, coverageSetId: string, cursor?: string, attemptRunId?: string, scanJobId?: string): Promise<ListPage<CoverageUnit>> {
+    return this.#fresh(this.#port.call("assessmentCoverage", { version_id: versionId, coverage_set_id: coverageSetId, ...(attemptRunId === undefined ? {} : { attempt_run_id: attemptRunId }), ...(scanJobId === undefined ? {} : { scan_job_id: scanJobId }), cursor }), this.#era);
   }
 
   listUploads(filter: { state?: UploadStateFilter; unadopted?: boolean; cursor?: string }): Promise<ListPage<UploadSummary>> {

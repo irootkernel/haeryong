@@ -501,7 +501,7 @@ func (t *writeTx) resumeScanProviderJob(j domain.Job, decision string) (domain.J
 	if decision != "reconcile_only" && decision != "continue" && decision != "retry" {
 		return j, domain.ErrInvalidTarget
 	}
-	cRows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM jobs WHERE parent_id=? AND kind='maintenance' ORDER BY rowid,job_id`, j.ID)
+	cRows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM jobs WHERE parent_id=? AND kind IN ('maintenance','generation') ORDER BY rowid,job_id`, j.ID)
 	if err != nil {
 		return j, err
 	}
@@ -819,7 +819,7 @@ func (t *writeTx) providerUpdated(id string) error {
 		return e
 	}
 	var kind, parentID string
-	if e := t.tx.QueryRowContext(t.ctx, `SELECT kind,coalesce(parent_id,'') FROM jobs WHERE job_id=?`, id).Scan(&kind, &parentID); e == nil && kind == "maintenance" && parentID != "" {
+	if e := t.tx.QueryRowContext(t.ctx, `SELECT kind,coalesce(parent_id,'') FROM jobs WHERE job_id=?`, id).Scan(&kind, &parentID); e == nil && (kind == "maintenance" || kind == "generation") && parentID != "" {
 		if e := t.exec(`UPDATE jobs SET revision=revision+1 WHERE job_id=?`, parentID); e != nil {
 			return e
 		}

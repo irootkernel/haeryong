@@ -42,7 +42,7 @@ func job(ctx context.Context, q rowReader, id string) (domain.Job, error) {
 	} else if j.Kind == "scan" {
 		summary := &domain.ProviderAttemptSummary{}
 		err = q.QueryRowContext(ctx, `WITH child_jobs AS (
- SELECT job_id,revision,rowid AS child_seq FROM jobs WHERE parent_id=? AND kind='maintenance'
+ SELECT job_id,revision,rowid AS child_seq FROM jobs WHERE parent_id=? AND kind IN ('maintenance','generation')
  ), facts AS (
  SELECT a.attempt_id,a.attempt_generation AS generation,a.state,c.revision AS child_rev,c.child_seq,c.job_id AS child_id,a.rowid AS seq FROM provider_attempts a JOIN child_jobs c ON c.job_id=a.job_id
  UNION ALL SELECT o.attempt_id,coalesce(json_extract(o.value,'$.attempt_generation'),0),o.state,coalesce(c.revision,0),coalesce(c.child_seq,0),coalesce(c.job_id,coalesce(json_extract(o.value,'$.job_id'),'')),0 FROM provider_orphans o LEFT JOIN child_jobs c ON c.job_id=json_extract(o.value,'$.job_id') WHERE json_extract(o.value,'$.job_id') IN (SELECT job_id FROM child_jobs) OR o.attempt_id IN(SELECT prior_attempt_id FROM provider_linked_retry_authorizations WHERE job_id IN (SELECT job_id FROM child_jobs) AND decision='reconcile_only')
@@ -225,7 +225,7 @@ func (t *writeTx) ConfirmStop(id string, generation int64) error {
 			return err
 		}
 		var unresolvedChildren int
-		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM jobs WHERE parent_id=? AND kind='maintenance' AND state NOT IN ('completed','failed','cancelled')`, id).Scan(&unresolvedChildren); err != nil {
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM jobs WHERE parent_id=? AND kind IN ('maintenance','generation') AND state NOT IN ('completed','failed','cancelled')`, id).Scan(&unresolvedChildren); err != nil {
 			return err
 		}
 		if (j.ProviderAttempts != nil && j.ProviderAttempts.Unknown > 0) || unresolvedChildren > 0 {
@@ -583,6 +583,9 @@ func (t *writeTx) jobUpdated(id string) error {
 	if err != nil {
 		return err
 	}
+	if err := t.captureTerminalMaintenanceSnapshot(j); err != nil {
+		return err
+	}
 	return t.appendEvent("job", id, "job.updated", j.Revision, nil)
 }
 func (s *Store) recoverLocalJobs(ctx context.Context) error {
@@ -735,7 +738,7 @@ func (t *writeTx) stoppedOwnership(j domain.Job) error {
 }
 
 func (t *writeTx) settleScanOwnedRepairs(scanJobID string) error {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT repair_job_id FROM job_items WHERE job_id=? AND repair_job_id!='' UNION SELECT job_id FROM jobs WHERE parent_id=? AND kind='maintenance' ORDER BY 1`, scanJobID, scanJobID)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT DISTINCT repair_job_id FROM job_items WHERE job_id=? AND repair_job_id!='' UNION SELECT job_id FROM jobs WHERE parent_id=? AND kind IN ('maintenance','generation') ORDER BY 1`, scanJobID, scanJobID)
 	if err != nil {
 		return err
 	}

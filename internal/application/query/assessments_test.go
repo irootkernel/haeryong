@@ -369,6 +369,156 @@ func (v *assessmentsView) pinnedCapture(t GinkgoTInterface, revision, capturedAt
 var _ = Describe("assessments validation", Label("persistence"), func() {
 	t := GinkgoT()
 
+	It("T806COVER01 isolates scan contributions and binds coverage cursors to their selectors and filters", func() {
+		view := newAssessmentsView(t)
+		f := view.fixture
+		// Match the public JSON representation, as assessmentsView.applicable does.
+		wireItems := func(items []map[string]any) []map[string]any {
+			raw, e := json.Marshal(items)
+			Expect(e).NotTo(HaveOccurred())
+			var out []map[string]any
+			Expect(json.Unmarshal(raw, &out)).To(Succeed())
+			return out
+		}
+		scanA, scanB := key(t), key(t)
+		target, attempt := key(t), key(t)
+		scope := `{"kind":"page","declared":true}`
+		units := []domain.RequiredUnit{
+			{Kind: "page", PagePath: "pages/first.html", Reason: "not_yet_assessed"},
+			{Kind: "page", PagePath: "pages/second.html", Reason: "not_yet_assessed"},
+		}
+		// Keep a valid observation attempt and default locator at the same target.
+		defaultSet := view.seedRun(t, attempt, key(t), target, scope, []domain.SourceObservation{{ID: key(t), SourceID: "git-1", Availability: "available", Classification: "unchanged", ConfigRevision: 1, PermissionsRevision: 1, BaseRevision: "aaaa", ObservedRevision: "bbbb"}}, units)
+		rosterA, contributionA, rosterB := key(t), key(t), key(t)
+		assessmentA, assessmentB := key(t), key(t)
+		stampA, stampB := "2026-10-03T00:00:00.000Z", "2026-10-03T00:00:01.000Z"
+		unitsA := []domain.AssessmentUnit{
+			{CoverageSetID: contributionA, AssessmentID: assessmentA, TargetSetID: target, Kind: "page", PagePath: units[0].PagePath, Outcome: "assessed", Discrepancy: "outdated"},
+		}
+		unitsB := []domain.AssessmentUnit{
+			{CoverageSetID: rosterB, AssessmentID: assessmentB, TargetSetID: target, Kind: "page", PagePath: units[0].PagePath, Outcome: "assessed", Discrepancy: "consistent"},
+			{CoverageSetID: rosterB, AssessmentID: assessmentB, TargetSetID: target, Kind: "page", PagePath: units[1].PagePath, Outcome: "assessed", Discrepancy: "consistent"},
+		}
+		Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+			actor, e := f.auth.AuthenticateWrite(ctx, tx, f.token)
+			if e != nil {
+				return e
+			}
+			config, e := tx.Configuration()
+			if e != nil {
+				return e
+			}
+			project, e := tx.Scope(f.project)
+			if e != nil {
+				return e
+			}
+			for _, id := range []string{scanA, scanB} {
+				if e = tx.CreateJob(domain.Job{ID: id, Kind: "scan"}); e != nil {
+					return e
+				}
+				if e = tx.CreateScanRun(domain.ScanRun{JobID: id, PrincipalID: actor.PrincipalID, AuthKind: "owner", ScopeHash: id, TargetSetID: target, ConfigRevision: config.Revision, PermissionsRevisions: map[string]int64{f.project: project.Project.PermissionsRevision}, RequestedScope: domain.ScanRequestedScope{DocumentID: f.document, DocumentIDs: []string{f.document}, VersionID: view.versionID, ProjectIDs: []string{f.project}, Depth: "full_scope"}, CapturedAt: stampA, UpdatedAt: stampA}, nil); e != nil {
+					return e
+				}
+			}
+			// A's fixed denominator has two rows, but only its first row has a
+			// contribution. B later assesses both rows at the identical target.
+			for _, set := range []struct {
+				id, scan string
+				required []domain.RequiredUnit
+			}{
+				{rosterA, scanA, units},
+				{contributionA, scanA, units[:1]},
+				{rosterB, scanB, units},
+			} {
+				if e = tx.PutCoverageSet(domain.CoverageSet{ID: set.id, VersionID: view.versionID, TargetSetID: target, ScopeJSON: []byte(scope), UnitKind: "page", CapturedAt: stampA, Origin: "freshness:" + set.scan}); e != nil {
+					return e
+				}
+				for _, unit := range set.required {
+					unit.CoverageSetID, unit.TargetSetID = set.id, target
+					if e = tx.PutRequiredUnit(unit); e != nil {
+						return e
+					}
+				}
+			}
+			if e = tx.PutAssessment(domain.Assessment{ID: assessmentA, VersionID: view.versionID, TargetSetID: target, CoverageSetID: contributionA, ScopeJSON: []byte(scope), State: domain.AssessmentState(unitsA), EvidenceJSON: []byte(`{}`), ConfigRevision: config.Revision, PermissionsRevision: project.Project.PermissionsRevision, Origin: "ai", AssessedAt: stampA}, unitsA); e != nil {
+				return e
+			}
+			return tx.PutAssessment(domain.Assessment{ID: assessmentB, VersionID: view.versionID, TargetSetID: target, CoverageSetID: rosterB, ScopeJSON: []byte(scope), State: domain.AssessmentState(unitsB), EvidenceJSON: []byte(`{}`), ConfigRevision: config.Revision, PermissionsRevision: project.Project.PermissionsRevision, Origin: "ai", AssessedAt: stampB}, unitsB)
+		})).To(Succeed())
+
+		first, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, rosterA, "", query.Options{ScanJobID: scanA, Limit: 1})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(first.Items).To(HaveLen(1))
+		Expect(first.NextCursor).NotTo(BeNil())
+		Expect(wireItems(first.Items)[0]).To(Equal(map[string]any{
+			"kind": "page", "page_path": units[0].PagePath, "region_id": nil,
+			"target_set_id": target, "outcome": "assessed", "reason": nil,
+			"discrepancy": "outdated", "assessment_id": assessmentA, "coverage_set_id": contributionA,
+		}), "A must return A's contribution identity, never B's newer result")
+		second, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, rosterA, "", query.Options{ScanJobID: scanA, Limit: 1, Cursor: *first.NextCursor})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(second.NextCursor).To(BeNil())
+		Expect(wireItems(second.Items)).To(Equal([]map[string]any{{
+			"kind": "page", "page_path": units[1].PagePath, "region_id": nil,
+			"target_set_id": target, "outcome": "not_checked", "reason": "not_yet_assessed",
+			"discrepancy": nil, "assessment_id": nil,
+		}}), "the unmeasured second required row remains present despite B's contribution")
+
+		for _, set := range []string{defaultSet, rosterA} {
+			latest, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, set, "", query.Options{})
+			Expect(e).NotTo(HaveOccurred())
+			Expect(latest.Items).To(HaveLen(2))
+			Expect(latest.NextCursor).To(BeNil())
+			for i, row := range wireItems(latest.Items) {
+				Expect(row["page_path"]).To(Equal(units[i].PagePath))
+				Expect(row["assessment_id"]).To(Equal(assessmentB))
+				Expect(row["coverage_set_id"]).To(Equal(rosterB))
+				Expect(row["outcome"]).To(Equal("assessed"))
+				Expect(row["discrepancy"]).To(Equal("consistent"))
+			}
+		}
+		selectedB, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, rosterB, "", query.Options{ScanJobID: scanB})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(selectedB.Items).To(HaveLen(2))
+		for _, row := range selectedB.Items {
+			Expect(row["assessment_id"]).To(Equal(assessmentB))
+		}
+		validAttempt, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, defaultSet, attempt, query.Options{})
+		Expect(e).NotTo(HaveOccurred(), "the mixed-selector negative below uses a valid committed attempt")
+		Expect(validAttempt.Items).To(HaveLen(2))
+		scoped := view.seedScopedReader(t, f.project)
+		_, e = f.queries.AssessmentCoverage(ctx, scoped, view.versionID, rosterA, "", query.Options{ScanJobID: scanA})
+		Expect(e).To(MatchError(domain.ErrDenied), "scan contributions remain owner-only")
+
+		for _, selector := range []struct{ set, attempt string }{
+			{rosterA, attempt}, // A real valid observation attempt still cannot mix with a scan.
+			{rosterB, ""},      // Same version and target, but another scan's coverage origin.
+			{defaultSet, ""},   // A real observation coverage set is not scan membership.
+		} {
+			_, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, selector.set, selector.attempt, query.Options{ScanJobID: scanA})
+			var invalid *query.Error
+			Expect(errors.As(e, &invalid)).To(BeTrue())
+			Expect(invalid.Reason).To(Equal("scan_job_id"))
+		}
+		for _, changed := range []struct {
+			name, set string
+			options   query.Options
+		}{
+			{"different scan", rosterA, query.Options{ScanJobID: scanB}},
+			{"omitted scan", rosterA, query.Options{}},
+			{"different coverage set", contributionA, query.Options{ScanJobID: scanA}},
+			{"project filter", rosterA, query.Options{ScanJobID: scanA, Project: f.project}},
+			{"kind filter", rosterA, query.Options{ScanJobID: scanA, Kind: "page"}},
+			{"lifecycle filter", rosterA, query.Options{ScanJobID: scanA, Lifecycle: "active"}},
+		} {
+			changed.options.Limit, changed.options.Cursor = 1, *first.NextCursor
+			_, e := f.queries.AssessmentCoverage(ctx, f.token, view.versionID, changed.set, "", changed.options)
+			var invalid *query.Error
+			Expect(errors.As(e, &invalid)).To(BeTrue(), changed.name)
+			Expect(invalid.Reason).To(Equal("cursor_mismatch"), changed.name)
+		}
+	})
+
 	// W3b L11: the page always carries next_cursor and checks its cursor and
 	// limit like every other list.
 	It("carries next_cursor and validates the cursor like the other lists", func() {

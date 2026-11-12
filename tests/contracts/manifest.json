@@ -41,8 +41,8 @@
     },
     {
       "path": "tests/contracts/cases.json",
-      "bytes": 25361,
-      "sha256": "a15c99bdca1b389ca858d3ee04057863171d40df63b748a2fc3631962a7120af"
+      "bytes": 25866,
+      "sha256": "c3fc9f3acad5b3217dc6fadbf437d90aeb6d88b5df7ad0650cdf25562651433f"
     },
     {
       "path": "tests/contracts/config-default.json",
@@ -51,8 +51,8 @@
     },
     {
       "path": "tests/contracts/contract.py",
-      "bytes": 50170,
-      "sha256": "a4f943d8cf9b22ded0d3a7fb6d8b8cc733e0b3ce9a1aca55ab432d4589427f75"
+      "bytes": 53640,
+      "sha256": "d90877cda36fcff75d6724a1774c79d8c4b37e96fba902890050b13f1ddf890b"
     },
     {
       "path": "tests/contracts/run.py",
@@ -61,8 +61,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 237770,
-      "sha256": "fed1b03287f0e942b3868319d85d1f4f2c7a4511bf48117a77937a3c35209f57"
+      "bytes": 256180,
+      "sha256": "0871ef1db7f6bf138b5bab5e882d3114f8aa86aca18c3ff5f73e068ccce35c5b"
     },
     {
       "path": "tests/contracts/test_contracts.py",
@@ -131,8 +131,13 @@
     },
     {
       "path": "tests/contracts/test_provider_contracts.py",
-      "bytes": 10073,
-      "sha256": "d4b64860327c821d1abfb90ec42c334c69e0cb7adcebec3540c4e4ef1509fa3d"
+      "bytes": 17253,
+      "sha256": "c0e2b738166f3850b0403bb6ff40bc7c8b45d382b3a08ea9bac3134e58002f57"
+    },
+    {
+      "path": "tests/fixtures/maintenance/workflow.json",
+      "bytes": 6372,
+      "sha256": "32921bffbc2e23e35d319a6c4aeecd8ebb3a6b3461d3081ab1b33ed99538ca1c"
     }
   ]
 }

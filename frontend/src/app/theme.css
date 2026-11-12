@@ -317,3 +317,12 @@ label.choice input { width: 18px; height: 18px; }
   .maintenance-scan-dialog { padding: 16px; }
 }
 [data-management-links] li { overflow-wrap: anywhere; margin-block: 1rem; }
+
+/* Shared Maintenance and draft controls remain usable in short compact viewports. */
+.maintenance-screen,.maintenance-finding,.draft-preview {min-width:0;overflow-wrap:anywhere}
+.maintenance-screen button,.generation-sheet button,.maintenance-screen select,.generation-sheet select {min-height:44px;touch-action:manipulation}
+.maintenance-screen .form-row,.generation-sheet .form-row {flex-wrap:wrap;gap:.5rem}
+.maintenance-screen fieldset,.maintenance-screen .form-row > label {min-inline-size:0;max-inline-size:100%}
+.draft-preview .reader-frame {width:100%;min-height:40vh}
+.maintenance-facts dd,.draft-target dd {min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:600px){.maintenance-screen details {max-width:100%}.generation-sheet {max-height:100dvh;overflow:auto;padding-bottom:calc(1rem + env(safe-area-inset-bottom))}.maintenance-screen .draft-target {display:block}}

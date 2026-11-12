@@ -1,10 +1,10 @@
 import {StaleResponseError} from "../../client/types.ts";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
 import type { DocumentView, GenerationReference, GenerationRequest, JobView, ProjectSourceView, ProjectView, SearchHit, RetainedSourceRead } from "../../client/types.ts";
-import { BrowserGenerationJournal, GenerationSubmission, recoverGenerationResume, dispatchGenerationResume, acknowledgeGenerationResume, resumeRefusalText } from "../../client/generation.ts";
+import { BrowserGenerationJournal, GenerationSubmission, findingGenerationTarget, acknowledgeGenerationRefusal, recoverGenerationResume, dispatchGenerationResume, acknowledgeGenerationResume, resumeRefusalText } from "../../client/generation.ts";
 import { ApiError, DispatchBlockedError } from "../../client/types.ts";
-import type { GenerationRecord } from "../../client/generation.ts";
+import type { FindingGenerationBinding, GenerationRecord } from "../../client/generation.ts";
 import { Sheet } from "../sheet.tsx";
 import { pinGenerationContext, initialGenerationProject, generationSourceMode, savedGenerationScope, savedGenerationJob, drainProjectSources, refreshGenerationMountedState } from "./generation-context.ts";
 import { DraftControl } from "./generation-drafts.tsx";
@@ -21,18 +21,22 @@ function SavedGenerationScope({record,projects,documents}:{record:GenerationReco
   <dt>캡처한 발행 기준</dt><dd>{scope.baseVersionId??(scope.documentId?"기록 없음":"없음 · 새 문서 기준")}</dd>
   <dt>원래 요청 의도</dt><dd>{scope.intent==="publish"?"발행 요청":"초안으로 보관"}</dd>
   <dt>원래 작업 ID</dt><dd>{scope.operationId}</dd>
+  {record.request.finding_id?<><dt>선택한 제안 · 리비전</dt><dd>{record.request.finding_id} · {record.request.expected_finding_revision}</dd></>:null}
+  {record.retry?<><dt>새 연결의 원래 초안 · Root</dt><dd>{record.retry.draft_id} · {record.retry.root_draft_id}</dd><dt>원래 초안 If-Match</dt><dd>{record.retry.etag}</dd></>:null}
  </dl>;
 }
 
-export function GenerationControl({controller,projects,initialProjectId,onClose}:{controller:ShellController;projects:ProjectView[];initialProjectId:string;onClose:()=>void}) {
+export function GenerationControl({controller,projects,initialProjectId,onClose,binding}:{controller:ShellController;projects:ProjectView[];initialProjectId:string;onClose:()=>void;binding?:FindingGenerationBinding}) {
  const client=controller.client;
  const canWrite=controller.state.phase==="verified"&&controller.state.session?.scope.kind==="owner"&&controller.state.capabilities?.features.generation===true;
- const library=controller.state.capabilities!.library_id,principal=controller.state.session!.principal_id;
- const [journal]=useState(()=>new BrowserGenerationJournal(`${library}:${principal}`));
- const [submission]=useState(()=>new GenerationSubmission(client,journal,library,principal,undefined,undefined,()=>controller.state.capabilities?.runtime_generation??""));
- const [project,setProject]=useState(initialProjectId);
+ const library=controller.state.capabilities?.library_id??"",principal=controller.state.session?.principal_id??"";
+ const journal=useMemo(()=>new BrowserGenerationJournal(`${library}:${principal}`),[library,principal]);
+ const submission=useMemo(()=>new GenerationSubmission(client,journal,library,principal,undefined,undefined,()=>controller.state.capabilities?.runtime_generation??""),[client,journal,library,principal,controller]);
+ const boundTarget=binding?findingGenerationTarget(binding):null;
+ const [project,setProject]=useState(boundTarget?.project_id??initialProjectId);
+ const [selectedDraftId,setSelectedDraftId]=useState<string|undefined>();
  const [explicitProject,setExplicitProject]=useState(false);
- const [documents,setDocuments]=useState<DocumentView[]>([]),[documentCursor,setDocumentCursor]=useState<string|null>(null),[documentId,setDocumentId]=useState("");
+ const [documents,setDocuments]=useState<DocumentView[]>([]),[documentCursor,setDocumentCursor]=useState<string|null>(null),[documentId,setDocumentId]=useState(boundTarget?.document_id??"");
  const [sources,setSources]=useState<ProjectSourceView[]>([]),[paths,setPaths]=useState<Record<string,string>>({}),[revisions,setRevisions]=useState<Record<string,string>>({}),[editedRevisions,setEditedRevisions]=useState<Record<string,boolean>>({});
  const [sourceOverrides,setSourceOverrides]=useState<Record<string,"current"|"pinned">>({});
  const [sourceDefaults,setSourceDefaults]=useState<Record<string,"current"|"pinned">>({});
@@ -89,7 +93,7 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
  },[client,controller,projects]);
  useEffect(()=>{
   let live=true;actionSeq.current+=1;controller.bumpReadGeneration();
-  setDocuments([]);setSources([]);setDocumentId("");setPaths({});setRevisions({});setEditedRevisions({});setDocumentCursor(null);setRetained({});setReadCursor({});setSelectedReads({});
+  setDocuments([]);setSources([]);setDocumentId(boundTarget?.document_id??"");setPaths({});setRevisions({});setEditedRevisions({});setDocumentCursor(null);setRetained({});setReadCursor({});setSelectedReads({});
   if(!project)return;
   const auth=controller.captureDispatchAuthority(),readGen=controller.readGeneration,act=actionSeq.current,read=++reads.current.project;
   void Promise.all([client.listDocuments({projectId:project}),drainProjectSources(client,project)]).then(([docs,all])=>{
@@ -142,24 +146,36 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
   },
   ()=>busyRef.current,
  );
+ const mountedOwner=useRef(JSON.stringify([library,principal]));
+ const mountedAuthority=useRef(controller.captureDispatchAuthority());
+ useEffect(()=>controller.subscribe(()=>{
+  if(controller.isCurrentDispatchAuthority(mountedAuthority.current))return;
+  if(operation.current)operation.current.stopped=true;searchRun.current++;actionSeq.current++;
+  setRecords([]);setActive(null);setJob(null);setHits([]);setDocuments([]);setSources([]);setRetained({});setReferences([]);setSelectedDraftId(undefined);setDrafts(false);setNotice("");setError("연결 권한이 바뀌어 보호된 표시를 지웠습니다. 원래 요청은 복구 기록에 보존됩니다.");
+  const nextOwner=JSON.stringify([controller.state.capabilities?.library_id??"",controller.state.session?.principal_id??""]);
+  if(nextOwner!==mountedOwner.current){setPrompt("");setTitle("");setPaths({});setSelectedReads({});setSourceOverrides({});setProviderOverrides({});setRevisions({});setEditedRevisions({});}
+  mountedOwner.current=nextOwner;mountedAuthority.current=controller.captureDispatchAuthority();
+ }),[controller]);
  // The explicit user action owns its cancellation token. Replacing the active
  // token never clears a stopped older upload's token or authorizes its callbacks.
  const perform=async(action:(control:{stopped:boolean})=>Promise<void>)=>{
-  if(busyRef.current)return;const control={stopped:false};operation.current=control;
+  if(busyRef.current)return;actionAuthority.current=controller.captureDispatchAuthority();controller.requireVerifiedDispatch(actionAuthority.current);const control={stopped:false};operation.current=control;
   actionSeq.current+=1;controller.bumpReadGeneration();
   busyRef.current=true;setBusy(true);setError(null);
-  try{await action(control);}catch(e){if(alive.current)setError(message(e));}
-  finally{if(operation.current===control){busyRef.current=false;if(alive.current){setBusy(false);try{setRecords(journal.read());}catch(e){setError(message(e));}}}}
+  try{await action(control);}catch(e){if(alive.current&&controller.isCurrentDispatchAuthority(actionAuthority.current))setError(message(e));}
+  finally{if(operation.current===control){busyRef.current=false;if(alive.current){setBusy(false);try{if(controller.isCurrentDispatchAuthority(actionAuthority.current))setRecords(journal.read());}catch(e){setError(message(e));}}}}
  };
- const guard=(control:{stopped:boolean})=>{if(!alive.current || control.stopped || operation.current!==control)throw new Error("중지됨. 원래 작업은 복구 기록에 유지됩니다.");controller.requireVerifiedDispatch();};
+ const actionAuthority=useRef<ReturnType<ShellController["captureDispatchAuthority"]>>(null);
+ const guard=(control:{stopped:boolean})=>{if(!alive.current || control.stopped || operation.current!==control)throw new Error("중지됨. 원래 작업은 복구 기록에 유지됩니다.");controller.requireVerifiedDispatch(actionAuthority.current);};
  const send=async(record:GenerationRecord,control:{stopped:boolean})=>{
   const authority=controller.captureDispatchAuthority();guard(control);setJob(null);setActive(record);setNotice("요청 본문 전송 및 생성 접수 확인 중…");
   const accepted=await submission.send(record,prompt,{guard:()=>{guard(control);controller.requireVerifiedDispatch(authority);},shouldContinue:()=>!control.stopped&&alive.current&&operation.current===control,onProgress:p=>{if(alive.current&&operation.current===control&&!control.stopped)setNotice(`요청 본문 ${p.ackedBytes} 바이트 전송 확인`);}});
-  guard(control);const current=await client.jobGet(accepted.job_id);guard(control);setJob(current);setNotice("접수됨. 문서 발행 여부는 아래 작업과 초안의 현재 상태로 확인하세요.");
+  guard(control);controller.requireVerifiedDispatch(authority);const current=await client.jobGet(accepted.job_id);guard(control);controller.requireVerifiedDispatch(authority);setSelectedDraftId(accepted.draft_id);setJob(current);setNotice("접수됨. 문서 발행 여부는 아래 작업과 초안의 현재 상태로 확인하세요.");
  };
  const start=()=>perform(async control=>{
   guard(control);let base:string|null=null;
-  if(documentId){const doc=await client.documentDetail(documentId);guard(control);if(doc.project_id!==project || doc.latest_version_id===null)throw new Error("선택한 문서의 현재 발행 버전을 확인해 주세요.");base=doc.latest_version_id;}
+  if(boundTarget)base=boundTarget.base_version_id??null;
+  else if(documentId){const doc=await client.documentDetail(documentId);guard(control);if(doc.project_id!==project || doc.latest_version_id===null)throw new Error("선택한 문서의 현재 발행 버전을 확인해 주세요.");base=doc.latest_version_id;}
   const selections=sources.map(source=>{
    if(sourceMode==="pinned"&&source.kind==="files"){
     const picked=selectedReads[source.source_id]??{};
@@ -172,8 +188,8 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
    return {source_id:source.source_id,...(sourceMode==="pinned"&&source.kind==="git"?{revision:revisions[source.source_id]}:{}),paths:(paths[source.source_id]??"").split(/\r?\n/).filter(path=>path!=="").map(path=>({path}))};
   }).filter(selection=>selection.paths.length>0);
   if(selections.length>0 && sourceMode===null)throw new Error("프로젝트 원본 기본값을 읽거나 명시적인 원본 기준을 선택해 주세요.");
-  const request:GenerationRequest={project_id:project,document_id:documentId||null,base_version_id:base,intent,title,provider_id:provider,source_selection:{...(selections.length>0&&sourceMode?{source_mode:sourceMode,source_intent:sourceMode==="pinned"?"historical" as const:"moving_target" as const}:{}),selections},explanation_references:references.map(item=>item.reference)};
-  const record=submission.capture(request,prompt,()=>guard(control));setRecords(journal.read());await send(record,control);
+  const request:GenerationRequest={project_id:project,document_id:documentId||null,base_version_id:base,intent,title,provider_id:provider,source_selection:{...(selections.length>0&&sourceMode?{source_mode:sourceMode,source_intent:sourceMode==="pinned"?"historical" as const:"moving_target" as const}:{}),selections},explanation_references:references.map(item=>item.reference),...(binding?findingGenerationTarget(binding):{})};
+  const record=submission.capture(request,prompt,()=>guard(control),binding?.predecessor?{draft_id:binding.predecessor.draft_id,etag:binding.predecessor.etag,root_draft_id:binding.predecessor.generation_link!.root_draft_id}:undefined);setRecords(journal.read());await send(record,control);
  });
  const loadRetained=(sourceId:string,more=false)=>perform(async control=>{
   const authority=controller.captureDispatchAuthority();guard(control);
@@ -231,23 +247,25 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
  useEffect(()=>{searchRun.current++;setHits([]);setSearchCursor(null);},[searchProject]);
  const search=async(more=false)=>{
   if(searchPending){setError("검색할 현재 프로젝트를 읽는 중입니다.");return;}
-  const run=++searchRun.current,scope=searchProject;setError(null);
-  try{const page=await client.search({q:query,project_id:searchProject||undefined,lifecycle:"all",versions:"all",kind:"page",cursor:more&&hitsScope===scope?searchCursor??undefined:undefined});if(alive.current&&run===searchRun.current&&searchScope.current===scope){setHitsScope(scope);setHits(old=>more&&hitsScope===scope?[...old,...page.items]:page.items);setSearchCursor(page.next_cursor);}}
-  catch(e){if(alive.current&&run===searchRun.current&&searchScope.current===scope){setHits([]);setSearchCursor(null);setError(message(e));}}
+  const run=++searchRun.current,scope=searchProject,authority=controller.captureDispatchAuthority(),readGen=controller.readGeneration;setError(null);
+  try{const page=await client.search({q:query,project_id:searchProject||undefined,lifecycle:"all",versions:"all",kind:"page",cursor:more&&hitsScope===scope?searchCursor??undefined:undefined});if(alive.current&&run===searchRun.current&&searchScope.current===scope&&controller.isCurrentReadAuthority(authority,readGen)){setHitsScope(scope);setHits(old=>more&&hitsScope===scope?[...old,...page.items]:page.items);setSearchCursor(page.next_cursor);}}
+  catch(e){if(alive.current&&run===searchRun.current&&searchScope.current===scope&&controller.isCurrentReadAuthority(authority,readGen)){setHits([]);setSearchCursor(null);setError(message(e));}}
  };
- return <Sheet open modal label="설명 생성" openerId="generation-open" onClose={()=>{if(operation.current)operation.current.stopped=true;onClose();}} className="generation-sheet">
+ if(controller.state.phase!=="verified"||!library||!principal)return <p role="status">현재 연결 권한으로 다시 확인하세요. 원래 요청은 소유자별 복구 기록에 남아 있습니다.</p>;
+ return <Sheet open modal label="설명 생성" openerId={binding?(binding.predecessor?`draft-retry-${binding.predecessor.draft_id}`:`finding-create-${binding.finding.finding_id}`):"generation-open"} onClose={()=>{if(operation.current)operation.current.stopped=true;onClose();}} className="generation-sheet">
   <header><h2>설명 생성</h2><button type="button" onClick={()=>{if(operation.current)operation.current.stopped=true;onClose();}}>닫기</button></header>
   <div className="form-row"><button type="button" aria-pressed={!drafts} onClick={()=>setDrafts(false)}>새 설명</button><button type="button" aria-pressed={drafts} onClick={()=>setDrafts(true)}>초안 관리</button></div>
+  {binding?<section aria-label="선택한 콘텐츠 제안과 원래 기준"><p>{binding.predecessor?"새 연결로 다시 생성":"선택한 제안으로 초안 만들기"} · {binding.finding.finding_id} · revision {binding.finding.revision}</p><p>프로젝트 {boundTarget!.project_id} · 문서 {boundTarget!.document_id??"새 문서"} · 기준 {boundTarget!.base_version_id??"없음"}</p><p>초안으로만 접수합니다. 자동 생성 정책과 별개인 명시적 소유자 요청이며, 발행과 개인 Review는 별도입니다.</p>{binding.predecessor?<p>원래 초안 {binding.predecessor.draft_id} · root {binding.predecessor.generation_link!.root_draft_id} · If-Match {binding.predecessor.etag}</p>:null}</section>:null}
   {error?<p role="alert">{error}</p>:null}
-  {drafts?<DraftControl controller={controller} projects={projects}/>:<>
+  {drafts?<DraftControl controller={controller} projects={projects} initialDraftId={selectedDraftId}/>:<>
    <form onSubmit={event=>{event.preventDefault();void start();}} aria-busy={busy}>
-    <label className="field"><span>프로젝트</span><select value={project} onChange={e=>{setExplicitProject(true);setProject(e.target.value);}} disabled={busy}>{projects.map(p=><option key={p.project_id} value={p.project_id}>{p.name}</option>)}</select></label>
+    <label className="field"><span>프로젝트</span><select value={project} onChange={e=>{setExplicitProject(true);setProject(e.target.value);}} disabled={busy||!!binding}>{projects.map(p=><option key={p.project_id} value={p.project_id}>{p.name}</option>)}</select></label>
     <label className="field"><span>AI 제공 방식</span><select value={provider} disabled={busy} onChange={e=>setProviderOverrides(old=>({...old,[project]:e.target.value}))}><option value="" disabled>프로젝트 기본값을 선택하거나 제공 방식을 지정하세요</option>{provider&&provider!=="codex"?<option value={provider} disabled>현재 기본값 {provider} · 이 구현에서 지원되지 않음</option>:null}<option value="codex">Codex · 개인 로컬 구독</option></select></label>
-    <label className="field"><span>대상 문서</span><select value={documentId} onChange={e=>setDocumentId(e.target.value)} disabled={busy}><option value="">새 문서</option>{documents.map(d=><option key={d.document_id} value={d.document_id}>{d.title}</option>)}</select></label>
-    {documentCursor?<button type="button" disabled={busy} onClick={()=>void perform(async()=>{const page=await client.listDocuments({projectId:project,cursor:documentCursor});setDocuments(old=>[...old,...page.items]);setDocumentCursor(page.next_cursor);})}>문서 더 보기</button>:null}
+    <label className="field"><span>대상 문서</span><select value={documentId} onChange={e=>setDocumentId(e.target.value)} disabled={busy||!!binding}><option value="">새 문서</option>{binding&&documentId&&!documents.some(d=>d.document_id===documentId)?<option value={documentId}>원래 대상 문서 · {documentId}</option>:null}{documents.map(d=><option key={d.document_id} value={d.document_id}>{d.title}</option>)}</select></label>
+    {documentCursor?<button type="button" disabled={busy} onClick={()=>void perform(async control=>{const page=await client.listDocuments({projectId:project,cursor:documentCursor});guard(control);setDocuments(old=>[...old,...page.items]);setDocumentCursor(page.next_cursor);})}>문서 더 보기</button>:null}
     <label className="field"><span>설명 제목</span><input type="text" value={title} onChange={e=>setTitle(e.target.value)} disabled={busy}/></label>
     <label className="field"><span>요청</span><textarea value={prompt} onChange={e=>setPrompt(e.target.value)} rows={7} disabled={busy} required/></label>
-    <label className="field"><span>완료 후 처리</span><select value={intent} onChange={e=>setIntent(e.target.value as "draft"|"publish")} disabled={busy}><option value="draft">초안으로 보관</option><option value="publish">선택한 기준 버전에서 발행</option></select></label>
+    <label className="field"><span>완료 후 처리</span><select value={intent} onChange={e=>setIntent(e.target.value as "draft"|"publish")} disabled={busy||!!binding}><option value="draft">초안으로 보관</option><option value="publish">선택한 기준 버전에서 발행</option></select></label>
     <p className="hint">발행 중 기준 버전이 바뀌면 결과는 초안으로 남습니다. 개인 Review는 변경되지 않습니다.</p>
     <fieldset disabled={busy}><legend>확인할 원본 파일 (선택)</legend>
      <label className="field"><span>원본 기준</span><select value={sourceMode??""} onChange={e=>setSourceOverrides(old=>({...old,[project]:e.target.value as "current"|"pinned"}))}>{sourceMode===null?<option value="" disabled>프로젝트 설정 읽는 중</option>:null}<option value="current">현재 작업 상태를 캡처</option><option value="pinned">지정한 이력 버전</option></select></label>
@@ -260,7 +278,7 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
      </>:<label className="field"><span>{source.repo_id??source.kind} · 상대 파일 경로, 한 줄에 하나</span><textarea value={paths[source.source_id]??""} onChange={e=>setPaths(old=>({...old,[source.source_id]:e.target.value}))} rows={2}/></label>}{sourceMode==="pinned"&&source.kind==="git"?<label className="field"><span>이력 버전</span><input type="text" value={revisions[source.source_id]??""} onChange={e=>{const val=e.target.value;setEditedRevisions(old=>({...old,[source.source_id]:true}));setRevisions(old=>({...old,[source.source_id]:val}));}}/></label>:null}</div>)}
      <p className="hint">원본을 선택하지 않은 설명은 출처 미확인으로 보관됩니다. 기존 설명 선택은 원본 확인을 대신하지 않습니다.</p>
     </fieldset>
-    <button type="submit" className="primary" disabled={!canWrite||busy||!project||provider!=="codex"||!prompt.trim()}>생성 요청</button>
+    <button type="submit" className="primary" disabled={!canWrite||busy||!project||provider!=="codex"||!prompt.trim()||!!binding&&records.some(r=>!r.accepted&&!r.refusalAcknowledged&&r.request.finding_id===binding.finding.finding_id)}>{binding?.predecessor?"새 연결로 다시 생성 요청":binding?"선택한 제안으로 초안 만들기":"생성 요청"}</button>
     {busy?<button type="button" onClick={()=>{if(operation.current)operation.current.stopped=true;}}>전송 중지 · 복구 기록 유지</button>:null}
    </form>
    <section aria-label="기존 설명 선택"><h3>관련 설명 찾기</h3>
@@ -275,7 +293,7 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
    {active?<section aria-label="선택한 원래 생성 요청" id={`generation-active-${active.operationId}`}><h3>선택한 원래 생성 요청</h3><SavedGenerationScope record={active} projects={projects} documents={visibleLabels}/></section>:null}
    {job?<section aria-label="생성 작업" aria-describedby={active?`generation-active-${active.operationId}`:undefined}><h3>{stateName(job)}</h3><p>{job.error}</p>
     <button type="button" disabled={busy} onClick={()=>void perform(async control=>{if(!active?.accepted)return;const current=await client.jobGet(active.accepted.job_id);guard(control);setJob(current);})}>작업 상태 새로고침</button>
-    {!["completed","failed","cancelled"].includes(job.state)?<button type="button" disabled={!canWrite||busy} onClick={()=>void perform(async()=>{controller.requireVerifiedDispatch();await client.jobCancel(job.job_id,crypto.randomUUID());setJob(await client.jobGet(job.job_id));})}>생성 작업 취소</button>:null}
+    {!["completed","failed","cancelled"].includes(job.state)?<button type="button" disabled={!canWrite||busy} onClick={()=>void perform(async control=>{guard(control);await client.jobCancel(job.job_id,crypto.randomUUID());guard(control);const current=await client.jobGet(job.job_id);guard(control);setJob(current);})}>생성 작업 취소</button>:null}
     {active?.resume?<section aria-label="원래 재개 결정"><p>원래 재개 결정의 결과를 확인해야 합니다. 새 결정을 자동으로 만들지 않습니다.</p>
      {active.resume.refused?<><p>{resumeRefusalText(active.resume.refused)}</p><button type="button" disabled={!canWrite||busy} onClick={()=>void acknowledgeResume()}>재개 거부 확인 · 새 결정 선택</button></>:<button type="button" disabled={!canWrite||busy} onClick={()=>void resume()}>원래 재개 결정 결과 확인</button>}
     </section>:null}
@@ -287,7 +305,7 @@ export function GenerationControl({controller,projects,initialProjectId,onClose}
     <p>이미 완성된 후보가 있는 작업은 추가 생성으로 재시도하지 않습니다. 초안 관리에서 후보를 확인하거나 별도의 새 생성 요청을 선택하세요.</p>
     <p>결과는 초안 관리에서 확인할 수 있습니다. 불확실한 작업은 새 생성 요청을 자동으로 만들지 않습니다.</p></section>:null}
 
-   <section aria-label="생성 복구 기록"><h3>이전 요청 확인</h3>{records.length===0?<p>복구 기록이 없습니다.</p>:records.map(record=><article key={record.operationId} data-operation-id={record.operationId}><h4>{record.request.title||"생성 요청"} · {record.accepted?"접수 확인됨":"확인 필요"}</h4><SavedGenerationScope record={record} projects={projects} documents={visibleLabels}/><button type="button" disabled={!canWrite||busy} onClick={()=>void perform(control=>send(record,control))}>{record.accepted?"작업 확인":"원래 요청 복구"}</button></article>)}</section>
+   <section aria-label="생성 복구 기록"><h3>이전 요청 확인</h3>{records.length===0?<p>복구 기록이 없습니다.</p>:records.map(record=><article key={record.operationId} data-operation-id={record.operationId}><h4>{record.request.title||"생성 요청"} · {record.accepted?"접수 확인됨":"확인 필요"}</h4><SavedGenerationScope record={record} projects={projects} documents={visibleLabels}/><button type="button" disabled={!canWrite||busy||!!record.refused} onClick={()=>void perform(control=>send(record,control))}>{record.accepted?"작업 확인":"원래 요청 복구"}</button>{record.refused?<><p role="alert">원래 요청 거부 {record.refused.status} {record.refused.code} · 기준과 요청을 그대로 보존했습니다.</p><button type="button" disabled={!canWrite||busy||record.refusalAcknowledged} onClick={()=>void perform(async control=>{guard(control);await submission.lock("haeryong.generation:"+library+":"+principal+":"+record.operationId,async()=>{guard(control);acknowledgeGenerationRefusal(journal,record);});guard(control);setRecords(journal.read());})}>거부 확인 · 원래 기록 보존</button></>:null}{record.accepted?<button type="button" disabled={busy} onClick={()=>{setSelectedDraftId(record.accepted!.draft_id);setDrafts(true);}}>이 요청의 초안 열기</button>:null}</article>)}</section>
   </>}
  </Sheet>;
 }

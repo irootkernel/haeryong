@@ -21,131 +21,15 @@ func decisionFailure(status int, code, reason string) domain.Response {
 	return domain.Response{Status: status, Body: actionJSON(map[string]any{"error": map[string]any{"code": code, "message": code, "retryable": false, "details": map[string]string{"reason": reason}}})}
 }
 func managementCandidate(f domain.Finding) (domain.ManagementEffect, error) {
-	var p struct {
-		TargetDocumentID string `json:"target_document_id"`
-		TargetVersionID  string `json:"target_version_id"`
-		TargetPagePath   string `json:"target_page_path"`
-		TargetRegionID   string `json:"target_region_id"`
-		RelationType     string `json:"relation_type"`
-		MechanismKey     string `json:"mechanism_key"`
-		Topic            string `json:"topic"`
-	}
-	if json.Unmarshal(f.Proposal, &p) != nil || f.DocumentID == nil || f.VersionID == nil {
-		return domain.ManagementEffect{}, domain.ErrInvalidTarget
-	}
-	m := domain.ManagementEffect{Kind: f.Kind, From: domain.ManagementAnchor{DocumentID: *f.DocumentID, VersionID: *f.VersionID, PagePath: f.PagePath, RegionID: f.RegionID}, Topic: p.Topic, TopicID: domain.ManagementDigest(p.Topic), RelationType: p.RelationType, MechanismKey: p.MechanismKey}
-	if f.Kind == "related_explanation" {
-		m.Target = &domain.ManagementAnchor{DocumentID: p.TargetDocumentID, VersionID: p.TargetVersionID, PagePath: nullableStr(p.TargetPagePath), RegionID: nullableStr(p.TargetRegionID)}
-	}
-	return m, nil
+	return app.ManagementCandidate(f)
 }
-func materialValue(v any) any {
-	switch x := v.(type) {
-	case map[string]any:
-		out := map[string]any{}
-		for k, v := range x {
-			switch k {
-			case "job_id", "finding_id", "assessment_id", "coverage_set_id", "target_set_id", "read_id", "verification_id", "attempt_id", "captured_at", "assessed_at", "verified_at", "checked_at", "created_at", "updated_at", "rationale", "uncertainty", "config_revision", "permissions_revision", "shortlist_fingerprint", "captured_read_id", "source_capture_id", "owner_decision_revisions":
-				continue
-			}
-			out[k] = materialValue(v)
-		}
-		return out
-	case []any:
-		out := make([]any, 0, len(x))
-		for _, v := range x {
-			out = append(out, materialValue(v))
-		}
-		sort.Slice(out, func(i, j int) bool { return string(actionJSON(out[i])) < string(actionJSON(out[j])) })
-		return out
-	}
-	return v
-}
+func materialValue(v any) any { return app.FindingMaterialValue(v) }
 func DecisionIdentity(tx app.WriteTx, f domain.Finding) (string, string, error) {
-	var proposal, evidence any
-	if json.Unmarshal(f.Proposal, &proposal) != nil || json.Unmarshal(f.Evidence, &evidence) != nil {
-		return "", "", domain.ErrReconciliation
-	}
-	key := domain.ManagementDigest([]any{f.Kind, f.VersionID, f.PagePath, f.RegionID, materialValue(proposal)})
-	if f.Kind == "related_explanation" || f.Kind == "topic_assignment" {
-		m, e := managementCandidate(f)
-		if e != nil {
-			return "", "", e
-		}
-		key = m.Key()
-	}
-	if f.Kind == "freshness_assessment" {
-		var a domain.Assessment
-		if json.Unmarshal(f.Proposal, &a) != nil {
-			return "", "", domain.ErrReconciliation
-		}
-		var scope any
-		if json.Unmarshal(a.ScopeJSON, &scope) != nil {
-			return "", "", domain.ErrReconciliation
-		}
-		key = domain.ManagementDigest([]any{f.Kind, f.VersionID, scope})
-	}
-	material := []any{"decision-evidence-v1", f.Kind, f.VersionID, f.PagePath, f.RegionID, materialValue(evidence)}
-	for _, id := range decisionVersions(f) {
-		v, e := tx.PublishedVersion(id)
-		if e != nil {
-			return "", "", e
-		}
-		material = append(material, []string{id, v.ManifestSHA, v.PayloadSHA, v.MetadataHash})
-	}
-	if f.TargetSetID != nil && *f.TargetSetID != "" {
-		ts, e := tx.TargetSetByID(*f.TargetSetID)
-		if e != nil {
-			return "", "", e
-		}
-		var targets any
-		if json.Unmarshal(ts.TargetsJSON, &targets) != nil {
-			return "", "", domain.ErrReconciliation
-		}
-		// Resolved targets and inspected evidence define novelty; a request mode
-		// or another allocated capture identity cannot dismiss the owner choice.
-		material = append(material, materialValue(targets))
-	}
-	return key, domain.ManagementDigest(material), nil
+	return app.FindingDecisionIdentity(tx, f)
 }
-func decisionVersions(f domain.Finding) []string {
-	set := map[string]bool{}
-	if f.VersionID != nil {
-		set[*f.VersionID] = true
-	}
-	var walk func(any)
-	walk = func(v any) {
-		switch x := v.(type) {
-		case map[string]any:
-			for k, v := range x {
-				if k == "version_id" || k == "target_version_id" || k == "source_version_id" {
-					if id, ok := v.(string); ok && id != "" {
-						set[id] = true
-					}
-				}
-				walk(v)
-			}
-		case []any:
-			for _, v := range x {
-				walk(v)
-			}
-		}
-	}
-	for _, raw := range []json.RawMessage{f.Proposal, f.Evidence} {
-		var v any
-		if json.Unmarshal(raw, &v) == nil {
-			walk(v)
-		}
-	}
-	out := []string{}
-	for id := range set {
-		if id != "" {
-			out = append(out, id)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
+func decisionVersions(f domain.Finding) []string { return app.FindingVersions(f) }
+
+func ContentFindingVersions(f domain.Finding) []string { return decisionVersions(f) }
 
 // Called at production proposal creation, before any automatic materialization.
 func captureDecisionBasis(tx app.WriteTx, f domain.Finding) (domain.FindingDecisionBasis, error) {
@@ -232,7 +116,7 @@ func (s *Service) FindingAction(ctx context.Context, token, key, id, etag, decis
 			return domain.Response{}, actionError(409, "INVALID_TRANSITION", "historical_finding")
 		}
 		if decision == "approve" && (f.Kind == "new_document_proposal" || f.Kind == "new_version_proposal") {
-			return domain.Response{}, actionError(503, "FEATURE_NOT_READY", "finding_draft_owned_by_task06")
+			return domain.Response{}, actionError(409, "INVALID_TRANSITION", "content_requires_draft_generation")
 		}
 		b, exists, e := tx.FindingDecisionBasis(id)
 		if e != nil {
@@ -495,11 +379,44 @@ func (s *Service) guardApplication(tx app.WriteTx, actor domain.Session, f domai
 		return e
 	}
 	modes := map[string][2]string{"related_explanation": {run.EffectivePolicy.AutoApply.RelatedExplanation, policy.AutoApply.RelatedExplanation}, "topic_assignment": {run.EffectivePolicy.AutoApply.TopicAssignment, policy.AutoApply.TopicAssignment}, "freshness_assessment": {run.EffectivePolicy.AutoApply.FreshnessAssessment, policy.AutoApply.FreshnessAssessment}, "backlink_index_repair": {run.EffectivePolicy.AutoApply.BacklinkIndexRepair, policy.AutoApply.BacklinkIndexRepair}}
-	pair := modes[f.Kind]
-	if StricterAutoApplyMode(pair[0], pair[1]) == "disabled" {
+	pair, category := modes[f.Kind]
+	if category && StricterAutoApplyMode(pair[0], pair[1]) == "disabled" {
 		return actionError(409, "OPERATION_CONFLICT", "policy_disabled")
 	}
 	return nil
+}
+
+// GuardContentFinding shares the actual dependency and narrow owner-material
+// fences with overlay application, without interpreting generation as approval.
+func GuardContentFinding(tx app.WriteTx, actor domain.Session, f domain.Finding) (domain.FindingDecisionBasis, error) {
+	if f.Kind != "new_version_proposal" && f.Kind != "new_document_proposal" {
+		return domain.FindingDecisionBasis{}, domain.ErrInvalidTarget
+	}
+	if err := (&Service{}).guardApplication(tx, actor, f); err != nil {
+		return domain.FindingDecisionBasis{}, err
+	}
+	b, err := captureDecisionBasis(tx, f)
+	if err != nil {
+		return b, err
+	}
+	d, _, err := tx.FindingDecision(b.Key)
+	if err != nil {
+		return b, err
+	}
+	if d.Revision != b.OwnerRevision {
+		return b, actionError(409, "OPERATION_CONFLICT", "owner_decision_changed")
+	}
+	_, material, err := DecisionIdentity(tx, f)
+	if err != nil {
+		return b, err
+	}
+	if material != b.Material {
+		return b, actionError(409, "OPERATION_CONFLICT", "finding_material_changed")
+	}
+	if d.Action == "reject" || d.Action == "undo" {
+		return b, actionError(409, "OPERATION_CONFLICT", "owner_decision_suppressed")
+	}
+	return b, nil
 }
 func (s *Service) projectDecision(tx app.WriteTx, actor domain.Session, f *domain.Finding) {
 	if b, ok, e := tx.FindingDecisionBasis(f.ID); e == nil && ok {

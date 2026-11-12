@@ -1,8 +1,126 @@
 """Closed job resume intent; runtime fencing is tested in the Go persistence suite."""
 import pytest
 import contract as c
+from copy import deepcopy
+import json
+from pathlib import Path
 
 pytestmark = pytest.mark.integration
+
+
+def maintenance_fixture():
+    return json.loads((Path(__file__).parents[1] / 'fixtures/maintenance/workflow.json').read_text())
+
+
+def test_task06_measured_and_legacy_snapshot_contracts():
+    f = maintenance_fixture()
+    c.validate('scan_report', f['legacy_report'])  # Old omission stays supported.
+    c.validate('scan_snapshot_basis', f['legacy_basis'])
+    c.validate('scan_report', {**f['legacy_report'], 'snapshot_basis': f['legacy_basis']})
+    for kind in ('progress', 'terminal'):
+        basis = {**f['maintenance_report']['snapshot_basis'], 'kind': kind}
+        c.validate('scan_report', {**f['legacy_report'], 'snapshot_basis': basis})
+    for basis in (None, {**f['legacy_basis'], 'kind': 'unknown'},
+                  {**f['legacy_basis'], 'run_revision': True},
+                  {**f['legacy_basis'], 'as_of': '2026-11-11T00:00:00Z'},
+                  {**f['legacy_basis'], 'metric_known': {'drafts': True}},
+                  {**f['legacy_basis'], 'metric_known': {'drafts': 0}},
+                  {**f['legacy_basis'], 'kind': 'terminal'},
+                  {**f['legacy_basis'], 'private_owner_basis': {}}):
+        with pytest.raises(c.ContractError):
+            c.validate('scan_report', {**f['legacy_report'], 'snapshot_basis': basis})
+    for value in (-1, True, {'count': 0}):
+        with pytest.raises(c.ContractError):
+            c.validate('scan_report', {**f['legacy_report'], 'provider_attempts': value})
+
+
+def test_task06_report_pages_preserve_current_snapshot_and_masked_denominators():
+    f = maintenance_fixture()
+    report = f['maintenance_report']
+    c.validate('maintenance_report', report)
+    assert report['run_snapshot']['drafts'] == 0 and report['current']['drafts'] == 1
+    for shape, item in (('scan_members_page', f['masked_member']), ('scan_items_page', f['masked_item'])):
+        c.validate(shape, {'items': [item], 'next_cursor': 'opaque-next', 'etag': '"page"'})
+        with pytest.raises(c.ContractError):
+            c.validate(shape, {'items': [item], 'next_cursor': None})
+    for shape, item, field, value in (
+        ('scan_member', f['masked_member'], 'version_id', report['job_id']),
+        ('scan_member', f['masked_member'], 'required_units', -1),
+        ('scan_member', f['masked_member'], 'coverage', {}),
+        ('scan_item_view', f['masked_item'], 'reason', 'hidden private reason'),
+        ('scan_item_view', f['masked_item'], 'ordinal', True),
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate(shape, {**item, field: value})
+    for current in ({**report['current'], 'usage': {'tokens': 0}},
+                    {**report['current'], 'provider_attempts': {'count': 0}},
+                    {**report['current'], 'automatic_attempts': -1}):
+        with pytest.raises(c.ContractError):
+            c.validate('maintenance_report', {**report, 'current': current})
+    with pytest.raises(c.ContractError):
+        c.validate('maintenance_report', {**report, 'snapshot_basis': f['legacy_basis']})
+    member = {**f['masked_member'], 'availability': 'available', 'project_id': report['job_id'],
+              'version_id': report['job_id'], 'enumeration_state': 'complete',
+              'coverage': {'coverage_set_id': report['job_id'], 'unit_kind': 'version', 'eligible': 1,
+                           'assessed': 1, 'complete': True, 'units_url': '/coverage?scan_job_id=exact'},
+              'reviewed_impact': [{'kind': 'admitted_new_version', 'finding_id': 'fnd-origin',
+                                   'assessment_id': None, 'draft_id': report['job_id'],
+                                   'review_revision': 2, 'reviewed_at': None}]}
+    c.validate('scan_member', member)
+    with pytest.raises(c.ContractError):
+        c.validate('scan_member', {**member, 'reviewed_impact': [{**member['reviewed_impact'][0], 'review_revision': True}]})
+
+
+def test_task06_full_generation_and_retry_requests_are_closed():
+    f = maintenance_fixture(); request = f['generation_request']
+    c.validate('generation_request', request)
+    c.validate('draft_retry_request', request)
+    unbound = {k: v for k, v in request.items() if k not in ('finding_id', 'expected_finding_revision')}
+    c.validate('generation_request', {**unbound, 'intent': 'publish'})
+    implicit_base = {k: v for k, v in unbound.items() if k != 'base_version_id'}
+    implicit_base['document_id'] = request['project_id']
+    c.validate('generation_request', implicit_base)  # Existing unbound admission captures latest.
+    with pytest.raises(c.ContractError):
+        c.validate('generation_request', {**implicit_base, 'base_version_id': None})
+    body = {k: v for k, v in request.items() if k != 'prompt'}
+    body['body_ref'] = {'object_id': request['project_id'], 'bytes_sha256': 'a'*64,
+                        'byte_size': '12', 'media_type': 'text/plain'}
+    c.validate('draft_retry_request', body)
+    existing = {**request, 'document_id': request['project_id'], 'base_version_id': request['project_id']}
+    c.validate('draft_retry_request', existing)
+    invalid = [{k: v for k, v in request.items() if k != missing}
+               for missing in ('prompt', 'finding_id', 'expected_finding_revision', 'base_version_id')]
+    invalid += [{**request, 'intent': 'publish'}, {**request, 'prompt': '  '},
+                {**body, 'prompt': 'second selector'}, {**request, 'expected_finding_revision': True},
+                {**request, 'base_version_id': request['project_id']},
+                {**request, 'etag': 'not a JSON body control'},
+                {**request, 'source_selection': {'selections': [], 'version_id': request['project_id']}},
+                {**request, 'explanation_references': [{'version_id': request['project_id'],
+                   'page_path': None, 'region_id': 'requires-page', 'bytes_sha256': 'b'*64}]}]
+    for value in invalid:
+        with pytest.raises(c.ContractError):
+            c.validate('draft_retry_request', value)
+    with pytest.raises(c.ContractError):
+        c.validate('generation_request', {**request, 'publish': True})
+
+
+def test_task06_lineage_is_optional_for_legacy_and_retry_does_not_reset_predecessor():
+    f = maintenance_fixture()
+    c.validate('draft_view', f['draft'])
+    legacy = {k: v for k, v in f['draft'].items() if k != 'generation_link'}
+    c.validate('draft_view', legacy)
+    for kind in ('scan_policy', 'owner_selected'):
+        c.validate('draft_lineage', {**f['lineage'], 'admission_kind': kind, 'predecessor_draft_id': None})
+    for link in ({**f['lineage'], 'finding_revision': 0},
+                 {**f['lineage'], 'admission_kind': 'automatic_retry'},
+                 {**f['lineage'], 'predecessor_draft_id': None},
+                 {**f['lineage'], 'allocated_document_id': f['draft']['draft_id']}):
+        with pytest.raises(c.ContractError):
+            c.validate('draft_view', {**f['draft'], 'generation_link': link})
+    predecessor = {**legacy, 'state': 'rejected', 'revision': 4}
+    before = deepcopy(predecessor)
+    c.validate('draft_view', predecessor)
+    assert predecessor == before  # Schema validation is read-only, not a retry model.
 
 
 def test_task05_closed_owner_decisions_and_explicit_finding_bound_scan_shapes():

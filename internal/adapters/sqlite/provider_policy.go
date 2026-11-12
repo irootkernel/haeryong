@@ -82,7 +82,7 @@ func (t *writeTx) AuthorizeProviderRetry(jobID string, predecessors []string) er
 		} else {
 			return e
 		}
-		if !sameProviderTarget(fact.Target, scope.Target) {
+		if !sameProviderTarget(fact.Target, scope.Target) && !t.findingRetryTarget(jobID, fact.JobID, fact.Target, scope.Target) {
 			return domain.ErrDenied
 		}
 		if fact.JobID == jobID || fact.SHA != scope.RequestSHA || fact.PrincipalID != scope.PrincipalID {
@@ -465,6 +465,25 @@ func (t *writeTx) CheckProviderPolicy(a domain.ProviderAttempt) error {
 		}
 		if e = app.AuthorizeMaintenance(t, j, scope, a.ID, st); e != nil {
 			return e
+		}
+	}
+	if j.Kind == "generation" {
+		g, err := t.GenerationIntent(j.ID)
+		if err != nil {
+			return err
+		}
+		if j.State == "queued" && a.State == "result_saved" {
+			err = app.GuardGenerationContinuation(t, g, scope, a)
+		} else {
+			err = app.GuardGenerationLink(t, g, scope)
+		}
+		if err != nil {
+			return err
+		}
+		if g.Link != nil && g.Link.AdmissionKind == "scan_policy" && (a.State == "prepared" || a.State == "") {
+			if err = app.GuardScanGeneration(t, *g.Link, scope, a.ID, false); err != nil {
+				return err
+			}
 		}
 	}
 	for _, readID := range scope.ReadIDs {

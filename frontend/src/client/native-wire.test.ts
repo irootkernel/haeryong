@@ -118,3 +118,8 @@ test("a malformed fileStream validator is dropped, never half-trusted; packageSt
   assert.equal("validator" in archiveOpened, false);
   archiveOpened.cancel();
 });
+
+test("T00806 draftFile uses a closed candidate/revision/path stream and retains native validator",async()=>{
+ const calls:unknown[]=[];const p=createNativePort({invoke:async(name,payload)=>{calls.push([name,payload]);return{ok:true,value:name==="draftFile"?{stream_id:"draft-stream",validator:{sha256:"a".repeat(64),byte_size:3}}:name==="streamRead"?{data_b64:"YWJj",eof:true}:null};}});
+ const s=await p.call("draftFile",{draft_id:"draft",revision:7,path:"attachment.txt"});assert.equal(s.validator?.byte_size,3);const reader=s.body.getReader();assert.deepEqual(Array.from((await reader.read()).value!),[97,98,99]);assert.equal((await reader.read()).done,true);assert.deepEqual(calls[0],["draftFile",{draft_id:"draft",revision:7,path:"attachment.txt"}]);assert.ok(calls.some(call=>(call as string[])[0]==="streamCancel"));
+});

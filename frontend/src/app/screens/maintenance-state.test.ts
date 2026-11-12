@@ -35,6 +35,7 @@ function harness(active: Partial<HaeryongClient> = {}, passive: Partial<Haeryong
   const listeners = new Set<() => void>();
   let calls = 0;
   const base: Partial<HaeryongClient> = {
+    jobMaintenanceReport: async id => ({job_id:id,run_snapshot:{drafts:0,affected_reviewed_versions:0,provider_attempts:0},snapshot_basis:{kind:"legacy_unmeasured",as_of:null,run_revision:1,metric_known:{}},current:{as_of:"now",basis:"current_authority",drafts:0,drafts_by_state:{},drafts_by_admission:{},provider_attempts:0,automatic_attempts:0,explicit_attempts:0,usage:null,affected_reviewed_versions:0},members_url:"members",items_url:"items",findings_url:"findings",drafts_url:"drafts",etag:"report"}),
     jobsList: async () => ({ items: [job()], next_cursor: null }),
     jobGet: async id => job(id), jobFindingsList: async () => ({ items: [], next_cursor: null }),
     listProjects: async () => ({ items: [], next_cursor: null }),
@@ -309,4 +310,22 @@ test("foreign target history row does not merge even with a matching applicable 
   const h = harness({ versionAssessments: async () => ({ items: [{ ...historyRecord("wrong"), target_set_id: "other" }], next_cursor: null, applicable: applicable() }) });
   const model = new MaintenanceFreshnessState(h.controller, VERSION, scope, "target"); await model.refresh();
   assert.ok(model.history.state.error); assert.equal(model.applicable, null); assert.deepEqual(model.history.state.items, []); model.dispose();
+});
+
+
+const member=(ordinal:number):import("../../client/types.ts").ScanMember=>({ordinal,availability:"available",project_id:"p",document_id:DOC,version_id:VERSION,exclusion_reason:null,materialized_units:0,required_units:1,enumeration_state:"complete",coverage:null,reviewed_impact:[]});
+test("T00806 job-only membership pagination preserves source-less and hidden denominator and cursor failure, without source/provider work",async()=>{
+ const cursors:unknown[]=[];let failed=true;
+ const h=harness({jobMembersList:async(jobId,cursor)=>{cursors.push([jobId,cursor]);if(cursor&&failed){failed=false;throw new NetworkError();}return{items:cursor?[{...member(2),availability:"unavailable",project_id:null,document_id:null,version_id:null,exclusion_reason:"unavailable"}]:[{...member(1),exclusion_reason:"no_source"}],next_cursor:cursor?null:"next",etag:"members"};}});
+ const model=new MaintenanceState(h.controller,"scan");await model.members.more();await model.members.more();assert.equal(model.members.state.items.length,1);assert.equal(model.members.state.nextCursor,"next");await model.members.more();assert.deepEqual(cursors,[["scan",undefined],["scan","next"],["scan","next"]]);assert.equal(model.members.state.items.length,2);assert.equal(model.members.state.complete,true);assert.equal(model.members.state.items[1]!.version_id,null);assert.equal(h.starts,0);model.dispose();
+});
+test("T00806 report totals come from complete server projection, stay separate from frozen snapshot and clear late authority results",async()=>{
+ const h=harness(),model=new MaintenanceState(h.controller,"scan");model.connect();await model.loadReport();const first=model.report!;
+ const current={...first,current:{...first.current,drafts:7,provider_attempts:3,explicit_attempts:2,automatic_attempts:1,affected_reviewed_versions:4},etag:"current"};h.controller.client.jobMaintenanceReport=async()=>current;await model.loadReport();assert.equal(model.report!.run_snapshot.drafts,0);assert.equal(model.report!.current.drafts,7);assert.equal(model.drafts.state.items.length,0);assert.equal(model.report!.current.usage,null);
+ const pending=deferred<typeof current>();h.controller.client.jobMaintenanceReport=()=>pending.promise;const read=model.loadReport();h.lose();pending.resolve(current);await read;assert.equal(model.report,null);assert.equal(model.members.state.items.length,0);model.dispose();
+});
+test("T00806 member fixed locator is discovered from job alone, retains exact scan binding and never invents applicable freshness",async()=>{
+ const calls:unknown[]=[];const h=harness({assessmentCoverage:async(...args)=>{calls.push(args);return{items:[{kind:"page",page_path:"one.html",region_id:null,outcome:"not_checked",reason:"denied",assessment_id:null,target_set_id:null}],next_cursor:null};}});
+ const model=new MaintenanceState(h.controller,"33333333-3333-4333-8333-333333333333"),row={...member(1),coverage:{coverage_set_id:"fixed",unit_kind:"page",eligible:1,assessed:0,complete:false,units_url:`/api/v1/versions/${VERSION}/assessments/coverage?coverage_set_id=fixed&scan_job_id=33333333-3333-4333-8333-333333333333`}};
+ await model.loadMemberCoverage(row);assert.deepEqual(calls,[[VERSION,"fixed",undefined,undefined,"33333333-3333-4333-8333-333333333333"]]);assert.equal(model.memberCoverage.get(1)!.state.items[0]!.target_set_id,null);assert.equal(model.memberCoverage.get(1)!.state.items[0]!.reason,"denied");await assert.rejects(model.loadMemberCoverage({...row,coverage:{...row.coverage,units_url:"https://foreign.invalid/api/v1/versions/v/assessments/coverage?coverage_set_id=fixed"}}));assert.equal(calls.length,1);model.dispose();
 });

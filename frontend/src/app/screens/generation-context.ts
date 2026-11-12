@@ -1,4 +1,17 @@
 import type { GenerationReference, HaeryongClient, SearchHit, ProjectView, DocumentView, JobView, ProjectSourceView, DraftView } from "../../client/types.ts";
+import {StaleResponseError} from "../../client/types.ts";
+
+/** Candidate completeness is independent of the linked job's execution state. */
+export function draftStateLabel(state:DraftView["state"]):string {
+ return {preparing:"미완성 후보",ready:"검토 가능한 초안",published:"발행됨",rejected:"거부됨",failed:"생성 실패"}[state]??state;
+}
+
+export async function readDraftLinkedJob(client:Pick<HaeryongClient,"jobGet">,draft:Pick<DraftView,"draft_id"|"job_id">,guard:()=>void,isCurrent:()=>boolean):Promise<JobView> {
+ const job=await client.jobGet(draft.job_id);
+ guard();
+ if(!isCurrent()||job.job_id!==draft.job_id)throw new StaleResponseError();
+ return job;
+}
 
 /** Pin the exact selected search page; never replace it with the document's latest version. */
 export async function pinGenerationContext(client:HaeryongClient,hit:SearchHit):Promise<GenerationReference> {
@@ -151,6 +164,7 @@ export async function refreshGenerationMountedState(input:GenerationMountedRefre
 }
 
 export interface DraftMountedRefreshInput {
+ scanJobId?:string;
  passiveClient:HaeryongClient;
  project:string;
  selectedId:string|null;
@@ -175,7 +189,7 @@ export async function refreshDraftMountedState(input:DraftMountedRefreshInput):P
  const selectedIdSnap=input.selectedId;
  const historySnap=input.includeHistory&&selectedIdSnap!==null;
  const [listPage,selectedDraft,historyPage]=await Promise.all([
-  input.passiveClient.draftList(projectSnap||undefined),
+  input.passiveClient.draftList(projectSnap||undefined,undefined,input.scanJobId),
   selectedIdSnap!==null?input.passiveClient.draftGet(selectedIdSnap):Promise.resolve(null),
   historySnap&&selectedIdSnap!==null?input.passiveClient.draftHistory(selectedIdSnap):Promise.resolve(null),
  ]);

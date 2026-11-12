@@ -15,8 +15,12 @@ import (
 	"haeryong.local/haeryong/internal/security/session"
 )
 
-func NewQuestions(core *importer.Service, gen *generation.Service, ask *questions.Service) http.Handler {
-	return &handler{core: core, generation: gen, questions: ask}
+func NewQuestions(core *importer.Service, gen *generation.Service, ask *questions.Service, preview ...http.Handler) http.Handler {
+	h := &handler{core: core, generation: gen, questions: ask}
+	if len(preview) > 0 {
+		h.preview = preview[0]
+	}
+	return h
 }
 func (h *handler) questionPath(path string) bool {
 	if h.questions == nil {

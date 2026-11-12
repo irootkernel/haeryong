@@ -24,7 +24,9 @@ func validateCommandFlags(opt options) error {
 	case "drafts":
 		switch verb {
 		case "list":
-			add("project cursor")
+			add("project cursor job")
+		case "retry":
+			add("project request-file if-match operation-id")
 		case "history":
 			add("cursor")
 		case "reject", "publish":
@@ -220,7 +222,15 @@ func validateCommandFlags(opt options) error {
 	case "events":
 		add("cursor")
 	case "scan":
-		add("finding expected-finding-revision project all-allowed-projects document version path region depth source-mode target-set capture operation-id")
+		if len(args) > 1 {
+			if verb == "members" {
+				add("cursor impact")
+			} else if verb == "items" {
+				add("cursor")
+			}
+		} else {
+			add("finding expected-finding-revision project all-allowed-projects document version path region depth source-mode target-set capture operation-id")
+		}
 	case "findings":
 		switch verb {
 		case "list":
@@ -235,7 +245,13 @@ func validateCommandFlags(opt options) error {
 		}
 	}
 	if args[0] == "scan" {
-		if _, err := scanCLIInput(opt); err != nil {
+		var err error
+		if len(args) > 1 {
+			_, err = maintenanceReadCLIInput(opt)
+		} else {
+			_, err = scanCLIInput(opt)
+		}
+		if err != nil {
 			return err
 		}
 	}

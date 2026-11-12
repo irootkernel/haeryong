@@ -119,14 +119,14 @@ type destHandle struct {
 	// writes, verification, publication, abort) against concurrent operations
 	// and release; see the package comment. s.mu guards only the era and the
 	// handle maps.
-	opMu          sync.Mutex
-	file          *os.File
-	tempName      string
-	expectedHash  string
-	expectedSize  int64
-	expecting     bool
-	replace       bool
-	state         destState
+	opMu         sync.Mutex
+	file         *os.File
+	tempName     string
+	expectedHash string
+	expectedSize int64
+	expecting    bool
+	replace      bool
+	state        destState
 }
 
 func sourceChanged(details map[string]any) *wireError {
@@ -342,6 +342,7 @@ func (s *ReaderService) chooseImportSource(payload json.RawMessage, auth authori
 		return nil, &wireError{Status: 503, Code: "NATIVE_PICKER_UNAVAILABLE", Retryable: false}
 	}
 	path, canceled, err := picker.ChooseSource(in.Mode)
+	s.observePicker("pickerSourceSelected", in.Mode, canceled, err)
 	if err != nil {
 		return nil, &wireError{Status: 500, Code: "NATIVE_PICKER_FAILED", Retryable: false, Details: map[string]any{"io_error": err.Error()}}
 	}
@@ -392,6 +393,7 @@ func (s *ReaderService) chooseImportSource(payload json.RawMessage, auth authori
 		s.releaseSourceHandle(id)
 		return nil, werr
 	}
+	s.receipt("chooseImportSource", map[string]any{"handle": id, "mode": in.Mode, "entry_count": len(entries), "attachment_id": auth.attachmentID, "generation": auth.gen})
 	return map[string]any{
 		"handle":         id,
 		"selection_name": handle.selectionName,
@@ -527,6 +529,7 @@ func (s *ReaderService) readSourceRange(payload json.RawMessage) (any, *wireErro
 	if err != nil || !os.SameFile(captured.Info, after) || after.Size() != captured.Size || !captured.Info.ModTime().Equal(after.ModTime()) {
 		return nil, sourceChanged(map[string]any{"path": in.Path})
 	}
+	s.observeTransfer("readSourceRange", map[string]any{"handle": in.Handle, "offset": in.Offset, "length": in.Length}, buffer, in.Path)
 	return map[string]any{"bytes_b64": base64.StdEncoding.EncodeToString(buffer)}, nil
 }
 
@@ -636,6 +639,7 @@ func (s *ReaderService) chooseDownloadDestination(payload json.RawMessage, auth 
 		return nil, &wireError{Status: 503, Code: "NATIVE_PICKER_UNAVAILABLE", Retryable: false}
 	}
 	path, canceled, err := picker.ChooseDestination(in.SuggestedName, in.Mode)
+	s.observePicker("pickerDestinationSelected", in.Mode, canceled, err)
 	if err != nil {
 		return nil, &wireError{Status: 500, Code: "NATIVE_PICKER_FAILED", Retryable: false, Details: map[string]any{"io_error": err.Error()}}
 	}
@@ -689,6 +693,7 @@ func (s *ReaderService) chooseDownloadDestination(payload json.RawMessage, auth 
 		root.Close()
 		return nil, werr
 	}
+	s.receipt("chooseDownloadDestination", map[string]any{"handle": id, "mode": in.Mode, "exists": exists, "attachment_id": auth.attachmentID, "generation": auth.gen})
 	return map[string]any{"handle": id, "label": handle.label, "exists": exists}, nil
 }
 
@@ -784,6 +789,7 @@ func (s *ReaderService) destWrite(payload json.RawMessage) (any, *wireError) {
 	if _, err := handle.file.Write(raw); err != nil {
 		return nil, &wireError{Status: 500, Code: "NATIVE_DESTINATION_IO_FAILED", Retryable: false, Details: map[string]any{"io_error": err.Error(), "temp": filepath.Join(handle.dirPath, handle.tempName)}}
 	}
+	s.observeTransfer("destWrite", map[string]any{"handle": in.Handle}, raw, "")
 	return map[string]any{"written": len(raw)}, nil
 }
 
@@ -807,7 +813,14 @@ func removeOwnTemp(handle *destHandle) *wireError {
 // with the directory-fsync durability verdict. A failed post-publication
 // directory sync is an honest success warning, never an incomplete claim.
 // Caller holds handle.opMu and rechecked the era.
-func (s *ReaderService) finishDestPublish(handle *destHandle, file *os.File) map[string]any {
+func (s *ReaderService) finishDestPublish(handle *destHandle, file *os.File) (view map[string]any) {
+	defer func() {
+		row := map[string]any{"handle": handle.id, "published": view["published"], "durability": view["durability"], "verified": handle.expecting}
+		if handle.expecting {
+			row["bytes_sha256"], row["byte_size"] = handle.expectedHash, handle.expectedSize
+		}
+		s.receipt("destClose", row)
+	}()
 	handle.tempName = ""
 	if file != nil {
 		file.Close()

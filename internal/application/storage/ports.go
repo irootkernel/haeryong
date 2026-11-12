@@ -265,6 +265,7 @@ type ScanTx interface {
 	CreateScanRun(run domain.ScanRun, versions []domain.ScanCapturedVersion) error
 	ScanRun(jobID string) (domain.ScanRun, error)
 	UpdateScanRun(run domain.ScanRun) error
+	SaveScanReportSnapshot(jobID string, report domain.ScanReport) error
 	ScanCapturedVersions(jobID string, afterOrdinal, limit int) ([]domain.ScanCapturedVersion, error)
 	ScanCapturedVersion(jobID string, ordinal int) (domain.ScanCapturedVersion, error)
 	ScanCapturedVersionByID(jobID, versionID string) (domain.ScanCapturedVersion, error)

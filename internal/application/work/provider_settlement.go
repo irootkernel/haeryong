@@ -389,7 +389,7 @@ func providerDrainedReason(reason string) bool {
 }
 
 func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
-	if child.Kind != "maintenance" || child.ParentID == "" {
+	if (child.Kind != "maintenance" && child.Kind != "generation") || child.ParentID == "" {
 		return nil
 	}
 	parent, err := tx.Job(child.ParentID)

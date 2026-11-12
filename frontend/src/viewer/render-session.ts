@@ -1,4 +1,4 @@
-import type { HaeryongClient, RenderSessionView } from "../client/types.ts";
+import type { HaeryongClient, RenderSessionView, DraftView } from "../client/types.ts";
 import { ApiError } from "../client/types.ts";
 
 /** A refused delivery closes the host Reader; a transport failure only retires its frame. */
@@ -6,7 +6,7 @@ export const renderDeliveryRefused = (error: unknown): boolean => error instance
 
 type SessionClient = Pick<HaeryongClient, "renderSessionOpen" | "renderSessionRenew" | "renderSessionClose">;
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-interface Actor { client: SessionClient; guard(): void }
+interface Actor { client: SessionClient; guard(): void; closed?(status:RetirementCloseStatus):void }
 export interface RetirementNotice { message: string }
 export type RetirementCloseStatus = "not-dispatched" | "in-flight" | "unconfirmed-failure" | "confirmed-closed" | "observed-unavailable";
 interface Opening {
@@ -107,6 +107,7 @@ class Retirement {
       if (!unavailable(error)) { this.closeStatus = "unconfirmed-failure"; throw error; }
       this.closeStatus = "observed-unavailable";
     }
+    this.actor.closed?.(this.closeStatus);
     this.#release();
   }
 }
@@ -125,8 +126,9 @@ export class RenderSessionLease {
     client: SessionClient; version: string; owner: string; context: string;
     storage: SessionStorage; guard(): void; failure(error: unknown): void;
     notice?(notice: RetirementNotice): void;
+    closed?(status:RetirementCloseStatus):void;
   }) {
-    this.#actor = { client: options.client, guard: options.guard };
+    this.#actor = { client: options.client, guard: options.guard,closed:options.closed };
     this.#version = options.version; this.#storage = options.storage;
     this.#key = "haeryong.reader.open.v1:" + JSON.stringify([options.owner, options.version, options.context]);
     this.#failure = options.failure; this.#notice = options.notice ?? (() => undefined);
@@ -235,3 +237,14 @@ export class RenderSessionLease {
     return work.retirement.settle();
   }
 }
+
+/** Candidate channel identity remains opaque; only these captured draft routes control its lease. */
+export function draftSessionClient(client:Pick<HaeryongClient,"draftRenderSessionCreate"|"draftRenderSessionRenew"|"draftRenderSessionClose">,draft:DraftView,page:string):SessionClient {
+ const {draft_id:id,revision,etag}=draft;
+ return {
+  async renderSessionOpen(_channel,key){const session=await client.draftRenderSessionCreate(id,page,etag,key);if(session.draft_id!==id||session.revision!==revision||session.page_path!==page){await client.draftRenderSessionClose(id,session.session_id);throw new Error("다른 초안 후보의 연결을 적용하지 않았습니다.");}return session;},
+  renderSessionRenew:(_channel,session)=>client.draftRenderSessionRenew(id,session),
+  renderSessionClose:(_channel,session)=>client.draftRenderSessionClose(id,session),
+ };
+}
+export function draftCandidateIdentity(draft:DraftView):string {return JSON.stringify([draft.draft_id,draft.revision,draft.payload_sha256,draft.metadata_sha256,draft.etag]);}

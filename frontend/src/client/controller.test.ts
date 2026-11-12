@@ -57,6 +57,16 @@ function operationView(id: string, state = "completed"): OperationView {
 }
 
 class FakeClient implements HaeryongClient, CredentialAware {
+async draftRetry():Promise<never>{throw new Error("not provided by controller fixture");}
+async draftFiles():Promise<never>{throw new Error("not provided by controller fixture");}
+async draftFile():Promise<never>{throw new Error("not provided by controller fixture");}
+async draftRenderSessionCreate():Promise<never>{throw new Error("not provided by controller fixture");}
+async draftRenderSessionRenew():Promise<never>{throw new Error("not provided by controller fixture");}
+async draftRenderSessionClose():Promise<never>{throw new Error("not provided by controller fixture");}
+async jobMaintenanceReport():Promise<never>{throw new Error("not provided by controller fixture");}
+async jobMembersList():Promise<never>{throw new Error("not provided by controller fixture");}
+async jobItemsList():Promise<never>{throw new Error("not provided by controller fixture");}
+
 async questionStart():Promise<never>{throw new Error("not used in controller tests");}
 async questionList():Promise<never>{throw new Error("not used in controller tests");}
 async questionGet():Promise<never>{throw new Error("not used in controller tests");}

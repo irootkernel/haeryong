@@ -433,7 +433,14 @@ def validate_layers():
             registrations = re.findall(r'var _ = It\("([^"]+)", Label\("([^"]+)"\)', text)
             if text.count("var _ = It(") != len(registrations) or any(layer not in allowed for _, layer in registrations):
                 raise RuntimeError("Every Go scenario needs one explicit layer: " + str(path.relative_to(ROOT)))
-            if path.name != "suite_test.go" and "func Test" in text:
+            controlled_launcher = (
+                path.relative_to(ROOT).as_posix() == "cmd/haeryong/controlled_ui_launcher_test.go"
+                and text.startswith("//go:build haeryong_controlled_ui\n\n")
+                and re.findall(r"^//go:build.*$", text, re.M) == ["//go:build haeryong_controlled_ui"]
+                and re.findall(r"\bfunc\s+(Test\w*)\s*\(", text) == ["TestTask06ControlledUILauncher"]
+                and "\nfunc TestTask06ControlledUILauncher(t *testing.T) {\n" in text
+            )
+            if path.name != "suite_test.go" and "func Test" in text and not controlled_launcher:
                 raise RuntimeError("Legacy Go test entrypoint remains: " + str(path.relative_to(ROOT)))
     # Boundary checks are structural guards, not evidence of semantic coverage.
     for layer in ("unit", "integration"):

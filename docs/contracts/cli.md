@@ -560,6 +560,31 @@ Opaque finding IDs are accepted; changed preconditions require a new deliberate
 intent, never an automatic refreshed-validator overwrite.
 See [scan inventory evidence](../testing/scan-inventory.md).
 
+## Maintenance report and membership CLI (TASK-008-06)
+
+```sh
+haeryong scan report JOB_ID
+haeryong scan members JOB_ID [--cursor CURSOR] [--impact reviewed]
+haeryong scan items JOB_ID [--cursor CURSOR]
+```
+
+These owner-only reads send GET to /api/v1/jobs/{id}/maintenance-report,
+/members and /items respectively. Report accepts no query flags; the list
+commands return one page and accept cursor, while impact=reviewed is specific
+to members. There is no --limit flag. Follow next_cursor until null to enumerate
+the complete list; preserve the opaque cursor exactly. Invalid command/flag
+combinations are usage errors. A cursor rejected after an authority/run change
+requires a fresh read rather than merging old and new pages.
+
+Report output labels the stored run_snapshot and snapshot_basis separately
+from current counts. Historical unmeasured counters stay qualified; later
+origin-linked drafts/attempts or personal Review changes do not rewrite a frozen
+snapshot. Members retain fixed exclusions and unavailable placeholders, and
+expose coverage locators and current exact Reviewed-impact provenance. These
+reads create no scan, draft, provider attempt or Review change. See the
+[HTTP reads](http-api.md#maintenance-report-and-membership-reads-task-008-06)
+and [snapshot accounting](jobs-events.md#maintenance-report-snapshot-and-current-counts-task-008-06).
+
 ## Task04 management reads
 
 `haeryong related list --version ID [--path PATH --region REGION]
