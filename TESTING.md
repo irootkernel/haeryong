@@ -37,6 +37,15 @@ precedence, so an operator can select an existing prepared environment.
 The Python requirements are minimum versions without an upper bound. Dependency
 preparation may download public packages; test handlers never install
 dependencies, upgrade Go or fetch modules. Go caches must already be prepared.
+Each handler requires the exact `go.mod` version. It uses the PATH Go when exact;
+otherwise it checks only the already extracted host-matching
+`golang.org/toolchain` distribution in that Go's `GOMODCACHE`. Missing, mismatched
+or incomplete distributions fail before checks; there is no download fallback.
+The selected distribution's `bin` and `GOROOT` are applied only inside the
+handler and inherited by all Go, gofmt and Python leaf children, including nested
+builds. The parent shell and system configuration are unchanged. Each stage's
+`environment.json` records the selected executable, version, distribution and
+selection origin.
 
 | Command | Handler |
 | --- | --- |

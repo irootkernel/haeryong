@@ -63,13 +63,53 @@ def run_root():
     return root
 
 
+def select_go_toolchain(required):
+    """Select only an already prepared exact host toolchain; never download."""
+    expected = "go" + required
+    env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off"}
+    # Discover the executable's distribution, not an inherited other GOROOT.
+    env.pop("GOROOT", None)
+    found = shutil.which("go", path=env.get("PATH"))
+    if not found:
+        raise RuntimeError(f"Required Go toolchain: {required}; go is missing from PATH")
+
+    def identity(executable):
+        values = subprocess.check_output(
+            [str(executable), "env", "GOVERSION", "GOHOSTOS", "GOHOSTARCH", "GOROOT"],
+            env=env, text=True).splitlines()
+        if len(values) != 4 or not all(values):
+            raise RuntimeError(f"Invalid Go toolchain identity: {executable}")
+        return values
+
+    selected = Path(found).resolve()
+    actual, host_os, host_arch, goroot = identity(selected)
+    origin = "PATH"
+    if actual != expected:
+        cache = subprocess.check_output([str(selected), "env", "GOMODCACHE"], env=env, text=True).strip()
+        candidate = Path(cache) / f"golang.org/toolchain@v0.0.1-{expected}.{host_os}-{host_arch}" / "bin/go"
+        if not Path(cache).is_absolute() or not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise RuntimeError(f"Required Go toolchain: {required}; PATH has {actual}; prepared toolchain unavailable: {candidate}")
+        selected = candidate.resolve()
+        version, selected_os, selected_arch, goroot = identity(selected)
+        if (version, selected_os, selected_arch) != (expected, host_os, host_arch):
+            raise RuntimeError(f"Required Go toolchain: {required}; prepared toolchain reports {version} {selected_os}/{selected_arch}")
+        origin = "module-cache"
+    root = Path(goroot).resolve()
+    go, gofmt = root / "bin/go", root / "bin/gofmt"
+    if any(not p.is_file() or not os.access(p, os.X_OK) for p in (go, gofmt)):
+        raise RuntimeError(f"Required Go toolchain: {required}; incomplete prepared distribution: {root}")
+    if go.resolve() != selected:
+        if identity(go) != [expected, host_os, host_arch, str(root)]:
+            raise RuntimeError(f"Required Go toolchain: {required}; GOROOT does not match selected executable")
+    return {"go": str(go), "gofmt": str(gofmt), "version": expected,
+            "goroot": str(root), "origin": origin, "PATH_go_version": actual}
+
+
 def toolchain():
     if sys.version_info < (3, 11):
         raise RuntimeError("Python 3.11 or newer is required")
     required = re.search(r"^go (\S+)$", (ROOT / "go.mod").read_text(), re.M)[1]
-    actual = subprocess.check_output(["go", "env", "GOVERSION"], text=True).strip()
-    if actual != "go" + required:
-        raise RuntimeError(f"Required Go toolchain: {required}")
+    selected = select_go_toolchain(required)
     for package, minimum in [("pytest", (9, 1, 1)), ("PyYAML", (6, 0, 3))]:
         try:
             installed = importlib.metadata.version(package)
@@ -78,6 +118,11 @@ def toolchain():
         match = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", installed)
         if not match or tuple(int(n or 0) for n in match.groups()) < minimum:
             raise RuntimeError(f"Required {package}>={'.'.join(map(str, minimum))}")
+
+    # Handler-local environment only; never changes its parent shell or profiles.
+    os.environ["PATH"] = str(Path(selected["go"]).parent) + os.pathsep + os.environ.get("PATH", "")
+    os.environ["GOROOT"] = selected["goroot"]
+    return selected
 
 
 class CheckFailure(RuntimeError):
@@ -476,7 +521,8 @@ def main():
     env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly",
                         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1"}
     os.environ.update({key: env[key] for key in ("GOTOOLCHAIN", "GOPROXY", "GOSUMDB", "GOFLAGS")})
-    toolchain()
+    selected_go = toolchain()
+    env.update({key: os.environ[key] for key in ("PATH", "GOROOT") if key in os.environ})
     host_os, host_arch = subprocess.check_output(["go", "env", "GOHOSTOS", "GOHOSTARCH"], env=env, text=True).splitlines()
     env.update({"GOOS": host_os, "GOARCH": host_arch, "CGO_ENABLED": "1"})
     root = run_root()
@@ -492,7 +538,7 @@ def main():
     env["HAERYONG_TASK004_CROSSVOLUME_REPORT"] = str(work / "cross-volume.json")
     env["HAERYONG_TASK005_WORKLOAD_REPORT"] = str(work / "f12.json")
     env["HAERYONG_TASK004_WORKLOAD_REPORT"] = str(work / "f12-http.json")
-    (work / "environment.json").write_text(json.dumps({"platform": platform.platform(), "python": platform.python_version(), "stage": args.stage,
+    (work / "environment.json").write_text(json.dumps({"platform": platform.platform(), "python": platform.python_version(), "stage": args.stage, "go_toolchain": selected_go,
                                                       "scope": "Headless local tests only; no browser, provider, remote CI or AMD64 runtime claim"}, indent=2)+"\n")
     print(f"Stage {args.stage}; private artifacts={work}", flush=True)
     checks = Checks(work, args.keep_going)

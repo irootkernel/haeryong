@@ -7,6 +7,135 @@ import sys
 import pytest
 
 pytestmark = pytest.mark.unit
+
+
+def prepared_go_fixture(tmp_path, monkeypatch, *, ambient_version='go1.27.4', cached_version='go1.27.1', cached_arch='arm64', cached=True):
+    """Executable fixtures exercise subprocess identity and child PATH selection."""
+    import json
+    cache = tmp_path / 'module-cache'
+    log = tmp_path / 'go-calls.jsonl'
+
+    def install(root, version, arch, name):
+        binary = root / 'bin'
+        binary.mkdir(parents=True)
+        metadata = {'GOVERSION': version, 'GOHOSTOS': 'darwin', 'GOHOSTARCH': arch,
+                    'GOROOT': str(root), 'GOMODCACHE': str(cache), 'CC': str(binary / 'fixture-cc')}
+        script = f'#!{sys.executable}\n' + '''import json, os, pathlib, sys
+metadata = json.loads(METADATA)
+with pathlib.Path(LOG).open('a') as out:
+    out.write(json.dumps({'tool': NAME, 'argv': sys.argv[1:], 'GOTOOLCHAIN': os.environ.get('GOTOOLCHAIN'), 'GOPROXY': os.environ.get('GOPROXY')})+'\\n')
+if sys.argv[1:2] == ['env']:
+    if os.environ.get('GOROOT') not in (None, metadata['GOROOT']):
+        sys.exit('inherited wrong GOROOT')
+    for key in sys.argv[2:]:
+        print(metadata[key])
+else:
+    print(json.dumps({'tool': NAME, 'version': metadata['GOVERSION'], 'GOROOT': os.environ.get('GOROOT'), 'GOTOOLCHAIN': os.environ.get('GOTOOLCHAIN')}))
+'''.replace('METADATA', repr(json.dumps(metadata))).replace('LOG', repr(str(log))).replace('NAME', repr(name))
+        for filename in ['go', 'gofmt']:
+            path = binary / filename
+            path.write_text(script)
+            path.chmod(0o700)
+        compiler = binary / 'fixture-cc'
+        compiler.write_text(f'#!{sys.executable}\n')
+        compiler.chmod(0o700)
+        return root
+
+    ambient = install(tmp_path / 'ambient', ambient_version, 'arm64', 'ambient')
+    exact = cache / 'golang.org' / 'toolchain@v0.0.1-go1.27.1.darwin-arm64'
+    if cached:
+        install(exact, cached_version, cached_arch, 'cached')
+    monkeypatch.setenv('PATH', str(ambient / 'bin') + os.pathsep + os.defpath)
+    monkeypatch.setenv('GOROOT', str(tmp_path / 'inherited-other-distribution'))
+    return ambient, exact, log
+
+
+@pytest.mark.parametrize('path_exact', [False, True])
+def test_exact_go_toolchain_selects_only_prepared_pinned_distribution(tmp_path, monkeypatch, path_exact):
+    import json
+    from tests import run_checks as r
+    ambient, exact, log = prepared_go_fixture(tmp_path, monkeypatch, ambient_version='go1.27.1' if path_exact else 'go1.27.4')
+    original = dict(os.environ)
+    selected = r.select_go_toolchain('1.27.1')
+    root = ambient if path_exact else exact
+    assert selected['version'] == 'go1.27.1'
+    assert selected['go'] == str(root / 'bin/go')
+    assert selected['gofmt'] == str(root / 'bin/gofmt')
+    assert selected['goroot'] == str(root)
+    assert selected['origin'] == ('PATH' if path_exact else 'module-cache')
+    assert dict(os.environ) == original  # Resolver probes do not alter the caller.
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert calls and all(x['argv'][0] == 'env' for x in calls)
+    assert all(x['GOTOOLCHAIN'] == 'local' and x['GOPROXY'] == 'off' for x in calls)
+
+
+@pytest.mark.parametrize('fault', ['missing', 'wrong-version', 'wrong-host', 'missing-gofmt'])
+def test_exact_go_toolchain_rejects_unavailable_or_mismatched_cache(tmp_path, monkeypatch, fault):
+    import json
+    from tests import run_checks as r
+    _, exact, log = prepared_go_fixture(tmp_path, monkeypatch, cached=fault != 'missing',
+        cached_version='go1.27.4' if fault == 'wrong-version' else 'go1.27.1',
+        cached_arch='amd64' if fault == 'wrong-host' else 'arm64')
+    if fault == 'missing-gofmt':
+        (exact / 'bin/gofmt').unlink()
+    original = dict(os.environ)
+    with pytest.raises(RuntimeError, match='Required Go toolchain: 1.27.1'):
+        r.select_go_toolchain('1.27.1')
+    assert dict(os.environ) == original
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert calls and all(x['argv'][0] == 'env' for x in calls)  # No install/download fallback.
+    assert all(x['GOTOOLCHAIN'] == 'local' and x['GOPROXY'] == 'off' for x in calls)
+
+
+def test_exact_go_toolchain_reports_missing_path_go(tmp_path, monkeypatch):
+    from tests import run_checks as r
+    monkeypatch.setenv('PATH', str(tmp_path / 'absent'))
+    with pytest.raises(RuntimeError, match='go is missing from PATH'):
+        r.select_go_toolchain('1.27.1')
+
+
+@pytest.mark.parametrize('stage', ['prepare', 'unit', 'integration', 'persistence', 'e2e'])
+def test_exact_go_toolchain_reaches_every_leaf_and_nested_child(tmp_path, monkeypatch, stage):
+    import json
+    from tests import run_checks as r
+    _, exact, _ = prepared_go_fixture(tmp_path, monkeypatch)
+    root = tmp_path / 'repo'
+    root.mkdir()
+    (root / 'go.mod').write_text('module fixture\n\ngo 1.27.1\n')
+    work = tmp_path / 'run'
+    work.mkdir(mode=0o700)
+    monkeypatch.setattr(r, 'ROOT', root)
+    monkeypatch.setattr(r, 'run_root', lambda: work)
+    monkeypatch.setattr(sys, 'argv', ['run_checks.py', stage])
+    monkeypatch.delenv('PYTEST_ADDOPTS', raising=False)
+    monkeypatch.setattr(r.platform, 'system', lambda: 'Darwin')
+    monkeypatch.setattr(r.platform, 'machine', lambda: 'arm64')
+    calls = []
+
+    def observe(name, env):
+        calls.append(name)
+        assert env['GOROOT'] == str(exact)
+        assert env['PATH'].split(os.pathsep)[0] == str(exact / 'bin')
+        assert env['GOTOOLCHAIN'] == 'local' and env['GOPROXY'] == 'off'
+        for tool in ['go', 'gofmt']:
+            value = json.loads(subprocess.check_output([tool, 'probe'], env=env, text=True))
+            assert value == {'tool': 'cached', 'version': 'go1.27.1', 'GOROOT': str(exact), 'GOTOOLCHAIN': 'local'}
+        child = json.loads(subprocess.check_output([sys.executable, '-c',
+            'import shutil,json,os; print(json.dumps({"go":shutil.which("go"),"gofmt":shutil.which("gofmt"),"GOROOT":os.environ["GOROOT"]}))'], env=env, text=True))
+        assert child == {'go': str(exact / 'bin/go'), 'gofmt': str(exact / 'bin/gofmt'), 'GOROOT': str(exact)}
+
+    monkeypatch.setattr(r, 'prepare', lambda work, env, keep: observe('prepare', env))
+    monkeypatch.setattr(r, 'go_suite', lambda layer, work, env, keep: observe('go-' + layer, env))
+    monkeypatch.setattr(r, 'pytest_suite', lambda layer, paths, work, env, keep: observe('pytest-' + layer, env))
+    assert r.main() == 0
+    expected = {'prepare': ['prepare'], 'unit': ['go-unit', 'pytest-unit'],
+                'integration': ['go-integration', 'pytest-integration'],
+                'persistence': ['go-persistence'], 'e2e': ['pytest-e2e']}
+    assert calls == expected[stage]
+    selected = json.loads((work / stage / 'environment.json').read_text())['go_toolchain']
+    assert selected['version'] == 'go1.27.1' and selected['origin'] == 'module-cache'
+    assert selected['go'] == str(exact / 'bin/go')
+
 STAGES = ["prepare", "unit", "integration", "persistence", "e2e"]
 
 
