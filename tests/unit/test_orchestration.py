@@ -412,10 +412,15 @@ def test_native_argv_preserves_defaults_and_opt_in(tmp_path,monkeypatch,keep):
     calls=[]
     def command(args,log,env,**kwargs):
         calls.append(args)
-        (tmp_path/'go-unit.json').write_text(json.dumps([{'SpecReports':[{'LeafNodeLabels':['unit'],'State':'passed'}]}]))
+        if args[:3] == ['go', 'tool', 'ginkgo']:
+            directory = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--output-dir=')))
+            name = next(a.split('=', 1)[1] for a in args if a.startswith('--json-report='))
+            (directory / name).write_text(json.dumps([{'SuitePath':'./fixture','SuiteSucceeded':True,'SpecReports':[{'LeafNodeLabels':['unit'],'State':'passed'}]}]))
     monkeypatch.setattr(r,'command',command);monkeypatch.setattr(r,'go_packages',lambda _:['./fixture'])
     r.go_suite('unit',tmp_path,{},keep);r.pytest_suite('unit',['tests/unit'],tmp_path,{},keep)
     assert ('--keep-going' in calls[0])==keep
+    assert f'--output-dir={tmp_path}' in calls[0]
+    assert '--json-report=go-unit.json' in calls[0]
     assert ('-x' in calls[1])==(not keep)
 
 
@@ -468,6 +473,92 @@ def test_malformed_go_reports_are_check_failures_and_python_still_runs(tmp_path,
     checks.run('go',lambda:r.go_suite('unit',tmp_path,{},True))
     checks.run('python',lambda:calls.append('ran'))
     assert calls==['ran'] and len(checks.failures)==1
+
+
+
+def test_ginkgo_relative_report_reaches_exact_work_directory(tmp_path, monkeypatch):
+    """Use a real short child with pinned Ginkgo's output-dir join behavior."""
+    from tests import run_checks as r
+    import json
+    root = tmp_path / 'repository'
+    suite = root / 'fixture'
+    suite.mkdir(parents=True)
+    work = tmp_path / 'artifacts'
+    work.mkdir()
+    binary = tmp_path / 'bin'
+    binary.mkdir()
+    observed = tmp_path / 'argv.json'
+    fake = binary / 'go'
+    fake.write_text(f'#!{sys.executable}\n' + '''import json, pathlib, sys
+args = sys.argv[1:]
+assert args[:2] == ['tool', 'ginkgo']
+pathlib.Path(OBSERVED).write_text(json.dumps(args))
+name = next(x.split('=', 1)[1] for x in args if x.startswith('--json-report='))
+directory = next((x.split('=', 1)[1] for x in args if x.startswith('--output-dir=')), SUITE)
+# filepath.Join in pinned Ginkgo retains directory even for a slash-prefixed
+# name. The old absolute name therefore lands below SuitePath, not work.
+report = pathlib.Path(directory) / name.lstrip('/')
+report.parent.mkdir(parents=True, exist_ok=True)
+report.write_text(json.dumps([{'SuitePath': SUITE, 'SuiteSucceeded': True,
+    'SpecReports': [{'State': 'passed', 'LeafNodeLabels': ['persistence']}]}]))
+'''.replace('OBSERVED', repr(str(observed))).replace('SUITE', repr(str(suite))))
+    fake.chmod(0o700)
+    monkeypatch.setattr(r, 'ROOT', root)
+    monkeypatch.setattr(r, 'go_packages', lambda _: ['./fixture'])
+    env = os.environ | {'PATH': str(binary) + os.pathsep + os.environ['PATH']}
+    r.go_suite('persistence', work, env)
+    args = json.loads(observed.read_text())
+    assert f'--output-dir={work}' in args
+    assert '--json-report=go-persistence.json' in args
+    assert (work / 'go-persistence.json').is_file()
+    assert not any(suite.rglob('go-persistence.json'))
+    status = json.loads((work / 'go-persistence.status.json').read_text())
+    assert status['exit_code'] == 0 and not status['timed_out']
+
+
+@pytest.mark.parametrize('fault', ['missing-primary', 'failed-primary', 'duplicate', 'unexpected', 'process-failed', 'complete'])
+def test_ginkgo_report_requires_every_requested_suite_and_keeps_primary_failure(tmp_path, monkeypatch, fault):
+    from tests import run_checks as r
+    import json
+    def passed(path):
+        return {'SuitePath': path, 'SuiteSucceeded': True,
+                'SpecReports': [{'State': 'passed', 'LeafNodeLabels': ['persistence']}]}
+    reports = [passed('./prefix'), passed(str(r.ROOT / 'sqlite')), passed('./later')]
+    if fault == 'missing-primary':
+        reports.pop(1)
+    elif fault == 'failed-primary':
+        reports[1]['SuiteSucceeded'] = False
+        reports[1]['SpecReports'][0]['State'] = 'failed'
+    elif fault == 'duplicate':
+        reports.append(passed('./sqlite'))
+    elif fault == 'unexpected':
+        reports.append(passed('./foreign'))
+    if fault in ('missing-primary', 'failed-primary'):
+        reports[-1] = {'SuitePath': './later', 'SuiteSucceeded': False,
+                       'SpecialSuiteFailureReasons': ['Suite did not run because prior suites failed'],
+                       'SpecReports': None}
+    monkeypatch.setattr(r, 'go_packages', lambda _: ['./prefix', './sqlite', './later'])
+    def command(args, output, env, **kwargs):
+        directory = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--output-dir=')))
+        name = next(a.split('=', 1)[1] for a in args if a.startswith('--json-report='))
+        (directory / name).write_text(json.dumps(reports))
+        if fault != 'complete':
+            raise r.CheckFailure('go exit 1')
+    monkeypatch.setattr(r, 'command', command)
+    if fault == 'complete':
+        r.go_suite('persistence', tmp_path, {})
+        return
+    with pytest.raises(r.CheckFailure) as caught:
+        r.go_suite('persistence', tmp_path, {})
+    message = str(caught.value)
+    expected = {'missing-primary': 'Missing suite report: ./sqlite',
+                'failed-primary': 'SuiteSucceeded=false', 'duplicate': 'Duplicate suite report:',
+                'unexpected': 'Unexpected suite report:', 'process-failed': 'go exit 1'}
+    assert expected[fault] in message
+    if fault in ('missing-primary', 'failed-primary'):
+        assert './later: Suite did not run because prior suites failed' in message
+        assert message.index(expected[fault]) < message.index('./later:')
+        assert 'go exit 1' in message
 
 
 def test_ginkgo_timeout_keeps_failed_and_unrun_suite_reasons_and_continues(tmp_path, monkeypatch):

@@ -370,8 +370,10 @@ def go_suite(layer, work, env, keep_going=False):
     # Ginkgo applies one deadline to compilation and all selected package suites.
     # The persistence bound is about 3x the slowest retained complete PASS interval.
     budget = 8400 if layer == "persistence" else 1000
+    packages = go_packages(layer)
     args = ["go", "tool", "ginkgo", "--race", "--fail-on-empty", "--fail-on-pending", "--no-color",
-            f"--timeout={budget}s", f"--label-filter={layer}", f"--json-report={report}", *go_packages(layer)]
+            f"--timeout={budget}s", f"--label-filter={layer}", f"--output-dir={work}",
+            f"--json-report={report.name}", *packages]
     if keep_going:
         args.insert(3, "--keep-going")
     failure = None
@@ -385,15 +387,28 @@ def go_suite(layer, work, env, keep_going=False):
         raise CheckFailure(f"Required {layer} report unavailable or malformed; child failure={failure}") from error
     if not isinstance(reports, list) or not reports:
         raise CheckFailure("Required Go report must contain suites")
+    expected = {str((ROOT / package).resolve()): package for package in packages}
+    seen = set()
     suite_failures = []
     for suite in reports:
         if not isinstance(suite, dict):
             raise CheckFailure("Required Go suite report is malformed")
+        path = suite.get("SuitePath")
+        if not isinstance(path, str) or not path:
+            raise CheckFailure("Required Go suite report has no valid SuitePath")
+        identity = str((ROOT / path).resolve())
+        if identity not in expected:
+            suite_failures.append(f"Unexpected suite report: {path}")
+        if identity in seen:
+            suite_failures.append(f"Duplicate suite report: {path}")
+        seen.add(identity)
         reasons = suite.get("SpecialSuiteFailureReasons") or []
         if not isinstance(reasons, list) or any(not isinstance(reason, str) for reason in reasons):
             raise CheckFailure("Required Go suite failure reasons are malformed")
         if reasons:
-            suite_failures.append(f"{suite.get('SuitePath', '<unknown>')}: {'; '.join(reasons)}")
+            suite_failures.append(f"{path}: {'; '.join(reasons)}")
+        elif suite.get("SuiteSucceeded") is False:
+            suite_failures.append(f"{path}: SuiteSucceeded=false")
         specs = suite.get("SpecReports")
         if specs is None and suite.get("SuiteSucceeded") is False and reasons:
             # Ginkgo emits null specs for a suite it could not start. It still fails.
@@ -408,13 +423,16 @@ def go_suite(layer, work, env, keep_going=False):
                 raise CheckFailure("Required Go spec labels are malformed")
             if not isinstance(containers, list) or any(not isinstance(group, list) or any(not isinstance(label, str) for label in group) for group in containers):
                 raise CheckFailure("Required Go container labels are malformed")
+    missing = [package for identity, package in expected.items() if identity not in seen]
+    if missing:
+        suite_failures.insert(0, "Missing suite report: " + ", ".join(missing))
     if suite_failures:
         raise CheckFailure(f"Required {layer} suites failed or did not run: "
                            + " | ".join(suite_failures) + f"; child failure={failure}")
     selected = [spec for suite in reports for spec in suite["SpecReports"]
                 if layer in (spec.get("LeafNodeLabels") or []) or any(layer in labels for labels in (spec.get("ContainerHierarchyLabels") or []))]
     if failure or not selected or any(spec["State"] != "passed" for spec in selected):
-        raise CheckFailure(f"Required {layer} specs were absent, failed, pending or skipped")
+        raise CheckFailure(f"Required {layer} specs were absent, failed, pending or skipped; child failure={failure}")
     print(f"{layer}: {len(selected)} selected specs passed; filtered other layers are not required skips", flush=True)
 
 
