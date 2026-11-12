@@ -468,3 +468,46 @@ required units, retained preparation/input digest and citations are revalidated;
 original target, assessed time and scope remain unchanged. A different target's
 published contribution does not appear in the old exact target filter. The
 original Task03 semantic/partial/unknown evidence above is not regraded.
+
+## Task05 exact owner-decision application fence
+
+The later assembled integration found a Task05/R26 seam in this producer:
+freshness captured the admitted semantic-key owner revision but did not compare
+it with the current decision before automatic publication. A real-store offline
+regression first reproduced an obsolete saved result publishing after a normal
+same-key FindingAction approval. Setup and durable preparation succeeded; the
+assessment count increased from one to two, and the obsolete Apply called both
+PutAssessment and ClearAssessmentTriggers. That failed baseline remains failed.
+
+Freshness now follows the existing producer decision rule: a changed exact-key
+revision retains a stale finding with owner_decision_changed, no approval action
+and no applied reference. Its saved result, captured basis and immutable evidence
+remain available; it inserts no assessment, publishes no assessment event and
+never calls trigger clearing. This exact revision fence precedes reject/undo
+material suppression. At an unchanged revision, existing suppression behavior
+remains intact; there is no blanket owner/version/category revision fence.
+
+E008INT01 uses normal admitted scans, actual pinned local synthetic-source capture,
+a scripted provider and a normal owner approval between durable preparation and
+ApplyMaintenance. The unchanged control captures an already-approved positive
+revision; another control approves a different page key on the same version.
+Those controls still auto-publish once. A delegated real-transaction call observer
+proves zero trigger-clearing calls for the stale result even when trigger rows
+are empty. Existing assessment/history, public applicable coverage and document/
+Library freshness, nonempty personal Review/history, saved input/result identity
+and reopen facts are checked independently. A later attempt to approve the stale
+finding gets the existing 409 INVALID_TRANSITION/historical_finding refusal.
+
+The affected race composition is eleven passing members from the first corrected
+selection plus the separately passing corrected primary member, twelve distinct
+members total. The first primary oracle used Go-empty for stored JSON null and
+a later oracle expected the wrong refusal reason; both failed runs remain, and
+only that primary was repeated after source-grounded test corrections. The
+initial truncated test-copy setup failure is also retained, separately from the
+successful-setup product reproduction. Actual validated model work and attempt
+accounting remain one for the stale result; no committed assessment/publication
+is inferred from those counters. Current root go vet, changed-file formatting
+and affected documentation checks are separate evidence. Original quality and
+consumer observations retain their exact source scopes; no corpus/model/UI or
+complete common run is repeated or newly claimed. Task05 correction acceptance
+and the assembled Epic judgment remain separate.

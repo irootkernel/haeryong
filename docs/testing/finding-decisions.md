@@ -257,3 +257,39 @@ association and retained evidence limits. Task06 still owns finding-bound draft
 generation, reject/replace/explicit publication, full public run membership/report
 and the assembled original quality/Stage B gate. No unfinished Task05 correctness
 is transferred to it.
+
+## Bounded Task05 reopening for freshness application
+
+After the historical accepted Task05 and committed Task06 deliveries, assembled
+integration identified E008-INT-B-01 against T-008-05-01/R26. The freshness
+producer's separate Apply path omitted the exact captured/current owner-decision
+comparison. Task05 was genuinely reopened for this defect; its old acceptance,
+commits, native records and positive/negative evidence remain historical facts.
+Task06 and the other completed members are not reset.
+
+The minimal guard reuses the existing stale/owner_decision_changed semantics
+before any freshness assessment insertion or trigger clearing. It preserves saved
+result/history and original basis, and keeps unrelated exact keys independent.
+Unchanged-revision reject/undo material suppression remains unchanged; a newer
+same-key decision takes precedence and makes the old candidate stale. Neither
+this correction nor refusal recovery repeats Execute or source acquisition.
+
+The actual E008INT01 real-store approval interleave, positive approved-revision
+and same-version/different-page controls and applicable policy/reject/Undo cases
+have a twelve-member focused race composition. The stale result remains
+unapplied across reopen with saved bytes/input identity and nonempty Review/
+history intact. Public assessment/applicable and document/Library freshness do
+not acquire its obsolete contribution. The current result still records its
+actual one validated provider attempt/model-work unit, independently from
+committed assessment state. [Freshness evidence](region-freshness.md#task05-exact-owner-decision-application-fence)
+records the failed baseline, original setup/oracle failures and exact limits.
+The owning independent affected judgments and Coordinator delegated correction
+acceptance establish this bounded Task05 remediation and restore T-008-05-01
+completion. The earlier reopening and in-review checkpoint remain historical;
+the original accepted member evidence, product red and setup/oracle failures are
+not rewritten. This is neither a new common/quality/UI campaign nor overall Epic,
+whole Stage B or physical/private-device acceptance. The other completed members
+retain their original source-qualified claims. EPIC-008 remains in_progress for
+the successor assembled validation and Master overall acceptance. The separate
+correction commit and native finalization follow under their own authority and
+are not asserted here as already performed.

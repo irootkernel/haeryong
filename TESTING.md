@@ -295,6 +295,16 @@ maintenance_task05_probe.js require exact CO-bound controlled cases, immutable
 consumer binaries/prepared bundles and a separate runtime grant; ordinary
 checks do not run them. See [finding decisions](docs/testing/finding-decisions.md).
 
+E008INT01 adds three automatically selected persistence members to the existing
+SQLite freshness suite: actual same-key owner approval after saved preparation,
+an unchanged already-approved positive revision, and a different page key on the
+same version. It observes real delegated assessment/trigger writes, saved result
+and Review/history, current public freshness and reopen; it does not seed owner
+decisions or repeat Execute. The first affected selection's eleven positives and
+the corrected primary's separate pass compose twelve distinct affected members;
+they are not a fresh aggregate pass. Existing native label discovery enrolls all
+three entries without changes to the runner or orchestration-test framework.
+
 ## Task06 focused composition checks
 
 T806GEN01/02, T806PREVIEW01 and T806LIVE51 are persistence-labelled real-store

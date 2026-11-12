@@ -839,7 +839,11 @@ func (w *Worker) applyFreshness(tx app.WriteTx, a domain.ProviderAttempt, m doma
 		return err
 	}
 	reason := ""
-	if found && (decision.Action == "reject" || decision.Action == "undo") {
+	if found && decision.Revision != basis.OwnerRevision {
+		mode = "propose"
+		status = "stale"
+		reason = "owner_decision_changed"
+	} else if found && (decision.Action == "reject" || decision.Action == "undo") {
 		mode = "propose"
 		reason = "owner_decision_requires_approval"
 		if decision.Material == basis.Material {
@@ -863,7 +867,7 @@ func (w *Worker) applyFreshness(tx app.WriteTx, a domain.ProviderAttempt, m doma
 	}
 	f := domain.Finding{ID: fid, JobID: parent.ID, ProjectID: m.ProjectID, DocumentID: freshPtr(m.DocumentID), VersionID: freshPtr(m.VersionID), Kind: "freshness_assessment", Origin: "ai", TargetSetID: freshPtr(set.TargetSetID), Evidence: evidence, EvidenceFingerprint: m.JobID, Rationale: "Exact-target scoped freshness assessment", Proposal: proposal, Status: status, ApprovalRequired: mode != "auto", AppliedRef: applied, CapturedConfigRevision: cfg.Revision, PermissionsRevision: run.PermissionsRevisions[m.ProjectID], Revision: 1, CreatedAt: now, UpdatedAt: now}
 	f.Reason = reason
-	if status == "rejected" {
+	if status == "rejected" || status == "stale" {
 		f.ApprovalRequired = false
 	}
 	if err = tx.PutFinding(f); err != nil {

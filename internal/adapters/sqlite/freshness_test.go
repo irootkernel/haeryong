@@ -1398,3 +1398,344 @@ var _ = It("T-008-03 reuses an exact complete retained pinned snapshot after the
 	Expect(view["applicable"].(map[string]any)["status"]).To(Equal("aligned_within_scope"))
 	Expect(view["applicable"].(map[string]any)["target_set_id"]).To(Equal(exact.Target))
 })
+
+// The observer delegates every real write; it is bound only to this scan's
+// ApplyMaintenance call, so an empty trigger table cannot make the oracle pass.
+type ownerFenceApplyTx struct {
+	app.WriteTx
+	assessmentPuts, triggerClears *int
+}
+
+func (t ownerFenceApplyTx) PutAssessment(a domain.Assessment, units []domain.AssessmentUnit) error {
+	(*t.assessmentPuts)++
+	return t.WriteTx.PutAssessment(a, units)
+}
+func (t ownerFenceApplyTx) ClearAssessmentTriggers(a domain.Assessment) error {
+	(*t.triggerClears)++
+	return t.WriteTx.ClearAssessmentTriggers(a)
+}
+
+var _ = DescribeTable("E008INT01 exact-key owner decision fences saved freshness apply", Label("persistence"), func(change string) {
+	s, auth, writer, _ := authFixture(GinkgoT())
+	_, owner := pairOwner(GinkgoT(), auth, "freshness decision interleave")
+	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
+	project := mustUnfiledProject(s)
+	root := filepath.Join(GinkgoT().TempDir(), "source")
+	rev := initTestGitRepo(root, map[string]string{"retry.go": "package retry\nfunc Allowed() bool { return false }\n"})
+	configureProjectSources(s, project, []map[string]any{{"source_id": "source", "kind": "git", "root_path": root, "repo_id": "source", "retention_mode": "selected_snapshot", "provider_ids": []string{"codex"}}})
+	version := publishFreshnessPages(f, project, map[string]string{"a.html": "<p>Retry is allowed.</p>", "b.html": "<p>Another retry claim.</p>"}, map[string]map[string]any{"source": {"kind": "git", "repo_id": "source", "object_format": "sha1", "exact_revision": rev}}, map[string]map[string]any{"e": {"source_id": "source", "path": "retry.go", "capture_status": "reference_only"}}, "historical")
+	bytes := testCaptureBytes{s: s, bytes: f.bytes}
+	sources := appsource.New(s, auth, bytes, gitreader.New())
+	w := scan.NewWorker(s, f.bytes)
+	w.Sources, w.Identity = sources, codex.SemanticRequestSHA
+	core := scan.New(s, auth, f.bytes, nil)
+	queries := query.New(s, auth, f.bytes)
+	response, e := queries.ReviewPut(ctx, owner.Token, f.id(), version, "", true, []byte(`{"action":"complete","state":"reviewed"}`))
+	Expect(e).NotTo(HaveOccurred())
+	Expect(response.Status).To(Equal(200))
+	driver := &scriptedMaintenanceDriver{store: s}
+	driver.responder = func(a domain.ProviderAttempt, inv domain.ProviderInvocation, inputs []domain.ProviderInput) (string, error) {
+		Expect(inputs).To(HaveLen(1))
+		var read domain.CapturedRead
+		Expect(s.Write(ctx, func(tx app.WriteTx) error { var e error; read, e = tx.CapturedRead(inputs[0].ReadID); return e })).To(Succeed())
+		origin, rid := "daemon_supplied", read.ID
+		return string(jsonBytes(domain.FreshnessResult{Units: []domain.FreshnessOutput{{Kind: "page", PagePath: inv.Maintenance.PagePath, Outcome: "assessed", Discrepancy: "The exact source refuses retry", Rationale: "Offline complete-file comparison", Citations: []domain.QuestionCitation{{Basis: "observed_input", ReadID: &rid, InputOrigin: &origin, TargetSetID: read.TargetSetID, Source: read.SourceJSON, Location: read.LocationJSON, Hash: read.BytesSHA}}}}})), nil
+	}
+	type runResult struct {
+		job          string
+		puts, clears int
+	}
+	run := func(page string, beforeApply func(string, domain.ProviderAttempt)) (result runResult) {
+		result.job = startScanJob(core, owner.Token, domain.ScanRequest{VersionID: version, PagePath: page, Depth: "full_scope", SourceMode: "pinned"})
+		coordinator := &work.ProviderCoordinator{Store: s, Bytes: bytes, Driver: driver, MaintenanceSource: func(c context.Context, id string) error {
+			return sources.CaptureMaintenanceAndAdmit(c, id, codex.SemanticRequestSHA)
+		}, Prepare: func(c context.Context, a domain.ProviderAttempt) error {
+			if e := w.PrepareMaintenance(c, a); e != nil {
+				return e
+			}
+			// Normal saved preparation has committed and released its writer.
+			// The actual owner service interleaves here, before normal Apply.
+			if beforeApply != nil {
+				beforeApply(result.job, a)
+			}
+			return nil
+		}, Apply: func(tx app.WriteTx, a domain.ProviderAttempt) error {
+			return w.ApplyMaintenance(ownerFenceApplyTx{tx, &result.puts, &result.clears}, a)
+		}}
+		c, cancel := context.WithTimeout(ctx, 120*time.Second)
+		done := make(chan error, 1)
+		dispatcher := &work.Dispatcher{Store: s, Scans: w, Provider: coordinator, Derived: work.NewMaintenance(s, f.bytes)}
+		go func() { defer GinkgoRecover(); done <- dispatcher.Run(c) }()
+		defer func() { cancel(); Expect(<-done).To(Succeed()) }()
+		Eventually(func() string {
+			j, e := s.Job(ctx, result.job)
+			if e != nil {
+				return e.Error()
+			}
+			return j.State
+		}, 110*time.Second, 10*time.Millisecond).Should(Equal("completed"))
+		return result
+	}
+	find := func(job string) domain.Finding {
+		var rows []domain.Finding
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			var e error
+			rows, e = tx.JobFindings(domain.FindingFilter{JobID: job, Kind: "freshness_assessment", Limit: 64}, "", "")
+			return e
+		})).To(Succeed())
+		Expect(rows).To(HaveLen(1))
+		return rows[0]
+	}
+	approve := func(finding domain.Finding) {
+		r, e := core.FindingAction(ctx, owner.Token, f.id(), finding.ID, domain.FindingETag(finding), "approve", []byte(`{"decision":"approve"}`))
+		Expect(e).NotTo(HaveOccurred())
+		Expect(r.Status).To(Equal(200))
+		Expect(actionResult(r).Finding.Status).To(Equal("applied"))
+	}
+	freshnessTestPolicy(s, project, "propose")
+	f0 := find(run("a.html", nil).job)
+	var f1 domain.Finding
+	if change == "unrelated" {
+		f1 = find(run("b.html", nil).job)
+	}
+	if change != "same" {
+		approve(f0)
+	}
+	var basis domain.FindingDecisionBasis
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var ok bool
+		var e error
+		basis, ok, e = tx.FindingDecisionBasis(f0.ID)
+		Expect(ok).To(BeTrue())
+		return e
+	})).To(Succeed())
+	freshnessTestPolicy(s, project, "auto")
+	queryStrings := func(sql string, args ...any) []string {
+		rows, e := s.db.Query(sql, args...)
+		Expect(e).NotTo(HaveOccurred())
+		defer rows.Close()
+		out := []string{}
+		for rows.Next() {
+			var v string
+			Expect(rows.Scan(&v)).To(Succeed())
+			out = append(out, v)
+		}
+		Expect(rows.Err()).To(Succeed())
+		return out
+	}
+	libraryFreshness := func() any {
+		list, e := queries.Documents(ctx, owner.Token, query.Options{Project: project})
+		Expect(e).NotTo(HaveOccurred())
+		for _, doc := range list.Items {
+			if doc.LatestVersionID != nil && *doc.LatestVersionID == version {
+				return doc.Freshness
+			}
+		}
+		Fail("selected version missing from Library")
+		return nil
+	}
+	var beforeAssessments []domain.Assessment
+	var beforeReview domain.Review
+	var beforeReviewHistory []domain.ReviewEvent
+	var beforeVersion domain.Version
+	var beforeDecision domain.FindingDecision
+	var saved domain.ProviderAttempt
+	var savedInputs []domain.ProviderInput
+	var savedBytes string
+	var beforeHistory, beforeResolutions []string
+	var beforeApplicable, beforeDoc, beforeLibrary []byte
+	var capturedRevision int64
+	barriers := 0
+	beforeCalls := driver.executeCalls
+	result := run("a.html", func(job string, a domain.ProviderAttempt) {
+		barriers++
+		Expect(barriers).To(Equal(1))
+		if change == "same" {
+			approve(f0)
+		} else if change == "unrelated" {
+			approve(f1)
+		}
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			var e error
+			run, e := tx.ScanRun(job)
+			if e != nil {
+				return e
+			}
+			Expect(run.RequestedScope.OwnerBasisCaptured).To(BeTrue())
+			capturedRevision = run.RequestedScope.OwnerRevisions[basis.Key]
+			beforeDecision, _, e = tx.FindingDecision(basis.Key)
+			if e != nil {
+				return e
+			}
+			Expect(beforeDecision.Action).To(Equal("approve"))
+			Expect(beforeDecision.Revision).To(BeNumerically(">", 0))
+			if change == "same" {
+				Expect(capturedRevision).To(Equal(int64(0)))
+				Expect(beforeDecision.Revision).To(Equal(int64(1)))
+			} else {
+				Expect(capturedRevision).To(Equal(beforeDecision.Revision))
+			}
+			beforeAssessments, e = tx.AssessmentsByVersion(version, "", "", 64)
+			if e != nil {
+				return e
+			}
+			beforeReview, e = tx.Review(owner.Session.PrincipalID, version)
+			if e != nil {
+				return e
+			}
+			Expect(beforeReview.State).To(Equal("reviewed"))
+			beforeReviewHistory, e = tx.ReviewHistory(owner.Session.PrincipalID, version, 0, 64)
+			if e != nil {
+				return e
+			}
+			Expect(beforeReviewHistory).NotTo(BeEmpty())
+			beforeVersion, e = tx.PublishedVersion(version)
+			if e != nil {
+				return e
+			}
+			saved, e = tx.ProviderAttempt(a.ID)
+			if e != nil {
+				return e
+			}
+			Expect(saved.State).To(Equal("result_saved"))
+			m, e := tx.MaintenanceIntent(a.JobID)
+			if e != nil {
+				return e
+			}
+			Expect(m.PreparedAttemptID).To(Equal(a.ID))
+			Expect(m.PreparedOutputJSON).NotTo(BeEmpty())
+			savedInputs, e = tx.ProviderInputs(a.ID)
+			return e
+		})).To(Succeed())
+		Expect(savedInputs).To(HaveLen(1))
+		savedBytes = f.bytes.files[saved.ResultHash]
+		Expect(savedBytes).NotTo(BeEmpty())
+		beforeHistory = queryStrings("SELECT value FROM management_decision_history WHERE decision_key=? ORDER BY revision", basis.Key)
+		beforeResolutions = queryStrings("SELECT trigger_id || ':' || assessment_id FROM assessment_trigger_resolutions ORDER BY trigger_id")
+		view, e := queries.Assessments(ctx, owner.Token, version, query.AssessmentQuery{})
+		Expect(e).NotTo(HaveOccurred())
+		beforeApplicable = jsonBytes(view["applicable"])
+		doc, e := queries.Document(ctx, owner.Token, beforeVersion.DocumentID)
+		Expect(e).NotTo(HaveOccurred())
+		beforeDoc = jsonBytes(doc.Freshness)
+		beforeLibrary = jsonBytes(libraryFreshness())
+	})
+	Expect(barriers).To(Equal(1))
+	Expect(driver.executeCalls).To(Equal(beforeCalls + 1))
+	var afterAssessments []domain.Assessment
+	var afterReview domain.Review
+	var afterReviewHistory []domain.ReviewEvent
+	var afterVersion domain.Version
+	var afterDecision domain.FindingDecision
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var e error
+		afterAssessments, e = tx.AssessmentsByVersion(version, "", "", 64)
+		if e != nil {
+			return e
+		}
+		afterReview, e = tx.Review(owner.Session.PrincipalID, version)
+		if e != nil {
+			return e
+		}
+		afterReviewHistory, e = tx.ReviewHistory(owner.Session.PrincipalID, version, 0, 64)
+		if e != nil {
+			return e
+		}
+		afterVersion, e = tx.PublishedVersion(version)
+		if e != nil {
+			return e
+		}
+		afterDecision, _, e = tx.FindingDecision(basis.Key)
+		if e != nil {
+			return e
+		}
+		a, e := tx.ProviderAttempt(saved.ID)
+		if e != nil {
+			return e
+		}
+		Expect(a.State).To(Equal("result_saved"))
+		Expect(a.ResultHash).To(Equal(saved.ResultHash))
+		inputs, e := tx.ProviderInputs(saved.ID)
+		Expect(inputs).To(Equal(savedInputs))
+		return e
+	})).To(Succeed())
+	Expect(f.bytes.files[saved.ResultHash]).To(Equal(savedBytes))
+	Expect(afterReview).To(Equal(beforeReview))
+	Expect(afterReviewHistory).To(Equal(beforeReviewHistory))
+	Expect(afterVersion).To(Equal(beforeVersion))
+	Expect(afterDecision).To(Equal(beforeDecision))
+	Expect(queryStrings("SELECT value FROM management_decision_history WHERE decision_key=? ORDER BY revision", basis.Key)).To(Equal(beforeHistory))
+	finding := find(result.job)
+	parent, e := s.Job(ctx, result.job)
+	Expect(e).NotTo(HaveOccurred())
+	var report domain.ScanReport
+	Expect(json.Unmarshal(parent.Result, &report)).To(Succeed())
+	AddReportEntry("E008INT01 actual owner and model-work facts", map[string]any{"change": change, "captured_owner_revision": capturedRevision, "current_owner_revision": beforeDecision.Revision, "saved_result_hash": saved.ResultHash, "assessment_count_before": len(beforeAssessments), "assessment_count_after": len(afterAssessments), "S_PutAssessment_calls": result.puts, "S_ClearAssessmentTriggers_calls": result.clears, "S_Execute_calls": driver.executeCalls - beforeCalls, "finding_status": finding.Status, "finding_reason": finding.Reason, "provider_attempts": report.ProviderAttempts, "semantic_work": report.Semantic})
+	if change == "same" {
+		Expect(afterAssessments).To(Equal(beforeAssessments), "obsolete S must not commit another assessment after actual owner approval")
+		Expect(result.puts).To(BeZero())
+		Expect(result.clears).To(BeZero(), "S Apply must not even call trigger clearing")
+		Expect(queryStrings("SELECT trigger_id || ':' || assessment_id FROM assessment_trigger_resolutions ORDER BY trigger_id")).To(Equal(beforeResolutions))
+		Expect(finding.Status).To(Equal("stale"))
+		Expect(finding.Reason).To(Equal("owner_decision_changed"))
+		Expect(finding.ApprovalRequired).To(BeFalse())
+		Expect(string(finding.AppliedRef)).To(Equal("null"))
+		view, e := queries.Assessments(ctx, owner.Token, version, query.AssessmentQuery{})
+		Expect(e).NotTo(HaveOccurred())
+		Expect(jsonBytes(view["applicable"])).To(Equal(beforeApplicable))
+		doc, e := queries.Document(ctx, owner.Token, beforeVersion.DocumentID)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(jsonBytes(doc.Freshness)).To(Equal(beforeDoc))
+		Expect(jsonBytes(libraryFreshness())).To(Equal(beforeLibrary))
+		_, e = core.FindingAction(ctx, owner.Token, f.id(), finding.ID, domain.FindingETag(finding), "approve", []byte(`{"decision":"approve"}`))
+		var refusal *domain.FindingActionError
+		Expect(errors.As(e, &refusal)).To(BeTrue())
+		Expect(refusal.Status).To(Equal(409))
+		Expect(refusal.Code).To(Equal("INVALID_TRANSITION"))
+		Expect(refusal.Reason).To(Equal("historical_finding"))
+		Expect(driver.executeCalls).To(Equal(beforeCalls + 1))
+		Expect(s.Close()).To(Succeed())
+		s = openStore(GinkgoT(), writer, nil)
+		f.s = s
+		auth.Store = s
+		core.Store = s
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			stored, e := tx.Finding(finding.ID)
+			if e != nil {
+				return e
+			}
+			Expect(stored.Status).To(Equal("stale"))
+			Expect(string(stored.AppliedRef)).To(Equal("null"))
+			b, ok, e := tx.FindingDecisionBasis(finding.ID)
+			if e != nil {
+				return e
+			}
+			Expect(ok).To(BeTrue())
+			Expect(b.Key).To(Equal(basis.Key))
+			Expect(b.OwnerRevision).To(Equal(capturedRevision))
+			history, e := tx.AssessmentsByVersion(version, "", "", 64)
+			if e != nil {
+				return e
+			}
+			Expect(history).To(Equal(beforeAssessments))
+			r, e := tx.Review(owner.Session.PrincipalID, version)
+			if e != nil {
+				return e
+			}
+			Expect(r).To(Equal(beforeReview))
+			a, e := tx.ProviderAttempt(saved.ID)
+			if e != nil {
+				return e
+			}
+			Expect(a.State).To(Equal("result_saved"))
+			Expect(a.ResultHash).To(Equal(saved.ResultHash))
+			return nil
+		})).To(Succeed())
+	} else {
+		Expect(afterAssessments).To(HaveLen(len(beforeAssessments) + 1))
+		Expect(result.puts).To(Equal(1))
+		Expect(result.clears).To(Equal(1))
+		Expect(finding.Status).To(Equal("applied"))
+		Expect(finding.AppliedRef).NotTo(BeEmpty())
+	}
+}, Entry("same-key approve after admission", "same"), Entry("unchanged approved key", "unchanged"), Entry("unrelated page-key approve", "unrelated"))

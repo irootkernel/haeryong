@@ -120,7 +120,7 @@ This inventory covers 204 other files: all Markdown documents and Python documen
 | `tasks/EPIC-008/TASK-008-02.md` | 3034 | `3ef474f6f52af3bc24e899544de3cfefe57ccdfc78e1c1fe6bc6fbd4e48a77a5` |
 | `tasks/EPIC-008/TASK-008-03.md` | 4610 | `f99c6d6a1d57a6d227506e03d7ac644a1f65e575da93204f5e232839660a371c` |
 | `tasks/EPIC-008/TASK-008-04.md` | 3243 | `d564663911a5fa7c18bd80c2666b34b4e905145e5802b1a03eabda6f513f3153` |
-| `tasks/EPIC-008/TASK-008-05.md` | 2951 | `57eee547b669e99eb4574d091b82f4b2cc179663e560e79e67153df7db307146` |
+| `tasks/EPIC-008/TASK-008-05.md` | 5124 | `3f7052dac4f816c0dcedf2ed9972b80c6f8d6ed42fe0527c9a9c991ebe51a6e5` |
 | `tasks/EPIC-008/TASK-008-06.md` | 4280 | `d0d590049cd32f6a94123a0d5416c62b9341e60b1e4e63ae4a127628f691dea1` |
 | `tasks/EPIC-009/TASK-009-01.md` | 1662 | `93299e0afa96d8d48b3a5f18f36ba2b225c611854dc1ac74fdd7e83480abe50e` |
 | `tasks/EPIC-009/TASK-009-02.md` | 1669 | `f6e0d3bc427d29671e9a5d16ee961ee0100ed164515e84906c9353df5a6cbbcc` |
@@ -161,7 +161,7 @@ This inventory covers 204 other files: all Markdown documents and Python documen
 | `testing/epic-006-ai-gate.md` | 7497 | `93422f17a5ae429fc45f49509392e76cb21b387bbfd74d8a493043ce99045e3e` |
 | `testing/epic-harmony-verification-profile.md` | 9698 | `03e984c60e4a341bac1183f9269220f0bbc78c5a50eb4da4b1c10f94544e609a` |
 | `testing/evidence-presentation.md` | 18554 | `83d514c7fba43c1a1a48291eea12ec9558d896cd9442d78ff3ec0bf729b48aec` |
-| `testing/finding-decisions.md` | 17822 | `a64b20e472a9bf017946675fb7a5ed42aee5de3a84c5d37a56dcbe37a71bf0ad` |
+| `testing/finding-decisions.md` | 20294 | `74f37a325be246e0aae020fb1f86c0ada2a35dd1598335233367a18491a38d4f` |
 | `testing/fixtures.md` | 27607 | `1faa49a55b2724d7e26e039d6348be13dca11f32e1f2ee66d88ba0ffbad78105` |
 | `testing/foundation-recovery.md` | 11781 | `3d33044d2ddb46a14e57a99776e0efedce1aad55be54df2b288bbb18e3427eef` |
 | `testing/frontend-shell.md` | 12849 | `f8ddfc6db37bd99f426bce7b2e2851c5b6c734ab972dac710629506e9e7de7b4` |
@@ -186,7 +186,7 @@ This inventory covers 204 other files: all Markdown documents and Python documen
 | `testing/provider-source-spike.md` | 9399 | `0a47994b293b75a821c9e0435de2b542b48066ac93b3d6a6760830314c8585a7` |
 | `testing/query-cli-configuration.md` | 20978 | `09a13636c3a51570b02814fac2eab7b24f16f9f4647ee3348e7128e77454a925` |
 | `testing/reader-viewer.md` | 26781 | `6bd43d9e43d770c6ffedc74857073cd069604b9ae4822bcbe951197fc72746c4` |
-| `testing/region-freshness.md` | 31775 | `bf8aa9a152374c2dd89eaa4d7d2c6211883d426ff88259dd4408a36face105d1` |
+| `testing/region-freshness.md` | 34725 | `50bf81c34a6ec914dd03c1b50b48a093e486bb0d94d7a0edaaa3b3b1274f7d95` |
 | `testing/responsive-cross-client-gate.md` | 16582 | `b54fe0282c0d307a234572e5a62512757a8eb3e948002ec05c13e6f175d55091` |
 | `testing/result-transfer.md` | 11464 | `680ab5bcd81f6314231c1189221050ad410398c42d43ec54925d2dc1bc34d2d7` |
 | `testing/saved-questions.md` | 39803 | `dad131f6c963bb6c0d3d4a0c58ece9b39293d14b3b7620667279061181622522` |
