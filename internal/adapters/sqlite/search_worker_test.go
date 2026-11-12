@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"syscall"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -16,9 +17,10 @@ import (
 )
 
 type searchBytes struct {
-	files  map[string]string
-	fail   error
-	onRead func(string)
+	filesMu sync.RWMutex
+	files   map[string]string
+	fail    error
+	onRead  func(string)
 }
 
 func (b *searchBytes) Read(_ context.Context, o domain.Object, _ domain.Pin, consume func(io.ReadSeeker) error) error {
@@ -28,7 +30,10 @@ func (b *searchBytes) Read(_ context.Context, o domain.Object, _ domain.Pin, con
 	if b.fail != nil {
 		return b.fail
 	}
-	return consume(strings.NewReader(b.files[o.Hash]))
+	b.filesMu.RLock()
+	raw := b.files[o.Hash]
+	b.filesMu.RUnlock()
+	return consume(strings.NewReader(raw))
 }
 
 type searchObserved struct {

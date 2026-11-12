@@ -70,7 +70,9 @@ func (b testCaptureBytes) Put(ctx context.Context, r io.Reader, record func(app.
 		Hash: hex.EncodeToString(sum[:]),
 		Size: int64(len(raw)),
 	}
+	b.bytes.filesMu.Lock()
 	b.bytes.files[obj.Hash] = string(raw)
+	b.bytes.filesMu.Unlock()
 	err = b.s.Write(ctx, func(tx app.WriteTx) error {
 		if e := tx.PutDurableObject(obj); e != nil {
 			return e
