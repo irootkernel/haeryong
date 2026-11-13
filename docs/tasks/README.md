@@ -75,7 +75,8 @@ TASK-001-07 deliberately executes between TASK-001-05 and TASK-001-06 so real va
 [TASK-008-06](EPIC-008/TASK-008-06.md) is done under delegated bounded member
 acceptance, with its evidence and limits in the
 [maintenance generation record](../testing/maintenance-generation.md).
-EPIC-008 remains in_progress; member completion does not close the assembled
-Epic or establish whole Stage B/physical-device acceptance.
+The separate [assembled gate](../testing/epic-008-maintenance-gate.md) records
+EPIC-008 completion after actual overall acceptance. Member proof keeps its
+original scope and establishes no physical-device qualification.
 
 The [execution protocol](../execution-protocol.md) owns the shared definition of done and evidence semantics. Each task contains its unique checks; acceptance IDs indicate contribution until the complete owning-stage scenario passes.

@@ -76,10 +76,11 @@ frontmatter retain identity, order, dependencies and status.
 
 ## Manual maintenance execution sources
 
-Detailed SOT: [EPIC-008 execution dossier](todo/TODO-EPIC-008.md). It links canonical requirements, the six ordered members, integration boundaries and required evidence without changing their owners or lifecycle. Preparation does not start TASK-008-01 or establish Stage B passage.
+EPIC-008 is **Completed** after actual Master overall acceptance of this exact qualified closeout. Its [Canonical Outcomes](epics/EPIC-008.md#canonical-outcomes) and [assembled manual-maintenance gate](testing/epic-008-maintenance-gate.md) retain all six member/assertion mappings, current technical/substantive assessment and original evidence limits. Approved last-consumer retirement removed the temporary dossier without changing normative owners or implying physical-device, scheduling or release qualification.
 
 [TASK-008-06](tasks/EPIC-008/TASK-008-06.md) is done under delegated bounded
 member acceptance. Its [maintenance generation record](testing/maintenance-generation.md)
 preserves original failures and source-qualified check, UI and quality scopes.
-EPIC-008 remains in_progress pending assembled integration and overall acceptance;
-this member progress does not establish whole Stage B or physical-device proof.
+That member checkpoint preceded assembled integration and overall acceptance;
+its bounded proof is not enlarged by this terminal record or made physical-device
+evidence. The current Epic disposition is recorded above.

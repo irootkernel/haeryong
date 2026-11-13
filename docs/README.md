@@ -403,7 +403,15 @@ No maintenance/schedule/release or untested-platform qualification is claimed.
 
 ## Manual maintenance execution context
 
-[EPIC-008](epics/EPIC-008.md) uses its [execution dossier](todo/TODO-EPIC-008.md) as a thin integration map. The roadmap, original Task assertions and linked product contracts retain their authority.
+[EPIC-008 Canonical Outcomes](epics/EPIC-008.md#canonical-outcomes) retain the promoted manual-maintenance integration map after approved last-consumer dossier retirement. Original Task assertions, roadmap identity and canonical contracts retain their authority.
+
+The [assembled manual-maintenance gate](testing/epic-008-maintenance-gate.md)
+indexes all six completed members, actual technical/substantive closeout
+assessments and Master overall acceptance of the exact qualified delivery.
+EPIC-008 is complete. Original failures, source/quality/device qualifications and
+private evidence retention remain intact; no general accuracy, physical-device,
+public release or installation claim follows.
+
 
 ## Scan inventory and deterministic structure checks (TASK-008-01)
 
