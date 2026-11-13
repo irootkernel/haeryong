@@ -14,7 +14,8 @@ The [R5 interactive concept](../design/prototype/README.md) and [UI handoff](../
 | 6 | [EPIC-006: Haeryong skill, durable AI work and Q&A](EPIC-006.md) | Promote the tested Haeryong skill and source-grounded questions to production while extending existing local jobs with bounded provider attempts and reconciliation. |
 | 7 | [EPIC-007: Private remote web and multi-device operation](EPIC-007.md) | Complete Stage A by delivering the real connected understanding workflow from authenticated mobile/desktop browsers while Wails is closed. |
 | 8 | [EPIC-008: Manual AI wiki maintenance](EPIC-008.md) | Provide full-scope manual structural/semantic maintenance with evaluated useful relations, scoped freshness and configurable reversible overlays/proposals. |
-| 9 | [EPIC-009: Periodic operation and configurable retention](EPIC-009.md) | Automate the already validated manual work path with persistent schedules, bounded attempts, current-policy enforcement and owner-confirmed retention. |
-| 10 | [EPIC-010: Integrated verification and distribution](EPIC-010.md) | Qualify the implemented personal-tool scope on the selected release setup and deliver installation/local-recovery evidence with honest limits. |
+| 9 | [EPIC-011: Purpose-aware authoring and revision workflows](EPIC-011.md) | Create purpose-appropriate material and revise the same logical documents in fixed profile-local workspaces, with purpose/project discovery and truthful actual-host planning-mode support. |
+| 10 | [EPIC-009: Periodic operation and configurable retention](EPIC-009.md) | Automate the already validated manual work path with persistent schedules, bounded attempts, current-policy enforcement and owner-confirmed retention. |
+| 11 | [EPIC-010: Integrated verification and distribution](EPIC-010.md) | Qualify the implemented personal-tool scope on the selected release setup and deliver installation/local-recovery evidence with honest limits. |
 
 Use [task index](../tasks/README.md), [roadmap](../roadmap.md) and [execution protocol](../execution-protocol.md). EPIC-001 includes the early value prototype; Stage A still closes only after the real private remote gate in EPIC-007.

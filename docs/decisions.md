@@ -137,3 +137,31 @@ For EPIC-008 entry, this owner-accepted web-only EPIC-007 closeout satisfies the
 predecessor completion, review and applicable exit requirement. The original
 physical Stage A remains unverified; EPIC-008 does not inherit an obligation to
 fabricate or silently qualify that excluded evidence.
+
+## Owner amendment 2026-11-13: purpose-aware authoring before periodic operation
+
+Master approved registering [EPIC-011](epics/EPIC-011.md) and five ordered Tasks
+after completed EPIC-008 and before EPIC-009; EPIC-010 keeps its existing ID and
+release ownership. This grants planning-document and validator changes only,
+not product implementation, a new workflow session, provider calls, staging,
+commit, installation or publication.
+
+The adopted outcome extends the original final-approval report use case to
+plans, result reports, decision requests, investigations and explanations with
+purpose filters and producing-time project names. Same-material revisions update
+one logical document while retaining immutable historical versions and exact
+references. Existing metadata-free imports and version-specific personal state
+remain valid.
+
+Generated authoring files belong under the selected profile's existing
+`storage/provider-spool/<project>/<work ID>/`, directly at that payload root.
+Use no new `data/` root or public attempt-ID/`result/` depth. Keep the final
+hash-addressed object store and internal attempt isolation; do not write the
+source project or edit final object bytes. The Epic and Tasks own precise
+bindings, recovery, retained scope and actual observables.
+
+Planning-mode persistence requires a supported actual host permission path.
+Neither this owner direction nor directory placement or `readOnlyHint` overrides
+a stricter host instruction. Unsupported actual-host behavior remains unmet
+until resolved by a permitted implementation or an explicit owner scope decision.
+Aquarium/host consumer changes retain their separate authority.

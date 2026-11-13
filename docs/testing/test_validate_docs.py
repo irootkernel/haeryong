@@ -60,6 +60,9 @@ class TestValidatorAdmission:
             text += '\n' + extra_assertion + '\n'
         self.task.write_text(text, encoding='utf-8')
         assert self.task.read_text(encoding='utf-8') == text
+        return self.validate()
+
+    def validate(self):
         process = subprocess.run(['python3', '-B', str(self.root / 'docs/testing/validate_docs.py'), '--root', str(self.root), '--skip-manifest'], capture_output=True, text=True)
         assert process.stdout, process.stderr
         return (process.returncode, json.loads(process.stdout))
@@ -115,5 +118,73 @@ class TestValidatorAdmission:
             code, report = self.run_fixture('in_review', extra_assertion=f'- [x] {ident}: Fixture.')
             assert code != 0
             assert issue in {item['kind'] for item in report['issues']}
+
+    def test_higher_numbered_epic_can_precede_lower_numbered_successor(self):
+        code, report = self.validate()
+        assert code == 0, report['issues']
+        order = report['counts']['execution_order']
+        assert order.index('EPIC-008') < order.index('EPIC-011') < order.index('EPIC-009')
+
+    def test_roadmap_order_conflicting_with_dependencies_is_rejected(self):
+        path = self.root / 'docs/roadmap.md'
+        text = path.read_text(encoding='utf-8')
+        rows = text.splitlines()
+        first = next(row for row in rows if re.match(r'^\| \d+ \| \[EPIC-011:', row))
+        second = next(row for row in rows if re.match(r'^\| \d+ \| \[EPIC-009:', row))
+        path.write_text(text.replace(first, '__ORDER_SWAP__').replace(second, first).replace('__ORDER_SWAP__', second), encoding='utf-8')
+        code, report = self.validate()
+        assert code != 0
+        assert 'future_epic' in {item['kind'] for item in report['issues']}
+
+    def test_missing_dependency_is_reported_without_numeric_id_parsing(self):
+        path = self.root / 'docs/tasks/EPIC-011/TASK-011-01.md'
+        text = path.read_text(encoding='utf-8')
+        assert 'depends_on: ["EPIC-008"]' in text
+        path.write_text(text.replace('depends_on: ["EPIC-008"]', 'depends_on: ["EPIC-999"]'), encoding='utf-8')
+        code, report = self.validate()
+        assert code != 0
+        assert 'missing_dependency' in {item['kind'] for item in report['issues']}
+
+    def test_same_epic_dependency_cycle_is_rejected(self):
+        path = self.root / 'docs/tasks/EPIC-011/TASK-011-01.md'
+        text = path.read_text(encoding='utf-8')
+        path.write_text(text.replace('depends_on: ["EPIC-008"]', 'depends_on: ["TASK-011-05"]'), encoding='utf-8')
+        code, report = self.validate()
+        assert code != 0
+        assert 'dependency_cycle' in {item['kind'] for item in report['issues']}
+
+    def test_missing_task_index_entry_is_rejected(self):
+        path = self.root / 'docs/tasks/README.md'
+        text = path.read_text(encoding='utf-8')
+        row = next(row for row in text.splitlines() if re.match(r'^\| \d+ \| \[TASK-011-05\]', row))
+        path.write_text(text.replace(row + '\n', ''), encoding='utf-8')
+        code, report = self.validate()
+        assert code != 0
+        assert 'execution_inventory' in {item['kind'] for item in report['issues']}
+
+    def test_task_index_order_conflicting_with_dependencies_is_rejected(self):
+        path = self.root / 'docs/tasks/README.md'
+        text = path.read_text(encoding='utf-8')
+        rows = text.splitlines()
+        first = next(row for row in rows if re.match(r'^\| \d+ \| \[TASK-011-02\]', row))
+        second = next(row for row in rows if re.match(r'^\| \d+ \| \[TASK-011-03\]', row))
+        path.write_text(text.replace(first, '__ORDER_SWAP__').replace(second, first).replace('__ORDER_SWAP__', second), encoding='utf-8')
+        code, report = self.validate()
+        assert code != 0
+        assert 'task_order' in {item['kind'] for item in report['issues']}
+
+    def test_task_cannot_precede_a_required_epics_last_member(self):
+        path = self.root / 'docs/tasks/README.md'
+        text = path.read_text(encoding='utf-8')
+        rows = text.splitlines()
+        prerequisite = next(row for row in rows if re.match(r'^\| \d+ \| \[TASK-011-05\]', row))
+        dependent = next(row for row in rows if re.match(r'^\| \d+ \| \[TASK-009-01\]', row))
+        rows.remove(dependent)
+        rows.insert(rows.index(prerequisite), dependent)
+        path.write_text('\n'.join(rows) + '\n', encoding='utf-8')
+        code, report = self.validate()
+        assert code != 0
+        assert 'task_order' in {item['kind'] for item in report['issues']}
+
 if __name__ == '__main__':
     raise SystemExit(pytest.main([__file__]))

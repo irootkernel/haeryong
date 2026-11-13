@@ -1,12 +1,12 @@
 # Task execution index
 
-**This revision contains 61 task specifications across ten sequential Epics.** This is an inventory, not a required task count. Canonical Task frontmatter owns current planning state. Split/merge tasks by coherent outcomes while updating dependencies and traceability. [TASK-001-01](EPIC-001/TASK-001-01.md#inspected-handler-metadata-mapping) records the inspected epic-handler mapping.
+**This revision contains 66 task specifications across eleven sequential Epics.** This is an inventory, not a required task count. Canonical Task frontmatter owns current planning state. Split/merge tasks by coherent outcomes while updating dependencies and traceability. [TASK-001-01](EPIC-001/TASK-001-01.md#inspected-handler-metadata-mapping) records the inspected epic-handler mapping.
 
 The [R5 interactive concept](../design/prototype/README.md) and [UI handoff](../design/prototype/HANDOFF.md) supply UI baseline inputs. [TASK-001-01](EPIC-001/TASK-001-01.md) records the initial execution choices; prototype review records describe sample behavior and do not establish Task completion or product-gate results. Dependencies and completion requirements remain with the canonical Tasks.
 
 All task checks use the [D-08 personal-tool baseline](../changes/2026-10-10-personal-tool-revision.md), [D-09 directory-results baseline](../changes/2026-10-10-directory-results-revision.md) and [1.6.0 Grok reconciliation](../changes/2026-10-11-grok-reconciliation.md), including useful html_js_v1 JavaScript, unrestricted directory input/output, remembered one-owner access and D-10's approved extra private renderer-port experiment. The complete TASK-001-04 and TASK-001-05 checklists govern G-VIEW/G-AI; later product features do not become additional early closing conditions.
 
-TASK-001-07 deliberately executes between TASK-001-05 and TASK-001-06 so real value evidence precedes contract freeze. Numeric IDs do not override the graph. Baseline review is the first row's human-readable entry condition, not a missing dependency ID; TASK-001-01 has an empty depends_on list. Its preliminary reader worksheet does not pass the later G-VALUE gate.
+TASK-001-07 deliberately executes between TASK-001-05 and TASK-001-06 so real value evidence precedes contract freeze. Numeric IDs do not override the graph. EPIC-011's five planned Tasks execute after EPIC-008 and before EPIC-009; registration is not Task readiness, execution or completion. Baseline review is the first row's human-readable entry condition, not a missing dependency ID; TASK-001-01 has an empty depends_on list. Its preliminary reader worksheet does not pass the later G-VALUE gate.
 
 | Order | Task | Title | Depends on |
 | --- | --- | --- | --- |
@@ -59,18 +59,23 @@ TASK-001-07 deliberately executes between TASK-001-05 and TASK-001-06 so real va
 | 47 | [TASK-008-04](EPIC-008/TASK-008-04.md) | Implement management overlays and proposal presentation | TASK-008-03 |
 | 48 | [TASK-008-05](EPIC-008/TASK-008-05.md) | Implement conflict-safe approval, rejection and undo | TASK-008-04 |
 | 49 | [TASK-008-06](EPIC-008/TASK-008-06.md) | Implement content drafts, full report and manual-maintenance gate | TASK-008-05 |
-| 50 | [TASK-009-01](EPIC-009/TASK-009-01.md) | Complete validated scheduling and policy controls | EPIC-008 |
-| 51 | [TASK-009-02](EPIC-009/TASK-009-02.md) | Implement durable schedules and missed-run coalescing | TASK-009-01 |
-| 52 | [TASK-009-03](EPIC-009/TASK-009-03.md) | Enforce per-run budgets and uncertain-outcome accounting | TASK-009-02 |
-| 53 | [TASK-009-04](EPIC-009/TASK-009-04.md) | Enforce current restrictions during running jobs | TASK-009-03 |
-| 54 | [TASK-009-05](EPIC-009/TASK-009-05.md) | Implement explicitly enabled retention execution | TASK-009-04 |
-| 55 | [TASK-009-06](EPIC-009/TASK-009-06.md) | Verify unattended operation and close Stage C gate | TASK-009-05 |
-| 56 | [TASK-010-01](EPIC-010/TASK-010-01.md) | Package reproducible service and desktop distributions | EPIC-009 |
-| 57 | [TASK-010-02](EPIC-010/TASK-010-02.md) | Run migration, backup and destructive recovery qualification | TASK-010-01 |
-| 58 | [TASK-010-03](EPIC-010/TASK-010-03.md) | Verify host boundaries and selected-device recovery | TASK-010-02 |
-| 59 | [TASK-010-04](EPIC-010/TASK-010-04.md) | Qualify performance, Korean retrieval and resource behavior | TASK-010-03 |
-| 60 | [TASK-010-05](EPIC-010/TASK-010-05.md) | Complete operator documentation and owner acceptance walkthrough | TASK-010-04 |
-| 61 | [TASK-010-06](EPIC-010/TASK-010-06.md) | Close integrated release gate and publish handoff evidence | TASK-010-05 |
+| 50 | [TASK-011-01](EPIC-011/TASK-011-01.md) | Implement document purpose and project-name metadata | EPIC-008 |
+| 51 | [TASK-011-02](EPIC-011/TASK-011-02.md) | Implement fixed profile-local authoring and document updates | TASK-011-01 |
+| 52 | [TASK-011-03](EPIC-011/TASK-011-03.md) | Add purpose filters and authoring metadata presentation | TASK-011-02 |
+| 53 | [TASK-011-04](EPIC-011/TASK-011-04.md) | Extend the owned skill and Aquarium authoring contract | TASK-011-03 |
+| 54 | [TASK-011-05](EPIC-011/TASK-011-05.md) | Verify purpose-aware authoring and revision workflows | TASK-011-04 |
+| 55 | [TASK-009-01](EPIC-009/TASK-009-01.md) | Complete validated scheduling and policy controls | EPIC-011 |
+| 56 | [TASK-009-02](EPIC-009/TASK-009-02.md) | Implement durable schedules and missed-run coalescing | TASK-009-01 |
+| 57 | [TASK-009-03](EPIC-009/TASK-009-03.md) | Enforce per-run budgets and uncertain-outcome accounting | TASK-009-02 |
+| 58 | [TASK-009-04](EPIC-009/TASK-009-04.md) | Enforce current restrictions during running jobs | TASK-009-03 |
+| 59 | [TASK-009-05](EPIC-009/TASK-009-05.md) | Implement explicitly enabled retention execution | TASK-009-04 |
+| 60 | [TASK-009-06](EPIC-009/TASK-009-06.md) | Verify unattended operation and close Stage C gate | TASK-009-05 |
+| 61 | [TASK-010-01](EPIC-010/TASK-010-01.md) | Package reproducible service and desktop distributions | EPIC-009 |
+| 62 | [TASK-010-02](EPIC-010/TASK-010-02.md) | Run migration, backup and destructive recovery qualification | TASK-010-01 |
+| 63 | [TASK-010-03](EPIC-010/TASK-010-03.md) | Verify host boundaries and selected-device recovery | TASK-010-02 |
+| 64 | [TASK-010-04](EPIC-010/TASK-010-04.md) | Qualify performance, Korean retrieval and resource behavior | TASK-010-03 |
+| 65 | [TASK-010-05](EPIC-010/TASK-010-05.md) | Complete operator documentation and owner acceptance walkthrough | TASK-010-04 |
+| 66 | [TASK-010-06](EPIC-010/TASK-010-06.md) | Close integrated release gate and publish handoff evidence | TASK-010-05 |
 
 [TASK-008-06](EPIC-008/TASK-008-06.md) is done under delegated bounded member
 acceptance, with its evidence and limits in the

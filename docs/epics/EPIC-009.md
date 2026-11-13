@@ -3,7 +3,7 @@ id: "EPIC-009"
 type: "epic"
 title: "Periodic operation and configurable retention"
 status: "planned"
-depends_on: ["EPIC-008"]
+depends_on: ["EPIC-011"]
 completion_requires: ["TASK-009-01","TASK-009-02","TASK-009-03","TASK-009-04","TASK-009-05","TASK-009-06"]
 ---
 
@@ -15,13 +15,13 @@ Automate the already validated manual work path with persistent schedules, bound
 
 ## Entry gate
 
-Complete and review EPIC-008, including its passing exit gate, before starting this Epic. Apply the [execution protocol](../execution-protocol.md) and current [personal-tool amendment](../changes/2026-10-10-personal-tool-revision.md) and [directory-results amendment](../changes/2026-10-10-directory-results-revision.md). No task depends on an unimplemented future Epic to meet its stated exit.
+Complete and review EPIC-011, including its passing exit gate and normal handoff, before starting this Epic. EPIC-008's accepted manual-maintenance delivery remains the transitive foundation; EPIC-011 adds the owner-selected authoring/revision prerequisite without rewriting that accepted gate. Apply the [execution protocol](../execution-protocol.md) and current [personal-tool amendment](../changes/2026-10-10-personal-tool-revision.md) and [directory-results amendment](../changes/2026-10-10-directory-results-revision.md). No task depends on an unimplemented future Epic to meet its stated exit.
 
 ## Ordered tasks
 
 | Order | Task | Outcome area | Dependency |
 | --- | --- | --- | --- |
-| 1 | [TASK-009-01](../tasks/EPIC-009/TASK-009-01.md) | Complete validated scheduling and policy controls | EPIC-008 |
+| 1 | [TASK-009-01](../tasks/EPIC-009/TASK-009-01.md) | Complete validated scheduling and policy controls | EPIC-011 |
 | 2 | [TASK-009-02](../tasks/EPIC-009/TASK-009-02.md) | Implement durable schedules and missed-run coalescing | TASK-009-01 |
 | 3 | [TASK-009-03](../tasks/EPIC-009/TASK-009-03.md) | Enforce per-run budgets and uncertain-outcome accounting | TASK-009-02 |
 | 4 | [TASK-009-04](../tasks/EPIC-009/TASK-009-04.md) | Enforce current restrictions during running jobs | TASK-009-03 |

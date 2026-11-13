@@ -139,7 +139,21 @@ def main() -> int:
     tasks = {k: v for k, v in records.items() if k.startswith("TASK-")}
     epics = {k: v for k, v in records.items() if k.startswith("EPIC-")}
     counts.update(tasks=len(tasks), epics=len(epics), frontmatter=len(records), syntax_blocks=dict(syntax))
-    check(len(tasks) == 61 and len(epics) == 10, "execution_inventory", [len(tasks), len(epics)])
+    # IDs are stable identities; the registered table order may insert a newer
+    # Epic before an older ID. Compare complete inventories instead of a quota.
+    def indexed_ids(text, pattern):
+        return [match[1] for row in tables(text)
+                if len(row) >= 2 and row[0].isdigit()
+                and (match := re.match(pattern, row[1]))]
+    epic_order = indexed_ids(texts[docs / "roadmap.md"], r"\[(EPIC-\d{3})(?=[:\]])")
+    task_order = indexed_ids(texts[docs / "tasks" / "README.md"], r"\[(TASK-\d{3}-\d{2})(?=[:\]])")
+    check(Counter(epic_order) == Counter(epics.keys()) and
+          Counter(task_order) == Counter(tasks.keys()),
+          "execution_inventory", {"roadmap": epic_order, "task_index": task_order,
+                                  "epics": sorted(epics), "tasks": sorted(tasks)})
+    counts["execution_order"] = epic_order
+    epic_positions = {ident: i for i, ident in enumerate(epic_order)}
+    task_positions = {ident: i for i, ident in enumerate(task_order)}
     known_r = {f"R{i:02d}" for i in range(1, 41)}
     known_a = {f"C{i:02d}" for i in range(1, 10)} | {f"M{i:02d}" for i in range(1, 21)}
     r_tasks, a_tasks, x_tasks = defaultdict(set), defaultdict(set), defaultdict(set)
@@ -149,11 +163,22 @@ def main() -> int:
         graph[ident] = dependencies
         for dep in dependencies:
             check(dep in records, "missing_dependency", [ident, dep])
+        owner = ident if ident in epics else record.get("epic")
+        for dep in record.get("depends_on", []):
+            dependency_owner = dep if dep in epics else tasks.get(dep, {}).get("epic")
+            if owner in epic_positions and dependency_owner in epic_positions:
+                check(owner == dependency_owner or
+                      epic_positions[dependency_owner] < epic_positions[owner],
+                      "future_epic", [ident, dep])
+            if ident in task_positions:
+                preceding_tasks = epics[dep].get("completion_requires", []) if dep in epics else [dep]
+                for preceding in preceding_tasks:
+                    if preceding in task_positions:
+                        check(task_positions[preceding] < task_positions[ident],
+                              "task_order", [ident, dep, preceding])
         if ident in tasks:
             epic = record.get("epic")
             check(epic in epics, "task_epic", ident)
-            for dep in record.get("depends_on", []):
-                check(int(dep.split("-")[1]) <= int(ident.split("-")[1]), "future_epic", [ident, dep])
             for r in record.get("requirements", []):
                 check(r in known_r, "unknown_requirement", [ident, r]); r_tasks[r].add(ident)
             for a in record.get("acceptance", []):

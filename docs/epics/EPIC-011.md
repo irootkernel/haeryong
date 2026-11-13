@@ -1,0 +1,339 @@
+---
+id: "EPIC-011"
+type: "epic"
+title: "Purpose-aware authoring and revision workflows"
+status: "planned"
+depends_on: ["EPIC-008"]
+completion_requires: ["TASK-011-01","TASK-011-02","TASK-011-03","TASK-011-04","TASK-011-05"]
+---
+
+# EPIC-011: Purpose-aware authoring and revision workflows
+
+## Goal
+
+Let compatible Aquarium and standalone agents create useful plans, result reports,
+decision requests, investigations and explanations, revise the same logical
+documents in stable profile-local workspaces, and let the owner retrieve them by
+purpose with exact historical references intact.
+
+This is an adopted implementation plan, not a delivered capability. All member
+assertions are unexecuted. Registration changes no runtime feature, owned-skill
+version, host permission, provider selection or personal Review.
+
+## Entry gate and execution order
+
+Complete and review [EPIC-008](EPIC-008.md), including its applicable exit gate,
+before implementation. Its accepted closeout at `9c8d609` and
+[Canonical Outcomes](EPIC-008.md#canonical-outcomes) are the preparation basis;
+all original evidence and qualification limits remain in the
+[assembled gate](../testing/epic-008-maintenance-gate.md).
+Recheck the actual predecessor and source at execution entry.
+
+The owner-selected order is **EPIC-008 -> EPIC-011 -> EPIC-009 -> EPIC-010**.
+Existing IDs remain stable. EPIC-009's predecessor and its first Task depend on
+this Epic's normal completion and handoff, not this plan's existence.
+Apply the [execution protocol](../execution-protocol.md).
+
+Before starting Task01, perform a read-only feasibility preflight for the actual
+interactive Codex caller used for this workflow, separately from Haeryong's
+managed Codex app-server. Record the installed host/version, actual Plan mode,
+available tools, selected profile and permitted artifact-write route, together
+with the source-project write prohibition. Also identify the actual Aquarium
+consumer and standalone invocation routes and their owners. Observe that actual
+session's applicable Plan-mode instructions, sandbox/writable-root or approval
+configuration, exposed filesystem tools and access to the trusted local-control
+CLI/channel. The selected route performs all of the following inside Plan mode:
+issue or open the binding and acquire its lease, write the direct payload tree,
+then submit the complete tree as a durable ready candidate through Task02's local
+consumer of the existing draft engine. Submission includes an exact receipt and
+saved-candidate readback; it starts no additional provider attempt. The daemon
+and remembered local authentication must already be ready before the phase;
+artifact authoring does not authorize starting services or bootstrapping access.
+Publish remains a separate explicit action after candidate inspection, not an
+automatic consequence of saving a plan. CLI help or an out-of-checkout directory
+alone is not sufficient. Classify the read-only feasibility result:
+
+- Pass only when the observed authorities/tools permit every in-phase action:
+  authenticated local-control issue/open/lease, direct filesystem authoring at
+  the selected profile path, and complete candidate submission/readback, while
+  prohibiting source implementation. Check instruction-level authority and
+  sandbox/socket/loopback reachability for the local channel as well as writable
+  roots. This is permission feasibility for Task02's model, not a successful
+  write or a claim that its future authoring commands already exist.
+- Fail on an explicit write prohibition, unavailable required consumer authority,
+  or a route incompatible with that model. A Haeryong persistence API writing
+  on the caller's behalf is not a substitute direct-filesystem route.
+- Indeterminate when effective instructions, paths, tools or permission decisions
+  cannot be established. Stop rather than inferring permission. Any write probe
+  requires its own bounded authorization; none is authorized by this plan.
+
+Fail or indeterminate blocks Task01 entry and requires the specific owner
+decision. Another writer/permission model requires a plan amendment before
+implementation, not an unowned third path. Do not build Tasks01-03 while deferring
+this dependency to Task04. This plan authorizes neither host-policy changes nor
+a fallback waiving actual planning-phase persistence. Task04/05 must still
+demonstrate actual writes, and revalidate if host, mode, policy or consumer changes.
+
+## Ordered tasks
+
+| Order | Task | Outcome area | Dependency |
+| --- | --- | --- | --- |
+| 1 | [TASK-011-01](../tasks/EPIC-011/TASK-011-01.md) | Implement document purpose and project-name metadata | EPIC-008 |
+| 2 | [TASK-011-02](../tasks/EPIC-011/TASK-011-02.md) | Implement fixed profile-local authoring and document updates | TASK-011-01 |
+| 3 | [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md) | Add purpose filters and authoring metadata presentation | TASK-011-02 |
+| 4 | [TASK-011-04](../tasks/EPIC-011/TASK-011-04.md) | Extend the owned skill and Aquarium authoring contract | TASK-011-03 |
+| 5 | [TASK-011-05](../tasks/EPIC-011/TASK-011-05.md) | Verify purpose-aware authoring and revision workflows | TASK-011-04 |
+
+Task count follows coherent outcomes. The Tasks own their implementation and
+observable assertions; this Epic owns the assembled authoring contract and exit.
+
+## Authoring contract to implement
+
+### Purpose, project and compatibility
+
+- Add optional immutable per-version purpose: `plan`, `result_report`,
+  `decision_request`, `investigation` or `explanation`. Old or omitted values
+  remain unclassified; do not classify old documents automatically.
+- Snapshot the selected project's name at the first accepted admission of the
+  import/generation operation, beside existing logical project identity. Replay,
+  saved continuation, replacement and later publication of that operation retain
+  that snapshot; a distinct new operation captures the then-current name.
+  A later rename never rewrites historical metadata. No new mandatory source
+  path or Aquarium Epic/Task attribution is required.
+- A normal revision, including maintenance-derived work, retains the selected
+  document's purpose unless a new explicit request changes it. List ordinary
+  documents by the latest visible published version's purpose; an unpublished
+  candidate cannot reclassify the list. Exact/all-version searches use each
+  returned version's own purpose.
+- Purpose is distinct from upload `purpose`, maintenance finding categories,
+  draft/publish intent, lifecycle, source evidence, personal Review and Aquarium
+  acceptance. A result report is not proof of acceptance; a decision request is
+  not a saved user response.
+- Ordinary directory imports remain valid without optional metadata, a manifest,
+  index.html or a content quota. Additive schema/client behavior must not
+  advertise support before implementation.
+
+### Stable workspace and same-document revision
+
+The trusted host/service issues the authoring directory:
+
+```text
+<profile>/storage/provider-spool/<project>/<work ID>/
+  overview.html
+  style.css
+  script.js
+  assets/
+```
+
+`<profile>` is the selected canonical Haeryong profile, including a supported
+explicit data-directory selection; it is not a hard-coded user home.
+`<project>` uses the stable project ID. The Haeryong-owned work ID binds one
+logical material and survives its revisions. Issue it once through the ready,
+initialized local service. For a new document, the binding begins pending with
+no document ID/base; its first operation uses the existing explicit
+`document_id: null` import/generation contract. That original operation's receipt
+and normalization context own allocation, including existing internal draft
+allocated-ID semantics. Link the work binding to the pending operation/candidate
+and finalize its document association atomically with first publication.
+Before that, the binding is not an existing public document, reference target or
+Library/Trash item. Do not introduce a public reserved-document ID. Reconcile the
+original receipt before retry; only a proven nonpublishing rejection/abort permits
+a fresh null-document operation. Replace uses the existing candidate path.
+Existing documents obtain a binding lazily. One canonical work binding exists per
+logical document in the profile after publication. Reopen/discover by exact
+document ID, work ID or original receipt, never by title or latest search hit.
+Reject/Replace retains the work binding; explicit new material gets another.
+Pending bindings follow saved operation/candidate backup and cleanup guards.
+Unfiled uses its existing stable project ID. A single
+Aquarium Task can produce separate plan, decision and result-report documents
+with separate bindings. Work IDs and paths grant no authority.
+The payload filenames above are illustrative, not compulsory.
+
+- Write payload files directly in that root. Add no public attempt-ID or
+  `result/` layer and no separate `data/` root. Neither creation nor revision
+  may fall back to writing the target source project.
+- Validate the canonical physical workspace under the selected profile and
+  outside both the caller's target checkout and all configured source roots of
+  the selected project, including aliases. The trusted local launcher captures
+  the caller checkout as internal invocation context; it is not mandatory public
+  source metadata. For Unfiled or projects without source roots, the caller
+  checkout still applies. If this context or a safe physical location cannot be
+  established, refuse issuance rather than guessing. A project-contained or
+  unavailable profile requires an explicit correction, not silent relocation.
+- Update the selected existing document after reading its exact prior material.
+  Publication adds a complete immutable version; it does not create a duplicate
+  document or rewrite an old snapshot. Preserve explicit new-document intent,
+  captured bases, receipt identity and current authority.
+- Keep `storage/objects/<hash>` and its shared-object, pin, backup and restore
+  contracts. Do not turn the final object store into an editable report tree.
+  A working copy is recoverable from authorized saved material; its retention
+  is separate from permanent version/content lifetime, as defined below.
+- Keep internal provider attempts, private native skill/scaffolding files and
+  temporary execution isolation separate from the public workspace. Fresh
+  attempts must not mix old partial output, and a late result must not overwrite
+  newer owner edits. Preserve existing saved-result continuation without Execute.
+- Keep plans and result reports as distinct documents, revise each in place at
+  the logical level, and connect them and relevant decision requests through
+  exact canonical references/backlinks. Never silently retarget a historical
+  reference to latest or transfer personal Reviewed status.
+
+### Writers, reconciliation and recovery
+
+Managed generation keeps its fresh private attempt CWD, private result directory,
+owned skill and existing narrow native writable roots. It never writes the
+stable workspace directly. After positive owned-process drain and complete
+saved-result/candidate validation, the service may materialize the selected
+candidate there under the explicit workspace-update intent captured at admission
+for an already-issued local binding. Remote/browser generation alone cannot
+issue that binding or invent the missing caller-checkout context.
+External compatible agents instead edit the issued stable root directly and
+submit its complete captured tree through the existing import/draft engine.
+Neither route publishes by modifying the workspace. Existing candidate/draft
+state and immutable versions remain the sole content/publication authorities.
+
+Only one cooperating authoring writer may hold the current binding at a time.
+Opening acquires an authoring lease and returns a precondition binding the
+profile generation, work binding/revision, exact document/candidate base and
+complete workspace inventory digest. All service materialization and submission
+recheck this precondition, current authority and tree identity. Normal service
+replacement requires the active external writer to release or positively stop;
+expiry alone never proves its process stopped. Recovery also provides an explicit
+owner-authenticated local takeover: retain the current tree, record the
+superseded lease, advance the work revision and rebaseline the precondition from
+its current complete inventory. This restores progress without claiming that the
+old process stopped; every old-lease submission/materialization fails.
+Any subsequent replacement uses the guarded retained-displaced-tree route below.
+Takeover is an explicit recovery decision, never automatic expiry or a privilege
+granted by knowing a path. Changed bytes, a stale base,
+an uncertain writer or a superseded lease leave the exact saved candidate and
+working tree available for reconciliation, with no automatic overwrite, merge,
+new document or repeated Execute. Prepare complete trees outside the writer and
+use guarded recoverable installation with displaced trees retained until
+reconciliation in private runtime locations outside the payload root/public
+directory depth, under the same cleanup exclusion. Avoid destructive file-by-file
+updates. Detect out-of-band
+edits at guarded boundaries; this protocol does not claim to fence arbitrary
+owner processes at the OS level. Token encoding and table layout are Task02
+implementation choices, not a second draft or acceptance engine.
+
+Issuance, reopening, submission and materialization require the ready initialized
+service for the selected canonical profile, its existing writer ownership and
+the same OS user/host as the filesystem caller, verified through the local
+control channel/profile access mechanism rather than caller-asserted identity.
+Only this trusted local launcher receives the issued absolute path: Task02 must
+name that narrow local-control/CLI exception to default public path nondisclosure;
+browser and remote principals never receive it. The requested profile must match
+the serving daemon; never reinterpret a remote or other-profile path locally.
+Remote browser/Tailscale/CLI clients keep their existing byte-stream/generation
+routes and receive no daemon-local editable path. Already issued local work may
+be edited while offline, but no new binding, submit or refresh is admitted until
+the service returns and revalidates authority, profile generation and conflicts.
+Do not issue work into a legacy/uninitialized storage tree or bypass its lock.
+
+Published versions, retained candidates and authoritative binding records follow
+coherent backup/recovery. Unsaved mutable workspace bytes are excluded from the
+backup guarantee and must be labelled as such; save a candidate explicitly to
+retain edits. Protected restore invalidates all open leases and old physical
+path handles. An explicit reopen restores a saved binding where present and
+materializes an authorized selected saved version/candidate; it never retargets
+an old process into the restored profile or imports rollback-tree edits
+automatically. Retain existing rollback preservation/cleanup rules without
+promising that unsaved edits were backed up or destroyed. A missing working copy
+is reconstructed through this same guarded route. Do not automatically remove
+open/conflicted workspaces or treat their bytes as immutable objects.
+EPIC-009 retention/recovery must explicitly recognize these bindings and exclude
+them from generic abandoned-attempt cleanup until their own guarded cleanup
+policy is implemented.
+
+### Reuse of accepted manual maintenance
+
+Reuse the existing dispatcher, generation/import engine, draft history,
+revision/ETag checks, isolated candidate preview and explicit Publish.
+EPIC-008's finding-owned generation additionally retains its finding/owner
+decision, permission, lifecycle, original authorization and late-result guards.
+No second draft engine, scheduler or review-state authority is introduced.
+A Maintenance execution report remains a different resource from a generated
+owner-facing `result_report` document.
+See [maintenance generation](../testing/maintenance-generation.md).
+
+### Owned skill and planning-phase support
+
+Use one versioned Haeryong-owned skill. Route by the reader's purpose:
+plans explain goals/alternatives/order/risks/checks; reports explain actual
+changes/reasons/deviations/verification/limits; decision requests explain the
+blocker/options/consequences/recommendation and required owner choice;
+investigations separate observations/causes/uncertainty/next action; explanations
+answer the concrete understanding question. Shared evidence, credentials,
+immutable references and whole-directory preservation rules still apply.
+
+The Aquarium/standalone contract carries the selected purpose, project,
+document/base, explicit revision/new-document intent and issued workspace.
+This Epic owns the Haeryong contract and skill. The entry preflight names an
+actual Aquarium caller/handler route and a separate standalone route, their
+host/version and skill discovery/load/invocation mechanism, and the responsible
+consumer owner. Prefer the existing skill-mediated route: Aquarium supplies the
+request and the owned skill obtains its local binding through the trusted CLI,
+when the actual host permits it. A handler change is not presumed necessary.
+Exercise both with the same owned guidance identity; a managed
+app-server run or a standalone example alone cannot certify Aquarium integration.
+Reuse existing consumer behavior when compatible. If a handler or host-policy
+change is required, name it as a separately authorized prerequisite and block
+the affected integration until available; do not silently expand this Epic into
+cross-repository work. Skill upgrades must also preserve already admitted jobs'
+original skill version/SHA and saved-result continuation without another Execute.
+
+Planning-mode artifact persistence is a mandatory observable on the actual
+interactive Codex host selected at entry. Task04 revalidates that entry preflight
+and Task05 must exercise the supported route with actual artifact writes and
+source-project nonmutation. An unsupported strict mode blocks these assertions
+and Epic completion; recording the limitation is not a passing alternative.
+Source-project implementation is not authorized by artifact creation. File
+placement alone cannot override a strict host prohibition. A future MCP
+persistence/generation tool remains a write operation and cannot use
+`readOnlyHint:true` as a bypass. The required observable includes in-phase local
+issue/open/lease, direct file writes and durable ready-candidate submission with
+receipt/readback; file creation alone or submission only after leaving Plan mode
+cannot satisfy it. No permitted route means an unresolved prerequisite
+requiring an explicit owner decision, not an automatic change to the Goal.
+
+## Canonical interfaces and documentation handoff
+
+The implementing Tasks update [package](../contracts/package.md),
+[shared schemas](../contracts/schema-registry.md),
+[import](../contracts/import-workflow.md), [HTTP/CLI](../contracts/README.md),
+[AI adapter](../contracts/ai-adapter.md), [architecture](../architecture.md),
+[data model](../data-model.md) and [shared screens/flows](../ui/screens.md)
+only for the capability actually delivered. This plan does not make those
+future fields/routes current. Preserve the unchanged Revision 4 source and
+original acceptance text. Cross-project general orchestration remains excluded.
+
+## Exit gate
+
+All five members and their original assertions must be done and independently
+reviewed. The actual purpose-specific authoring/revision workflow must preserve
+one document per intended material, complete historical versions and exact
+references, support truthful purpose/project discovery, and demonstrate the
+selected host's planning-phase artifact writes without target-project changes.
+Required faults, accepted Maintenance regressions and common checks must pass
+with exact evidence applicability. No directory, annotation, fixture or import
+success substitutes for the actual host/reader/semantic observable.
+
+Prepare the assembled original-goal assessment and product review, then obtain
+actual Master overall acceptance before the matching normal closeout. Historical
+failures and unknowns remain recorded. Planning registration passes no product
+gate and starts neither a member nor EPIC-009.
+
+## Acceptance contribution and handoff
+
+The member frontmatter maps existing requirements and acceptance contributions;
+the new purpose/workspace/host obligations are the explicit original assertions
+of this Epic and its Tasks. Contribution does not certify a full inherited
+scenario or reopen accepted predecessor gates. Use
+[knowledge quality](../testing/knowledge-quality.md) and the
+[Epic gate template](../templates/epic-gate.md) for actual evidence.
+
+Handoff to EPIC-009 includes the implemented authoring metadata, stable-workspace
+and revision contracts, consumer/host support matrix, current authority/recovery
+limits, authoring-binding cleanup exclusions and all original evidence
+qualifications. Scheduling, retention, release,
+installation and physical-device expansion remain with their existing owners.
