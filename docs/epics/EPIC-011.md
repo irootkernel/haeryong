@@ -20,6 +20,11 @@ This is an adopted implementation plan, not a delivered capability. All member
 assertions are unexecuted. Registration changes no runtime feature, owned-skill
 version, host permission, provider selection or personal Review.
 
+## Detailed SOT
+
+[Purpose-aware authoring execution dossier](../todo/TODO-EPIC-011-authoring.md)
+links the canonical owners, original Task assertions and downstream handoff.
+
 ## Entry gate and execution order
 
 Complete and review [EPIC-008](EPIC-008.md), including its applicable exit gate,
@@ -35,44 +40,45 @@ this Epic's normal completion and handoff, not this plan's existence.
 Apply the [execution protocol](../execution-protocol.md).
 
 Before starting Task01, perform a read-only feasibility preflight for the actual
-interactive Codex caller used for this workflow, separately from Haeryong's
-managed Codex app-server. Record the installed host/version, actual Plan mode,
-available tools, selected profile and permitted artifact-write route, together
-with the source-project write prohibition. Also identify the actual Aquarium
-consumer and standalone invocation routes and their owners. Observe that actual
-session's applicable Plan-mode instructions, sandbox/writable-root or approval
-configuration, exposed filesystem tools and access to the trusted local-control
-CLI/channel. The selected route performs all of the following inside Plan mode:
-issue or open the binding and acquire its lease, write the direct payload tree,
-then submit the complete tree as a durable ready candidate through Task02's local
-consumer of the existing draft engine. Submission includes an exact receipt and
-saved-candidate readback; it starts no additional provider attempt. The daemon
-and remembered local authentication must already be ready before the phase;
-artifact authoring does not authorize starting services or bootstrapping access.
-Publish remains a separate explicit action after candidate inspection, not an
-automatic consequence of saving a plan. CLI help or an out-of-checkout directory
-alone is not sufficient. Classify the read-only feasibility result:
+interactive Codex caller, separately from Haeryong's managed Codex app-server.
+Record the installed host/version, available tools, selected profile, permitted
+execution-mode artifact-write route and source-project nonmutation boundary.
+Name the actual Aquarium caller and separate standalone invocation routes,
+their owners and the owned-skill discovery/load/invocation mechanisms.
 
-- Pass only when the observed authorities/tools permit every in-phase action:
-  authenticated local-control issue/open/lease, direct filesystem authoring at
-  the selected profile path, and complete candidate submission/readback, while
-  prohibiting source implementation. Check instruction-level authority and
-  sandbox/socket/loopback reachability for the local channel as well as writable
-  roots. This is permission feasibility for Task02's model, not a successful
-  write or a claim that its future authoring commands already exist.
-- Fail on an explicit write prohibition, unavailable required consumer authority,
-  or a route incompatible with that model. A Haeryong persistence API writing
-  on the caller's behalf is not a substitute direct-filesystem route.
+The supported sequence is plan review in Plan Mode, explicit approval of the
+artifact-authoring work, then execution in a host mode that permits those writes.
+Plan Mode itself need not permit persistence. Approval does not override host
+instructions, switch the host mode or authorize source implementation. Before
+writing, observe the actual execution mode, effective instructions, sandbox and
+writable roots, filesystem tools and trusted local-control/socket/loopback access.
+The permitted execution performs local issue/open and lease acquisition, direct
+payload-tree authoring, complete ready-candidate submission through Task02's
+consumer of the existing draft engine, and exact receipt/saved-content readback.
+It starts no additional provider attempt. The selected daemon and remembered
+local authentication must already be ready before acquisition; this authoring
+authority does not start services or bootstrap access. Candidate inspection and
+explicit Publish remain separate from plan approval and candidate saving.
+
+Classify the read-only preflight against that approved execution route:
+
+- Pass only when effective host authority and tools permit every execution step
+  while keeping artifact writes outside the source project. Check physical paths,
+  writable roots and local-channel authority/reachability. This is permission
+  feasibility, not a successful write or a claim that future commands exist.
+- Fail on a write prohibition in the selected execution mode, unavailable required
+  consumer authority or an incompatible direct-filesystem route. A persistence
+  API writing on the caller's behalf does not replace direct authoring.
 - Indeterminate when effective instructions, paths, tools or permission decisions
-  cannot be established. Stop rather than inferring permission. Any write probe
-  requires its own bounded authorization; none is authorized by this plan.
+  cannot be established. Any write probe needs its own bounded authorization.
 
 Fail or indeterminate blocks Task01 entry and requires the specific owner
-decision. Another writer/permission model requires a plan amendment before
-implementation, not an unowned third path. Do not build Tasks01-03 while deferring
-this dependency to Task04. This plan authorizes neither host-policy changes nor
-a fallback waiving actual planning-phase persistence. Task04/05 must still
-demonstrate actual writes, and revalidate if host, mode, policy or consumer changes.
+decision. Do not build Tasks01-03 while deferring that dependency to Task04.
+Task04 revalidates the route; Task05 must demonstrate actual post-approval writes
+and complete saved readback. Revalidate after changes to host, mode, policy or
+consumer. A strict Plan-mode write refusal is retained as a permission observation;
+execution-mode evidence never becomes a claim of successful in-Plan persistence.
+This approved timing amendment changes no other writer, safety or product gate.
 
 ## Ordered tasks
 
@@ -282,19 +288,19 @@ the affected integration until available; do not silently expand this Epic into
 cross-repository work. Skill upgrades must also preserve already admitted jobs'
 original skill version/SHA and saved-result continuation without another Execute.
 
-Planning-mode artifact persistence is a mandatory observable on the actual
-interactive Codex host selected at entry. Task04 revalidates that entry preflight
-and Task05 must exercise the supported route with actual artifact writes and
-source-project nonmutation. An unsupported strict mode blocks these assertions
-and Epic completion; recording the limitation is not a passing alternative.
-Source-project implementation is not authorized by artifact creation. File
-placement alone cannot override a strict host prohibition. A future MCP
-persistence/generation tool remains a write operation and cannot use
-`readOnlyHint:true` as a bypass. The required observable includes in-phase local
-issue/open/lease, direct file writes and durable ready-candidate submission with
-receipt/readback; file creation alone or submission only after leaving Plan mode
-cannot satisfy it. No permitted route means an unresolved prerequisite
-requiring an explicit owner decision, not an automatic change to the Goal.
+Plan review followed by approved execution-mode artifact persistence is mandatory
+on the actual interactive Codex host selected at entry. Task04 revalidates its
+permissions and Task05 exercises actual issue/open/lease, direct payload writes,
+complete ready-candidate submission and exact receipt/content readback, without
+source-project changes or a new provider Execute. A managed app-server run,
+fixture, file creation alone or unsaved output cannot replace this observable.
+
+Plan approval authorizes only the selected artifact work. Host policy, service
+startup, authentication bootstrap, publication, source implementation and other
+effects retain their distinct authority. Strict Plan Mode remains read-only;
+a future MCP persistence/generation tool is a write operation and cannot use
+`readOnlyHint:true` to bypass that restriction. No permitted execution route
+remains an unresolved prerequisite requiring an explicit owner decision.
 
 ## Canonical interfaces and documentation handoff
 
@@ -313,7 +319,7 @@ All five members and their original assertions must be done and independently
 reviewed. The actual purpose-specific authoring/revision workflow must preserve
 one document per intended material, complete historical versions and exact
 references, support truthful purpose/project discovery, and demonstrate the
-selected host's planning-phase artifact writes without target-project changes.
+selected host's approved execution-mode artifact writes without target-project changes.
 Required faults, accepted Maintenance regressions and common checks must pass
 with exact evidence applicability. No directory, annotation, fixture or import
 success substitutes for the actual host/reader/semantic observable.

@@ -165,3 +165,29 @@ Neither this owner direction nor directory placement or `readOnlyHint` overrides
 a stricter host instruction. Unsupported actual-host behavior remains unmet
 until resolved by a permitted implementation or an explicit owner scope decision.
 Aquarium/host consumer changes retain their separate authority.
+
+
+## Owner amendment 2026-11-14: Plan approval before artifact execution
+
+The approved EPIC-011 preliminary design changes the timing of artifact writes:
+review the artifact plan in Plan Mode, obtain explicit approval, then write and
+submit in a host mode that permits execution. This supersedes the mandatory
+in-Plan persistence requirement in the 2026-11-13 authoring direction and original
+Epic/Task04/Task05 assertions. That earlier direction remains historical; its
+strict-mode permission refusal is not relabelled as successful persistence or
+an executed product-write failure.
+
+The actual-host preflight must establish the permitted execution route before
+Task01; Task04 revalidates it and Task05 demonstrates the approved transition,
+local issue/open/lease, direct payload files, complete durable candidate
+submission and exact receipt/content readback. Source-project nonmutation applies
+to artifact authoring. It does not prohibit later separately authorized feature
+implementation. Candidate inspection and explicit Publish remain separate.
+
+All other purpose, stable-binding, immutable-version/reference, current-authority,
+lease/conflict/takeover, backup/restore and finding-bound guards remain due.
+Neither approval nor file placement overrides host policy or grants service
+startup, authentication bootstrap, source implementation or publication. This
+amendment and its execution dossier implement no product capability, pass no
+runtime gate and change no Task status. Runtime contracts and the owned skill
+change only through their implementing owners.

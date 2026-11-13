@@ -7,8 +7,9 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-None. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
-retain the promoted durable map after approved last-consumer retirement.
+- [EPIC-011 purpose-aware authoring](TODO-EPIC-011-authoring.md): temporary execution integration map; sole consumer EPIC-011.
+
+[EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes) retain the promoted durable map after approved last-consumer retirement.
 
 [EPIC-007 Canonical Outcomes](../epics/EPIC-007.md#canonical-outcomes) retain its promoted map.
 

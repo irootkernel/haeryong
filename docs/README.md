@@ -104,7 +104,7 @@ The owner explicitly waived creation of a separate execution dossier for EPIC-00
 - **11 sequential Epics, 66 task specifications.** Complete the current Epic's exit gate before starting the next one. Task count follows required outcomes, with no fixed six-task rule. EPIC-001 includes a cheap reader-task checkpoint and a real-project usefulness spike before contract freeze, followed by actual-use checkpoints as features arrive.
 - **Stage A:** EPIC-001 through EPIC-007, connected reader including authenticated remote web access.
 - **Stage B:** EPIC-008, manual AI maintenance.
-- **Planned authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms; all new capabilities and actual-host planning-mode proof remain unimplemented.
+- **Planned authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms; all new capabilities and actual-host plan-approval/execution-mode proof remain unimplemented.
 - **Stage C:** EPIC-009, periodic maintenance and explicitly enabled retention execution.
 - **Release gate:** EPIC-010, integrated verification and distribution.
 

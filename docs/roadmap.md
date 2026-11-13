@@ -20,7 +20,7 @@ The explicit eleven-Epic order preserves existing IDs. The owner-adopted planned
 
 ## Planned authoring extension
 
-[EPIC-011](epics/EPIC-011.md) and its five planned members are adopted after the accepted EPIC-008 closeout and before EPIC-009. Its Epic owns the assembled purpose/workspace/host contract; the original Task assertions own implementation and evidence. Existing generation, draft preview/replacement/publication, immutable object storage and Maintenance guards are reused. Plan-mode persistence requires a permitted actual host path and execution evidence, not a read-only annotation or a directory name. Registration starts no member and claims no new capability or passed gate.
+[EPIC-011](epics/EPIC-011.md) and its five planned members are adopted after the accepted EPIC-008 closeout and before EPIC-009. Its Epic owns the assembled purpose/workspace/host contract; the original Task assertions own implementation and evidence. Existing generation, draft preview/replacement/publication, immutable object storage and Maintenance guards are reused. Plan review and approval precede artifact persistence in a permitted execution mode on the actual host; exact saved receipt/content and source-project nonmutation require execution evidence. Strict Plan Mode need not permit writes. Registration starts no member and claims no new capability or passed gate.
 
 ## Early evidence within sequential execution
 
