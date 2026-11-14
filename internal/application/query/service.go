@@ -90,7 +90,7 @@ func document(d domain.QueryDocument) Document {
 }
 func version(v domain.Version) Version {
 	base := "/api/v1/versions/" + v.ID
-	out := Version{ID: v.ID, DocumentID: v.DocumentID, Sequence: v.Sequence, BaseVersionID: nullable(v.BaseVersionID), Title: v.Title, DefaultPage: v.DefaultPage, ViewerProfile: v.ViewerProfile, SourceBasis: v.SourceBasis, PayloadSHA: v.PayloadSHA, ManifestSHA: v.ManifestSHA, SuppliedMetadataSHA: nullable(v.MetadataHash), ManifestURL: base + "/metadata?kind=normalized", FilesURL: base + "/files", BootstrapURL: base + "/render-bootstrap"}
+	out := Version{DocumentPurpose: v.DocumentPurpose, ProjectNameSnapshot: v.ProjectNameSnapshot, ID: v.ID, DocumentID: v.DocumentID, Sequence: v.Sequence, BaseVersionID: nullable(v.BaseVersionID), Title: v.Title, DefaultPage: v.DefaultPage, ViewerProfile: v.ViewerProfile, SourceBasis: v.SourceBasis, PayloadSHA: v.PayloadSHA, ManifestSHA: v.ManifestSHA, SuppliedMetadataSHA: nullable(v.MetadataHash), ManifestURL: base + "/metadata?kind=normalized", FilesURL: base + "/files", BootstrapURL: base + "/render-bootstrap"}
 	if v.MetadataHash != "" {
 		u := base + "/metadata?kind=supplied"
 		out.SuppliedMetadataURL = &u
@@ -315,7 +315,7 @@ func (s *Service) Capabilities(ctx context.Context, token string) (map[string]an
 		if err != nil {
 			return err
 		}
-		out = map[string]any{"library_id": l.ID, "api_version": "1.0", "runtime_generation": l.RuntimeGeneration, "stream_epoch": l.StreamEpoch, "unfiled_project_id": l.UnfiledProjectID, "features": map[string]bool{"resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "provider": s.ProviderStatus != nil, "generation": s.GenerationAvailable, "questions": s.QuestionsAvailable, "scheduler": false, "search": true, "references": true, "backlinks": true, "management_overlays": true, "scans": true, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}}
+		out = map[string]any{"library_id": l.ID, "api_version": "1.0", "runtime_generation": l.RuntimeGeneration, "stream_epoch": l.StreamEpoch, "unfiled_project_id": l.UnfiledProjectID, "features": map[string]bool{"document_purpose": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "provider": s.ProviderStatus != nil, "generation": s.GenerationAvailable, "questions": s.QuestionsAvailable, "scheduler": false, "search": true, "references": true, "backlinks": true, "management_overlays": true, "scans": true, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}}
 		return nil
 	})
 	return out, err

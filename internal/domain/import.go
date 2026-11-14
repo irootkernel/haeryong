@@ -19,6 +19,7 @@ type UploadEntry struct {
 	Hash                           string
 }
 type ImportIntent struct {
+	DocumentPurpose, ProjectNameSnapshot                                                                                                               string
 	ExplanationReferences                                                                                                                              []GenerationReference `json:",omitempty"`
 	JobID, PrincipalID, UploadID, ContentSetID, PayloadSHA, MetadataHash, ProjectID, DocumentID, VersionID, BaseVersionID, Title, CreatedAt, AuthEpoch string
 	NewDocument                                                                                                                                        bool

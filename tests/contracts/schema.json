@@ -312,6 +312,13 @@
       "storage_failed",
       "unsupported_body",
       "failed_unknown"
+    ],
+    "document.purpose": [
+      "plan",
+      "result_report",
+      "decision_request",
+      "investigation",
+      "explanation"
     ]
   },
   "$defs": {
@@ -1201,6 +1208,15 @@
                   "type": "null"
                 }
               ]
+            },
+            "purpose": {
+              "enum": [
+                "plan",
+                "result_report",
+                "decision_request",
+                "investigation",
+                "explanation"
+              ]
             }
           },
           "required": [],
@@ -1328,6 +1344,18 @@
                   "type": "null"
                 }
               ]
+            },
+            "purpose": {
+              "enum": [
+                "plan",
+                "result_report",
+                "decision_request",
+                "investigation",
+                "explanation"
+              ]
+            },
+            "project_name_snapshot": {
+              "type": "string"
             }
           },
           "required": [
@@ -2892,6 +2920,18 @@
         },
         "project_id": {
           "$ref": "#/$defs/id"
+        },
+        "document_purpose": {
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation"
+          ]
+        },
+        "project_name_snapshot": {
+          "type": "string"
         }
       },
       "required": [
@@ -3474,6 +3514,18 @@
         "etag": {
           "type": "string",
           "pattern": "^\"[^\"\\r\\n]+\"$"
+        },
+        "document_purpose": {
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation"
+          ]
+        },
+        "project_name_snapshot": {
+          "type": "string"
         }
       },
       "required": [
@@ -11589,6 +11641,18 @@
         },
         "generation_link": {
           "$ref": "#/$defs/draft_lineage"
+        },
+        "document_purpose": {
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation"
+          ]
+        },
+        "project_name_snapshot": {
+          "type": "string"
         }
       }
     },
@@ -11761,6 +11825,15 @@
         "expected_finding_revision": {
           "type": "integer",
           "minimum": 1
+        },
+        "document_purpose": {
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation"
+          ]
         }
       }
     },

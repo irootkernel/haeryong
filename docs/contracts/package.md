@@ -32,7 +32,7 @@ For a new document, base_version_id is null and --base-version is invalid. For a
 | Normalized service field | Rule |
 | --- | --- |
 | schema_version / viewer_profile | Supported runtime schema string and html_js_v1; selected schema 1.0 is recorded in the bounded [G-CONTRACT freeze](../testing/contract-freeze.md), distinct from unimplemented production capabilities |
-| document | Service id, project_id, title and optional question; the request supplies an existing document_id or explicit null. Only null creates a new ID once. The project must match the sealed upload target; client-side association is resolved before transfer. |
+| document | Service id, project_id, title, optional question and purpose, and the optional server-owned admission-time project_name_snapshot. Pre-extension manifests may omit the added properties. The request supplies an existing document_id or explicit null. Only null creates a new ID once. The project must match the sealed upload target; client-side association is resolved before transfer. |
 | version | Service id, nullable base_version_id, nullable source_intent and timestamps; immutable after publication |
 | source_basis | unverified or evidence_recorded; evidence_recorded means supplied evidence was recorded, not that every claim is true |
 | content | Nullable default_page, inventory resource identity and payload_sha256; the entire file inventory need not be embedded in this metadata response |
@@ -41,6 +41,10 @@ For a new document, base_version_id is null and --base-version is invalid. For a
 | sources / evidence | Optional exact source/capture records for source-backed claims; source absence does not reject arbitrary imported bytes |
 | references | Optional authored exact document/version/page/region targets and their actual resolution states |
 | generation | Optional tool/skill/provider/model labels, with no credentials or private reasoning |
+
+Identical explicit-version convergence returns the existing immutable purpose and
+project-name snapshot. Fresh server defaults do not refresh that history; an
+explicit changed supplied purpose still changes supplied-metadata identity.
 
 ## Directory paths and page identity
 
@@ -190,3 +194,7 @@ ordinary user paths named versions under plain/payload roots remain ordinary con
 The selected_snapshot declaration requires its exact regular asset and matching
 effective digest; unavailable cannot waive those bytes. Reference-only sources and
 legitimate unresolved authored references keep their distinct semantics.
+
+## Document purpose metadata (TASK-011-01)
+
+Optional supplied metadata accepts `document.purpose` with one of `plan`, `result_report`, `decision_request`, `investigation` or `explanation`. New omitted metadata is unclassified; an ordinary revision inherits its selected base unless explicitly changed. This is separate from transport upload purpose and personal Review. The service captures `document.project_name_snapshot` at first accepted import/generation admission; authors cannot supply that server-owned field. Exact historical versions retain their own values after rename. See [implementation and evidence](../testing/document-purpose.md).

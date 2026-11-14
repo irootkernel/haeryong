@@ -514,3 +514,7 @@ released production/preview observations and actual native chooser/Replace.
 Controlled partial browser reads, explicit publication, normal successor cleanup
 and final independent criterion judgment retain their separate scope. This entry records no member,
 Epic or whole Stage B acceptance.
+
+## Document purpose metadata (TASK-011-01)
+
+[The metadata record](testing/document-purpose.md) describes schema26 admission-time purpose and project-name snapshots, current optional HTTP/CLI/native DTOs, legacy compatibility and execution limits. Stable local authoring, purpose discovery/UI, the skill extension and actual host composition retain TASK-011-02 through TASK-011-05 ownership.

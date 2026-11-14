@@ -629,6 +629,10 @@ var _ = Describe("RF07 ordered reference work", Ordered, Label("persistence"), f
 		})).To(Succeed())
 	})
 	It("RF07-FAIR filters 65 blocked references before ranking/LIMIT and acknowledges cancel while gated (RV-LIMITFIRST)", func() {
+		// This selection-only fixture must not compete with eligible work retained
+		// by the other ordered scenarios.
+		_, writer := profile(GinkgoT())
+		f := &referenceWorld{s: openStore(GinkgoT(), writer, nil), writer: writer, bytes: &searchBytes{files: map[string]string{}}}
 		h, err := f.s.Health(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(f.s.Write(ctx, func(tx app.WriteTx) error {
@@ -660,6 +664,11 @@ var _ = Describe("RF07 ordered reference work", Ordered, Label("persistence"), f
 					return err
 				}
 			}
+			var queuedSearch, blockedReferences int
+			Expect(tx.(*writeTx).tx.QueryRowContext(ctx, `SELECT count(*) FROM derived_work w JOIN jobs j USING(job_id) WHERE w.work_kind='search' AND j.state='queued'`).Scan(&queuedSearch)).To(Succeed())
+			Expect(queuedSearch).To(Equal(65))
+			Expect(tx.(*writeTx).tx.QueryRowContext(ctx, `SELECT count(*) FROM derived_work r WHERE r.work_kind='references' AND EXISTS(SELECT 1 FROM derived_work s JOIN jobs sj USING(job_id) WHERE s.version_id=r.version_id AND s.work_kind='search' AND s.extractor_revision=? AND sj.state NOT IN ('completed','failed','cancelled'))`, domain.SearchExtractorRevision).Scan(&blockedReferences)).To(Succeed())
+			Expect(blockedReferences).To(Equal(65))
 			jobs, err := tx.WorkJobs(1)
 			Expect(jobs).To(HaveLen(1), "blocked prefix must not hide runnable search")
 			if len(jobs) > 0 {

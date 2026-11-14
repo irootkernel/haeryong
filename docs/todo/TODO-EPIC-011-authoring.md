@@ -9,8 +9,9 @@ frontmatter remain authoritative. Follow the [execution protocol](../execution-p
 [owner directions](../decisions.md#owner-amendment-2026-11-14-plan-approval-before-artifact-execution)
 and [requirements](../requirements.md#planned-purpose-aware-authoring).
 
-The Epic and all five members remain planned; this dossier is no delivery or
-passed gate. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
+The Epic is in progress. TASK-011-01 completes its bounded metadata delivery,
+with actual checks and qualifications in [document-purpose evidence](../testing/document-purpose.md).
+Tasks02–05 remain planned; this dossier itself passes no product gate. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
 and its [accepted gate](../testing/epic-008-maintenance-gate.md) retain their original
 qualifications. Execution rechecks that predecessor at its committed revision.
 

@@ -566,3 +566,5 @@ delegated member acceptance establish the bounded Task05 delivery. No commit or
 native finalization is recorded here. Task06 drafts/full report/assembled exit,
 overall Epic and Stage B acceptance, and physical-device qualification retain
 their ordered owners.
+
+TASK-011-01 adds optional purpose and admission-time producing-project-name snapshots at schema revision 26 across imports, generation/drafts, immutable versions and shared DTOs. [Document-purpose evidence](docs/testing/document-purpose.md) owns current checks and limits. Stable authoring bindings, purpose filtering/UI, skill purpose writing and actual host composition retain TASK-011-02 through TASK-011-05 ownership.

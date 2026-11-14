@@ -44,6 +44,8 @@ type Document struct {
 	ETag            string  `json:"etag"`
 }
 type Version struct {
+	DocumentPurpose     string  `json:"document_purpose,omitempty"`
+	ProjectNameSnapshot string  `json:"project_name_snapshot,omitempty"`
 	ID                  string  `json:"version_id"`
 	DocumentID          string  `json:"document_id"`
 	Sequence            int64   `json:"sequence"`

@@ -1376,3 +1376,7 @@ allowed; no implicit successor or path-prefix widening. Origin pair, captured
 owner generations and exact normalized scope participate in coalescing; unbound
 requests cannot absorb the origin. Admission rechecks authority/origin revision
 after retained source preparation. See [finding decision evidence](../testing/finding-decisions.md).
+
+## Document purpose metadata (TASK-011-01)
+
+Current `POST /imports` accepts optional `document.purpose` through its existing supplied metadata or metadata-reference input. Current `POST /generations` and linked retry requests accept optional `document_purpose`; this participates in semantic request identity. Exact version and draft reads expose optional `document_purpose` and `project_name_snapshot`, shared with native and CLI consumers. No new route is added. `features.document_purpose` advertises metadata support only; purpose filtering remains unavailable until TASK-011-03. See [shared schema meanings](schema-registry.md#document-purpose-views-task-011-01) and [current proof](../testing/document-purpose.md).

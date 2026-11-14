@@ -619,3 +619,7 @@ pending repair, not application. Scan --path is page_path for a finding-bound
 request; explicit origin revision/document/version/depth/source mode are required.
 This does not add content draft publication or a force option. See
 [finding decision evidence](../testing/finding-decisions.md).
+
+## Document purpose metadata (TASK-011-01)
+
+`import --metadata PATH` accepts optional `document.purpose`; `generate --request-file PATH` and linked draft retry retain optional `document_purpose`. Existing `documents show ID --version ID` returns the version's optional purpose and producing-time project-name snapshot. Draft show/history return the same candidate properties. Names are captured by the service, not supplied by a CLI flag or local path. Legacy omitted values remain readable; purpose search/filter controls retain TASK-011-03 ownership. See [metadata proof and limits](../testing/document-purpose.md).

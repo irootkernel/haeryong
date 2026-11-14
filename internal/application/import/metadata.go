@@ -344,6 +344,11 @@ func (s *Service) parseMetadata(ctx context.Context, r *bufio.Reader, i domain.I
 					}
 				case "document/title":
 					v.Title = str
+				case "document/purpose":
+					if i.DocumentID != "" && str != i.DocumentPurpose {
+						return invalidMeta("/document/purpose")
+					}
+					v.DocumentPurpose = str
 				case "version/id":
 					if i.VersionID != "" && str != i.VersionID {
 						return invalidMeta("/version/id")
@@ -518,6 +523,16 @@ func writeGenerated(out io.Writer, i domain.ImportIntent, v domain.Version, meta
 	if e := field(`,"title"`, v.Title); e != nil {
 		return e
 	}
+	if v.DocumentPurpose != "" {
+		if e := field(`,"purpose"`, v.DocumentPurpose); e != nil {
+			return e
+		}
+	}
+	if v.ProjectNameSnapshot != "" {
+		if e := field(`,"project_name_snapshot"`, v.ProjectNameSnapshot); e != nil {
+			return e
+		}
+	}
 	if metadata != nil {
 		var exists bool
 		var e error
@@ -672,6 +687,7 @@ func (s *Service) generated(ctx context.Context, j domain.Job, i domain.ImportIn
 
 type metadataHints struct {
 	Title, DocumentID, ProjectID, VersionID, BaseVersionID *string
+	Purpose                                                *string
 	BasePresent                                            bool
 }
 
@@ -687,7 +703,7 @@ func (s *Service) metadataHints(ctx context.Context, token, key string, obj doma
 				path    []string
 				value   **string
 				present *bool
-			}{{[]string{"document", "title"}, &hints.Title, nil}, {[]string{"document", "id"}, &hints.DocumentID, nil}, {[]string{"document", "project_id"}, &hints.ProjectID, nil}, {[]string{"version", "id"}, &hints.VersionID, nil}, {[]string{"version", "base_version_id"}, &hints.BaseVersionID, &hints.BasePresent}} {
+			}{{[]string{"document", "purpose"}, &hints.Purpose, nil}, {[]string{"document", "title"}, &hints.Title, nil}, {[]string{"document", "id"}, &hints.DocumentID, nil}, {[]string{"document", "project_id"}, &hints.ProjectID, nil}, {[]string{"version", "id"}, &hints.VersionID, nil}, {[]string{"version", "base_version_id"}, &hints.BaseVersionID, &hints.BasePresent}} {
 				var raw bytes.Buffer
 				found, e := copyField(reader, item.path, &raw)
 				if e != nil {

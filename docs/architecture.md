@@ -240,3 +240,7 @@ final current source/policy/lifecycle/owner-generation and individual revision
 checks precede atomic effect/all-linked finding/decision-memory/audit/receipt
 writes. Read DTOs and inert unavailable markers are never mutation records.
 See [finding decisions](testing/finding-decisions.md).
+
+## Admission-time authoring metadata
+
+TASK-011-01 resolves purpose and producing-time project names at existing normalized receipt admission, then carries them through the import/generation/draft pipeline into immutable versions. Transport adapters share those optional DTO properties; supplied display labels never become authority. Existing snapshot/export/recovery preserves the properties through the normal object/SQLite copy boundaries. [The data model](data-model.md#purpose-snapshots-task-011-01-schema-revision-26) and [verification record](testing/document-purpose.md) describe the delivered metadata boundary. Stable authoring bindings and purpose-aware UI/skill behavior retain their ordered EPIC-011 owners.

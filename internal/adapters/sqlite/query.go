@@ -74,7 +74,7 @@ func (t *writeTx) QueryVersions(scope domain.CredentialScope, document string, a
 			read = true
 		}
 	}
-	rows, err := t.tx.QueryContext(t.ctx, "SELECT v.version_id,v.document_id,v.content_set_id,coalesce(v.base_version_id,''),v.title_snapshot,v.viewer_profile,v.source_basis,v.sequence,v.default_page,v.metadata,v.payload_sha256,v.manifest_sha256,coalesce(v.supplied_metadata_hash,'') FROM document_versions v JOIN documents d ON d.document_id=v.document_id WHERE (? OR (? AND v.version_id IN (SELECT value FROM json_each(?)) AND d.project_id IN (SELECT value FROM json_each(?)))) AND v.document_id=? AND d.lifecycle NOT IN ('trash','purged') AND v.sequence>? ORDER BY v.sequence LIMIT ?", owner, read, versions, projects, document, afterSequence, batch(limit))
+	rows, err := t.tx.QueryContext(t.ctx, "SELECT v.version_id,v.document_id,v.content_set_id,coalesce(v.base_version_id,''),v.title_snapshot,v.viewer_profile,v.source_basis,v.sequence,v.default_page,v.metadata,v.payload_sha256,v.manifest_sha256,coalesce(v.supplied_metadata_hash,''),coalesce(v.document_purpose,''),coalesce(v.project_name_snapshot,'') FROM document_versions v JOIN documents d ON d.document_id=v.document_id WHERE (? OR (? AND v.version_id IN (SELECT value FROM json_each(?)) AND d.project_id IN (SELECT value FROM json_each(?)))) AND v.document_id=? AND d.lifecycle NOT IN ('trash','purged') AND v.sequence>? ORDER BY v.sequence LIMIT ?", owner, read, versions, projects, document, afterSequence, batch(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -82,7 +82,7 @@ func (t *writeTx) QueryVersions(scope domain.CredentialScope, document string, a
 	out := []domain.Version{}
 	for rows.Next() {
 		var v domain.Version
-		if err := rows.Scan(&v.ID, &v.DocumentID, &v.ContentSetID, &v.BaseVersionID, &v.Title, &v.ViewerProfile, &v.SourceBasis, &v.Sequence, &v.DefaultPage, &v.Metadata, &v.PayloadSHA, &v.ManifestSHA, &v.MetadataHash); err != nil {
+		if err := rows.Scan(&v.ID, &v.DocumentID, &v.ContentSetID, &v.BaseVersionID, &v.Title, &v.ViewerProfile, &v.SourceBasis, &v.Sequence, &v.DefaultPage, &v.Metadata, &v.PayloadSHA, &v.ManifestSHA, &v.MetadataHash, &v.DocumentPurpose, &v.ProjectNameSnapshot); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

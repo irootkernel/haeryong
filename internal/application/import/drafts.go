@@ -222,6 +222,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 	}
 	defer s.releaseMetadataPreparation(preparation)
 	i := generationImport(g)
+	i.DocumentPurpose, i.ProjectNameSnapshot = d.DocumentPurpose, d.ProjectNameSnapshot
 	i.JobID = preparation
 	i.ContentSetID = d.ContentSetID
 	i.PayloadSHA = d.PayloadSHA
@@ -233,7 +234,8 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 	var summary struct {
 		SourceBasis string `json:"source_basis"`
 		Document    struct {
-			Title string `json:"title"`
+			Title   string `json:"title"`
+			Purpose string `json:"purpose"`
 		} `json:"document"`
 		Content struct {
 			DefaultPage *string `json:"default_page"`
@@ -244,6 +246,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 	}
 	v.SourceBasis = summary.SourceBasis
 	v.Title = summary.Document.Title
+	v.DocumentPurpose = summary.Document.Purpose
 	v.DefaultPage = summary.Content.DefaultPage
 	if metadata.Hash != "" {
 		e = s.Bytes.Read(ctx, metadata, domain.Pin{Kind: "import_prepare", OwnerID: preparation}, func(reader io.ReadSeeker) error {
@@ -423,11 +426,21 @@ func (s *Service) ReplaceDraft(ctx context.Context, token, key, id, etag, upload
 		return domain.Response{}, e
 	}
 	i := generationImport(g)
+	i.DocumentPurpose, i.ProjectNameSnapshot = d.DocumentPurpose, d.ProjectNameSnapshot
 	i.JobID = preparation
 	i.VersionID = version
 	i.ContentSetID = u.ContentSetID
 	i.PayloadSHA = payload
 	i.MetadataHash = metadata.Hash
+	if metadata.Hash != "" {
+		hints, err := s.metadataHints(ctx, token, preparation, metadata)
+		if err != nil {
+			return domain.Response{}, err
+		}
+		if hints.Purpose != nil {
+			i.DocumentPurpose = *hints.Purpose
+		}
+	}
 	defer s.Store.Write(context.Background(), func(tx app.WriteTx) error { return tx.ReleasePin("metadata-request:" + version) })
 	v, e := s.prepareDraftCandidate(ctx, i, metadata, check)
 	if e != nil {
@@ -451,6 +464,7 @@ func (s *Service) ReplaceDraft(ctx context.Context, token, key, id, etag, upload
 		d.MetadataHash = v.MetadataHash
 		d.ManifestSHA = v.ManifestSHA
 		d.Metadata = v.Metadata
+		d.DocumentPurpose = v.DocumentPurpose
 		d.UpdatedAt = s.now()
 		if e := tx.UpdateDraft(d, d.Revision); e != nil {
 			return domain.Response{}, e

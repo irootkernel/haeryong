@@ -180,3 +180,7 @@ Neither sealed handle can be rebound. Prior candidate/history and their complete
 inventory remain retained through abandon, purge and restart. Personal Review
 is unchanged. Any actual malformed metadata/path/bytes failure remains precise;
 missing optional enrichment is a valid ordinary directory.
+
+## Purpose and project snapshot admission (TASK-011-01)
+
+The first accepted import normalization captures the selected project name and resolves optional `document.purpose`. A supplied purpose is semantic through the existing supplied-metadata digest; an omitted existing-document purpose inherits the captured published base. Receipt replay uses that original normalization. A distinct new operation captures the then-current name. Generated summaries/manifests retain these values without changing payload or supplied metadata bytes. Draft replacement retains its originating operation's project-name snapshot and, without explicit replacement metadata, its current candidate purpose. An explicit replacement purpose uses that replacement request's own metadata identity. Publication reuses the saved candidate and original target guards. See [metadata evidence](../testing/document-purpose.md).

@@ -14,15 +14,17 @@ import (
 )
 
 type normalization struct {
-	DocumentID    string   `json:"document_id"`
-	VersionID     string   `json:"version_id"`
-	BaseVersionID *string  `json:"base_version_id"`
-	CreatedAt     string   `json:"created_at"`
-	Title         string   `json:"title_snapshot"`
-	Omitted       []string `json:"omitted_fields"`
-	Schema        string   `json:"schema_version"`
-	Normalizer    string   `json:"normalizer_version"`
-	ProjectID     string   `json:"project_id"`
+	DocumentPurpose     string   `json:"document_purpose,omitempty"`
+	ProjectNameSnapshot string   `json:"project_name_snapshot,omitempty"`
+	DocumentID          string   `json:"document_id"`
+	VersionID           string   `json:"version_id"`
+	BaseVersionID       *string  `json:"base_version_id"`
+	CreatedAt           string   `json:"created_at"`
+	Title               string   `json:"title_snapshot"`
+	Omitted             []string `json:"omitted_fields"`
+	Schema              string   `json:"schema_version"`
+	Normalizer          string   `json:"normalizer_version"`
+	ProjectID           string   `json:"project_id"`
 }
 
 func (s *Service) metadata(ctx context.Context, token, key string, input ImportRequest, pinID string) (domain.Object, error) {
@@ -222,7 +224,11 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 	}
 	r.Body = encoded(body)
 	return app.ExecuteNormalized(ctx, s.Store, s.Auth.Authority(token), r, func(tx app.WriteTx) ([]byte, error) {
-		n := normalization{DocumentID: "", VersionID: input.VersionID, BaseVersionID: input.BaseVersionID, CreatedAt: s.now(), Omitted: r.Omitted, Schema: "1.0", Normalizer: "1.0", ProjectID: target.ProjectID, Title: u.SelectionName}
+		project, err := tx.Scope(target.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		n := normalization{DocumentID: "", VersionID: input.VersionID, BaseVersionID: input.BaseVersionID, CreatedAt: s.now(), Omitted: r.Omitted, Schema: "1.0", Normalizer: "1.0", ProjectID: target.ProjectID, Title: u.SelectionName, ProjectNameSnapshot: project.Project.Name}
 		if input.DocumentID == nil {
 			if input.BaseVersionID != nil {
 				return nil, sec.ErrInvalid
@@ -241,6 +247,15 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 			if !input.BasePresent {
 				n.BaseVersionID = strptr(d.LatestVersionID)
 			}
+			// A stale supplied base retains the guarded handler's version-conflict
+			// classification; inherit only from this target's selected latest version.
+			if d.LatestVersionID != "" && value(n.BaseVersionID) == d.LatestVersionID {
+				base, err := tx.PublishedVersion(d.LatestVersionID)
+				if err != nil {
+					return nil, err
+				}
+				n.DocumentPurpose = base.DocumentPurpose
+			}
 		}
 		if e != nil {
 			return nil, e
@@ -250,6 +265,9 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 		}
 		if e != nil {
 			return nil, e
+		}
+		if hints.Purpose != nil {
+			n.DocumentPurpose = *hints.Purpose
 		}
 		if hints.Title != nil {
 			n.Title = *hints.Title
@@ -343,7 +361,7 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 		if e != nil {
 			return domain.Response{}, e
 		}
-		intent := domain.ImportIntent{JobID: job, PrincipalID: r.Key.PrincipalID, UploadID: u.ID, ContentSetID: u.ContentSetID, PayloadSHA: payload, MetadataHash: metadata.Hash, ProjectID: n.ProjectID, DocumentID: n.DocumentID, VersionID: n.VersionID, BaseVersionID: value(n.BaseVersionID), Title: n.Title, CreatedAt: n.CreatedAt, AuthEpoch: library.AuthEpoch, NewDocument: input.DocumentID == nil, DocumentRevision: revision, PermissionsRevision: scope.Project.PermissionsRevision, ConfigRevision: scope.ConfigRevision, Normalization: receipt.Normalization}
+		intent := domain.ImportIntent{DocumentPurpose: n.DocumentPurpose, ProjectNameSnapshot: n.ProjectNameSnapshot, JobID: job, PrincipalID: r.Key.PrincipalID, UploadID: u.ID, ContentSetID: u.ContentSetID, PayloadSHA: payload, MetadataHash: metadata.Hash, ProjectID: n.ProjectID, DocumentID: n.DocumentID, VersionID: n.VersionID, BaseVersionID: value(n.BaseVersionID), Title: n.Title, CreatedAt: n.CreatedAt, AuthEpoch: library.AuthEpoch, NewDocument: input.DocumentID == nil, DocumentRevision: revision, PermissionsRevision: scope.Project.PermissionsRevision, ConfigRevision: scope.ConfigRevision, Normalization: receipt.Normalization}
 		if e := tx.CreateJob(domain.Job{ID: job, Kind: "import", UploadID: u.ID, Scope: encoded(map[string]any{"principal_id": r.Key.PrincipalID, "auth_epoch": library.AuthEpoch, "purpose": "result", "target": json.RawMessage(u.Target), "credential_scope": record.Scope}), ConfigRevision: scope.ConfigRevision, Permissions: map[string]int64{n.ProjectID: scope.Project.PermissionsRevision}}); e != nil {
 			return domain.Response{}, e
 		}
@@ -509,9 +527,16 @@ func (s *Service) Validate(ctx context.Context, token, key string, input ImportR
 }
 
 func normalizedVersion(i domain.ImportIntent, defaultPage *string) domain.Version {
-	b := encoded(map[string]any{"schema_version": "1.0", "viewer_profile": "html_js_v1", "source_basis": "unverified", "document": map[string]any{"id": i.DocumentID, "project_id": i.ProjectID, "title": i.Title}, "version": map[string]any{"id": i.VersionID, "base_version_id": strptr(i.BaseVersionID), "source_intent": nil, "created_at": i.CreatedAt}, "content": map[string]any{"default_page": defaultPage, "inventory": "/api/v1/versions/" + i.VersionID + "/files", "payload_sha256": i.PayloadSHA}})
+	doc := map[string]any{"id": i.DocumentID, "project_id": i.ProjectID, "title": i.Title}
+	if i.DocumentPurpose != "" {
+		doc["purpose"] = i.DocumentPurpose
+	}
+	if i.ProjectNameSnapshot != "" {
+		doc["project_name_snapshot"] = i.ProjectNameSnapshot
+	}
+	b := encoded(map[string]any{"schema_version": "1.0", "viewer_profile": "html_js_v1", "source_basis": "unverified", "document": doc, "version": map[string]any{"id": i.VersionID, "base_version_id": strptr(i.BaseVersionID), "source_intent": nil, "created_at": i.CreatedAt}, "content": map[string]any{"default_page": defaultPage, "inventory": "/api/v1/versions/" + i.VersionID + "/files", "payload_sha256": i.PayloadSHA}})
 	hash := sha256.Sum256(b)
-	return domain.Version{ID: i.VersionID, DocumentID: i.DocumentID, BaseVersionID: i.BaseVersionID, ContentSetID: i.ContentSetID, Title: i.Title, DefaultPage: defaultPage, ViewerProfile: "html_js_v1", SourceBasis: "unverified", Metadata: b, PayloadSHA: i.PayloadSHA, ManifestSHA: hex.EncodeToString(hash[:]), MetadataHash: i.MetadataHash}
+	return domain.Version{DocumentPurpose: i.DocumentPurpose, ProjectNameSnapshot: i.ProjectNameSnapshot, ID: i.VersionID, DocumentID: i.DocumentID, BaseVersionID: i.BaseVersionID, ContentSetID: i.ContentSetID, Title: i.Title, DefaultPage: defaultPage, ViewerProfile: "html_js_v1", SourceBasis: "unverified", Metadata: b, PayloadSHA: i.PayloadSHA, ManifestSHA: hex.EncodeToString(hash[:]), MetadataHash: i.MetadataHash}
 }
 func (s *Service) publish(ctx context.Context, j domain.Job) error {
 	var intent domain.ImportIntent

@@ -28,6 +28,15 @@
                 "type": "null"
               }
             ]
+          },
+          "purpose": {
+            "enum": [
+              "plan",
+              "result_report",
+              "decision_request",
+              "investigation",
+              "explanation"
+            ]
           }
         },
         "required": [],

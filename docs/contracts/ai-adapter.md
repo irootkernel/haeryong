@@ -453,3 +453,7 @@ never retained as text; PATH-alias warnings alone do not establish a failure
 cause. These records are neither public transport/source observations nor a
 replacement for the existing owned-group drain oracle. Failed/unverified old
 cleanup remains historical after a later positive route observation.
+
+## Admitted purpose metadata (TASK-011-01)
+
+Generation admission captures optional explicit `document_purpose`, or inherits the selected existing base's classification. It binds that value into request/provider semantic identity and the existing managed-generation context. The service stores the producing-time project name in its durable generation/draft intent. Saved continuation and publication retain the original snapshot and do not add another Execute. Older admitted jobs retain missing values rather than infer them from current project names. Purpose-specific skill writing and actual authoring routes remain TASK-011-04/05 obligations; [metadata proof](../testing/document-purpose.md) does not certify them.

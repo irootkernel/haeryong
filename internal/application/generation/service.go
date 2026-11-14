@@ -35,6 +35,7 @@ func New(store app.Store, a *auth.Service, sources *source.Service, skill domain
 }
 
 type Request struct {
+	DocumentPurpose *string                       `json:"document_purpose,omitempty"`
 	ProjectID       string                        `json:"project_id"`
 	DocumentID      *string                       `json:"document_id"`
 	DocumentPresent bool                          `json:"-"`
@@ -78,6 +79,9 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 	if e != nil {
 		return domain.Response{}, e
 	}
+	if input.DocumentPurpose != nil && !domain.ValidDocumentPurpose(*input.DocumentPurpose) {
+		return domain.Response{}, sec.ErrInvalid
+	}
 	if !input.DocumentPresent || input.ProjectID == "" || (input.Intent != "publish" && input.Intent != "draft") || s.Identity == nil || s.Skill.SkillPath == "" || len(s.Skill.SkillSHA) != 64 || s.Skill.SkillVersion == "" {
 		return domain.Response{}, sec.ErrInvalid
 	}
@@ -92,6 +96,9 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		return domain.Response{}, e
 	}
 	body := map[string]any{"project_id": input.ProjectID, "document_id": input.DocumentID, "intent": input.Intent, "prompt_sha256": prompt.Hash, "prompt_byte_size": prompt.Size, "title": input.Title, "provider_id": input.ProviderID, "model": input.Model, "effort": input.Effort, "source_selection": input.Sources, "explanation_references": input.PriorReferences}
+	if input.DocumentPurpose != nil {
+		body["document_purpose"] = *input.DocumentPurpose
+	}
 	if input.FindingID != "" {
 		body["finding_id"] = input.FindingID
 		body["expected_finding_revision"] = input.FindingRevision
@@ -152,7 +159,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		if e = app.AuthorizeTarget(tx, target); e != nil {
 			return nil, e
 		}
-		g := domain.GenerationIntent{ProjectID: input.ProjectID, DocumentID: input.DocumentID, Intent: input.Intent, Title: input.Title, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano)}
+		g := domain.GenerationIntent{ProjectNameSnapshot: project.Project.Name, ProjectID: input.ProjectID, DocumentID: input.DocumentID, Intent: input.Intent, Title: input.Title, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano)}
 		for _, dst := range []*string{&g.JobID, &g.DraftID, &g.VersionID, &g.AllocatedDocumentID, &g.CaptureOperationID} {
 			*dst, e = service.NewID()
 			if e != nil {
@@ -190,11 +197,15 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 			if base.DocumentID != d.ID {
 				return nil, domain.ErrInvalidTarget
 			}
+			g.DocumentPurpose = base.DocumentPurpose
 			if g.Title == "" {
 				g.Title = d.Title
 			}
 		} else if input.BaseVersionID != nil {
 			return nil, sec.ErrInvalid
+		}
+		if input.DocumentPurpose != nil {
+			g.DocumentPurpose = *input.DocumentPurpose
 		}
 		if g.Title == "" {
 			g.Title = "Generated explanation"
@@ -258,6 +269,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		}
 		skill := s.Skill
 		skill.Intent = input.Intent
+		skill.DocumentPurpose = g.DocumentPurpose
 		skill.References = g.PriorReferences
 		inv := domain.ProviderInvocation{PromptRef: promptDescriptor(prompt), Model: input.Model, Effort: input.Effort, Generation: &skill}
 		// The frozen base and explicit output intent are semantic. Runtime output
@@ -314,7 +326,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 				return domain.Response{}, e
 			}
 		}
-		d := domain.Draft{ID: g.DraftID, ProjectID: g.ProjectID, JobID: g.JobID, ProposedVersionID: g.VersionID, DocumentID: g.DocumentID, BaseVersionID: g.BaseVersionID, AllocatedDocumentID: g.AllocatedDocumentID, State: "preparing", Intent: g.Intent, CreatedAt: g.CreatedAt, UpdatedAt: g.CreatedAt}
+		d := domain.Draft{DocumentPurpose: g.DocumentPurpose, ProjectNameSnapshot: g.ProjectNameSnapshot, ID: g.DraftID, ProjectID: g.ProjectID, JobID: g.JobID, ProposedVersionID: g.VersionID, DocumentID: g.DocumentID, BaseVersionID: g.BaseVersionID, AllocatedDocumentID: g.AllocatedDocumentID, State: "preparing", Intent: g.Intent, CreatedAt: g.CreatedAt, UpdatedAt: g.CreatedAt}
 		if g.Link != nil {
 			lineage := g.Link.DraftLineage
 			d.Lineage = &lineage

@@ -922,3 +922,7 @@ Progress measurements and the frozen terminal measurement live in the existing
 scan_runs.report and jobs.result. Later owner work affects labelled current
 projection, never the stored terminal totals. ScanReport.provider_attempts
 remains an integer. See [Maintenance generation](testing/maintenance-generation.md).
+
+## Purpose snapshots (TASK-011-01, schema revision 26)
+
+Append-only migration 26 adds nullable `document_versions.document_purpose` and `project_name_snapshot`. The former has the five-value SQL constraint; existing rows stay NULL. Startup validates the new declarations. Import receipt normalization and private generation intents save classification and the project name from their first accepted admission. Private drafts/history and immutable version manifests preserve these properties through replacement, publication and coherent copy/recovery. Existing project_id remains the sole association identity. No backfill, mutable-version update or second publication authority is introduced. See [current behavior and migration evidence](testing/document-purpose.md).

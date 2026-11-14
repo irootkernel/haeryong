@@ -9,7 +9,7 @@ import (
 )
 
 // Later scan/Q&A/generation children must be removed before reconstructing older schemas.
-const dropDecisionSchema = `DROP TABLE IF EXISTS finding_generations;DROP TABLE IF EXISTS management_link_states;DROP TABLE IF EXISTS finding_decision_bases;DROP TABLE IF EXISTS management_decision_history;DROP TABLE IF EXISTS management_decisions;`
+const dropDecisionSchema = `ALTER TABLE document_versions DROP COLUMN document_purpose;ALTER TABLE document_versions DROP COLUMN project_name_snapshot;DROP TABLE IF EXISTS finding_generations;DROP TABLE IF EXISTS management_link_states;DROP TABLE IF EXISTS finding_decision_bases;DROP TABLE IF EXISTS management_decision_history;DROP TABLE IF EXISTS management_decisions;`
 const dropScanSchema = dropDecisionSchema + `DROP TABLE IF EXISTS finding_effects;DROP TABLE IF EXISTS management_effect_history;DROP TABLE IF EXISTS topic_assignments;DROP TABLE IF EXISTS overlay_relations;DROP TABLE IF EXISTS topics;DROP INDEX IF EXISTS assessment_units_by_target;DROP INDEX IF EXISTS assessments_by_version_time;DROP TABLE IF EXISTS assessment_trigger_resolutions;DROP TABLE IF EXISTS maintenance_intents;DROP TABLE IF EXISTS findings;DROP TABLE IF EXISTS job_items;DROP TABLE IF EXISTS scan_captured_versions;DROP TABLE IF EXISTS scan_runs;`
 const dropQuestionSchema = dropScanSchema + `DROP TABLE IF EXISTS answers;DROP TABLE IF EXISTS questions;`
 const dropGenerationSchema = dropQuestionSchema + `DROP TABLE IF EXISTS workflow_selections;DROP TABLE IF EXISTS draft_history;DROP TABLE IF EXISTS drafts;DROP TABLE IF EXISTS generation_intents;`

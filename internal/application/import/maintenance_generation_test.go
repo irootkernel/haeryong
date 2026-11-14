@@ -29,7 +29,16 @@ import (
 )
 
 func findingGenerationFixture(f *fixture, mode, kind string, actors ...func(string, string) string) (*generation.Service, *scan.Worker, domain.Finding) {
-	doc, version := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "original complete explanation"), keyUUID())
+	return findingGenerationFixtureWithPurpose(f, mode, kind, "", actors...)
+}
+func findingGenerationFixtureWithPurpose(f *fixture, mode, kind, purpose string, actors ...func(string, string) string) (*generation.Service, *scan.Worker, domain.Finding) {
+	var doc, version string
+	if purpose == "" {
+		doc, version = f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "original complete explanation"), keyUUID())
+	} else {
+		v := purposeImport(f, nil, nil, &purpose)
+		doc, version = v.DocumentID, v.ID
+	}
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		cfg, err := tx.Configuration()
 		if err != nil {

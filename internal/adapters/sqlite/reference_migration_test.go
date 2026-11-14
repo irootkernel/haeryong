@@ -80,10 +80,43 @@ func referenceSchema8(w *service.LockedProfile) ([]byte, string) {
 		if err := tx.SealContentSet("legacy-set"); err != nil {
 			return err
 		}
-		if err := tx.PutVersion(domain.Version{ID: refSource, DocumentID: refDocument, ContentSetID: "legacy-set", ManifestSHA: staged.Object.Hash, PayloadSHA: app.EmptyInventorySHA256, ViewerProfile: "html_js_v1", SourceBasis: "unverified", Metadata: manifest}); err != nil {
+		// Construct the original schema8 row without invoking the current schema26 writer.
+		if err := tx.(*writeTx).exec(`INSERT INTO document_versions(version_id,document_id,content_set_id,title_snapshot,viewer_profile,source_basis,metadata,payload_sha256,manifest_sha256) VALUES(?,?,?,?,?,?,?,?,?)`, refSource, refDocument, "legacy-set", "", "html_js_v1", "unverified", manifest, app.EmptyInventorySHA256, staged.Object.Hash); err != nil {
 			return err
 		}
-		return tx.PublishVersion(refSource, 1)
+		// Publish the original schema8 fixture without calling the newer Version reader.
+		t := tx.(*writeTx)
+		if err := t.exec(`UPDATE document_versions SET sequence=1 WHERE version_id=?`, refSource); err != nil {
+			return err
+		}
+		if err := t.exec(`UPDATE documents SET latest_version_id=?,title='',revision=2 WHERE document_id=?`, refSource, refDocument); err != nil {
+			return err
+		}
+		if err := t.appendEvent("document", refDocument, "version.published", 2, []byte(refSource)); err != nil {
+			return err
+		}
+		id, err := service.NewID()
+		if err != nil {
+			return err
+		}
+		captured := domain.SearchMaintenanceScope{Actor: "system", LibraryID: w.Profile.LibraryID, ProjectID: refUnknown, DocumentID: refDocument, VersionID: refSource, ContentSetID: "legacy-set", PayloadSHA: app.EmptyInventorySHA256, ManifestSHA: staged.Object.Hash, ExtractorRevision: domain.SearchExtractorRevision}
+		raw, err := json.Marshal(captured)
+		if err != nil {
+			return err
+		}
+		if err := t.CreateJob(domain.Job{ID: id, Kind: "derived_index", Scope: raw, ConfigRevision: 1, Permissions: map[string]int64{refUnknown: 1}}); err != nil {
+			return err
+		}
+		if err := t.PutDerivedWork(domain.DerivedWork{JobID: id, VersionID: refSource, WorkKind: "search", ExtractorRevision: domain.SearchExtractorRevision}); err != nil {
+			return err
+		}
+		if err := t.PutSearchIndex(domain.SearchIndex{VersionID: refSource, JobID: id, ExtractorRevision: domain.SearchExtractorRevision, Revision: 1, State: "pending"}); err != nil {
+			return err
+		}
+		if err := t.SearchProgress(id, "inventory"); err != nil {
+			return err
+		}
+		return t.SearchIndexUpdated(refSource)
 	})).To(Succeed())
 	Expect(s.validateTables(ctx, 8)).To(Succeed())
 	Expect(s.Close()).To(Succeed())
@@ -116,6 +149,9 @@ func referencePriorRows(db *sql.DB) map[string]string {
 		if name == "documents" {
 			// Compare every original schema7/8 column; revision 12 defaults are checked separately.
 			columns = "document_id,project_id,title,lifecycle,latest_version_id,revision,updated_at"
+		}
+		if name == "document_versions" {
+			columns = "version_id,document_id,sequence,base_version_id,content_set_id,title_snapshot,default_page,viewer_profile,source_basis,metadata,payload_sha256,manifest_sha256,supplied_metadata_hash"
 		}
 		rows, err := db.Query(`SELECT ` + columns + ` FROM "` + name + `"` + where)
 		Expect(err).NotTo(HaveOccurred())

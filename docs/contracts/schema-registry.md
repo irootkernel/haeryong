@@ -64,6 +64,7 @@ A stored default value remains an existing resource with its actual validator.
 | personal_review.state | `unreviewed`, `reviewing`, `reviewed` |
 | personal_review.action | `start`, `complete`, `reopen`, `clear` |
 | document.lifecycle | `active`, `archived`, `trash`, `purged` |
+| document.purpose | `plan`, `result_report`, `decision_request`, `investigation`, `explanation`; optional immutable version classification, distinct from transport upload purpose; absence is unclassified |
 | project.lifecycle | `active`, `archived`; registry categorization only, with no implicit document/source cascade |
 | assessment.state | `not_assessed`, `reassessment_needed`, `aligned_within_scope`, `outdated_against_target`, `unable_to_verify` |
 | finding.status | `proposed`, `applied`, `rejected`, `stale`, `blocked`, `undone` |
@@ -1586,3 +1587,7 @@ and historical application refs. Exact owner-only reassessment requires paired
 origin revision and explicit scope/depth/source controls. Current undone Topic
 PUT is always refused; no alternate reenable control is added.
 See [HTTP decisions](http-api.md#owner-finding-decisions-task-008-05).
+
+## Document purpose views (TASK-011-01)
+
+`features.document_purpose` selects additive metadata support. The closed classification is `plan`, `result_report`, `decision_request`, `investigation` or `explanation`; omitted new metadata stays unclassified. Optional author metadata uses `document.purpose`, generation requests use `document_purpose`, and version/draft response DTOs expose optional `document_purpose` and `project_name_snapshot`. These fields are omitted when absent, including pre-extension rows/jobs. Supplied empty, null, non-string or unknown purpose values are invalid. The service-generated manifest places captured values under `document.purpose` and `document.project_name_snapshot`. Project names are service-owned snapshots, never association or authorization input. Existing APIv1/schema1.0 identities remain unchanged. Discovery/filtering remains TASK-011-03; [metadata evidence](../testing/document-purpose.md) owns current checks and limits.

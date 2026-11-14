@@ -155,6 +155,9 @@ func searchPriorRows(db *sql.DB) map[string]string {
 			// Compare every original schema7/8 column; revision 12 defaults are checked separately.
 			columns = "document_id,project_id,title,lifecycle,latest_version_id,revision,updated_at"
 		}
+		if name == "document_versions" {
+			columns = "version_id,document_id,sequence,base_version_id,content_set_id,title_snapshot,default_page,viewer_profile,source_basis,metadata,payload_sha256,manifest_sha256,supplied_metadata_hash"
+		}
 		rows, err := db.Query(`SELECT ` + columns + ` FROM "` + name + `"` + where + ` ORDER BY rowid`)
 		Expect(err).NotTo(HaveOccurred())
 		cols, err := rows.Columns()
@@ -279,6 +282,9 @@ var _ = Describe("SC10 schema8 recovery and postings", Label("persistence"), fun
 			ready := openStore(t, w, nil)
 			Expect(searchPriorRows(ready.db)).To(Equal(prior))
 			Expect(ready.validateTables(ctx, SchemaRevision)).To(Succeed())
+			var classifiedHistorical int
+			Expect(ready.db.QueryRow(`SELECT count(*) FROM document_versions WHERE document_purpose IS NOT NULL OR project_name_snapshot IS NOT NULL`).Scan(&classifiedHistorical)).To(Succeed())
+			Expect(classifiedHistorical).To(BeZero(), "revision 26 adds only absent metadata to original rows")
 			var nonDefaultLifecycle int
 			Expect(ready.db.QueryRow(`SELECT count(*) FROM documents WHERE previous_lifecycle IS NOT NULL OR trashed_at IS NOT NULL OR trash_generation<>0`).Scan(&nonDefaultLifecycle)).To(Succeed())
 			Expect(nonDefaultLifecycle).To(BeZero(), "revision 12 adds only the declared empty/default lifecycle state")

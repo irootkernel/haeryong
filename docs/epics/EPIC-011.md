@@ -2,7 +2,7 @@
 id: "EPIC-011"
 type: "epic"
 title: "Purpose-aware authoring and revision workflows"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-008"]
 completion_requires: ["TASK-011-01","TASK-011-02","TASK-011-03","TASK-011-04","TASK-011-05"]
 ---
@@ -16,9 +16,12 @@ decision requests, investigations and explanations, revise the same logical
 documents in stable profile-local workspaces, and let the owner retrieve them by
 purpose with exact historical references intact.
 
-This is an adopted implementation plan, not a delivered capability. All member
-assertions are unexecuted. Registration changes no runtime feature, owned-skill
-version, host permission, provider selection or personal Review.
+TASK-011-01 delivers the bounded optional purpose and admission-time project-name
+metadata described in [its evidence record](../testing/document-purpose.md).
+TASK-011-02 through TASK-011-05 remain planned. Stable authoring, purpose discovery,
+owned-skill extension and the assembled exit remain with those ordered owners.
+Member metadata delivery changes no host permission, provider selection or personal
+Review and does not establish Master overall Epic acceptance.
 
 ## Detailed SOT
 

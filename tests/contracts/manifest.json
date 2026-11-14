@@ -20,6 +20,11 @@
       "sha256": "01bcf8a022d02db4073d019407268b94d55a49e1f1687584704220f54b599e90"
     },
     {
+      "path": "docs/testing/search-relevance-worksheet.md",
+      "bytes": 18555,
+      "sha256": "b5af52b411872a68bfd12ba345f243b3c1ff9031c355c6d72980289ec1bc1c45"
+    },
+    {
       "path": "spikes/stack/calibration_test.go",
       "bytes": 14988,
       "sha256": "7ce899eaf67f3f9076d9aca5b558e4cbc8d34e1332adb9913ec2a3ce25407df8"
@@ -50,6 +55,11 @@
       "sha256": "b1cbd8c36f53dfcea7dc399114c16b189f4d8cbde5c465f3ecd61024eb85513f"
     },
     {
+      "path": "tests/contracts/conftest.py",
+      "bytes": 3307,
+      "sha256": "30cba32822ffea016ebbcf8e2948f173c2e5bfc401b16a7f61fea3ae2f7afc6a"
+    },
+    {
       "path": "tests/contracts/contract.py",
       "bytes": 53640,
       "sha256": "d90877cda36fcff75d6724a1774c79d8c4b37e96fba902890050b13f1ddf890b"
@@ -61,43 +71,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 256180,
-      "sha256": "0871ef1db7f6bf138b5bab5e882d3114f8aa86aca18c3ff5f73e068ccce35c5b"
-    },
-    {
-      "path": "tests/contracts/test_contracts.py",
-      "bytes": 74496,
-      "sha256": "7dd82bebd912cb6b450717aae723f5fbd725a271c0a15f860758ef2d3b6c86dd"
-    },
-    {
-      "path": "tests/contracts/conftest.py",
-      "bytes": 3307,
-      "sha256": "30cba32822ffea016ebbcf8e2948f173c2e5bfc401b16a7f61fea3ae2f7afc6a"
-    },
-    {
-      "path": "tests/contracts/test_search_contracts.py",
-      "bytes": 5379,
-      "sha256": "33e886c08031df850b31cddae43d10e3da1e5315a3023cc8dde7d9517b461281"
-    },
-    {
-      "path": "docs/testing/search-relevance-worksheet.md",
-      "bytes": 18555,
-      "sha256": "b5af52b411872a68bfd12ba345f243b3c1ff9031c355c6d72980289ec1bc1c45"
-    },
-    {
-      "path": "tests/contracts/test_reference_contracts.py",
-      "bytes": 5501,
-      "sha256": "f9f099900506b220e5028ff08a802df962a86a60edd001d1a41ac92eef24f03c"
-    },
-    {
-      "path": "tests/contracts/test_backlink_contracts.py",
-      "bytes": 2172,
-      "sha256": "3789bfed3fa3eae74fc9c647d6250f834b16c55d969472a4a5cf6656feed8174"
-    },
-    {
-      "path": "tests/contracts/test_review_contracts.py",
-      "bytes": 2093,
-      "sha256": "288f4259ddf8fd9d8dccd04029527de28361eccd916d794a9f342834052e9e3e"
+      "bytes": 257931,
+      "sha256": "4a9d0553fb01eccf8ed8e9ba2912dba65c0c4945bae2ed8d09d3f60a5758753a"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",
@@ -105,14 +80,54 @@
       "sha256": "b566bc11f9a6de84cd0f6a47fb62b9c3aeab35a64c11bedf421f6774ee792745"
     },
     {
-      "path": "tests/fixtures/annotations/conflict.json",
-      "bytes": 2643,
-      "sha256": "b7571b574ab3cd53e7cbdc4d1016dc34b80d8736a8fc8c0457f653035d39212f"
+      "path": "tests/contracts/test_backlink_contracts.py",
+      "bytes": 2172,
+      "sha256": "3789bfed3fa3eae74fc9c647d6250f834b16c55d969472a4a5cf6656feed8174"
+    },
+    {
+      "path": "tests/contracts/test_contracts.py",
+      "bytes": 74496,
+      "sha256": "7dd82bebd912cb6b450717aae723f5fbd725a271c0a15f860758ef2d3b6c86dd"
+    },
+    {
+      "path": "tests/contracts/test_copy_contracts.py",
+      "bytes": 2679,
+      "sha256": "4f053e89805fff6f6e272e5f70bb83b114b0b9c3ead68f53d2f0bbabcc2a0f7c"
+    },
+    {
+      "path": "tests/contracts/test_document_purpose_contracts.py",
+      "bytes": 4525,
+      "sha256": "0d21c7aab475ca81e880370c2ec68a32a4ccba22f4ae9e5509a28563012d0eb8"
     },
     {
       "path": "tests/contracts/test_lifecycle_contracts.py",
       "bytes": 2362,
       "sha256": "1cf199a14b7c36956bae467a2106d84008dbbd549f6b3b28ef53f344816851dd"
+    },
+    {
+      "path": "tests/contracts/test_provider_contracts.py",
+      "bytes": 17253,
+      "sha256": "c0e2b738166f3850b0403bb6ff40bc7c8b45d382b3a08ea9bac3134e58002f57"
+    },
+    {
+      "path": "tests/contracts/test_reference_contracts.py",
+      "bytes": 5501,
+      "sha256": "f9f099900506b220e5028ff08a802df962a86a60edd001d1a41ac92eef24f03c"
+    },
+    {
+      "path": "tests/contracts/test_review_contracts.py",
+      "bytes": 2093,
+      "sha256": "288f4259ddf8fd9d8dccd04029527de28361eccd916d794a9f342834052e9e3e"
+    },
+    {
+      "path": "tests/contracts/test_search_contracts.py",
+      "bytes": 5379,
+      "sha256": "33e886c08031df850b31cddae43d10e3da1e5315a3023cc8dde7d9517b461281"
+    },
+    {
+      "path": "tests/fixtures/annotations/conflict.json",
+      "bytes": 2643,
+      "sha256": "b7571b574ab3cd53e7cbdc4d1016dc34b80d8736a8fc8c0457f653035d39212f"
     },
     {
       "path": "tests/fixtures/lifecycle/confirmation.json",
@@ -123,16 +138,6 @@
       "path": "tests/fixtures/lifecycle/purge.json",
       "bytes": 972,
       "sha256": "8d0cda669a6f7b64bfa59ae3c6d5900304c83a86951a517e39098f47d056744d"
-    },
-    {
-      "path": "tests/contracts/test_copy_contracts.py",
-      "bytes": 2679,
-      "sha256": "4f053e89805fff6f6e272e5f70bb83b114b0b9c3ead68f53d2f0bbabcc2a0f7c"
-    },
-    {
-      "path": "tests/contracts/test_provider_contracts.py",
-      "bytes": 17253,
-      "sha256": "c0e2b738166f3850b0403bb6ff40bc7c8b45d382b3a08ea9bac3134e58002f57"
     },
     {
       "path": "tests/fixtures/maintenance/workflow.json",

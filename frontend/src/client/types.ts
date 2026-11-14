@@ -345,7 +345,11 @@ export interface DocumentView {
   etag: string;
 }
 
+export type DocumentPurpose = "plan" | "result_report" | "decision_request" | "investigation" | "explanation";
+
 export interface VersionView {
+  document_purpose?: DocumentPurpose;
+  project_name_snapshot?: string;
   version_id: string;
   document_id: string;
   sequence: number;
@@ -888,6 +892,7 @@ export interface GenerationSourceSelection {
  selections:{source_id:string;revision?:string;working_copy?:boolean;paths:{path:string;read_id?:string}[]}[];
 }
 export interface GenerationRequest {
+ document_purpose?:DocumentPurpose;
  project_id:string;document_id:string|null;base_version_id?:string|null;intent:"publish"|"draft";
  prompt?:string;body_ref?:BodyReference;title?:string;provider_id?:string;model?:string;effort?:string;
  source_selection:GenerationSourceSelection;explanation_references?:GenerationReference[];
@@ -895,6 +900,7 @@ export interface GenerationRequest {
 }
 export interface GenerationAccepted {operation_id:string;job_id:string;draft_id:string;intent:"publish"|"draft";job_url:string}
 export interface DraftView {
+ document_purpose?:DocumentPurpose;project_name_snapshot?:string;
  draft_id:string;project_id:string;document_id:string|null;base_version_id:string|null;job_id:string;
  state:"preparing"|"ready"|"published"|"rejected"|"failed";intent:"draft"|"publish";revision:number;
  created_at:string;updated_at:string;payload_sha256:string|null;metadata_sha256:string|null;

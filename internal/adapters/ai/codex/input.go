@@ -432,7 +432,11 @@ func (d *Driver) frame(ctx context.Context, a domain.ProviderAttempt, inputs []d
 		if _, e = w.Write(skill); e != nil {
 			return fail(e)
 		}
-		managed, _ := json.Marshal(map[string]any{"consumer": "managed-generation", "output_directory": filepath.Join(inv.CWD, "result"), "intent": inv.Generation.Intent, "skill_version": inv.Generation.SkillVersion, "skill_sha256": inv.Generation.SkillSHA, "publication_owner": "Haeryong consumes the complete saved tree; do not separately import or publish"})
+		managedContext := map[string]any{"consumer": "managed-generation", "output_directory": filepath.Join(inv.CWD, "result"), "intent": inv.Generation.Intent, "skill_version": inv.Generation.SkillVersion, "skill_sha256": inv.Generation.SkillSHA, "publication_owner": "Haeryong consumes the complete saved tree; do not separately import or publish"}
+		if inv.Generation.DocumentPurpose != "" {
+			managedContext["document_purpose"] = inv.Generation.DocumentPurpose
+		}
+		managed, _ := json.Marshal(managedContext)
 		if _, e = io.WriteString(w, `,{"type":"text","text":`); e != nil {
 			return fail(e)
 		}

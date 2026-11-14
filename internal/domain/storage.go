@@ -81,6 +81,7 @@ type Document struct {
 	Revision                                         int64
 }
 type Version struct {
+	DocumentPurpose, ProjectNameSnapshot                                           string
 	ID, DocumentID, ContentSetID, BaseVersionID, Title, ViewerProfile, SourceBasis string
 	Sequence                                                                       int64
 	DefaultPage                                                                    *string

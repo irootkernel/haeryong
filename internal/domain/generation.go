@@ -6,16 +6,18 @@ import "encoding/json"
 // a fresh output directory from its private root and the actual attempt ID.
 // Skill identity is captured before dispatch; source delivery remains separate.
 type GenerationInvocation struct {
-	SkillPath    string                `json:"skill_path"`
-	SkillSHA     string                `json:"skill_sha256"`
-	SkillVersion string                `json:"skill_version"`
-	Intent       string                `json:"intent"`
-	References   []GenerationReference `json:"explanation_context,omitempty"`
+	DocumentPurpose string                `json:"document_purpose,omitempty"`
+	SkillPath       string                `json:"skill_path"`
+	SkillSHA        string                `json:"skill_sha256"`
+	SkillVersion    string                `json:"skill_version"`
+	Intent          string                `json:"intent"`
+	References      []GenerationReference `json:"explanation_context,omitempty"`
 }
 
 // GenerationIntent owns the deterministic application of a saved directory.
 // The existing job and provider attempt still own execution and uncertainty.
 type GenerationIntent struct {
+	DocumentPurpose, ProjectNameSnapshot             string
 	JobID, ProjectID, AllocatedDocumentID, VersionID string
 	DocumentID                                       *string
 	BaseVersionID                                    *string
@@ -55,6 +57,7 @@ type GenerationReference struct {
 // Draft is a whole unpublished candidate. DocumentID preserves explicit new-
 // document intent; AllocatedDocumentID is private until publication.
 type Draft struct {
+	DocumentPurpose, ProjectNameSnapshot    string
 	ID, ProjectID, JobID, ProposedVersionID string
 	DocumentID, BaseVersionID               *string
 	AllocatedDocumentID                     string

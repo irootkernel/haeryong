@@ -243,7 +243,7 @@ func generationImport(g domain.GenerationIntent) domain.ImportIntent {
 	if g.BaseVersionID != nil {
 		base = *g.BaseVersionID
 	}
-	return domain.ImportIntent{ExplanationReferences: g.PriorReferences, JobID: g.JobID, ContentSetID: g.ContentSetID, PayloadSHA: g.PayloadSHA, MetadataHash: g.MetadataHash, ProjectID: g.ProjectID, DocumentID: g.AllocatedDocumentID, VersionID: g.VersionID, BaseVersionID: base, Title: g.Title, CreatedAt: g.CreatedAt, NewDocument: g.DocumentID == nil, DocumentRevision: revision}
+	return domain.ImportIntent{DocumentPurpose: g.DocumentPurpose, ProjectNameSnapshot: g.ProjectNameSnapshot, ExplanationReferences: g.PriorReferences, JobID: g.JobID, ContentSetID: g.ContentSetID, PayloadSHA: g.PayloadSHA, MetadataHash: g.MetadataHash, ProjectID: g.ProjectID, DocumentID: g.AllocatedDocumentID, VersionID: g.VersionID, BaseVersionID: base, Title: g.Title, CreatedAt: g.CreatedAt, NewDocument: g.DocumentID == nil, DocumentRevision: revision}
 }
 
 // ApplyGeneration runs within ApplyProviderResult's existing transaction. A
