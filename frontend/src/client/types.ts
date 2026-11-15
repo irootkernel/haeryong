@@ -900,6 +900,7 @@ export interface GenerationRequest {
 }
 export interface GenerationAccepted {operation_id:string;job_id:string;draft_id:string;intent:"publish"|"draft";job_url:string}
 export interface DraftView {
+  candidate_origin?: "local_authoring" | "owner_replacement";
  document_purpose?:DocumentPurpose;project_name_snapshot?:string;
  draft_id:string;project_id:string;document_id:string|null;base_version_id:string|null;job_id:string;
  state:"preparing"|"ready"|"published"|"rejected"|"failed";intent:"draft"|"publish";revision:number;

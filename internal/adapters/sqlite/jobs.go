@@ -67,7 +67,7 @@ func (s *Store) Job(ctx context.Context, id string) (domain.Job, error) {
 }
 func (t *writeTx) CreateJob(j domain.Job) error {
 	switch j.Kind {
-	case "upload_seal", "import", "lifecycle", "backup", "export", "restore", "derived_index", "generation", "question", "scan", "maintenance":
+	case "local_authoring", "upload_seal", "import", "lifecycle", "backup", "export", "restore", "derived_index", "generation", "question", "scan", "maintenance":
 	default:
 		return errors.New("local job kind not implemented")
 	}

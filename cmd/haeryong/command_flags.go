@@ -21,6 +21,32 @@ func validateCommandFlags(opt options) error {
 		verb = args[1]
 	}
 	switch args[0] {
+	case "authoring":
+		if len(args) != 2 {
+			return invalid("authoring requires one action")
+		}
+		add("project document work receipt input operation-id")
+		switch verb {
+		case "open", "show", "takeover", "reopen":
+		case "submit":
+			add("document-purpose name")
+		case "release":
+		case "generate":
+			add("request-file")
+			if opt.flags["request-file"] == "" {
+				return invalid("authoring generate requires --request-file")
+			}
+		case "materialize":
+			add("draft expected-revision")
+			if opt.flags["draft"] == "" || opt.flags["expected-revision"] == "" {
+				return invalid("authoring materialize requires --draft and --expected-revision")
+			}
+		default:
+			return invalid("unknown authoring action")
+		}
+		if (verb == "submit" || verb == "release" || verb == "generate" || verb == "materialize") && opt.flags["input"] == "" {
+			return invalid("authoring action requires --input")
+		}
 	case "drafts":
 		switch verb {
 		case "list":

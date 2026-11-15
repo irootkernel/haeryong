@@ -100,7 +100,7 @@ func parse(args []string) (options, error) {
 			continue
 		}
 		switch key {
-		case "--impact", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions":
+		case "--document-purpose", "--work", "--receipt", "--draft", "--impact", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions":
 		default:
 			return opt, invalid("unsupported flag: " + key)
 		}
@@ -165,6 +165,12 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			return e
 		}
 		return grantCommand(ctx, opt, emit)
+	}
+	if opt.command[0] == "authoring" {
+		if e := validateCommandFlags(opt); e != nil {
+			return e
+		}
+		return authoringError(authoringCommand(ctx, opt, emit))
 	}
 	if opt.command[0] == "backup" || opt.command[0] == "restore" || opt.command[0] == "export" {
 		if e := validateCommandFlags(opt); e != nil {
@@ -254,7 +260,9 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			sourceCore.Lifetime = runCtx
 			var restart atomic.Bool
 			configurationCore.Restart = func() { restart.Store(true); cancelRun() }
-			endpoint := &localcontrol.HTTP{Auth: core, Copies: copyCore, BeforeDrain: cancelRun, Product: func(origin string) (http.Handler, error) {
+			authoringCore := &importer.Authoring{Core: imports, Profile: profile}
+			var endpoint *localcontrol.HTTP
+			endpoint = &localcontrol.HTTP{Authoring: authoringCore, Auth: core, Copies: copyCore, BeforeDrain: cancelRun, Product: func(origin string) (http.Handler, error) {
 				// Resolve open staged checks left by a crash before serving.
 				if err := providerDriver.RecoverSpool(); err != nil {
 					return nil, err
@@ -267,6 +275,9 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					return nil, err
 				}
 				generationCore := generation.New(store, core, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: ownedSkill.SHA256, SkillVersion: ownedSkill.Version}, codex.SemanticRequestSHA)
+				endpoint.AuthoringGenerate = func(ctx context.Context, token, key string, local localcontrol.AuthoringInvocation) (domain.Response, error) {
+					return authoringGeneration(ctx, authoringCore, generationCore, token, key, local)
+				}
 				scanWorker.AutoDraft = generationCore.StartScanDraft
 				queries.GenerationAvailable = true
 				queries.QuestionsAvailable = true

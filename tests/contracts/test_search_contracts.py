@@ -81,9 +81,9 @@ def test_search_SC11_additive_kind_preserves_existing_scopes():
     # Reversal: remove derived_index from the registry's closed selected enum.
     kinds = c.SCHEMA['shared_enums']['job.kind']
     assert 'derived_index' in kinds
-    # TASK-008-02 adds maintenance child jobs; all existing kinds stay selected.
-    assert len(kinds) == len(set(kinds)) == 11
-    assert set(kinds) == {'upload_seal', 'import', 'generation', 'question',
+    # TASK-011-02 adds non-provider local saves; all existing kinds stay selected.
+    assert len(kinds) == len(set(kinds)) == 12
+    assert set(kinds) == {'local_authoring', 'upload_seal', 'import', 'generation', 'question',
                           'scan', 'maintenance', 'lifecycle', 'backup', 'export', 'derived_index', 'restore'}
     assert 'future_kind' not in kinds
     assert c.SCHEMA['shared_enums']['workflow.scope'] == [

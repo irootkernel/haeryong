@@ -21,8 +21,10 @@ import (
 	"time"
 
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/domain"
 )
 
 const livePath = "/health/live"
@@ -31,9 +33,11 @@ const stopPath = "/local/v1/stop"
 
 // HTTP implements service.Endpoint. Its lifetime is independent of any desktop.
 type HTTP struct {
-	Auth    *appauth.Service
-	Copies  *recovery.Service
-	Product func(string) (http.Handler, error)
+	Authoring         *importer.Authoring
+	AuthoringGenerate func(context.Context, string, string, AuthoringInvocation) (domain.Response, error)
+	Auth              *appauth.Service
+	Copies            *recovery.Service
+	Product           func(string) (http.Handler, error)
 	// BeforeDrain ends accepted application work before waiting for handlers.
 	BeforeDrain    func()
 	server         *http.Server
@@ -105,6 +109,11 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 	mux.HandleFunc(stopPath, func(w http.ResponseWriter, r *http.Request) { respond(w, r, http.MethodPost, stop) })
 	if id.Storage.Ready && h.Auth != nil {
 		h.mountBootstrap(mux, p, id)
+		if h.Authoring != nil {
+			h.Authoring.Profile = p
+			h.Authoring.Instance = id.InstanceID
+			mux.HandleFunc(authoringPath, func(w http.ResponseWriter, r *http.Request) { h.authoring(w, r, p, id) })
+		}
 		mux.HandleFunc(workflowGrantsPath, func(w http.ResponseWriter, r *http.Request) { h.workflowGrant(w, r, p, id) })
 		mux.HandleFunc(workflowGrantsPath+"/", func(w http.ResponseWriter, r *http.Request) { h.workflowGrant(w, r, p, id) })
 		if h.Copies != nil {

@@ -454,6 +454,10 @@ cause. These records are neither public transport/source observations nor a
 replacement for the existing owned-group drain oracle. Failed/unverified old
 cleanup remains historical after a later positive route observation.
 
+## Local workspace update consumer (TASK-011-02)
+
+[Profile-local authoring](local-authoring.md) preserves managed attempts' private CWD/result/skill and native writable roots. Trusted local generation admission may capture an explicit existing-work update precondition only after the cooperating writer releases it. Later explicit materialization requires the exact complete saved candidate, positively recorded owned drain and current work/tree/base/owner/finding guards. It executes no provider and never publishes. Public/remote generation cannot invent the binding or caller-checkout context. External hosts instead Submit complete direct-tree bytes to a typed non-provider candidate; no fake attempt or GenerationIntent is created. Older admitted jobs retain their original guidance identity. Actual native/interactive/standalone qualification remains separately owned.
+
 ## Admitted purpose metadata (TASK-011-01)
 
 Generation admission captures optional explicit `document_purpose`, or inherits the selected existing base's classification. It binds that value into request/provider semantic identity and the existing managed-generation context. The service stores the producing-time project name in its durable generation/draft intent. Saved continuation and publication retain the original snapshot and do not add another Execute. Older admitted jobs retain missing values rather than infer them from current project names. Purpose-specific skill writing and actual authoring routes remain TASK-011-04/05 obligations; [metadata proof](../testing/document-purpose.md) does not certify them.

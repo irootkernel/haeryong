@@ -1213,6 +1213,9 @@ func visibleContextTarget(tx app.WriteTx, target string, strict bool) error {
 }
 
 func visibleRequest(tx app.WriteTx, r domain.Request) error {
+	if strings.HasPrefix(r.Target, "/local/v1/authoring/") {
+		return visibleAuthoringRequest(tx, r)
+	}
 	if err := visibleDecisionRequest(tx, r); err != nil {
 		return err
 	}
@@ -1263,6 +1266,23 @@ func visibleRequest(tx app.WriteTx, r domain.Request) error {
 func visibleUploadTarget(tx app.WriteTx, raw []byte) error { return app.AuthorizeTarget(tx, raw) }
 
 func visibleJob(tx app.WriteTx, j domain.Job) error {
+	if j.Kind == "local_authoring" {
+		i, err := tx.LocalDraftIntent(j.ID)
+		if err != nil {
+			return err
+		}
+		w, err := tx.AuthoringWork(i.WorkID)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Scope(w.ProjectID); err != nil {
+			return err
+		}
+		if w.DocumentID != nil {
+			return visibleTarget(tx, "/api/v1/documents/"+*w.DocumentID)
+		}
+		return nil
+	}
 	if j.Kind == "backup" || j.Kind == "export" || j.Kind == "restore" {
 		var scope struct {
 			Principal string `json:"principal_id"`

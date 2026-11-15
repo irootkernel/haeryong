@@ -97,6 +97,7 @@
       "cancelled"
     ],
     "job.kind": [
+      "local_authoring",
       "upload_seal",
       "import",
       "generation",
@@ -11638,6 +11639,9 @@
         "etag": {
           "type": "string",
           "minLength": 1
+        },
+        "candidate_origin": {
+          "enum": ["local_authoring", "owner_replacement"]
         },
         "generation_link": {
           "$ref": "#/$defs/draft_lineage"

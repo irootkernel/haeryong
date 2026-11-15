@@ -35,26 +35,31 @@ func New(store app.Store, a *auth.Service, sources *source.Service, skill domain
 }
 
 type Request struct {
-	DocumentPurpose *string                       `json:"document_purpose,omitempty"`
-	ProjectID       string                        `json:"project_id"`
-	DocumentID      *string                       `json:"document_id"`
-	DocumentPresent bool                          `json:"-"`
-	BaseVersionID   *string                       `json:"base_version_id,omitempty"`
-	BasePresent     bool                          `json:"-"`
-	Intent          string                        `json:"intent"`
-	Prompt          string                        `json:"prompt,omitempty"`
-	BodyRef         *BodyRef                      `json:"body_ref,omitempty"`
-	PriorReferences []domain.ExplanationReference `json:"explanation_references,omitempty"`
-	Title           string                        `json:"title,omitempty"`
-	ProviderID      string                        `json:"provider_id,omitempty"`
-	Model           string                        `json:"model,omitempty"`
-	Effort          string                        `json:"effort,omitempty"`
-	Sources         source.CaptureRequest         `json:"source_selection"`
-	FindingID       string                        `json:"finding_id,omitempty"`
-	FindingRevision *int64                        `json:"expected_finding_revision,omitempty"`
-	scanID          string
-	retryDraft      string
-	retryETag       string
+	// WorkspaceUpdate and its validator are trusted local admission only.
+	PrepareWorkspace  func(context.Context) error                                                                  `json:"-"`
+	WorkspaceUpdate   *domain.WorkspaceUpdate                                                                      `json:"-"`
+	ValidateWorkspace func(context.Context, app.WriteTx, *domain.WorkspaceUpdate) error                            `json:"-"`
+	BindWorkspace     func(context.Context, app.WriteTx, domain.GenerationIntent) (*domain.WorkspaceUpdate, error) `json:"-"`
+	DocumentPurpose   *string                                                                                      `json:"document_purpose,omitempty"`
+	ProjectID         string                                                                                       `json:"project_id"`
+	DocumentID        *string                                                                                      `json:"document_id"`
+	DocumentPresent   bool                                                                                         `json:"-"`
+	BaseVersionID     *string                                                                                      `json:"base_version_id,omitempty"`
+	BasePresent       bool                                                                                         `json:"-"`
+	Intent            string                                                                                       `json:"intent"`
+	Prompt            string                                                                                       `json:"prompt,omitempty"`
+	BodyRef           *BodyRef                                                                                     `json:"body_ref,omitempty"`
+	PriorReferences   []domain.ExplanationReference                                                                `json:"explanation_references,omitempty"`
+	Title             string                                                                                       `json:"title,omitempty"`
+	ProviderID        string                                                                                       `json:"provider_id,omitempty"`
+	Model             string                                                                                       `json:"model,omitempty"`
+	Effort            string                                                                                       `json:"effort,omitempty"`
+	Sources           source.CaptureRequest                                                                        `json:"source_selection"`
+	FindingID         string                                                                                       `json:"finding_id,omitempty"`
+	FindingRevision   *int64                                                                                       `json:"expected_finding_revision,omitempty"`
+	scanID            string
+	retryDraft        string
+	retryETag         string
 }
 
 func encode(v any) []byte { b, _ := json.Marshal(v); return b }
@@ -96,6 +101,9 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		return domain.Response{}, e
 	}
 	body := map[string]any{"project_id": input.ProjectID, "document_id": input.DocumentID, "intent": input.Intent, "prompt_sha256": prompt.Hash, "prompt_byte_size": prompt.Size, "title": input.Title, "provider_id": input.ProviderID, "model": input.Model, "effort": input.Effort, "source_selection": input.Sources, "explanation_references": input.PriorReferences}
+	if input.WorkspaceUpdate != nil {
+		body["workspace_update"] = input.WorkspaceUpdate
+	}
 	if input.DocumentPurpose != nil {
 		body["document_purpose"] = *input.DocumentPurpose
 	}
@@ -113,6 +121,13 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 	}
 	if response, found, e := app.Replay(ctx, s.Store, gate.authority(), request); e != nil || found {
 		return response, e
+	}
+	// Trusted physical preparation is fresh-only and outside the writer. Its
+	// validator still rechecks current authority/binding in the admission tx.
+	if input.PrepareWorkspace != nil {
+		if e = input.PrepareWorkspace(ctx); e != nil {
+			return domain.Response{}, e
+		}
 	}
 	prompt, release, e := s.preparePrompt(ctx, token, key, input, prompt)
 	defer release()
@@ -159,7 +174,15 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		if e = app.AuthorizeTarget(tx, target); e != nil {
 			return nil, e
 		}
-		g := domain.GenerationIntent{ProjectNameSnapshot: project.Project.Name, ProjectID: input.ProjectID, DocumentID: input.DocumentID, Intent: input.Intent, Title: input.Title, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano)}
+		if input.WorkspaceUpdate != nil {
+			if input.ValidateWorkspace == nil {
+				return nil, domain.ErrDenied
+			}
+			if e = input.ValidateWorkspace(ctx, tx, input.WorkspaceUpdate); e != nil {
+				return nil, e
+			}
+		}
+		g := domain.GenerationIntent{WorkspaceUpdate: input.WorkspaceUpdate, ProjectNameSnapshot: project.Project.Name, ProjectID: input.ProjectID, DocumentID: input.DocumentID, Intent: input.Intent, Title: input.Title, CreatedAt: s.Now().UTC().Format(time.RFC3339Nano)}
 		for _, dst := range []*string{&g.JobID, &g.DraftID, &g.VersionID, &g.AllocatedDocumentID, &g.CaptureOperationID} {
 			*dst, e = service.NewID()
 			if e != nil {
@@ -203,6 +226,15 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 			}
 		} else if input.BaseVersionID != nil {
 			return nil, sec.ErrInvalid
+		}
+		if g.WorkspaceUpdate != nil {
+			if input.BindWorkspace == nil {
+				return nil, domain.ErrDenied
+			}
+			g.WorkspaceUpdate, e = input.BindWorkspace(ctx, tx, g)
+			if e != nil {
+				return nil, e
+			}
 		}
 		if input.DocumentPurpose != nil {
 			g.DocumentPurpose = *input.DocumentPurpose

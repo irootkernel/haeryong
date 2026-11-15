@@ -181,6 +181,10 @@ inventory remain retained through abandon, purge and restart. Personal Review
 is unchanged. Any actual malformed metadata/path/bytes failure remains precise;
 missing optional enrichment is a valid ordinary directory.
 
+## Trusted local candidate capture (TASK-011-02)
+
+[Profile-local authoring](local-authoring.md) reuses complete content sets, outside-writer metadata/manifest preparation and the existing draft/import publication engine. Typed local intents and `local_authoring` jobs account for zero-provider candidates. Pending document/base stay null in public candidate intent; the receipt's private allocation becomes the work association only in the first publication transaction. Ready local resubmission uses that candidate's original allocation/base/history, rather than another new-document admission. Opening baseline and intentionally submitted tree digests are separate. Receipt replay precedes new capture, stale-base handling and mutable-input reads. Existing source/finding generation guards are retained explicitly, with no missing-intent bypass.
+
 ## Purpose and project snapshot admission (TASK-011-01)
 
 The first accepted import normalization captures the selected project name and resolves optional `document.purpose`. A supplied purpose is semantic through the existing supplied-metadata digest; an omitted existing-document purpose inherits the captured published base. Receipt replay uses that original normalization. A distinct new operation captures the then-current name. Generated summaries/manifests retain these values without changing payload or supplied metadata bytes. Draft replacement retains its originating operation's project-name snapshot and, without explicit replacement metadata, its current candidate purpose. An explicit replacement purpose uses that replacement request's own metadata identity. Publication reuses the saved candidate and original target guards. See [metadata evidence](../testing/document-purpose.md).

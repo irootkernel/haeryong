@@ -923,6 +923,12 @@ scan_runs.report and jobs.result. Later owner work affects labelled current
 projection, never the stored terminal totals. ScanReport.provider_attempts
 remains an integer. See [Maintenance generation](testing/maintenance-generation.md).
 
+## Local authoring (TASK-011-02, schema revision 27)
+
+Append-only migration 27 adds `authoring_works` (stable project/work and nullable unique published document, CAS revision and typed private lease/install journal), `authoring_operations` (exact principal/receipt rediscovery), `authoring_staging` (temporary in-service capture set ownership, including empty interrupted captures), and `local_draft_intents` (mandatory non-provider job/draft/work plus original import allocation/base/authority). Startup validates their exact declarations. The existing draft/history tables retain immutable engine origin and optional current-byte provenance without changing historical rows. Local jobs never enter the provider dispatcher. First draft Publish finalizes the work/document association in the same transaction as the complete immutable version; no public reserved ID is introduced.
+
+Complete backups retain these SQLite records and existing draft/version object references. Unsaved workspace bytes are excluded. Restore rotates runtime/auth/control identity and preserves prior storage; explicit reopen uses authorized saved material with a fresh lease. Temporary in-service capture pins are released/discarded through existing ownership guards, including exclusive startup recovery; mutable open/conflicted roots and private displaced trees are retained separately for EPIC-009. [The contract](contracts/local-authoring.md) and [verification record](testing/local-authoring.md) own current behavior and execution limits.
+
 ## Purpose snapshots (TASK-011-01, schema revision 26)
 
 Append-only migration 26 adds nullable `document_versions.document_purpose` and `project_name_snapshot`. The former has the five-value SQL constraint; existing rows stay NULL. Startup validates the new declarations. Import receipt normalization and private generation intents save classification and the project name from their first accepted admission. Private drafts/history and immutable version manifests preserve these properties through replacement, publication and coherent copy/recovery. Existing project_id remains the sole association identity. No backfill, mutable-version update or second publication authority is introduced. See [current behavior and migration evidence](testing/document-purpose.md).

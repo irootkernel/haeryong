@@ -814,6 +814,8 @@ source. It distinguishes no completed set, prior complete plus failed attempt,
 inaccessible destination and actual isolated trial. It does not add a backup prerequisite.
 The earlier TASK-005-04 placeholder is superseded by the registry's widened purge_backup.
 
+POST /local/v1/authoring is the [trusted profile-local authoring interface](local-authoring.md), not a product/browser/remote endpoint. Its named launcher-only absolute-path response exception is excluded from generic operation receipts, jobs/events and generated-page access. Current owner and exact protected serving-profile/instance proofs remain required.
+
 POST /local/v1/copy-requests is protected loopback control, not a product/browser API.
 Profile discovery proof precedes submission; domain-separated HMAC binds nonce, exact
 body, bearer digest, operation ID, profile/library and daemon instance. The body carries

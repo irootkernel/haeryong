@@ -197,7 +197,7 @@ func (t *writeTx) CreateDraft(v domain.Draft) error {
 	if e != nil {
 		return e
 	}
-	if j.Kind != "generation" || j.State != "queued" || j.CancelRequested {
+	if ((v.Origin == "" && j.Kind != "generation") || (v.Origin == "local_authoring" && (j.Kind != "local_authoring" || v.Lineage != nil)) || (v.Origin != "" && v.Origin != "local_authoring")) || j.State != "queued" || j.CancelRequested {
 		return domain.ErrTransition
 	}
 	if _, e := t.Scope(v.ProjectID); e != nil {
@@ -248,7 +248,7 @@ func (t *writeTx) UpdateDraft(v domain.Draft, expected int64) error {
 	if expected != old.Revision {
 		return domain.ErrPrecondition
 	}
-	if old.ProjectID != v.ProjectID || old.JobID != v.JobID || old.AllocatedDocumentID != v.AllocatedDocumentID || old.Intent != v.Intent || old.CreatedAt != v.CreatedAt || !reflect.DeepEqual(old.Lineage, v.Lineage) || !reflect.DeepEqual(old.DocumentID, v.DocumentID) || !reflect.DeepEqual(old.BaseVersionID, v.BaseVersionID) {
+	if old.Origin != v.Origin || old.ProjectID != v.ProjectID || old.JobID != v.JobID || old.AllocatedDocumentID != v.AllocatedDocumentID || old.Intent != v.Intent || old.CreatedAt != v.CreatedAt || !reflect.DeepEqual(old.Lineage, v.Lineage) || !reflect.DeepEqual(old.DocumentID, v.DocumentID) || !reflect.DeepEqual(old.BaseVersionID, v.BaseVersionID) {
 		return domain.ErrInvalidTarget
 	}
 	allowed := old.State == "preparing" && (v.State == "ready" || v.State == "rejected" || v.State == "failed") || old.State == "ready" && (v.State == "ready" || v.State == "rejected" || v.State == "published")

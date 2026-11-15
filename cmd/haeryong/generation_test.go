@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -129,7 +132,7 @@ func startGenerationCLIApplication(t GinkgoTInterface, s service.Selection, unkn
 	imports := importer.New(store, auth, store, staging.New())
 	queries := query.New(store, auth, store)
 	driver := &generationCLIOutcome{store: store, unknown: unknown}
-	endpoint := &localcontrol.HTTP{Auth: auth, Product: func(origin string) (http.Handler, error) {
+	endpoint := &localcontrol.HTTP{Auth: auth, Authoring: &importer.Authoring{Core: imports}, Product: func(origin string) (http.Handler, error) {
 		profile, e := service.Load(s)
 		if e != nil {
 			return nil, e
@@ -539,4 +542,154 @@ var _ = It("T4R3CLI03 actual automatic launcher to workflow refusal releases onl
 	Expect(daemon.driver.calls.Load()).To(BeZero())
 	cli(t, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
 	daemon.wait(t)
+})
+
+func authoringGenerationRows(f commandFixture) map[string]int {
+	db, e := sql.Open("sqlite", "file:"+filepath.Join(f.selection.DataDir, "storage", "library.sqlite")+"?mode=ro")
+	Expect(e).To(Succeed())
+	defer db.Close()
+	out := map[string]int{}
+	for _, table := range []string{"jobs", "drafts", "provider_attempts", "generation_intents", "operation_receipts"} {
+		var n int
+		Expect(db.QueryRow("SELECT count(*) FROM " + table).Scan(&n)).To(Succeed())
+		out[table] = n
+	}
+	return out
+}
+
+func authoringGenerationPrior(f commandFixture, project string) string {
+	ctx := context.Background()
+	body := []byte("<html>immutable prior for current authority</html>")
+	target, _ := json.Marshal(map[string]any{"project_id": project, "document_id": nil})
+	r, e := f.imports.Create(ctx, f.token, newIDForCommand(GinkgoT()), importer.CreateRequest{Purpose: "result", InputMode: "directory", Target: target})
+	Expect(e).To(Succeed())
+	var accepted struct {
+		Upload string `json:"upload_id"`
+		Job    string `json:"job_id"`
+	}
+	Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
+	upload := accepted.Upload
+	hash := sha256.Sum256(body)
+	size := int64(len(body))
+	ack, e := f.imports.Put(ctx, f.token, upload, importer.Chunk{Path: "prior.html", Kind: "file", Hash: hex.EncodeToString(hash[:]), Length: &size, Final: true}, bytes.NewReader(body))
+	Expect(e).To(Succeed())
+	cp := ack.Checkpoint
+	cp.Generation++
+	cp.Complete = true
+	r, e = f.imports.Complete(ctx, f.token, upload, newIDForCommand(GinkgoT()), cp)
+	Expect(e).To(Succeed())
+	Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
+	Expect(f.imports.Process(ctx, accepted.Job)).To(Succeed())
+	r, e = f.imports.Import(ctx, f.token, newIDForCommand(GinkgoT()), importer.ImportRequest{UploadID: upload, ProjectID: project, DocumentPresent: true})
+	Expect(e).To(Succeed())
+	Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
+	Expect(f.imports.Process(ctx, accepted.Job)).To(Succeed())
+	job, e := f.store.Job(ctx, accepted.Job)
+	Expect(e).To(Succeed())
+	var result struct {
+		Document string `json:"document_id"`
+	}
+	Expect(json.Unmarshal(job.Result, &result)).To(Succeed())
+	return result.Document
+}
+
+var _ = Describe("Task01102 signed generation acknowledgement", Label("persistence"), func() {
+	for _, target := range []string{"pending", "document"} {
+		It("AWR01 "+target+" exact signed admission replay retains semantic and current-authority guards with zero Execute", func() {
+			ctx := context.Background()
+			f := newCommandFixture(GinkgoT())
+			profile, e := service.Load(f.selection)
+			Expect(e).To(Succeed())
+			health, e := f.store.Health(ctx)
+			Expect(e).To(Succeed())
+			project := health.Library.UnfiledProjectID
+			var document *string
+			if target == "document" {
+				id := authoringGenerationPrior(f, project)
+				document = &id
+			}
+			checkout := GinkgoT().TempDir()
+			a := &importer.Authoring{Core: f.imports, Profile: profile, Instance: newIDForCommand(GinkgoT())}
+			open, e := a.Request(ctx, f.token, newIDForCommand(GinkgoT()), checkout, importer.AuthoringRequest{Action: "open", ProjectID: project, DocumentID: document})
+			Expect(e).To(Succeed())
+			var view importer.AuthoringView
+			Expect(json.Unmarshal(open.Body, &view)).To(Succeed())
+			root := view.AbsolutePath
+			release, e := a.Request(ctx, f.token, newIDForCommand(GinkgoT()), checkout, importer.AuthoringRequest{Action: "release", WorkID: view.WorkID, Precondition: &view.Precondition})
+			Expect(e).To(Succeed())
+			Expect(json.Unmarshal(release.Body, &view)).To(Succeed())
+			path, skill, e := skills.Materialize(GinkgoT().TempDir())
+			Expect(e).To(Succeed())
+			g := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: path, SkillSHA: skill.SHA256, SkillVersion: skill.Version}, codex.SemanticRequestSHA)
+			endpoint := &localcontrol.HTTP{Auth: f.auth, Authoring: a, AuthoringGenerate: func(c context.Context, token, key string, local localcontrol.AuthoringInvocation) (domain.Response, error) {
+				return authoringGeneration(c, a, g, token, key, local)
+			}}
+			identity := service.Identity{InstanceID: a.Instance, LibraryID: profile.LibraryID, ProfileID: profile.ProfileID, API: service.APIVersion, Storage: service.StorageState{Ready: true}}
+			identity, e = endpoint.Start(ctx, profile, identity, 0, func() {})
+			Expect(e).To(Succeed())
+			DeferCleanup(func() { Expect(endpoint.Close(ctx)).To(Succeed()); Expect(<-endpoint.Done()).To(Succeed()) })
+			body := map[string]any{"project_id": project, "document_id": document, "intent": "draft", "provider_id": "codex", "prompt": "offline queued local admission", "source_selection": map[string]any{"selections": []any{}}}
+			raw, e := json.Marshal(body)
+			Expect(e).To(Succeed())
+			in := localcontrol.AuthoringInvocation{Request: importer.AuthoringRequest{Action: "generate", WorkID: view.WorkID, Precondition: &view.Precondition}, InvocationCheckout: checkout, Generation: raw}
+			call := func(key string, request localcontrol.AuthoringInvocation) (json.RawMessage, error) {
+				return localcontrol.AuthoringCall(ctx, profile, identity, f.token, key, request)
+			}
+			before := authoringGenerationRows(f)
+			// Fresh admission must still inspect the complete physical baseline.
+			Expect(os.WriteFile(filepath.Join(root, "unexpected.txt"), []byte("retain"), 0600)).To(Succeed())
+			_, e = call(newIDForCommand(GinkgoT()), in)
+			Expect(e).To(HaveOccurred())
+			Expect(authoringGenerationRows(f)).To(Equal(before))
+			Expect(os.Remove(filepath.Join(root, "unexpected.txt"))).To(Succeed())
+			key := newIDForCommand(GinkgoT())
+			first, e := call(key, in)
+			Expect(e).To(Succeed())
+			admitted := authoringGenerationRows(f)
+			Expect(admitted["jobs"]).To(Equal(before["jobs"] + 1))
+			Expect(admitted["drafts"]).To(Equal(before["drafts"] + 1))
+			Expect(admitted["provider_attempts"]).To(Equal(before["provider_attempts"]))
+			// The first admission has advanced its own work revision. Later edits
+			// do not turn an exact acknowledgement retry into fresh admission.
+			Expect(os.WriteFile(filepath.Join(root, "after-admission.txt"), []byte("retain later edit"), 0600)).To(Succeed())
+			replay, replayError := call(key, in)
+			AddReportEntry("signed generation replay", map[string]any{"first_admitted": true, "retry_accepted": replayError == nil, "rows_before_retry": admitted, "rows_after_retry": authoringGenerationRows(f)})
+			Expect(replayError).To(Succeed())
+			Expect(replay).To(Equal(first))
+			for field, changed := range map[string]any{"prompt": "changed prompt", "title": "changed title", "model": "changed model", "effort": "high", "document_purpose": "plan"} {
+				copyBody := map[string]any{}
+				for k, v := range body {
+					copyBody[k] = v
+				}
+				copyBody[field] = changed
+				other := in
+				other.Generation, e = json.Marshal(copyBody)
+				Expect(e).To(Succeed())
+				_, e = call(key, other)
+				Expect(e).To(HaveOccurred(), field+" cannot replay another semantic request")
+			}
+			changed := in
+			changedPrecondition := view.Precondition
+			changedPrecondition.Digest = strings.Repeat("a", 64)
+			changed.Request.Precondition = &changedPrecondition
+			_, e = call(key, changed)
+			Expect(e).To(HaveOccurred())
+			_, e = call(newIDForCommand(GinkgoT()), in)
+			Expect(e).To(HaveOccurred(), "stale admission cannot create another job")
+			Expect(authoringGenerationRows(f)).To(Equal(admitted))
+			if document != nil {
+				Expect(f.store.Write(ctx, func(tx app.WriteTx) error { return tx.TestTrashDocument(*document) })).To(Succeed())
+				_, e = call(key, in)
+				Expect(e).To(HaveOccurred(), "current hidden target must refuse receipt recovery")
+			}
+			_, e = f.auth.Revoke(ctx, f.token, "")
+			Expect(e).To(Succeed())
+			_, e = call(key, in)
+			Expect(e).To(HaveOccurred(), "revoked owner cannot recover a receipt")
+			Expect(authoringGenerationRows(f)).To(Equal(admitted))
+			later, e := os.ReadFile(filepath.Join(root, "after-admission.txt"))
+			Expect(e).To(Succeed())
+			Expect(string(later)).To(Equal("retain later edit"))
+		})
+	}
 })

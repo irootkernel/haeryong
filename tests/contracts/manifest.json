@@ -71,13 +71,18 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 257931,
-      "sha256": "4a9d0553fb01eccf8ed8e9ba2912dba65c0c4945bae2ed8d09d3f60a5758753a"
+      "bytes": 258056,
+      "sha256": "fc1fffc88f920bbe04afc50a3c6a60249886cd628fa65c8ccba691291280342d"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",
       "bytes": 3778,
       "sha256": "b566bc11f9a6de84cd0f6a47fb62b9c3aeab35a64c11bedf421f6774ee792745"
+    },
+    {
+      "path": "tests/contracts/test_authoring_contracts.py",
+      "bytes": 1344,
+      "sha256": "ec92c44f5258225c0a17c8c0337fa69cb35ff1e8e65ffbe2a108da846352163e"
     },
     {
       "path": "tests/contracts/test_backlink_contracts.py",
@@ -121,8 +126,8 @@
     },
     {
       "path": "tests/contracts/test_search_contracts.py",
-      "bytes": 5379,
-      "sha256": "33e886c08031df850b31cddae43d10e3da1e5315a3023cc8dde7d9517b461281"
+      "bytes": 5400,
+      "sha256": "a0d1efbca5f9a724823e3be35ed200faa63571593bacd79bbcca5a55b0f82736"
     },
     {
       "path": "tests/fixtures/annotations/conflict.json",

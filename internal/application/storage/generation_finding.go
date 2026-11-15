@@ -110,6 +110,13 @@ func GuardGenerationLinkAuthority(tx WriteTx, g domain.GenerationIntent, scope d
 // GuardGenerationPublication retains generation authority independently of the
 // separate publisher's current draft.publish grant.
 func GuardGenerationPublication(tx WriteTx, d domain.Draft) error {
+	if d.Origin == "local_authoring" {
+		_, err := LocalCandidateIntent(tx, d)
+		return err
+	}
+	if d.Origin != "" {
+		return domain.ErrInvalidTarget
+	}
 	g, err := tx.GenerationIntent(d.JobID)
 	if err != nil {
 		return err

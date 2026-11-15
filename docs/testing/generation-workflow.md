@@ -932,6 +932,10 @@ already performed.
 Any subsequent factual/lifecycle overlay has its own exact approval, affected
 documentation and whitespace checks, and candidate-applicability assessment; it
 does not repeat common or expand the scope of earlier provider/client evidence.
+## Task02 local workspace consumer
+
+[Local authoring verification](local-authoring.md) separately exercises admission-captured existing-work updates, positive-drain consumer guards, guarded complete-tree materialization, acknowledgement recovery and late-edit refusal over synthetic offline output. Its later signed-local correction also checks verified queued HTTP202 delivery and canonical same-key replay before mutable physical admission, with changed semantic requests and current authority loss still refused. That queued-admission proof runs no dispatcher or provider Execute. Managed native CWD/result/skill roots and older admitted guidance identities remain unchanged. This consumer creates no Execute or publication; actual interactive/standalone host and semantic qualification retains TASK-011-04/05 ownership. Original Task04/05 real-provider and current-candidate evidence keeps its individual applicability.
+
 Task04's three historical technical assessments and Task05's two remain intact;
 no review budget is reset by this correction. TASK-006-06 retains the assembled
 live workflow, matched C01 request, real pinned-region question and fault/allowance

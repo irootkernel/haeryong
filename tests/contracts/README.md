@@ -264,3 +264,15 @@ maintenance fixture and supplemental semantic cases distinguish unknown legacy
 measurements, current versus frozen totals, closed controls and explicit nullable
 new-document bases. They are pure contract assertions, not provider or failed-
 draft production evidence.
+
+## Profile-local authoring provenance (TASK-011-02)
+
+This additive revision selects the twelfth `job.kind`, `local_authoring`, and
+optional closed draft `candidate_origin` values `local_authoring` and
+`owner_replacement`. Historical omitted origins retain their original meaning.
+The added integration fixture checks closed provenance, embedded enum parity
+and rejection of internal workspace intent on the public generation request.
+It does not simulate writer leases, provider drain or publication authorization.
+Runtime schema1.0/APIv1 and the original C1–C5 cases remain unchanged. The selected
+manifest adds this test and refreshes the schema/closed-enum-test exact digests;
+actual service/process/recovery proof remains in the Task02 verification record.

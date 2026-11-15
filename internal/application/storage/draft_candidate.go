@@ -58,12 +58,21 @@ func DraftCandidateLifecycle(tx WriteTx, d domain.Draft) (map[string]int64, erro
 	if d.DocumentID != nil {
 		ids[*d.DocumentID] = true
 	}
-	g, err := tx.GenerationIntent(d.JobID)
-	if err != nil {
-		return nil, err
-	}
-	for _, ref := range g.PriorReferences {
-		ids[ref.DocumentID] = true
+	if d.Origin == "local_authoring" {
+		if _, err := LocalCandidateIntent(tx, d); err != nil {
+			return nil, err
+		}
+	} else {
+		if d.Origin != "" {
+			return nil, domain.ErrInvalidTarget
+		}
+		g, err := tx.GenerationIntent(d.JobID)
+		if err != nil {
+			return nil, err
+		}
+		for _, ref := range g.PriorReferences {
+			ids[ref.DocumentID] = true
+		}
 	}
 	if d.Lineage != nil {
 		link, err := tx.GenerationLink(d.JobID)

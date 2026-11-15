@@ -10,6 +10,7 @@
 | [HTTP API](http-api.md) | Endpoint catalog, transport behavior and references to the canonical shared/import contracts |
 | [Authentication](authentication.md) | One-owner pairing, remembered revocable bearer sessions, configured origins and managed workflow credentials |
 | [Viewer](viewer-protocol.md) | Multi-page navigation, on-demand HTML/JavaScript/module/worker loading, host separation and automatic large-context transfer |
+| [Local authoring](local-authoring.md) | Trusted profile-local binding, lease, direct-tree capture, guarded materialization and recovery |
 | [CLI](cli.md) | Human/agent workflows, operation recovery, scoped portable export and machine-readable output |
 | [Jobs and events](jobs-events.md) | Durable state, provider ambiguity, event recovery and findings |
 | [AI adapter](ai-adapter.md) | Provider capabilities and source-grounded output |

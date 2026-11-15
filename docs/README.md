@@ -104,7 +104,7 @@ The owner explicitly waived creation of a separate execution dossier for EPIC-00
 - **11 sequential Epics, 66 task specifications.** Complete the current Epic's exit gate before starting the next one. Task count follows required outcomes, with no fixed six-task rule. EPIC-001 includes a cheap reader-task checkpoint and a real-project usefulness spike before contract freeze, followed by actual-use checkpoints as features arrive.
 - **Stage A:** EPIC-001 through EPIC-007, connected reader including authenticated remote web access.
 - **Stage B:** EPIC-008, manual AI maintenance.
-- **Planned authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms; all new capabilities and actual-host plan-approval/execution-mode proof remain unimplemented.
+- **Planned authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms. Task01 metadata and the Task02 local runtime are described in their current records; purpose discovery/UI, owned-guidance extension and actual-host composition retain their ordered owners.
 - **Stage C:** EPIC-009, periodic maintenance and explicitly enabled retention execution.
 - **Release gate:** EPIC-010, integrated verification and distribution.
 
@@ -514,6 +514,10 @@ released production/preview observations and actual native chooser/Replace.
 Controlled partial browser reads, explicit publication, normal successor cleanup
 and final independent criterion judgment retain their separate scope. This entry records no member,
 Epic or whole Stage B acceptance.
+
+## Profile-local authoring (TASK-011-02)
+
+[The local authoring contract](contracts/local-authoring.md) describes stable direct payload roots, exact work/document/receipt selection, released cooperating leases, guarded snapshots/materialization and the trusted-local-launcher-only path exception. [Its evidence record](testing/local-authoring.md) separates actual offline DB/filesystem/public CLI and protected-restore checks from later interactive host, owned-skill and whole-Epic qualification. Saving a candidate executes no provider and never publishes.
 
 ## Document purpose metadata (TASK-011-01)
 

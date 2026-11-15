@@ -11,7 +11,11 @@ and [requirements](../requirements.md#planned-purpose-aware-authoring).
 
 The Epic is in progress. TASK-011-01 completes its bounded metadata delivery,
 with actual checks and qualifications in [document-purpose evidence](../testing/document-purpose.md).
-Tasks02–05 remain planned; this dossier itself passes no product gate. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
+TASK-011-02 completes its bounded stable-workspace/update/recovery delivery,
+with original failures, complete checks and qualification limits in
+[local-authoring evidence](../testing/local-authoring.md). Tasks03–05 remain
+planned; Task03 follows Task02's verified normal completion commit/native handoff.
+This dossier itself passes no product gate. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
 and its [accepted gate](../testing/epic-008-maintenance-gate.md) retain their original
 qualifications. Execution rechecks that predecessor at its committed revision.
 
@@ -25,7 +29,7 @@ adds no second acceptance engine.
 | Owner | Required outcome and canonical handoff | Original assertions |
 | --- | --- | --- |
 | [Task01](../tasks/EPIC-011/TASK-011-01.md) | Purpose/project-name snapshots, admission identity and compatibility; [package](../contracts/package.md), [schemas](../contracts/schema-registry.md), [import](../contracts/import-workflow.md), [data model](../data-model.md) | T-011-01-01 through T-011-01-04 |
-| [Task02](../tasks/EPIC-011/TASK-011-02.md) | Stable local binding, pending first publication, lease/takeover, guarded complete-tree submission/materialization and recovery; [CLI](../contracts/cli.md), [AI adapter](../contracts/ai-adapter.md), [generation](../testing/generation-workflow.md), [maintenance generation](../testing/maintenance-generation.md), [architecture](../architecture.md) | T-011-02-01 through T-011-02-07 |
+| [Task02](../tasks/EPIC-011/TASK-011-02.md) | Stable local binding, pending first publication, lease/takeover, guarded complete-tree submission/materialization and recovery; [local contract](../contracts/local-authoring.md), [evidence](../testing/local-authoring.md), [CLI](../contracts/cli.md), [AI adapter](../contracts/ai-adapter.md), [generation](../testing/generation-workflow.md), [maintenance generation](../testing/maintenance-generation.md), [architecture](../architecture.md) | T-011-02-01 through T-011-02-07 |
 | [Task03](../tasks/EPIC-011/TASK-011-03.md) | Historical-purpose filtering before counts/cursors, metadata presentation and transport parity; [HTTP](../contracts/http-api.md), [screens](../ui/screens.md), [flows](../ui/flows.md) | T-011-03-01 through T-011-03-04 |
 | [Task04](../tasks/EPIC-011/TASK-011-04.md) | One owned guidance identity across managed/Aquarium/standalone routes, purpose writing criteria and approved actual-host execution route; [AI adapter](../contracts/ai-adapter.md), [package](../contracts/package.md) | T-011-04-01 through T-011-04-05 |
 | [Task05](../tasks/EPIC-011/TASK-011-05.md) | Real authoring/revision, semantic/reader and fault/recovery composition; [knowledge quality](../testing/knowledge-quality.md), [testing profile](../testing/epic-harmony-verification-profile.md), [common test contract](../../TESTING.md) | T-011-05-01 through T-011-05-05 |
@@ -67,6 +71,14 @@ reader/semantic and browser/native observations retain their separate scope.
 Unsaved mutable workspace bytes remain outside the coherent-backup guarantee;
 protected restore invalidates open leases and physical handles. No runtime
 schema, API or skill support is advertised before its implementing delivery.
+
+The Task02 handoff supplies stable work/document/receipt identity, pending first
+publication, cooperating lease/takeover, explicit saved recovery and honest
+non-provider candidates through the existing engines. Task03 owns purpose
+filtering/counts/cursors and metadata presentation; Tasks04/05 retain actual
+owned-guidance/host and assembled authoring/reader/semantic qualification. The
+original whole-parent future obligations remain unverified by Task02's member
+completion. No normal completion commit or native finalization is asserted here.
 
 [EPIC-009](../epics/EPIC-009.md) receives binding/recovery contracts and must exclude
 open/conflicted authoring work from generic abandoned-attempt cleanup until its

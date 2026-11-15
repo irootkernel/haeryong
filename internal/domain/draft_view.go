@@ -7,6 +7,7 @@ import (
 )
 
 type DraftView struct {
+	CandidateOrigin     string        `json:"candidate_origin,omitempty"`
 	DocumentPurpose     string        `json:"document_purpose,omitempty"`
 	ProjectNameSnapshot string        `json:"project_name_snapshot,omitempty"`
 	ID                  string        `json:"draft_id"`
@@ -29,6 +30,10 @@ type DraftView struct {
 
 func ViewDraft(d Draft) DraftView {
 	v := DraftView{ID: d.ID, ProjectID: d.ProjectID, DocumentID: d.DocumentID, BaseVersionID: d.BaseVersionID, JobID: d.JobID, State: d.State, Intent: d.Intent, Revision: d.Revision, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, PayloadSHA: draftString(d.PayloadSHA), MetadataSHA: draftString(d.MetadataHash), PublishedVersionID: draftString(d.PublishedVersionID), FailureReason: draftString(d.FailureReason)}
+	v.CandidateOrigin = d.ContentOrigin
+	if v.CandidateOrigin == "" && d.Origin == "local_authoring" {
+		v.CandidateOrigin = "local_authoring"
+	}
 	v.Lineage = d.Lineage
 	v.DocumentPurpose = d.DocumentPurpose
 	v.ProjectNameSnapshot = d.ProjectNameSnapshot

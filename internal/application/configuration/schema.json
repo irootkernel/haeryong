@@ -97,6 +97,7 @@
       "cancelled"
     ],
     "job.kind": [
+      "local_authoring",
       "upload_seal",
       "import",
       "generation",

@@ -77,7 +77,7 @@ A stored default value remains an existing resource with its actual validator.
 | draft.action | `reject`, `replace` |
 | finding.decision | `approve`, `reject` |
 | job.state | `queued`, `running`, `paused`, `interrupted`, `reconciling`, `cancelling`, `completed`, `failed`, `cancelled` |
-| job.kind | `upload_seal`, `import`, `generation`, `question`, `scan`, `maintenance`, `lifecycle`, `backup`, `export`, `derived_index`, `restore` |
+| job.kind | `local_authoring`, `upload_seal`, `import`, `generation`, `question`, `scan`, `maintenance`, `lifecycle`, `backup`, `export`, `derived_index`, `restore` |
 | job.resume.decision | `reconcile_only`, `continue`, `retry`; request includes expected_attempt_generation and the job ETag |
 | job_item.state | `pending`, `running`, `completed`, `skipped`, `blocked`, `failed`, `cancelled`; skipped/blocked items retain their exact coverage reason |
 | provider_attempt.dispatch_state | `prepared`, `dispatching`, `running`, `result_saved`, `failed`, `cancelled`, `outcome_unknown` |
@@ -140,6 +140,8 @@ Review, Revisit, notes, reading-position, page-position and reader-preference wr
 | any action after purge | No resurrection. Authorized historical reads may return a minimal tombstone. |
 
 Lifecycle is document-level in v1. Purging a document covers its eligible versions/derivatives; independent version purge and project-wide cascading deletion are not v1 operations. An intentional new explanation uses a new document identity. No-op plan replay returns the original receipt, not a newly authorized destructive action.
+
+Optional draft `candidate_origin` is `local_authoring` or `owner_replacement`; omitted historical producer values remain unchanged. A `local_authoring` job has a mandatory typed local intent and zero provider attempts, never a fabricated GenerationIntent. [The local authoring contract](local-authoring.md) owns its profile-local-only issuance/lease/precondition and pathless public receipt shapes. Managed/finding origins retain their independent guards.
 
 Drafts transition preparing -> ready/failed/rejected and ready -> published/rejected. PATCH draft action reject is allowed while preparing/ready, requires its ETag and fences any linked preparation job before a late result can replace the decision. PATCH action replace is ready-only and adopts a sealed result whose draft_id, project and document intent match that exact draft under [purpose/target authority](import-workflow.md#purpose-target-and-authority). Optional metadata_ref matches the draft_replace action, draft and consuming operation. Replacement retains draft/base identity and prior candidate history while creating a new revision; no upload is rebound. Publication remains a separate explicit operation. Published drafts refer to their immutable publication and cannot be edited. Retry of failed/rejected work creates a new linked draft/job. Publication with a stale base_version_id returns VERSION_CONFLICT and leaves the draft ready for explicit resolution.
 

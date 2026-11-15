@@ -97,7 +97,11 @@ type DraftLaunch struct {
 	ExplicitETag string `json:"explicit_etag,omitempty"`
 }
 
+type AuthoringLaunch struct {
+	Selectors json.RawMessage `json:"selectors"`
+}
 type Journal struct {
+	Authoring     *AuthoringLaunch  `json:"authoring,omitempty"`
 	Question      *QuestionLaunch   `json:"question,omitempty"`
 	Draft         *DraftLaunch      `json:"draft,omitempty"`
 	Generation    *GenerationLaunch `json:"generation,omitempty"`

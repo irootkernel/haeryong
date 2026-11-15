@@ -376,6 +376,10 @@ quality/corpus reuse supplies no new semantic verdict or whole Stage B claim.
 At the implementation and observation checkpoint above, no physical-device,
 member/Epic acceptance, native lifecycle advancement or commit was asserted.
 
+## Task02 local candidate composition
+
+[Local authoring verification](local-authoring.md) adds explicit provider-less candidates and an owner-local complete replacement consumer of the existing draft engine. The original GDF/GHTTPGEN/T806C01 selected regression and Task02 AW16 preserve exact finding lineage, current owner decision/permission/lifecycle/base guards, immutable candidate history and zero-repeat saved work. New local candidate admission has typed local intent and no fabricated provider attempt or GenerationIntent. This offline composition does not replace any original Stage B real-provider, semantic, UI or native qualification below.
+
 ## Bounded member completion
 
 The bounded TASK-008-06 delivery is complete under delegated member acceptance

@@ -620,6 +620,10 @@ request; explicit origin revision/document/version/depth/source mode are require
 This does not add content draft publication or a force option. See
 [finding decision evidence](../testing/finding-decisions.md).
 
+## Trusted local authoring (TASK-011-02)
+
+[Profile-local authoring](local-authoring.md) owns the implemented `authoring open/show/submit/release/takeover/reopen/generate/materialize` commands, protected once-generated or explicit operation keys, per-verb consumed flags, exact selection/precondition inputs and the named trusted-local-launcher-only absolute-path exception. It requires the already ready serving profile and remembered owner; `--endpoint` is refused. Saving a local candidate performs no provider Execute and does not Publish. Public receipt recovery remains pathless. Remote clients keep their existing streamed routes.
+
 ## Document purpose metadata (TASK-011-01)
 
 `import --metadata PATH` accepts optional `document.purpose`; `generate --request-file PATH` and linked draft retry retain optional `document_purpose`. Existing `documents show ID --version ID` returns the version's optional purpose and producing-time project-name snapshot. Draft show/history return the same candidate properties. Names are captured by the service, not supplied by a CLI flag or local path. Legacy omitted values remain readable; purpose search/filter controls retain TASK-011-03 ownership. See [metadata proof and limits](../testing/document-purpose.md).

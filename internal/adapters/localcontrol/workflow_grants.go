@@ -17,6 +17,7 @@ import (
 	"time"
 
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
@@ -132,6 +133,14 @@ func workflowFailure(e error) domain.Response {
 		code, status = "PRECONDITION_FAILED", 412
 	case errors.Is(e, domain.ErrConflict):
 		code, status = "OPERATION_CONFLICT", 409
+	case errors.Is(e, importer.ErrVersionConflict):
+		code, status = "VERSION_CONFLICT", 409
+	case errors.Is(e, domain.ErrReconciliation):
+		code, status = "OPERATION_RECONCILIATION_REQUIRED", 409
+	case errors.Is(e, importer.ErrPackageInvalid):
+		code, status = "PACKAGE_INVALID", 422
+	case errors.Is(e, domain.ErrContentIntegrity):
+		code, status = "CONTENT_INTEGRITY_ERROR", 503
 	case errors.Is(e, sec.ErrInvalid), errors.Is(e, domain.ErrInvalidTarget):
 		code, status = "INVALID_REQUEST", 400
 	}
@@ -205,6 +214,9 @@ func RevokeWorkflowGrantResult(ctx context.Context, p service.Profile, id servic
 	return domain.Response{Status: 200, Body: raw}, e
 }
 func workflowCall(ctx context.Context, p service.Profile, id service.Identity, owner, method, path, key string, body []byte) ([]byte, error) {
+	return workflowCallTimeout(ctx, p, id, owner, method, path, key, body, 5*time.Second)
+}
+func workflowCallTimeout(ctx context.Context, p service.Profile, id service.Identity, owner, method, path, key string, body []byte, timeout time.Duration, accepted ...int) ([]byte, error) {
 	if _, e := Verify(ctx, p, id); e != nil {
 		return nil, e
 	}
@@ -232,7 +244,7 @@ func workflowCall(ctx context.Context, p service.Profile, id service.Identity, o
 	}
 	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
 	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(request)
 	if e != nil {
 		return nil, e
@@ -245,7 +257,11 @@ func workflowCall(ctx context.Context, p service.Profile, id service.Identity, o
 	if len(response.Header.Values("X-Haeryong-Proof")) != 1 || !hmac.Equal([]byte(response.Header.Get("X-Haeryong-Proof")), []byte(workflowResponseProof(p, nonce, response.StatusCode, raw))) {
 		return nil, errors.New("local workflow response not verified")
 	}
-	if response.StatusCode != 200 {
+	success := response.StatusCode == http.StatusOK
+	for _, status := range accepted {
+		success = success || response.StatusCode == status
+	}
+	if !success {
 		var failure struct {
 			Error struct {
 				Code string `json:"code"`

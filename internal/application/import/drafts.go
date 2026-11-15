@@ -177,7 +177,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		return response, e
 	}
 	var d domain.Draft
-	var g domain.GenerationIntent
+	var admission domain.ImportIntent
 	var metadata domain.Object
 	e = s.Store.Write(ctx, func(tx app.WriteTx) error {
 		var e error
@@ -194,7 +194,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		if e = app.GuardGenerationPublication(tx, d); e != nil {
 			return e
 		}
-		g, e = tx.GenerationIntent(d.JobID)
+		admission, e = draftImport(tx, d)
 		if e != nil {
 			return e
 		}
@@ -221,7 +221,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		return domain.Response{}, e
 	}
 	defer s.releaseMetadataPreparation(preparation)
-	i := generationImport(g)
+	i := admission
 	i.DocumentPurpose, i.ProjectNameSnapshot = d.DocumentPurpose, d.ProjectNameSnapshot
 	i.JobID = preparation
 	i.ContentSetID = d.ContentSetID
@@ -271,7 +271,7 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		if e = app.GuardGenerationPublication(tx, current); e != nil {
 			return domain.Response{}, e
 		}
-		base, e := generationBaseCurrent(tx, g)
+		base, e := draftBaseCurrent(tx, admission)
 		if e != nil {
 			return domain.Response{}, e
 		}
@@ -283,6 +283,26 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 		}
 		if e = tx.FinalizeImport(i, v); e != nil {
 			return domain.Response{}, e
+		}
+		workID, err := draftAuthoringWork(tx, current)
+		if err != nil {
+			return domain.Response{}, err
+		}
+		if workID != "" {
+			w, err := tx.AuthoringWork(workID)
+			if err != nil {
+				return domain.Response{}, err
+			}
+			if w.DraftID != current.ID || value(w.DocumentID) != value(current.DocumentID) {
+				return domain.Response{}, domain.ErrPrecondition
+			}
+			if w.DocumentID == nil {
+				w.DocumentID = strptr(v.DocumentID)
+			}
+			w.BaseVersionID = strptr(v.ID)
+			if err = tx.PutAuthoringWork(w, w.Revision); err != nil {
+				return domain.Response{}, err
+			}
 		}
 		current.State = "published"
 		current.PublishedVersionID = v.ID
@@ -308,7 +328,7 @@ func (s *Service) ReplaceDraft(ctx context.Context, token, key, id, etag, upload
 		return domain.Response{}, sec.ErrInvalid
 	}
 	var d domain.Draft
-	var g domain.GenerationIntent
+	var admission domain.ImportIntent
 	var u domain.Upload
 	var payload string
 	var metadata domain.Object
@@ -387,7 +407,7 @@ func (s *Service) ReplaceDraft(ctx context.Context, token, key, id, etag, upload
 			}
 		}
 		d = current
-		g, e = tx.GenerationIntent(d.JobID)
+		admission, e = draftImport(tx, d)
 		return e
 	}
 	if e := s.Store.Write(ctx, func(tx app.WriteTx) error { return inspect(tx, false) }); e != nil {
@@ -425,7 +445,7 @@ func (s *Service) ReplaceDraft(ctx context.Context, token, key, id, etag, upload
 	if e != nil {
 		return domain.Response{}, e
 	}
-	i := generationImport(g)
+	i := admission
 	i.DocumentPurpose, i.ProjectNameSnapshot = d.DocumentPurpose, d.ProjectNameSnapshot
 	i.JobID = preparation
 	i.VersionID = version
@@ -458,6 +478,7 @@ func (s *Service) ReplaceDraft(ctx context.Context, token, key, id, etag, upload
 		if _, e := tx.CancelJob(d.JobID); e != nil {
 			return domain.Response{}, e
 		}
+		d.ContentOrigin = "owner_replacement"
 		d.ProposedVersionID = v.ID
 		d.ContentSetID = v.ContentSetID
 		d.PayloadSHA = v.PayloadSHA

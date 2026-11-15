@@ -17,6 +17,7 @@ type GenerationInvocation struct {
 // GenerationIntent owns the deterministic application of a saved directory.
 // The existing job and provider attempt still own execution and uncertainty.
 type GenerationIntent struct {
+	WorkspaceUpdate                                  *WorkspaceUpdate
 	DocumentPurpose, ProjectNameSnapshot             string
 	JobID, ProjectID, AllocatedDocumentID, VersionID string
 	DocumentID                                       *string
@@ -57,6 +58,8 @@ type GenerationReference struct {
 // Draft is a whole unpublished candidate. DocumentID preserves explicit new-
 // document intent; AllocatedDocumentID is private until publication.
 type Draft struct {
+	ContentOrigin                           string // Current saved bytes: local_authoring or owner_replacement; absent legacy means original producer.
+	Origin                                  string // Empty means the original managed generation origin.
 	DocumentPurpose, ProjectNameSnapshot    string
 	ID, ProjectID, JobID, ProposedVersionID string
 	DocumentID, BaseVersionID               *string
