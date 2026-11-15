@@ -21,6 +21,18 @@ service-recovery retry. Replayed accepted decisions still use their original key
 
 ## Global behavior
 
+TASK-011-03 adds authenticated `documents list` with optional `--project`,
+`--lifecycle active|archived`, `--review reviewing|updated_since_review`,
+`--revisit true|false`, `--document-purpose`, `--cursor` and `--limit`.
+`search` accepts the same optional `--document-purpose` beside its existing
+project/lifecycle/version/kind filters. Values are the five stored purposes or the
+`unclassified` selector. Omission selects all purposes; supplied empty/unknown
+values fail rather than broadening the read. Read commands retain normal selected
+profile, protected credential and closed-flag behavior. Returned DTOs and cursor
+meaning match HTTP. No local authoring path or new mutation is exposed by these
+discovery commands.
+
+
 Support --profile, --endpoint, --json, --no-input and explicit credential selection from protected storage. Never accept raw long-lived tokens in argv or infer owner authority from a flag. JSON has stable data/error/request fields; diagnostics go to stderr. --no-input honors remembered configuration and an explicitly chosen plan; it never silently expands scope or approves a new destructive/uncertain retry decision. Unimplemented capabilities fail visibly.
 
 Every command mapped to a K operation in HTTP accepts --operation-id. For a composite command it identifies only the final requested domain operation: import maps it to POST /imports, not to upload creation or completion. Preparation requests use automatically generated, distinct persisted keys and a caller-side progress journal under [composite operation IDs](import-workflow.md#composite-operation-ids-and-recovery). For its owning request, the value is exactly the HTTP Idempotency-Key and receipt operation_id, using the registry's unquoted lowercase canonical UUID syntax. Invalid/quoted IDs fail as invalid input; the CLI does not remove quotes or silently substitute another ID. When omitted, generate an ID once, record it with the pending normalized request in protected caller-profile state before submission and return it in machine output. Preserve it for transport retries. A later recovery invocation uses that same ID and original semantic preconditions; a new ID denotes deliberately new work. Do not regenerate an ID on timeout or silently replace a stale expected revision. An identical concurrently pending operation returns 202 with operation_id/state accepted/operation_url; poll that operation without issuing new work. A pending reservation is distinct from unknown external execution. A committed 202 receipt identifies job creation, and the CLI follows job state separately.
@@ -48,6 +60,7 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong package validate PATH | Stream a directory, ZIP or single file into validation; optional --metadata PATH, no required author manifest or size/count cap |
 | haeryong uploads list/show/resume/abandon | Discover owner-visible pending uploads even after a lost ID/originating credential; inspect bytes/activity/purpose/exact target/reusable/reasons/pins. resume ID --input PATH verifies the original binding/checkpoints and reconciles or completes that upload; abandon uses the existing K operation |
 | haeryong import PATH --operation-id ID | Import the complete selected directory/ZIP/file with automatic resumable transport, inventory and missing service IDs; optional --project, --document or --new-document, --base-version and --metadata; stale base returns VERSION_CONFLICT, changed content under an existing explicit version ID returns IMMUTABLE_VERSION_CONFLICT |
+| haeryong documents list --document-purpose plan | Eligible summaries with project/lifecycle/personal filters and cursor pagination |
 | haeryong documents show ID --version ID | Exact result-directory metadata, page/file listing links, source basis and individual resource validators |
 | haeryong files list --version ID | Cursor/stream every selected entry, optionally scoped to a subdirectory or preview type |
 | haeryong files get --version ID --path PATH --output PATH | Stream exact immutable bytes with package exact-first/unique canonical-equivalent lookup; ambiguous fallback fails. Directory/link requests return typed metadata. --resolve-link follows only in-version links and reports requested/resolved paths; resume against the resolved object's digest |
@@ -626,4 +639,4 @@ This does not add content draft publication or a force option. See
 
 ## Document purpose metadata (TASK-011-01)
 
-`import --metadata PATH` accepts optional `document.purpose`; `generate --request-file PATH` and linked draft retry retain optional `document_purpose`. Existing `documents show ID --version ID` returns the version's optional purpose and producing-time project-name snapshot. Draft show/history return the same candidate properties. Names are captured by the service, not supplied by a CLI flag or local path. Legacy omitted values remain readable; purpose search/filter controls retain TASK-011-03 ownership. See [metadata proof and limits](../testing/document-purpose.md).
+`import --metadata PATH` accepts optional `document.purpose`; `generate --request-file PATH` and linked draft retry retain optional `document_purpose`. Existing `documents show ID --version ID` returns the version's optional purpose and producing-time project-name snapshot. Draft show/history return the same candidate properties. Names are captured by the service, not supplied by a CLI flag or local path. Legacy omitted values remain readable; purpose discovery uses the additive commands below. See [metadata proof and limits](../testing/document-purpose.md).

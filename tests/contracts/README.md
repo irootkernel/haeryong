@@ -109,6 +109,14 @@ private output directory and observed hardware JSON are explicitly configured.
 The ordinary stack suite skips this opt-in test; its actual separate execution
 is recorded in readiness. The fixture uses temporary databases and no daemon.
 
+TASK-011-03 adds optional immutable-purpose/project-name fields to search hits
+and the closed six-value `document_purpose` discovery selector. Unclassified is
+valid only as a filter; omitted metadata stays absent. The embedded runtime
+schema and selected schema agree, and the purpose/search contract tests preserve
+legacy shapes while checking invalid supplied values. The selected manifest
+records the changed machine-schema and purpose-test identities. This additive
+fixture revision passes no runtime or UI gate.
+
 `manifest.json` covers exact selected machine definitions, defaults, tests,
 model/interpreter, coverage matrix, predeclared calibration plan, calibration
 implementation and pinned module files. It excludes itself, status documents,

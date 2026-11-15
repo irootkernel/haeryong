@@ -1,5 +1,65 @@
 import type { GenerationReference, HaeryongClient, SearchHit, ProjectView, DocumentView, JobView, ProjectSourceView, DraftView } from "../../client/types.ts";
-import {StaleResponseError} from "../../client/types.ts";
+import {ApiError,StaleResponseError} from "../../client/types.ts";
+
+/** A protected projection with synchronous retirement and an awaited current successor. */
+export class GenerationMetadataReader<T> {
+ #sequence=0;
+ #disposed=false;
+ readonly changed:(value:T|null)=>void;
+ constructor(changed:(value:T|null)=>void) {this.changed=changed;}
+ clear():void {this.#sequence++;if(!this.#disposed)this.changed(null);}
+ dispose():void {this.#disposed=true;this.#sequence++;}
+ async refresh(read:(()=>Promise<T>)|null,current:()=>boolean):Promise<boolean> {
+  this.clear();const sequence=this.#sequence;
+  if(this.#disposed||!read||!current())return false;
+  try {
+   const value=await read();
+   if(this.#disposed||sequence!==this.#sequence||!current())return false;
+   this.changed(value);return true;
+  }catch(error){
+   if(this.#disposed||sequence!==this.#sequence||!current())return false;
+   if(error instanceof ApiError&&[401,403,404].includes(error.status))return true;
+   throw error;
+  }
+ }
+}
+export type GenerationPrior={documentId:string;versionId:string;purpose?:import("../../client/types.ts").DocumentPurpose;snapshot?:string};
+type PriorInput={
+ client:Pick<HaeryongClient,"documentDetail"|"versionDetail">;documentId:string;project:string;base:string|null;
+ changed:(prior:GenerationPrior|null,purpose:import("../../client/types.ts").DocumentPurpose|"")=>void;
+};
+/** Editable purpose and captured base are intent; only the readable projection is retired. */
+export class GenerationPriorSelection {
+ readonly input:PriorInput;
+ readonly reader:GenerationMetadataReader<GenerationPrior>;
+ baseVersionId:string|null;
+ prior:GenerationPrior|null=null;
+ purpose:import("../../client/types.ts").DocumentPurpose|""="";
+ #edited=false;
+ constructor(input:PriorInput) {
+  this.input=input;this.baseVersionId=input.base;
+  this.reader=new GenerationMetadataReader(value=>{
+   this.prior=value;if(!this.#edited)this.purpose=value?.purpose??"";
+   this.input.changed(value,this.purpose as import("../../client/types.ts").DocumentPurpose|"");
+  });
+ }
+ choose(purpose:import("../../client/types.ts").DocumentPurpose|""):void {
+  this.#edited=true;this.purpose=purpose;this.input.changed(this.prior,purpose);
+ }
+ clear():void {this.reader.clear();}
+ dispose():void {this.reader.dispose();}
+ refresh(current:()=>boolean):Promise<boolean> {
+  const {client,documentId,project}=this.input;
+  return this.reader.refresh(documentId?async()=>{
+   const doc=await client.documentDetail(documentId);
+   if(!current())throw new StaleResponseError();
+   if(doc.project_id!==project||!doc.latest_version_id)throw new ApiError(404,"NOT_FOUND",false);
+   this.baseVersionId??=doc.latest_version_id;
+   const version=await client.versionDetail(this.baseVersionId);
+   return {documentId,versionId:this.baseVersionId,purpose:version.document_purpose,snapshot:version.project_name_snapshot};
+  }:null,current);
+ }
+}
 
 /** Candidate completeness is independent of the linked job's execution state. */
 export function draftStateLabel(state:DraftView["state"]):string {

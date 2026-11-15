@@ -362,6 +362,24 @@ but the probe-only full HTTP/native-call inventory is unavailable. Actual public
 pre/postconditions are not a fabricated PATCH response capture, and a wrapper
 exit alone is not feature acceptance.
 
+## EPIC-011 purpose discovery regressions
+
+TASK-011-03 adds the automatically discovered persistence-labelled T011D01–03
+for pre-pagination purpose/personal filters, exact readable-version metadata and
+historical search corpus/count/cache/cursor semantics. Public
+`tests/e2e/test_purpose_discovery.py` uses the production binary, real
+configuration rename/lifecycle/personal writes and CLI/HTTP equality. The native
+`desktop/readerfacade/purpose_test.go` remains in the separately pinned module;
+it checks closed native payload presence and actual HTTP forwarding/refusal.
+
+The opt-in `internal/adapters/http/auth/browser/check_purpose.py` and
+`spikes/viewer/check_purpose_native.py` use disposable synthetic public corpora
+and compiled clients. They require explicit receipt/scratch paths and no provider
+call. Browser keyboard/emulated touch and native host DOM/width observations are
+separate evidence. [Purpose discovery](docs/testing/purpose-discovery.md) records
+the actual selected checks and failed cohorts. These are affected checks, not a
+new full common or assembled Epic pass.
+
 ## EPIC-011 metadata regressions
 
 TASK-011-01 adds persistence-labelled T011P01–05 in the import application and T011M01/M02 in SQLite, plus pure T011ID01 generation identity under unit. The normal collectors discover these specs and `tests/e2e/test_document_purpose.py`; there is no additional test runner. Original-schema migration fixtures construct and compare original columns while current readers use revision26 after upgrade. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.

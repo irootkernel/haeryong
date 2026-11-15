@@ -107,5 +107,5 @@ func visibleSearchState(l domain.Library, principal string, q search.Query, o Se
 		sort.Strings(v.UnitReasons)
 		projection[i] = v
 	}
-	return validator([]any{l.ID, l.RuntimeGeneration, l.AuthEpoch, l.StreamEpoch, principal, q.Clauses, o.Project, o.Lifecycle, o.Versions, o.Kind, o.Limit, domain.SearchExtractorRevision, searchOrderingRevision, projection, coverage})
+	return validator([]any{l.ID, l.RuntimeGeneration, l.AuthEpoch, l.StreamEpoch, principal, q.Clauses, o.Project, o.Lifecycle, o.Versions, o.Kind, o.Purpose, o.Limit, domain.SearchExtractorRevision, searchOrderingRevision, projection, coverage})
 }

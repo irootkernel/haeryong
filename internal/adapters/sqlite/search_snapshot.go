@@ -39,7 +39,7 @@ func (t *writeTx) SearchSnapshotSlice(o domain.SearchSelection, stage string, af
 	case "versions":
 		statement = `WITH physical AS MATERIALIZED (SELECT rowid AS physical_row,* FROM document_versions WHERE rowid>? ORDER BY rowid LIMIT ?)
  SELECT v.physical_row,v.version_id,v.content_set_id,d.project_id,v.document_id,v.title_snapshot,d.lifecycle,v.payload_sha256,v.manifest_sha256,coalesce(v.sequence,0),
- coalesce(i.state,'pending'),coalesce(i.reason,''),coalesce(i.revision,0),coalesce(i.extractor_revision,0),coalesce(i.discovery_complete,0),d.latest_version_id
+ coalesce(i.state,'pending'),coalesce(i.reason,''),coalesce(i.revision,0),coalesce(i.extractor_revision,0),coalesce(i.discovery_complete,0),d.latest_version_id,coalesce(v.document_purpose,''),coalesce(v.project_name_snapshot,'')
  FROM physical v JOIN documents d ON d.document_id=v.document_id JOIN projects p ON p.project_id=d.project_id LEFT JOIN search_indexes i ON i.version_id=v.version_id ORDER BY v.physical_row`
 	case "pages":
 		statement = `SELECT rowid,version_id,page_path FROM version_pages WHERE rowid>? ORDER BY rowid LIMIT ?`
@@ -69,12 +69,12 @@ func (t *writeTx) SearchSnapshotSlice(o domain.SearchSelection, stage string, af
 		case "versions":
 			var v domain.SearchVersionState
 			var latest *string
-			if err = rows.Scan(&out.After, &v.ID, &v.ContentSetID, &v.ProjectID, &v.DocumentID, &v.Title, &v.Lifecycle, &v.PayloadSHA, &v.ManifestSHA, &v.Sequence, &v.IndexState, &v.Reason, &v.IndexRevision, &v.ExtractorRevision, &v.DiscoveryComplete, &latest); err != nil {
+			if err = rows.Scan(&out.After, &v.ID, &v.ContentSetID, &v.ProjectID, &v.DocumentID, &v.Title, &v.Lifecycle, &v.PayloadSHA, &v.ManifestSHA, &v.Sequence, &v.IndexState, &v.Reason, &v.IndexRevision, &v.ExtractorRevision, &v.DiscoveryComplete, &latest, &v.DocumentPurpose, &v.ProjectNameSnapshot); err != nil {
 				return out, err
 			}
 			v.SnapshotRow = out.After
 			visible := o.Scope.Kind == "owner" || admits("version.read", o.Scope.Actions...) && admits(v.ProjectID, o.Scope.ProjectIDs...) && o.VersionSet[v.ID]
-			if visible && v.Sequence > 0 && v.Lifecycle != "trash" && v.Lifecycle != "purged" && (o.Project == "" || o.Project == v.ProjectID) && (o.Lifecycle == "all" || o.Lifecycle == v.Lifecycle) && (o.Versions == "all" || latest != nil && *latest == v.ID) {
+			if visible && domain.MatchesPurposeFilter(o.Purpose, v.DocumentPurpose) && v.Sequence > 0 && v.Lifecycle != "trash" && v.Lifecycle != "purged" && (o.Project == "" || o.Project == v.ProjectID) && (o.Lifecycle == "all" || o.Lifecycle == v.Lifecycle) && (o.Versions == "all" || latest != nil && *latest == v.ID) {
 				if v.IndexRevision > 0 {
 					if err = validateSearchIndex(domain.SearchIndex{VersionID: v.ID, State: v.IndexState, Reason: v.Reason, Revision: v.IndexRevision, ExtractorRevision: v.ExtractorRevision}); err != nil {
 						return out, err

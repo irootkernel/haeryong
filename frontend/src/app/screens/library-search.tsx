@@ -1,16 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
-import type { HaeryongClient, SearchRequest } from "../../client/types.ts";
+import type { HaeryongClient, SearchRequest, ProjectView, PurposeFilter } from "../../client/types.ts";
 import { navigate } from "../router.tsx";
 import { indexReasonText, LibrarySearchSession, matchingPageURL, searchStatus, searchURL } from "./search-state.ts";
+import { PurposeMetadata } from "./purpose-metadata.tsx";
 import type { SearchViewState } from "./search-state.ts";
 
-export function LibrarySearchForm({ request, projectId, lifecycle, onSearch }: { onSearch: () => void; request: SearchRequest | null; projectId: string; lifecycle: SearchRequest["lifecycle"] }) {
+export function LibrarySearchForm({ request, projectId, lifecycle, documentPurpose, onSearch }: { documentPurpose?: PurposeFilter; onSearch: () => void; request: SearchRequest | null; projectId: string; lifecycle: SearchRequest["lifecycle"] }) {
   const [text, setText] = useState(request?.q ?? "");
   const [versions, setVersions] = useState<SearchRequest["versions"]>(request?.versions ?? "latest");
   const [kind, setKind] = useState<SearchRequest["kind"]>(request?.kind);
   useEffect(() => { setText(request?.q ?? ""); setVersions(request?.versions ?? "latest"); setKind(request?.kind); }, [request?.q, request?.versions, request?.kind]);
-  const submit = () => navigate(searchURL({ q: text, project_id: projectId || undefined, lifecycle, versions, kind }));
+  const submit = () => navigate(searchURL({ q: text, document_purpose: documentPurpose, project_id: projectId || undefined, lifecycle, versions, kind }));
   return <form role="search" className="form-row library-search-form" onSubmit={event => { event.preventDefault(); submit(); onSearch(); }}>
     <label>검색어<input name="q" type="search" value={text} onChange={event => setText(event.target.value)} /></label>
     <label>검색 버전<select aria-label="검색 버전" value={versions} onChange={event => { const value = event.target.value as SearchRequest["versions"]; setVersions(value); if (request) navigate(searchURL({ ...request, versions: value })); }}>
@@ -20,11 +21,11 @@ export function LibrarySearchForm({ request, projectId, lifecycle, onSearch }: {
       <option value="">전체 종류</option><option value="document">문서</option><option value="page">페이지</option><option value="region">영역</option><option value="source">출처</option><option value="attachment">첨부 파일</option>
     </select></label>
     <button type="submit">검색</button>
-    <button type="button" onClick={() => { setText(""); const p = new URLSearchParams(); if (projectId) p.set("project_id", projectId); p.set("lifecycle", lifecycle ?? "active"); navigate("/library?" + p); }}>검색 지우기</button>
+    <button type="button" onClick={() => { setText(""); const p = new URLSearchParams(); if (projectId) p.set("project_id", projectId); p.set("lifecycle", lifecycle ?? "active"); if(documentPurpose !== undefined)p.set("document_purpose",documentPurpose); navigate("/library?" + p); }}>검색 지우기</button>
   </form>;
 }
 
-export function LibrarySearch({ client, request, controller }: { client: HaeryongClient; request: SearchRequest; controller?: ShellController }) {
+export function LibrarySearch({ client, request, controller, projects=[] }: { client: HaeryongClient; request: SearchRequest; controller?: ShellController; projects?:ProjectView[] }) {
   const [state, setState] = useState<SearchViewState>({ loading: true, page: null, error: null, reset: false, accessLost: false });
   const session = useRef<LibrarySearchSession | null>(null);
   useEffect(() => {
@@ -104,6 +105,7 @@ export function LibrarySearch({ client, request, controller }: { client: Haeryon
       <p className="hint">정적 텍스트 검색입니다. 실행 중 생성되는 텍스트와 지원되지 않는 파일 본문은 포함하지 않습니다.</p>
       <ul className="document-list">{page.items.map(hit => <li data-testid="search-hit" key={JSON.stringify([hit.version_id, hit.kind, hit.page_path, hit.region_id, hit.source_id])}>
         <strong>{hit.title}</strong>
+        {controller?.state.capabilities?.features.purpose_discovery===true?<PurposeMetadata purpose={hit.document_purpose} snapshot={hit.project_name_snapshot} currentProject={projects.find(p=>p.project_id===hit.project_id)?.name} projectId={hit.project_id}/>:null}
         <p className="muted-code">프로젝트 {hit.project_id} · {hit.lifecycle} · 버전 #{hit.sequence} · {hit.version_id}</p>
         {hit.page_path !== null ? <p className="muted-code">{hit.page_path}</p> : null}
         {hit.region_id !== null ? <p>영역 {hit.region_id} · 앵커 {hit.anchor_state}</p> : null}

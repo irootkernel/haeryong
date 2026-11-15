@@ -87,7 +87,7 @@ var _ = It("TestQueryLifecycleFilteringAndCursorRuntimeBinding", Label("persiste
 
 		err := s.Write(ctx, func(tx app.WriteTx) error {
 			scope := domain.CredentialScope{Kind: "workflow", Actions: []string{"project.read"}, ProjectIDs: []string{project}}
-			rows, err := tx.QueryDocuments(scope, "", "", "", "", 1)
+			rows, err := tx.QueryDocuments(scope, "", "", "", "", "", 1)
 			if err != nil {
 				return err
 			}

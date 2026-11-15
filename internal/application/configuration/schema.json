@@ -5872,6 +5872,19 @@
               "type": "null"
             }
           ]
+        },
+        "document_purpose": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation"
+          ]
+        },
+        "project_name_snapshot": {
+          "type": "string"
         }
       },
       "required": [
@@ -5931,6 +5944,24 @@
                 "region",
                 "source",
                 "attachment"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "document_purpose": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "plan",
+                "result_report",
+                "decision_request",
+                "investigation",
+                "explanation",
+                "unclassified"
               ]
             },
             {
@@ -6076,6 +6107,17 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 200
+        },
+        "document_purpose": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation",
+            "unclassified"
+          ]
         }
       }
     },
@@ -6093,7 +6135,8 @@
             "invalid_kind",
             "invalid_page_size",
             "cursor_mismatch",
-            "unknown_duplicate_or_empty_query"
+            "unknown_duplicate_or_empty_query",
+            "invalid_document_purpose"
           ]
         }
       },

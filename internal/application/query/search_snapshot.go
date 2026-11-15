@@ -81,7 +81,7 @@ func (s *Service) searchSnapshot(ctx context.Context, token string, o SearchOpti
 	var stamp string
 	err = s.searchRead(ctx, token, o, func(tx app.WriteTx, record domain.Session) error {
 		authority.record = record
-		authority.selection = domain.SearchSelection{Scope: record.Scope, Project: o.Project, Lifecycle: o.Lifecycle, Versions: o.Versions, Kind: o.Kind, VersionSet: map[string]bool{}}
+		authority.selection = domain.SearchSelection{Scope: record.Scope, Project: o.Project, Lifecycle: o.Lifecycle, Versions: o.Versions, Kind: o.Kind, Purpose: o.Purpose, VersionSet: map[string]bool{}}
 		for _, id := range record.Scope.VersionIDs {
 			authority.selection.VersionSet[id] = true
 		}
@@ -112,7 +112,7 @@ func (s *Service) searchSnapshot(ctx context.Context, token string, o SearchOpti
 	}
 	// The key is encoded outside the transaction. Query text/page size/kind
 	// affect ranking and cursor binding, not corpus eligibility or coverage.
-	cacheKey := validator([]any{library.ID, library.RuntimeGeneration, library.AuthEpoch, library.StreamEpoch, authority.record.PrincipalID, authority.record.Scope, o.Project, o.Lifecycle, o.Versions})
+	cacheKey := validator([]any{library.ID, library.RuntimeGeneration, library.AuthEpoch, library.StreamEpoch, authority.record.PrincipalID, authority.record.Scope, o.Project, o.Lifecycle, o.Versions, o.Purpose})
 	check := func() error {
 		return searchFailure(s.searchSliceRead(ctx, token, o, authority, func(tx app.WriteTx) error {
 			current, e := tx.SearchReadStamp(authority.selection)

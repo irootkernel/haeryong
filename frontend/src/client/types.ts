@@ -324,9 +324,13 @@ export interface ReviewView {
 }
 export interface ReviewEvent { event_id: string; version_id: string; action: ReviewAction; old_state: ReviewState; new_state: ReviewState; actor_session: string; operation_id: string; created_at: string }
 export type ReviewFilter = "reviewing" | "updated_since_review";
-export interface DocumentFilter { projectId?: string; lifecycle?: string; cursor?: string; revisit?: "true"|"false"; review?: ReviewFilter }
+export type PurposeFilter = DocumentPurpose | "unclassified";
+export interface DocumentFilter { documentPurpose?: PurposeFilter; projectId?: string; lifecycle?: string; cursor?: string; revisit?: "true"|"false"; review?: ReviewFilter }
 
 export interface DocumentView {
+  document_purpose?: DocumentPurpose;
+  project_name_snapshot?: string;
+  purpose_version_id?: string;
   freshness?: ApplicableFreshness | null;
   document_id: string;
   project_id: string;
@@ -822,6 +826,7 @@ export class UnknownOutcomeError extends Error {
 // Static search preserves exact imported identities and safe aggregate reasons.
 export type SearchKind = "document" | "page" | "region" | "source" | "attachment";
 export interface SearchRequest {
+  document_purpose?: PurposeFilter;
   q: string;
   project_id?: string;
   lifecycle?: "active" | "archived" | "all";
@@ -833,6 +838,8 @@ export interface SearchRequest {
 export type IndexReasonCode = "not_indexed" | "interrupted" | "cancelled" | "read_failed" | "decode_failed" | "integrity_failed" | "resource_exhausted" | "storage_failed" | "unsupported_body" | "failed_unknown";
 export interface IndexReasonView { code: IndexReasonCode; version_count: string }
 export interface SearchHit {
+  document_purpose?: DocumentPurpose;
+  project_name_snapshot?: string;
   kind: SearchKind; project_id: string; document_id: string; version_id: string;
   sequence: number; title: string; lifecycle: string;
   page_path: string | null; region_id: string | null; source_id: string | null;
@@ -840,7 +847,7 @@ export interface SearchHit {
 }
 export interface SearchPage {
   query: { text: string; normalized: string; mode: string };
-  filters: { project_id: string | null; lifecycle: string; versions: string; kind: SearchKind | null };
+  filters: { document_purpose?: PurposeFilter | null; project_id: string | null; lifecycle: string; versions: string; kind: SearchKind | null };
   items: SearchHit[]; next_cursor: string | null; total_matches: string;
   index: {
     state: "empty" | "pending" | "partial" | "complete" | "failed";

@@ -6,7 +6,7 @@ import type { NativePort } from "./native.ts";
 import { ApiError, StaleResponseError } from "./types.ts";
 import type { SearchRequest } from "./types.ts";
 import { searchFixture } from "./search-fixture.ts";
-const request: SearchRequest = { q: '검토 "source/path.go" %2F', project_id: "A", lifecycle: "all", versions: "all", kind: "region", cursor: "opaque/+%", limit: 17 };
+const request: SearchRequest = { document_purpose:"plan", q: '검토 "source/path.go" %2F', project_id: "A", lifecycle: "all", versions: "all", kind: "region", cursor: "opaque/+%", limit: 17 };
 for (const scoped of [false, true]) {
   test(`SC18 ${scoped ? "scoped" : "owner"} HTTP/native forwards original request and preserves safe reasons`, async () => {
     const original = globalThis.fetch;
@@ -149,4 +149,23 @@ test("SC18 explicit empty filters and zero limit retain HTTP/native error semant
   try {await assert.rejects(new HttpHaeryongClient().search(request),e=>e instanceof ApiError&&e.status===400);}finally{globalThis.fetch=original;}
   const client=new NativeHaeryongClient({call:async(name:string,payload:unknown)=>{assert.equal(name,'search');assert.deepEqual(payload,request);throw new ApiError(400,'INVALID_REQUEST',false);}} as unknown as NativePort);
   await assert.rejects(client.search(request),e=>e instanceof ApiError&&e.status===400);
+});
+
+test("T011D discovery adapters preserve every selector and explicitly invalid empty fields",async()=>{
+ const saved=globalThis.fetch;
+ const values=["plan","result_report","decision_request","investigation","explanation","unclassified",""] as const;
+ try{
+  for(const purpose of values){
+   const calls:unknown[]=[];
+   globalThis.fetch=(async(input)=>{const url=new URL(String(input),"http://fixture.invalid");assert.equal(url.searchParams.get("document_purpose"),purpose);return Response.json({data:{items:[],next_cursor:null}});}) as typeof fetch;
+   const http=new HttpHaeryongClient();
+   await http.listDocuments({documentPurpose:purpose as SearchRequest["document_purpose"]});
+   await http.search({q:"needle",document_purpose:purpose as SearchRequest["document_purpose"]});
+   const native=new NativeHaeryongClient({call:async(_operation:string,payload:unknown)=>{calls.push(payload);return {items:[],next_cursor:null};}} as unknown as NativePort);
+   await native.listDocuments({documentPurpose:purpose as SearchRequest["document_purpose"]});
+   await native.search({q:"needle",document_purpose:purpose as SearchRequest["document_purpose"]});
+   assert.equal((calls[0] as {document_purpose:string}).document_purpose,purpose);
+   assert.equal((calls[1] as {document_purpose:string}).document_purpose,purpose);
+  }
+ }finally{globalThis.fetch=saved;}
 });

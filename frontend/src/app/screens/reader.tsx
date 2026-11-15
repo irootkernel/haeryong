@@ -492,6 +492,8 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
   useReviewInvalidation(controller,true,async (ev)=>{
     const auth=controller.captureDispatchAuthority(), readGen=ev?.readGeneration??controller.readGeneration, era=visibilityEra.current, route={...referenceRoute.current};
     const run=++detailReads.current;
+    // Reconfirm the current name; immutable version snapshots stay unchanged.
+    setDocInfo(current=>current&&current.documentId===documentId?{...current,projects:[]}:current);
     try {
       const [version, document] = await Promise.all([
         controller.passiveClient.versionDetail(versionId),
@@ -503,17 +505,15 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       if(version.document_id===documentId){
         setVersionDetailState({versionId,version});
       }
-      let projects=docInfo?.documentId===documentId?docInfo.projects:[];
-      if(!projects.some(project=>project.project_id===document.project_id)){
-        let cursor:string|undefined;projects=[];
-        do{
-          const page=await controller.passiveClient.listProjects(cursor);
-          const now=referenceRoute.current;
-          if(era!==visibilityEra.current||route.versionId!==now.versionId||route.context!==now.context||route.reload!==now.reload||!controller.isCurrentReadAuthority(auth,readGen))return;
-          if(run!==detailReads.current){if(ev?.resync)throw new StaleResponseError();return;}
-          projects.push(...page.items);cursor=page.next_cursor??undefined;
-        }while(cursor&&!projects.some(project=>project.project_id===document.project_id));
-      }
+      const projects:ProjectView[]=[];
+      let cursor:string|undefined;
+      do{
+        const page=await controller.passiveClient.listProjects(cursor);
+        const now=referenceRoute.current;
+        if(era!==visibilityEra.current||route.versionId!==now.versionId||route.context!==now.context||route.reload!==now.reload||!controller.isCurrentReadAuthority(auth,readGen))return;
+        if(run!==detailReads.current){if(ev?.resync)throw new StaleResponseError();return;}
+        projects.push(...page.items);cursor=page.next_cursor??undefined;
+      }while(cursor&&!projects.some(project=>project.project_id===document.project_id));
       setDocInfo({documentId,document,projects});
       setDetailIssue(null);
       const wrapPersonal=(p:Promise<unknown>)=>ev?.resync?p:p.catch(()=>null);
@@ -550,7 +550,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
   if(lifecycleBlocked)return <section role="alert"><h1>이 문서를 더 이상 표시할 수 없습니다.</h1><p>문서 상태 또는 접근 권한이 바뀌어 페이지를 닫았습니다.</p><a href="/trash">휴지통 열기</a><a href="/library">서재 열기</a></section>;
   return <div className="reader">
     <header className="reader-header"><div><h1>{currentVersion?.title_snapshot ?? docInfo?.document.title ?? "결과 읽기"}</h1><p className="muted-code">{versionId}</p>
-        <VersionHeader version={currentVersion} pagePath={currentPage} metadata={suppliedMeta.kind === "ready" ? suppliedMeta.metadata : null} />
+        <VersionHeader purposeMetadataEnabled={controller.state.capabilities?.features.document_purpose===true} currentProject={currentDocInfo?.projects.find(p=>p.project_id===currentDocInfo.document.project_id)?.name} projectId={currentDocInfo?.document.project_id} version={currentVersion} pagePath={currentPage} metadata={suppliedMeta.kind === "ready" ? suppliedMeta.metadata : null} />
         {suppliedMeta.kind === "error" && <div className="banner" data-tone="warning" role="alert"><p>공급 메타데이터를 확인하지 못했습니다: {suppliedMeta.problem} — 결과 읽기에는 영향이 없습니다.</p><button onClick={() => setSuppliedMetaReload((value) => value + 1)}>메타데이터 다시 불러오기</button></div>}
       </div></header>
     <div className="form-row reader-actions"><button id="reader-files-toggle" className="narrow-only" aria-expanded={filesOpen} aria-controls="reader-files-panel" onClick={() => { setContextOpen(false); setFilesOpen((value) => !value); }}>파일 목록</button><button id="reader-context-toggle" aria-expanded={contextOpen} aria-controls="reader-context-panel" onClick={() => { setFilesOpen(false); setContextOpen((value) => !value); }}>근거 패널</button></div>

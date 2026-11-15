@@ -174,7 +174,7 @@ type WriteTx interface {
 	SaveAnnotation(domain.Annotation) error
 	Revisit(owner, document string) (domain.Revisit, error)
 	SaveRevisit(domain.Revisit, string, string) error
-	QueryRevisitDocuments(owner, project, lifecycle, review, flag, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error)
+	QueryRevisitDocuments(owner, project, lifecycle, review, flag, purpose, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error)
 
 	// Source-target capture, verification and staged-check records
 	// (TASK-004-01). Writes are append-only except check-intent state.

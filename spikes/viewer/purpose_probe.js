@@ -1,0 +1,45 @@
+(async()=>{
+ const c=PURPOSE_CORPUS,rows=[];let done=false;
+ const check=(name,ok,detail={})=>{rows.push({name,status:ok?"pass":"fail",detail});if(!ok)throw Error(name);};
+ const wait=async fn=>{const until=Date.now()+60000;while(Date.now()<until){const value=fn();if(value)return value;await new Promise(r=>setTimeout(r,100));}throw Error("purpose native wait timeout");};
+ const report=()=>window.haeryongNativeCall(701101,[{Rows:[...rows,{name:"page.done",status:done?"pass":"pending",detail:{}}]}]);
+ const timer=setInterval(()=>void report(),2000);
+ const button=name=>[...document.querySelectorAll("button")].find(n=>n.textContent===name);
+ const select=(label,value)=>{const el=document.querySelector('select[aria-label="'+label+'"]')??[...document.querySelectorAll("label")].find(n=>n.textContent.startsWith(label))?.querySelector("select");if(!el)throw Error("missing select "+label);Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,"value").set.call(el,value);el.dispatchEvent(new Event("change",{bubbles:true}));};
+ try{
+  await wait(()=>document.querySelector('.service-state[data-state="verified"]'));
+  check("purpose.native-transport",window.__haeryongNativeTransport==="HAEYONG_NATIVE_TRANSPORT_BOUND");
+  await wait(()=>document.querySelector('select[aria-label="문서 목적"]'));
+  select("문서 목적","plan");
+  await wait(()=>document.querySelectorAll('[data-testid="library-document"]').length===1);
+  const row=document.querySelector('[data-testid="library-document"]');
+  check("purpose.library-exact",row.dataset.document===c.records.plan.document_id,{document:row.dataset.document});
+  check("purpose.historical-current-project",row.textContent.includes("Producing project")&&row.textContent.includes("Renamed project"));
+  check("purpose.viewport-library",document.documentElement.scrollWidth<=innerWidth+1,{width:innerWidth,scroll:document.documentElement.scrollWidth});
+  button("설명 생성").click();await wait(()=>document.querySelector('dialog[open][aria-label="설명 생성"]'));
+  await wait(()=>[...document.querySelectorAll("dialog label")].find(n=>n.textContent.startsWith("대상 문서"))?.querySelector('option[value="'+c.records.plan.document_id+'"]'));
+  select("대상 문서",c.records.plan.document_id);
+  await wait(()=>document.querySelector('select[aria-label="생성할 문서 목적"]')?.value==="plan");
+  select("생성할 문서 목적","result_report");
+  check("purpose.generation-inherited-and-edited",document.querySelector('select[aria-label="생성할 문서 목적"]').value==="result_report"&&document.body.textContent.includes("실제 워크플로 승인"));
+  check("purpose.viewport-generation",document.documentElement.scrollWidth<=innerWidth+1,{width:innerWidth,scroll:document.documentElement.scrollWidth});
+  button("초안 관리").click();
+  const choice=await wait(()=>[...document.querySelectorAll(".draft-choice")].find(n=>n.textContent.includes(c.records.draft.draft_id)));
+  choice.click();
+  const draft=await wait(()=>document.querySelector('[aria-label="선택한 초안"]'));
+  await wait(()=>draft.textContent.includes("결정 요청"));
+  check("purpose.saved-draft-metadata",draft.textContent.includes("Renamed project")&&draft.textContent.includes("개인 Review"));
+  check("purpose.viewport-draft",document.documentElement.scrollWidth<=innerWidth+1,{width:innerWidth,scroll:document.documentElement.scrollWidth});
+  button("닫기").click();
+  const link=await wait(()=>document.querySelector('[data-testid="library-read"]'));
+  check("purpose.visible-read-basis",new URL(link.href).pathname.endsWith("/"+c.records.plan.version_id));
+  link.click();
+  const header=await wait(()=>document.querySelector(".version-header .purpose-metadata"));
+  await wait(()=>header.textContent.includes("Producing project")&&header.textContent.includes("Renamed project"));
+  check("purpose.reader-metadata-source",header.textContent.includes("계획")&&header.textContent.includes("Producing project")&&header.textContent.includes("Renamed project")&&document.querySelector(".version-header").textContent.includes("출처 기준"));
+  check("purpose.viewport-reader",document.documentElement.scrollWidth<=innerWidth+1,{width:innerWidth,scroll:document.documentElement.scrollWidth,header:header.getBoundingClientRect().toJSON()});
+  await wait(()=>{const frame=document.querySelector('iframe[title="결과 뷰어"]');if(!frame?.contentWindow)return false;try{return frame.contentWindow.location.href!=="about:blank";}catch{return true;}});
+  check("purpose.no-js-owner-token",!Object.keys(localStorage).some(k=>k.includes("owner-session")));
+ }catch(error){rows.push({name:"purpose.probe-exception",status:"fail",detail:String(error)});}
+ done=true;clearInterval(timer);await report();
+})();

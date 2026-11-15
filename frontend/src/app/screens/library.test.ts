@@ -77,3 +77,13 @@ test("Task04 G8 refreshLoadedDocumentPages refreshes multi-page accumulated wind
   );
   assert.equal(refreshed.accumulation.exhausted, true);
 });
+
+test("T011D purpose filter survives list reload and loaded-page refresh; old metadata capability does not enable discovery",async()=>{
+ const filter={projectId:"p1",lifecycle:"archived" as const,documentPurpose:"unclassified" as const};
+ assert.deepEqual(filterFromSearch(new URL(filterToSearch(filter),"http://fixture.invalid").search),filter);
+ const calls:unknown[]=[];
+ await refreshLoadedDocumentPages({listDocuments:async request=>{calls.push(request);return {items:[],next_cursor:calls.length===1?"next":null};}},filter,2);
+ assert.equal(calls.length,2);
+ assert.equal((calls[1] as {documentPurpose:string}).documentPurpose,"unclassified");
+ assert.equal(featureEnabled({document_purpose:true},"purpose_discovery"),false);
+});

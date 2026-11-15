@@ -5,6 +5,30 @@ and result-transfer controls, the shared Reader, and their transport adapters. T
 `../internal/webassets/dist` is committed and served by the Go daemon; no
 development server and no service worker/private asset caching are involved.
 
+## Purpose discovery and authoring metadata
+
+TASK-011-03 adds the shared Library/search purpose selector with registered
+`document_purpose` URL state and a separate absent-disabled
+`purpose_discovery` capability. The exact readable purpose version, historical
+project-name snapshot and current association remain separate from source basis,
+personal Review and workflow approval. Generation initializes from the selected
+prior publication; an omitted existing purpose inherits. Saved requests read the
+accepted draft's snapshot under current authority. Read invalidation immediately
+clears both saved/prior server metadata and revalidates with late-response fences;
+explicit purpose choices and the captured publication base survive refresh.
+
+The opt-in `internal/adapters/http/auth/browser/check_purpose.py` observes the
+real compiled shell with a disposable public synthetic corpus. Its
+`--reader-metadata-only` selection checks mounted Reader name refresh and exact
+metadata capability boundaries; `--saved-metadata-only` retains the earlier
+saved/prior invalidation selection. The driver builds with the existing
+`haeryong_test_state` tag for a path-only disposable renderer-state override,
+while retaining real product handlers and guards. The separately
+pinned `spikes/viewer/check_purpose_native.py` observes the same changed controls
+at desktop/narrow native widths. They make no provider call and do not qualify
+physical devices, owned-skill hosts or the assembled Epic gate. Current executed
+scope is in [purpose discovery](../docs/testing/purpose-discovery.md).
+
 ## Layout
 
 - `src/app/` — shell, registry router, connect screen, theme tokens.

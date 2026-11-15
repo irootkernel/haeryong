@@ -48,9 +48,10 @@ func (t *writeTx) QueryProjects(scope domain.CredentialScope, afterUpdated, afte
 	return out, rows.Err()
 }
 
-func (t *writeTx) QueryDocuments(scope domain.CredentialScope, project, lifecycle, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error) {
+func (t *writeTx) QueryDocuments(scope domain.CredentialScope, project, lifecycle, purpose, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error) {
 	owner, read, projects, _ := scopeValues(scope)
-	rows, err := t.tx.QueryContext(t.ctx, "SELECT d.document_id,d.project_id,d.title,d.lifecycle,coalesce(d.latest_version_id,''),d.revision,d.updated_at FROM documents d JOIN projects p ON p.project_id=d.project_id WHERE (? OR (? AND d.project_id IN (SELECT value FROM json_each(?)))) AND d.lifecycle NOT IN ('trash','purged') AND (?='' OR d.project_id=?) AND (?='' OR d.lifecycle=?) AND (d.updated_at,d.document_id)>(?,?) ORDER BY d.updated_at COLLATE BINARY,d.document_id COLLATE BINARY LIMIT ?", owner, read, projects, project, project, lifecycle, lifecycle, afterUpdated, afterID, batch(limit))
+	args := append(visibleVersionArgs(scope), owner, read, projects, project, project, lifecycle, lifecycle, purpose, purpose, purpose, afterUpdated, afterID, batch(limit))
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT d.document_id,d.project_id,d.title,d.lifecycle,coalesce(d.latest_version_id,''),d.revision,d.updated_at FROM documents d JOIN projects p ON p.project_id=d.project_id `+visibleVersionJoin+` WHERE (? OR (? AND d.project_id IN (SELECT value FROM json_each(?)))) AND d.lifecycle NOT IN ('trash','purged') AND (?='' OR d.project_id=?) AND (?='' OR d.lifecycle=?) AND `+documentPurposePredicate+` AND (d.updated_at,d.document_id)>(?,?) ORDER BY d.updated_at COLLATE BINARY,d.document_id COLLATE BINARY LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}

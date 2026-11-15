@@ -14,6 +14,23 @@ An explicit page link opens that target; Continue resumes the separate last-open
 
 ## Read, verify and review
 
+With TASK-011-03 purpose discovery, select the purpose in Library and compose
+project/lifecycle/search-version filters. Search Clear preserves purpose and
+project/lifecycle; reload, Back/Forward and login return restore them. Ordinary
+rows use the latest readable published-purpose basis, while historical search
+opens the exact returned version. Reader distinguishes that version's purpose
+and original project-name snapshot from current association, source evidence and
+personal Review.
+
+Generation reads the selected prior publication before initializing its purpose.
+An existing-document empty choice preserves the captured prior purpose; it does
+not promise to clear classification. Saved requests and drafts retain their own
+requested/admitted metadata. Current-read invalidation clears and revalidates
+server-derived saved/prior metadata and rejects retired responses; an explicit
+purpose choice and captured base stay intact. Saving or publishing a plan, decision request or
+result report never creates a workflow approval or transfers Reviewed status.
+
+
 ```mermaid
 flowchart TD
   A[Home or Library] --> B[Open exact version and page]

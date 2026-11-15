@@ -8,12 +8,13 @@ const SearchChunkOverlap = 4095
 
 // SearchSelection is the exact authenticated corpus; it never authorizes source reads.
 type SearchSelection struct {
-	Scope                              CredentialScope
-	VersionSet                         map[string]bool
-	FenceKey                           string // exact authenticated authority identity, computed once per request
-	Project, Lifecycle, Versions, Kind string
+	Scope                                       CredentialScope
+	VersionSet                                  map[string]bool
+	FenceKey                                    string // exact authenticated authority identity, computed once per request
+	Project, Lifecycle, Versions, Kind, Purpose string
 }
 type SearchVersionState struct {
+	DocumentPurpose, ProjectNameSnapshot                                          string
 	ID, ProjectID, DocumentID, Title, Lifecycle, PayloadSHA, ManifestSHA          string
 	SnapshotRow                                                                   int64  `json:"-"`
 	ContentSetID                                                                  string `json:"-"`

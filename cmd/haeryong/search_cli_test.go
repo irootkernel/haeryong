@@ -6,7 +6,7 @@ import (
 )
 
 var _ = It("SC08 search admits only consumed query flags including explicit empty query", Label("unit"), func() {
-	for _, args := range [][]string{{"search"}, {"search", "--query", ""}, {"search", "--query", "검 source", "--project", "11111111-1111-4111-8111-111111111111", "--versions", "all", "--lifecycle", "all", "--kind", "page", "--limit", "1", "--cursor", "opaque", "--json"}} {
+	for _, args := range [][]string{{"documents", "list", "--document-purpose", "unclassified", "--project", "p", "--review", "reviewing", "--revisit", "true", "--limit", "1"}, {"search", "--document-purpose", "plan"}, {"search"}, {"search", "--query", ""}, {"search", "--query", "검 source", "--project", "11111111-1111-4111-8111-111111111111", "--versions", "all", "--lifecycle", "all", "--kind", "page", "--limit", "1", "--cursor", "opaque", "--json"}} {
 		o, e := parse(args)
 		Expect(e).NotTo(HaveOccurred())
 		Expect(validateCommandFlags(o)).To(Succeed())

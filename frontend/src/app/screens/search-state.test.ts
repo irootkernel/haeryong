@@ -10,7 +10,7 @@ function deferred<T>() { let resolve!: (x: T) => void; let reject!: (x: unknown)
 test("SC17 no/empty query and URL filters survive safe return, Back and Search All", () => {
   Object.defineProperty(globalThis,"location",{value:{origin:"http://fixture.invalid"},configurable:true});
   assert.equal(searchFromURL("/library"),null);
-  const r: SearchRequest = {q:'검토 "readSource"',project_id:"A",lifecycle:"all",versions:"all",kind:"region"};
+  const r: SearchRequest = {document_purpose:"plan",q:'검토 "readSource"',project_id:"A",lifecycle:"all",versions:"all",kind:"region"};
   const url=searchURL(r); assert.deepEqual(searchFromURL(url),r); assert.equal(safeReturn(url),url);
   assert.equal(searchFromURL(searchURL({q:""}))?.q,"");
   assert.equal(featureEnabled({search:true},"search"),true); assert.equal(featureEnabled({search:false},"search"),false);
@@ -107,4 +107,18 @@ test("mandatory search superseded by an explicit query rejects without changing 
  const rejected=assert.rejects(pending,{name:"StaleResponseError"});
  await session.start({q:"new"});old.resolve(searchFixture());await rejected;
  assert.equal(session.state.page?.index.versions_total,"1");assert.equal(session.state.error,null);
+});
+
+test("T011D purpose switch retires first and later pages; access loss clears selected-purpose results",async()=>{
+ const calls:Array<{request:SearchRequest;pending:ReturnType<typeof deferred<SearchPage>>}>=[];
+ const session=new LibrarySearchSession({search:request=>{const pending=deferred<SearchPage>();calls.push({request,pending});return pending.promise;}},()=>{});
+ const old=session.start({q:"needle",document_purpose:"plan"});
+ const current=session.start({q:"needle",document_purpose:"result_report"});
+ calls[1]!.pending.resolve(searchFixture());await current;calls[0]!.pending.resolve(searchFixture(true));await old;
+ assert.equal(session.state.page?.index.versions_total,"2");
+ const more=session.more();assert.equal(calls[2]!.request.document_purpose,"result_report");
+ const changed=session.start({q:"needle",document_purpose:"unclassified"});assert.equal(session.state.page,null);
+ calls[2]!.pending.resolve(searchFixture());await more;
+ calls[3]!.pending.reject(new ApiError(403,"FORBIDDEN",false));await changed;
+ assert.equal(session.state.page,null);assert.equal(session.state.accessLost,true);
 });

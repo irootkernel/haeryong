@@ -32,7 +32,7 @@ Generated manifests and service summaries carry `document.purpose` when classifi
 and `document.project_name_snapshot` when captured. Version and draft DTOs expose
 optional `document_purpose` and `project_name_snapshot` fields across HTTP, CLI and
 the shared native/desktop adapters. `features.document_purpose` advertises this
-metadata support. Purpose filtering and UI controls remain TASK-011-03 work.
+metadata support. [TASK-011-03 discovery](purpose-discovery.md) now adds the separate purpose-discovery capability, server filters and shared metadata controls; this metadata record retains its original evidence scope.
 
 Migration 26 adds nullable version columns without changing earlier migration
 bytes or classifying historical rows. Already admitted pre-extension jobs retain

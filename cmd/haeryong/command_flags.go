@@ -165,7 +165,7 @@ func validateCommandFlags(opt options) error {
 			add("version reference-id page region")
 		}
 	case "search":
-		add("query project lifecycle versions kind cursor limit")
+		add("query project lifecycle versions kind cursor limit document-purpose")
 	case "import":
 		add("operation-id project document new-document base-version version metadata")
 	case "package":
@@ -173,6 +173,9 @@ func validateCommandFlags(opt options) error {
 			add("operation-id project document new-document metadata")
 		}
 	case "documents":
+		if verb == "list" {
+			add("project lifecycle review revisit document-purpose cursor limit")
+		}
 		if verb == "show" {
 			add("version")
 		}

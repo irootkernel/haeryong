@@ -16,7 +16,10 @@ import { useReviewInvalidation } from "./review-refresh.ts";
 import { searchFromURL, searchURL } from "./search-state.ts";
 import { DownloadPanel } from "./download-panel.tsx";
 import { GenerationControl } from "./generation-control.tsx";
+import { PurposeMetadata, PurposeOptions } from "./purpose-metadata.tsx";
 import { ImportControl } from "./import-control.tsx";
+
+const readableVersion=(document:DocumentView,discovery:boolean)=>discovery?document.purpose_version_id??null:document.latest_version_id;
 
 const freshnessLabels: Record<string,string> = {not_assessed:"미평가",reassessment_needed:"재평가 필요",aligned_within_scope:"확인 범위 내 일치",outdated_against_target:"선택 대상과 불일치",unable_to_verify:"확인 불가"};
 
@@ -36,6 +39,7 @@ type FileEntryState =
 
 export function LibraryScreen({ controller }: LibraryScreenProps) {
   const client = controller.client;
+  const discovery = controller.state.capabilities?.features.purpose_discovery === true;
   const { url } = useShellRoute();
   const [searchRun, setSearchRun] = useState(0);
   const [projects, setProjects] = useState<ProjectView[]>([]);
@@ -93,6 +97,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
       }
       try {
         const page = await client.listDocuments({
+          documentPurpose: nextFilter.documentPurpose,
           projectId: nextFilter.projectId || undefined,
           lifecycle: nextFilter.lifecycle === "all" ? undefined : nextFilter.lifecycle,
           cursor: nextCursor ?? undefined,
@@ -113,7 +118,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
         }
       }
     },
-    [client],
+    [client, discovery],
   );
 
   // Every project stays selectable: the selector paginates the whole set
@@ -220,7 +225,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
   }, [epoch]);
 
   const applyFilter = useCallback((next: LibraryFilter) => {
-    navigate(searchRequest ? searchURL({ ...searchRequest, project_id: next.projectId || undefined, lifecycle: next.lifecycle }) : filterToSearch(next));
+    navigate(searchRequest ? searchURL({ ...searchRequest, document_purpose: next.documentPurpose, project_id: next.projectId || undefined, lifecycle: next.lifecycle }) : filterToSearch(next));
   }, [searchRequest]);
 
   const loadMore = useCallback(() => {
@@ -235,11 +240,12 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
 
   const openInventory = useCallback(
     async (document: DocumentView) => {
-      if (!document.latest_version_id) return;
+      const versionId=readableVersion(document,discovery);
+      if (!versionId) return;
       const request = ++inventoryRequestRef.current;
       setInventory({ document, entries: { kind: "loading" } });
       try {
-        const files = await client.versionFiles(document.latest_version_id, undefined);
+        const files = await client.versionFiles(versionId, undefined);
         if (inventoryRequestRef.current !== request) return;
         setInventory({ document, entries: { kind: "loaded", files: files.items, exhausted: files.next_cursor === null, cursor: files.next_cursor } });
       } catch (cause) {
@@ -252,7 +258,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
 
   const loadMoreFiles = useCallback(async () => {
     if (!inventory || inventory.entries.kind !== "loaded" || inventory.entries.cursor === null || inventory.entries.loadingMore) return;
-    const versionId = inventory.document.latest_version_id;
+    const versionId = readableVersion(inventory.document,discovery);
     if (!versionId) return;
     const request = ++inventoryRequestRef.current;
     const cursor = inventory.entries.cursor;
@@ -274,7 +280,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
         ? { kind: "error", message }
         : { ...entries, loadingMore: false, error: message } });
     }
-  }, [client, inventory]);
+  }, [client, inventory, discovery]);
 
   const label = countLabel(accumulation);
   const features = controller.state.capabilities?.features;
@@ -313,7 +319,8 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
             가져오기
           </button>
         </div>
-        {featureEnabled(features, "search") ? <LibrarySearchForm onSearch={() => setSearchRun(run => run + 1)} request={searchRequest} projectId={filter.projectId} lifecycle={filter.lifecycle} /> : <p>검색은 아직 제공되지 않습니다.</p>}
+        {featureEnabled(features,"purpose_discovery") ? <label className="field">문서 목적<select aria-label="문서 목적" value={filter.documentPurpose ?? ""} onChange={event=>applyFilter({...filter,documentPurpose:(event.target.value || undefined) as LibraryFilter["documentPurpose"]})}><option value="">전체 목적</option><PurposeOptions/><option value="unclassified">미분류</option></select></label> : null}
+        {featureEnabled(features, "search") ? <LibrarySearchForm onSearch={() => setSearchRun(run => run + 1)} request={searchRequest} documentPurpose={filter.documentPurpose} projectId={filter.projectId} lifecycle={filter.lifecycle} /> : <p>검색은 아직 제공되지 않습니다.</p>}
         {error && !searchRequest ? (
           <p className="hint" role="alert">
             {error}
@@ -324,7 +331,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
             서비스 계약이 호환되지 않아 보호된 문서 목록을 표시하지 않습니다.
           </p>
         ) : searchRequest && featureEnabled(features, "search") ? (
-          <LibrarySearch key={url + "|" + epoch + "|" + searchRun} client={client} request={searchRequest} controller={controller} />
+          <LibrarySearch key={url + "|" + epoch + "|" + searchRun} client={client} request={searchRequest} controller={controller} projects={projects} />
         ) : (
           <>
             <p className="hint" data-testid="library-count">
@@ -340,13 +347,14 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
                 <li key={document.document_id} data-testid="library-document" data-document={document.document_id}>
                   <div>
                     <strong>{document.title}</strong>{featureEnabled(features,"review") && document.review_state && <span> · 내 검토: {{unreviewed:"미검토",reviewing:"검토 중",reviewed:"검토 완료"}[document.review_state]}{document.updated_since_review ? " · 검토한 이후 업데이트됨" : ""}</span>}
+                    {discovery?<PurposeMetadata purpose={document.document_purpose} snapshot={document.project_name_snapshot} known={!!document.purpose_version_id} currentProject={projects.find(p=>p.project_id===document.project_id)?.name} projectId={document.project_id}/>:null}
                     <span className="hint"> · 갱신 {document.updated_at}</span>
                     <span data-testid="library-freshness"> · 소스 상태: {document.freshness ? (freshnessLabels[document.freshness.status] ?? document.freshness.status) : "미평가"}{document.freshness && ` · ${document.freshness.coverage.assessed}/${document.freshness.coverage.eligible}`}</span>
                   </div>
                   <div className="form-row">
-                    {document.latest_version_id ? (
-                      <a className="action-link" data-testid="library-read" href={`/documents/${document.document_id}/versions/${document.latest_version_id}`}
-                         onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(`/documents/${document.document_id}/versions/${document.latest_version_id}`); }}>
+                    {readableVersion(document,discovery) ? (
+                      <a className="action-link" data-testid="library-read" href={`/documents/${document.document_id}/versions/${readableVersion(document,discovery)}`}
+                         onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(`/documents/${document.document_id}/versions/${readableVersion(document,discovery)}`); }}>
                         결과 읽기
                       </a>
                     ) : (
@@ -358,10 +366,10 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
                     <button type="button" onClick={() => navigate(`/documents/${document.document_id}/versions`)}>
                       버전 보기
                     </button>
-                    <button type="button" disabled={!document.latest_version_id} onClick={() => void openInventory(document)}>
+                    <button type="button" disabled={!readableVersion(document,discovery)} onClick={() => void openInventory(document)}>
                       페이지·파일 목록
                     </button>
-                    <button type="button" disabled={!document.latest_version_id} onClick={() => setDownload({ document })}>
+                    <button type="button" disabled={!readableVersion(document,discovery)} onClick={() => setDownload({ document })}>
                       원본 디렉터리 내려받기
                     </button>
                   </div>
@@ -402,7 +410,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
       </section>
       {protectedVisible && generationOpen ? <GenerationControl key={epoch} controller={controller} projects={projects} initialProjectId={filter.projectId} onClose={closeGeneration}/> : null}
       {protectedVisible && importOpen ? <ImportControl controller={controller} projects={projects} documents={accumulation.documents} onFinished={refreshPublished} onClose={() => setImportOpen(false)} /> : null}
-      {protectedVisible && download?.document.latest_version_id ? <DownloadPanel key={download.document.latest_version_id} controller={controller} versionId={download.document.latest_version_id} /> : null}
+      {protectedVisible && download && readableVersion(download.document,discovery) ? <DownloadPanel key={readableVersion(download.document,discovery)!} controller={controller} versionId={readableVersion(download.document,discovery)!} /> : null}
     </>
   );
 }

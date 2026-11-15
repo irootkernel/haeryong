@@ -181,7 +181,7 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return invalid("search accepts flags only")
 		}
 		values := url.Values{}
-		for flag, key := range map[string]string{"query": "q", "project": "project_id", "lifecycle": "lifecycle", "versions": "versions", "kind": "kind", "cursor": "cursor", "limit": "limit"} {
+		for flag, key := range map[string]string{"query": "q", "project": "project_id", "lifecycle": "lifecycle", "versions": "versions", "kind": "kind", "cursor": "cursor", "limit": "limit", "document-purpose": "document_purpose"} {
 			if v, ok := opt.flags[flag]; ok {
 				values.Set(key, v)
 			}
@@ -272,6 +272,15 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 		}
 		return state.FinishPending(ctx, journal.Identity, input, journal.OperationID)
 	case "documents":
+		if len(args) == 2 && args[1] == "list" {
+			values := url.Values{}
+			for flag, key := range map[string]string{"project": "project_id", "lifecycle": "lifecycle", "review": "review", "revisit": "revisit", "document-purpose": "document_purpose", "cursor": "cursor", "limit": "limit"} {
+				if value, supplied := opt.flags[flag]; supplied {
+					values.Set(key, value)
+				}
+			}
+			return call("GET", "/api/v1/documents?"+values.Encode(), nil)
+		}
 		if len(args) != 3 || args[1] != "show" {
 			return invalid("use documents show ID")
 		}

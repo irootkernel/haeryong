@@ -18,6 +18,20 @@ Empty state: explain creating/importing the first result directory and offer the
 
 ## S03 Library and project view
 
+TASK-011-03 implements a shared, labelled purpose selector under
+`features.purpose_discovery`, independently of older metadata-only support.
+All purposes and Unclassified compose with the current project/lifecycle and
+search version/kind. URL state, reload, Back/Forward, pagination and login return
+preserve the selection; Search Clear retains purpose/project/lifecycle. Replaced
+requests and changed authority cannot repopulate retired protected rows.
+
+Library/search show localized purpose, producing-time project-name snapshot and
+current project association as separate labels. A rename does not rewrite the
+snapshot. Library uses `purpose_version_id` for its readable metadata and exact
+Read/Files/download actions; an unreadable absolute latest is not substituted.
+Missing readable metadata is distinct from a readable unclassified version.
+
+
 Top search bar, project scope selector, personal review filter, lifecycle filter, freshness filter and topics. Default Active; Archive is explicit and Trash is separate. List columns: title/project, version, My review, freshness, updated time. On narrow screens rows become stacked list items, not an unreadable shrunken table.
 
 Each library row is one directory result, with a Files/Pages action and file count when enumeration is known. Search results identify the matching page path, optional region and match context without leaking trash or unauthorized excerpts. Filter state survives reader/back navigation. Sorting must remain deterministic under pagination. Empty results offer clearing filters; empty library offers import. Multi-select destructive actions are deferred initially to reduce accidental bulk deletion. Project source settings show approved identities, not a server file browser.
@@ -45,6 +59,18 @@ coalesced content-free event hints refetch the first page under current authorit
 search never schedules index work. Phone controls stack with usable touch targets.
 
 ## S04 Reader
+
+TASK-011-03 adds purpose and producing-time project name for the exact Reader
+version, separately from current project, source basis and personal Review.
+Normal Generation initializes purpose from the selected exact prior version.
+The empty existing-document choice means preserve its purpose; it cannot clear
+classification by omitting the field. New documents may remain unclassified.
+Saved request presentation separates requested purpose/inheritance, current
+project label and the accepted draft's service-captured project-name snapshot.
+Draft/history purpose and candidate/publication states remain separate from
+personal Review and actual workflow acceptance. A purpose label never states that
+Master approved a plan or accepted a result.
+
 
 Header: breadcrumb/project, document title, exact version selector, source release/short hash with expandable full identity, and Copy link. Offer Import new version using the shared import controls with this exact document preselected and its base captured before upload. Keep My review and freshness separate. Actions: Start review, Mark as reviewed, Reopen review or Clear review according to the exact state; document-level Revisit toggle; More menu for Archive/Trash. An explicit Mark as reviewed may go directly from Unreviewed to Reviewed. Reopen/Clear changes the current state while retaining the audited history. Merely opening never starts or completes review.
 

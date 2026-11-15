@@ -105,7 +105,7 @@ export type VersionReferencesCall = { version_id: string; cursor?: string; limit
 export type ResolveReferenceCall = { version_id: string; reference_id: string; page_path?: string; region_id?: string };
 export type SearchCall = SearchRequest;
 export type ListProjectsRequest = { cursor?: string };
-export type ListDocumentsRequest = { project_id?: string; lifecycle?: string; cursor?: string; revisit?:DocumentFilter["revisit"]; review?: DocumentFilter["review"] };
+export type ListDocumentsRequest = { document_purpose?: DocumentFilter["documentPurpose"]; project_id?: string; lifecycle?: string; cursor?: string; revisit?:DocumentFilter["revisit"]; review?: DocumentFilter["review"] };
 export type DocumentRequest = { document_id: string };
 export type DocumentVersionsRequest = { document_id: string; cursor?: string };
 export type VersionRequest = { version_id: string };
@@ -748,7 +748,7 @@ export class NativeHaeryongClient implements HaeryongClient, CredentialAware {
   }
 
   listDocuments(filter: DocumentFilter): Promise<ListPage<DocumentView>> {
-    return this.#fresh(this.#port.call("listDocuments", { project_id: filter.projectId, lifecycle: filter.lifecycle, review: filter.review, ...(filter.revisit!==undefined?{revisit:filter.revisit}:{}), cursor: filter.cursor }), this.#era);
+    return this.#fresh(this.#port.call("listDocuments", { ...(filter.documentPurpose!==undefined?{document_purpose:filter.documentPurpose}:{}), project_id: filter.projectId, lifecycle: filter.lifecycle, review: filter.review, ...(filter.revisit!==undefined?{revisit:filter.revisit}:{}), cursor: filter.cursor }), this.#era);
   }
 
   documentDetail(documentId: string): Promise<DocumentView> {

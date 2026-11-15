@@ -3,9 +3,10 @@
 // cursor is fully exhausted, including pages whose filtered items are empty
 // while a next cursor exists), filter round-tripping through registered query
 // keys, and truthful no-data section states for Home.
-import type { DocumentView } from "../../client/types.ts";
+import type { DocumentView, PurposeFilter } from "../../client/types.ts";
 
 export interface LibraryFilter {
+  documentPurpose?: PurposeFilter;
   projectId: string;
   lifecycle: "active" | "archived" | "all";
 }
@@ -16,6 +17,7 @@ export const DEFAULT_FILTER: LibraryFilter = { projectId: "", lifecycle: "active
 /** Registered query keys only; history restores the exact filter context. */
 export function filterToSearch(filter: LibraryFilter): string {
   const params = new URLSearchParams();
+  if (filter.documentPurpose !== undefined) params.set("document_purpose", filter.documentPurpose);
   if (filter.projectId) params.set("project_id", filter.projectId);
   // The client-side "all" state is carried explicitly so Back restores it;
   // the server filter parameter is simply omitted for it.
@@ -28,6 +30,7 @@ export function filterFromSearch(search: string): LibraryFilter {
   const params = new URLSearchParams(search);
   const lifecycle = params.get("lifecycle");
   return {
+    ...(params.has("document_purpose") ? {documentPurpose: params.get("document_purpose") as PurposeFilter} : {}),
     projectId: params.get("project_id") ?? "",
     lifecycle: lifecycle === "archived" || lifecycle === "all" ? lifecycle : "active",
   };
@@ -89,6 +92,7 @@ export function featureEnabled(features: Record<string, boolean> | undefined, ke
 export async function refreshLoadedDocumentPages(
   reader: {
     listDocuments(filter: {
+      documentPurpose?: PurposeFilter;
       projectId?: string;
       lifecycle?: "active" | "archived";
       cursor?: string;
@@ -104,6 +108,7 @@ export async function refreshLoadedDocumentPages(
   let loadedPages = 0;
   for (let i = 0; i < targetPages; i++) {
     const page = await reader.listDocuments({
+      documentPurpose: filter.documentPurpose,
       projectId: filter.projectId || undefined,
       lifecycle: filter.lifecycle === "all" ? undefined : filter.lifecycle,
       cursor: cursor ?? undefined,

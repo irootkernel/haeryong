@@ -1,3 +1,4 @@
+import {PurposeMetadata, purposeLabel} from "./purpose-metadata.tsx";
 import {GenerationControl} from "./generation-control.tsx";
 import {DraftPreview} from "../../viewer/isolated-viewer.tsx";
 import {findingGenerationTarget} from "../../client/generation.ts";
@@ -23,6 +24,7 @@ const text=(error:unknown)=>error instanceof ApiError&&(error.status===412||erro
 
 export function DraftControl({controller,projects,initialDraftId,scanJobId}:{controller:ShellController;projects:ProjectView[];initialDraftId?:string;scanJobId?:string}) {
  const client=controller.client,library=controller.state.capabilities?.library_id??"",principal=controller.state.session?.principal_id??"";
+ const metadataEnabled=controller.state.capabilities?.features.document_purpose===true;
  const canWrite=controller.state.phase==="verified"&&controller.state.session?.scope.kind==="owner"&&controller.state.capabilities?.features.generation===true;
  const prefix=`haeryong.draft-action.v1:${library}:${principal}:`;
  const [store]=useState(()=>new BrowserJournalStore("haeryong.draft-uploads.v1"));
@@ -251,9 +253,9 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
   <label className="field"><span>초안 프로젝트</span><select value={project} disabled={busy} onChange={e=>{actionSeq.current+=1;setProject(e.target.value);setSelected(null);setHistory([]);setHistoryCursor(null);setHistoryLoaded(false);setPending(null);}}><option value="">전체</option>{projects.map(p=><option key={p.project_id} value={p.project_id}>{p.name}</option>)}</select></label>
   {error?<p role="alert">{error}</p>:null}<p role="status" aria-live="polite">{notice}</p>
   <button type="button" disabled={busy} onClick={()=>void act(async control=>{const page=await client.draftList(project||undefined,undefined,scanJobId);guard(control);setRows(page.items);setCursor(page.next_cursor);})}>초안 새로고침</button>
-  <ul>{rows.map(row=><li key={row.draft_id}><button className="draft-choice" type="button" disabled={busy} onClick={()=>void act(control=>select(row,control))}><strong>{projectLabel(row)} · {documentLabel(row)}</strong><br/>{row.document_id??"새 문서 생성"}<br/>초안 {row.draft_id} · 기준 {baseLabel(row)}<br/>{draftStateLabel(row.state)} · {new Date(row.created_at).toLocaleString()}</button></li>)}</ul>
+  <ul>{rows.map(row=><li key={row.draft_id}><button className="draft-choice" type="button" disabled={busy} onClick={()=>void act(control=>select(row,control))}><strong>{projectLabel(row)} · {documentLabel(row)}</strong><br/>{row.document_id??"새 문서 생성"}<br/>초안 {row.draft_id} · 기준 {baseLabel(row)}<br/>{metadataEnabled?<>{purposeLabel(row.document_purpose)} · </>:null}{draftStateLabel(row.state)} · {new Date(row.created_at).toLocaleString()}</button></li>)}</ul>
   {cursor?<button type="button" disabled={busy} onClick={()=>void act(async control=>{const page=await client.draftList(project||undefined,cursor,scanJobId);guard(control);setRows(old=>[...old,...page.items]);setCursor(page.next_cursor);})}>초안 더 보기</button>:null}
-  {selected?<section aria-label="선택한 초안"><h4>{draftStateLabel(selected.state)}</h4>{selected.generation_link?<dl className="draft-target"><dt>원래 제안 · 리비전</dt><dd>{selected.generation_link.finding_id} · {selected.generation_link.finding_revision}</dd><dt>스캔 · 접수 종류</dt><dd>{selected.generation_link.scan_job_id} · {selected.generation_link.admission_kind}</dd><dt>Root · 이전 초안</dt><dd>{selected.generation_link.root_draft_id} · {selected.generation_link.predecessor_draft_id??"없음"}</dd></dl>:null}
+  {selected?<section aria-label="선택한 초안"><h4>{draftStateLabel(selected.state)}</h4>{metadataEnabled?<><PurposeMetadata purpose={selected.document_purpose} snapshot={selected.project_name_snapshot} currentProject={projectLabel(selected)} projectId={selected.project_id}/><p>문서 목적과 초안 상태는 별개입니다. 발행은 실제 워크플로 승인이나 개인 Review 완료를 뜻하지 않습니다.</p></>:null}{selected.generation_link?<dl className="draft-target"><dt>원래 제안 · 리비전</dt><dd>{selected.generation_link.finding_id} · {selected.generation_link.finding_revision}</dd><dt>스캔 · 접수 종류</dt><dd>{selected.generation_link.scan_job_id} · {selected.generation_link.admission_kind}</dd><dt>Root · 이전 초안</dt><dd>{selected.generation_link.root_draft_id} · {selected.generation_link.predecessor_draft_id??"없음"}</dd></dl>:null}
    <dl className="draft-target" aria-label="초안 대상과 저장된 기준">
     <dt>프로젝트</dt><dd>{projectLabel(selected)} · {selected.project_id}</dd>
     <dt>대상 문서</dt><dd>{documentLabel(selected)} · {selected.document_id??"새 문서 생성"}</dd>
@@ -271,7 +273,7 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
    {selected.published_version_id?<button type="button" disabled={busy} onClick={()=>void act(async control=>{const version=await client.versionDetail(selected.published_version_id!);guard(control);navigate(`/documents/${version.document_id}/versions/${version.version_id}`);})}>발행 버전 읽기</button>:null}
    <button type="button" disabled={busy} onClick={()=>void act(control=>select(selected,control))}>초안 상태 확인</button>
    <button type="button" disabled={busy} onClick={()=>void act(async control=>{const page=await client.draftHistory(selected.draft_id);guard(control);setHistoryLoaded(true);setHistory(page.items);setHistoryCursor(page.next_cursor);})}>초안 이력</button>
-   <ul>{history.map(row=><li key={row.revision}>#{row.revision} · {draftStateLabel(row.state)} · {new Date(row.updated_at).toLocaleString()} · 초안 {row.draft_id} · 문서 {row.document_id??"새 문서"} · 기준 {baseLabel(row)}</li>)}</ul>
+   <ul>{history.map(row=><li key={row.revision}>#{row.revision} · {metadataEnabled?<>{purposeLabel(row.document_purpose)} · 생성 당시 프로젝트 {row.project_name_snapshot??"기록 없음"} · </>:null}{draftStateLabel(row.state)} · {new Date(row.updated_at).toLocaleString()} · 초안 {row.draft_id} · 문서 {row.document_id??"새 문서"} · 기준 {baseLabel(row)}</li>)}</ul>
    {historyCursor?<button type="button" disabled={busy} onClick={()=>void act(async control=>{const page=await client.draftHistory(selected.draft_id,historyCursor);guard(control);setHistory(old=>[...old,...page.items]);setHistoryCursor(page.next_cursor);})}>이력 더 보기</button>:null}
    {pending?<><p>원래 {pending.action} 작업을 확인해야 합니다. 새 작업을 자동으로 만들지 않습니다.</p>{pending.refused?<><p>{draftRefusalText(pending.refused)}</p><button type="button" disabled={!canWrite||busy} onClick={()=>void act(acknowledgeRefusal)}>거부 확인 · 새 동작 선택</button></>:<button type="button" disabled={!canWrite||busy} onClick={()=>void act(control=>run(control,pending.action,true))}>원래 초안 작업 복구</button>}</>:null}
    {["preparing","ready"].includes(selected.state)?<>

@@ -246,7 +246,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		allowed = []string{}
 	}
 	if p[0] == "documents" && len(p) == 1 {
-		allowed = append(allowed, "project_id", "lifecycle", "review", "revisit")
+		allowed = append(allowed, "project_id", "lifecycle", "review", "revisit", "document_purpose")
 	}
 	if p[0] == "projects" && len(p) == 3 && p[2] == "sources" {
 		allowed = []string{"cursor", "limit"}
@@ -291,7 +291,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, r, err)
 		return
 	}
-	o := query.Options{Cursor: values.Get("cursor"), Project: values.Get("project_id"), Lifecycle: values.Get("lifecycle"), Directory: values.Get("directory"), Kind: values.Get("kind"), Review: values.Get("review"), Revisit: values.Get("revisit")}
+	o := query.Options{Cursor: values.Get("cursor"), Project: values.Get("project_id"), Lifecycle: values.Get("lifecycle"), Directory: values.Get("directory"), Kind: values.Get("kind"), Review: values.Get("review"), Revisit: values.Get("revisit"), Purpose: values.Get("document_purpose")}
 	if values.Has("limit") {
 		o.Limit, err = strconv.Atoi(values.Get("limit"))
 		if err != nil || o.Limit < 1 {

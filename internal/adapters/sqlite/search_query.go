@@ -18,12 +18,13 @@ const searchEligible = `WITH eligible AS MATERIALIZED (
  AND (? OR (? AND d.project_id IN (SELECT value FROM json_each(?)) AND v.version_id IN (SELECT value FROM json_each(?))))
  AND (?='' OR d.project_id=?) AND (?='all' OR d.lifecycle=?)
  AND (?='all' OR d.latest_version_id=v.version_id)
+ AND (?='' OR (?='unclassified' AND v.document_purpose IS NULL) OR v.document_purpose=?)
 )`
 
 func searchArgs(o domain.SearchSelection) []any {
 	owner, _, projects, versions := scopeValues(o.Scope)
 	read := admits("version.read", o.Scope.Actions...)
-	return []any{owner, read, projects, versions, o.Project, o.Project, o.Lifecycle, o.Lifecycle, o.Versions}
+	return []any{owner, read, projects, versions, o.Project, o.Project, o.Lifecycle, o.Lifecycle, o.Versions, o.Purpose, o.Purpose, o.Purpose}
 }
 
 // The first bounded version page seeds a snapshot; subsequent pages use the

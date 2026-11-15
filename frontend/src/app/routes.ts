@@ -109,6 +109,7 @@ export function safeReturn(value: string | null): string {
       "topic_id",
       "lifecycle",
       "source_basis",
+      "document_purpose",
       "page",
       "page_query",
       "page_fragment",

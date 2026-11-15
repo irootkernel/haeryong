@@ -6,6 +6,7 @@
 // identity: a snapshot's exact 64-hex digest is never truncated away); the
 // payload/manifest/supplied digests are content digests, not source
 // identity, and stay abbreviated.
+import { PurposeMetadata } from "./purpose-metadata.tsx";
 import { useState } from "react";
 import type { VersionView } from "../../client/types.ts";
 import type { SuppliedMetadata, SuppliedSourceRecord } from "./evidence-view.ts";
@@ -38,10 +39,11 @@ function SourceProvenance({ source }: { source: SuppliedSourceRecord }) {
   </li>;
 }
 
-export function VersionHeader(props: { version: VersionView | null; pagePath: string | null; metadata: SuppliedMetadata | null }) {
+export function VersionHeader(props: { version: VersionView | null; pagePath: string | null; metadata: SuppliedMetadata | null; purposeMetadataEnabled:boolean; currentProject?:string; projectId?:string }) {
   const version = props.version;
   const sources = props.metadata?.sources ?? [];
   return <section className="version-header" aria-label="버전 및 출처 정보">
+    {version && props.purposeMetadataEnabled ? <PurposeMetadata purpose={version.document_purpose} snapshot={version.project_name_snapshot} currentProject={props.currentProject} projectId={props.projectId}/> : null}
     <p className="muted-code">
       버전 {version ? `#${version.sequence}` : "…(현재 버전 정보 확인 중)"}{version?.base_version_id ? ` · 기반 ${version.base_version_id.slice(0, 12)}…` : ""}
       {props.pagePath !== null ? ` · 현재 페이지 ${props.pagePath}` : " · 페이지 없음"}

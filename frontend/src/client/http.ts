@@ -320,7 +320,7 @@ export class HttpHaeryongClient implements HaeryongClient {
   search(request: SearchRequest): Promise<SearchPage> {
     // q= is meaningful here; the ordinary collection helper omits empty values.
     const params = new URLSearchParams({ q: request.q });
-    for (const key of ["project_id", "lifecycle", "versions", "kind", "cursor", "limit"] as const) {
+    for (const key of ["project_id", "lifecycle", "versions", "kind", "cursor", "limit", "document_purpose"] as const) {
       if (request[key] !== undefined) params.set(key, String(request[key]));
     }
     return this.#request("GET", "/api/v1/search?" + params.toString());
@@ -331,7 +331,10 @@ export class HttpHaeryongClient implements HaeryongClient {
   }
 
   listDocuments(filter: DocumentFilter): Promise<ListPage<DocumentView>> {
-    return this.#request("GET", this.#collection("/api/v1/documents", { project_id: filter.projectId, lifecycle: filter.lifecycle, review: filter.review, revisit:filter.revisit, cursor: filter.cursor }));
+    const params = new URLSearchParams();
+    const values = { project_id: filter.projectId, lifecycle: filter.lifecycle, review: filter.review, revisit: filter.revisit, cursor: filter.cursor, document_purpose: filter.documentPurpose };
+    for (const [key, value] of Object.entries(values)) if (value !== undefined) params.set(key, value);
+    return this.#request("GET", "/api/v1/documents" + (params.size ? "?" + params : ""));
   }
 
   documentDetail(documentId: string): Promise<DocumentView> {

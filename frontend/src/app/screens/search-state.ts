@@ -14,7 +14,7 @@ export function searchFromURL(url: string): SearchRequest | null {
   const p = new URL(url, "http://library.invalid").searchParams;
   if (!p.has("q")) return null;
   const kind = p.get("kind");
-  return { q: p.get("q")!, project_id: p.get("project_id") || undefined,
+  return { ...(p.has("document_purpose") ? {document_purpose: p.get("document_purpose") as SearchRequest["document_purpose"]} : {}), q: p.get("q")!, project_id: p.get("project_id") || undefined,
     lifecycle: p.get("lifecycle") === "all" ? "all" : p.get("lifecycle") === "archived" ? "archived" : "active",
     versions: p.get("versions") === "all" ? "all" : "latest",
     kind: kind && ["document", "page", "region", "source", "attachment"].includes(kind) ? kind as SearchRequest["kind"] : undefined };
@@ -23,6 +23,7 @@ export function searchURL(request: SearchRequest): string {
   const p = new URLSearchParams({ q: request.q, lifecycle: request.lifecycle ?? "active", versions: request.versions ?? "latest" });
   if (request.project_id) p.set("project_id", request.project_id);
   if (request.kind) p.set("kind", request.kind);
+  if (request.document_purpose !== undefined) p.set("document_purpose", request.document_purpose);
   return "/library?" + p.toString();
 }
 export function matchingPageURL(hit: SearchHit): string {

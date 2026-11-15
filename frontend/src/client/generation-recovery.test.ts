@@ -6,7 +6,7 @@ import {recoverDraftAction,dispatchDraftAction,acknowledgeDraftRefusal,captureDr
 import type {PendingDraft} from "./draft-actions.ts";
 import {ApiError,NetworkError,DispatchBlockedError} from "./types.ts";
 import type {FindingView,HaeryongClient,DocumentView,ProjectSourceView,JobView,DraftView} from "./types.ts";
-import {refreshGenerationMountedState,refreshDraftMountedState,generationSourceMode,draftStateLabel,readDraftLinkedJob} from "../app/screens/generation-context.ts";
+import {GenerationMetadataReader,GenerationPriorSelection,refreshGenerationMountedState,refreshDraftMountedState,generationSourceMode,draftStateLabel,readDraftLinkedJob} from "../app/screens/generation-context.ts";
 
 test("T806CREATE01 automatic refusal preserves explicit owner target while other blocked or historical content stays refused",()=>{
  const finding={finding_id:"fnd-selected",kind:"new_version_proposal",project_id:"p",revision:2,status:"blocked",reason:"generation_admission_refused",proposal:{origin_unit:{project_id:"p",document_id:"d",version_id:"v"}}} as FindingView;
@@ -457,4 +457,63 @@ test("T00806 scoped passive Draft refresh preserves scan filter and exact select
 
 test("T00806 generation refusal acknowledgement preserves old base/key/body and refuses changed journal",()=>{
  const j=journal(),row:GenerationRecord={operationId:"old",request:structuredClone(request),promptSHA:"hash",promptSize:3,dispatchReady:true,runtimeGeneration:"r",refused:{status:409,code:"VERSION_CONFLICT"},retry:{draft_id:"old-draft",etag:'"old"',root_draft_id:"root"}};j.save(row);acknowledgeGenerationRefusal(j,row);assert.equal(j.read()[0]!.refusalAcknowledged,true);assert.deepEqual(j.read()[0]!.request,row.request);assert.equal(j.read()[0]!.retry!.etag,'"old"');assert.throws(()=>acknowledgeGenerationRefusal(j,row));
+});
+
+test("T011D saved request metadata clears on same-nonce invalidation and late reads cannot restore restricted fields",async()=>{
+ const displayed:Array<DraftView|null>=[];
+ const reader=new GenerationMetadataReader<DraftView>(draft=>displayed.push(draft));
+ const record={operationId:"unchanged",request:{document_purpose:"plan"}}; // durable request remains separate
+ const privateDraft={draft_id:"d",document_purpose:"plan",project_name_snapshot:"Private original"} as DraftView;
+ let generation=1;
+ assert.equal(await reader.refresh(async()=>privateDraft,()=>generation===1),true);
+ assert.equal(displayed.at(-1),privateDraft);
+ let release!:(draft:DraftView)=>void;
+ const old=reader.refresh(()=>new Promise(resolve=>{release=resolve;}),()=>generation===1);
+ generation=2;reader.clear();assert.equal(displayed.at(-1),null);
+ assert.equal(await reader.refresh(async()=>{throw new ApiError(404,"NOT_FOUND",false);},()=>generation===2),true);
+ release(privateDraft);assert.equal(await old,false);assert.equal(displayed.at(-1),null);
+ assert.equal(record.operationId,"unchanged");assert.equal(record.request.document_purpose,"plan");
+ reader.dispose();
+});
+test("T011D saved request successor wins replacement and disposal refuses late server metadata",async()=>{
+ const displayed:Array<DraftView|null>=[];
+ const reader=new GenerationMetadataReader<DraftView>(draft=>displayed.push(draft));
+ let release!:(draft:DraftView)=>void;
+ const old=reader.refresh(()=>new Promise(resolve=>{release=resolve;}),()=>true);
+ const next={draft_id:"d",document_purpose:"result_report",project_name_snapshot:"Admitted"} as DraftView;
+ await reader.refresh(async()=>next,()=>true);release({draft_id:"d",document_purpose:"plan"} as DraftView);await old;
+ assert.equal(displayed.at(-1),next);
+ const late=reader.refresh(()=>new Promise(resolve=>{release=resolve;}),()=>true);
+ reader.dispose();release(next);assert.equal(await late,false);assert.equal(displayed.at(-1),null);
+});
+
+test("T011D prior invalidation preserves explicit purpose and captured base while read authority changes",async()=>{
+ let unavailable=false,latest="first";const requested:string[]=[];
+ const first={version_id:"first",document_id:"d",document_purpose:"plan",project_name_snapshot:"Original"} as import("./types.ts").VersionView;
+ const states:Array<{prior:unknown;purpose:string}>=[];
+ const selection=new GenerationPriorSelection({
+  documentId:"d",project:"p",base:null,
+  client:{documentDetail:async()=>{if(unavailable)throw new ApiError(404,"NOT_FOUND",false);return {document_id:"d",project_id:"p",latest_version_id:latest} as DocumentView;},
+   versionDetail:async id=>{requested.push(id);return first;}},
+  changed:(prior,purpose)=>states.push({prior,purpose}),
+ });
+ await selection.refresh(()=>true);assert.equal(selection.purpose,"plan");
+ selection.choose("investigation");selection.clear();assert.equal(selection.prior,null);assert.equal(selection.purpose,"investigation");assert.equal(selection.baseVersionId,"first");
+ unavailable=true;await selection.refresh(()=>true);assert.equal(selection.prior,null);assert.equal(selection.purpose,"investigation");
+ unavailable=false;latest="second";await selection.refresh(()=>true);
+ assert.deepEqual(requested,["first","first"]);assert.equal((selection.prior as import("../app/screens/generation-context.ts").GenerationPrior|null)?.versionId,"first");assert.equal(selection.purpose,"investigation");assert.equal(states.at(-1)?.purpose,"investigation");
+ selection.dispose();
+});
+test("T011D delayed prior read cannot restore protected purpose or snapshot after same-nonce read retirement",async()=>{
+ let release!:(doc:DocumentView)=>void,generation=1,calls=0;
+ const selection=new GenerationPriorSelection({
+  documentId:"d",project:"p",base:null,
+  client:{documentDetail:async()=>{if(++calls===1)return new Promise(resolve=>{release=resolve;});throw new ApiError(403,"FORBIDDEN",false);},
+   versionDetail:async()=>({document_purpose:"plan",project_name_snapshot:"Must stay hidden"} as import("./types.ts").VersionView)},
+  changed:()=>{},
+ });
+ const old=selection.refresh(()=>generation===1);selection.choose("decision_request");generation=2;selection.clear();
+ await selection.refresh(()=>generation===2);release({document_id:"d",project_id:"p",latest_version_id:"first"} as DocumentView);
+ assert.equal(await old,false);assert.equal(selection.prior,null);assert.equal(selection.purpose,"decision_request");assert.equal(selection.baseVersionId,null);
+ selection.dispose();
 });

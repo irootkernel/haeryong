@@ -895,6 +895,7 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 	case "search":
 		var in struct {
 			Q         string  `json:"q"`
+			Purpose   *string `json:"document_purpose"`
 			ProjectID *string `json:"project_id"`
 			Lifecycle *string `json:"lifecycle"`
 			Versions  *string `json:"versions"`
@@ -902,13 +903,13 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 			Cursor    *string `json:"cursor"`
 			Limit     *int    `json:"limit"`
 		}
-		if werr := decodePayload(payload, &in); werr != nil {
+		if werr := decodeReferencePayload(payload, &in); werr != nil {
 			return nil, werr
 		}
 		// Preserve supplied empty filters and zero limit for the same server
 		// validation as HTTP. Omitting them would silently broaden a request.
 		params := url.Values{"q": {in.Q}}
-		for key, value := range map[string]*string{"project_id": in.ProjectID, "lifecycle": in.Lifecycle, "versions": in.Versions, "kind": in.Kind, "cursor": in.Cursor} {
+		for key, value := range map[string]*string{"document_purpose": in.Purpose, "project_id": in.ProjectID, "lifecycle": in.Lifecycle, "versions": in.Versions, "kind": in.Kind, "cursor": in.Cursor} {
 			if value != nil {
 				params.Set(key, *value)
 			}
@@ -919,21 +920,28 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 		return plain(s.request("GET", "/api/v1/search", params, nil, nil, auth))
 	case "listDocuments":
 		var in struct {
-			ProjectID string `json:"project_id"`
-			Lifecycle string `json:"lifecycle"`
-			Cursor    string `json:"cursor"`
-			Review    string `json:"review"`
-			Revisit   string `json:"revisit"`
+			ProjectID *string `json:"project_id"`
+			Lifecycle *string `json:"lifecycle"`
+			Cursor    *string `json:"cursor"`
+			Review    *string `json:"review"`
+			Revisit   *string `json:"revisit"`
+			Purpose   *string `json:"document_purpose"`
 		}
-		if werr := decodePayload(payload, &in); werr != nil {
+		if werr := decodeReferencePayload(payload, &in); werr != nil {
 			return nil, werr
 		}
-		return plain(s.request("GET", "/api/v1/documents", collection(map[string]string{"project_id": in.ProjectID, "lifecycle": in.Lifecycle, "cursor": in.Cursor, "review": in.Review, "revisit": in.Revisit}), nil, nil, auth))
+		params := url.Values{}
+		for key, value := range map[string]*string{"project_id": in.ProjectID, "lifecycle": in.Lifecycle, "cursor": in.Cursor, "review": in.Review, "revisit": in.Revisit, "document_purpose": in.Purpose} {
+			if value != nil {
+				params.Set(key, *value)
+			}
+		}
+		return plain(s.request("GET", "/api/v1/documents", params, nil, nil, auth))
 	case "documentDetail":
 		var in struct {
 			DocumentID string `json:"document_id"`
 		}
-		if werr := decodePayload(payload, &in); werr != nil {
+		if werr := decodeReferencePayload(payload, &in); werr != nil {
 			return nil, werr
 		}
 		return plain(s.request("GET", "/api/v1/documents/"+url.PathEscape(in.DocumentID), nil, nil, nil, auth))

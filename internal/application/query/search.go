@@ -28,20 +28,22 @@ type SearchOptions struct {
 	Text, Versions string
 }
 type SearchHit struct {
-	Kind        string   `json:"kind"`
-	ProjectID   string   `json:"project_id"`
-	DocumentID  string   `json:"document_id"`
-	VersionID   string   `json:"version_id"`
-	Sequence    int64    `json:"sequence"`
-	Title       string   `json:"title"`
-	Lifecycle   string   `json:"lifecycle"`
-	PagePath    *string  `json:"page_path"`
-	RegionID    *string  `json:"region_id"`
-	SourceID    *string  `json:"source_id"`
-	AnchorState string   `json:"anchor_state"`
-	BodyState   string   `json:"body_state"`
-	MatchFields []string `json:"match_fields"`
-	Snippet     *string  `json:"snippet"`
+	DocumentPurpose     string   `json:"document_purpose,omitempty"`
+	ProjectNameSnapshot string   `json:"project_name_snapshot,omitempty"`
+	Kind                string   `json:"kind"`
+	ProjectID           string   `json:"project_id"`
+	DocumentID          string   `json:"document_id"`
+	VersionID           string   `json:"version_id"`
+	Sequence            int64    `json:"sequence"`
+	Title               string   `json:"title"`
+	Lifecycle           string   `json:"lifecycle"`
+	PagePath            *string  `json:"page_path"`
+	RegionID            *string  `json:"region_id"`
+	SourceID            *string  `json:"source_id"`
+	AnchorState         string   `json:"anchor_state"`
+	BodyState           string   `json:"body_state"`
+	MatchFields         []string `json:"match_fields"`
+	Snippet             *string  `json:"snippet"`
 }
 type IndexReason struct {
 	Code         string `json:"code"`
@@ -73,6 +75,7 @@ type SearchPage struct {
 		Lifecycle string  `json:"lifecycle"`
 		Versions  string  `json:"versions"`
 		Kind      *string `json:"kind"`
+		Purpose   *string `json:"document_purpose"`
 	} `json:"filters"`
 	Items        []SearchHit    `json:"items"`
 	NextCursor   *string        `json:"next_cursor"`
@@ -118,11 +121,13 @@ func (s *Service) Search(ctx context.Context, token string, o SearchOptions) (Se
 		{oneOf(o.Lifecycle, "active", "archived", "all"), "invalid_lifecycle"}, {oneOf(o.Versions, "latest", "all"), "invalid_versions"},
 		{oneOf(o.Kind, "", "document", "page", "region", "source", "attachment"), "invalid_kind"}, {o.Limit >= 1 && o.Limit <= 200, "invalid_page_size"},
 		{o.Project == "" || searchID.MatchString(o.Project), "invalid_query"},
+		{domain.ValidPurposeFilter(o.Purpose), "invalid_document_purpose"},
 	} {
 		if !check.ok {
 			return out, &Error{check.reason}
 		}
 	}
+	out.Filters.Purpose = nullable(o.Purpose)
 	out.Query.Text, out.Query.Normalized = o.Text, q.Normalized
 	out.Query.Mode = "literal_and"
 	if len(q.Clauses) == 0 {
@@ -196,7 +201,7 @@ func (s *Service) searchAttempt(ctx context.Context, token string, o SearchOptio
 			return h
 		}
 		v := versions[c.Unit.VersionID]
-		h := &rankedSearch{hit: SearchHit{Kind: c.Unit.Kind, ProjectID: v.ProjectID, DocumentID: v.DocumentID, VersionID: v.ID, Sequence: v.Sequence, Title: c.Unit.Title, Lifecycle: v.Lifecycle, PagePath: nullable(c.Unit.PagePath), RegionID: nullable(c.Unit.RegionID), SourceID: nullable(c.Unit.SourceID), AnchorState: c.Unit.AnchorState, BodyState: c.Unit.BodyState, MatchFields: []string{}}, clauses: make([]bool, len(q.Clauses)), words: make([]bool, len(q.Clauses)), fields: map[string]bool{}, scored: map[string]bool{}, tier: 5}
+		h := &rankedSearch{hit: SearchHit{DocumentPurpose: v.DocumentPurpose, ProjectNameSnapshot: v.ProjectNameSnapshot, Kind: c.Unit.Kind, ProjectID: v.ProjectID, DocumentID: v.DocumentID, VersionID: v.ID, Sequence: v.Sequence, Title: c.Unit.Title, Lifecycle: v.Lifecycle, PagePath: nullable(c.Unit.PagePath), RegionID: nullable(c.Unit.RegionID), SourceID: nullable(c.Unit.SourceID), AnchorState: c.Unit.AnchorState, BodyState: c.Unit.BodyState, MatchFields: []string{}}, clauses: make([]bool, len(q.Clauses)), words: make([]bool, len(q.Clauses)), fields: map[string]bool{}, scored: map[string]bool{}, tier: 5}
 		hits[c.Unit.ID] = h
 		return h
 	}

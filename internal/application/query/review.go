@@ -228,6 +228,12 @@ func (s *Service) reviewedDocument(ctx context.Context, tx app.WriteTx, token st
 	if err != nil {
 		return out, err
 	}
+	metadata, e := tx.QueryDocumentMetadata(actor.Scope, d.ID)
+	if e == nil {
+		out.DocumentPurpose, out.ProjectNameSnapshot, out.PurposeVersionID = metadata.DocumentPurpose, metadata.ProjectNameSnapshot, metadata.ID
+	} else if !errors.Is(e, domain.ErrNotFound) {
+		return out, e
+	}
 	if actor.Scope.Kind == "owner" {
 		r, e := currentRevisit(tx, actor.PrincipalID, d.ID)
 		if e != nil {
@@ -248,12 +254,13 @@ func (s *Service) reviewedDocument(ctx context.Context, tx app.WriteTx, token st
 // Freshness shares the exact assessments selector, including historical intent
 // of old imports. Immutable object reads stay outside the document-list writer.
 func (s *Service) documentFreshness(ctx context.Context, token string, out *Document) error {
-	if out.LatestVersionID != nil {
+	versionID := nullable(out.PurposeVersionID)
+	if versionID != nil {
 		// Ordinary no-source documents have no freshness context to compose.
 		// Do not turn listing them into reads of their whole result manifests.
 		hasContext := false
 		if e := s.read(ctx, token, "/api/v1/documents/"+out.ID, func(tx app.WriteTx) error {
-			rows, e := tx.VersionEvidence(*out.LatestVersionID)
+			rows, e := tx.VersionEvidence(*versionID)
 			if e != nil {
 				return e
 			}
@@ -261,7 +268,7 @@ func (s *Service) documentFreshness(ctx context.Context, token string, out *Docu
 				hasContext = true
 				return nil
 			}
-			runs, e := tx.ObservationRunsByVersion(*out.LatestVersionID)
+			runs, e := tx.ObservationRunsByVersion(*versionID)
 			if e != nil {
 				return e
 			}
@@ -269,7 +276,7 @@ func (s *Service) documentFreshness(ctx context.Context, token string, out *Docu
 				hasContext = true
 				return nil
 			}
-			sets, e := tx.CoverageSetsByVersion(*out.LatestVersionID, "")
+			sets, e := tx.CoverageSetsByVersion(*versionID, "")
 			if e != nil {
 				return e
 			}
@@ -284,7 +291,7 @@ func (s *Service) documentFreshness(ctx context.Context, token string, out *Docu
 			out.ETag = validator(*out)
 			return nil
 		}
-		view, e := s.Assessments(ctx, token, *out.LatestVersionID, AssessmentQuery{})
+		view, e := s.Assessments(ctx, token, *versionID, AssessmentQuery{})
 		if e != nil {
 			return e
 		}

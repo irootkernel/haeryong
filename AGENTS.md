@@ -568,3 +568,16 @@ overall Epic and Stage B acceptance, and physical-device qualification retain
 their ordered owners.
 
 TASK-011-01 adds optional purpose and admission-time producing-project-name snapshots at schema revision 26 across imports, generation/drafts, immutable versions and shared DTOs. [Document-purpose evidence](docs/testing/document-purpose.md) owns current checks and limits. TASK-011-02 adds schema27 stable local authoring bindings, explicit non-provider candidates, released cooperating leases, guarded tree installation and protected-recovery consumers through the existing engine. [Local authoring](docs/contracts/local-authoring.md) owns the trusted-launcher-only path exception, actual CLI inputs, receipt-first recovery and no-fallback locality rules; [its evidence record](docs/testing/local-authoring.md) owns executed checks, historical negatives, corrected-source judgment and bounded completion. Preserve open/conflicted roots and private displaced trees; only dead in-service immutable capture staging is reclaimed under existing ownership guards. Task03 purpose discovery/UI, Task04 owned-guidance extension and Task05 actual host composition remain separately owned. The final independent original-Goal assessment confirms the bounded Task02 outcome. Exact delegated member acceptance, the normal completion commit and native finalization are separate actions; Task03 follows the verified handoff. This record claims no Master overall Epic acceptance or later host/semantic qualification.
+
+TASK-011-03 adds server-side purpose/unclassified discovery and shared
+Library/search/Reader/generation/draft metadata presentation.
+[Purpose-discovery evidence](docs/testing/purpose-discovery.md) owns affected
+checks, settled local corrections, historical failures and source/runtime limits.
+Current project names are revalidated separately from immutable producing-time
+snapshots. Exact Reader/draft server metadata requires document_purpose;
+purpose_discovery separately enables list/search discovery. The selected
+technical review predates finite local correction; its original observations
+and the adverse checkpoint remain historical. The retained independent Epic Evaluator assessed the complete original Task03 Goal on corrected tree `60d303836747ad9b95689d8355e1e0e7cf376172` as pass/achieved, with zero mandatory unmet or unverified criteria. The Coordinator accepted this exact bounded member under the continuing approved Epic delegation..
+The normal completion commit and native exact-commit handoff precede Task04.
+Tasks04/05 retain owned-guidance, actual-host and assembled qualification.
+No Master overall Epic acceptance is established here.

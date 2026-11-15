@@ -12,9 +12,9 @@ type Bytes interface {
 	Read(context.Context, domain.Object, domain.Pin, func(io.ReadSeeker) error) error
 }
 type Options struct {
-	Cursor, Project, Lifecycle, Directory, Kind, Review, Revisit string
-	Limit                                                        int
-	ScanJobID                                                    string
+	Cursor, Project, Lifecycle, Directory, Kind, Review, Revisit, Purpose string
+	Limit                                                                 int
+	ScanJobID                                                             string
 }
 type List[T any] struct {
 	Items      []T     `json:"items"`
@@ -30,7 +30,10 @@ type Project struct {
 	ETag                string `json:"etag"`
 }
 type Document struct {
-	Freshness any `json:"freshness"`
+	DocumentPurpose     string `json:"document_purpose,omitempty"`
+	ProjectNameSnapshot string `json:"project_name_snapshot,omitempty"`
+	PurposeVersionID    string `json:"purpose_version_id,omitempty"`
+	Freshness           any    `json:"freshness"`
 	domain.ReviewSummary
 	Revisit         *bool   `json:"revisit"`
 	ID              string  `json:"document_id"`

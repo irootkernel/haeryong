@@ -1381,4 +1381,35 @@ after retained source preparation. See [finding decision evidence](../testing/fi
 
 ## Document purpose metadata (TASK-011-01)
 
-Current `POST /imports` accepts optional `document.purpose` through its existing supplied metadata or metadata-reference input. Current `POST /generations` and linked retry requests accept optional `document_purpose`; this participates in semantic request identity. Exact version and draft reads expose optional `document_purpose` and `project_name_snapshot`, shared with native and CLI consumers. No new route is added. `features.document_purpose` advertises metadata support only; purpose filtering remains unavailable until TASK-011-03. See [shared schema meanings](schema-registry.md#document-purpose-views-task-011-01) and [current proof](../testing/document-purpose.md).
+### Purpose discovery (TASK-011-03)
+
+GET/HEAD `/documents` and `/search` accept one optional
+`document_purpose=plan|result_report|decision_request|investigation|explanation|unclassified`.
+Unknown, duplicate and explicitly empty selections are INVALID_REQUEST.
+`unclassified` selects missing immutable purpose; it is never stored metadata.
+Existing project/lifecycle/personal or version/kind filters still apply on the
+server before pagination, match counts, coverage, snippets and search cache reuse.
+A cursor binds this selection and current authority. List counts remain counts of
+loaded rows until the client exhausts the cursor.
+
+Document summaries add optional `purpose_version_id`, `document_purpose` and
+`project_name_snapshot`. The first names the greatest-sequence published version
+readable under owner or exact `version.read` grant authority. Metadata and the
+Library Read/Files/download actions use that exact basis. The existing
+`latest_version_id` remains the document's current publication pointer.
+A project-only summary has no readable-purpose basis and exposes neither its
+classification nor snapshot; a purpose selector excludes it, including
+`unclassified`. A readable older version remains eligible when absolute latest
+is outside the grant. Review/Revisit remain owner-only and compose the selector
+before LIMIT. Unpublished candidates cannot reclassify these lists.
+
+Search hits add each returned version's own optional purpose and producing-time
+project-name snapshot. Latest/all retain the existing search version selection;
+a historical hit never borrows the current version's classification. Purpose
+changes corpus eligibility and coverage, not only rendered hits. Browser/native
+named reads and CLI forward supplied selections without converting invalid empty
+values to absence. Native JSON null/non-string and unknown fields are refused by
+the closed decoder. No provider call or source observation is implied.
+
+
+Current `POST /imports` accepts optional `document.purpose` through its existing supplied metadata or metadata-reference input. Current `POST /generations` and linked retry requests accept optional `document_purpose`; this participates in semantic request identity. Exact version and draft reads expose optional `document_purpose` and `project_name_snapshot`, shared with native and CLI consumers. No new route is added. `features.document_purpose` advertises metadata support. `features.purpose_discovery` separately enables the implemented listing/search selector; older metadata-only services do not advertise this feature. See [shared schema meanings](schema-registry.md#document-purpose-views-task-011-01) and [current proof](../testing/document-purpose.md).

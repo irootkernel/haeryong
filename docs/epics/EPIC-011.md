@@ -21,9 +21,12 @@ metadata described in [its evidence record](../testing/document-purpose.md).
 TASK-011-02 delivers fixed profile-local authoring and guarded same-document
 update/recovery, with complete checks and independent judgment in
 [local-authoring evidence](../testing/local-authoring.md).
-TASK-011-03 through TASK-011-05 remain planned; Task03 follows Task02's verified
-normal completion commit/native handoff. Purpose discovery, owned-skill extension
-and the assembled exit remain with those ordered owners. These bounded members
+TASK-011-03 completes bounded purpose discovery and shared authoring-metadata
+presentation, with affected checks, settled local corrections, original failures
+and qualifications in [purpose-discovery evidence](../testing/purpose-discovery.md).
+Tasks04/05 remain planned; Task04 follows Task03's verified normal completion
+commit/native exact-commit handoff. Owned-guidance extension and the assembled
+exit remain with those ordered owners. These bounded members
 change no host permission, provider selection or personal Review and do not
 establish Master overall Epic acceptance.
 
@@ -93,7 +96,7 @@ This approved timing amendment changes no other writer, safety or product gate.
 | --- | --- | --- | --- | --- |
 | 1 | [TASK-011-01](../tasks/EPIC-011/TASK-011-01.md) | Implement document purpose and project-name metadata | EPIC-008 | done |
 | 2 | [TASK-011-02](../tasks/EPIC-011/TASK-011-02.md) | Implement fixed profile-local authoring and document updates | TASK-011-01 | done |
-| 3 | [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md) | Add purpose filters and authoring metadata presentation | TASK-011-02 | planned |
+| 3 | [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md) | Add purpose filters and authoring metadata presentation | TASK-011-02 | done |
 | 4 | [TASK-011-04](../tasks/EPIC-011/TASK-011-04.md) | Extend the owned skill and Aquarium authoring contract | TASK-011-03 | planned |
 | 5 | [TASK-011-05](../tasks/EPIC-011/TASK-011-05.md) | Verify purpose-aware authoring and revision workflows | TASK-011-04 | planned |
 

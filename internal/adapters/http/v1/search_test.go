@@ -18,7 +18,7 @@ var _ = Describe("search HTTP contract", Label("unit"), func() {
 			_, e := searchParameters(httptest.NewRequest("GET", path, nil))
 			Expect(e).NotTo(HaveOccurred())
 		}
-		for _, path := range []string{"/api/v1/search?q=x&q=y", "/api/v1/search?limit=0", "/api/v1/search?q=%ff", "/api/v1/search?q=%00", "/api/v1/search?kind=", "/api/v1/search?x=y"} {
+		for _, path := range []string{"/api/v1/search?document_purpose=", "/api/v1/search?document_purpose=plan&document_purpose=explanation", "/api/v1/search?q=x&q=y", "/api/v1/search?limit=0", "/api/v1/search?q=%ff", "/api/v1/search?q=%00", "/api/v1/search?kind=", "/api/v1/search?x=y"} {
 			_, e := searchParameters(httptest.NewRequest("GET", path, nil))
 			Expect(e).To(HaveOccurred())
 		}

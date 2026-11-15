@@ -79,3 +79,15 @@ def test_generated_manifest_and_receipt_optional_shapes_keep_closed_legacy_contr
         del missing["schema_version"]
         with pytest.raises(c.ContractError):
             c.validate(name, missing)
+
+def test_purpose_discovery_selectors_are_not_stored_classifications():
+    selectors = ["plan", "result_report", "decision_request", "investigation", "explanation", "unclassified"]
+    for selector in selectors:
+        c.validate("search_query", {"q": "needle", "document_purpose": selector})
+        c.validate("search_filters", {"project_id": None, "lifecycle": "all", "versions": "all", "kind": None, "document_purpose": selector})
+    for value in ["", None, 1, "other"]:
+        with pytest.raises(c.ContractError):
+            c.validate("search_query", {"document_purpose": value})
+    with pytest.raises(c.ContractError):
+        c.metadata({"document": {"purpose": "unclassified"}}, [])
+    c.validate("search_error_details", {"reason": "invalid_document_purpose"})

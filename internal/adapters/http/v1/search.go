@@ -20,7 +20,7 @@ func searchParameters(r *http.Request) (query.SearchOptions, error) {
 	}
 	for key, v := range values {
 		allowed := false
-		for _, a := range []string{"q", "project_id", "lifecycle", "versions", "kind", "cursor", "limit"} {
+		for _, a := range []string{"q", "project_id", "lifecycle", "versions", "kind", "cursor", "limit", "document_purpose"} {
 			if key == a {
 				allowed = true
 			}
@@ -38,6 +38,7 @@ func searchParameters(r *http.Request) (query.SearchOptions, error) {
 		}
 	}
 	o.Text, o.Project, o.Lifecycle, o.Versions, o.Kind, o.Cursor = values.Get("q"), values.Get("project_id"), values.Get("lifecycle"), values.Get("versions"), values.Get("kind"), values.Get("cursor")
+	o.Purpose = values.Get("document_purpose")
 	if values.Has("limit") {
 		o.Limit, e = strconv.Atoi(values.Get("limit"))
 		if e != nil || o.Limit < 1 {
