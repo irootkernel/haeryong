@@ -380,6 +380,19 @@ separate evidence. [Purpose discovery](docs/testing/purpose-discovery.md) record
 the actual selected checks and failed cohorts. These are affected checks, not a
 new full common or assembled Epic pass.
 
+## EPIC-011 owned-guidance upgrade regression
+
+T011SK01 in `tests/integration/ai-workflows/owned_guidance_test.go` is
+automatically enrolled as persistence. It admits exact historical v1.0.0
+guidance through real SQLite and the production Codex adapter with an offline
+protocol peer, saves complete output before an injected preparation failure,
+reopens under current packaging, verifies original native/admitted identity and
+same-key replay, then consumes the saved directory with a nil driver and zero
+additional Execute. A distinct new admission captures current guidance. This
+synthetic peer makes no model call and does not certify actual Aquarium,
+standalone or semantic quality; [the guidance record](docs/testing/purpose-guidance.md)
+owns those boundaries.
+
 ## EPIC-011 metadata regressions
 
 TASK-011-01 adds persistence-labelled T011P01–05 in the import application and T011M01/M02 in SQLite, plus pure T011ID01 generation identity under unit. The normal collectors discover these specs and `tests/e2e/test_document_purpose.py`; there is no additional test runner. Original-schema migration fixtures construct and compare original columns while current readers use revision26 after upgrade. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.

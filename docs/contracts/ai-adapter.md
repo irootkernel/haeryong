@@ -10,7 +10,7 @@ Haeryong supplies selected evidence as excerpts or through source-reading functi
 
 An external agent invoked by the owner uses that owner's existing environment, including its configured instructions, tools and provider sign-in. Haeryong-issued credentials limit what that agent can do through Haeryong's API; they do not restrict everything the process can read or execute on the host. For a managed provider adapter, record the chosen working directory, effective settings, native permission mode and relevant inherited capabilities. Describe application-selected scope and best-effort behavior accurately instead of claiming OS isolation.
 
-Haeryong does not autonomously edit source repositories. Q&A and maintenance request reading and interpretation, and generation writes its result directory to the selected artifact destination or Haeryong staging. An owner-selected result directory may be inside the project; generation must not overwrite unrelated source files. Use supported native provider controls to avoid source edits where available and report their actual limits. A provider's `externalSandbox` setting does not create a sandbox; do not enable it merely to describe ordinary trusted-owner execution as isolated.
+Haeryong does not autonomously edit source repositories. Q&A and maintenance request reading and interpretation. Managed generation writes its fresh private result directory; compatible local external authors write the issued profile-local root outside the caller checkout and configured project sources, as defined by [local authoring](local-authoring.md). Ordinary byte-stream import can still read an explicitly selected existing directory without making it an authoring destination. Use supported native provider controls to avoid source edits where available and report their actual limits. A provider's `externalSandbox` setting does not create a sandbox; do not enable it merely to describe ordinary trusted-owner execution as isolated.
 
 Normalized status distinguishes `ready`, `auth_required`, `quota_unavailable`, `quota_exhausted`, `unsupported_version`, `source_unavailable`, `paused` and `provider_error`. Unknown remaining quota is not zero or unlimited. Application limits such as attempts, concurrency and deadline are recorded separately from provider telemetry.
 
@@ -46,7 +46,7 @@ Current-source Q&A at revision B cannot reinterpret revision A's evidence or rew
 
 ## Skill packaging and workflows
 
-Implement `skills/use-haeryong/SKILL.md` with version-compatible generation and maintenance guidance. The [skill draft](../examples/use-haeryong-skill.md) is shared by Aquarium and standalone agents. Validate installation in the actual agent host.
+The single current source is `skills/use-haeryong/SKILL.md`, version **1.1.0**. `skills.Owned` derives its version and exact SHA from embedded bytes; `skills.Materialize` privately packages those bytes under `<root>/<SHA>/use-haeryong/SKILL.md`. `haeryong version --json` reports the same identity without starting a provider. Compatible external hosts explicitly discover/load that source or its verified private copy; no global installation or second active guidance source is required. [Current examples](../examples/use-haeryong-skill.md) explain the request contract rather than substitute another skill. Actual discovery/load/invocation in each selected host remains an executed-evidence obligation.
 
 Generation: use the remembered project/source/provider selection; inspect service capabilities and eligible prior documents; inspect actual source when the task calls for it; build a useful directory of ordinary HTML/JavaScript pages and related files; optionally record page-local regions, evidence and references; write to the configured result destination; let Haeryong inventory and validate the complete directory; import with a stable operation ID and the owner's publication intent; return the logical directory link, useful page links and limitations. A selected directory, ZIP or standalone HTML may enter the same workflow without hand-authored packaging metadata. Preserve original files and relative paths on import and export.
 
@@ -460,4 +460,68 @@ cleanup remains historical after a later positive route observation.
 
 ## Admitted purpose metadata (TASK-011-01)
 
-Generation admission captures optional explicit `document_purpose`, or inherits the selected existing base's classification. It binds that value into request/provider semantic identity and the existing managed-generation context. The service stores the producing-time project name in its durable generation/draft intent. Saved continuation and publication retain the original snapshot and do not add another Execute. Older admitted jobs retain missing values rather than infer them from current project names. Purpose-specific skill writing and actual authoring routes remain TASK-011-04/05 obligations; [metadata proof](../testing/document-purpose.md) does not certify them.
+Generation admission captures optional explicit `document_purpose`, or inherits the selected existing base's classification. It binds that value into request/provider semantic identity and the existing managed-generation context. The service stores the producing-time project name in its durable generation/draft intent. Saved continuation and publication retain the original snapshot and do not add another Execute. Older admitted jobs retain missing values rather than infer them from current project names. The current owned guidance supplies purpose-specific writing criteria and the compatible-host contract below; [metadata proof](../testing/document-purpose.md) alone does not certify their actual host or semantic outcome.
+
+## Purpose-aware owned guidance and host contract (TASK-011-04)
+
+The five purposes select different useful criteria, not a mandatory common
+template: plans explain goals/alternatives/dependencies/risks/checks; result
+reports explain actual changes/reasons/plan deviations/checks/limits; decision
+requests name the blocker/options/consequences/recommendation/owner choice;
+investigations separate observations/causes/uncertainty/next action; explanations
+answer the concrete understanding task. All retain the shared source,
+inference/illustration, immutable-reference, credential and complete-file rules.
+Decision requests never imply that implementation or an owner answer occurred.
+
+A compatible request carries selected project, optional explicit
+`document_purpose`, explicit new-document versus revision intent, exact
+document/base for a revision, consumer and draft/publication intent. A local
+external request additionally uses the selected canonical profile and issued
+work/root/complete lease precondition. These are caller/launcher context, not
+compulsory author metadata. A revision reads the exact previous material and
+preserves valid content, historical citations and owner decisions. Related plan
+and report documents remain separate and use exact inspected canonical targets.
+
+Local `authoring submit` accepts the complete tree without separate metadata;
+HTML hrefs do not by themselves register canonical edges/backlinks. Optional
+canonical enrichment uses the existing `drafts replace DRAFT --input
+COMPLETE_TREE --metadata FILE --if-match ETAG --operation-id UUID` consumer.
+It preserves actual draft/target lineage and applies ordinary complete-tree,
+current-authority/base/ETag/metadata guards, then requires exact candidate
+readback. Reconcile/refresh the authoring selection after candidate changes.
+There is no `authoring submit --metadata` flag and no automatic inheritance of
+prior supplied metadata by a later plain Submit. Read and explicitly preserve
+needed historical declarations; ordinary no-metadata material remains valid.
+
+| Route | Discovery/load and invocation | Writing and saving boundary |
+| --- | --- | --- |
+| Current Aquarium caller | The selected actual Aquarium handler supplies the request; its host explicitly reads the one owned skill and verifies version/SHA against the selected binary. No handler changes are presumed. | The same skill-mediated trusted local `authoring open`, direct root edits, `submit` and exact receipt/draft/file readback as standalone. |
+| Separate standalone host | Separately discover its actual executable/version/tools and load the same exact guidance bytes under its supported invocation mechanism. A PATH CLI version is not the interactive host version. | The same local binding/new-versus-revision contract. No managed Execute is created by external Submit. |
+| Managed generation | Admission captures the owned path/version/SHA; the adapter privately copies/verifies it, observes enabled native skill discovery and explicitly supplies the skill input. | Fresh private attempt output, positive drain, durable ZIP and the existing draft/import engine. An already-issued released work may later materialize under explicit captured intent; the provider never edits that work directly. |
+| Remote/browser/ordinary import | Advertised capabilities and the existing scoped CLI/HTTP consumer. | Byte streams or managed output; no daemon-local editable path, local identity claim or implicit publication. |
+
+The named actual Aquarium/standalone routes and each guidance identity must be
+observed separately alongside managed delivery; fixtures, labels or app-server
+success cannot certify an external route. The current evidence and outstanding
+observations belong to [owned-guidance verification](../testing/purpose-guidance.md).
+
+| Actual host authority | Supported action and limit |
+| --- | --- |
+| Strict Plan Mode | Read/review the proposed artifact plan. Retain any write refusal as that permission observation; no issue/open/lease, persistence or generation is asserted. |
+| Explicit artifact-work approval, before mode transition | The requested work is approved, but effective host instructions still govern; approval does not change mode or make the daemon/auth ready. |
+| Permitted execution mode after approval | Revalidate actual interactive version/mode/tools, physical writable destination, selected initialized profile, ready daemon/auth, trusted local channel and caller/source-root nonmutation; then issue/open/lease, write directly, Submit and read the exact saved content. |
+| Unknown or unsupported execution authority/consumer | Block the affected route/assertion and Epic completion. Name any separately owned host/handler prerequisite; do not waive the Goal or substitute managed generation. |
+
+Persistence and stateful generation are writes. A future MCP tool cannot use
+`readOnlyHint:true` to bypass host restrictions. Plan approval, candidate saving,
+explicit Publish, personal Review and Aquarium acceptance remain distinct.
+
+An upgrade materializes a new SHA-addressed private package without rewriting
+older files. The admitted scope and native audit retain their original version,
+SHA, admitted path and native copy identity. Same-key receipt replay keeps the
+original request rather than normalizing it against current guidance; a new
+operation captures the current package. Complete saved-result continuation uses
+the retained output through the normal engines without another Execute. Missing
+historical purpose/source metadata is never backfilled from the new guidance.
+The retained original v1.0.0 bytes under integration-test `testdata` are historical
+test input only, not another active skill or installation.

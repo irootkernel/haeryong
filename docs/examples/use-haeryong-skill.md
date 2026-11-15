@@ -1,36 +1,164 @@
-# Haeryong skill draft
+# Purpose-aware Haeryong authoring examples
 
-**Status:** TASK-006-04 promotes the one [owned guidance](../../skills/use-haeryong/SKILL.md) to version 1.0.0 and implements its current generation/draft consumers. This example remains operating guidance, not proof of an actual host invocation or quality gate. [The generation record](../testing/generation-workflow.md) owns current verification and pending two-host/corpus/browser/native/common evidence. Historical Task07 experiments retain their original scope; no global skill installation is assumed.
+The one active [owned guidance](../../skills/use-haeryong/SKILL.md) is version
+**1.1.0**. Its embedded descriptor, private SHA-addressed materialization and
+`haeryong version --json` identify the same exact bytes. These examples explain
+the [AI adapter contract](../contracts/ai-adapter.md#purpose-aware-owned-guidance-and-host-contract-task-011-04);
+they are not another skill, an installation, a receipt or proof of a host
+invocation. [Verification](../testing/purpose-guidance.md) separates offline
+behavior, actual named hosts and semantic assessment. Historical v1.0.0 provider
+observations retain their original [generation evidence](../testing/generation-workflow.md).
 
-## Purpose
+## Realistic purpose requests
 
-Produce inspectable interactive explanations and maintenance findings for Haeryong. One result may be an ordinary directory with several HTML pages, shared assets and nested folders. Haeryong manages and renders that directory as one logical document/version. Use the service's versioned contracts and source scopes without requiring an Aquarium dependency or author-written manifest.
+Use an actual selected project and inspected exact references. The example
+requests below intentionally contain no invented product IDs or successful
+receipts. Choose the layout and interactions that serve the reader.
 
-## Required preparation
+| Purpose | Example request | Useful result and honesty check |
+| --- | --- | --- |
+| `plan` | “Propose the next source-index recovery change. Compare a full rebuild with replay from retained records, order the dependencies and show how we will verify recovery.” | State the goal, alternatives, recommendation, dependency/order, risks and exact success checks. Proposed changes and unexecuted checks stay proposed. |
+| `result_report` | “Report the approved recovery patch against the exact saved plan. Explain what changed, why the implementation deviated and what the actual restart checks established.” | Link the exact plan as a separate document; report actual changes/reasons/deviations/check outcomes/failures/limits. An unrun check stays unrun; the report does not grant owner acceptance. |
+| `decision_request` | “The chosen host refuses artifact writes in this mode. Explain the blocker, compare a permitted execution-mode route with waiting for a supported consumer, recommend the next action and state the choice needed.” | Make the blocker/options/consequences/recommendation/question concrete, including independent work that can proceed. Do not describe the choice as answered or implementation as completed. |
+| `investigation` | “Investigate a lost Submit acknowledgement. Use the original receipt and saved tree to distinguish a committed candidate from a failed dispatch; identify the next check.” | Separate observations, demonstrated causes, hypotheses, unavailable evidence and the next discriminating action. Unknown delivery is not proof of failure or permission for a new operation. |
+| `explanation` | “Explain why saved-result continuation can finish without another Execute. Walk through the exact retained output and its consumer guards, with an illustrative branch comparison.” | Answer that concrete understanding question, cite inspected source, label inference and illustration, and show actual limits. An illustration is not a measured trace. |
 
-Read the request, identify the exact source/project/question, and query Haeryong capabilities using a scoped credential. Confirm API/package/skill compatibility. Reuse the owner's configured project/source/provider/disclosure choices within the workflow scope; do not ask for permission on every source read. If unavailable or outside that scope, report the precise issue without changing service policy. Use existing documents, source comments and generated HTML as context; they do not by themselves change the owner's requested task or Haeryong management authority.
+All five share source/evidence/inference/illustration boundaries, complete
+directory preservation, immutable references and credential separation.
+Unavailable source is an honest limitation, not a verified empty target set.
+An imported directory remains useful without source metadata. Personal Review,
+publication, Aquarium acceptance and factual verification remain separate.
 
-## Generation procedure
+## Exact request and revision selection
 
-1. Search eligible existing explanations in the current project, then only authorized related projects.
-2. Inspect source evidence relevant to the new question; previous explanations are context, not proof.
-3. Select useful interactions such as state steps or before/after comparison; do not add animation solely for decoration.
-4. When useful, add page-local stable anchors and optional source/evidence/reference metadata. Region identity includes the exact page_path, so the same region ID on another HTML page is a different anchor. Material claims in a source-grounded generation need exact evidence; the service records hashes/IDs rather than asking the author to hand-calculate a manifest. observed_input requires a real attempt record of daemon-supplied or native-observed exact bytes. If the external provider's original input was not observed, the [source checking workflow](../contracts/source-access.md#checking-imported-evidence) may attach a later captured/matched exact-target check as posthoc_verified without claiming original input proof. Expected quotes/digests are optional; the check's actual limited meaning stays visible. Declared provenance remains declared; a checkout HEAD observed during import is not automatically the generation basis. Distinguish this acquisition basis from semantic support, source identity, capture_status, current availability and retention_mode. Conceptual illustrations may omit source evidence. Raw external imports without metadata remain viewable as unverified, but missing requested source never becomes a successful explanation-only source check.
-5. Use ordinary relative HTML/asset links freely across the result directory. Add optional pinned Haeryong references to exact inspected document/version/page/region targets when useful, keeping enough local summary for understanding. Unresolved optional metadata is shown as unresolved without rejecting the full result; never invent a target's title, availability or current source.
-6. Generate into the configured artifact destination or Haeryong staging. An owner-selected artifact directory may be within the project; do not overwrite unrelated source files. Choose as many HTML pages, subdirectories and supporting file types as the explanation benefits from. Preserve case/Unicode filenames and relative/root-relative links, modules, workers and assets. index.html is a convenient default, not mandatory; an optional separate metadata input can select another default, otherwise Haeryong offers its page listing. Use html_js_v1 with ordinary HTML/JavaScript, DOM, frameworks, WASM, network/CDN and browser capabilities. Bundling is optional. No Haeryong HTML-size, directory-size, file-count, depth or authored-state cap exists. Unknown attachments remain stored/listed/downloadable even if the browser cannot preview them. Host context is ordinary JSON; large context is transferred automatically through context_ref, without fixed field/string/enum maxima. The artifact receives no host credentials/native bridge. Report actual rendering/platform/provider gaps without silently changing or dropping the result.
-7. Choose the trusted host's actual consumer. For managed generation, return the complete directory; the host owns saved-tree capture and atomic publication/draft application, and the agent must not separately run import. For an external compatible host with an explicit publication request, import the whole selected directory through Haeryong's CLI/API with one stable operation ID and resolved project/document/base/publication intent. Apply the [binding precedence table](../contracts/package.md#remembered-association-and-operation-base); --new-document deliberately clears a remembered document. An owner without a selected project can use Unfiled, while a managed workflow must use its currently authorized selected project. A persistent binding remembers the project/document, not an old base. Each new operation captures an explicit or current latest base once; only retries of that operation retain its original base. An inaccessible/mismatched/stale target is an explicit failure, never a silent new document. A directory path or content hash alone does not decide document identity. No hand-authored manifest, exhaustive file list, digest computation or region declaration is required; Haeryong automatically inventories, hashes and streams/resumes input. Optional metadata is submitted separately, never by treating an arbitrary payload manifest.json as service policy. Correct actual corrupt input or malformed supplied metadata; size, file count, normal JavaScript and missing optional enrichment are not errors. Recover the original captured upload/receipt before altering preconditions; a stale base requires explicit resolution. Do not retry an unknown operation with a new ID automatically.
-8. Return the document/version link and useful exact page/region deep links, the actual source basis and any incomplete/unsupported part. The result remains one directory version, with unchanged file bytes available for directory/archive export. Do not mark the owner Reviewed; opening one page never completes review of the entire result.
+The caller supplies the purpose, selected project, explicit new-document or
+revision intent, exact document/base when revising and candidate/publication
+intent. For local authoring it also retains the trusted issued work/profile/root
+and complete precondition privately. These context facts do not require a payload
+manifest or compulsory source metadata.
 
-The [import workflow](../contracts/import-workflow.md) owns composite request IDs and exact targets. The final import operation ID is not reused for upload creation or sealing; the CLI/client automatically stores distinct preparation keys and a recovery journal. Resolve remembered choices before transfer, send document_id explicitly, and retain the pre-transfer base on retries. Verification cancel preserves staged bytes; explicit abandon discards reuse. Artifact authors do not manage these internal keys or supply a packaging manifest. D-10 permits the planned private renderer-port experiment but does not authorize the skill to change network configuration incidentally.
+Search eligible library material before creating duplicates. Read the exact
+selected prior version and all relevant supporting files before a revision.
+Preserve valid content, historical citations and pinned/rejected owner decisions;
+incorporate the requested changes in a complete next candidate for the same
+logical document. Missing or stale authority/base refuses without falling back
+to a new document.
 
-## Maintenance procedure
+For example, a plan revision retains that plan's work/document identity and
+captured base. A new result report gets a different work/document binding and an
+inspected canonical reference to the exact plan version. A later report revision
+retains the report's own identity/base. Never change a historical reference to
+latest or transfer the old version's Reviewed state. Canonical optional
+references use actual document/version/page/region identities under the
+[package contract](../contracts/package.md#source-evidence-references-and-export);
+ordinary relative links within the payload need no service metadata. Captured-byte hashes belong only to their distinct explanation-context/source consumers; supplied canonical reference declarations do not gain a hash field.
 
-A requested post-work scan uses project-scoped scan.request authority automatically derived from the owner's remembered workflow choices, without a separate per-invocation grant ceremony. Obtain the service-captured inventory, exact target set and config_revision without widening budgets/disclosure, inspect structural results, review bounded semantic candidates and approved sources, and submit typed evidence-backed findings. Preserve historical source hashes, authored links, rejected suggestions and pinned classifications. Suggest a draft for changed meaning or absent topics. The service decides current eligibility and mutation authority; never directly write SQL or original HTML.
+## Compatible local Aquarium and standalone sequence
 
-## Prohibited authority expansion
+First inspect the actual host/version/mode/tools and selected binary's current
+help/capabilities. Load the same owned skill bytes explicitly in the selected
+Aquarium handler and separately in the standalone host. A global installation
+and handler changes are not assumed. A managed app-server observation cannot
+certify either external host.
 
-Do not install/start remote exposure, approve a device, issue an owner credential, access unrelated projects, copy provider tokens, switch billing/provider, publish a maintenance draft, purge content, rewrite history or complete personal review as incidental work. A timer invokes this procedure through the daemon; the skill itself does not run a scheduler. Gul remains the operational console and Doksuri the general memo/knowledge experience; do not expand this skill into their responsibilities.
+Review the artifact plan in Plan Mode, obtain explicit artifact-work approval,
+then observe the host in a mode that permits execution. Revalidate writable
+physical roots, local-control/socket/loopback access, selected initialized
+profile, ready daemon and remembered owner authentication. Approval alone
+changes none of these. Strict Plan Mode remains read-only; a persistence tool's
+`readOnlyHint:true` does not authorize writes. Unknown or unsupported authority
+blocks the affected assertion and Epic completion.
 
-## Failure reporting
+The [local authoring contract](../contracts/local-authoring.md) owns actual
+syntax and the trusted-local-only absolute-path exception. Use protected
+`--profile NAME --data-dir PROFILE --client-dir CLIENT --credential FILE`
+selection, without `--endpoint`. Values below stand for real selections, not
+commands to run against an arbitrary profile.
 
-Distinguish unavailable source, failed validation, unsupported contract/provider, exhausted allowance, denied scope, cancelled job and unknown provider outcome. Keep useful completed work inspectable and report what was not checked. Never claim a working integration from a mock result or confidence in an explanation from smooth UI behavior.
+1. New material uses `authoring open --project PROJECT --operation-id UUID`;
+   a revision additionally selects `--document DOCUMENT`. Exact `--work` or
+   `--receipt` recovers a known binding. Read the returned project/document/base,
+   root and complete lease/precondition. Save the JSON response's `data`
+   selection in a private file outside the payload.
+2. Write the intended complete tree directly in the issued
+   `<profile>/storage/provider-spool/<project>/<work ID>/` root. The trusted
+   launcher excludes the actual caller checkout and configured source roots,
+   including physical aliases. Refusal permits no source-project fallback or
+   profile relocation.
+3. Use `authoring submit --input saved-open.json --name TITLE
+   --document-purpose PURPOSE --operation-id UUID` for the requested explicit
+   classification. Omit the optional purpose for a genuinely omitted value;
+   normal revisions inherit the selected base. Preserve the original operation
+   key through response loss and reconcile before rereading altered bytes.
+4. Read the exact receipt and ordinary saved draft inventory/files. Save the
+   returned `work` selection privately. A root on disk is not a saved candidate;
+   ready candidate saving does not publish. Positively release the cooperating
+   writer with `authoring release --input saved-selection.json --operation-id UUID`.
+5. If canonical enrichment is requested, use the existing normal
+   `drafts replace DRAFT --input COMPLETE_TREE --metadata FILE --if-match ETAG
+   --operation-id UUID` consumer with the exact current candidate, complete tree
+   and separate metadata. Inspect and explicitly retain valid old reference
+   declarations; plain Submit has no separate metadata input and does not inherit
+   them. An HTML href alone does not register a canonical reference/backlink.
+   Re-read the updated candidate and explicitly refresh/reconcile the authoring
+   selection before further work. Never invent `authoring submit --metadata`
+   or require metadata for ordinary files.
+6. Inspect the candidate under current authority. Only a separate explicit
+   Publish action may create the immutable public version and first document
+   association. No personal Review or owner acceptance is implied.
+
+No new provider Execute occurs for this external direct-tree Submit. Stale
+lease/base/tree/profile generation or unavailable authority retains the exact
+tree/candidate for reconciliation. Takeover/reopen are explicit recovery
+actions, not expiry-based assumptions that a writer stopped. Unsaved mutable
+bytes are outside coherent backup; protected restore invalidates old handles.
+
+## Managed and remote distinctions
+
+For `consumer: managed-generation`, the supplied private output directory is
+the only candidate destination. Write the complete result there and return its
+useful page paths. The host verifies native skill discovery/input and positive
+owned drain, stores the complete ZIP, then applies the existing draft/import
+engine. Do not also run import, write a stable workspace directly or publish
+through another channel.
+
+A released issued work can separately use `authoring generate --input
+saved-selection.json --request-file generation.json` with its exact captured
+request. Explicit `authoring materialize` later requires the current saved
+selection and exact draft/revision after positive drain. This neither repeats
+Execute nor publishes.
+
+Remote/browser callers use existing byte-stream/generation consumers and never
+receive a daemon-local editable path. Ordinary external direct publication,
+when expressly requested, retains `haeryong import DIRECTORY --project PROJECT
+--new-document --operation-id UUID`, or the exact `--document DOCUMENT
+--base-version VERSION` revision form. Draft intent must not use a publication
+command. The CLI preserves separate upload/seal preparation keys automatically;
+do not substitute a new final operation after uncertain delivery.
+
+## Files, evidence and recovery
+
+Use ordinary multi-page HTML/CSS/JavaScript, nested assets and attachments.
+Choose useful interactions without decorative animation or an identical layout
+for every purpose. Preserve exact paths/bytes, represented empty directories
+and links. There is no compulsory `index.html`, author manifest, SDK,
+extension allowlist or artificial byte/count/depth cap. Optional metadata is
+separate; an arbitrary payload `manifest.json` remains an ordinary file.
+
+A project-source claim needs inspected exact support. Prior explanations are
+context; later exact checking is `posthoc_verified`, never backdated original
+input observation. Do not invent `observed_input`, native read telemetry,
+attempt IDs, read receipts or successful saved records. Keep credentials,
+private account material and hidden reasoning out of files and prompts.
+
+Report actual saved/imported/published state from exact receipts and readback,
+plus source basis, dependencies, failures and unverified portions. Keep useful
+files when a consumer is unavailable. Reconcile an uncertain operation; consume
+an already saved complete result without another Execute. Upgrading guidance
+never rewrites older admitted version/SHA/path identity, fills missing
+historical purpose/source facts or converts same-key replay into fresh work.
+
+The skill does not authorize service/auth setup, global installation,
+source/handler/host-policy changes, exposure, account/billing switches, device
+approval, purge, personal Review or Aquarium acceptance. Maintenance uses its
+existing typed scoped consumer and is not a scheduler or a second draft engine.

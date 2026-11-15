@@ -581,3 +581,22 @@ and the adverse checkpoint remain historical. The retained independent Epic Eval
 The normal completion commit and native exact-commit handoff precede Task04.
 Tasks04/05 retain owned-guidance, actual-host and assembled qualification.
 No Master overall Epic acceptance is established here.
+
+## Purpose-aware owned guidance (TASK-011-04)
+
+The preceding Task03 checkpoint retains its historical timing and evidence
+qualifications. TASK-011-04 supplies the single v1.1.0 owned guidance, distinct
+five-purpose criteria, exact local new-document/revision/work contract and honest
+planning/execution support matrix. [Owned-guidance evidence](docs/testing/purpose-guidance.md)
+owns current checks, actual Aquarium/standalone/managed observations and the
+explanation-revision proof, with all original failed acquisitions, source/input,
+signal-drain and review-access qualifications preserved. The original completed
+technical assessment left strict E1-to-E2 proof unverified at that checkpoint;
+its later proof and final original-Goal result remain distinct.
+The bounded TASK-011-04 delivery is complete under delegated member acceptance.
+The retained independent Epic Evaluator assessed the complete original Task04 Goal as pass/achieved, with zero mandatory unmet or unverified criteria.
+The Coordinator accepted this exact bounded member under the continuing approved Epic delegation.
+Task05 remains planned and follows Task04's verified normal completion commit
+and native exact-commit handoff. It retains assembled reader/semantic,
+owner-record, fault/recovery and common qualification. This record claims no
+normal completion commit/native finalization or Master overall Epic acceptance.

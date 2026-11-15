@@ -24,9 +24,13 @@ update/recovery, with complete checks and independent judgment in
 TASK-011-03 completes bounded purpose discovery and shared authoring-metadata
 presentation, with affected checks, settled local corrections, original failures
 and qualifications in [purpose-discovery evidence](../testing/purpose-discovery.md).
-Tasks04/05 remain planned; Task04 follows Task03's verified normal completion
-commit/native exact-commit handoff. Owned-guidance extension and the assembled
-exit remain with those ordered owners. These bounded members
+The bounded TASK-011-04 delivery is complete under delegated member acceptance.
+[Owned-guidance evidence](../testing/purpose-guidance.md) retains the current
+single-skill identity, actual host/corpus and explanation-revision proof,
+independent assessment and all original negative/source/review qualifications.
+Task05 remains planned and is next after Task04's verified normal completion
+commit/native exact-commit handoff; the assembled exit remains with Task05
+and the Epic owner. These bounded members
 change no host permission, provider selection or personal Review and do not
 establish Master overall Epic acceptance.
 
@@ -97,7 +101,7 @@ This approved timing amendment changes no other writer, safety or product gate.
 | 1 | [TASK-011-01](../tasks/EPIC-011/TASK-011-01.md) | Implement document purpose and project-name metadata | EPIC-008 | done |
 | 2 | [TASK-011-02](../tasks/EPIC-011/TASK-011-02.md) | Implement fixed profile-local authoring and document updates | TASK-011-01 | done |
 | 3 | [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md) | Add purpose filters and authoring metadata presentation | TASK-011-02 | done |
-| 4 | [TASK-011-04](../tasks/EPIC-011/TASK-011-04.md) | Extend the owned skill and Aquarium authoring contract | TASK-011-03 | planned |
+| 4 | [TASK-011-04](../tasks/EPIC-011/TASK-011-04.md) | Extend the owned skill and Aquarium authoring contract | TASK-011-03 | done |
 | 5 | [TASK-011-05](../tasks/EPIC-011/TASK-011-05.md) | Verify purpose-aware authoring and revision workflows | TASK-011-04 | planned |
 
 Task count follows coherent outcomes. The Tasks own their implementation and

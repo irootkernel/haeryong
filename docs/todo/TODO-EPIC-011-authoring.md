@@ -16,8 +16,12 @@ with original failures, complete checks and qualification limits in
 [local-authoring evidence](../testing/local-authoring.md). Task03 completes
 bounded purpose discovery and shared metadata presentation; [its evidence](../testing/purpose-discovery.md)
 retains affected checks, settled local corrections, original failures and limits.
-Tasks04/05 remain planned; Task04 follows Task03's verified normal completion
-commit/native exact-commit handoff.
+The bounded TASK-011-04 delivery is complete under delegated member acceptance.
+[Owned-guidance evidence](../testing/purpose-guidance.md) retains actual
+named-host/corpus and explanation-revision proof, independent assessment and
+original failures/source/input/cleanup/review limits. Task05 remains planned
+and is next after Task04's verified normal completion commit/native exact-commit
+handoff.
 This dossier itself passes no product gate. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
 and its [accepted gate](../testing/epic-008-maintenance-gate.md) retain their original
 qualifications. Execution rechecks that predecessor at its committed revision.
@@ -79,11 +83,15 @@ The Task02 handoff supplies stable work/document/receipt identity, pending first
 publication, cooperating lease/takeover, explicit saved recovery and honest
 non-provider candidates through the existing engines. Task03 supplies historical
 purpose filtering before counts/cursors, distinct metadata/discovery capability
-meanings and shared current/snapshot presentation. Tasks04/05 retain actual
-owned-guidance/host and assembled authoring/reader/semantic qualification.
-The original whole-parent future obligations remain unverified by these bounded
-member deliveries. Task03's normal completion commit and native exact-commit
-finalization precede Task04; neither effect is asserted performed by this overlay.
+meanings and shared current/snapshot presentation. Task04 supplies the one
+versioned purpose-aware guidance, exact local request/revision and host support
+contract, actual named-host/corpus and explanation-revision proof, and the
+old-admitted zero-repeat saved continuation. Its evidence retains all original
+negative and source/input/cleanup/review qualifications. Task05 retains the
+assembled authoring/reader/semantic, owner-record, fault/recovery and common
+gate. Whole-parent future obligations remain unverified by these bounded
+member deliveries. Task04's normal completion commit and native exact-commit
+handoff precede Task05; neither effect is asserted performed by this overlay.
 
 [EPIC-009](../epics/EPIC-009.md) receives binding/recovery contracts and must exclude
 open/conflicted authoring work from generic abandoned-attempt cleanup until its

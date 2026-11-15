@@ -73,7 +73,8 @@ func field(r domain.Response, key string) string {
 	return value
 }
 
-func (w *world) open() {
+func (w *world) open() { w.openWithSkill(nil) }
+func (w *world) openWithSkill(admitted *domain.GenerationInvocation) {
 	var e error
 	w.writer, e = service.OpenWriter(w.selection)
 	Expect(e).NotTo(HaveOccurred())
@@ -89,9 +90,15 @@ func (w *world) open() {
 	w.query = query.New(w.store, w.auth, w.store)
 	w.configuration = config.New(w.store, w.auth, configpath.Resolver{})
 	w.copies = recovery.New(w.store, w.auth, w.store)
-	path, owned, e := skills.Materialize(filepath.Join(w.selection.DataDir, "storage", "owned-skills"))
-	Expect(e).NotTo(HaveOccurred())
-	w.generation = generation.New(w.store, w.auth, w.sources, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
+	var selected domain.GenerationInvocation
+	if admitted != nil {
+		selected = *admitted
+	} else {
+		path, owned, e := skills.Materialize(filepath.Join(w.selection.DataDir, "storage", "owned-skills"))
+		Expect(e).NotTo(HaveOccurred())
+		selected = domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}
+	}
+	w.generation = generation.New(w.store, w.auth, w.sources, selected, codex.SemanticRequestSHA)
 	w.questions = questions.New(w.store, w.auth, w.sources, codex.SemanticRequestSHA)
 }
 func (w *world) close() {

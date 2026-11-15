@@ -519,6 +519,17 @@ Epic or whole Stage B acceptance.
 
 [The local authoring contract](contracts/local-authoring.md) describes stable direct payload roots, exact work/document/receipt selection, released cooperating leases, guarded snapshots/materialization and the trusted-local-launcher-only path exception. [Its evidence record](testing/local-authoring.md) separates actual offline DB/filesystem/public CLI and protected-restore checks from later interactive host, owned-skill and whole-Epic qualification. Saving a candidate executes no provider and never publishes.
 
+## Purpose-aware owned guidance (TASK-011-04)
+
+[The guidance record](testing/purpose-guidance.md) describes the single v1.1.0
+owned skill, exact local new-document/revision contract and planning/execution
+support matrix. The actual old-admitted guidance/native-copy and zero-repeat
+saved-result regression uses real storage and an offline protocol peer.
+Actual current Aquarium, separate standalone and bounded managed acquisitions,
+including original failures and source/input/cleanup limits, are recorded
+separately. Semantic assessment and member/Epic acceptance remain separate
+checkpoints; this entry does not establish them.
+
 ## Document purpose metadata (TASK-011-01)
 
 [The metadata record](testing/document-purpose.md) describes schema26 admission-time purpose and project-name snapshots, current optional HTTP/CLI/native DTOs, legacy compatibility and execution limits. Stable local authoring, purpose discovery/UI, the skill extension and actual host composition retain TASK-011-02 through TASK-011-05 ownership.

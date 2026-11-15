@@ -14,7 +14,14 @@ The service inventories and hashes the selected bytes and produces immutable nor
 
 ## Profile-local authoring consumer
 
-[The local authoring contract](local-authoring.md) adds a trusted profile-local direct-tree consumer without changing package paths, canonical inventory bytes, final object storage or explicit draft publication. A pending work is not a public document. Its original receipt privately allocates a candidate; first Publish atomically binds one document. Local resubmission replaces a complete ready candidate, including file removals. Ordinary external directory/ZIP/stream imports retain their existing behavior.
+[The local authoring contract](local-authoring.md) adds a trusted profile-local direct-tree consumer without changing package paths, canonical inventory bytes, final object storage or explicit draft publication. The [single owned guidance](../../skills/use-haeryong/SKILL.md) routes five document purposes through the same complete-tree consumer. Callers carry explicit new-document/revision intent, selected project, exact document/base and the trusted issued work/lease/precondition; neither a purpose nor a title selects document identity. A plan and its result report use separate document/work bindings and exact canonical references. A revision reads the prior immutable material and preserves useful content, historical citations and owner decisions in its next complete candidate. A pending work is not a public document. Its original receipt privately allocates a candidate; first Publish atomically binds one document. Local resubmission replaces a complete ready candidate, including file removals. Ordinary external directory/ZIP/stream imports retain their existing behavior.
+Plain `authoring submit` supplies no separate metadata and does not inherit old
+canonical declarations. HTML links alone are not registered canonical edges.
+Requested optional reference enrichment can use the existing guarded complete
+candidate `drafts replace --input COMPLETE_TREE --metadata FILE` route with
+the exact draft/ETag/operation identity. Preserve inspected historical metadata
+explicitly and revalidate the selection after replacement; neither an author
+manifest nor metadata becomes compulsory.
 
 ## Remembered association and operation base
 
