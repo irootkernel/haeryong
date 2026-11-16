@@ -104,7 +104,7 @@ The owner explicitly waived creation of a separate execution dossier for EPIC-00
 - **11 sequential Epics, 66 task specifications.** Complete the current Epic's exit gate before starting the next one. Task count follows required outcomes, with no fixed six-task rule. EPIC-001 includes a cheap reader-task checkpoint and a real-project usefulness spike before contract freeze, followed by actual-use checkpoints as features arrive.
 - **Stage A:** EPIC-001 through EPIC-007, connected reader including authenticated remote web access.
 - **Stage B:** EPIC-008, manual AI maintenance.
-- **Planned authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms. Task01 metadata and the Task02 local runtime are described in their current records; Task03's bounded purpose-discovery/UI delivery, settled local corrections and affected evidence are recorded in the [Task03 record](testing/purpose-discovery.md); Task04 owned-guidance extension and Task05 actual-host composition retain their ordered owners after Task03's verified normal completion commit/native exact-commit handoff.
+- **Authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms. Task01 metadata and the Task02 local runtime are described in their current records; Task03's bounded purpose-discovery/UI delivery, settled local corrections and affected evidence are recorded in the [Task03 record](testing/purpose-discovery.md); Task04's owned-guidance and Task05's assembled actual-host deliveries are complete under delegated member acceptance. Their records retain independent judgments and original qualifications; whole-Epic audit and actual Master overall acceptance remain pending.
 - **Stage C:** EPIC-009, periodic maintenance and explicitly enabled retention execution.
 - **Release gate:** EPIC-010, integrated verification and distribution.
 
@@ -529,6 +529,28 @@ Actual current Aquarium, separate standalone and bounded managed acquisitions,
 including original failures and source/input/cleanup limits, are recorded
 separately. Semantic assessment and member/Epic acceptance remain separate
 checkpoints; this entry does not establish them.
+
+## Assembled purpose-aware authoring (TASK-011-05)
+
+[Workflow composition](testing/purpose-authoring-workflows.md) records real-store/
+public regressions, actual same-document Plan/Report successors with pre-existing
+personal records, and bounded shared Chrome/native Reader observations. It retains
+failed campaigns, normal test-pool preparation and source/runtime qualifications.
+The independent work assessment met the original five Reader questions and
+P3/R2 additions at their bounded scope while retaining its overall FAIL/REWORK.
+The first common failed on a Task03-owned closed machine-contract fixture
+mismatch before the remaining Review assertions; no product Review defect was
+established. That separate correction is complete. The replacement common
+passed 1,609 Go It tuples exactly once and 371 unique Python cases, including
+the full original scan testcase and Task05 public composition, without failure,
+error or skip. Suite hooks, nested fixture statuses and the 26 Gaori extractor
+warning-name matches retain their separate scopes. This factual documentation
+overlay has its own affected checks. The current work/evidence assessments,
+one clean selected technical operation and proper final independent assessment
+support the original bounded Task05 Goal with zero mandatory current unmet or
+unverified criteria. The Coordinator accepts the exact bounded member under the
+continuing Epic delegation. Its normal completion commit/native handoff follow;
+whole-Epic audit and actual Master overall acceptance remain unperformed.
 
 ## Document purpose metadata (TASK-011-01)
 

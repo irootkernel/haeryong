@@ -393,6 +393,58 @@ synthetic peer makes no model call and does not certify actual Aquarium,
 standalone or semantic quality; [the guidance record](docs/testing/purpose-guidance.md)
 owns those boundaries.
 
+## EPIC-011 assembled authoring composition
+
+T011WF01/02 in `tests/integration/ai-workflows/purpose_authoring_test.go` are
+automatically discovered persistence specs using the existing real-SQLite world.
+They check same-plan/separate-report revisions with personal records created
+before successors, nonempty exact references/backlinks, restart and saved-only
+protected restore. `tests/e2e/test_purpose_authoring.py` adds one public signed
+CLI/HTTP composition including a genuinely committed lost Publish acknowledgement.
+The finite manifest unit tests are in `tests/unit/test_purpose_authoring_corpus.py`.
+These controlled checks make no actual provider call.
+
+The existing purpose browser/native drivers additionally accept an explicit
+already-ready corpus and existing protected owner JSON. They do not initialize,
+seed or restart that service. Their actual campaigns require Root's separate
+serial runtime window; ordinary common execution does not launch them.
+The native spike's explicit reader-credential-file input preserves its old
+fixture default and keeps the selected token in memory. See
+[workflow evidence and remaining gates](docs/testing/purpose-authoring-workflows.md).
+The actual same-manifest Chrome/native campaigns now have bounded completed
+proof after the documented workspace/history driver corrections and normal
+selected test-pool preparation. Earlier failed campaigns remain failed; controlled
+fixtures and actual Reader observations retain separate scope. Native named-call
+visibility and child-content/physical-input limits remain explicit in the workflow
+record. Its independent work assessment met the original five Reader questions
+and P3/R2 additions without granting overall Goal success.
+
+The first Task05 canonical common completed and failed: 1,609 Go It passed once
+(211 unit, 103 integration, 1,295 persistence; six suite hooks separate), and
+Python had 327 passes and one failure across 328 cases, with no skips. The public
+scan testcase stopped at query_document validation of project_name_snapshot,
+before its remaining unknown-scope/Review assertions, which remain NOT_RUN in
+that acquisition. The separate Task03 correction restores the already canonical
+three optional document-summary fields to the closed machine/embedded schemas.
+
+The required replacement common passed: 1,609 Go It tuples each passed once
+(211 unit, 103 integration, 1,295 persistence), with no missing/duplicate mandatory
+tuple, DryRun false and no programmatic focus. Six suite hooks passed separately;
+the 53 suite reports overlap packages across layers. Python passed 371 unique
+cases (134 unit, 125 integration, 112 E2E), with zero failure, error or skip.
+The complete original scan testcase and the Task05 public authoring composition
+each passed once. All fifteen direct native commands exited 0 without timeout
+or signal; 47 nested fault-fixture statuses remain separate.
+
+The source inputs stayed byte-identical during that common. Later factual docs
+have separate affected checks and do not repeat the backend gate. Gaori's
+26 warning signatures are START/PASSED test-name matches, not established native
+warnings or failures; the raw metadata count is retained. The workflow record
+preserves the original failed aggregate/work FAIL/REWORK and every earlier
+qualification. Proper current work/technical/final Goal assessment and member/
+Epic acceptance remain separately owned; common never launches the opt-in
+Reader campaigns.
+
 ## EPIC-011 metadata regressions
 
 TASK-011-01 adds persistence-labelled T011P01–05 in the import application and T011M01/M02 in SQLite, plus pure T011ID01 generation identity under unit. The normal collectors discover these specs and `tests/e2e/test_document_purpose.py`; there is no additional test runner. Original-schema migration fixtures construct and compare original columns while current readers use revision26 after upgrade. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.

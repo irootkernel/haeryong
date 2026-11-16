@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -74,8 +75,81 @@ func readerCredential(state string) (string, error) {
 	return token, nil
 }
 
-func runReader(base, state, dist, port string, appPath string, selfcheck bool, probePath string, closeAfter time.Duration, width, height int, closeOnDone bool) error {
-	token, err := readerCredential(state)
+// The spike module cannot import the root's internal client package. This
+// explicit harness-only input mirrors its protected JSON binding without
+// copying the remembered credential into the disposable native state.
+func readerJSONCredential(path, base string) (string, string, error) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		return "", "", errors.New("protected remembered owner JSON required")
+	}
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || owner.Uid != uint32(os.Getuid()) {
+		return "", "", errors.New("remembered owner JSON must belong to the current user")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", "", errors.New("remembered owner JSON unavailable")
+	}
+	defer file.Close()
+	actual, err := file.Stat()
+	if err != nil || !os.SameFile(info, actual) {
+		return "", "", errors.New("remembered owner JSON changed while opening")
+	}
+	var credential struct {
+		Endpoint  string `json:"endpoint"`
+		Profile   string `json:"profile"`
+		LibraryID string `json:"library_id"`
+		Token     string `json:"token"`
+	}
+	decoder := json.NewDecoder(file)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&credential) != nil {
+		return "", "", errors.New("malformed remembered owner JSON")
+	}
+	var extra any
+	if decoder.Decode(&extra) != io.EOF {
+		return "", "", errors.New("malformed remembered owner JSON")
+	}
+	secret, decodeErr := hex.DecodeString(credential.Token)
+	if decodeErr != nil || len(secret) != 32 || hex.EncodeToString(secret) != credential.Token || credential.Profile == "" || credential.LibraryID == "" {
+		return "", "", errors.New("remembered owner binding missing")
+	}
+	if credential.Endpoint != base {
+		return "", "", errors.New("remembered owner endpoint mismatch")
+	}
+	return credential.Token, credential.LibraryID, nil
+}
+
+func verifyReaderOwner(service *facade.ReaderService, library string) error {
+	reply, err := service.Invoke(struct {
+		Operation string          `json:"Operation"`
+		Payload   json.RawMessage `json:"Payload"`
+	}{Operation: "attachSession", Payload: json.RawMessage("{}")})
+	if err != nil || reply["ok"] != true {
+		return errors.New("remembered owner attach refused")
+	}
+	value, ok := reply["value"].(map[string]any)
+	if !ok {
+		return errors.New("remembered owner attach missing")
+	}
+	session, sessionOK := value["session"].(map[string]any)
+	capabilities, capabilitiesOK := value["capabilities"].(map[string]any)
+	scope, scopeOK := session["scope"].(map[string]any)
+	if !sessionOK || !capabilitiesOK || !scopeOK || session["library_id"] != library || capabilities["library_id"] != library || scope["kind"] != "owner" {
+		return errors.New("remembered owner current library or authority mismatch")
+	}
+	return nil
+}
+
+func runReader(base, state, dist, port string, appPath string, selfcheck bool, probePath string, closeAfter time.Duration, width, height int, closeOnDone bool, credentialPath string) error {
+	var token, expectedLibrary string
+	var err error
+	if credentialPath != "" {
+		token, expectedLibrary, err = readerJSONCredential(credentialPath, base)
+	} else {
+		token, err = readerCredential(state)
+	}
 	if err != nil {
 		return err
 	}
@@ -102,6 +176,11 @@ func runReader(base, state, dist, port string, appPath string, selfcheck bool, p
 		defer func() { http.DefaultTransport = originalTransport }()
 	}
 	service := facade.NewReaderService(base, state, token)
+	if expectedLibrary != "" {
+		if err := verifyReaderOwner(service, expectedLibrary); err != nil {
+			return err
+		}
+	}
 	origin := "http://" + address
 	originURL, err := url.Parse(origin)
 	if err != nil {

@@ -19,9 +19,11 @@ retains affected checks, settled local corrections, original failures and limits
 The bounded TASK-011-04 delivery is complete under delegated member acceptance.
 [Owned-guidance evidence](../testing/purpose-guidance.md) retains actual
 named-host/corpus and explanation-revision proof, independent assessment and
-original failures/source/input/cleanup/review limits. Task05 remains planned
-and is next after Task04's verified normal completion commit/native exact-commit
-handoff.
+original failures/source/input/cleanup/review limits. Task05's bounded assembled member delivery is complete under delegated acceptance;
+[workflow composition evidence](../testing/purpose-authoring-workflows.md) retains
+its proper final original-Goal judgment and historical qualifications. Its normal
+completion commit/native exact-commit handoff precedes whole-Epic audit and
+actual Master overall acceptance.
 This dossier itself passes no product gate. [EPIC-008 Canonical Outcomes](../epics/EPIC-008.md#canonical-outcomes)
 and its [accepted gate](../testing/epic-008-maintenance-gate.md) retain their original
 qualifications. Execution rechecks that predecessor at its committed revision.
@@ -89,9 +91,10 @@ contract, actual named-host/corpus and explanation-revision proof, and the
 old-admitted zero-repeat saved continuation. Its evidence retains all original
 negative and source/input/cleanup/review qualifications. Task05 retains the
 assembled authoring/reader/semantic, owner-record, fault/recovery and common
-gate. Whole-parent future obligations remain unverified by these bounded
-member deliveries. Task04's normal completion commit and native exact-commit
-handoff precede Task05; neither effect is asserted performed by this overlay.
+gate. All five bounded member deliveries are complete under delegation;
+whole-parent future obligations remain unverified by these member results.
+Task05's normal completion commit and native exact-commit handoff precede
+whole-Epic audit. This overlay claims no such commit or native finalization.
 
 [EPIC-009](../epics/EPIC-009.md) receives binding/recovery contracts and must exclude
 open/conflicted authoring work from generic abandoned-attempt cleanup until its

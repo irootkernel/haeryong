@@ -1,6 +1,118 @@
 async page=>{
  const c=CONSTANTS,facts=[],check=(v,m)=>{if(!v)throw Error(m);};
  if(c.selection==='reader-metadata')return await readerCorrection(page,c);
+ if(c.selection==='authoring-corpus')return await authoringCorpus(page,c);
+ async function authoringCorpus(page,c){
+  const observed=[],rendered=[],network=[],blocked=[];
+  const labels={plan:'계획',result_report:'결과 보고',decision_request:'결정 요청',investigation:'조사',explanation:'설명',unclassified:'미분류'};
+  page.on('response',response=>{const path=response.url().split('?')[0].slice(c.endpoint.length);if(response.url().startsWith(c.endpoint+'/api/v1/'))network.push({path,status:response.status(),method:response.request().method()});});
+  for(const pattern of ['**/api/v1/generations','**/api/v1/versions/*/questions','**/api/v1/jobs/*/resume']){
+   await page.route(pattern,route=>{if(route.request().method()!=='GET'){blocked.push(route.request().url().split('?')[0].slice(c.endpoint.length));return route.abort();}return route.continue();});
+  }
+  const route=(item,path=item.page_path)=>c.endpoint+'/documents/'+item.document_id+'/versions/'+item.version_id+'?page='+encodeURIComponent(path);
+  const closeContext=async()=>{const close=page.getByRole('button',{name:'문맥 닫기',exact:true});if(await close.isVisible())await close.click();};
+  const openCase=async item=>{
+   await page.goto(route(item));await page.locator('.version-header .purpose-metadata').waitFor();
+   await page.waitForFunction(version=>location.pathname.endsWith('/'+version),item.version_id);
+   const header=await page.locator('.version-header').innerText();
+   check(header.includes(labels[item.purpose]),'exact Reader purpose '+item.id);
+   await closeContext();
+   const frame=page.frameLocator('iframe[title="결과 뷰어"]');
+   await frame.locator('body').waitFor();
+   for(const expected of item.required_texts)await frame.getByText(expected,{exact:false}).first().waitFor();
+   const images=await frame.locator('img').evaluateAll(async nodes=>{await Promise.all(nodes.map(image=>image.decode().catch(()=>{})));return nodes.map(image=>({source:image.getAttribute('src'),complete:image.complete,natural_width:image.naturalWidth}));});
+   check(images.every(image=>image.complete&&image.natural_width>0),'authored nested image delivery '+item.id);
+   rendered.push({case_id:item.id,document_id:item.document_id,version_id:item.version_id,page_path:item.page_path,images,rendered_text:await frame.locator('body').innerText()});
+   return frame;
+  };
+  await page.setViewportSize({width:1280,height:900});
+  for(const item of c.cases.filter(item=>item.current)){
+   await page.goto(c.endpoint+'/library?project_id='+encodeURIComponent(c.project_id)+'&document_purpose='+encodeURIComponent(item.purpose));
+   const purpose=page.getByLabel('문서 목적',{exact:true});await purpose.waitFor();check(await purpose.inputValue()===item.purpose,'URL purpose '+item.id);
+   const row=page.getByTestId('library-document').filter({has:page.locator('[data-testid="library-read"][href*="/'+item.version_id+'"]')});
+   await row.waitFor();const link=row.getByTestId('library-read');
+   await link.focus();await page.keyboard.press('Enter');
+   await page.locator('.version-header .purpose-metadata').waitFor();
+   check(page.url().split('?')[0].endsWith('/'+item.version_id),'keyboard current basis '+item.id);
+   const frame=await openCase(item);
+   observed.push({case_id:item.id,kind:'current',version_id:item.version_id,page_path:item.page_path,required_texts_observed:item.required_texts.length,header:await page.locator('.version-header .purpose-metadata').innerText()});
+   if(item.expect_unreviewed){await page.waitForFunction(()=>document.querySelector('#review-state')?.textContent.includes('미검토'));check(!(await frame.locator('body').innerText()).includes('haeryong.owner-session.v1'),'ordinary content scope');}
+  }
+  for(const item of c.cases.filter(item=>!item.current)){
+   await openCase(item);observed.push({case_id:item.id,kind:'historical',version_id:item.version_id,page_path:item.page_path,required_texts_observed:item.required_texts.length});
+  }
+  for(const record of c.personal_records){
+   const item=c.cases.find(item=>item.version_id===record.version_id);check(item,'old personal version absent from manifest');
+   await openCase(item);
+   const toggle=page.locator('#reader-context-toggle');if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+   await page.locator('#reader-notes-tab').click();
+   const notes=page.getByRole('region',{name:'Notes',exact:true});
+   const entry=notes.locator('.note-entry').filter({hasText:record.note_body}).first();await entry.waitFor();
+   await entry.getByRole('button',{name:'저장된 context 읽기',exact:true}).click();
+   const context=page.getByLabel('저장된 문맥 전체 텍스트',{exact:true});await context.waitFor();
+   const digest=await context.evaluate(async node=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(node.textContent)))).map(b=>b.toString(16).padStart(2,'0')).join(''));
+   check(digest===record.context_sha256,'actual full old note context '+record.annotation_id);
+   await notes.getByRole('button',{name:'context 닫기',exact:true}).click();
+   await entry.getByRole('button',{name:'이력',exact:true}).click();
+   const history=notes.getByLabel('노트 이력',{exact:true});await history.waitFor();
+   const historyRows=history.locator('.note-entry');await historyRows.first().waitFor();
+   while(await historyRows.count()<record.note_history_count){
+    const previousCount=await historyRows.count();
+    await history.getByRole('button',{name:'이력 더 보기',exact:true}).click();
+    await historyRows.nth(previousCount).waitFor();
+   }
+   check(await historyRows.count()===record.note_history_count,'actual old note history');
+   check((await page.locator('#review-state').innerText()).includes(record.review_state==='reviewed'?'검토 완료':record.review_state==='reviewing'?'검토 중':'미검토'),'actual old Review state');
+   observed.push({old_version:record.version_id,annotation_id:record.annotation_id,context_sha256:digest,note_history_count:record.note_history_count,review_state:record.review_state});
+  }
+  for(const unavailable of c.unavailable){
+   const item=c.cases.find(item=>item.version_id===unavailable.source_version_id);check(item,'unavailable source case missing');
+   await openCase(item);const toggle=page.locator('#reader-context-toggle');if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+   await page.locator('#reader-links-tab').click();
+   await page.getByRole('region',{name:'Authored references',exact:true}).getByText('대상을 사용할 수 없습니다.',{exact:true}).waitFor();
+   observed.push({unavailable_source:item.version_id,scope:'controlled missing-version supplement; no natural source-absence/model abstention claim'});
+  }
+  for(const reference of c.references.filter(row=>row.click===true)){
+   const item=c.cases.find(item=>item.version_id===reference.source_version_id);check(item,'reference source case missing');
+   await openCase({...item,page_path:reference.source_page_path});
+   const link=page.frameLocator('iframe[title="결과 뷰어"]').locator('[data-haeryong-reference='+JSON.stringify(reference.reference_id)+']');await link.waitFor();
+   await link.focus();await link.press('Enter');
+   await page.waitForFunction(expected=>location.pathname.endsWith('/'+expected.target_version_id)&&new URL(location.href).searchParams.get('page')===expected.target_page_path,reference);
+   observed.push({reference_id:reference.reference_id,actual_click_target:page.url().slice(c.endpoint.length)});
+  }
+  check(c.references.some(row=>row.click===true),'at least one declared actual reference click required');
+  for(const branch of [c.plan_branch,c.branch]){
+   const item=c.cases.find(item=>item.id===branch.case_id);
+   await openCase({...item,page_path:branch.page_path});
+   const frame=page.frameLocator('iframe[title="결과 뷰어"]');
+   await frame.locator(branch.select_selector).selectOption(branch.value);
+   await frame.locator(branch.result_selector).getByText(branch.expected_text,{exact:false}).waitFor();
+   rendered.push({case_id:branch.case_id,version_id:item.version_id,page_path:branch.page_path,branch_value:branch.value,rendered_text:await frame.locator('body').innerText()});
+   observed.push({branch:{case_id:branch.case_id,page_path:branch.page_path,value:branch.value,expected_text:branch.expected_text},scope:'actual illustrative script behavior; no daemon action or semantic certification'});
+  }
+  for(const navigation of c.page_links){
+   const item=c.cases.find(item=>item.id===navigation.case_id);check(item,'ordinary page source missing');
+   await openCase({...item,page_path:navigation.page_path});
+   await page.frameLocator('iframe[title="결과 뷰어"]').locator(navigation.link_selector).click();
+   await page.waitForFunction(path=>new URL(location.href).searchParams.get('page')===path,navigation.target_page_path);
+   await page.frameLocator('iframe[title="결과 뷰어"]').getByText(navigation.expected_text,{exact:false}).first().waitFor();
+   rendered.push({case_id:item.id,version_id:item.version_id,page_path:navigation.target_page_path,ordinary_navigation:true,rendered_text:await page.frameLocator('iframe[title="결과 뷰어"]').locator('body').innerText()});
+   observed.push({ordinary_page_navigation:{case_id:item.id,from:navigation.page_path,to:navigation.target_page_path}});
+  }
+  await page.screenshot({path:c.work+'/authoring-reader-desktop.png'});
+  await page.setViewportSize({width:390,height:844});
+  const narrow=c.cases.find(item=>item.current&&item.purpose==='plan');
+  await page.goto(c.endpoint+'/library?project_id='+encodeURIComponent(c.project_id)+'&document_purpose=plan');
+  const target=page.locator('[data-testid="library-read"][href*="/'+narrow.version_id+'"]');await target.waitFor();await target.scrollIntoViewIfNeeded();const box=await target.boundingBox();check(box,'narrow exact Read bounds');
+  const touch=await page.context().newCDPSession(page);await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+  await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2,y:box.y+box.height/2}]});await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await touch.detach();
+  await page.locator('.version-header .purpose-metadata').waitFor();check(page.url().split('?')[0].endsWith('/'+narrow.version_id),'narrow touch exact target');
+  const geometry=await page.evaluate(()=>({width:innerWidth,client:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth}));
+  check(geometry.scroll<=geometry.width+1,'narrow trusted-host overflow');
+  await page.screenshot({path:c.work+'/authoring-reader-narrow.png'});
+  check(blocked.length===0,'unexpected generation/question/resume attempt');
+  return {selection:'actual-authoring-corpus',runtime:{user_agent:await page.evaluate(()=>navigator.userAgent),browser_version:page.context().browser()?.version()??null},observed,rendered,geometry,network,blocked,providerCalls:0,scope:'actual Chrome content, keyboard and emulated touch; independent semantic worksheet and native observations remain separate'};
+ }
  const probe=await page.context().newPage();
  await probe.addInitScript(c=>{
   window.__purposeStreams=[];window.__purposeSettled=0;

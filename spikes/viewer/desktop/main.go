@@ -234,6 +234,7 @@ func main() {
 	focusUI := flag.Bool("focus-ui-only", false, "Only affected manual recovery UI checks")
 	reader := flag.Bool("reader", false, "ReaderMode: typed production /api/v1 facade over the compiled native shell at a fixed static origin")
 	readerSelfcheck := flag.Bool("reader-selfcheck", false, "ReaderMode harness selfcheck page instead of the app entry")
+	readerCredentialFile := flag.String("reader-credential-file", "", "Explicit existing protected owner JSON for ReaderMode; read only, no copy")
 	readerPort := flag.String("reader-port", "9271", "Fixed loopback port of the native static origin (no fallback)")
 	readerDist := flag.String("reader-dist", "", "Compiled dist-native directory served at the fixed static origin")
 	readerPath := flag.String("reader-path", "/", "App path (route and query) opened at the native static origin")
@@ -242,6 +243,9 @@ func main() {
 	readerHeight := flag.Int("reader-height", 880, "Owned ReaderMode window height; default unchanged")
 	readerCloseOnDone := flag.Bool("reader-close-on-done", false, "Owned probe: close the real window after its final report")
 	flag.Parse()
+	if *readerCredentialFile != "" && !*reader && !*readerSelfcheck {
+		log.Fatal("reader-credential-file requires ReaderMode")
+	}
 	u, e := url.Parse(*base)
 	info, se := os.Stat(*state)
 	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.Port() == "" || u.Path != "" || se != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
@@ -257,7 +261,7 @@ func main() {
 		if *readerCloseOnDone && *readerProbe == "" && !*readerSelfcheck {
 			log.Fatal("reader-close-on-done requires an explicit probe or selfcheck")
 		}
-		if err := runReader(*base, *state, *readerDist, *readerPort, *readerPath, *readerSelfcheck, *readerProbe, *closeAfter, *readerWidth, *readerHeight, *readerCloseOnDone); err != nil {
+		if err := runReader(*base, *state, *readerDist, *readerPort, *readerPath, *readerSelfcheck, *readerProbe, *closeAfter, *readerWidth, *readerHeight, *readerCloseOnDone, *readerCredentialFile); err != nil {
 			log.Fatal(err)
 		}
 		return

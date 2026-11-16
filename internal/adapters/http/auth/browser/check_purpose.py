@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -16,7 +17,11 @@ parser.add_argument("--receipt", type=Path, required=True)
 selection = parser.add_mutually_exclusive_group()
 selection.add_argument("--saved-metadata-only", action="store_true", help="Observe current-authority metadata with labelled response/journal controls")
 selection.add_argument("--reader-metadata-only", action="store_true", help="Observe mounted Reader names and exact metadata capability boundaries")
+selection.add_argument("--corpus-manifest", type=Path, help="Already-ready Task05 saved corpus; no initialization/seed/provider")
+parser.add_argument("--owner-credential-file", type=Path, help="Existing protected remembered-owner JSON, read only")
 args = parser.parse_args()
+if bool(args.corpus_manifest) != bool(args.owner_credential_file):
+    parser.error("saved corpus and existing owner credential must be supplied together")
 repo = Path(__file__).resolve().parents[5]
 receipt = args.receipt.resolve()
 assert receipt.parent.is_dir()
@@ -36,12 +41,14 @@ proof = {"scope": __doc__, "complete": False, "runtime": str(work), "cases": [],
 product = None
 opened = False
 session = work.name
+browser_cwd = work
 def fingerprint():
     paths = [p for folder in ["cmd", "internal", "frontend/src"] for p in (repo / folder).rglob("*") if p.is_file() and (folder == "frontend/src" or p.suffix == ".go" and not p.name.endswith("_test.go") or "internal/webassets/dist/" in str(p) or p == repo / "internal/application/configuration/schema.json")]
+    paths += [Path(__file__), repo / "tests/manual/purpose_support.py", Path(__file__).with_name("purpose_metadata_probe.js")]
     return {str(p.relative_to(repo)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
 before = fingerprint()
 def browser(arguments, result=False):
-    run = subprocess.run([str(args.browser_cli.resolve()), "--session=" + session, *arguments], cwd=work, env=env, capture_output=True, text=True, timeout=180)
+    run = subprocess.run([str(args.browser_cli.resolve()), "--session=" + session, *arguments], cwd=browser_cwd, env=env, capture_output=True, text=True, timeout=180)
     if run.returncode or "### Error" in run.stdout:
         secret = globals().get("owner", {}).get("token", "")
         proof["browser_error"] = (run.stdout + run.stderr).replace(secret, "[redacted]")[-2000:] if secret else (run.stdout + run.stderr)[-2000:]
@@ -52,6 +59,102 @@ def browser(arguments, result=False):
         return json.JSONDecoder().raw_decode(run.stdout[start.end():].lstrip())[0]
 def js(source):
     return browser(["run-code", source], True)
+if args.corpus_manifest:
+    try:
+        corpus, token = support.load_authoring_corpus(args.corpus_manifest, args.owner_credential_file)
+        owner = {"token": token}
+        proof["scope"] = "Already-ready Task05 saved corpus; normal passive GET and actual Chrome, no init/seed/provider"
+        proof["manifest_sha256"] = hashlib.sha256(args.corpus_manifest.read_bytes()).hexdigest()
+        proof["readback"] = support.observe_authoring_corpus(corpus, token)
+        credential_path = args.owner_credential_file.resolve(strict=True)
+        # The installed CLI restricts file inputs to its starting cwd. Keep that
+        # root at the supplied file\'s exact parent and all outputs in our work.
+        browser_cwd = credential_path.parent
+        browser_output = work / "browser-output"
+        browser_config = work / "browser-config.json"
+        browser_config.write_text(json.dumps({"outputDir": str(browser_output)}) + "\n")
+        env["PLAYWRIGHT_MCP_CONFIG"] = str(browser_config)
+        env["PLAYWRIGHT_MCP_OUTPUT_DIR"] = str(browser_output)
+        proof["browser_workspace"] = {"cwd": str(browser_cwd), "config": str(browser_config), "output_dir": str(browser_output)}
+        opened = True
+        browser(["open", corpus["endpoint"] + "/health/live", "--browser", "chrome", "--profile", str(work / "profile"), "--config", str(browser_config)])
+        # run-code's installed VM exposes Page, not Node fs. Use the supported
+        # file-input API with only the existing path in argv; no upload occurs.
+        activation = """async page=>{
+          const expected=EXPECTED,path=CREDENTIAL_PATH;
+          await page.evaluate(expected=>{if(window.top!==window.self||location.origin!==new URL(expected.endpoint).origin)throw Error('trusted owner origin required');const input=document.createElement('input');input.type='file';input.id='task05-existing-owner';input.hidden=true;document.body.appendChild(input);},expected);
+          let stage='file-select';
+          try{
+            await page.locator('#task05-existing-owner').setInputFiles(path);
+            stage='file-read';
+            const failure=await page.evaluate(async expected=>{
+              const input=document.querySelector('#task05-existing-owner');
+              let stage='file-read';
+              try{
+                const owner=JSON.parse(await input.files[0].text());
+                stage='binding';
+                if(owner.endpoint.replace(/\\/$/,'')!==expected.endpoint.replace(/\\/$/,'')||owner.library_id!==expected.library_id||typeof owner.token!=='string'||!owner.token)throw Error('remembered owner binding mismatch');
+                stage='session-store';
+                localStorage.setItem('haeryong.owner-session.v1',owner.token);
+                return null;
+              }catch{return stage;}finally{input.remove();}
+            },expected);
+            if(failure!==null){
+              if(['file-read','binding','session-store'].includes(failure))stage=failure;
+              throw Error('remembered owner activation failed');
+            }
+            return true;
+          }catch{
+            try{await page.evaluate(()=>document.querySelector('#task05-existing-owner')?.remove());}catch{}
+            throw Error('remembered owner activation failed:'+stage);
+          }
+        }"""
+        js(activation.replace("EXPECTED", json.dumps({"endpoint": corpus["endpoint"], "library_id": corpus["library_id"]})).replace("CREDENTIAL_PATH", json.dumps(str(credential_path))))
+        constants = dict(corpus, work=str(work), selection="authoring-corpus")
+        probe = Path(__file__).with_name("purpose_metadata_probe.js")
+        proof["probe_sha256"] = hashlib.sha256(probe.read_bytes()).hexdigest()
+        proof["cases"].append(js(probe.read_text().replace("CONSTANTS", json.dumps(constants, ensure_ascii=False))))
+        proof["after_readback"] = support.observe_authoring_corpus(corpus, token)
+        proof["observations_complete"] = True
+    except BaseException as error:
+        proof["error"] = str(error).replace(globals().get("token", ""), "[redacted]")[:1500] if globals().get("token") else str(error)[:1500]
+        raise
+    finally:
+        original_error = sys.exc_info()[0] is not None
+        cleanup = {"token_removed": not opened, "browser_close_returned": not opened}
+        if opened:
+            try:
+                cleanup["token_removed"] = js("async page=>await page.evaluate(()=>{localStorage.removeItem('haeryong.owner-session.v1');return localStorage.getItem('haeryong.owner-session.v1')===null;})") is True
+            except BaseException:
+                cleanup["token_removed"] = False
+            try:
+                browser(["close"])
+                cleanup["browser_close_returned"] = True
+            except BaseException:
+                cleanup["browser_close_returned"] = False
+        profile = work / "profile"
+        if cleanup["browser_close_returned"] and profile.exists():
+            try:
+                shutil.rmtree(profile)
+            except OSError:
+                pass
+        cleanup["owned_profile_removed"] = not profile.exists()
+        try:
+            shutil.rmtree(sockets)
+        except OSError:
+            pass
+        cleanup["owned_sockets_removed"] = not sockets.exists()
+        cleanup["complete"] = all(cleanup.values())
+        proof["cleanup"] = cleanup
+        proof["complete"] = proof.get("observations_complete", False) and cleanup["complete"]
+        proof["inputs_unchanged"] = before == fingerprint()
+        proof["inputs"] = before
+        proof["driver_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        proof["credential_mode"] = "Existing protected owner JSON read only; no credential/token copy file"
+        receipt.write_text(json.dumps(proof, ensure_ascii=False, indent=2) + "\n")
+        if not cleanup["complete"] and not original_error:
+            raise AssertionError("saved browser observations retained; owned cleanup incomplete")
+    raise SystemExit(0)
 try:
     build_argv = ["go", "build", "-tags", "haeryong_test_state", "-o", str(work / "haeryong"), "./cmd/haeryong"]
     subprocess.run(build_argv, cwd=repo, env=env, check=True, capture_output=True, timeout=180)

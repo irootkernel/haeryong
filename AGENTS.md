@@ -596,7 +596,32 @@ its later proof and final original-Goal result remain distinct.
 The bounded TASK-011-04 delivery is complete under delegated member acceptance.
 The retained independent Epic Evaluator assessed the complete original Task04 Goal as pass/achieved, with zero mandatory unmet or unverified criteria.
 The Coordinator accepted this exact bounded member under the continuing approved Epic delegation.
-Task05 remains planned and follows Task04's verified normal completion commit
-and native exact-commit handoff. It retains assembled reader/semantic,
-owner-record, fault/recovery and common qualification. This record claims no
+Task05 now completes its bounded assembled reader/semantic, owner-record,
+fault/recovery and common qualification under delegated member acceptance. This record claims no
 normal completion commit/native finalization or Master overall Epic acceptance.
+
+TASK-011-05's [workflow composition](docs/testing/purpose-authoring-workflows.md)
+records the real-store/public purpose, exact-reference, pre-successor Notes/Review
+and recovery regressions plus the explicit already-ready Reader driver interface.
+Actual same-document Plan/Report successors preserve pre-existing old personal
+records and exact references; shared Chrome/native Reader campaigns now have
+bounded completed observations. Their failed predecessors, renderer test-pool
+preparation, source/runtime limits and unobserved named native calls remain
+explicit. The work assessment met the original five Reader questions and P3/R2
+additions at their bounded scope; its overall FAIL/REWORK and two Medium/one Low
+factual findings remain historical. The first common failed with one Task03-owned
+closed machine-fixture mismatch before the testcase's Review assertions; that
+acquisition's remaining assertions stay NOT_RUN. The separate Task03 correction
+is complete. The replacement common passes 1,609 Go It tuples exactly once and
+371 unique Python cases without failure, error or skip; six suite hooks and
+47 nested fixture statuses remain separate. Its 26 Gaori warning signatures
+match START/PASSED test names containing warnings, not established native
+warnings or failures. The current factual documentation overlay has separate
+affected checks and does not repeat the backend common. Current work and
+evidence assessments, one clean selected technical operation and the proper
+final independent assessment establish the original bounded member Goal with
+zero mandatory current unmet or unverified criteria. The Coordinator accepts
+this exact member under the continuing Epic delegation. Its normal completion
+commit/native handoff follow; whole-Epic audit and actual Master overall
+acceptance remain pending. The original temporal assertion retains those later
+owners without claiming their effects.

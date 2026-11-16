@@ -28,9 +28,11 @@ The bounded TASK-011-04 delivery is complete under delegated member acceptance.
 [Owned-guidance evidence](../testing/purpose-guidance.md) retains the current
 single-skill identity, actual host/corpus and explanation-revision proof,
 independent assessment and all original negative/source/review qualifications.
-Task05 remains planned and is next after Task04's verified normal completion
-commit/native exact-commit handoff; the assembled exit remains with Task05
-and the Epic owner. These bounded members
+Task05's bounded assembled member delivery is complete under delegated acceptance,
+with original-goal assessment and qualifications in
+[workflow composition evidence](../testing/purpose-authoring-workflows.md).
+Its normal completion commit/native exact-commit handoff precedes the whole-Epic
+audit. The assembled Epic exit and actual Master overall acceptance remain pending. These bounded members
 change no host permission, provider selection or personal Review and do not
 establish Master overall Epic acceptance.
 
@@ -102,7 +104,7 @@ This approved timing amendment changes no other writer, safety or product gate.
 | 2 | [TASK-011-02](../tasks/EPIC-011/TASK-011-02.md) | Implement fixed profile-local authoring and document updates | TASK-011-01 | done |
 | 3 | [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md) | Add purpose filters and authoring metadata presentation | TASK-011-02 | done |
 | 4 | [TASK-011-04](../tasks/EPIC-011/TASK-011-04.md) | Extend the owned skill and Aquarium authoring contract | TASK-011-03 | done |
-| 5 | [TASK-011-05](../tasks/EPIC-011/TASK-011-05.md) | Verify purpose-aware authoring and revision workflows | TASK-011-04 | planned |
+| 5 | [TASK-011-05](../tasks/EPIC-011/TASK-011-05.md) | Verify purpose-aware authoring and revision workflows | TASK-011-04 | done |
 
 Task count follows coherent outcomes. The Tasks own their implementation and
 observable assertions; this Epic owns the assembled authoring contract and exit.
