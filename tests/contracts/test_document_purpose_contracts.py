@@ -91,3 +91,94 @@ def test_purpose_discovery_selectors_are_not_stored_classifications():
     with pytest.raises(c.ContractError):
         c.metadata({"document": {"purpose": "unclassified"}}, [])
     c.validate("search_error_details", {"reason": "invalid_document_purpose"})
+
+
+QUERY_DOCUMENT_REQUIRED = (
+    "document_id", "project_id", "title", "lifecycle", "latest_version_id",
+    "revision", "updated_at", "versions_url", "etag",
+)
+PURPOSE_BASIS = "33333333-3333-4333-8333-333333333333"
+PROJECT_SNAPSHOT = "Producing project"
+
+
+@pytest.fixture
+def query_document():
+    document = "22222222-2222-4222-8222-222222222222"
+    return {"document_id": document,
+            "project_id": "11111111-1111-4111-8111-111111111111",
+            "title": "Ordinary result", "lifecycle": "active",
+            "latest_version_id": PURPOSE_BASIS, "revision": 1,
+            "updated_at": "2026-11-14T01:00:00Z",
+            "versions_url": f"/api/v1/documents/{document}/versions",
+            "etag": '"opaque-document"'}
+
+
+@pytest.mark.parametrize("metadata", [
+    pytest.param({}, id="legacy-absent"),
+    pytest.param({"project_name_snapshot": PROJECT_SNAPSHOT, "purpose_version_id": PURPOSE_BASIS},
+                 id="unclassified-readable-basis"),
+    *[pytest.param({"document_purpose": purpose, "project_name_snapshot": PROJECT_SNAPSHOT,
+                    "purpose_version_id": PURPOSE_BASIS}, id=purpose)
+      for purpose in ("plan", "result_report", "decision_request", "investigation", "explanation")],
+    pytest.param({"document_purpose": "plan", "purpose_version_id": PURPOSE_BASIS},
+                 id="snapshot-omitted"),
+    pytest.param({"document_purpose": "plan", "project_name_snapshot": PROJECT_SNAPSHOT},
+                 id="basis-omitted"),
+    pytest.param({"document_purpose": "plan"}, id="purpose-only"),
+    pytest.param({"project_name_snapshot": PROJECT_SNAPSHOT}, id="snapshot-only"),
+    pytest.param({"purpose_version_id": PURPOSE_BASIS}, id="basis-only"),
+])
+def test_query_document_optional_metadata_preserves_legacy_and_current_shapes(query_document, metadata):
+    from copy import deepcopy
+
+    value = {**query_document, **metadata}
+    original = deepcopy(value)
+    c.validate("query_document", value)
+    c.validate("query_document_list", {"items": [value], "next_cursor": None})
+    assert value == original
+
+
+@pytest.mark.parametrize("field,value", [
+    *[pytest.param("document_purpose", value, id="purpose-" + name)
+      for name, value in (("null", None), ("empty", ""), ("uppercase", "PLAN"),
+                          ("unknown", "other"), ("selector-only", "unclassified"),
+                          ("integer", 1), ("boolean", True), ("array", []), ("object", {}))],
+    *[pytest.param("project_name_snapshot", value, id="snapshot-" + name)
+      for name, value in (("null", None), ("integer", 1), ("boolean", True),
+                          ("array", []), ("object", {}))],
+    *[pytest.param("purpose_version_id", value, id="basis-" + name)
+      for name, value in (("null", None), ("malformed", "not-an-id"), ("integer", 1),
+                          ("boolean", True), ("array", []), ("object", {}))],
+])
+def test_query_document_supplied_metadata_stays_typed_and_closed(query_document, field, value):
+    with pytest.raises(c.ContractError) as rejected:
+        c.validate("query_document", {**query_document, field: value})
+    expected_code = "INVALID_ENUM" if field == "document_purpose" and isinstance(value, str) else "INVALID_REQUEST"
+    assert rejected.value.code == expected_code
+    assert rejected.value.field == "/" + field
+
+
+@pytest.mark.parametrize("field", QUERY_DOCUMENT_REQUIRED)
+def test_query_document_existing_required_members_stay_required(query_document, field):
+    assert set(c.SCHEMA["$defs"]["query_document"]["required"]) == set(QUERY_DOCUMENT_REQUIRED)
+    value = {**query_document, "document_purpose": "plan",
+             "project_name_snapshot": PROJECT_SNAPSHOT, "purpose_version_id": PURPOSE_BASIS}
+    del value[field]
+    with pytest.raises(c.ContractError) as rejected:
+        c.validate("query_document", value)
+    assert rejected.value.field == "/" + field
+
+
+def test_query_document_metadata_does_not_open_unknown_members(query_document):
+    with pytest.raises(c.ContractError) as rejected:
+        c.validate("query_document", {**query_document, "unexpected_metadata": True})
+    assert rejected.value.field == "/unexpected_metadata"
+    assert c.SCHEMA["$defs"]["query_document"]["additionalProperties"] is False
+
+
+def test_query_document_embedded_definition_matches_machine_authority():
+    import json
+    from pathlib import Path
+
+    embedded = json.loads((Path(__file__).parents[2] / "internal/application/configuration/schema.json").read_text())
+    assert embedded["$defs"]["query_document"] == c.SCHEMA["$defs"]["query_document"]

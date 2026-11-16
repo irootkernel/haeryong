@@ -3624,6 +3624,22 @@
     "query_document": {
       "type": "object",
       "properties": {
+        "document_purpose": {
+          "type": "string",
+          "enum": [
+            "plan",
+            "result_report",
+            "decision_request",
+            "investigation",
+            "explanation"
+          ]
+        },
+        "project_name_snapshot": {
+          "type": "string"
+        },
+        "purpose_version_id": {
+          "$ref": "#/$defs/id"
+        },
         "document_id": {
           "$ref": "#/$defs/id"
         },

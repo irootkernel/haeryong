@@ -194,7 +194,7 @@ This inventory covers 216 other files: all Markdown documents and Python documen
 | `testing/provider-attempts.md` | 24337 | `5a39e07a5d7b46fc85f84e435f500d7cee2be554ae38062377b262f5f6f55da6` |
 | `testing/provider-corrections.md` | 27448 | `df746cf90a83373f07e695b606b8ef69dca4f6cf6d839f6599ac24c312d4fe86` |
 | `testing/provider-source-spike.md` | 9399 | `0a47994b293b75a821c9e0435de2b542b48066ac93b3d6a6760830314c8585a7` |
-| `testing/purpose-discovery.md` | 18873 | `c65a6270f6765b69df5dbc2394642e8c2f3b6223ace0e12df67df82a9f8ad2b6` |
+| `testing/purpose-discovery.md` | 24345 | `4c1673cc9ffbf9be679effd65b14130e6f58c19a053e7524209c531c72da83a1` |
 | `testing/purpose-guidance.md` | 26302 | `895402d26848a7b1a1de83dcc135e09ac26bb4851578ba76a5d981e5f6298c7a` |
 | `testing/query-cli-configuration.md` | 20978 | `09a13636c3a51570b02814fac2eab7b24f16f9f4647ee3348e7128e77454a925` |
 | `testing/reader-viewer.md` | 26781 | `6bd43d9e43d770c6ffedc74857073cd069604b9ae4822bcbe951197fc72746c4` |

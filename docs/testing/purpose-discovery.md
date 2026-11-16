@@ -1,6 +1,10 @@
 # Purpose discovery and historical authoring metadata
 
 **Task:** [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md), EPIC-011
+
+The member-delivery headings and D1–D12 below record the original Task03
+checkpoint. The later machine-fixture correction has its own result and pending
+handoff in [Pre-validation schema correction](#pre-validation-schema-correction).
 **Implementation status:** bounded member delivery complete under the approved Epic delegation; normal completion commit and native exact-commit finalization follow
 **Evidence status:** selected affected checks and local UI correction observations pass within their recorded scopes; original failed and timed-out acquisitions remain unchanged
 **Source revision:** reviewed tree `167b8616bbee8c05874b6b80e61e6c9cfcd40857`, then settled corrected tree `60d303836747ad9b95689d8355e1e0e7cf376172`, over Task02 `6af4fb3859c781b63b2e3628cd921f99d11aa338`; the subsequent factual closure overlay is checked separately. Exact before/after inputs remain in private handoffs; no completion-commit identity is invented.
@@ -186,3 +190,84 @@ common evidence remains historical and is not a Task03 common pass.
 TASK-011-04/05 retain owned-guidance, actual-host and assembled authoring/semantic
 qualification. Physical-device, provider, host-policy, service installation,
 publication and subsequent Epic obligations remain outside this delivery.
+
+## Pre-validation schema correction
+
+The original bounded Task03 subsequently completed its normal commit
+`674245f1da4efe556671e6edeafade40772d4df7` and native handoff. A later Task05
+common failed at `tests/e2e/test_scans.py` when the closed `query_document`
+machine fixture rejected the already-produced `project_name_snapshot`.
+Its later unknown-freshness and personal Review assertions did not run in that
+failed acquisition; this failure did not demonstrate a product Review defect.
+That common remains failed: Go reported 1,609 passing It cases, and Python reported
+327 passed and one failed, with zero skipped. The original command exit was 2.
+
+The separate Task03-owned correction adds only the three existing optional
+summary members to the canonical and embedded `query_document` definitions:
+`document_purpose` uses the five stored purposes, `project_name_snapshot` is a
+string, and `purpose_version_id` reuses the existing UUID definition. The nine
+required members and closed unknown-member rejection stay unchanged. Legacy
+omission remains valid; `unclassified` remains a selector rather than a stored
+purpose. No producer, validator semantics, database schema or authority policy
+changes. The selected fixture manifest retains its domain and APIv1/schema1.0
+identity; its two affected digests and explicit README revision are synchronized.
+
+The complete selected contract matrix passes 112 cases, including 43 new rows:
+12 legacy/current/individual-omission positives, 20 invalid supplied values,
+nine unchanged required-member checks, one unknown-member check and one embedded
+definition comparison. The first attempt retained 65 passes and one failure,
+with the remaining cases not run: the new test had expected the wrong existing
+error code for an invalid purpose string. Correcting only that expectation
+preserves `INVALID_ENUM` for enum strings and `INVALID_REQUEST` for invalid
+types or UUIDs, including exact field pointers. All 27 selected manifest entries
+match their current bytes and hashes.
+
+The configuration package's unit race selection passes 18 distinct `It` cases,
+with `DryRun=false`, zero filtered cases and no selected suite hooks.
+`go vet ./...` passes. The entire original public testcase
+`test_scans_T00803_unknown_fixed_scope_remains_readable_and_independent_of_review`
+passes once, with zero skipped cases. It reaches the formerly unexecuted suffix:
+unknown fixed-scope freshness, empty assessment history, personal Review
+independence, and the ordinary non-HTML whole-version case. Its retained race
+binary identifies Go 1.27.1/darwin-arm64; selected inputs stayed unchanged.
+These are focused results, not a replacement common gate.
+
+Master approved preserving the prior Task05 session before this separate
+correction. Its archive is inactive with disposition `superseded` pointing to
+the correction session; the native archive's internal lifecycle label is
+`cancelled`, without a standalone cancel command. Its original Goal, counters,
+criteria values, trace and evidence remain unchanged. The native Goal criteria
+remain unassessed. All other Task05 candidate files remain byte-identical. The shared documentation manifest
+is the sole derived exception and preserves the Task05 rows.
+
+The original Task03 Herdr/agy/gemini-4-argon-high work-unit operation remains
+completed ordinal one. The logical Task03 count remains one: this correction
+adds zero provider operations or ordinals, leaving two work-unit assessments and
+one restricted confirmation. The selected review predates this local correction;
+no provider review of the corrected fixture bytes is claimed.
+
+The Coordinator formally settled the one Medium schema omission as a
+local-verified-fix on the exact bounded candidate, with verification and
+settlement complete, zero pending local corrections, current blocking or
+unresolved valid findings, and no confirmation required. The proper work and
+evidence assessments passed their respective checkpoints; each retained its
+global evidence-needed result, zero unmet and one unverified criterion, and null
+Goal outcome. That local settlement and those checkpoint results remain
+separate from the later final assessment and delegated acceptance.
+
+The proper final independent assessment passed the complete original bounded
+correction Goal: all five original criteria are met, with zero mandatory unmet
+or unverified criteria, and the Goal outcome is achieved.
+
+The Coordinator accepted that exact assessed base candidate under the separate
+delegated correction grant. This subsequent factual record overlay was absent
+from both that assessment and base acceptance. Separate readback, affected
+documentation checks, current-source applicability assessment and final
+exact-candidate acceptance remain required before the correction commit.
+
+The normal correction commit and native finalization remain separate follow-on
+effects. No Master overall Epic acceptance is claimed.
+A new Task05 retains its full original criteria and the required replacement
+common, historical failures, exhausted two-attempt provider allowance and
+remaining review/commit budgets. No additional provider call, real retained
+profile mutation, GUI observation or full common was made for this correction.

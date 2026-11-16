@@ -117,6 +117,21 @@ legacy shapes while checking invalid supplied values. The selected manifest
 records the changed machine-schema and purpose-test identities. This additive
 fixture revision passes no runtime or UI gate.
 
+The subsequent Task03-owned document-summary parity correction explicitly selects
+optional `query_document.document_purpose`, `project_name_snapshot` and
+`purpose_version_id`, already produced under the canonical HTTP contract. The
+stored-purpose enum stays five values; an unclassified readable version omits
+purpose while its snapshot/basis may be present. All three members are optional,
+existing required members stay required, null/non-string/invalid supplied values
+and unknown members remain rejected. Canonical and embedded definitions change
+together. The registered purpose-contract matrix exercises legacy/current shapes,
+individual omissions, all five purposes, each invalid field, unchanged required
+members and embedded equality. This is an explicit selected-fixture revision:
+`manifest.json` refreshes only the selected schema and purpose-test identities,
+with the same digest domain, contract/runtime schema1.0 and APIv1. It neither
+changes response meaning nor passes a runtime/Reader/provider gate; the complete
+public scan regression is separate evidence in the purpose-discovery record.
+
 `manifest.json` covers exact selected machine definitions, defaults, tests,
 model/interpreter, coverage matrix, predeclared calibration plan, calibration
 implementation and pinned module files. It excludes itself, status documents,
