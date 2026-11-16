@@ -2,7 +2,7 @@
 id: "EPIC-011"
 type: "epic"
 title: "Purpose-aware authoring and revision workflows"
-status: "in_progress"
+status: "done"
 depends_on: ["EPIC-008"]
 completion_requires: ["TASK-011-01","TASK-011-02","TASK-011-03","TASK-011-04","TASK-011-05"]
 ---
@@ -31,15 +31,50 @@ independent assessment and all original negative/source/review qualifications.
 Task05's bounded assembled member delivery is complete under delegated acceptance,
 with original-goal assessment and qualifications in
 [workflow composition evidence](../testing/purpose-authoring-workflows.md).
-Its normal completion commit/native exact-commit handoff precedes the whole-Epic
-audit. The assembled Epic exit and actual Master overall acceptance remain pending. These bounded members
-change no host permission, provider selection or personal Review and do not
-establish Master overall Epic acceptance.
+All five members have verified completion commits and native handoffs. The
+[assembled authoring gate](../testing/epic-011-authoring-gate.md) records the
+independent original-Goal integration, applicable common, qualified technical
+review and actual Master overall acceptance of this exact closeout. EPIC-011 is
+complete. Original member checkpoints and their qualifications remain historical;
+this acceptance changes no host permission, provider choice or personal Review.
 
-## Detailed SOT
+## Canonical Outcomes
 
-[Purpose-aware authoring execution dossier](../todo/TODO-EPIC-011-authoring.md)
-links the canonical owners, original Task assertions and downstream handoff.
+This section promotes the sole-consumer execution dossier's durable integration
+map. Canonical requirements and the original assertions below remain authoritative;
+the dossier's approved retirement creates no second acceptance engine.
+
+| Owner and original assertions | Durable contract and evidence |
+| --- | --- |
+| [TASK-011-01](../tasks/EPIC-011/TASK-011-01.md), T-011-01-01 through T-011-01-04 | Optional purpose and admission-time project-name snapshots; [package](../contracts/package.md), [schemas](../contracts/schema-registry.md), [import](../contracts/import-workflow.md), [data model](../data-model.md), [metadata evidence](../testing/document-purpose.md) |
+| [TASK-011-02](../tasks/EPIC-011/TASK-011-02.md), T-011-02-01 through T-011-02-07 | Stable work/document/receipt identity, pending first publication, leases/takeover and guarded saved recovery; [local contract](../contracts/local-authoring.md), [CLI](../contracts/cli.md), [AI adapter](../contracts/ai-adapter.md), [architecture](../architecture.md), [local evidence](../testing/local-authoring.md) |
+| [TASK-011-03](../tasks/EPIC-011/TASK-011-03.md), T-011-03-01 through T-011-03-04 | Authorized historical filtering before counts/cursors and shared metadata; [HTTP](../contracts/http-api.md), [screens](../ui/screens.md), [flows](../ui/flows.md), [discovery evidence](../testing/purpose-discovery.md) |
+| [TASK-011-04](../tasks/EPIC-011/TASK-011-04.md), T-011-04-01 through T-011-04-05 | One owned guidance identity, exact prior content, managed/external isolation and actual named-host support; [owned skill](../../skills/use-haeryong/SKILL.md), [guidance evidence](../testing/purpose-guidance.md) |
+| [TASK-011-05](../tasks/EPIC-011/TASK-011-05.md), T-011-05-01 through T-011-05-05 | Actual authoring/revision, usefulness, Reader/personal-record and fault/recovery composition; [workflow evidence](../testing/purpose-authoring-workflows.md), [knowledge quality](../testing/knowledge-quality.md), [testing profile](../testing/epic-harmony-verification-profile.md), [common contract](../../TESTING.md) |
+
+Actual named-host permission, plan/approval/mode chronology and complete saved
+readback remain evidence obligations. Artifact approval never changes host policy
+or supplies service startup, authentication, Publish, personal Review or source
+implementation authority. Stable payload roots remain outside caller/configured
+source trees and aliases. Managed private attempts, immutable final objects,
+pending null-document receipts, guarded complete trees and exact historical
+references retain their existing owners. Saving a candidate never publishes.
+
+The [generation](../testing/generation-workflow.md) and accepted
+[Maintenance engine](../testing/maintenance-generation.md) remain the shared
+execution/draft authorities. Saved continuation does not repeat Execute. Unsaved
+mutable bytes are outside coherent backup; protected restore invalidates leases
+and old physical handles and requires explicit authorized reopen.
+
+[EPIC-009](EPIC-009.md) receives these contracts and the
+[assembled gate's qualifications](../testing/epic-011-authoring-gate.md).
+It must exclude open/conflicted authoring roots and private displaced trees from
+generic abandoned-attempt cleanup until its own guarded policy is implemented.
+Distinct metadata/discovery capabilities, current names versus immutable
+producing-time snapshots, old-admitted guidance and no-repeat recovery remain
+part of that handoff. Scheduling, retention, release, installation and additional
+physical-device qualification retain their existing owners. EPIC-009 starts only
+through its own entry gate after normal EPIC-011 completion and handoff.
 
 ## Entry gate and execution order
 

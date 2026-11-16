@@ -104,7 +104,7 @@ The owner explicitly waived creation of a separate execution dossier for EPIC-00
 - **11 sequential Epics, 66 task specifications.** Complete the current Epic's exit gate before starting the next one. Task count follows required outcomes, with no fixed six-task rule. EPIC-001 includes a cheap reader-task checkpoint and a real-project usefulness spike before contract freeze, followed by actual-use checkpoints as features arrive.
 - **Stage A:** EPIC-001 through EPIC-007, connected reader including authenticated remote web access.
 - **Stage B:** EPIC-008, manual AI maintenance.
-- **Authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms. Task01 metadata and the Task02 local runtime are described in their current records; Task03's bounded purpose-discovery/UI delivery, settled local corrections and affected evidence are recorded in the [Task03 record](testing/purpose-discovery.md); Task04's owned-guidance and Task05's assembled actual-host deliveries are complete under delegated member acceptance. Their records retain independent judgments and original qualifications; whole-Epic audit and actual Master overall acceptance remain pending.
+- **Authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms. Task01 metadata and the Task02 local runtime are described in their current records; Task03's bounded purpose-discovery/UI delivery, settled local corrections and affected evidence are recorded in the [Task03 record](testing/purpose-discovery.md); Task04's owned-guidance and Task05's assembled actual-host deliveries are complete under delegated member acceptance. Their records retain independent judgments and original qualifications. The [assembled authoring gate](testing/epic-011-authoring-gate.md) and [Canonical Outcomes](epics/EPIC-011.md#canonical-outcomes) record the completed internal audit, actual Master overall acceptance and approved dossier retirement.
 - **Stage C:** EPIC-009, periodic maintenance and explicitly enabled retention execution.
 - **Release gate:** EPIC-010, integrated verification and distribution.
 
@@ -555,3 +555,17 @@ whole-Epic audit and actual Master overall acceptance remain unperformed.
 ## Document purpose metadata (TASK-011-01)
 
 [The metadata record](testing/document-purpose.md) describes schema26 admission-time purpose and project-name snapshots, current optional HTTP/CLI/native DTOs, legacy compatibility and execution limits. Stable local authoring, purpose discovery/UI, the skill extension and actual host composition retain TASK-011-02 through TASK-011-05 ownership.
+
+
+## EPIC-011 assembled authoring delivery
+
+All five members have verified completion commits and native handoffs. The
+[assembled gate](testing/epic-011-authoring-gate.md) records the proper independent
+original-Goal assessment, current source-qualified check/review composition and
+actual Master overall acceptance of this exact closeout. The
+[Canonical Outcomes](epics/EPIC-011.md#canonical-outcomes) preserve the retired
+temporary dossier's integration map and downstream recovery/cleanup exclusions.
+Earlier member paragraphs retain their historical checkpoint timing and limits.
+EPIC-009 follows normal completion/handoff and its own entry gate; scheduling,
+retention, release, installation and physical-device expansion remain separately
+owned.

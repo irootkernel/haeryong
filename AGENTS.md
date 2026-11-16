@@ -625,3 +625,19 @@ this exact member under the continuing Epic delegation. Its normal completion
 commit/native handoff follow; whole-Epic audit and actual Master overall
 acceptance remain pending. The original temporal assertion retains those later
 owners without claiming their effects.
+
+
+## EPIC-011 assembled authoring delivery
+
+The preceding member records retain their historical timing and evidence limits.
+All five Tasks now have verified completion commits and native handoffs. The
+[assembled authoring gate](docs/testing/epic-011-authoring-gate.md) and
+[Canonical Outcomes](docs/epics/EPIC-011.md#canonical-outcomes) own the completed
+original-Goal integration, qualified technical/check evidence, actual Master
+overall acceptance and approved sole-consumer dossier retirement. EPIC-011 is
+complete. Preserve the review's actual boundary violation and excluded assertions;
+the accepted composition is not a claim of flawless review conduct or expanded
+host/provider/physical-device proof. EPIC-009 receives stable binding/recovery
+contracts and must preserve open/conflicted roots and displaced trees until its
+own guarded retention policy is implemented. Its own entry gate follows normal
+completion/handoff; this closeout starts no later Epic or release/install work.
