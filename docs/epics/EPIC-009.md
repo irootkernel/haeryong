@@ -9,6 +9,10 @@ completion_requires: ["TASK-009-01","TASK-009-02","TASK-009-03","TASK-009-04","T
 
 # EPIC-009: Periodic operation and configurable retention
 
+## Detailed SOT
+
+- [EPIC-009 execution dossier](../todo/TODO-EPIC-009-execution.md)
+
 ## Goal
 
 Automate the already validated manual work path with persistent schedules, bounded attempts, current-policy enforcement and owner-confirmed retention.

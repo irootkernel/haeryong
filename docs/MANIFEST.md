@@ -4,7 +4,7 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 217 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 218 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ This inventory covers 217 other files: all Markdown documents and Python documen
 | `epics/EPIC-006.md` | 4541 | `6b48f6b291854700330526587eb375c5048a92b1b9a777738eb096fb4a6450a7` |
 | `epics/EPIC-007.md` | 11214 | `a9d77b555053b8adfa6905a387c76583ba367caf424a879048a31c50a58f1605` |
 | `epics/EPIC-008.md` | 6230 | `8ed1dfc53878220614e4f0d34b5a0f4655ec2488f878d1e66f3d5bd47fde00bd` |
-| `epics/EPIC-009.md` | 3131 | `936f7e11fd394673172d6bd44e12e08252a57ab4fbb13242108bd08d81bbe00c` |
+| `epics/EPIC-009.md` | 3216 | `76c7540874e3438ed62d44fbcaebe0652fbc782d0e5fc010b2096eb5327482e7` |
 | `epics/EPIC-010.md` | 3230 | `8b0d9599b8d6aae84e0095f529e949076cab977e0ab4b599c7f970d7fdad56ff` |
 | `epics/EPIC-011.md` | 26308 | `e7bf9c9dd29e08027197fa87ed71140b341c3cec318f08b38cdcc63d819e88bc` |
 | `epics/README.md` | 3782 | `084e41372099443529c1020436f6e84f7b1c6fe22bfd9c117d713eaabae65df5` |
@@ -218,7 +218,8 @@ This inventory covers 217 other files: all Markdown documents and Python documen
 | `testing/validate_docs.py` | 18746 | `5a7a2a73a94ac704ae4c2be587005bdac4597fb8bfc39bdedca79b260fa5e93d` |
 | `testing/version-review.md` | 12053 | `5e2a6ae30d5bdfa5aa8597141409c097abfbfbb64886fd0799ddda1853cdf381` |
 | `testing/viewer-spike.md` | 47123 | `6186a96aac963a91b3acbbb93fb4ac5aa5502740afe510a84f964a9ba3c37ef3` |
-| `todo/README.md` | 961 | `8f053000361431881c2a8e8b0b1f5b1b6bac440638d3be0ecf053a4ec9b9e833` |
+| `todo/README.md` | 1194 | `37a5b4228b74c2e98f769d0ef29a1aae003e7a396a2df8d4ba19bb02a92f8d45` |
+| `todo/TODO-EPIC-009-execution.md` | 25827 | `cfbba38412d7a42eaf3e7e9f75e56346d4aeaada993ae9e018ef1aae4fae5598` |
 | `ui/README.md` | 5532 | `d65dbcbe217e46508e5dd31d5656c582595818d52d3841971352a7b09df8d53e` |
 | `ui/design-system.md` | 9411 | `eead55180979178479d626ac469dc4ca9511d94d50e7643c1d199ace608d135d` |
 | `ui/flows.md` | 21740 | `bbce7bbb5dcb77d0b8713fb64c02cb1811fb33f026529c6f9c1ca8fc4154ad3e` |
