@@ -2,7 +2,7 @@
 import argparse,importlib.util,json,os,pathlib,re,shutil,subprocess,tempfile,time,urllib.parse,urllib.error,urllib.request,hashlib,signal,sys
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--scratch-root',type=pathlib.Path,help='Explicit existing private physical parent for this driver')
-parser.add_argument('--receipt',type=pathlib.Path,required=True)
+parser.add_argument('--receipt',type=pathlib.Path,help='Destination path for the JSON receipt (defaults to an owned scratch file when omitted)')
 parser.add_argument('--provider-binary',type=pathlib.Path,help='Explicit existing pinned provider binary for providers-only zero-inference stage')
 parser.add_argument('--stages',default='selfcheck,app,seed,restart,crash,evidence,search,references')
 parser.add_argument('--existing-records',type=pathlib.Path,help='Explicit saved-record campaign manifest; requires evidence-only')
@@ -22,7 +22,7 @@ assert not args.existing_records or args.stages=='evidence','saved campaign sele
 STAGES=set(args.stages.split(','))
 ALL_STAGES={'selfcheck','app','seed','restart','crash','evidence','search','references'}
 assert sys.platform=='darwin','this check requires the existing native macOS Wails harness'
-assert STAGES and STAGES<=ALL_STAGES|{'corpus','reference-corpus','versions','owner-records','sources','providers'},STAGES
+assert STAGES and STAGES<=ALL_STAGES|{'corpus','reference-corpus','versions','owner-records','sources','providers','settings'},STAGES
 assert 'providers' not in STAGES or STAGES=={'providers'},'providers is a standalone zero-inference status campaign'
 assert 'sources' not in STAGES or STAGES=={'sources'},'sources is an explicit standalone settings campaign'
 assert 'owner-records' not in STAGES or STAGES=={'owner-records'},'owner-records is an explicit standalone local campaign'
@@ -40,12 +40,12 @@ if OFFLINE_CORPUS:
     # only the unrelated CDN smoke; never count that excluded stage as passed.
     STAGES=STAGES-{'app'}
 REPO=pathlib.Path(__file__).resolve().parents[2]
-RECEIPT=args.receipt.resolve()
-assert RECEIPT.parent.is_dir(),'receipt parent must exist'
 volume=pathlib.Path('/Volumes/RootKernel')
 scratch=args.scratch_root.resolve(strict=True) if args.scratch_root else pathlib.Path(tempfile.gettempdir()).resolve()
 os.umask(0o077)
 work=pathlib.Path(tempfile.mkdtemp(prefix='h3n-',dir=scratch)).resolve()
+RECEIPT=args.receipt.resolve() if args.receipt else (work/'receipt.json')
+assert RECEIPT.parent.is_dir(),'receipt parent must exist'
 print(json.dumps({'runtime':str(work)}),flush=True)
 env=os.environ|{'TMPDIR':str(work),'HAERYONG_TEST_STATE_DIR':str(work/'app-state'),'PYTHONDONTWRITEBYTECODE':'1'}
 os.environ['HAERYONG_TEST_STATE_DIR']=env['HAERYONG_TEST_STATE_DIR']
@@ -64,6 +64,8 @@ def fingerprints():
         paths += [REPO/'spikes/viewer/provider_probe.js',REPO/'frontend/src/app/screens/provider.tsx']
     if 'sources' in STAGES:
         paths += [REPO/name for name in ('frontend/src/app/screens/sources.tsx','frontend/src/app/screens/source-configuration.ts','frontend/src/client/types.ts')]
+    if 'settings' in STAGES:
+        paths += [REPO/name for name in ('frontend/src/app/screens/action-policy.tsx','frontend/src/app/screens/action-policy-state.ts','frontend/src/app/screens/retention-policy.tsx','frontend/src/app/screens/retention-policy-state.ts','frontend/src/client/types.ts')]
     result={str(p.relative_to(REPO)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     # Explicit new compiler/helper/fixture closure; historical lists are not
     # automatic dependency discovery. This helper performs no product setup.
@@ -881,6 +883,161 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         assert confirmed['source_mode_default']=='pinned' and confirmed['provider_id'] is None
         assert len(confirmed['sources'])==1 and confirmed['sources'][0]['provider_ids']==[]
         proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone Sources settings campaign; renderer/provider/managed capture scope unclaimed'} for s in sorted(ALL_STAGES)]
+
+    if 'settings' in STAGES:
+        project=product.data('GET','/api/v1/capabilities',client=owner)['unfiled_project_id']
+        policy_probe=work/'probe-policy-settings.js'
+        policy_probe.write_text(r"""
+        const c=POLICY_SETTINGS_CONSTANTS,rows=[];let done=false;
+        let pageError=false;
+        addEventListener('error',()=>{pageError=true;});
+        addEventListener('unhandledrejection',()=>{pageError=true;});
+        const report=()=>window.haeryongNativeCall(701101,[{Rows:[...rows,{name:'page.error',status:pageError?'fail':'pass',detail:{}},{name:'page.done',status:done?'pass':'pending',detail:{}}]}]);
+        setInterval(()=>void report().catch(()=>{}),2000);
+        const record=(name,ok)=>{rows.push({name,status:ok?'pass':'fail',detail:{}});if(!ok)throw Error(name);};
+        const wait=async(fn,label)=>{const end=Date.now()+25000;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw Error(label);};
+        const byTestId=id=>document.querySelector(`[data-testid="${id}"]`);
+        const setSelect=(el,value)=>{if(!el)throw Error('missing select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+        const setInput=(el,value)=>{if(!el)throw Error('missing input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,String(value));el.dispatchEvent(new Event('input',{bubbles:true}));};
+        const settle=()=>new Promise(r=>setTimeout(r,50));
+        const call=async(operation,payload={})=>{const reply=await window.haeryongNativeCall(701100,[{Operation:operation,Payload:payload}]);if(!reply.ok)throw Error('native settings operation failed: '+operation);return reply.value;};
+        const read=()=>call('configurationView');
+        try{
+          await wait(()=>window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND'&&document.querySelector('.service-state[data-state="verified"]'),'native verified settings');
+          await wait(()=>byTestId('schedule-mode-select')&&byTestId('scheduler-status-banner'),'maintenance settings form');
+          record('settings.no-js-owner-credential',!Object.keys(localStorage).some(k=>k.includes('owner-session')));
+          record('settings.honest-scheduler-banner',byTestId('scheduler-status-banner').textContent.includes('feature_not_ready'));
+
+          // 1) Library schedule mode -> interval (1800s), depth -> full_scope, preview & commit
+          setSelect(byTestId('schedule-mode-select'),'interval');await settle();
+          setInput(byTestId('schedule-interval-seconds'),'1800');await settle();
+          setSelect(byTestId('maintenance-depth-select'),'full_scope');await settle();
+          byTestId('maintenance-preview-button').click();
+          await wait(()=>byTestId('maintenance-preview-panel'),'library preview panel');
+          record('settings.library-preview-impact',byTestId('preview-schedule-impact').textContent.includes('saved_inactive_until_scheduler_enabled'));
+          byTestId('maintenance-confirm-checkbox').click();await settle();
+          await wait(()=>!byTestId('maintenance-commit-button').disabled,'library commit enabled');
+          byTestId('maintenance-commit-button').click();
+          await wait(()=>!byTestId('maintenance-preview-panel'),'library commit completed');
+
+          // 2) Switch to Project scope -> verify inheritance + effective scope/budgets/depth, apply calendar + depth + budget overrides, then reset schedule to inherit (schedule: null)
+          setSelect(byTestId('maintenance-scope-selector'),c.project);
+          await wait(()=>byTestId('project-effective-schedule')&&byTestId('project-effective-schedule').textContent.includes('서재 기본 일정 상속'),'project inherited view');
+          record('settings.project-inherits-library',byTestId('project-effective-schedule').textContent.includes('interval'));
+          record('settings.project-effective-scope-and-budgets',byTestId('project-effective-scope').textContent.includes('selected_projects')&&byTestId('project-effective-budgets').textContent.includes('동시 AI 작업 1')&&byTestId('project-effective-depth').textContent.includes('full_scope'));
+          byTestId('project-schedule-override-checkbox').click();await settle();
+          await wait(()=>byTestId('schedule-mode-select'),'project override schedule fields');
+          setSelect(byTestId('schedule-mode-select'),'calendar');await settle();
+          setInput(byTestId('schedule-cron'),'0 4 * * *');await settle();
+          setInput(byTestId('schedule-timezone'),'UTC');await settle();
+          byTestId('project-depth-override-checkbox').click();await settle();
+          await wait(()=>byTestId('maintenance-depth-select'),'project depth override select');
+          setSelect(byTestId('maintenance-depth-select'),'deep_semantic');await settle();
+          byTestId('project-budgets-override-checkbox').click();await settle();
+          await wait(()=>byTestId('budget-max-concurrent-ai-jobs'),'project budgets override inputs');
+          setInput(byTestId('budget-max-concurrent-ai-jobs'),'4');await settle();
+          byTestId('maintenance-preview-button').click();
+          await wait(()=>byTestId('maintenance-preview-panel'),'project override preview');
+          byTestId('maintenance-confirm-checkbox').click();await settle();
+          byTestId('maintenance-commit-button').click();
+          await wait(()=>!byTestId('maintenance-preview-panel')&&byTestId('project-effective-schedule').textContent.includes('프로젝트 개별 일정 적용'),'project override committed');
+          record('settings.project-override-committed',byTestId('project-effective-schedule').textContent.includes('0 4 * * *'));
+          record('settings.project-persisted-depth-budgets-locked-and-unclamped',byTestId('project-depth-override-checkbox').disabled===true&&byTestId('project-budgets-override-checkbox').disabled===true&&byTestId('project-effective-depth').textContent.includes('deep_semantic')&&byTestId('project-effective-budgets').textContent.includes('동시 AI 작업 1'));
+
+          byTestId('project-schedule-reset-inherit').click();await settle();
+          byTestId('maintenance-preview-button').click();
+          await wait(()=>byTestId('maintenance-preview-panel'),'project reset preview');
+          record('settings.project-reset-emits-null',byTestId('maintenance-preview-panel').textContent.includes('"schedule": null'));
+          byTestId('maintenance-confirm-checkbox').click();await settle();
+          byTestId('maintenance-commit-button').click();
+          await wait(()=>!byTestId('maintenance-preview-panel')&&byTestId('project-effective-schedule').textContent.includes('서재 기본 일정 상속'),'project reset committed');
+          const afterReset=await read();
+          record('settings.project-reset-persisted-absent',!('schedule' in (afterReset.configuration.projects[c.project]?.maintenance||{})));
+
+          // 3) Navigate to /settings/retention -> preview & commit duration reduction with auto_purge_enabled=false
+          document.querySelector('a[href="/settings/retention"]').click();
+          await wait(()=>byTestId('retention-input-backups'),'retention screen');
+          setInput(byTestId('retention-input-backups'),'14d');await settle();
+          byTestId('retention-preview-button').click();
+          await wait(()=>byTestId('retention-preview-panel'),'retention preview');
+          record('settings.retention-impact-summary',byTestId('retention-effective-timing').textContent==='next_eligible_lifecycle_check'&&byTestId('retention-duration-reduced').textContent.includes('예'));
+          byTestId('retention-confirm-checkbox').click();await settle();
+          byTestId('retention-commit-button').click();
+          await wait(()=>!byTestId('retention-preview-panel'),'retention committed');
+          const finalView=await read();
+          record('settings.retention-persisted',finalView.configuration.retention.backups==='14d'&&finalView.configuration.retention.auto_purge_enabled===false);
+        }catch(error){rows.push({name:'settings.probe-failed',status:'fail',detail:{message:String(error)}});}
+        done=true;await report();
+        """.replace('POLICY_SETTINGS_CONSTANTS',json.dumps({'project':project})))
+        app=launch(['--reader','--reader-port','9271','--reader-path','/settings/maintenance','--reader-probe',str(policy_probe),'--reader-close-on-done'],'150s')
+        rows=final_report(app.pid,140)
+        proof['settings_probe_rows']=rows
+        assert rows is not None,'native policy settings final report missing'
+        failed=[r for r in rows if r['status']!='pass']
+        assert not failed,json.dumps(failed,ensure_ascii=False)[:1200]
+        assert app.wait(timeout=180)==0,'native policy settings application did not close normally'
+        observations=json.loads((state/f'native-call-observations-{app.pid}.json').read_text())
+        operations={row['operation'] for row in observations}
+        assert {'configurationView','configurationPlan','configurationPlanCommit'}<=operations,'actual policy settings facade calls missing'
+        guard=json.loads((state/'native-guard.json').read_text())
+        assert guard.get('installed') in (1,True) and guard.get('pid')==app.pid,'native policy settings guard missing'
+
+        # 4) C4: Stop and restart the actual daemon, then launch native Settings on /settings/maintenance?project=<id>
+        # to verify post-restart inheritance, subsequent library schedule update following, and retention persistence
+        product.stop()
+        product.start()
+        policy_restart_probe=work/'probe-policy-settings-restart.js'
+        policy_restart_probe.write_text(r"""
+        const c=POLICY_SETTINGS_CONSTANTS,rows=[];let done=false;
+        let pageError=false;
+        addEventListener('error',()=>{pageError=true;});
+        addEventListener('unhandledrejection',()=>{pageError=true;});
+        const report=()=>window.haeryongNativeCall(701101,[{Rows:[...rows,{name:'page.error',status:pageError?'fail':'pass',detail:{}},{name:'page.done',status:done?'pass':'pending',detail:{}}]}]);
+        setInterval(()=>void report().catch(()=>{}),2000);
+        const record=(name,ok)=>{rows.push({name,status:ok?'pass':'fail',detail:{}});if(!ok)throw Error(name);};
+        const wait=async(fn,label)=>{const end=Date.now()+25000;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw Error(label);};
+        const byTestId=id=>document.querySelector(`[data-testid="${id}"]`);
+        const setSelect=(el,value)=>{if(!el)throw Error('missing select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
+        const setInput=(el,value)=>{if(!el)throw Error('missing input');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,String(value));el.dispatchEvent(new Event('input',{bubbles:true}));};
+        const settle=()=>new Promise(r=>setTimeout(r,50));
+        try{
+          await wait(()=>window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND'&&document.querySelector('.service-state[data-state="verified"]'),'native verified settings after daemon restart');
+          await wait(()=>byTestId('project-effective-schedule'),'project effective schedule after daemon restart');
+          record('settings.restart.project-inherits-library-after-daemon-restart',byTestId('project-effective-schedule').textContent.includes('서재 기본 일정 상속')&&byTestId('project-effective-schedule').textContent.includes('1800초')&&byTestId('project-depth-override-checkbox').disabled===true&&byTestId('project-effective-depth').textContent.includes('deep_semantic'));
+
+          // Update library schedule after daemon restart and confirm reset project follows the new library schedule
+          setSelect(byTestId('maintenance-scope-selector'),'');
+          await wait(()=>byTestId('schedule-interval-seconds'),'library schedule fields after restart');
+          setInput(byTestId('schedule-interval-seconds'),'2700');await settle();
+          byTestId('maintenance-preview-button').click();
+          await wait(()=>byTestId('maintenance-preview-panel'),'library post-restart preview');
+          byTestId('maintenance-confirm-checkbox').click();await settle();
+          byTestId('maintenance-commit-button').click();
+          await wait(()=>!byTestId('maintenance-preview-panel'),'library post-restart commit');
+
+          setSelect(byTestId('maintenance-scope-selector'),c.project);
+          await wait(()=>byTestId('project-effective-schedule')&&byTestId('project-effective-schedule').textContent.includes('2700초'),'project follows updated library schedule');
+          record('settings.restart.project-follows-updated-library-schedule',byTestId('project-effective-schedule').textContent.includes('서재 기본 일정 상속')&&byTestId('project-effective-schedule').textContent.includes('2700초'));
+
+          document.querySelector('a[href="/settings/retention"]').click();
+          await wait(()=>byTestId('retention-input-backups'),'retention screen after daemon restart');
+          record('settings.restart.retention-persisted-after-daemon-restart',byTestId('retention-input-backups').value==='14d'&&byTestId('retention-auto-purge-checkbox').checked===false);
+        }catch(error){rows.push({name:'settings.restart.probe-failed',status:'fail',detail:{message:String(error)}});}
+        done=true;await report();
+        """.replace('POLICY_SETTINGS_CONSTANTS',json.dumps({'project':project})))
+        app_restart=launch(['--reader','--reader-port','9271','--reader-path',f'/settings/maintenance?project={project}','--reader-probe',str(policy_restart_probe),'--reader-close-on-done'],'150s')
+        restart_rows=final_report(app_restart.pid,140)
+        proof['settings_restart_probe_rows']=restart_rows
+        assert restart_rows is not None,'native policy settings restart final report missing'
+        restart_failed=[r for r in restart_rows if r['status']!='pass']
+        assert not restart_failed,json.dumps(restart_failed,ensure_ascii=False)[:1200]
+        assert app_restart.wait(timeout=180)==0,'native policy settings restart application did not close normally'
+        restart_observations=json.loads((state/f'native-call-observations-{app_restart.pid}.json').read_text())
+        restart_operations={row['operation'] for row in restart_observations}
+        assert {'configurationView','configurationPlan','configurationPlanCommit'}<=restart_operations,'actual policy settings restart facade calls missing'
+        proof['cases'].append({'kind':'TASK-009-01 actual native Maintenance & Retention policy configuration (including post-daemon-restart inheritance)','input_method':'trusted-host DOM value/events/click; browser owns OS keyboard/touch proof','probe_rows':[r['name'] for r in rows],'restart_probe_rows':[r['name'] for r in restart_rows],'operations':sorted(operations|restart_operations),'daemon_restarted':True})
+        if STAGES=={'settings'}:
+            proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone Policy settings campaign'} for s in sorted(ALL_STAGES)]
 
     # 1) selfcheck through the same typed ReaderService binding and guard.
     if 'selfcheck' in STAGES:

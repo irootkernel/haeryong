@@ -204,6 +204,7 @@ var _ = It("CR1 G7 actual dispatcher advances real queued work throughout long p
 			value, e := config.Decode(strings.NewReader(string(cfg.Value)), "json")
 			Expect(e).NotTo(HaveOccurred())
 			value["retention"].(map[string]any)["backups"] = "1s"
+			value["retention"].(map[string]any)["auto_purge_enabled"] = true
 			raw, _ := json.Marshal(value)
 			Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 				set, e := tx.CopySet(old.ID)
@@ -363,6 +364,7 @@ var _ = It("CR1 G6 restored complete rows cannot delete origin backups", Label("
 	choices, e := config.Decode(strings.NewReader(string(cfg.Value)), "json")
 	Expect(e).NotTo(HaveOccurred())
 	choices["retention"].(map[string]any)["backups"] = "1s"
+	choices["retention"].(map[string]any)["auto_purge_enabled"] = true
 	review := config.New(s, a, nil)
 	review.RestoreReviewID = plan.ID
 	response, e := review.Plan(ctx, token.Token, key(GinkgoT()), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: cfg.Revision, Changes: choices})

@@ -184,6 +184,7 @@ export function SourceSettings({ controller, projectId }: { controller: ShellCon
     {state.phase === "done" && <p role="status">출처 설정 적용됨</p>}
     <p className="muted">Haeryong 원본 reader는 선택한 루트의 파일을 읽고 원본을 수정하지 않습니다. 제공자 연결과 계정·사용량 준비 상태는 AI 제공자 설정에서 확인하세요. 외부 에이전트는 소유자의 기존 도구·권한을 사용하며, 이 설정은 OS 읽기 격리 경계가 아닙니다.</p>
     <button onClick={() => navigate("/settings/ai")}>AI 제공자 설정</button>
+    <button onClick={() => navigate(`/settings/maintenance?project=${projectId}`)}>프로젝트 정비 정책</button>
     <button onClick={() => navigate(`/projects/${projectId}/sources`)}>원본 목록으로</button>
   </section>;
 }

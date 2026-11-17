@@ -135,3 +135,136 @@ var _ = It("TestIntegerLexemesAndExplicitIANATimezones", Label("unit"), func() {
 		}
 	}
 })
+
+var _ = It("TestScheduleOverrideMergeResetAndRetentionActionValidation", Label("unit"), func() {
+	pid := "00000000-0000-0000-0000-000000000001"
+	base := decodeDefault()
+
+	// Library interval schedule with interval_seconds=3600
+	libInterval := Merge(base, map[string]any{
+		"maintenance": map[string]any{
+			"schedule": map[string]any{
+				"mode":             "interval",
+				"interval_seconds": json.Number("3600"),
+			},
+		},
+	})
+	Expect(Validate(libInterval)).To(Succeed())
+
+	// Project override switching to calendar without repeating interval_seconds:null succeeds
+	projCal := Merge(libInterval, map[string]any{
+		"projects": map[string]any{
+			pid: map[string]any{
+				"maintenance": map[string]any{
+					"schedule": map[string]any{
+						"mode":     "calendar",
+						"cron":     "0 3 * * *",
+						"timezone": "UTC",
+					},
+					"depth": "full_scope",
+					"auto_apply": map[string]any{
+						"backlink_index_repair": "auto",
+						"related_explanation":   "auto",
+						"topic_assignment":      "auto",
+						"freshness_assessment":  "auto",
+					},
+					"content_generation": "draft",
+				},
+			},
+		},
+	})
+	Expect(Validate(projCal)).To(Succeed())
+
+	// Project override switching to manual without repeating cron:null succeeds
+	projManual := Merge(projCal, map[string]any{
+		"projects": map[string]any{
+			pid: map[string]any{
+				"maintenance": map[string]any{
+					"schedule": map[string]any{
+						"mode": "manual",
+					},
+				},
+			},
+		},
+	})
+	Expect(Validate(projManual)).To(Succeed())
+
+	// Unrelated project edit while overridden preserves explicit schedule override
+	projKeepOverride := Merge(projManual, map[string]any{
+		"projects": map[string]any{
+			pid: map[string]any{
+				"maintenance": map[string]any{
+					"depth": "deep_semantic",
+				},
+			},
+		},
+	})
+	Expect(Validate(projKeepOverride)).To(Succeed())
+	pm := projKeepOverride["projects"].(map[string]any)[pid].(map[string]any)["maintenance"].(map[string]any)
+	Expect(pm["schedule"]).NotTo(BeNil())
+	Expect(pm["depth"]).To(Equal("deep_semantic"))
+
+	// Explicit project schedule:null resets to library inheritance while preserving sibling fields (EEP-T01-01)
+	projReset := Merge(projKeepOverride, map[string]any{
+		"projects": map[string]any{
+			pid: map[string]any{
+				"maintenance": map[string]any{
+					"schedule": nil,
+				},
+			},
+		},
+	})
+	Expect(Validate(projReset)).To(Succeed())
+	pmAfterReset := projReset["projects"].(map[string]any)[pid].(map[string]any)["maintenance"].(map[string]any)
+	_, hasSched := pmAfterReset["schedule"]
+	Expect(hasSched).To(BeFalse())
+	Expect(pmAfterReset["depth"]).To(Equal("deep_semantic"))
+
+	// Unrelated project edit while inheriting does not freeze library schedule onto project
+	projUnrelatedWhileInheriting := Merge(projReset, map[string]any{
+		"projects": map[string]any{
+			pid: map[string]any{
+				"maintenance": map[string]any{
+					"content_generation": "propose",
+				},
+			},
+		},
+	})
+	Expect(Validate(projUnrelatedWhileInheriting)).To(Succeed())
+	_, hasSchedAfterUnrelated := projUnrelatedWhileInheriting["projects"].(map[string]any)[pid].(map[string]any)["maintenance"].(map[string]any)["schedule"]
+	Expect(hasSchedAfterUnrelated).To(BeFalse())
+
+	// Q2: no-op reset on a project without prior settings does not create empty project or maintenance state
+	otherPID := "00000000-0000-0000-0000-000000000002"
+	noopReset := Merge(base, map[string]any{
+		"projects": map[string]any{
+			otherPID: map[string]any{
+				"maintenance": map[string]any{
+					"schedule": nil,
+				},
+			},
+		},
+	})
+	Expect(Validate(noopReset)).To(Succeed())
+	_, hasOther := noopReset["projects"].(map[string]any)[otherPID]
+	Expect(hasOther).To(BeFalse())
+
+	// Negative cases: root schedule:null, explicit conflicting schedule fields, invalid action modes, and zero/unitless retention durations
+	for _, invalidPatch := range []map[string]any{
+		{"maintenance": map[string]any{"schedule": nil}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "manual", "interval_seconds": json.Number("300")}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "interval", "interval_seconds": json.Number("300"), "cron": "0 3 * * *"}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "interval_seconds": json.Number("300"), "cron": "0 3 * * *"}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "interval", "interval_seconds": json.Number("59")}}},
+		{"projects": map[string]any{pid: map[string]any{"maintenance": map[string]any{"schedule": map[string]any{"mode": "manual", "cron": "0 3 * * *"}}}}},
+		{"maintenance": map[string]any{"auto_apply": map[string]any{"freshness_assessment": "invalid"}}},
+		{"maintenance": map[string]any{"content_generation": "auto"}},
+		{"retention": map[string]any{"trash": "0"}},
+		{"retention": map[string]any{"backups": "0s"}},
+		{"retention": map[string]any{"completed_job_detail": "0d"}},
+		{"retention": map[string]any{"diagnostic_data": "-5d"}},
+		{"retention": map[string]any{"trash": "30"}},
+	} {
+		Expect(Validate(Merge(libInterval, invalidPatch))).To(HaveOccurred(), fmt.Sprintf("expected error for patch %v", invalidPatch))
+	}
+})

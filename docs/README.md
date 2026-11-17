@@ -569,3 +569,18 @@ Earlier member paragraphs retain their historical checkpoint timing and limits.
 EPIC-009 follows normal completion/handoff and its own entry gate; scheduling,
 retention, release, installation and physical-device expansion remain separately
 owned.
+
+## Scheduled configuration and policy controls (TASK-009-01 candidate)
+
+[Scheduled configuration evidence](testing/scheduled-configuration.md) records the
+`TASK-009-01` implementation candidate at schema revision 26: mode-clearing
+schedule merge, explicit `projects.<id>.maintenance.schedule: null` reset-to-inherit
+(`EEP-T01-01`), registered project validation at `Plan` and `Commit`, structured
+schedule/policy/retention plan impact previews with honest
+`scheduler: {available: false, reason: "feature_not_ready"}` status, the
+`retainBackups` `auto_purge_enabled` guard, shared `/settings/maintenance` and
+`/settings/retention` UI across browser and native Wails, and CLI YAML/JSON
+round-trip persistence across restart. The candidate is `in_review` pending the
+full common gate and independent review; `TASK-009-02` through `TASK-009-06`
+retain scheduler, budget, mid-run restriction, retention execution and Stage C
+gate ownership.

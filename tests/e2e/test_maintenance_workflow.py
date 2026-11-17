@@ -13,6 +13,7 @@ import time
 from urllib.parse import urlencode
 
 import pytest
+import yaml
 
 from .harness import Product, Proxy, operation
 
@@ -379,4 +380,471 @@ def test_maintenance_T00806_public_closed_admission_preparing_reject_and_restart
     save("original-bytes-preserved", {"status": status, "bytes_sha256": hashlib.sha256(returned).hexdigest()})
     assert status == 200 and returned == content
     assert app.data("GET", f"/api/v1/versions/{original['version_id']}/review", client=owner)["value"]["state"] == "unreviewed"
+    assert not app.execution_marker.exists()
+
+
+def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
+        maintenance_product, public_receipts, tmp_path):
+    app, save = maintenance_product, public_receipts
+    owner = app.owner("T00901 configuration owner")
+    caps = app.data("GET", "/api/v1/capabilities", client=owner)
+    project = caps["unfiled_project_id"]
+
+    # T-009-01-02: Honest scheduler status while scheduler engine is not yet enabled (Task02)
+    status_view = _call(app, owner, save, "t0901-status", "GET", "/api/v1/status")
+    assert status_view["scheduler"] == {"available": False, "reason": "feature_not_ready"}
+
+    initial = _call(app, owner, save, "t0901-initial-config", "GET", "/api/v1/configuration")
+    rev0 = initial["config_revision"]
+
+    # T-009-01-01 & T-009-01-03: Invalid/unknown/conflicting/zero-duration/unregistered-project plans rejected
+    unknown_project = "00000000-0000-4000-8000-000000000099"
+    invalid_patches = [
+        ("unknown-field", {" scope": {"kind": "library"}}, 400),
+        ("unknown-maintenance-field", {"maintenance": {"unknown_knob": True}}, 400),
+        ("root-schedule-null", {"maintenance": {"schedule": None}}, 400),
+        ("manual-with-interval", {"maintenance": {"schedule": {"mode": "manual", "interval_seconds": 300}}}, 400),
+        ("interval-with-cron", {"maintenance": {"schedule": {"mode": "interval", "interval_seconds": 300, "cron": "0 3 * * *"}}}, 400),
+        ("calendar-six-field-cron", {"maintenance": {"schedule": {"mode": "calendar", "cron": "0 0 3 * * *", "timezone": "UTC"}}}, 400),
+        ("calendar-local-timezone", {"maintenance": {"schedule": {"mode": "calendar", "cron": "0 3 * * *", "timezone": "Local"}}}, 400),
+        ("interval-below-60s", {"maintenance": {"schedule": {"mode": "interval", "interval_seconds": 59}}}, 400),
+        ("budget-zero", {"maintenance": {"max_concurrent_ai_jobs": 0}}, 400),
+        ("content-generation-auto", {"maintenance": {"content_generation": "auto"}}, 400),
+        ("freshness-invalid-mode", {"maintenance": {"auto_apply": {"freshness_assessment": "draft"}}}, 400),
+        ("unregistered-root-project-id", {"maintenance": {"project_ids": [unknown_project]}}, 400),
+        ("unregistered-project-override", {"projects": {unknown_project: {"maintenance": {"depth": "full_scope"}}}}, 400),
+        ("retention-zero", {"retention": {"trash": "0"}}, 400),
+        ("retention-zero-seconds", {"retention": {"backups": "0s"}}, 400),
+        ("retention-zero-days", {"retention": {"completed_job_detail": "0d"}}, 400),
+        ("retention-negative", {"retention": {"diagnostic_data": "-5d"}}, 400),
+        ("retention-unitless", {"retention": {"trash": "30"}}, 400),
+    ]
+    for label, patch, expected_code in invalid_patches:
+        body = (
+            patch
+            if " scope" in patch
+            else {"scope": {"kind": "library"}, "expected_config_revision": rev0, "changes": patch}
+        )
+        _call(app, owner, save, f"t0901-reject-{label}", "POST", "/api/v1/configuration/plans",
+              expected=expected_code, body=body, headers={"Idempotency-Key": operation()})
+
+    # Duplicate JSON key rejection via raw body
+    dup_raw = (
+        '{"scope":{"kind":"library"},"expected_config_revision":'
+        + str(rev0)
+        + ',"changes":{"maintenance":{"depth":"full_scope","depth":"change_focused"}}}'
+    ).encode("utf-8")
+    dup_status, dup_body, _ = app.request(
+        "POST", "/api/v1/configuration/plans", client=owner, body=dup_raw,
+        headers={"Content-Type": "application/json", "Idempotency-Key": operation()},
+    )
+    save("t0901-reject-duplicate-json-key", {"status": dup_status, "body": dup_body})
+    assert dup_status == 400
+
+    # Stale expected_config_revision rejected with 412 STALE_REVISION
+    _call(app, owner, save, "t0901-stale-plan-rev", "POST", "/api/v1/configuration/plans",
+          expected=412,
+          body={"scope": {"kind": "library"}, "expected_config_revision": rev0 + 99,
+                "changes": {"maintenance": {"depth": "full_scope"}}},
+          headers={"Idempotency-Key": operation()})
+
+    # Prior configuration remains completely unchanged after all rejections
+    after_rejects = _call(app, owner, save, "t0901-after-rejects", "GET", "/api/v1/configuration")
+    assert after_rejects == initial
+
+    # T-009-01-02: Library schedule interval with empty selected_projects is valid; manual scan stays usable
+    lib_changes = {
+        "maintenance": {
+            "schedule": {"mode": "interval", "interval_seconds": 3600, "timezone": "Asia/Seoul"},
+            "scope": "selected_projects",
+            "project_ids": [],
+            "depth": "full_scope",
+            "auto_apply": {
+                "backlink_index_repair": "auto",
+                "related_explanation": "disabled",
+                "topic_assignment": "disabled",
+                "freshness_assessment": "auto",
+            },
+            "content_generation": "disabled",
+        }
+    }
+    lib_plan_key = operation()
+    lib_plan = _call(
+        app, owner, save, "t0901-lib-schedule-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "library"}, "expected_config_revision": rev0, "changes": lib_changes},
+        headers={"Idempotency-Key": lib_plan_key},
+    )
+    assert lib_plan["impact"]["maintenance_schedule"] == {
+        "effective_timing": "saved_inactive_until_scheduler_enabled",
+        "scheduler_available": False,
+        "reason": "feature_not_ready",
+    }
+    assert lib_plan["impact"]["maintenance_policy"] == {
+        "effective_timing": "next_job_or_phase_boundary",
+    }
+    # Exact replay of plan returns identical plan
+    assert _call(
+        app, owner, save, "t0901-lib-schedule-plan-replay", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "library"}, "expected_config_revision": rev0, "changes": lib_changes},
+        headers={"Idempotency-Key": lib_plan_key},
+    ) == lib_plan
+
+    lib_commit = _call(
+        app, owner, save, "t0901-lib-schedule-commit", "POST",
+        f"/api/v1/configuration/plans/{lib_plan['plan_id']}/commit",
+        body={"expected_config_revision": rev0, "confirmed": True},
+        headers={"Idempotency-Key": lib_plan["plan_id"]},
+    )
+    rev1 = lib_commit["config_revision"]
+    assert rev1 == rev0 + 1
+
+    # Manual scan remains usable while scheduler is unavailable
+    html_dir = tmp_path / "manual-scan-doc"
+    html_dir.mkdir()
+    (html_dir / "index.html").write_bytes(b"<!doctype html><html><body>Manual scan check</body></html>")
+    app.import_tree(owner, html_dir, extra=("--project", project, "--new-document"))
+    scan_res = app.cli(["scan", "--project", project, "--depth", "change-focused", "--source-mode", "pinned"], client=owner)["data"]
+    scan_job_id = scan_res["result"]["job_id"]
+    deadline = time.monotonic() + 60
+    while True:
+        job = app.data("GET", f"/api/v1/jobs/{scan_job_id}", client=owner)
+        if job["state"] not in {"queued", "running"}:
+            assert job["state"] == "completed"
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+
+    # EEP-T01-01: Per-project schedule override (calendar mode without repeating interval_seconds:null)
+    proj_override_changes = {
+        "maintenance": {
+            "schedule": {"mode": "calendar", "cron": "0 3 * * *", "timezone": "UTC"},
+            "depth": "deep_semantic",
+            "auto_apply": {"freshness_assessment": "propose"},
+            "content_generation": "draft",
+        }
+    }
+    proj_plan = _call(
+        app, owner, save, "t0901-proj-override-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "project", "project_id": project},
+              "expected_config_revision": rev1, "changes": proj_override_changes},
+        headers={"Idempotency-Key": operation()},
+    )
+    proj_commit = _call(
+        app, owner, save, "t0901-proj-override-commit", "POST",
+        f"/api/v1/configuration/plans/{proj_plan['plan_id']}/commit",
+        body={"expected_config_revision": rev1, "confirmed": True},
+        headers={"Idempotency-Key": proj_plan["plan_id"]},
+    )
+    rev2 = proj_commit["config_revision"]
+    proj_view = _call(app, owner, save, "t0901-proj-override-view", "GET", "/api/v1/configuration")
+    proj_maint = proj_view["configuration"]["projects"][project]["maintenance"]
+    assert proj_maint["schedule"] == {"mode": "calendar", "interval_seconds": None, "cron": "0 3 * * *", "timezone": "UTC"}
+    assert proj_maint["depth"] == "deep_semantic"
+
+    # Create an uncommitted plan at rev2 that will become stale once reset_plan commits
+    stale_uncommitted_plan = _call(
+        app, owner, save, "t0901-stale-uncommitted-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "project", "project_id": project},
+              "expected_config_revision": rev2,
+              "changes": {"maintenance": {"depth": "change_focused"}}},
+        headers={"Idempotency-Key": operation()},
+    )
+
+    # Reset explicit project schedule override to inheritance via schedule: null (EEP-T01-01)
+    reset_plan = _call(
+        app, owner, save, "t0901-proj-reset-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "project", "project_id": project},
+              "expected_config_revision": rev2,
+              "changes": {"maintenance": {"schedule": None}}},
+        headers={"Idempotency-Key": operation()},
+    )
+    assert reset_plan["normalized_changes"]["projects"][project]["maintenance"]["schedule"] is None
+    reset_commit = _call(
+        app, owner, save, "t0901-proj-reset-commit", "POST",
+        f"/api/v1/configuration/plans/{reset_plan['plan_id']}/commit",
+        body={"expected_config_revision": rev2, "confirmed": True},
+        headers={"Idempotency-Key": reset_plan["plan_id"]},
+    )
+    rev3 = reset_commit["config_revision"]
+    reset_view = _call(app, owner, save, "t0901-proj-reset-view", "GET", "/api/v1/configuration")
+    proj_after_reset = reset_view["configuration"]["projects"][project]["maintenance"]
+    assert "schedule" not in proj_after_reset
+    assert proj_after_reset["depth"] == "deep_semantic"
+    assert proj_after_reset["content_generation"] == "draft"
+    # Commit replay with same Idempotency-Key returns same committed view; committing an uncommitted stale plan returns 409 STALE_PLAN
+    assert _call(
+        app, owner, save, "t0901-proj-reset-commit-replay", "POST",
+        f"/api/v1/configuration/plans/{reset_plan['plan_id']}/commit",
+        body={"expected_config_revision": rev2, "confirmed": True},
+        headers={"Idempotency-Key": reset_plan["plan_id"]},
+    ) == reset_commit
+    reset_op_receipt = _call(
+        app, owner, save, "t0901-proj-reset-commit-receipt", "GET",
+        f"/api/v1/operations/{reset_plan['plan_id']}",
+    )
+    assert reset_op_receipt["operation_id"] == reset_plan["plan_id"]
+    assert reset_op_receipt["state"] == "completed"
+    assert reset_op_receipt["result_metadata"]["config_revision"] == rev3
+    stale_status, stale_body, _ = app.request(
+        "POST",
+        f"/api/v1/configuration/plans/{stale_uncommitted_plan['plan_id']}/commit",
+        client=owner,
+        body={"expected_config_revision": rev2, "confirmed": True},
+        headers={"Idempotency-Key": stale_uncommitted_plan["plan_id"]},
+    )
+    save("t0901-stale-plan-commit-409", {"status": stale_status, "body": stale_body})
+    assert stale_status == 409 and stale_body["error"]["code"] == "STALE_PLAN"
+
+    # Unrelated project edit while inheriting does not freeze library schedule onto project
+    unrelated_plan = _call(
+        app, owner, save, "t0901-proj-unrelated-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "project", "project_id": project},
+              "expected_config_revision": rev3,
+              "changes": {"maintenance": {"content_generation": "propose"}}},
+        headers={"Idempotency-Key": operation()},
+    )
+    unrelated_commit = _call(
+        app, owner, save, "t0901-proj-unrelated-commit", "POST",
+        f"/api/v1/configuration/plans/{unrelated_plan['plan_id']}/commit",
+        body={"expected_config_revision": rev3, "confirmed": True},
+        headers={"Idempotency-Key": unrelated_plan["plan_id"]},
+    )
+    rev4 = unrelated_commit["config_revision"]
+    unrelated_view = _call(app, owner, save, "t0901-proj-unrelated-view", "GET", "/api/v1/configuration")
+    assert "schedule" not in unrelated_view["configuration"]["projects"][project]["maintenance"]
+
+    # T-009-01-03: Retention duration reduction with auto_purge_enabled=false & network independence
+    ret_plan = _call(
+        app, owner, save, "t0901-retention-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "library"}, "expected_config_revision": rev4,
+              "changes": {"retention": {"backups": "14d", "trash": "7d", "auto_purge_enabled": False}}},
+        headers={"Idempotency-Key": operation()},
+    )
+    assert ret_plan["impact"]["requires_confirmation"] is True
+    assert ret_plan["impact"]["retention"] == {
+        "effective_timing": "next_eligible_lifecycle_check",
+        "auto_purge_enabled": False,
+        "duration_reduced": True,
+        "purge_enablement_changed": False,
+        "last_verified_backup_at": None,
+    }
+    ret_commit = _call(
+        app, owner, save, "t0901-retention-commit", "POST",
+        f"/api/v1/configuration/plans/{ret_plan['plan_id']}/commit",
+        body={"expected_config_revision": rev4, "confirmed": True},
+        headers={"Idempotency-Key": ret_plan["plan_id"]},
+    )
+    rev5 = ret_commit["config_revision"]
+    ret_view = _call(app, owner, save, "t0901-retention-view", "GET", "/api/v1/configuration")
+    assert ret_view["configuration"]["retention"]["backups"] == "14d"
+    assert ret_view["configuration"]["retention"]["auto_purge_enabled"] is False
+    assert ret_view["configuration"]["network"]["remote_enabled"] is False
+
+    # T-009-01-03: Package files or supplied --metadata cannot inject configuration/retention/schedule
+    bad_pkg = tmp_path / "bad-metadata-pkg"
+    bad_pkg.mkdir()
+    (bad_pkg / "index.html").write_bytes(b"<!doctype html><html><body>Pkg</body></html>")
+    (bad_pkg / "haeryong-metadata.json").write_text(
+        json.dumps({"retention": {"auto_purge_enabled": True}, "maintenance": {"depth": "deep_semantic"}}),
+        encoding="utf-8",
+    )
+    # Without --metadata, haeryong-metadata.json inside the directory is ordinary content and never alters configuration
+    app.import_tree(owner, bad_pkg, extra=("--project", project, "--new-document"))
+    assert app.data("GET", "/api/v1/configuration", client=owner) == ret_view
+
+    # With --metadata, configuration/retention keys are rejected pre-job with HTTP 422 PACKAGE_INVALID -> CLI exit 2 INVALID_INPUT
+    bad_meta = tmp_path / "bad-supplied-metadata.json"
+    bad_meta.write_text(
+        json.dumps({"schema_version": "1.0", "retention": {"auto_purge_enabled": True}}),
+        encoding="utf-8",
+    )
+    bad_res = app.cli(
+        ["import", str(bad_pkg), "--metadata", str(bad_meta), "--project", project, "--new-document"],
+        client=owner,
+        code=2,
+    )
+    save("t0901-package-metadata-config-rejected", bad_res)
+    assert bad_res["error"] == {"code": "INVALID_INPUT", "message": "PACKAGE_INVALID"}
+    assert app.data("GET", "/api/v1/configuration", client=owner)["config_revision"] == rev5
+
+    # M11: CLI config show/export/plan/import/apply YAML & JSON round-trip and restart persistence
+    exported_yaml = tmp_path / "exported.yaml"
+    app.cli(["config", "export", "--output", str(exported_yaml)], client=owner)
+    parsed_export_1 = yaml.safe_load(exported_yaml.read_text(encoding="utf-8"))
+    assert parsed_export_1 == ret_view["configuration"]
+
+    # YAML config import creates a plan; verify exported YAML round-trips through config import
+    yaml_roundtrip_plan = app.cli(
+        ["config", "import", "--file", str(exported_yaml), "--expected-config-revision", str(rev5)],
+        client=owner,
+    )["data"]["result"]
+    assert yaml_roundtrip_plan["base_config_revision"] == rev5
+
+    # YAML config plan + apply
+    patch_yaml = tmp_path / "schedule-update.yaml"
+    patch_yaml.write_text(
+        "maintenance:\n  schedule:\n    mode: interval\n    interval_seconds: 7200\n    timezone: UTC\n",
+        encoding="utf-8",
+    )
+    cli_plan = app.cli(
+        ["config", "plan", "--file", str(patch_yaml), "--expected-config-revision", str(rev5)],
+        client=owner,
+    )["data"]["result"]
+    assert cli_plan["impact"]["maintenance_schedule"]["effective_timing"] == "saved_inactive_until_scheduler_enabled"
+    cli_applied = app.cli(
+        ["config", "apply", cli_plan["plan_id"], "--expected-config-revision", str(rev5), "--confirmed"],
+        client=owner,
+    )["data"]["result"]
+    rev6 = cli_applied["config_revision"]
+    assert rev6 == rev5 + 1
+
+    # CLI YAML project-scope schedule override + schedule: null reset + apply
+    proj_override_yaml = tmp_path / "proj-schedule-override.yaml"
+    proj_override_yaml.write_text(
+        "maintenance:\n  schedule:\n    mode: interval\n    interval_seconds: 900\n    timezone: UTC\n",
+        encoding="utf-8",
+    )
+    cli_proj_override_plan = app.cli(
+        ["config", "plan", "--project", project, "--file", str(proj_override_yaml), "--expected-config-revision", str(rev6)],
+        client=owner,
+    )["data"]["result"]
+    cli_proj_override_applied = app.cli(
+        ["config", "apply", cli_proj_override_plan["plan_id"], "--expected-config-revision", str(rev6), "--confirmed"],
+        client=owner,
+    )["data"]["result"]
+    rev7 = cli_proj_override_applied["config_revision"]
+    assert rev7 == rev6 + 1
+    assert app.data("GET", "/api/v1/configuration", client=owner)["configuration"]["projects"][project]["maintenance"]["schedule"] == {
+        "mode": "interval",
+        "interval_seconds": 900,
+        "cron": None,
+        "timezone": "UTC",
+    }
+
+    proj_reset_yaml = tmp_path / "proj-schedule-reset.yaml"
+    proj_reset_yaml.write_text("maintenance:\n  schedule: null\n", encoding="utf-8")
+    cli_proj_reset_env = app.cli(
+        ["config", "plan", "--project", project, "--file", str(proj_reset_yaml), "--expected-config-revision", str(rev7)],
+        client=owner,
+    )["data"]
+    cli_proj_reset_plan = cli_proj_reset_env["result"]
+    assert cli_proj_reset_plan["normalized_changes"]["projects"][project]["maintenance"]["schedule"] is None
+    cli_proj_reset_apply_env = app.cli(
+        ["config", "apply", cli_proj_reset_plan["plan_id"], "--expected-config-revision", str(rev7), "--confirmed"],
+        client=owner,
+    )["data"]
+    rev8 = cli_proj_reset_apply_env["result"]["config_revision"]
+    assert rev8 == rev7 + 1
+    assert "schedule" not in app.data("GET", "/api/v1/configuration", client=owner)["configuration"]["projects"][project]["maintenance"]
+    cli_proj_reset_op = app.data("GET", f"/api/v1/operations/{cli_proj_reset_apply_env['operation_id']}", client=owner)
+    assert cli_proj_reset_op["operation_id"] == cli_proj_reset_apply_env["operation_id"]
+    assert cli_proj_reset_op["state"] == "completed"
+
+    # CLI JSON library-scope schedule override + schedule: null reset + apply
+    proj_override_json = tmp_path / "proj-schedule-override.json"
+    proj_override_json.write_text(
+        json.dumps({
+            "projects": {
+                project: {
+                    "maintenance": {
+                        "schedule": {"mode": "calendar", "cron": "15 4 * * *", "timezone": "UTC"},
+                    },
+                },
+            },
+        }),
+        encoding="utf-8",
+    )
+    json_override_plan = app.cli(
+        ["config", "import", "--file", str(proj_override_json), "--expected-config-revision", str(rev8)],
+        client=owner,
+    )["data"]["result"]
+    json_override_applied = app.cli(
+        ["config", "apply", json_override_plan["plan_id"], "--expected-config-revision", str(rev8), "--confirmed"],
+        client=owner,
+    )["data"]["result"]
+    rev9 = json_override_applied["config_revision"]
+    assert rev9 == rev8 + 1
+    assert app.data("GET", "/api/v1/configuration", client=owner)["configuration"]["projects"][project]["maintenance"]["schedule"]["cron"] == "15 4 * * *"
+
+    patch_json = tmp_path / "schedule-update-and-reset.json"
+    patch_json.write_text(
+        json.dumps({
+            "maintenance": {
+                "schedule": {"mode": "calendar", "cron": "30 2 * * *", "timezone": "Asia/Seoul"},
+            },
+            "retention": {
+                "completed_job_detail": "60d",
+            },
+            "projects": {
+                project: {
+                    "maintenance": {
+                        "schedule": None,
+                    },
+                },
+            },
+        }),
+        encoding="utf-8",
+    )
+    json_plan_env = app.cli(
+        ["config", "import", "--file", str(patch_json), "--expected-config-revision", str(rev9)],
+        client=owner,
+    )["data"]
+    json_plan = json_plan_env["result"]
+    assert json_plan["impact"]["maintenance_schedule"]["effective_timing"] == "saved_inactive_until_scheduler_enabled"
+    assert json_plan["normalized_changes"]["projects"][project]["maintenance"]["schedule"] is None
+    json_applied_env = app.cli(
+        ["config", "apply", json_plan["plan_id"], "--expected-config-revision", str(rev9), "--confirmed"],
+        client=owner,
+    )["data"]
+    json_applied = json_applied_env["result"]
+    rev10 = json_applied["config_revision"]
+    assert rev10 == rev9 + 1
+    save("t0901-cli-yaml-and-json-schedule-null-reset", {
+        "yaml_reset_plan_id": cli_proj_reset_plan["plan_id"],
+        "yaml_reset_rev": rev8,
+        "json_reset_plan_id": json_plan["plan_id"],
+        "json_reset_rev": rev10,
+    })
+
+    app.stop()
+    app.start(provider_binary=app.offline_peer)
+    after_restart = _call(app, owner, save, "t0901-after-restart", "GET", "/api/v1/configuration")
+    assert after_restart["config_revision"] == rev10
+    assert after_restart["configuration"]["maintenance"]["schedule"] == {
+        "mode": "calendar",
+        "interval_seconds": None,
+        "cron": "30 2 * * *",
+        "timezone": "Asia/Seoul",
+    }
+    assert after_restart["configuration"]["retention"]["completed_job_detail"] == "60d"
+    assert "schedule" not in after_restart["configuration"]["projects"][project]["maintenance"]
+    # Subsequent library schedule update after restart continues to be followed by the reset project
+    post_restart_lib_yaml = tmp_path / "post-restart-lib-schedule.yaml"
+    post_restart_lib_yaml.write_text(
+        "maintenance:\n  schedule:\n    mode: interval\n    interval_seconds: 5400\n    timezone: Asia/Seoul\n",
+        encoding="utf-8",
+    )
+    post_restart_plan = app.cli(
+        ["config", "plan", "--file", str(post_restart_lib_yaml), "--expected-config-revision", str(rev10)],
+        client=owner,
+    )["data"]["result"]
+    post_restart_applied = app.cli(
+        ["config", "apply", post_restart_plan["plan_id"], "--expected-config-revision", str(rev10), "--confirmed"],
+        client=owner,
+    )["data"]["result"]
+    rev11 = post_restart_applied["config_revision"]
+    assert rev11 == rev10 + 1
+    final_view = _call(app, owner, save, "t0901-final-after-restart-lib-update", "GET", "/api/v1/configuration")
+    assert final_view["configuration"]["maintenance"]["schedule"] == {
+        "mode": "interval",
+        "interval_seconds": 5400,
+        "cron": None,
+        "timezone": "Asia/Seoul",
+    }
+    assert "schedule" not in final_view["configuration"]["projects"][project]["maintenance"]
+    cli_show = app.cli(["config", "show"], client=owner)["data"]
+    assert cli_show == final_view
+    exported_yaml_after = tmp_path / "exported-after-restart.yaml"
+    app.cli(["config", "export", "--output", str(exported_yaml_after)], client=owner)
+    assert yaml.safe_load(exported_yaml_after.read_text(encoding="utf-8")) == final_view["configuration"]
     assert not app.execution_marker.exists()

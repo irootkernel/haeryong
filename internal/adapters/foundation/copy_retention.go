@@ -77,14 +77,15 @@ func (s *Store) retainBackups(ctx context.Context, keep string) {
 	}
 	var v struct {
 		Retention struct {
-			Backups string `json:"backups"`
+			Backups          string `json:"backups"`
+			AutoPurgeEnabled bool   `json:"auto_purge_enabled"`
 		} `json:"retention"`
 	}
 	if json.Unmarshal(config.Value, &v) != nil {
 		return
 	}
 	age, enabled := retentionDuration(v.Retention.Backups)
-	if !enabled {
+	if !enabled || !v.Retention.AutoPurgeEnabled {
 		return
 	}
 	after := ""

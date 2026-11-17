@@ -255,7 +255,7 @@ D-09 makes one selected result directory, with any number of HTML pages and supp
 **Original acceptance requirement:** Change schedule, automatic-action category, and retention settings without rebuilding. Persist them across restart, expose the effective values through UI and CLI, reject invalid configuration, and support manual-only and keep-indefinitely modes.
 
 **Primary work:** [TASK-009-01](../tasks/EPIC-009/TASK-009-01.md)  
-**Status:** not_run
+**Status:** not_run (whole scenario pending Stage C scheduled runtime execution in `TASK-009-02`..`06`; [Task01 delivered configuration evidence](scheduled-configuration.md) records the accepted `TASK-009-01` HTTP/CLI/browser/native schedule, override reset-to-inherit, category and retention configuration, invalid-input rejection, restart persistence and passing canonical `make test` common gate)
 
 - **Given:** Effective configuration revision and implemented policy controls.
 - **When:** Change valid/invalid schedule, action and retention settings via different clients, then restart.

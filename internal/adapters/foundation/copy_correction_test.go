@@ -14,6 +14,7 @@ import (
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/service"
+	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -144,4 +145,77 @@ var _ = It("CR1 G2 completion-record failure retries without rollback or another
 	Expect(after).To(Equal(before))
 	_, e = os.Stat(filepath.Join(selection.DataDir, ".restore-"+plan.ID+".failed"))
 	Expect(os.IsNotExist(e)).To(BeTrue())
+})
+
+var _ = It("T-009-01-03 retainBackups never deletes completed backup sets when auto_purge_enabled is false", Label("persistence"), func() {
+	ctx := context.Background()
+	f := newFixture(GinkgoT(), nil)
+	defer f.close()
+	f.publish("backup retention guard payload", "source")
+
+	firstDir := correctionBackup(f)
+	firstID := filepath.Base(firstDir)
+	dest := filepath.Dir(firstDir)
+
+	// Age the first backup set in the DB so it exceeds a 1s retention duration
+	Expect(f.s.Write(ctx, func(tx app.WriteTx) error {
+		set, err := tx.CopySet(firstID)
+		if err != nil {
+			return err
+		}
+		set.CompletedAt = "2020-01-01T00:00:00Z"
+		return tx.PutCopySet(set)
+	})).To(Succeed())
+
+	// Configure finite retention.backups="1s" with auto_purge_enabled=false
+	Expect(f.s.Write(ctx, func(tx app.WriteTx) error {
+		cur, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var cfg map[string]any
+		Expect(json.Unmarshal(cur.Value, &cfg)).To(Succeed())
+		ret := cfg["retention"].(map[string]any)
+		ret["backups"] = "1s"
+		ret["auto_purge_enabled"] = false
+		raw, err := json.Marshal(cfg)
+		Expect(err).NotTo(HaveOccurred())
+		return tx.SetConfiguration(domain.Configuration{Value: raw, Actor: "owner"}, cur.Revision)
+	})).To(Succeed())
+
+	// Create a second backup in the same destination and run retainBackups
+	a := auth.New(f.s)
+	pair, e := a.CreatePairing(ctx, "http://127.0.0.1:9270", "retention owner", "fixture")
+	Expect(e).NotTo(HaveOccurred())
+	opID, e := service.NewID()
+	Expect(e).NotTo(HaveOccurred())
+	_, e = a.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: opID, Action: "approve"})
+	Expect(e).NotTo(HaveOccurred())
+	token, e := a.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	Expect(e).NotTo(HaveOccurred())
+	opID, e = service.NewID()
+	Expect(e).NotTo(HaveOccurred())
+	r, e := recovery.New(f.s, a, f.s).Submit(ctx, token.Token, opID, domain.CopyRequest{Action: "backup.create", Destination: dest})
+	Expect(e).NotTo(HaveOccurred())
+	var accepted domain.CopyResult
+	Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
+	for i := 0; i < 300; i++ {
+		Expect(f.s.ProcessCopy(ctx, accepted.JobID)).To(Succeed())
+		j, e := f.s.Job(ctx, accepted.JobID)
+		Expect(e).NotTo(HaveOccurred())
+		if j.State == "completed" {
+			break
+		}
+	}
+
+	// First backup directory and complete stage must remain untouched because auto_purge_enabled is false
+	_, statErr := os.Stat(firstDir)
+	Expect(statErr).NotTo(HaveOccurred())
+	var firstAfter domain.CopySet
+	Expect(f.s.Write(ctx, func(tx app.WriteTx) error {
+		var err error
+		firstAfter, err = tx.CopySet(firstID)
+		return err
+	})).To(Succeed())
+	Expect(firstAfter.Stage).To(Equal("complete"))
 })

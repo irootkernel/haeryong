@@ -32,6 +32,8 @@ export interface ConfigurationIntent extends WriteIntent<ConfigurationPlanView |
   kind: "preview" | "commit";
   planId?: string;
   baseRevision?: number;
+  draft?: unknown;
+  plan?: ConfigurationPlanView;
 }
 
 /** Record the producer's outcome even if its original screen has gone away.

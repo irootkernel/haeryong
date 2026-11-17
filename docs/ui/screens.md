@@ -415,3 +415,53 @@ status/error announcements and existing 44 px touch targets; no action depends
 on hover. Lost replies use saved-request receipt recovery and a fresh current
 read; conflicts preserve intent until an explicit owner decision. Runtime or
 authority changes cannot turn refresh into automatic Create, Retry or Publish.
+
+## Task01 scheduling, policy and retention Settings (`/settings/maintenance` and `/settings/retention`)
+
+`/settings/maintenance` and `/settings/maintenance?project=<id>` (`ActionPolicySettings`)
+expose library and per-project schedule (`manual`, `interval`, `calendar` with
+5-field `cron` and IANA `timezone`), library scope (`selected_projects`,
+`all_allowed_projects`), `project_ids`, `missed_runs` (`coalesce_one`), `depth`
+(`change_focused`, `full_scope`, `deep_semantic`), work budgets
+(`max_concurrent_ai_jobs`, `max_provider_attempts_per_run`, `max_run_seconds`),
+all four `auto_apply` categories (`disabled`, `propose`, `auto`) and
+`content_generation` (`disabled`, `propose`, `draft`). A scope selector switches
+between library defaults and registered projects. Project scope displays the
+effective schedule (inherited or overridden), library scheduled-scope membership
+(`inLibraryScope` and `scope`), effective `depth` (resolved as an explicit
+per-project override matching `scan.ResolveEffectivePolicy` without a library
+depth ceiling), and effective work budgets and action categories clamped by
+library ceilings. It provides **서재 기본 일정 상속으로 복귀** to emit `schedule: null` in
+the configuration plan and return a previously overridden project schedule to
+library inheritance. Because the configuration merge contract retains omitted
+non-nullable fields, already-persisted project `depth` and budget overrides lock
+their override checkboxes with an explicit explanation that persisted depth/budget
+overrides can be modified within bounds but not removed, while unsaved override
+selections can still be unchecked before commit. The screen reads
+`serviceStatus()` and displays the honest scheduler unavailability state
+(`feature_not_ready`) while keeping manual scans usable.
+
+`/settings/retention` (`RetentionPolicySettings`) edits the four canonical
+retention durations (`trash`, `backups`, `completed_job_detail`,
+`diagnostic_data`) separately from the `auto_purge_enabled` checkbox and
+independently of `network.remote_enabled`. The preview displays
+`effective_timing` (`next_eligible_lifecycle_check`), `duration_reduced`,
+`purge_enablement_changed` and informational `last_verified_backup_at`
+(`아직 생성되지 않음` when null). Both Settings screens hide editable defaults on
+initial load failure (`S07`) with an explicit Retry action, disable manual
+configuration reload while an uncertain write is pending, preserve local draft
+edits while invalidating stale preview plans and confirmation checkboxes on
+`409`/`412` conflicts, restore local drafts and reconcile uncertain writes via
+operation receipts across SPA route remounts without repeating mutations,
+reconcile dirty project drafts against newly persisted baselines on both passive
+invalidation refresh and manual Reload (`reconcileActionPolicyDraft` using
+explicit `scheduleEdited`, `depthEdited` and `budgetsEdited` flags as the single
+source of local-edit intent — preserved from `intent.draft` when `recover()`
+reconstructs a recovered preview plan via `actionPolicyDraftFromPlan`, while
+absent-origin fallback retains key-based inference — adopting newly persisted,
+modified or removed depth, budget and schedule overrides for unedited groups
+even when previously persisted at mount, while preserving active local override
+edits and genuine explicit schedule resets without creating unchecked+disabled
+traps or unrequested `schedule: null` resets), and use explicit `type="button"`
+controls so pressing Enter in an input never auto-commits an unconfirmed plan.
+See [scheduled configuration evidence](../testing/scheduled-configuration.md).

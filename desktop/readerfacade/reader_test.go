@@ -2180,3 +2180,86 @@ func TestReaderTask0801ScanStartAndJobFindingsList(t *testing.T) {
 		}
 	}
 }
+
+func TestReaderTask0901ConfigurationScheduleResetAndRetentionParity(t *testing.T) {
+	const (
+		planID = "11111111-1111-4111-8111-111111111111"
+		opID   = "22222222-2222-4222-8222-222222222222"
+		projID = "33333333-3333-4333-8333-333333333333"
+	)
+	var seenPlanBody map[string]any
+	var seenCommitBody map[string]any
+	service, _, _ := newReaderFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Method == "GET" && r.URL.Path == "/api/v1/status" {
+			dataReply(w, 200, map[string]any{
+				"scheduler": map[string]any{
+					"available": false,
+					"reason":    "feature_not_ready",
+				},
+			})
+			return true
+		}
+		if r.Method == "POST" && r.URL.Path == "/api/v1/configuration/plans" {
+			_ = json.NewDecoder(r.Body).Decode(&seenPlanBody)
+			dataReply(w, 200, map[string]any{
+				"plan_id":                        planID,
+				"base_config_revision":           3,
+				"expires_at":                     "2026-10-12T00:15:00Z",
+				"normalized_changes":             seenPlanBody["changes"],
+				"affected_permissions_revisions": map[string]any{},
+				"impact": map[string]any{
+					"controlled_restart_required": false,
+					"requires_confirmation":       true,
+					"maintenance_schedule": map[string]any{
+						"effective_timing":    "saved_inactive_until_scheduler_enabled",
+						"scheduler_available": false,
+						"reason":              "feature_not_ready",
+					},
+					"maintenance_policy": map[string]any{
+						"effective_timing": "next_job_or_phase_boundary",
+					},
+					"retention": map[string]any{
+						"effective_timing":         "next_eligible_lifecycle_check",
+						"auto_purge_enabled":       false,
+						"duration_reduced":         true,
+						"purge_enablement_changed": false,
+						"last_verified_backup_at":  nil,
+					},
+				},
+			})
+			return true
+		}
+		if r.Method == "POST" && r.URL.Path == "/api/v1/configuration/plans/"+planID+"/commit" {
+			_ = json.NewDecoder(r.Body).Decode(&seenCommitBody)
+			dataReply(w, 200, map[string]any{
+				"plan_id":         planID,
+				"config_revision": 4,
+				"impact":          map[string]any{"controlled_restart_required": false},
+			})
+			return true
+		}
+		return false
+	})
+
+	status := invokeOK(t, service, "serviceStatus", "{}").(map[string]any)
+	sched, ok := status["scheduler"].(map[string]any)
+	if !ok || sched["available"] != false || sched["reason"] != "feature_not_ready" {
+		t.Fatalf("expected serviceStatus scheduler available=false reason=feature_not_ready; got %#v", status)
+	}
+
+	// Project-scoped schedule reset (schedule: null) + retention plan/commit round-trip
+	planRes := invokeOK(t, service, "configurationPlan", fmt.Sprintf(`{"request":{"scope":{"kind":"project","project_id":%q},"expected_config_revision":3,"changes":{"maintenance":{"schedule":null,"depth":"full_scope"}}},"operation_id":%q}`, projID, opID)).(map[string]any)
+	planBody, ok := planRes["body"].(map[string]any)
+	if !ok || planRes["kind"] != "committed" || planBody["plan_id"] != planID {
+		t.Fatalf("expected committed plan_id %s; got %#v", planID, planRes)
+	}
+	chMaint := seenPlanBody["changes"].(map[string]any)["maintenance"].(map[string]any)
+	if _, hasSchedKey := chMaint["schedule"]; !hasSchedKey || chMaint["schedule"] != nil {
+		t.Fatalf("expected explicit schedule:null in forwarded plan changes; got %#v", seenPlanBody)
+	}
+
+	commitRes := invokeOK(t, service, "configurationPlanCommit", fmt.Sprintf(`{"plan_id":%q,"request":{"expected_config_revision":3,"confirmed":true},"operation_id":%q}`, planID, opID)).(map[string]any)
+	if commitRes["kind"] != "committed" || seenCommitBody["confirmed"] != true {
+		t.Fatalf("expected committed configurationPlanCommit result; got %#v", commitRes)
+	}
+}

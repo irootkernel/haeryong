@@ -224,13 +224,36 @@ export interface ConfigurationPlanRequest {
   expected_config_revision: number;
   changes: Record<string, unknown>;
 }
+export interface MaintenanceScheduleImpact {
+  effective_timing: string;
+  scheduler_available: boolean;
+  reason: string | null;
+}
+export interface MaintenancePolicyImpact {
+  effective_timing: string;
+}
+export interface RetentionPlanImpact {
+  effective_timing: string;
+  auto_purge_enabled: boolean;
+  duration_reduced: boolean;
+  purge_enablement_changed: boolean;
+  last_verified_backup_at: string | null;
+}
+export interface ConfigurationPlanImpact {
+  controlled_restart_required?: boolean;
+  requires_confirmation?: boolean;
+  maintenance_schedule?: MaintenanceScheduleImpact;
+  maintenance_policy?: MaintenancePolicyImpact;
+  retention?: RetentionPlanImpact;
+  [key: string]: unknown;
+}
 export interface ConfigurationPlanView {
   plan_id: string;
   base_config_revision: number;
   expires_at: string;
   normalized_changes: Record<string, unknown>;
   affected_permissions_revisions: Record<string, number>;
-  impact: Record<string, unknown>;
+  impact: ConfigurationPlanImpact;
   [key: string]: unknown;
 }
 export interface ConfigurationCommitRequest { expected_config_revision: number; confirmed: boolean }

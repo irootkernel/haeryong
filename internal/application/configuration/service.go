@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"reflect"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -239,6 +240,99 @@ func (s *Service) Staging(ctx context.Context, token string) (domain.StagingSumm
 	})
 	return out, err
 }
+func retentionDurationSeconds(raw string) (int64, bool) {
+	if raw == "indefinite" {
+		return 0, true
+	}
+	if len(raw) < 2 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(raw[:len(raw)-1], 10, 64)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	unit := map[byte]int64{'s': 1, 'm': 60, 'h': 3600, 'd': 86400, 'w': 604800}[raw[len(raw)-1]]
+	if unit == 0 || n > (1<<63-1)/unit {
+		return 0, false
+	}
+	return n * unit, false
+}
+
+func retentionImpact(old, next map[string]any, lastVerifiedBackupAt any) (map[string]any, bool) {
+	oldRet, _ := old["retention"].(map[string]any)
+	nextRet, _ := next["retention"].(map[string]any)
+	oldPurge := oldRet["auto_purge_enabled"] == true
+	nextPurge := nextRet["auto_purge_enabled"] == true
+	purgeEnablementChanged := oldPurge != nextPurge
+	durationReduced := false
+	for _, key := range []string{"trash", "backups", "completed_job_detail", "diagnostic_data"} {
+		oldStr, _ := oldRet[key].(string)
+		nextStr, _ := nextRet[key].(string)
+		if oldStr == "" || nextStr == "" || oldStr == nextStr {
+			continue
+		}
+		oldSec, oldIndef := retentionDurationSeconds(oldStr)
+		nextSec, nextIndef := retentionDurationSeconds(nextStr)
+		if (oldIndef && !nextIndef) || (!oldIndef && !nextIndef && nextSec < oldSec) {
+			durationReduced = true
+		}
+	}
+	confirm := (nextPurge && !oldPurge) || durationReduced
+	return map[string]any{
+		"effective_timing":         "next_eligible_lifecycle_check",
+		"auto_purge_enabled":       nextPurge,
+		"duration_reduced":         durationReduced,
+		"purge_enablement_changed": purgeEnablementChanged,
+		"last_verified_backup_at":  lastVerifiedBackupAt,
+	}, confirm
+}
+
+func validateRegisteredProjects(next, changes map[string]any, known map[string]bool) error {
+	if changes != nil {
+		if chProjects, ok := changes["projects"].(map[string]any); ok {
+			for id := range chProjects {
+				path := "/projects/" + pointer(id)
+				if e := shape(definitions["id"].(map[string]any), id, path); e != nil {
+					return e
+				}
+				if !known[id] {
+					return invalid("/projects/"+id, "existing project required")
+				}
+			}
+		}
+	}
+	projectsMap, _ := next["projects"].(map[string]any)
+	for id := range projectsMap {
+		if !known[id] {
+			return invalid("/projects/"+id, "existing project required")
+		}
+	}
+	if maint, ok := next["maintenance"].(map[string]any); ok {
+		if list, ok := maint["project_ids"].([]any); ok {
+			for i, rawID := range list {
+				id, _ := rawID.(string)
+				if !known[id] {
+					return invalid("/maintenance/project_ids/"+strconv.Itoa(i), "existing project required")
+				}
+			}
+		}
+	}
+	for pid, item := range projectsMap {
+		settings, _ := item.(map[string]any)
+		if override, ok := settings["maintenance"].(map[string]any); ok {
+			if list, ok := override["project_ids"].([]any); ok {
+				for i, rawID := range list {
+					id, _ := rawID.(string)
+					if !known[id] {
+						return invalid("/projects/"+pointer(pid)+"/maintenance/project_ids/"+strconv.Itoa(i), "existing project required")
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Service) normalizePaths(current, value map[string]any) error {
 	oldProjects := current["projects"].(map[string]any)
 	for id, v := range value["projects"].(map[string]any) {
@@ -369,16 +463,12 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	if e = s.validateEffectiveEndpoint(next); e != nil {
 		return domain.Response{}, e
 	}
-	for id := range next["projects"].(map[string]any) {
-		found := false
-		for _, p := range projects {
-			if p.ID == id {
-				found = true
-			}
-		}
-		if !found {
-			return domain.Response{}, invalid("/projects/"+id, "existing project required")
-		}
+	knownProjects := map[string]bool{}
+	for _, p := range projects {
+		knownProjects[p.ID] = true
+	}
+	if e = validateRegisteredProjects(next, changes, knownProjects); e != nil {
+		return domain.Response{}, e
 	}
 	if e = s.normalizePaths(old, next); e != nil {
 		return domain.Response{}, e
@@ -391,7 +481,25 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	}
 	restart := !reflect.DeepEqual(old["network"], next["network"])
 	impact := map[string]any{"controlled_restart_required": restart, "security": "immediate", "workflow_scope": "new capture; current restrictions apply", "provider_execution": "admission_not_ready"}
-	impact["exposure"] = s.exposureImpact(old, next)
+	exposure := s.exposureImpact(old, next)
+	impact["exposure"] = exposure
+	var lastVerifiedBackupAt any
+	if s.Backup != nil {
+		if status, err := s.Backup(ctx); err == nil && status.LastComplete != nil && status.LastComplete.CompletedAt != "" {
+			lastVerifiedBackupAt = status.LastComplete.CompletedAt
+		}
+	}
+	retImpact, retConfirm := retentionImpact(old, next, lastVerifiedBackupAt)
+	impact["maintenance_schedule"] = map[string]any{
+		"effective_timing":    "saved_inactive_until_scheduler_enabled",
+		"scheduler_available": false,
+		"reason":              "feature_not_ready",
+	}
+	impact["maintenance_policy"] = map[string]any{
+		"effective_timing": "next_job_or_phase_boundary",
+	}
+	impact["retention"] = retImpact
+	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0
 	if old, next := networkPool(old), networkPool(next); old != next {
 		// A pool fully inside 9000..9999 is preferred; any other valid
 		// choice is accepted with an explicit preference note in the plan
@@ -488,6 +596,25 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 				return e
 			}
 			if e = s.validateEffectiveEndpoint(next); e != nil {
+				return e
+			}
+			knownProjects := map[string]bool{}
+			after, pid := "", ""
+			for {
+				rows, err := tx.QueryProjects(domain.CredentialScope{Kind: "owner"}, after, pid, 64)
+				if err != nil {
+					return err
+				}
+				for _, row := range rows {
+					knownProjects[row.ID] = true
+				}
+				if len(rows) < 64 {
+					break
+				}
+				last := rows[len(rows)-1]
+				after, pid = last.UpdatedAt, last.ID
+			}
+			if e = validateRegisteredProjects(next, nil, knownProjects); e != nil {
 				return e
 			}
 			// A legacy uncommitted exposure change must receive the current

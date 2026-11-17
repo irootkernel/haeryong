@@ -598,14 +598,134 @@ func schedule(m map[string]any, path string) error {
 	return nil
 }
 
-// Merge copies nested objects, replaces arrays, and preserves explicit null.
+func mergeSchedule(current, changes map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range current {
+		out[k] = v
+	}
+	for k, v := range changes {
+		out[k] = v
+	}
+	if rawMode, hasMode := changes["mode"]; hasMode {
+		switch rawMode {
+		case "manual":
+			if changes["interval_seconds"] == nil {
+				out["interval_seconds"] = nil
+			}
+			if changes["cron"] == nil {
+				out["cron"] = nil
+			}
+		case "interval":
+			if changes["cron"] == nil {
+				out["cron"] = nil
+			}
+		case "calendar":
+			if changes["interval_seconds"] == nil {
+				out["interval_seconds"] = nil
+			}
+		}
+	}
+	return out
+}
+
+func mergeProjectMaintenance(current, changes map[string]any) (map[string]any, bool) {
+	out := map[string]any{}
+	for k, v := range current {
+		out[k] = v
+	}
+	resetSchedule := false
+	for k, v := range changes {
+		if k == "schedule" {
+			if v == nil {
+				delete(out, "schedule")
+				resetSchedule = true
+			} else if m, ok := v.(map[string]any); ok {
+				oldSched, _ := out["schedule"].(map[string]any)
+				out["schedule"] = mergeSchedule(oldSched, m)
+			} else {
+				out["schedule"] = v
+			}
+		} else if m, ok := v.(map[string]any); ok {
+			oldSub, _ := out[k].(map[string]any)
+			out[k] = Merge(oldSub, m)
+		} else {
+			out[k] = v
+		}
+	}
+	return out, resetSchedule
+}
+
+func mergeProjectEntry(current, changes map[string]any) (map[string]any, bool) {
+	out := map[string]any{}
+	for k, v := range current {
+		out[k] = v
+	}
+	resetOnly := false
+	for k, v := range changes {
+		if k == "maintenance" {
+			if m, ok := v.(map[string]any); ok {
+				oldMaint, _ := out["maintenance"].(map[string]any)
+				mergedMaint, resetSched := mergeProjectMaintenance(oldMaint, m)
+				if resetSched && len(mergedMaint) == 0 {
+					delete(out, "maintenance")
+					resetOnly = len(changes) == 1
+				} else {
+					out["maintenance"] = mergedMaint
+				}
+			} else {
+				out["maintenance"] = v
+			}
+		} else if m, ok := v.(map[string]any); ok {
+			oldSub, _ := out[k].(map[string]any)
+			out[k] = Merge(oldSub, m)
+		} else {
+			out[k] = v
+		}
+	}
+	return out, resetOnly
+}
+
+// Merge copies nested objects, replaces arrays, preserves explicit null, clears
+// inherited opposite-mode schedule fields on mode transitions, and removes
+// projects.<id>.maintenance.schedule when explicitly set to null.
 func Merge(current, changes map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range current {
 		out[k] = v
 	}
 	for k, v := range changes {
-		if m, ok := v.(map[string]any); ok {
+		if k == "schedule" {
+			if m, ok := v.(map[string]any); ok {
+				oldSched, _ := out["schedule"].(map[string]any)
+				out["schedule"] = mergeSchedule(oldSched, m)
+			} else {
+				out["schedule"] = v
+			}
+		} else if k == "projects" {
+			if projectsMap, ok := v.(map[string]any); ok {
+				oldProjects, _ := out["projects"].(map[string]any)
+				mergedProjects := map[string]any{}
+				for pid, pv := range oldProjects {
+					mergedProjects[pid] = pv
+				}
+				for pid, pv := range projectsMap {
+					if pm, ok := pv.(map[string]any); ok {
+						oldProj, hadOldProj := mergedProjects[pid].(map[string]any)
+						mergedProj, resetOnly := mergeProjectEntry(oldProj, pm)
+						if !hadOldProj && resetOnly && len(mergedProj) == 0 {
+							delete(mergedProjects, pid)
+						} else {
+							mergedProjects[pid] = mergedProj
+						}
+					} else {
+						mergedProjects[pid] = pv
+					}
+				}
+				out["projects"] = mergedProjects
+			} else {
+				out["projects"] = v
+			}
+		} else if m, ok := v.(map[string]any); ok {
 			old, _ := out[k].(map[string]any)
 			out[k] = Merge(old, m)
 		} else {

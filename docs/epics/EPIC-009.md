@@ -2,7 +2,7 @@
 id: "EPIC-009"
 type: "epic"
 title: "Periodic operation and configurable retention"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-011"]
 completion_requires: ["TASK-009-01","TASK-009-02","TASK-009-03","TASK-009-04","TASK-009-05","TASK-009-06"]
 ---

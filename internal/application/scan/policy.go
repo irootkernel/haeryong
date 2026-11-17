@@ -81,6 +81,12 @@ func ResolveEffectivePolicy(cfg domain.Configuration, projectIDs []string, reqDe
 	}
 	var parsed struct {
 		Maintenance struct {
+			Schedule *struct {
+				Mode            string  `json:"mode"`
+				IntervalSeconds *int64  `json:"interval_seconds"`
+				Cron            *string `json:"cron"`
+				Timezone        string  `json:"timezone"`
+			} `json:"schedule"`
 			Scope                     string                     `json:"scope"`
 			ProjectIDs                []string                   `json:"project_ids"`
 			Depth                     string                     `json:"depth"`
@@ -93,6 +99,12 @@ func ResolveEffectivePolicy(cfg domain.Configuration, projectIDs []string, reqDe
 		} `json:"maintenance"`
 		Projects map[string]struct {
 			Maintenance *struct {
+				Schedule *struct {
+					Mode            *string `json:"mode"`
+					IntervalSeconds *int64  `json:"interval_seconds"`
+					Cron            *string `json:"cron"`
+					Timezone        *string `json:"timezone"`
+				} `json:"schedule"`
 				Depth                     *string `json:"depth"`
 				MaxConcurrentAIJobs       *int    `json:"max_concurrent_ai_jobs"`
 				MaxProviderAttemptsPerRun *int    `json:"max_provider_attempts_per_run"`
@@ -111,7 +123,59 @@ func ResolveEffectivePolicy(cfg domain.Configuration, projectIDs []string, reqDe
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return domain.ScanPolicySnapshot{}, err
 	}
+	effectiveSched := &domain.ScanSchedulePolicy{
+		Mode:     "manual",
+		Timezone: "UTC",
+	}
+	if parsed.Maintenance.Schedule != nil {
+		if parsed.Maintenance.Schedule.Mode != "" {
+			effectiveSched.Mode = parsed.Maintenance.Schedule.Mode
+		}
+		if parsed.Maintenance.Schedule.Timezone != "" {
+			effectiveSched.Timezone = parsed.Maintenance.Schedule.Timezone
+		}
+		if effectiveSched.Mode == "interval" && parsed.Maintenance.Schedule.IntervalSeconds != nil {
+			v := *parsed.Maintenance.Schedule.IntervalSeconds
+			effectiveSched.IntervalSeconds = &v
+		}
+		if effectiveSched.Mode == "calendar" && parsed.Maintenance.Schedule.Cron != nil {
+			v := *parsed.Maintenance.Schedule.Cron
+			effectiveSched.Cron = &v
+		}
+	}
+	schedOverridden := false
+	if len(projectIDs) == 1 {
+		if p, ok := parsed.Projects[projectIDs[0]]; ok && p.Maintenance != nil && p.Maintenance.Schedule != nil {
+			schedOverridden = true
+			ps := p.Maintenance.Schedule
+			if ps.Timezone != nil && *ps.Timezone != "" {
+				effectiveSched.Timezone = *ps.Timezone
+			}
+			if ps.Mode != nil && *ps.Mode != "" {
+				effectiveSched.Mode = *ps.Mode
+				switch effectiveSched.Mode {
+				case "manual":
+					effectiveSched.IntervalSeconds = nil
+					effectiveSched.Cron = nil
+				case "interval":
+					effectiveSched.Cron = nil
+				case "calendar":
+					effectiveSched.IntervalSeconds = nil
+				}
+			}
+			if effectiveSched.Mode == "interval" && ps.IntervalSeconds != nil {
+				v := *ps.IntervalSeconds
+				effectiveSched.IntervalSeconds = &v
+			}
+			if effectiveSched.Mode == "calendar" && ps.Cron != nil {
+				v := *ps.Cron
+				effectiveSched.Cron = &v
+			}
+		}
+	}
 	out := domain.ScanPolicySnapshot{
+		Schedule:                  effectiveSched,
+		ScheduleOverridden:        schedOverridden,
 		Scope:                     parsed.Maintenance.Scope,
 		ProjectIDs:                append([]string(nil), parsed.Maintenance.ProjectIDs...),
 		Depth:                     parsed.Maintenance.Depth,
@@ -376,6 +440,9 @@ func ComputeAuthorizedScopeHash(actor domain.Session, libraryID string, scope do
 		}
 	}
 
+	policyForHash := policy
+	policyForHash.Schedule = nil
+	policyForHash.ScheduleOverridden = false
 	payload := struct {
 		Actor       *actorKey                 `json:"actor,omitempty"`
 		LibraryID   string                    `json:"library_id"`
@@ -391,7 +458,7 @@ func ComputeAuthorizedScopeHash(actor domain.Session, libraryID string, scope do
 		Versions:    vkeys,
 		ConfigRev:   configRev,
 		Permissions: pp,
-		Policy:      policy,
+		Policy:      policyForHash,
 	}
 	raw, _ := json.Marshal(payload)
 	sum := sha256.Sum256(raw)

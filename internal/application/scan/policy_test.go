@@ -91,6 +91,76 @@ var _ = It("enforces the auto-apply strictness lattice and resolves multi-projec
 	Expect(EffectiveMaxRunSeconds(120, domain.Configuration{Revision: 4, Value: cfgJSON}, []string{"p1", "p2"})).To(Equal(120))
 })
 
+var _ = It("resolves effective library and per-project schedule overrides and post-reset inheritance", Label("unit"), func() {
+	cfgJSON, err := json.Marshal(map[string]any{
+		"maintenance": map[string]any{
+			"schedule": map[string]any{
+				"mode":             "interval",
+				"interval_seconds": 3600,
+				"cron":             nil,
+				"timezone":         "Asia/Seoul",
+			},
+			"scope":                         "selected_projects",
+			"project_ids":                   []string{"p1", "p2"},
+			"depth":                         "change_focused",
+			"missed_runs":                   "coalesce_one",
+			"max_concurrent_ai_jobs":        1,
+			"max_provider_attempts_per_run": 10,
+			"max_run_seconds":               1800,
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "propose",
+				"topic_assignment":      "propose",
+				"freshness_assessment":  "propose",
+			},
+			"content_generation": "propose",
+		},
+		"projects": map[string]any{
+			"p1": map[string]any{
+				"maintenance": map[string]any{
+					"schedule": map[string]any{
+						"mode":     "calendar",
+						"cron":     "0 3 * * *",
+						"timezone": "UTC",
+					},
+					"depth": "full_scope",
+				},
+			},
+			"p2": map[string]any{
+				"maintenance": map[string]any{
+					"depth": "deep_semantic",
+				},
+			},
+		},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	cfg := domain.Configuration{Revision: 7, Value: cfgJSON}
+
+	// p1 uses explicit calendar override and clears inherited interval_seconds
+	p1Snap, err := ResolveEffectivePolicy(cfg, []string{"p1"}, "")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(p1Snap.ScheduleOverridden).To(BeTrue())
+	Expect(p1Snap.Schedule).NotTo(BeNil())
+	Expect(p1Snap.Schedule.Mode).To(Equal("calendar"))
+	Expect(p1Snap.Schedule.IntervalSeconds).To(BeNil())
+	Expect(p1Snap.Schedule.Cron).NotTo(BeNil())
+	Expect(*p1Snap.Schedule.Cron).To(Equal("0 3 * * *"))
+	Expect(p1Snap.Schedule.Timezone).To(Equal("UTC"))
+	Expect(p1Snap.Depth).To(Equal("full_scope"))
+
+	// p2 omits schedule and inherits library interval schedule dynamically
+	p2Snap, err := ResolveEffectivePolicy(cfg, []string{"p2"}, "")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(p2Snap.ScheduleOverridden).To(BeFalse())
+	Expect(p2Snap.Schedule).NotTo(BeNil())
+	Expect(p2Snap.Schedule.Mode).To(Equal("interval"))
+	Expect(p2Snap.Schedule.IntervalSeconds).NotTo(BeNil())
+	Expect(*p2Snap.Schedule.IntervalSeconds).To(Equal(int64(3600)))
+	Expect(p2Snap.Schedule.Cron).To(BeNil())
+	Expect(p2Snap.Schedule.Timezone).To(Equal("Asia/Seoul"))
+	Expect(p2Snap.Depth).To(Equal("deep_semantic"))
+})
+
 var _ = It("resolves four-tier source-selection precedence (EE-P01) deterministically", Label("unit"), func() {
 	hist := "historical"
 	moving := "moving_target"

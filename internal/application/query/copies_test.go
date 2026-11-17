@@ -542,6 +542,7 @@ var _ = It("Copies whole-set retention honors actual verify use and indefinite d
 	value, e := config.Decode(strings.NewReader(string(cfg.Value)), "json")
 	Expect(e).NotTo(HaveOccurred())
 	value["retention"].(map[string]any)["backups"] = "1s"
+	value["retention"].(map[string]any)["auto_purge_enabled"] = true
 	Expect(config.Validate(value)).To(Succeed())
 	raw, _ := json.Marshal(value)
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {

@@ -1,4 +1,5 @@
 import {ActionPolicySettings} from "./screens/action-policy.tsx";
+import {RetentionPolicySettings} from "./screens/retention-policy.tsx";
 import {MaintenanceScreen} from "./screens/maintenance.tsx";
 import { ProviderScreen } from "./screens/provider.tsx";
 import { BackupScreen } from "./screens/backup.tsx";
@@ -124,6 +125,10 @@ function PlaceholderScreen({ screen }: { screen: ScreenId; controller: ShellCont
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault(); navigate("/settings/maintenance");
         }}>정비 적용 정책</a>
+        <a className="action-link" href="/settings/retention" onClick={event => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault(); navigate("/settings/retention");
+        }}>보관 및 자동 삭제 정책</a>
         <a className="action-link" href="/settings/sessions" onClick={event => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault(); navigate("/settings/sessions");
@@ -263,6 +268,7 @@ export function App({ controller }: { controller: ShellController }) {
           ) : screen === "settings" && route.section === "projects" ? (
             <SourceSettings key={new URLSearchParams(location.search).get("project")} controller={controller} projectId={new URLSearchParams(location.search).get("project")!} />
           ) : screen === "settings" && route.section === "maintenance" ? (<ActionPolicySettings key={new URLSearchParams(location.search).get("project")??"library"} controller={controller} projectId={new URLSearchParams(location.search).get("project")??undefined}/>
+          ) : screen === "settings" && route.section === "retention" ? (<RetentionPolicySettings controller={controller}/>
           ) : screen === "settings" && route.section === "ai" ? (<ProviderScreen controller={controller} initialProbeAllowed={!providerWasDisconnected.current} />
           ) : screen === "settings" && route.section === "sessions" ? (
             <SessionsScreen controller={controller} />

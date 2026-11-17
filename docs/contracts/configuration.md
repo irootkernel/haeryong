@@ -120,11 +120,11 @@ The effective configuration contains a projects map keyed by existing project_id
 | output_destination | Nullable owner-selected path on the service host for generated results. Validate and canonicalize the destination during the ordinary configuration plan; this does not expose a generic browser filesystem API or permit overwriting unrelated source files. |
 | sources | Array of explicitly registered source selections. Each entry has source_id, kind (the source_mapping.kind enum: git or files), canonical host root_path, nullable repo_id (required for Git), retention_mode reference_only or selected_snapshot, and provider_ids. Captured files use source.kind snapshot; Git committed captures use git, while an explicit working-copy snapshot uses snapshot. An empty provider_ids list permits owner source viewing within the selected root but no provider disclosure. Preserve stable logical source/repository identity when explicitly remapping a moved checkout. |
 | post_work_scan_enabled | Boolean, default false. A remembered selected-project workflow with this enabled automatically derives scan.request within that project and existing source/provider/budget bounds; it does not select all projects or authorize new disclosure. |
-| maintenance | Optional overrides of the existing schedule/scope/depth/budget/action fields. Overrides may narrow the selected workflow; expansion uses the ordinary impact plan and affects only newly captured work. No artifact byte/count/depth knob is introduced. |
+| maintenance | Optional overrides of the existing schedule/scope/depth/budget/action fields. Overrides may narrow the selected workflow; expansion uses the ordinary impact plan and affects only newly captured work. Persisted `projects.<id>.maintenance.schedule` is an object when overridden and omitted when inheriting the library schedule; submitting `schedule: null` in a project or library configuration plan deletes the project's `schedule` override key so the project returns to library schedule inheritance while preserving sibling project settings. No artifact byte/count/depth knob is introduced. |
 
 The owner can select a local directory through the native chooser or configure a known service-host path through owner settings/CLI. The plan validates the selected location and shows source/disclosure/output effects once; subsequent unchanged reads reuse the choice. GET /projects/{id}/sources exposes source identities and availability to its scoped reader without host paths. GET /configuration may show configured paths only to the owner in the settings context, with all secrets redacted. A model-authored path, content-delivery credential or scoped source-view response cannot register or broaden these settings.
 
-POST /configuration/plans accepts {scope, expected_config_revision, changes}. scope is {kind:library} or {kind:project, project_id}; project scope applies changes to that project's settings only. Omitted fields are unchanged, explicit arrays replace the selected array and null clears only nullable settings. Nested objects merge specified known fields. Reject unknown fields, invalid IDs and invalid combinations without changing effective policy. The plan response returns the normalized changes, base config_revision, affected permissions_revision values and impact. Commit uses the existing configuration-plan route and atomic revision/precondition rules.
+POST /configuration/plans accepts {scope, expected_config_revision, changes}. scope is {kind:library} or {kind:project, project_id}; project scope applies changes to that project's settings only. Omitted fields are unchanged, explicit arrays replace the selected array and null clears only nullable settings (including `projects.<id>.maintenance.schedule: null` as the reset-to-inherit patch operation, which removes the persisted project `schedule` key during merge; root `/maintenance/schedule: null` is invalid). Nested objects merge specified known fields, except that changing `schedule.mode` clears inherited opposite-mode fields (`interval_seconds` vs `cron`) while still rejecting explicit conflicting fields in the same request. Reject unknown fields, unregistered project IDs (in `projects`, root `maintenance.project_ids` and project `maintenance.project_ids`, while keeping empty `project_ids: []` valid) and invalid combinations without changing effective policy. The plan response returns the normalized changes, base config_revision, affected permissions_revision values and impact. Commit uses the existing configuration-plan route and atomic revision/precondition rules.
 
 A remembered workflow stores a server-allocated workflow_binding_id and stable principal_id, independent of its current project/action choices and revocable credential. Credential issuance/rotation and revocation use the owner-authenticated local CLI/IPC route represented by auth grant create/revoke; a trusted workflow launcher may invoke it automatically. No remote issuance endpoint or per-invocation manual grant ceremony is required. Reusing that explicit binding preserves the principal and receipt namespace; a new remembered workflow allocates a new binding. Never derive identity from a hash of a scope/project set. Each issuance snapshots only the requested actions within current remembered selections and project access generations; changing a binding cannot widen an already issued credential. The workflow defaults to its selected project and cannot fall back to owner Unfiled or all projects without current authority. Persistent project/document choices and each operation's captured base follow the [package binding table](package.md#remembered-association-and-operation-base). The derived credential cannot add personal review, session management or purge rights, and does not restrict the external agent's other OS tools.
 
@@ -316,3 +316,46 @@ policy does not widen retained evidence or the captured target. Topic pin/reject
 and durable Undo decisions remain independent owner constraints, consulted by
 automatic producers and manual current-revision application. Reassessment is
 new explicit scope/source work, not a force or Review bypass.
+
+## Scheduled configuration and policy controls (TASK-009-01)
+
+`TASK-009-01` completes validated scheduling, action-policy and retention
+configuration across HTTP, CLI, shared browser and native Wails clients at the
+existing SQLite schema revision (no schema migration):
+
+- **Schedule merge, override and reset-to-inherit (`EEP-T01-01`):** Library and
+  per-project `schedule` validate `manual`, `interval` (`interval_seconds >= 60`)
+  and `calendar` (5-field `cron` plus valid IANA `timezone`, rejecting `Local`).
+  Changing `schedule.mode` clears inherited opposite-mode fields during merge
+  without requiring `null` for the old mode's field, while explicit conflicting
+  fields in the same request fail with `400 INVALID_REQUEST`. Submitting
+  `projects.<id>.maintenance.schedule: null` in a project or library plan
+  deletes the project's `schedule` key on merge so persisted configuration omits
+  `projects.<id>.maintenance.schedule` and dynamically inherits library schedule
+  updates without creating empty project/maintenance maps or disturbing sibling
+  project overrides. Unrelated project edits never freeze a copy of the library
+  schedule onto the project.
+- **Registered project validation and honest scheduler status:** Both `Plan` and
+  `Commit` verify that every project ID referenced in `projects`,
+  `maintenance.project_ids` and `projects.<id>.maintenance.project_ids` is a
+  registered project; an empty `selected_projects` list (`[]`) remains valid and
+  leaves manual scans usable. While the background scheduler engine (`TASK-009-02`)
+  is not yet enabled, `GET /api/v1/status` reports
+  `scheduler: {available: false, reason: "feature_not_ready"}`, and configuration
+  plans populate `impact.maintenance_schedule`
+  (`effective_timing: "saved_inactive_until_scheduler_enabled"`,
+  `scheduler_available: false`, `reason: "feature_not_ready"`) and
+  `impact.maintenance_policy` (`effective_timing: "next_job_or_phase_boundary"`).
+- **Retention duration vs `auto_purge_enabled` separation:** Retention durations
+  (`trash`, `backups`, `completed_job_detail`, `diagnostic_data`) require
+  `indefinite` or positive integer units (`[1-9][0-9]*[smhdw]`), rejecting `0`,
+  `0s`, `0d`, negative or unitless values. Plans populate `impact.retention`
+  (`effective_timing: "next_eligible_lifecycle_check"`, `auto_purge_enabled`,
+  `duration_reduced`, `purge_enablement_changed` and informational nullable
+  `last_verified_backup_at` excluded from commit staleness) and require explicit
+  confirmation when reducing a duration or enabling `auto_purge_enabled`.
+  Opportunistic backup pruning (`retainBackups`) checks both `retention.backups`
+  and `retention.auto_purge_enabled`, never deleting completed backup sets while
+  `auto_purge_enabled` is `false`. Retention settings remain independent of
+  `network.remote_enabled`, and package/supplied metadata cannot modify
+  configuration. See [scheduled configuration evidence](../testing/scheduled-configuration.md).

@@ -17,7 +17,16 @@ type ScanAutoApplyPolicy struct {
 	FreshnessAssessment string `json:"freshness_assessment"`
 }
 
+type ScanSchedulePolicy struct {
+	Mode            string  `json:"mode"`
+	IntervalSeconds *int64  `json:"interval_seconds"`
+	Cron            *string `json:"cron"`
+	Timezone        string  `json:"timezone"`
+}
+
 type ScanPolicySnapshot struct {
+	Schedule                  *ScanSchedulePolicy `json:"schedule,omitempty"`
+	ScheduleOverridden        bool                `json:"schedule_overridden,omitempty"`
 	Scope                     string              `json:"scope"`
 	ProjectIDs                []string            `json:"project_ids"`
 	Depth                     string              `json:"depth"`
