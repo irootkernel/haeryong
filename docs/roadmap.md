@@ -102,3 +102,26 @@ preserves original failures and source-qualified check, UI and quality scopes.
 That member checkpoint preceded assembled integration and overall acceptance;
 its bounded proof is not enlarged by this terminal record or made physical-device
 evidence. The current Epic disposition is recorded above.
+
+## Periodic operation and configurable retention (EPIC-009 in progress)
+
+[EPIC-009](epics/EPIC-009.md) is `in_progress`. [TASK-009-01](tasks/EPIC-009/TASK-009-01.md)
+is `done` under delegated member acceptance and committed at
+`f4235b6725c8c09c52286dd05b37dc57d3bfcd3a`. [TASK-009-02](tasks/EPIC-009/TASK-009-02.md)
+is `done` under delegated member acceptance (on base
+`f4235b6725c8c09c52286dd05b37dc57d3bfcd3a` at SQLite schema revision 28);
+[scheduled configuration evidence](testing/scheduled-configuration.md#task-009-02-durable-schedules-and-missed-run-coalescing)
+records both the accepted `TASK-009-01` delivery and the accepted `TASK-009-02`
+durable schedule/occurrence storage, shared 5-field cron + IANA timezone/DST
+evaluation, interval basis advancement, `coalesce_one` missed-run coalescing,
+same-revision `SpecHash` active-roster reconciliation, same-occurrence
+`pendingGap` retry preservation, transactional non-job outcome race guards,
+active/paused scope deduplication, HTTP/CLI/browser/native status and report
+surfaces, focused/client/common-gate checks (`15/15` native commands exit `0`,
+`1,619` selected Go `It` cases + `6` suite hooks, `373` Python cases including
+`T00902` E2E in `193.7s` on the frozen `T02-RESULT-C03` source, distinct from
+the subsequent factual-only documentation overlay), four-role independent
+confirmation, `6/6` original Task Goal `achieved` assessment and preserved
+historical failures/limits. The normal `TASK-009-02` completion commit and
+native finalization precede `TASK-009-03`; `TASK-009-03` through `TASK-009-06`,
+the Stage C exit gate and Master's overall Epic acceptance remain future.

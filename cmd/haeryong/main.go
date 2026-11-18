@@ -234,7 +234,9 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			scanCore := scan.New(store, core, store, nil)
 			scanWorker := scan.NewWorker(store, store)
 			scanWorker.Sources = sourceCore
+			scanWorker.Scheduler = scanCore
 			scanWorker.Identity = codex.SemanticRequestSHA
+			configurationCore.SyncSchedules = scanCore.SyncSchedules
 			profile, profileErr := service.Load(opt.selection)
 			if profileErr != nil {
 				return errors.Join(historicalDiagnostic, profileErr)
@@ -268,6 +270,9 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					return nil, err
 				}
 				if err := sourceCore.Recover(runCtx); err != nil {
+					return nil, err
+				}
+				if err := scanCore.SyncSchedules(runCtx); err != nil {
 					return nil, err
 				}
 				skillPath, ownedSkill, err := skills.Materialize(filepath.Join(profile.DataDir, "storage", "owned-skills"))

@@ -40,8 +40,8 @@ In the last column, `K` means a required Idempotency-Key; `N` means a named natu
 | Method and path | Principal / precondition | Result and semantics | Retry identity |
 | --- | --- | --- | --- |
 | GET /health/live | public, no metadata | Minimal liveness only | - |
-| GET /capabilities | authenticated | Library/API identity, runtime_generation, stream_epoch, implemented html_js_v1/multi-page loader, streaming/resumable transfers and actual preview support; no secrets or artificial package/count ceilings | - |
-| GET /status | owner | Redacted service/provider/backup status, staging byte/count summary and pending-upload link, available actions and actionable unavailable reason | - |
+| GET /capabilities | authenticated | Library/API identity, runtime_generation, stream_epoch, implemented html_js_v1/multi-page loader, streaming/resumable transfers, `features.scheduler: true` and actual preview support; no secrets or artificial package/count ceilings | - |
+| GET /status | owner | Redacted service/provider/backup status, closed `scheduler` status (`{available: true, paused: boolean, reason: "recovery_hold_pending_review"\|null, last_checked_at, next_due_at, schedules, recent_coalesced, unchecked_windows}`), staging byte/count summary and pending-upload link, available actions and actionable unavailable reason | - |
 | POST /auth/pairings | bounded unauthenticated browser flow | Pending ID, display code and memory-held one-time polling secret | N |
 | GET /auth/pairings | owner or first local bootstrap | Bounded pending queue with IDs, requesting origin, creation/expiry and untrusted device labels; no polling secrets | - |
 | POST /auth/pairings/{id}/poll | polling secret in body, configured browser origin | pending/approved/rejected/expired; one approved redemption issues a revocable device bearer for the selected remembered/memory-only storage | N |

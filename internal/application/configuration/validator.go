@@ -10,6 +10,7 @@ import (
 	"fmt"
 	yaml "go.yaml.in/yaml/v3"
 	"haeryong.local/haeryong/internal/application/origins"
+	"haeryong.local/haeryong/internal/domain"
 	"io"
 	"net/url"
 	"reflect"
@@ -548,8 +549,6 @@ func format(kind, text string) error {
 	return nil
 }
 
-var term = regexp.MustCompile(`^(\*|[0-9]+(?:-[0-9]+)?)(?:/([0-9]+))?$`)
-
 func schedule(m map[string]any, path string) error {
 	zone := m["timezone"].(string)
 	if _, e := time.LoadLocation(zone); e != nil || zone == "Local" {
@@ -563,37 +562,8 @@ func schedule(m map[string]any, path string) error {
 	if cron == nil {
 		return nil
 	}
-	fields := strings.Fields(cron.(string))
-	if len(fields) != 5 {
-		return invalid(path+"/cron", "five fields required")
-	}
-	for i, field := range fields {
-		low, high := []int{0, 0, 1, 1, 0}[i], []int{59, 23, 31, 12, 6}[i]
-		for _, p := range strings.Split(field, ",") {
-			match := term.FindStringSubmatch(p)
-			if match == nil {
-				return invalid(path+"/cron", "invalid cron term")
-			}
-			if match[2] != "" {
-				step, e := strconv.Atoi(match[2])
-				if e != nil || step < 1 {
-					return invalid(path+"/cron", "invalid cron step")
-				}
-			}
-			if match[1] != "*" {
-				parts := strings.Split(match[1], "-")
-				a, e := strconv.Atoi(parts[0])
-				if e != nil || a < low || a > high {
-					return invalid(path+"/cron", "cron range outside field")
-				}
-				if len(parts) == 2 {
-					b, e := strconv.Atoi(parts[1])
-					if e != nil || b < a || b > high {
-						return invalid(path+"/cron", "cron range outside field")
-					}
-				}
-			}
-		}
+	if _, e := domain.ParseCronFields(cron.(string)); e != nil {
+		return invalid(path+"/cron", e.Error())
 	}
 	return nil
 }

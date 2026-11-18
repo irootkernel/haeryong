@@ -72,7 +72,7 @@ function MaintenanceSelection({ controller, jobId }: { controller: ShellControll
       {snap.job && <JobReport job={snap.job} />}
       <section aria-label="전체 스캔 보고서"><h2>캡처된 실행 기록과 현재 집계</h2>
         {snap.reportLoading&&<p role="status">현재 보고서 확인 중…</p>}{snap.reportError&&<p role="alert">{snap.reportError} · 앞선 확인 기록을 유지합니다.</p>}
-        {snap.report?<><h3>실행 당시 기록 · {snap.report.snapshot_basis.kind}</h3><p>시각 {snap.report.snapshot_basis.as_of??"측정 시각 없음"} · run revision {snap.report.snapshot_basis.run_revision}</p><p>미측정 과거 값은 측정된 0이 아닙니다.</p><RecordFields value={snap.report.snapshot_basis.metric_known} fields={Object.keys(snap.report.snapshot_basis.metric_known)}/><RecordFields value={snap.report.run_snapshot} fields={Object.keys(snap.report.run_snapshot)}/>
+        {snap.report?<><h3>실행 당시 기록 · {snap.report.snapshot_basis.kind}</h3><p>시각 {snap.report.snapshot_basis.as_of??"측정 시각 없음"} · run revision {snap.report.snapshot_basis.run_revision}</p><p>미측정 과거 값은 측정된 0이 아닙니다.</p><ScheduleTriggerSection trigger={snap.report.run_snapshot.schedule_trigger} coalescedTriggers={snap.report.run_snapshot.coalesced_triggers}/><RecordFields value={snap.report.snapshot_basis.metric_known} fields={Object.keys(snap.report.snapshot_basis.metric_known)}/><RecordFields value={snap.report.run_snapshot} fields={Object.keys(snap.report.run_snapshot)}/>
         <h3>현재 집계 · {snap.report.current.basis}</h3><p>조회 시각 {snap.report.current.as_of} · 이후 명시적 초안·재시도 및 현재 개인 Review가 반영될 수 있습니다. 실행 당시 기록을 수정하지 않습니다.</p><RecordFields value={snap.report.current as unknown as Record<string,unknown>} fields={["drafts","drafts_by_state","drafts_by_admission","provider_attempts","automatic_attempts","explicit_attempts","affected_reviewed_versions"]}/><p>관측 사용량: {snap.report.current.usage===null?"확인되지 않음":renderAssessmentText(snap.report.current.usage)}</p></>:<p>전체 보고서를 아직 확인하지 못했습니다.</p>}
       </section>
       <details><summary>캡처 멤버 · 제외·열거 이유와 고정 커버리지</summary><PageControls page={snap.members} noun="캡처 멤버" onMore={()=>{void model.members.more();}}/>{snap.members.items.map(row=><article key={row.ordinal}><h3>멤버 {row.ordinal} · {row.availability}</h3><RecordFields value={row as unknown as Record<string,unknown>} fields={["project_id","document_id","version_id","exclusion_reason","enumeration_state","materialized_units","required_units","coverage"]}/>{row.coverage?.units_url&&row.version_id?<><button type="button" onClick={()=>{void model.loadMemberCoverage(row).catch(error=>setScanActivationError(String(error)));}}>이 멤버의 고정 평가 단위 확인</button>{snap.memberCoverage[row.ordinal]?<><PageControls page={snap.memberCoverage[row.ordinal]!} noun="고정 평가 단위" onMore={()=>{void model.loadMemberCoverage(row).catch(error=>setScanActivationError(String(error)));}}/>{snap.memberCoverage[row.ordinal]!.items.map((unit,index)=><div key={index}>{renderAssessmentText(unit)}</div>)}</>:null}</>:null}</article>)}</details>
@@ -114,12 +114,54 @@ function RecordFields({ value, fields }: { value: Record<string, unknown>; field
   return <dl className="maintenance-facts">{fields.map(field => <div key={field}><dt>{field}</dt><dd>{renderAssessmentText(value[field])}</dd></div>)}</dl>;
 }
 
+function ScheduleTriggerSection({ trigger, coalescedTriggers }: { trigger: unknown; coalescedTriggers?: unknown }) {
+  const t = object(trigger);
+  const coalesced = Array.isArray(coalescedTriggers)
+    ? coalescedTriggers.map(object).filter((x): x is Record<string, unknown> => x !== null)
+    : [];
+  if (!t && coalesced.length === 0) {
+    return <div data-testid="scan-schedule-trigger">수동 스캔 (정기 일정 트리거 없음)</div>;
+  }
+  const ownUw = t ? object(t.unchecked_window) : null;
+  const coalescedWithUw = coalesced.find(c => object(c.unchecked_window) !== null) ?? null;
+  const coalescedUw = coalescedWithUw ? object(coalescedWithUw.unchecked_window) : null;
+  const uw = ownUw ?? coalescedUw;
+  const uwOwner = ownUw ? t! : coalescedWithUw;
+  return <div data-testid="scan-schedule-trigger">
+    {t ? (
+      <p>원래 정기 일정 트리거: schedule_key=<code>{String(t.schedule_key ?? "")}</code> · occurrence_id=<code>{String(t.occurrence_id ?? "")}</code> · outcome=<code>{String(t.outcome ?? "")}</code> · scheduled_due_at=<code>{String(t.scheduled_due_at ?? "")}</code> · triggered_at=<code>{String(t.triggered_at ?? "")}</code> · coalesced_missed_count=<code>{String(t.coalesced_missed_count ?? 0)}</code> · missed_due_count=<code>{String(t.missed_due_count ?? 1)}</code></p>
+    ) : (
+      <p>원래 실행: 수동 스캔 (정기 일정 트리거 없음 — 원래 수동 시작 정체성 유지)</p>
+    )}
+    {coalesced.length > 0 && (
+      <p data-testid="scan-coalesced-triggers">
+        이후 병합된 정기 일정 발생({coalesced.length}건, 진행 중/일시 정지된 동일 범위 스캔에 병합되었으며 해당 구간의 평가 완료를 뜻하지 않음):{" "}
+        {coalesced.map(c => {
+          const cw = object(c.unchecked_window);
+          return `occurrence_id=${String(c.occurrence_id ?? "")}, schedule_key=${String(c.schedule_key ?? "")}, outcome=${String(c.outcome ?? "")}, scheduled_due_at=${String(c.scheduled_due_at ?? "")}, triggered_at=${String(c.triggered_at ?? "")}, coalesced_missed_count=${String(c.coalesced_missed_count ?? 0)}, missed_due_count=${String(c.missed_due_count ?? 1)}${c.target_job_state ? `, target_job_state=${String(c.target_job_state)}` : ""}${cw ? `, unchecked_reason=${String(cw.reason ?? "")}` : ""}`;
+        }).join(" · ")}
+      </p>
+    )}
+    {uw ? (
+      <p data-testid="scan-unchecked-window">
+        {ownUw
+          ? `원래 트리거 미점검 구간(occurrence_id=${String(t?.occurrence_id ?? "")}, schedule_key=${String(uw.schedule_key ?? t?.schedule_key ?? "")}): `
+          : `원래 실행 미점검 구간 없음(원래 수동/정시 시작) · 병합된 정기 일정 발생(occurrence_id=${String(coalescedWithUw?.occurrence_id ?? "")}, schedule_key=${String(uw.schedule_key ?? coalescedWithUw?.schedule_key ?? "")}, outcome=${String(coalescedWithUw?.outcome ?? "coalesced_active")})의 미점검 구간: `}
+        reason=<code>{String(uw.reason ?? "")}</code> · from_at=<code>{String(uw.from_at ?? "")}</code> · first_missed_due_at=<code>{String(uw.first_missed_due_at ?? "")}</code> · to_at=<code>{String(uw.to_at ?? "")}</code> · missed_due_count=<code>{String(uw.missed_due_count ?? uwOwner?.missed_due_count)}</code> · coalesced_missed_count=<code>{String(uw.coalesced_missed_count ?? uwOwner?.coalesced_missed_count)}</code>
+      </p>
+    ) : (
+      <p data-testid="scan-unchecked-window">미점검 구간 없음 (unchecked_window: null)</p>
+    )}
+  </div>;
+}
+
 function JobReport({ job }: { job: JobView }) {
   const context = scanContext(job);
   return <section aria-label="실제 스캔 진행 및 캡처 정책">
     <p>상태 {job.state} · 작업 revision {job.revision}{job.cancel_requested && " · 취소 요청됨"}{job.error && ` · ${job.error}`}</p>
     {!context ? <p>스캔 보고서의 상세 형식을 확인할 수 없습니다. 작업 상태를 완전한 의미 평가로 추정하지 않습니다.</p> : <>
-      <RecordFields value={context.report} fields={["stage", "enumeration_complete", "captured", "structural", "semantic", "inspected_candidate_relations", "overlays", "drafts", "outdated_units", "findings", "provider_attempts", "config_revision", "permissions_revisions"]} />
+      <ScheduleTriggerSection trigger={context.scheduleTrigger} coalescedTriggers={context.coalescedTriggers} />
+      <RecordFields value={context.report} fields={["stage", "enumeration_complete", ...(context.scheduleTrigger ? ["schedule_trigger"] : []), ...(context.coalescedTriggers.length > 0 ? ["coalesced_triggers"] : []), "captured", "structural", "semantic", "inspected_candidate_relations", "overlays", "drafts", "outdated_units", "findings", "provider_attempts", "config_revision", "permissions_revisions"]} />
       <p className="muted">구조 검사·후보 검사·의미 평가·게시된 평가는 별도입니다. 작업의 assessed/eligible 및 complete는 현재 적용된 버전 전체 정렬 판정이 아닙니다.</p>
       <details><summary>요청 범위와 캡처된 유효 정책</summary><RecordFields value={context.report} fields={["requested_scope", "effective_policy"]} /></details>
       <details><summary>작업에 기록된 소스 선택·캡처</summary>

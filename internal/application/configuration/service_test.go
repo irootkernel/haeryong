@@ -81,6 +81,20 @@ var _ = It("TestRetentionImpactAndRegisteredProjectValidation", Label("unit"), f
 		},
 	}
 	Expect(validateRegisteredProjects(oldCfg, unknownChanges, known)).To(MatchError(ContainSubstring("/projects/00000000-0000-0000-0000-000000000099: existing project required")))
+	// Schedule impact reports scheduler_available=true, reason=nil, and distinguishes preserves_existing_basis vs future_only_recompute
+	schedImpUnchanged := scheduleImpact(oldCfg, nextCfg)
+	Expect(schedImpUnchanged["scheduler_available"]).To(Equal(true))
+	Expect(schedImpUnchanged["reason"]).To(BeNil())
+	Expect(schedImpUnchanged["effective_timing"]).To(Equal("preserves_existing_basis"))
+
+	changedSchedCfg := decodeDefault()
+	changedSchedCfg["maintenance"].(map[string]any)["schedule"].(map[string]any)["mode"] = "interval"
+	changedSchedCfg["maintenance"].(map[string]any)["schedule"].(map[string]any)["interval_seconds"] = 300
+	schedImpChanged := scheduleImpact(oldCfg, changedSchedCfg)
+	Expect(schedImpChanged["scheduler_available"]).To(Equal(true))
+	Expect(schedImpChanged["reason"]).To(BeNil())
+	Expect(schedImpChanged["effective_timing"]).To(Equal("future_only_recompute"))
+
 	_ = json.Number("1")
 	_ = time.Second
 })

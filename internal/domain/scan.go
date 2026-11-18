@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
 )
 
 var ErrFeatureNotReady = errors.New("feature not ready")
@@ -137,30 +140,115 @@ type ScanFindingSummary struct {
 	Undone   int `json:"undone"`
 }
 
+type ScheduleUncheckedWindow struct {
+	ScheduleKey          string `json:"schedule_key,omitempty"`
+	FromAt               string `json:"from_at"`
+	FirstMissedDueAt     string `json:"first_missed_due_at"`
+	ToAt                 string `json:"to_at"`
+	MissedDueCount       int    `json:"missed_due_count"`
+	CoalescedMissedCount int    `json:"coalesced_missed_count"`
+	Reason               string `json:"reason"`
+}
+
+type ScheduleTriggerReport struct {
+	OccurrenceID         string                   `json:"occurrence_id"`
+	ScheduleKey          string                   `json:"schedule_key"`
+	ConfigRevision       int64                    `json:"config_revision"`
+	ScheduledDueAt       string                   `json:"scheduled_due_at"`
+	TriggeredAt          string                   `json:"triggered_at"`
+	Outcome              string                   `json:"outcome"`
+	JobID                string                   `json:"job_id,omitempty"`
+	TargetJobState       string                   `json:"target_job_state,omitempty"`
+	OperationID          string                   `json:"operation_id,omitempty"`
+	CoalescedMissedCount int                      `json:"coalesced_missed_count"`
+	MissedDueCount       int                      `json:"missed_due_count"`
+	UncheckedWindow      *ScheduleUncheckedWindow `json:"unchecked_window"`
+}
+
+type MaintenanceScheduleState struct {
+	ScheduleKey         string          `json:"schedule_key"`
+	ScopeKind           string          `json:"scope_kind"`
+	ProjectID           string          `json:"project_id,omitempty"`
+	Mode                string          `json:"mode"`
+	IntervalSeconds     int64           `json:"interval_seconds,omitempty"`
+	CronExpr            string          `json:"cron,omitempty"`
+	Timezone            string          `json:"timezone"`
+	CoalescePolicy      string          `json:"coalesce_policy"`
+	SpecHash            string          `json:"spec_hash,omitempty"`
+	ConfigRevision      int64           `json:"config_revision"`
+	EffectivePolicyJSON json.RawMessage `json:"effective_policy,omitempty"`
+	BasisAt             string          `json:"basis_at"`
+	NextDueAt           *string         `json:"next_due_at"`
+	LastCheckedAt       *string         `json:"last_checked_at"`
+	LastTriggeredAt     *string         `json:"last_triggered_at"`
+	LastOccurrenceID    *string         `json:"last_occurrence_id"`
+	LastJobID           *string         `json:"last_job_id"`
+	LastOutcome         string          `json:"last_outcome,omitempty"`
+	LastCoalescedCount  int             `json:"last_coalesced_count"`
+	UncheckedFromAt     string          `json:"-"`
+	FirstMissedDueAt    string          `json:"-"`
+	UncheckedToAt       string          `json:"-"`
+	MissedDueCount      int             `json:"-"`
+	UncheckedReason     string          `json:"reason,omitempty"`
+	UpdatedAt           string          `json:"updated_at"`
+}
+
+type ScheduleOccurrence struct {
+	OccurrenceID         string          `json:"occurrence_id"`
+	ScheduleKey          string          `json:"schedule_key"`
+	ConfigRevision       int64           `json:"config_revision"`
+	ScheduledDueAt       string          `json:"scheduled_due_at"`
+	TriggeredAt          string          `json:"triggered_at"`
+	Outcome              string          `json:"outcome"`
+	Reason               string          `json:"reason,omitempty"`
+	JobID                string          `json:"job_id,omitempty"`
+	OperationID          string          `json:"operation_id,omitempty"`
+	CoalescedMissedCount int             `json:"coalesced_missed_count"`
+	MissedDueCount       int             `json:"missed_due_count"`
+	UncheckedFromAt      string          `json:"unchecked_from_at,omitempty"`
+	FirstMissedDueAt     string          `json:"first_missed_due_at,omitempty"`
+	UncheckedToAt        string          `json:"unchecked_to_at,omitempty"`
+	UncheckedReason      string          `json:"unchecked_reason,omitempty"`
+	TriggerJSON          json.RawMessage `json:"trigger_json,omitempty"`
+}
+
+type SchedulerStatus struct {
+	Available        bool                       `json:"available"`
+	Paused           bool                       `json:"paused"`
+	Reason           *string                    `json:"reason"`
+	LastCheckedAt    *string                    `json:"last_checked_at"`
+	NextDueAt        *string                    `json:"next_due_at"`
+	Schedules        []MaintenanceScheduleState `json:"schedules"`
+	RecentCoalesced  []ScheduleTriggerReport    `json:"recent_coalesced"`
+	UncheckedWindows []ScheduleUncheckedWindow  `json:"unchecked_windows"`
+}
+
 type ScanReport struct {
-	SnapshotBasis               *ScanSnapshotBasis   `json:"snapshot_basis,omitempty"`
-	JobID                       string               `json:"job_id,omitempty"`
-	Stage                       string               `json:"stage"`
-	EnumerationComplete         bool                 `json:"enumeration_complete"`
-	BudgetExhausted             bool                 `json:"budget_exhausted,omitempty"`
-	TargetSetID                 string               `json:"target_set_id,omitempty"`
-	ConfigRevision              int64                `json:"config_revision,omitempty"`
-	PermissionsRevisions        map[string]int64     `json:"permissions_revisions,omitempty"`
-	RequestedScope              *ScanRequestedScope  `json:"requested_scope,omitempty"`
-	EffectivePolicy             *ScanPolicySnapshot  `json:"effective_policy,omitempty"`
-	SourceTargets               []ScanSourceTarget   `json:"source_targets,omitempty"`
-	IncompleteReferenceRepairs  []string             `json:"incomplete_reference_repairs,omitempty"`
-	RescanRecommended           bool                 `json:"rescan_recommended,omitempty"`
-	Captured                    ScanDenominator      `json:"captured"`
-	Structural                  ScanStructuralCounts `json:"structural"`
-	Semantic                    ScanSemanticCounts   `json:"semantic"`
-	InspectedCandidateRelations int                  `json:"inspected_candidate_relations"`
-	Overlays                    ScanOverlayCounts    `json:"overlays"`
-	Drafts                      int                  `json:"drafts"`
-	OutdatedUnits               int                  `json:"outdated_units"`
-	AffectedReviewedVersions    int                  `json:"affected_reviewed_versions"`
-	ProviderAttempts            int                  `json:"provider_attempts"`
-	Findings                    ScanFindingSummary   `json:"findings"`
+	SnapshotBasis               *ScanSnapshotBasis      `json:"snapshot_basis,omitempty"`
+	ScheduleTrigger             *ScheduleTriggerReport  `json:"schedule_trigger,omitempty"`
+	CoalescedTriggers           []ScheduleTriggerReport `json:"coalesced_triggers,omitempty"`
+	JobID                       string                  `json:"job_id,omitempty"`
+	Stage                       string                  `json:"stage"`
+	EnumerationComplete         bool                    `json:"enumeration_complete"`
+	BudgetExhausted             bool                    `json:"budget_exhausted,omitempty"`
+	TargetSetID                 string                  `json:"target_set_id,omitempty"`
+	ConfigRevision              int64                   `json:"config_revision,omitempty"`
+	PermissionsRevisions        map[string]int64        `json:"permissions_revisions,omitempty"`
+	RequestedScope              *ScanRequestedScope     `json:"requested_scope,omitempty"`
+	EffectivePolicy             *ScanPolicySnapshot     `json:"effective_policy,omitempty"`
+	SourceTargets               []ScanSourceTarget      `json:"source_targets,omitempty"`
+	IncompleteReferenceRepairs  []string                `json:"incomplete_reference_repairs,omitempty"`
+	RescanRecommended           bool                    `json:"rescan_recommended,omitempty"`
+	Captured                    ScanDenominator         `json:"captured"`
+	Structural                  ScanStructuralCounts    `json:"structural"`
+	Semantic                    ScanSemanticCounts      `json:"semantic"`
+	InspectedCandidateRelations int                     `json:"inspected_candidate_relations"`
+	Overlays                    ScanOverlayCounts       `json:"overlays"`
+	Drafts                      int                     `json:"drafts"`
+	OutdatedUnits               int                     `json:"outdated_units"`
+	AffectedReviewedVersions    int                     `json:"affected_reviewed_versions"`
+	ProviderAttempts            int                     `json:"provider_attempts"`
+	Findings                    ScanFindingSummary      `json:"findings"`
 }
 
 type ScanCapturedVersion struct {
@@ -199,33 +287,34 @@ type ScanCapturedVersion struct {
 }
 
 type ScanRun struct {
-	JobID                string             `json:"job_id"`
-	PrincipalID          string             `json:"principal_id"`
-	AuthKind             string             `json:"auth_kind"`
-	CapturedScope        CredentialScope    `json:"-"`
-	MutationProjectID    string             `json:"-"`
-	ScopeHash            string             `json:"scope_hash"`
-	TargetSetID          string             `json:"target_set_id,omitempty"`
-	RequestedScopeJSON   json.RawMessage    `json:"requested_scope"`
-	RequestedScope       ScanRequestedScope `json:"-"`
-	EffectivePolicyJSON  json.RawMessage    `json:"effective_policy"`
-	EffectivePolicy      ScanPolicySnapshot `json:"-"`
-	ConfigRevision       int64              `json:"config_revision"`
-	PermissionsRevisions map[string]int64   `json:"permissions_revisions"`
-	Stage                string             `json:"stage"`
-	EnumVersionOrdinal   int                `json:"enum_version_ordinal"`
-	EnumAfterPath        string             `json:"enum_after_path,omitempty"`
-	EnumAfterRegion      string             `json:"enum_after_region,omitempty"`
-	EnumerationComplete  bool               `json:"enumeration_complete"`
-	NextItemOrdinal      int                `json:"next_item_ordinal"`
-	DenominatorJSON      json.RawMessage    `json:"denominator"`
-	Denominator          ScanDenominator    `json:"-"`
-	ReportJSON           json.RawMessage    `json:"report"`
-	Report               ScanReport         `json:"-"`
-	CapturedAt           string             `json:"captured_at"`
-	StartedAt            *string            `json:"started_at,omitempty"`
-	ElapsedMs            int64              `json:"elapsed_ms"`
-	UpdatedAt            string             `json:"updated_at"`
+	JobID                string                 `json:"job_id"`
+	PrincipalID          string                 `json:"principal_id"`
+	AuthKind             string                 `json:"auth_kind"`
+	CapturedScope        CredentialScope        `json:"-"`
+	MutationProjectID    string                 `json:"-"`
+	ScopeHash            string                 `json:"scope_hash"`
+	TargetSetID          string                 `json:"target_set_id,omitempty"`
+	ScheduleTrigger      *ScheduleTriggerReport `json:"schedule_trigger,omitempty"`
+	RequestedScopeJSON   json.RawMessage        `json:"requested_scope"`
+	RequestedScope       ScanRequestedScope     `json:"-"`
+	EffectivePolicyJSON  json.RawMessage        `json:"effective_policy"`
+	EffectivePolicy      ScanPolicySnapshot     `json:"-"`
+	ConfigRevision       int64                  `json:"config_revision"`
+	PermissionsRevisions map[string]int64       `json:"permissions_revisions"`
+	Stage                string                 `json:"stage"`
+	EnumVersionOrdinal   int                    `json:"enum_version_ordinal"`
+	EnumAfterPath        string                 `json:"enum_after_path,omitempty"`
+	EnumAfterRegion      string                 `json:"enum_after_region,omitempty"`
+	EnumerationComplete  bool                   `json:"enumeration_complete"`
+	NextItemOrdinal      int                    `json:"next_item_ordinal"`
+	DenominatorJSON      json.RawMessage        `json:"denominator"`
+	Denominator          ScanDenominator        `json:"-"`
+	ReportJSON           json.RawMessage        `json:"report"`
+	Report               ScanReport             `json:"-"`
+	CapturedAt           string                 `json:"captured_at"`
+	StartedAt            *string                `json:"started_at,omitempty"`
+	ElapsedMs            int64                  `json:"elapsed_ms"`
+	UpdatedAt            string                 `json:"updated_at"`
 }
 
 type JobItem struct {
@@ -571,4 +660,129 @@ type PreparedMaintenancePayload struct {
 	VerifiedFocalSourceTerms  []string                     `json:"verified_focal_source_terms,omitempty"`
 	PartialSourceUnits        map[string]bool              `json:"partial_source_units,omitempty"`
 	PartialSourceVersions     map[string]bool              `json:"partial_source_versions,omitempty"`
+}
+
+type ParsedCronFields struct {
+	Raw                   string
+	Minutes               [60]bool
+	Hours                 [24]bool
+	DaysOfMonth           [32]bool
+	Months                [13]bool
+	DaysOfWeek            [7]bool
+	DomWild               bool
+	DowWild               bool
+	MatchingMinutesPerDay int
+}
+
+var cronTermPattern = regexp.MustCompile(`^(\*|[0-9]+(?:-[0-9]+)?)(?:/([0-9]+))?$`)
+
+func ParseCronFields(expr string) (ParsedCronFields, error) {
+	var spec ParsedCronFields
+	trimmed := strings.TrimSpace(expr)
+	parts := strings.Fields(trimmed)
+	if len(parts) != 5 {
+		return spec, fmt.Errorf("invalid cron expression %q: expected 5 fields", expr)
+	}
+	spec.Raw = strings.Join(parts, " ")
+	spec.DomWild = parts[2] == "*"
+	spec.DowWild = parts[4] == "*"
+
+	mins, err := parseCronField(parts[0], 0, 59)
+	if err != nil {
+		return spec, err
+	}
+	minCount := 0
+	for i, v := range mins {
+		spec.Minutes[i] = v
+		if v {
+			minCount++
+		}
+	}
+	hrs, err := parseCronField(parts[1], 0, 23)
+	if err != nil {
+		return spec, err
+	}
+	hrCount := 0
+	for i, v := range hrs {
+		spec.Hours[i] = v
+		if v {
+			hrCount++
+		}
+	}
+	spec.MatchingMinutesPerDay = minCount * hrCount
+
+	doms, err := parseCronField(parts[2], 1, 31)
+	if err != nil {
+		return spec, err
+	}
+	for i, v := range doms {
+		spec.DaysOfMonth[i] = v
+	}
+	mons, err := parseCronField(parts[3], 1, 12)
+	if err != nil {
+		return spec, err
+	}
+	for i, v := range mons {
+		spec.Months[i] = v
+	}
+	dows, err := parseCronField(parts[4], 0, 6)
+	if err != nil {
+		return spec, err
+	}
+	for i, v := range dows {
+		spec.DaysOfWeek[i] = v
+	}
+	return spec, nil
+}
+
+func parseCronField(field string, minVal, maxVal int) ([]bool, error) {
+	out := make([]bool, maxVal+1)
+	if field == "" {
+		return nil, errors.New("empty cron field")
+	}
+	for _, item := range strings.Split(field, ",") {
+		match := cronTermPattern.FindStringSubmatch(item)
+		if match == nil {
+			return nil, fmt.Errorf("invalid cron term %q", item)
+		}
+		step := 1
+		hasStep := false
+		if match[2] != "" {
+			parsedStep, err := strconv.Atoi(match[2])
+			if err != nil || parsedStep < 1 {
+				return nil, fmt.Errorf("invalid cron step %q", match[2])
+			}
+			step = parsedStep
+			hasStep = true
+		}
+		var start, end int
+		if match[1] == "*" {
+			start, end = minVal, maxVal
+		} else {
+			parts := strings.Split(match[1], "-")
+			a, err := strconv.Atoi(parts[0])
+			if err != nil || a < minVal || a > maxVal {
+				return nil, fmt.Errorf("cron range outside field %q", match[1])
+			}
+			if len(parts) == 2 {
+				b, err := strconv.Atoi(parts[1])
+				if err != nil || b < a || b > maxVal {
+					return nil, fmt.Errorf("cron range outside field %q", match[1])
+				}
+				start, end = a, b
+			} else if hasStep {
+				start, end = a, maxVal
+			} else {
+				start, end = a, a
+			}
+		}
+		for v := start; v <= end; {
+			out[v] = true
+			if step > end-v {
+				break
+			}
+			v += step
+		}
+	}
+	return out, nil
 }

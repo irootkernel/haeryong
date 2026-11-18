@@ -95,6 +95,12 @@ func (s *Service) MaintenanceReport(ctx context.Context, token, id string) (doma
 		if len(j.Result) == 0 || json.Unmarshal(j.Result, &out.RunSnapshot) != nil {
 			return domain.ErrContentIntegrity
 		}
+		if out.RunSnapshot.ScheduleTrigger == nil && run.Report.ScheduleTrigger != nil {
+			out.RunSnapshot.ScheduleTrigger = run.Report.ScheduleTrigger
+		}
+		if len(out.RunSnapshot.CoalescedTriggers) == 0 && len(run.Report.CoalescedTriggers) > 0 {
+			out.RunSnapshot.CoalescedTriggers = run.Report.CoalescedTriggers
+		}
 		out.JobID = id
 		out.SnapshotBasis = domain.ScanSnapshotBasis{Kind: "legacy_unmeasured", MetricKnown: map[string]bool{"drafts": false, "affected_reviewed_versions": false, "provider_attempts": false, "usage": false}}
 		if out.RunSnapshot.SnapshotBasis != nil {

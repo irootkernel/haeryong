@@ -51,7 +51,16 @@ export function scanContext(job: JobView | null, finding?: FindingView) {
   if (!job || job.kind !== "scan" || finding && job.job_id !== finding.job_id) return null;
   const report = object(job.result);
   if (!report || report.job_id !== undefined && report.job_id !== job.job_id) return null;
-  return { report, requested: object(report.requested_scope), targets: Array.isArray(report.source_targets) ? report.source_targets : null };
+  const coalescedTriggers = Array.isArray(report.coalesced_triggers)
+    ? report.coalesced_triggers.map(object).filter((x): x is Record<string, unknown> => x !== null)
+    : [];
+  return {
+    report,
+    requested: object(report.requested_scope),
+    targets: Array.isArray(report.source_targets) ? report.source_targets : null,
+    scheduleTrigger: object(report.schedule_trigger),
+    coalescedTriggers,
+  };
 }
 
 interface ReadTicket { era: number; authority: DispatchAuthority | null; generation: number }

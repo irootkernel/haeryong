@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -257,6 +258,11 @@ var _ = It("TestScheduleOverrideMergeResetAndRetentionActionValidation", Label("
 		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "interval_seconds": json.Number("300"), "cron": "0 3 * * *"}}},
 		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "interval", "interval_seconds": json.Number("59")}}},
 		{"projects": map[string]any{pid: map[string]any{"maintenance": map[string]any{"schedule": map[string]any{"mode": "manual", "cron": "0 3 * * *"}}}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "+5 * * * *"}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "*/0 * * * *"}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "*/99999999999999999999999999999 * * * *"}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "5/-1 * * * *"}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "10-5 * * * *"}}},
 		{"maintenance": map[string]any{"auto_apply": map[string]any{"freshness_assessment": "invalid"}}},
 		{"maintenance": map[string]any{"content_generation": "auto"}},
 		{"retention": map[string]any{"trash": "0"}},
@@ -265,6 +271,27 @@ var _ = It("TestScheduleOverrideMergeResetAndRetentionActionValidation", Label("
 		{"retention": map[string]any{"diagnostic_data": "-5d"}},
 		{"retention": map[string]any{"trash": "30"}},
 	} {
+		beforeCanonical := Canonical(libInterval)
 		Expect(Validate(Merge(libInterval, invalidPatch))).To(HaveOccurred(), fmt.Sprintf("expected error for patch %v", invalidPatch))
+		Expect(Canonical(libInterval)).To(Equal(beforeCanonical))
+	}
+
+	// EE-T02-R01: previously admitted cron expressions ('5/15 * * * *', '*/61 * * * *', huge strconv.Atoi step) remain valid
+	for _, validCron := range []string{
+		"5/15 * * * *",
+		"*/61 * * * *",
+		"0-30/15 1/6 * * 1-5/2",
+		fmt.Sprintf("5/%d * * * *", math.MaxInt),
+	} {
+		patched := Merge(libInterval, map[string]any{
+			"maintenance": map[string]any{
+				"schedule": map[string]any{
+					"mode":     "calendar",
+					"cron":     validCron,
+					"timezone": "UTC",
+				},
+			},
+		})
+		Expect(Validate(patched)).To(Succeed(), fmt.Sprintf("expected valid cron %q to succeed", validCron))
 	}
 })

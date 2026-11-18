@@ -283,6 +283,65 @@ def test_scan_request_accepted_report_and_findings_page_shapes():
     }
     for stage in ("inventory", "inspect", "repair", "complete"):
         c.validate("scan_report", {**report, "stage": stage, "enumeration_complete": stage != "inventory"})
+    trig_window = {
+        "schedule_key": "library",
+        "from_at": "2026-11-18T00:00:00Z",
+        "first_missed_due_at": "2026-11-18T00:01:00Z",
+        "to_at": "2026-11-18T00:03:05Z",
+        "missed_due_count": 3,
+        "coalesced_missed_count": 2,
+        "reason": "service_stopped",
+    }
+    trig_rep = {
+        "occurrence_id": u1,
+        "schedule_key": "library",
+        "config_revision": 2,
+        "scheduled_due_at": "2026-11-18T00:01:00Z",
+        "triggered_at": "2026-11-18T00:03:05Z",
+        "outcome": "triggered",
+        "job_id": u2,
+        "operation_id": u1,
+        "coalesced_missed_count": 2,
+        "missed_due_count": 3,
+        "unchecked_window": trig_window,
+    }
+    coal_rep = {
+        **trig_rep,
+        "outcome": "coalesced_active",
+        "target_job_state": "paused",
+        "unchecked_window": None,
+    }
+    c.validate("scan_report", {**report, "schedule_trigger": trig_rep, "coalesced_triggers": [coal_rep]})
+    c.validate("status_scheduler", {
+        "available": True,
+        "paused": False,
+        "reason": None,
+        "last_checked_at": "2026-11-18T00:03:05Z",
+        "next_due_at": "2026-11-18T00:04:00Z",
+        "schedules": [],
+        "recent_coalesced": [trig_rep, coal_rep],
+        "unchecked_windows": [trig_window],
+    })
+    c.validate("status_scheduler", {
+        "available": True,
+        "paused": True,
+        "reason": "recovery_hold_pending_review",
+        "last_checked_at": "2026-11-18T00:03:05Z",
+        "next_due_at": None,
+        "schedules": [],
+        "recent_coalesced": [],
+        "unchecked_windows": [],
+    })
+    c.validate("maintenance_schedule_impact", {
+        "effective_timing": "future_only_recompute",
+        "scheduler_available": True,
+        "reason": None,
+    })
+    c.validate("maintenance_schedule_impact", {
+        "effective_timing": "preserves_existing_basis",
+        "scheduler_available": True,
+        "reason": None,
+    })
     for bad_stage in ("structural", "semantic", "unknown"):
         with pytest.raises(c.ContractError):
             c.validate("scan_report", {**report, "stage": bad_stage})

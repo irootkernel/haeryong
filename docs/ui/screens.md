@@ -438,8 +438,19 @@ non-nullable fields, already-persisted project `depth` and budget overrides lock
 their override checkboxes with an explicit explanation that persisted depth/budget
 overrides can be modified within bounds but not removed, while unsaved override
 selections can still be unchecked before commit. The screen reads
-`serviceStatus()` and displays the honest scheduler unavailability state
-(`feature_not_ready`) while keeping manual scans usable.
+`serviceStatus()` and displays the live `scheduler-status-banner` (`available`,
+`paused` with `recovery_hold_pending_review` when held, `next_due_at`,
+`last_checked_at`, `recent_coalesced` distinguishing `triggered` missed-run
+coalescing from `coalesced_active` active-job coalescing with reachable `job_id`
+and `target_job_state` so `paused` targets never imply completed coverage,
+`unchecked_windows` per `schedule_key`, and the `TE-T02P-F13` note that
+post-restore project manual overrides remain `manual` until individually
+re-enabled or reset to inherit via `schedule: null`). On `/maintenance/jobs/{id}`,
+both `JobReport` and `MaintenanceReport.run_snapshot` render
+`[data-testid="scan-schedule-trigger"]` and
+`[data-testid="scan-unchecked-window"]`, preserving a manual job's original
+unscheduled identity or a scheduled job's original `triggered` provenance while
+separately listing any subsequent `coalesced_active` occurrences.
 
 `/settings/retention` (`RetentionPolicySettings`) edits the four canonical
 retention durations (`trash`, `backups`, `completed_job_detail`,

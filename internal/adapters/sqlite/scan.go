@@ -1,6 +1,7 @@
 package sqlite
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -15,7 +16,7 @@ import (
 
 func (t *writeTx) ActiveCoalescedScan(scopeHash string) (domain.Job, bool, error) {
 	var id string
-	err := t.tx.QueryRowContext(t.ctx, `SELECT j.job_id FROM scan_runs s JOIN jobs j USING(job_id) WHERE s.scope_hash=? AND j.state IN ('queued','running','interrupted') AND j.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM resource_revisions h WHERE h.resource_kind='restore_job_hold' AND h.resource_id=j.job_id) ORDER BY s.captured_at,j.job_id LIMIT 1`, scopeHash).Scan(&id)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT j.job_id FROM scan_runs s JOIN jobs j USING(job_id) WHERE s.scope_hash=? AND j.state IN ('queued','running','interrupted','paused','reconciling') AND j.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM resource_revisions h WHERE h.resource_kind='restore_job_hold' AND h.resource_id=j.job_id) ORDER BY s.captured_at,j.job_id LIMIT 1`, scopeHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Job{}, false, nil
 	}
@@ -30,6 +31,12 @@ func (t *writeTx) ActiveCoalescedScan(scopeHash string) (domain.Job, bool, error
 }
 
 func (t *writeTx) CreateScanRun(run domain.ScanRun, versions []domain.ScanCapturedVersion) error {
+	if run.ScheduleTrigger != nil && run.Report.ScheduleTrigger == nil {
+		run.Report.ScheduleTrigger = run.ScheduleTrigger
+		run.ReportJSON = nil
+	} else if run.Report.ScheduleTrigger != nil && run.ScheduleTrigger == nil {
+		run.ScheduleTrigger = run.Report.ScheduleTrigger
+	}
 	if len(run.RequestedScopeJSON) == 0 {
 		run.RequestedScopeJSON = jsonBytes(run.RequestedScope)
 	}
@@ -144,6 +151,7 @@ func (t *writeTx) ScanRun(jobID string) (domain.ScanRun, error) {
 	_ = json.Unmarshal(permsRaw, &run.PermissionsRevisions)
 	_ = json.Unmarshal(run.DenominatorJSON, &run.Denominator)
 	_ = json.Unmarshal(run.ReportJSON, &run.Report)
+	run.ScheduleTrigger = run.Report.ScheduleTrigger
 	if j, err := t.Job(jobID); err == nil && len(j.Scope) > 0 {
 		var js struct {
 			CredScope         domain.CredentialScope `json:"credential_scope"`
@@ -172,6 +180,17 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	} else if err := t.refreshScanReportCounts(&run); err != nil {
 		return err
 	}
+	if !frozen && run.Report.ScheduleTrigger == nil {
+		if run.ScheduleTrigger != nil {
+			run.Report.ScheduleTrigger = run.ScheduleTrigger
+		} else if stored.Report.ScheduleTrigger != nil {
+			run.Report.ScheduleTrigger = stored.Report.ScheduleTrigger
+		}
+	}
+	if !frozen && len(run.Report.CoalescedTriggers) == 0 && len(stored.Report.CoalescedTriggers) > 0 {
+		run.Report.CoalescedTriggers = stored.Report.CoalescedTriggers
+	}
+	run.ScheduleTrigger = run.Report.ScheduleTrigger
 	run.DenominatorJSON = jsonBytes(run.Denominator)
 	run.ReportJSON = jsonBytes(run.Report)
 	if run.UpdatedAt == "" {
@@ -1721,4 +1740,353 @@ func boolInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func optStrPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	v := s
+	return &v
+}
+
+const maintenanceScheduleColumns = `schedule_key, scope_kind, project_id, mode, interval_seconds, cron_expr, timezone, coalesce_policy, spec_hash, config_revision, effective_policy_json, basis_at, next_due_at, last_checked_at, last_triggered_at, last_occurrence_id, last_job_id, last_outcome, last_coalesced_count, unchecked_from_at, first_missed_due_at, unchecked_to_at, missed_due_count, unchecked_reason, updated_at`
+
+func scanMaintenanceScheduleRow(scan func(...any) error) (domain.MaintenanceScheduleState, error) {
+	var s domain.MaintenanceScheduleState
+	var effRaw []byte
+	var nextDue, lastChecked, lastTriggered, lastOcc, lastJob string
+	err := scan(
+		&s.ScheduleKey, &s.ScopeKind, &s.ProjectID, &s.Mode, &s.IntervalSeconds,
+		&s.CronExpr, &s.Timezone, &s.CoalescePolicy, &s.SpecHash, &s.ConfigRevision,
+		&effRaw, &s.BasisAt, &nextDue, &lastChecked, &lastTriggered,
+		&lastOcc, &lastJob, &s.LastOutcome, &s.LastCoalescedCount,
+		&s.UncheckedFromAt, &s.FirstMissedDueAt, &s.UncheckedToAt,
+		&s.MissedDueCount, &s.UncheckedReason, &s.UpdatedAt,
+	)
+	if err != nil {
+		return s, err
+	}
+	s.EffectivePolicyJSON = effRaw
+	s.NextDueAt = optStrPtr(nextDue)
+	s.LastCheckedAt = optStrPtr(lastChecked)
+	s.LastTriggeredAt = optStrPtr(lastTriggered)
+	s.LastOccurrenceID = optStrPtr(lastOcc)
+	s.LastJobID = optStrPtr(lastJob)
+	return s, nil
+}
+
+func (t *writeTx) UpsertMaintenanceSchedule(s domain.MaintenanceScheduleState) error {
+	eff := s.EffectivePolicyJSON
+	if len(eff) == 0 {
+		eff = []byte("{}")
+	}
+	coalescePolicy := s.CoalescePolicy
+	if coalescePolicy == "" {
+		coalescePolicy = "coalesce_one"
+	}
+	tz := s.Timezone
+	if tz == "" {
+		tz = "UTC"
+	}
+	updatedAt := s.UpdatedAt
+	if updatedAt == "" {
+		updatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	}
+	basisAt := s.BasisAt
+	if basisAt == "" {
+		basisAt = updatedAt
+	}
+	return t.exec(`INSERT INTO maintenance_schedules(schedule_key, scope_kind, project_id, mode, interval_seconds, cron_expr, timezone, coalesce_policy, spec_hash, config_revision, effective_policy_json, basis_at, next_due_at, last_checked_at, last_triggered_at, last_occurrence_id, last_job_id, last_outcome, last_coalesced_count, unchecked_from_at, first_missed_due_at, unchecked_to_at, missed_due_count, unchecked_reason, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(schedule_key) DO UPDATE SET scope_kind=excluded.scope_kind, project_id=excluded.project_id, mode=excluded.mode, interval_seconds=excluded.interval_seconds, cron_expr=excluded.cron_expr, timezone=excluded.timezone, coalesce_policy=excluded.coalesce_policy, spec_hash=excluded.spec_hash, config_revision=excluded.config_revision, effective_policy_json=excluded.effective_policy_json, basis_at=excluded.basis_at, next_due_at=excluded.next_due_at, last_checked_at=excluded.last_checked_at, last_triggered_at=excluded.last_triggered_at, last_occurrence_id=excluded.last_occurrence_id, last_job_id=excluded.last_job_id, last_outcome=excluded.last_outcome, last_coalesced_count=excluded.last_coalesced_count, unchecked_from_at=excluded.unchecked_from_at, first_missed_due_at=excluded.first_missed_due_at, unchecked_to_at=excluded.unchecked_to_at, missed_due_count=excluded.missed_due_count, unchecked_reason=excluded.unchecked_reason, updated_at=excluded.updated_at`,
+		s.ScheduleKey, s.ScopeKind, s.ProjectID, s.Mode, s.IntervalSeconds,
+		s.CronExpr, tz, coalescePolicy, s.SpecHash, s.ConfigRevision,
+		eff, basisAt, derefStr(s.NextDueAt), derefStr(s.LastCheckedAt), derefStr(s.LastTriggeredAt),
+		derefStr(s.LastOccurrenceID), derefStr(s.LastJobID), s.LastOutcome, s.LastCoalescedCount,
+		s.UncheckedFromAt, s.FirstMissedDueAt, s.UncheckedToAt,
+		s.MissedDueCount, s.UncheckedReason, updatedAt,
+	)
+}
+
+func (t *writeTx) MaintenanceSchedule(scheduleKey string) (domain.MaintenanceScheduleState, bool, error) {
+	s, err := scanMaintenanceScheduleRow(t.tx.QueryRowContext(t.ctx, `SELECT `+maintenanceScheduleColumns+` FROM maintenance_schedules WHERE schedule_key=?`, scheduleKey).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.MaintenanceScheduleState{}, false, nil
+	}
+	if err != nil {
+		return domain.MaintenanceScheduleState{}, false, err
+	}
+	return s, true, nil
+}
+
+func (t *writeTx) MaintenanceSchedules() ([]domain.MaintenanceScheduleState, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT `+maintenanceScheduleColumns+` FROM maintenance_schedules ORDER BY CASE WHEN scope_kind='library' THEN 0 ELSE 1 END, schedule_key ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.MaintenanceScheduleState{}
+	for rows.Next() {
+		s, e := scanMaintenanceScheduleRow(rows.Scan)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+func (t *writeTx) DeleteStaleMaintenanceSchedules(activeKeys []string) error {
+	if len(activeKeys) == 0 {
+		return t.exec(`DELETE FROM maintenance_schedules WHERE scope_kind != 'library'`)
+	}
+	return t.exec(`DELETE FROM maintenance_schedules WHERE schedule_key NOT IN (SELECT value FROM json_each(?))`, string(jsonBytes(activeKeys)))
+}
+
+const scheduleOccurrenceColumns = `occurrence_id, schedule_key, config_revision, scheduled_due_at, triggered_at, outcome, reason, job_id, operation_id, coalesced_missed_count, missed_due_count, unchecked_from_at, first_missed_due_at, unchecked_to_at, unchecked_reason, trigger_json`
+
+func scanScheduleOccurrenceRow(scan func(...any) error) (domain.ScheduleOccurrence, error) {
+	var o domain.ScheduleOccurrence
+	var trigRaw []byte
+	err := scan(
+		&o.OccurrenceID, &o.ScheduleKey, &o.ConfigRevision, &o.ScheduledDueAt,
+		&o.TriggeredAt, &o.Outcome, &o.Reason, &o.JobID, &o.OperationID,
+		&o.CoalescedMissedCount, &o.MissedDueCount, &o.UncheckedFromAt,
+		&o.FirstMissedDueAt, &o.UncheckedToAt, &o.UncheckedReason, &trigRaw,
+	)
+	if err != nil {
+		return o, err
+	}
+	o.TriggerJSON = trigRaw
+	return o, nil
+}
+
+func triggerReportFromOccurrence(o domain.ScheduleOccurrence) domain.ScheduleTriggerReport {
+	var rep domain.ScheduleTriggerReport
+	if len(o.TriggerJSON) > 0 && json.Unmarshal(o.TriggerJSON, &rep) == nil && rep.OccurrenceID != "" {
+		if rep.UncheckedWindow != nil && rep.UncheckedWindow.ScheduleKey == "" {
+			rep.UncheckedWindow.ScheduleKey = o.ScheduleKey
+		}
+		return rep
+	}
+	rep = domain.ScheduleTriggerReport{
+		OccurrenceID:         o.OccurrenceID,
+		ScheduleKey:          o.ScheduleKey,
+		ConfigRevision:       o.ConfigRevision,
+		ScheduledDueAt:       o.ScheduledDueAt,
+		TriggeredAt:          o.TriggeredAt,
+		Outcome:              o.Outcome,
+		JobID:                o.JobID,
+		OperationID:          o.OperationID,
+		CoalescedMissedCount: o.CoalescedMissedCount,
+		MissedDueCount:       o.MissedDueCount,
+	}
+	if o.UncheckedReason != "" {
+		rep.UncheckedWindow = &domain.ScheduleUncheckedWindow{
+			ScheduleKey:          o.ScheduleKey,
+			FromAt:               o.UncheckedFromAt,
+			FirstMissedDueAt:     o.FirstMissedDueAt,
+			ToAt:                 o.UncheckedToAt,
+			MissedDueCount:       o.MissedDueCount,
+			CoalescedMissedCount: o.CoalescedMissedCount,
+			Reason:               o.UncheckedReason,
+		}
+	}
+	return rep
+}
+
+func (t *writeTx) RecordScheduleOccurrence(occ domain.ScheduleOccurrence) error {
+	if occ.MissedDueCount < 1 {
+		occ.MissedDueCount = 1
+	}
+	trig := occ.TriggerJSON
+	if len(trig) == 0 {
+		trig = jsonBytes(triggerReportFromOccurrence(occ))
+	}
+	return t.exec(`INSERT INTO schedule_occurrences(occurrence_id, schedule_key, config_revision, scheduled_due_at, triggered_at, outcome, reason, job_id, operation_id, coalesced_missed_count, missed_due_count, unchecked_from_at, first_missed_due_at, unchecked_to_at, unchecked_reason, trigger_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(occurrence_id) DO UPDATE SET outcome=excluded.outcome, reason=excluded.reason, job_id=excluded.job_id, operation_id=excluded.operation_id, coalesced_missed_count=excluded.coalesced_missed_count, missed_due_count=excluded.missed_due_count, unchecked_from_at=excluded.unchecked_from_at, first_missed_due_at=excluded.first_missed_due_at, unchecked_to_at=excluded.unchecked_to_at, unchecked_reason=excluded.unchecked_reason, trigger_json=excluded.trigger_json`,
+		occ.OccurrenceID, occ.ScheduleKey, occ.ConfigRevision, occ.ScheduledDueAt,
+		occ.TriggeredAt, occ.Outcome, occ.Reason, occ.JobID, occ.OperationID,
+		occ.CoalescedMissedCount, occ.MissedDueCount, occ.UncheckedFromAt,
+		occ.FirstMissedDueAt, occ.UncheckedToAt, occ.UncheckedReason, trig,
+	)
+}
+
+func (t *writeTx) ScheduleOccurrence(occurrenceID string) (domain.ScheduleOccurrence, bool, error) {
+	o, err := scanScheduleOccurrenceRow(t.tx.QueryRowContext(t.ctx, `SELECT `+scheduleOccurrenceColumns+` FROM schedule_occurrences WHERE occurrence_id=?`, occurrenceID).Scan)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ScheduleOccurrence{}, false, nil
+	}
+	if err != nil {
+		return domain.ScheduleOccurrence{}, false, err
+	}
+	return o, true, nil
+}
+
+func (t *writeTx) ScheduleOccurrences(scheduleKey string, limit int) ([]domain.ScheduleOccurrence, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if scheduleKey != "" {
+		rows, err = t.tx.QueryContext(t.ctx, `SELECT `+scheduleOccurrenceColumns+` FROM schedule_occurrences WHERE schedule_key=? ORDER BY triggered_at DESC, occurrence_id DESC LIMIT ?`, scheduleKey, limit)
+	} else {
+		rows, err = t.tx.QueryContext(t.ctx, `SELECT `+scheduleOccurrenceColumns+` FROM schedule_occurrences ORDER BY triggered_at DESC, occurrence_id DESC LIMIT ?`, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.ScheduleOccurrence{}
+	for rows.Next() {
+		o, e := scanScheduleOccurrenceRow(rows.Scan)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+func (t *writeTx) SchedulerStatus() (domain.SchedulerStatus, error) {
+	out := domain.SchedulerStatus{
+		Available:        true,
+		Paused:           false,
+		Reason:           nil,
+		Schedules:        []domain.MaintenanceScheduleState{},
+		RecentCoalesced:  []domain.ScheduleTriggerReport{},
+		UncheckedWindows: []domain.ScheduleUncheckedWindow{},
+	}
+	hold, err := t.RecoveryHold()
+	if err != nil {
+		return out, err
+	}
+	if hold != nil && hold.State != "reviewed" {
+		out.Paused = true
+		r := "recovery_hold_pending_review"
+		out.Reason = &r
+	}
+	schedules, err := t.MaintenanceSchedules()
+	if err != nil {
+		return out, err
+	}
+	out.Schedules = schedules
+	var maxChecked, minDue string
+	for _, s := range schedules {
+		if s.LastCheckedAt != nil && *s.LastCheckedAt != "" {
+			if maxChecked == "" || *s.LastCheckedAt > maxChecked {
+				maxChecked = *s.LastCheckedAt
+			}
+		}
+		if !out.Paused && (s.Mode == "interval" || s.Mode == "calendar") && s.NextDueAt != nil && *s.NextDueAt != "" {
+			if minDue == "" || *s.NextDueAt < minDue {
+				minDue = *s.NextDueAt
+			}
+		}
+	}
+	out.LastCheckedAt = optStrPtr(maxChecked)
+	if !out.Paused {
+		out.NextDueAt = optStrPtr(minDue)
+	}
+	coalRows, err := t.tx.QueryContext(t.ctx, `SELECT `+scheduleOccurrenceColumns+` FROM schedule_occurrences WHERE outcome='coalesced_active' OR coalesced_missed_count > 0 ORDER BY triggered_at DESC, occurrence_id DESC LIMIT 20`)
+	if err != nil {
+		return out, err
+	}
+	var rawCoal []domain.ScheduleOccurrence
+	for coalRows.Next() {
+		o, e := scanScheduleOccurrenceRow(coalRows.Scan)
+		if e != nil {
+			coalRows.Close()
+			return out, e
+		}
+		rawCoal = append(rawCoal, o)
+	}
+	if e := coalRows.Err(); e != nil {
+		coalRows.Close()
+		return out, e
+	}
+	coalRows.Close()
+	for _, o := range rawCoal {
+		rep := triggerReportFromOccurrence(o)
+		if rep.JobID != "" {
+			if j, je := t.Job(rep.JobID); je == nil {
+				rep.TargetJobState = j.State
+			}
+		}
+		out.RecentCoalesced = append(out.RecentCoalesced, rep)
+	}
+
+	seenUnchecked := map[string]bool{}
+	uncRows, err := t.tx.QueryContext(t.ctx, `SELECT `+scheduleOccurrenceColumns+` FROM schedule_occurrences WHERE unchecked_reason != '' ORDER BY triggered_at DESC, occurrence_id DESC LIMIT 20`)
+	if err != nil {
+		return out, err
+	}
+	for uncRows.Next() {
+		o, e := scanScheduleOccurrenceRow(uncRows.Scan)
+		if e != nil {
+			uncRows.Close()
+			return out, e
+		}
+		w := domain.ScheduleUncheckedWindow{
+			ScheduleKey:          o.ScheduleKey,
+			FromAt:               o.UncheckedFromAt,
+			FirstMissedDueAt:     o.FirstMissedDueAt,
+			ToAt:                 o.UncheckedToAt,
+			MissedDueCount:       o.MissedDueCount,
+			CoalescedMissedCount: o.CoalescedMissedCount,
+			Reason:               o.UncheckedReason,
+		}
+		key := w.ScheduleKey + "|" + w.FromAt + "|" + w.FirstMissedDueAt + "|" + w.ToAt + "|" + w.Reason
+		if !seenUnchecked[key] {
+			seenUnchecked[key] = true
+			out.UncheckedWindows = append(out.UncheckedWindows, w)
+		}
+	}
+	if e := uncRows.Err(); e != nil {
+		uncRows.Close()
+		return out, e
+	}
+	uncRows.Close()
+
+	for _, s := range schedules {
+		if s.UncheckedReason != "" && s.MissedDueCount >= 1 && s.FirstMissedDueAt != "" && (s.UncheckedFromAt != "" || s.UncheckedToAt != "") {
+			coalesced := 0
+			if s.MissedDueCount > 1 {
+				coalesced = s.MissedDueCount - 1
+			}
+			w := domain.ScheduleUncheckedWindow{
+				ScheduleKey:          s.ScheduleKey,
+				FromAt:               s.UncheckedFromAt,
+				FirstMissedDueAt:     s.FirstMissedDueAt,
+				ToAt:                 s.UncheckedToAt,
+				MissedDueCount:       s.MissedDueCount,
+				CoalescedMissedCount: coalesced,
+				Reason:               s.UncheckedReason,
+			}
+			key := w.ScheduleKey + "|" + w.FromAt + "|" + w.FirstMissedDueAt + "|" + w.ToAt + "|" + w.Reason
+			if !seenUnchecked[key] {
+				seenUnchecked[key] = true
+				out.UncheckedWindows = append(out.UncheckedWindows, w)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) SchedulerStatus(ctx context.Context) (domain.SchedulerStatus, error) {
+	var out domain.SchedulerStatus
+	err := s.Write(ctx, func(tx app.WriteTx) error {
+		var e error
+		out, e = tx.SchedulerStatus()
+		return e
+	})
+	return out, err
 }

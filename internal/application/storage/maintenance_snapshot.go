@@ -359,6 +359,11 @@ func MaintenanceFindingCounts(tx WriteTx, run *domain.ScanRun) error {
 // retain terminal reports rather than refreshing them on later owner actions.
 // Later reads and explicit retries never invoke this function.
 func CaptureMaintenanceSnapshot(tx WriteTx, run *domain.ScanRun, revision int64, at string, terminal bool) error {
+	callerTrigger := run.Report.ScheduleTrigger
+	if callerTrigger == nil {
+		callerTrigger = run.ScheduleTrigger
+	}
+	callerCoalesced := run.Report.CoalescedTriggers
 	stored, err := tx.ScanRun(run.JobID)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return err
@@ -370,6 +375,13 @@ func CaptureMaintenanceSnapshot(tx WriteTx, run *domain.ScanRun, revision int64,
 	if err == nil {
 		run.Report = stored.Report
 	}
+	if run.Report.ScheduleTrigger == nil && callerTrigger != nil {
+		run.Report.ScheduleTrigger = callerTrigger
+	}
+	if len(run.Report.CoalescedTriggers) == 0 && len(callerCoalesced) > 0 {
+		run.Report.CoalescedTriggers = callerCoalesced
+	}
+	run.ScheduleTrigger = run.Report.ScheduleTrigger
 	if run.Report.SnapshotBasis != nil && run.Report.SnapshotBasis.Kind == "terminal" {
 		return nil
 	}

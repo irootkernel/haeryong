@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type {ConfigurationPlanView, ConfigurationView} from "../../client/types.ts";
-import {actionPolicyDraft, actionPolicyDraftFromPlan, actionPolicyChanges, effectiveActionPolicy, effectiveMaintenancePolicy, readSchedulerStatus, reconcileActionPolicyDraft, setScheduleMode} from "./action-policy-state.ts";
+import {actionPolicyDraft, actionPolicyDraftFromPlan, actionPolicyChanges, effectiveActionPolicy, effectiveMaintenancePolicy, readSchedulerStatus, reconcileActionPolicyDraft, scheduleTriggerOutcomeLabel, setScheduleMode} from "./action-policy-state.ts";
 
 function view(): ConfigurationView {
   return {config_revision: 7, configuration: {
@@ -200,10 +200,63 @@ test("T00901 schedule mode switching, inheritance reset (schedule: null), depth/
   );
 
   // Honest scheduler status readout
-  assert.deepEqual(readSchedulerStatus(null), {available: false, reason: "feature_not_ready"});
+  assert.deepEqual(readSchedulerStatus(null), {
+    available: false,
+    paused: false,
+    reason: "feature_not_ready",
+    last_checked_at: null,
+    next_due_at: null,
+    schedules: [],
+    recent_coalesced: [],
+    unchecked_windows: [],
+  });
   assert.deepEqual(
-    readSchedulerStatus({scheduler: {available: false, reason: "feature_not_ready"}} as never),
-    {available: false, reason: "feature_not_ready"},
+    readSchedulerStatus({
+      scheduler: {
+        available: true,
+        paused: false,
+        reason: null,
+        last_checked_at: "2026-11-18T00:00:00Z",
+        next_due_at: "2026-11-18T01:00:00Z",
+        schedules: [],
+        recent_coalesced: [],
+        unchecked_windows: [],
+      },
+    } as never),
+    {
+      available: true,
+      paused: false,
+      reason: null,
+      last_checked_at: "2026-11-18T00:00:00Z",
+      next_due_at: "2026-11-18T01:00:00Z",
+      schedules: [],
+      recent_coalesced: [],
+      unchecked_windows: [],
+    },
+  );
+  assert.deepEqual(
+    readSchedulerStatus({
+      scheduler: {
+        available: true,
+        paused: true,
+        reason: "recovery_hold_pending_review",
+        last_checked_at: "2026-11-18T00:00:00Z",
+        next_due_at: null,
+        schedules: [],
+        recent_coalesced: [],
+        unchecked_windows: [],
+      },
+    } as never),
+    {
+      available: true,
+      paused: true,
+      reason: "recovery_hold_pending_review",
+      last_checked_at: "2026-11-18T00:00:00Z",
+      next_due_at: null,
+      schedules: [],
+      recent_coalesced: [],
+      unchecked_windows: [],
+    },
   );
 
   // D1 (EE-T01-AF1 / TO2-R-F2 / TE-R1): Reconciling a dirty project draft against a newer baseline
@@ -420,4 +473,54 @@ test("T00901 schedule mode switching, inheritance reset (schedule: null), depth/
   assert.equal(pResetAfterCompetingReload.scheduleInherited, true);
   assert.equal(pResetAfterCompetingReload.scheduleEdited, true);
   assert.equal(actionPolicyChanges(pResetAfterCompetingReload).maintenance.schedule, null);
+
+  // 6) EE-T02-R02: scheduleTriggerOutcomeLabel distinguishes triggered, coalesced_active, non-job skip/hold/failure outcomes, and unknown outcomes without claiming a new scan started when hasJob is false:
+  assert.equal(scheduleTriggerOutcomeLabel("triggered", true), "미실행 경계 병합 후 새 스캔 시작 (triggered)");
+  assert.equal(scheduleTriggerOutcomeLabel("triggered", false), "정기 일정 실행 기록됨 (작업 미생성, triggered)");
+  assert.equal(scheduleTriggerOutcomeLabel("coalesced_active", true), "진행 중/일시 정지된 동일 범위 스캔에 병합 (coalesced_active)");
+  for (const nonJobOutcome of ["skipped_empty_scope", "skipped_no_targets", "paused_recovery_hold", "failed_admission", "custom_unknown"]) {
+    const label = scheduleTriggerOutcomeLabel(nonJobOutcome, false);
+    assert.equal(label.includes(nonJobOutcome), true);
+    assert.equal(label.includes("작업 미생성"), true);
+    assert.equal(label.includes("새 스캔 시작"), false);
+  }
+  const skippedSummary = readSchedulerStatus({
+    scheduler: {
+      available: true,
+      paused: false,
+      reason: null,
+      last_checked_at: "2026-11-18T01:03:00Z",
+      next_due_at: "2026-11-18T01:04:00Z",
+      schedules: [],
+      recent_coalesced: [
+        {
+          occurrence_id: "88888888-8888-4888-8888-888888888883",
+          schedule_key: "library",
+          config_revision: 3,
+          scheduled_due_at: "2026-11-18T01:00:00Z",
+          triggered_at: "2026-11-18T01:03:00Z",
+          outcome: "skipped_empty_scope",
+          operation_id: "88888888-8888-4888-8888-888888888883",
+          coalesced_missed_count: 2,
+          missed_due_count: 3,
+          unchecked_window: {
+            schedule_key: "library",
+            from_at: "2026-11-18T00:59:00Z",
+            first_missed_due_at: "2026-11-18T01:00:00Z",
+            to_at: "2026-11-18T01:03:00Z",
+            missed_due_count: 3,
+            coalesced_missed_count: 2,
+            reason: "service_stopped",
+          },
+        },
+      ],
+      unchecked_windows: [],
+    },
+  });
+  assert.equal(skippedSummary.recent_coalesced.length, 1);
+  assert.equal(skippedSummary.recent_coalesced[0]?.outcome, "skipped_empty_scope");
+  assert.equal(skippedSummary.recent_coalesced[0]?.job_id, undefined);
+  assert.equal(skippedSummary.recent_coalesced[0]?.coalesced_missed_count, 2);
+  assert.equal(skippedSummary.recent_coalesced[0]?.missed_due_count, 3);
+  assert.equal(skippedSummary.recent_coalesced[0]?.unchecked_window?.reason, "service_stopped");
 });

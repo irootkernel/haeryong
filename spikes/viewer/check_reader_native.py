@@ -1,5 +1,5 @@
 """Actual native ReaderMode regression: reused pinned beta28 harness, typed ReaderService, fixed static origin, real tagged production daemon/auth/import/storage."""
-import argparse,importlib.util,json,os,pathlib,re,shutil,subprocess,tempfile,time,urllib.parse,urllib.error,urllib.request,hashlib,signal,sys
+import argparse,importlib.util,json,os,pathlib,re,shutil,sqlite3,subprocess,tempfile,time,urllib.parse,urllib.error,urllib.request,hashlib,signal,sys
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--scratch-root',type=pathlib.Path,help='Explicit existing private physical parent for this driver')
 parser.add_argument('--receipt',type=pathlib.Path,help='Destination path for the JSON receipt (defaults to an owned scratch file when omitted)')
@@ -65,7 +65,7 @@ def fingerprints():
     if 'sources' in STAGES:
         paths += [REPO/name for name in ('frontend/src/app/screens/sources.tsx','frontend/src/app/screens/source-configuration.ts','frontend/src/client/types.ts')]
     if 'settings' in STAGES:
-        paths += [REPO/name for name in ('frontend/src/app/screens/action-policy.tsx','frontend/src/app/screens/action-policy-state.ts','frontend/src/app/screens/retention-policy.tsx','frontend/src/app/screens/retention-policy-state.ts','frontend/src/client/types.ts')]
+        paths += [REPO/name for name in ('frontend/src/app/screens/action-policy.tsx','frontend/src/app/screens/action-policy-state.ts','frontend/src/app/screens/retention-policy.tsx','frontend/src/app/screens/retention-policy-state.ts','frontend/src/app/screens/maintenance.tsx','frontend/src/app/screens/maintenance-state.ts','frontend/src/client/types.ts')]
     result={str(p.relative_to(REPO)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     # Explicit new compiler/helper/fixture closure; historical lists are not
     # automatic dependency discovery. This helper performs no product setup.
@@ -886,6 +886,19 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
 
     if 'settings' in STAGES:
         project=product.data('GET','/api/v1/capabilities',client=owner)['unfiled_project_id']
+        # Start one real manual scan job before launching the native probe so both manual and post-restart scheduled scans are verified.
+        manual_scan_res=product.data('POST','/api/v1/scans',client=owner,body={'scope':'selected_projects','project_ids':[project],'depth':'change_focused'},headers={'Idempotency-Key':'00000000-0000-4000-8000-000000000951'})
+        manual_job_id=manual_scan_res['job_id']
+        manual_job_completed=False
+        m_deadline=time.monotonic()+60
+        while time.monotonic()<m_deadline:
+            mj=product.data('GET',f'/api/v1/jobs/{manual_job_id}',client=owner)
+            if mj['state']=='completed':
+                manual_job_completed=True
+                break
+            time.sleep(0.05)
+        assert manual_job_completed,'native settings manual scan job did not complete'
+
         policy_probe=work/'probe-policy-settings.js'
         policy_probe.write_text(r"""
         const c=POLICY_SETTINGS_CONSTANTS,rows=[];let done=false;
@@ -894,7 +907,7 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         addEventListener('unhandledrejection',()=>{pageError=true;});
         const report=()=>window.haeryongNativeCall(701101,[{Rows:[...rows,{name:'page.error',status:pageError?'fail':'pass',detail:{}},{name:'page.done',status:done?'pass':'pending',detail:{}}]}]);
         setInterval(()=>void report().catch(()=>{}),2000);
-        const record=(name,ok)=>{rows.push({name,status:ok?'pass':'fail',detail:{}});if(!ok)throw Error(name);};
+        const record=(name,ok,detail={})=>{rows.push({name,status:ok?'pass':'fail',detail});if(!ok)throw Error(name);};
         const wait=async(fn,label)=>{const end=Date.now()+25000;while(Date.now()<end){if(fn())return;await new Promise(r=>setTimeout(r,100));}throw Error(label);};
         const byTestId=id=>document.querySelector(`[data-testid="${id}"]`);
         const setSelect=(el,value)=>{if(!el)throw Error('missing select');Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('change',{bubbles:true}));};
@@ -906,19 +919,59 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
           await wait(()=>window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND'&&document.querySelector('.service-state[data-state="verified"]'),'native verified settings');
           await wait(()=>byTestId('schedule-mode-select')&&byTestId('scheduler-status-banner'),'maintenance settings form');
           record('settings.no-js-owner-credential',!Object.keys(localStorage).some(k=>k.includes('owner-session')));
-          record('settings.honest-scheduler-banner',byTestId('scheduler-status-banner').textContent.includes('feature_not_ready'));
+          const bannerEl=byTestId('scheduler-status-banner');
+          const bannerText=bannerEl?bannerEl.textContent:'';
+          const bannerCodes=Array.from(bannerEl?bannerEl.querySelectorAll('code'):[]).slice(0,2).map(el=>el.textContent);
+          const uiConfigRev=byTestId('maintenance-config-revision')?byTestId('maintenance-config-revision').textContent:null;
+          const bannerOk=bannerText.includes('available')&&bannerText.includes('none');
+          const bannerDetail={banner_state:bannerCodes[0]??null,banner_reason:bannerCodes[1]??null,ui_config_revision:uiConfigRev};
+          if(!bannerOk){
+            try{
+              const stReply=await Promise.race([
+                window.haeryongNativeCall(701100,[{Operation:'serviceStatus',Payload:{}}]),
+                new Promise(r=>setTimeout(()=>r({ok:false,error:{status:0,code:'TIMEOUT'}}),3000))
+              ]);
+              if(stReply&&stReply.ok&&stReply.value&&typeof stReply.value==='object'){
+                const sch=stReply.value.scheduler&&typeof stReply.value.scheduler==='object'?stReply.value.scheduler:{};
+                bannerDetail.service_status={
+                  ok:true,
+                  available:typeof sch.available==='boolean'?sch.available:null,
+                  paused:typeof sch.paused==='boolean'?sch.paused:null,
+                  reason:typeof sch.reason==='string'||sch.reason===null?sch.reason:null,
+                  config_revision:typeof stReply.value.config_revision==='number'?stReply.value.config_revision:null
+                };
+              }else{
+                const errObj=stReply&&stReply.error&&typeof stReply.error==='object'?stReply.error:{};
+                bannerDetail.service_status={
+                  ok:false,
+                  status:typeof errObj.status==='number'?errObj.status:null,
+                  code:typeof errObj.code==='string'?errObj.code:'UNKNOWN'
+                };
+              }
+            }catch{
+              bannerDetail.service_status={ok:false,status:null,code:'CALL_FAILED'};
+            }
+          }
+          record('settings.honest-scheduler-banner',bannerOk,bannerDetail);
 
-          // 1) Library schedule mode -> interval (1800s), depth -> full_scope, preview & commit
+          // 1) Library schedule mode -> interval (1800s), depth -> full_scope, scope -> selected_projects ([c.project]), preview & commit
           setSelect(byTestId('schedule-mode-select'),'interval');await settle();
           setInput(byTestId('schedule-interval-seconds'),'1800');await settle();
           setSelect(byTestId('maintenance-depth-select'),'full_scope');await settle();
+          setSelect(byTestId('maintenance-scope-select'),'selected_projects');await settle();
+          setInput(byTestId('maintenance-project-ids-input'),c.project);await settle();
           byTestId('maintenance-preview-button').click();
           await wait(()=>byTestId('maintenance-preview-panel'),'library preview panel');
-          record('settings.library-preview-impact',byTestId('preview-schedule-impact').textContent.includes('saved_inactive_until_scheduler_enabled'));
+          record('settings.library-preview-impact',byTestId('preview-schedule-impact').textContent.includes('future_only_recompute')&&byTestId('preview-schedule-impact').textContent.includes('available'));
           byTestId('maintenance-confirm-checkbox').click();await settle();
           await wait(()=>!byTestId('maintenance-commit-button').disabled,'library commit enabled');
           byTestId('maintenance-commit-button').click();
           await wait(()=>!byTestId('maintenance-preview-panel'),'library commit completed');
+          const afterLibCommit=await read();
+          const libMaint=afterLibCommit?.configuration?.maintenance||{};
+          if(libMaint.scope!=='selected_projects'||!Array.isArray(libMaint.project_ids)||libMaint.project_ids.length!==1||libMaint.project_ids[0]!==c.project){
+            throw Error('library scope/project_ids readback mismatch');
+          }
 
           // 2) Switch to Project scope -> verify inheritance + effective scope/budgets/depth, apply calendar + depth + budget overrides, then reset schedule to inherit (schedule: null)
           setSelect(byTestId('maintenance-scope-selector'),c.project);
@@ -966,12 +1019,36 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
           await wait(()=>!byTestId('retention-preview-panel'),'retention committed');
           const finalView=await read();
           record('settings.retention-persisted',finalView.configuration.retention.backups==='14d'&&finalView.configuration.retention.auto_purge_enabled===false);
+
+          // 4) Navigate to /maintenance -> /maintenance/jobs/<manual_job_id> and verify manual scan has empty schedule_trigger
+          document.querySelector('a[href="/maintenance"]').click();
+          await wait(()=>Array.from(document.querySelectorAll('button.link')).some(b=>b.textContent?.trim()===c.manualJobId),'maintenance manual job link');
+          Array.from(document.querySelectorAll('button.link')).find(b=>b.textContent?.trim()===c.manualJobId).click();
+          await wait(()=>location.pathname===`/maintenance/jobs/${c.manualJobId}`&&byTestId('scan-schedule-trigger')&&document.querySelector('section[aria-label="전체 스캔 보고서"] [data-testid="scan-schedule-trigger"]'),'manual job report screen');
+          record('settings.manual-scan-trigger-empty',byTestId('scan-schedule-trigger').textContent.includes('수동 스캔 (정기 일정 트리거 없음)')&&!byTestId('scan-unchecked-window'));
         }catch(error){rows.push({name:'settings.probe-failed',status:'fail',detail:{message:String(error)}});}
         done=true;await report();
-        """.replace('POLICY_SETTINGS_CONSTANTS',json.dumps({'project':project})))
+        """.replace('POLICY_SETTINGS_CONSTANTS',json.dumps({'project':project,'manualJobId':manual_job_id})))
         app=launch(['--reader','--reader-port','9271','--reader-path','/settings/maintenance','--reader-probe',str(policy_probe),'--reader-close-on-done'],'150s')
         rows=final_report(app.pid,140)
         proof['settings_probe_rows']=rows
+        net_obs_path=state/f'native-network-observations-{app.pid}.json'
+        if net_obs_path.is_file():
+            try:
+                net_rows=json.loads(net_obs_path.read_text())
+                proof['settings_status_http_observations']=[
+                    {
+                        'method':r.get('method'),
+                        'path':r.get('path'),
+                        'status':r.get('status') if isinstance(r.get('status'),int) else None,
+                        'forwarded':bool(r.get('forwarded')),
+                        'has_transport_error':bool(r.get('error')),
+                    }
+                    for r in net_rows
+                    if isinstance(r,dict) and r.get('method')=='GET' and r.get('path')=='/api/v1/status'
+                ]
+            except Exception:
+                proof['settings_status_http_observations']=[]
         assert rows is not None,'native policy settings final report missing'
         failed=[r for r in rows if r['status']!='pass']
         assert not failed,json.dumps(failed,ensure_ascii=False)[:1200]
@@ -981,11 +1058,151 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         assert {'configurationView','configurationPlan','configurationPlanCommit'}<=operations,'actual policy settings facade calls missing'
         guard=json.loads((state/'native-guard.json').read_text())
         assert guard.get('installed') in (1,True) and guard.get('pid')==app.pid,'native policy settings guard missing'
+        pre_stop_cfg=product.data('GET','/api/v1/configuration',client=owner)
+        pre_stop_maint=pre_stop_cfg['configuration']['maintenance']
+        assert pre_stop_maint.get('scope')=='selected_projects' and pre_stop_maint.get('project_ids')==[project],'native settings library maintenance scope/project_ids readback mismatch'
 
-        # 4) C4: Stop and restart the actual daemon, then launch native Settings on /settings/maintenance?project=<id>
-        # to verify post-restart inheritance, subsequent library schedule update following, and retention persistence
+        # 5) C4 + TASK-009-02 (EEP-T02-01): Stop daemon, advance maintenance_schedules past 3 due boundaries (interval=1800s)
+        #    and seed a paused-coalesced incomplete-coverage job in SQLite, then restart daemon so startup reconciliation
+        #    admits a real coalesced scheduled scan run; launch native Settings/Maintenance probe to verify both!
         product.stop()
+        paused_job_id='99999999-9999-4999-8999-999999999991'
+        db_path=product.data_dir/'storage'/'library.sqlite'
+        with sqlite3.connect(db_path) as conn:
+            cur_sched=conn.execute(
+                """
+                UPDATE maintenance_schedules
+                   SET basis_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5500 seconds'),
+                       last_checked_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-5500 seconds'),
+                       next_due_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3700 seconds')
+                 WHERE schedule_key = 'library'
+                """
+            )
+            assert cur_sched.rowcount==1,'native settings seeded library schedule update rowcount mismatch'
+            row_sched=conn.execute("SELECT schedule_key,next_due_at,mode,interval_seconds,config_revision FROM maintenance_schedules WHERE schedule_key='library'").fetchone()
+            assert row_sched is not None and row_sched[0]=='library' and bool(row_sched[1]),'native settings seeded library schedule next_due_at missing'
+            seeded_next_due_at=row_sched[1]
+            row_job=conn.execute("SELECT kind,parent_id,upload_id,scope,config_revision,permissions_revisions FROM jobs WHERE job_id=?", (manual_job_id,)).fetchone()
+            row_run=conn.execute("SELECT principal_id,auth_kind,scope_hash,target_set_id,requested_scope,effective_policy,config_revision,permissions_revisions,denominator,report,captured_at,updated_at FROM scan_runs WHERE job_id=?", (manual_job_id,)).fetchone()
+            assert row_job is not None and row_run is not None,'native settings manual job/scan_run template rows missing'
+            rep_obj=json.loads(row_run[9])
+            rep_obj['job_id']=paused_job_id
+            rep_obj['stage']='inspect'
+            rep_obj['enumeration_complete']=False
+            rep_obj['semantic']={'eligible':4,'assessed':1,'skipped':0,'unresolved':3,'complete':False,'status':'not_assessed','reason':'semantic_assessment_not_run'}
+            rep_obj.pop('schedule_trigger',None)
+            rep_obj['coalesced_triggers']=[{
+                'occurrence_id':'88888888-8888-4888-8888-888888888881',
+                'schedule_key':'library',
+                'config_revision':row_run[6],
+                'scheduled_due_at':'2026-11-18T02:00:00Z',
+                'triggered_at':'2026-11-18T02:00:25Z',
+                'outcome':'coalesced_active',
+                'job_id':paused_job_id,
+                'target_job_state':'paused',
+                'operation_id':'88888888-8888-4888-8888-888888888881',
+                'coalesced_missed_count':0,
+                'missed_due_count':1,
+                'unchecked_window':{
+                    'schedule_key':'library',
+                    'from_at':'2026-11-18T01:59:50Z',
+                    'first_missed_due_at':'2026-11-18T02:00:00Z',
+                    'to_at':'2026-11-18T02:00:25Z',
+                    'missed_due_count':1,
+                    'coalesced_missed_count':0,
+                    'reason':'unobserved_poll_gap',
+                },
+            }]
+            rep_bytes=json.dumps(rep_obj).encode('utf-8')
+            conn.execute(
+                "INSERT INTO jobs(job_id,kind,state,parent_id,upload_id,scope,config_revision,permissions_revisions,attempt_generation,cancel_requested,error,result,revision) VALUES(?,?,?,?,?,?,?,?,1,0,'',?,1)",
+                (paused_job_id,row_job[0],'paused',row_job[1],row_job[2],row_job[3],row_job[4],row_job[5],rep_bytes)
+            )
+            conn.execute(
+                "INSERT INTO scan_runs(job_id,principal_id,auth_kind,scope_hash,target_set_id,requested_scope,effective_policy,config_revision,permissions_revisions,stage,enum_version_ordinal,enum_after_path,enum_after_region,enumeration_complete,next_item_ordinal,denominator,report,captured_at,started_at,elapsed_ms,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'inspect',0,'','',0,1,?,?,?,NULL,0,?)",
+                (paused_job_id,row_run[0],row_run[1],'paused-coalesced-scope',row_run[3],row_run[4],row_run[5],row_run[6],row_run[7],row_run[8],rep_bytes,row_run[10],row_run[11])
+            )
+            conn.commit()
         product.start()
+
+        post_start_cfg=product.data('GET','/api/v1/configuration',client=owner)
+        post_start_maint=post_start_cfg.get('configuration',{}).get('maintenance',{})
+        post_start_proj_maint=(post_start_cfg.get('configuration',{}).get('projects',{}).get(project) or {}).get('maintenance',{})
+        proof['settings_restart_schedule_diagnostic']={
+            'seeded_schedule_key':'library',
+            'seeded_next_due_at':seeded_next_due_at,
+            'seeded_mode':row_sched[2],
+            'seeded_interval_seconds':row_sched[3],
+            'seeded_config_revision':row_sched[4],
+            'effective_configuration':{
+                'config_revision':post_start_cfg.get('config_revision'),
+                'scope':post_start_maint.get('scope'),
+                'project_ids':post_start_maint.get('project_ids'),
+                'missed_runs':post_start_maint.get('missed_runs'),
+                'depth':post_start_maint.get('depth'),
+                'schedule':post_start_maint.get('schedule'),
+                'project_maintenance':{
+                    'depth':post_start_proj_maint.get('depth'),
+                    'has_schedule_override':'schedule' in post_start_proj_maint,
+                },
+            },
+            'matched_occurrence':None,
+            'library_schedule_status':None,
+            'scheduled_job_state':None,
+        }
+        scheduled_job_id=None
+        scheduled_job_completed=False
+        s_deadline=time.monotonic()+60
+        while time.monotonic()<s_deadline:
+            st_sched=product.data('GET','/api/v1/status',client=owner)['scheduler']
+            lib_sched_row=next((s for s in (st_sched.get('schedules') or []) if isinstance(s,dict) and s.get('schedule_key')=='library'),None)
+            if lib_sched_row is not None:
+                proof['settings_restart_schedule_diagnostic']['library_schedule_status']={
+                    'schedule_key':lib_sched_row.get('schedule_key'),
+                    'mode':lib_sched_row.get('mode'),
+                    'interval_seconds':lib_sched_row.get('interval_seconds'),
+                    'cron':lib_sched_row.get('cron'),
+                    'timezone':lib_sched_row.get('timezone'),
+                    'config_revision':lib_sched_row.get('config_revision'),
+                    'next_due_at':lib_sched_row.get('next_due_at'),
+                    'last_outcome':lib_sched_row.get('last_outcome'),
+                    'reason':lib_sched_row.get('reason'),
+                }
+            matched_occ=next(
+                (
+                    r for r in (st_sched.get('recent_coalesced') or [])
+                    if isinstance(r,dict) and r.get('schedule_key')=='library' and r.get('scheduled_due_at')==seeded_next_due_at
+                ),
+                None,
+            )
+            if matched_occ is not None:
+                unc=matched_occ.get('unchecked_window') if isinstance(matched_occ.get('unchecked_window'),dict) else {}
+                proof['settings_restart_schedule_diagnostic']['matched_occurrence']={
+                    'occurrence_id':matched_occ.get('occurrence_id'),
+                    'schedule_key':matched_occ.get('schedule_key'),
+                    'config_revision':matched_occ.get('config_revision'),
+                    'scheduled_due_at':matched_occ.get('scheduled_due_at'),
+                    'triggered_at':matched_occ.get('triggered_at'),
+                    'outcome':matched_occ.get('outcome'),
+                    'job_id':matched_occ.get('job_id'),
+                    'target_job_state':matched_occ.get('target_job_state'),
+                    'coalesced_missed_count':matched_occ.get('coalesced_missed_count'),
+                    'missed_due_count':matched_occ.get('missed_due_count'),
+                    'unchecked_reason':unc.get('reason'),
+                }
+                occ_outcome=matched_occ.get('outcome')
+                occ_job_id=matched_occ.get('job_id')
+                if occ_outcome!='triggered' or not occ_job_id:
+                    raise AssertionError(f'native settings post-restart library schedule occurrence outcome={occ_outcome!r} job_id={occ_job_id!r}')
+                scheduled_job_id=occ_job_id
+                sj=product.data('GET',f'/api/v1/jobs/{scheduled_job_id}',client=owner)
+                proof['settings_restart_schedule_diagnostic']['scheduled_job_state']=sj.get('state')
+                if sj.get('state')=='completed':
+                    scheduled_job_completed=True
+                    break
+            time.sleep(0.05)
+        assert scheduled_job_id and scheduled_job_completed,'native settings post-restart coalesced scheduled scan job did not complete'
+
         policy_restart_probe=work/'probe-policy-settings-restart.js'
         policy_restart_probe.write_text(r"""
         const c=POLICY_SETTINGS_CONSTANTS,rows=[];let done=false;
@@ -1002,8 +1219,9 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         const settle=()=>new Promise(r=>setTimeout(r,50));
         try{
           await wait(()=>window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND'&&document.querySelector('.service-state[data-state="verified"]'),'native verified settings after daemon restart');
-          await wait(()=>byTestId('project-effective-schedule'),'project effective schedule after daemon restart');
+          await wait(()=>byTestId('project-effective-schedule')&&byTestId('scheduler-status-banner'),'project effective schedule after daemon restart');
           record('settings.restart.project-inherits-library-after-daemon-restart',byTestId('project-effective-schedule').textContent.includes('서재 기본 일정 상속')&&byTestId('project-effective-schedule').textContent.includes('1800초')&&byTestId('project-depth-override-checkbox').disabled===true&&byTestId('project-effective-depth').textContent.includes('deep_semantic'));
+          record('settings.restart.controlled-seeded-scheduler-banner-recent-coalesced-and-unchecked',byTestId('scheduler-status-banner').textContent.includes('coalesced_missed_count=2')&&byTestId('scheduler-status-banner').textContent.includes('service_stopped'));
 
           // Update library schedule after daemon restart and confirm reset project follows the new library schedule
           setSelect(byTestId('maintenance-scope-selector'),'');
@@ -1022,12 +1240,31 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
           document.querySelector('a[href="/settings/retention"]').click();
           await wait(()=>byTestId('retention-input-backups'),'retention screen after daemon restart');
           record('settings.restart.retention-persisted-after-daemon-restart',byTestId('retention-input-backups').value==='14d'&&byTestId('retention-auto-purge-checkbox').checked===false);
+
+          // Navigate to /maintenance -> /maintenance/jobs/<scheduled_job_id> to verify post-restart coalesced scheduled scan report from controlled-seeded due advance
+          document.querySelector('a[href="/maintenance"]').click();
+          await wait(()=>Array.from(document.querySelectorAll('button.link')).some(b=>b.textContent?.trim()===c.scheduledJobId),'maintenance scheduled job link');
+          Array.from(document.querySelectorAll('button.link')).find(b=>b.textContent?.trim()===c.scheduledJobId).click();
+          await wait(()=>location.pathname===`/maintenance/jobs/${c.scheduledJobId}`&&byTestId('scan-schedule-trigger')&&byTestId('scan-unchecked-window')&&document.querySelector('section[aria-label="전체 스캔 보고서"] [data-testid="scan-unchecked-window"]'),'scheduled job report screen');
+          const jobTrig=document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-schedule-trigger"]').textContent;
+          const jobUnc=document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-unchecked-window"]').textContent;
+          const repUnc=document.querySelector('section[aria-label="전체 스캔 보고서"] [data-testid="scan-unchecked-window"]').textContent;
+          record('settings.restart.controlled-seeded-scheduled-scan-trigger-and-unchecked-window',jobTrig.includes('schedule_key=library')&&jobTrig.includes('outcome=triggered')&&jobTrig.includes('coalesced_missed_count=2')&&jobTrig.includes('missed_due_count=3')&&jobUnc.includes('reason=service_stopped')&&repUnc.includes('reason=service_stopped'));
+
+          // Navigate to /maintenance -> /maintenance/jobs/<paused_job_id> to verify inserted paused-coalesced incomplete-coverage presentation
+          Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.includes('관리 목록으로')).click();
+          await wait(()=>Array.from(document.querySelectorAll('button.link')).some(b=>b.textContent?.trim()===c.pausedJobId),'maintenance paused job link');
+          Array.from(document.querySelectorAll('button.link')).find(b=>b.textContent?.trim()===c.pausedJobId).click();
+          await wait(()=>location.pathname===`/maintenance/jobs/${c.pausedJobId}`&&byTestId('scan-schedule-trigger')&&byTestId('scan-unchecked-window'),'paused coalesced job report screen');
+          const pausedSec=document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"]').textContent;
+          record('settings.restart.controlled-seeded-paused-coalesced-incomplete-and-unobserved-gap',pausedSec.includes('상태 paused')&&pausedSec.includes('원래 실행: 수동 스캔')&&pausedSec.includes('원래 실행 미점검 구간 없음(원래 수동/정시 시작)')&&pausedSec.includes('병합된 정기 일정 발생')&&pausedSec.includes('outcome=coalesced_active')&&pausedSec.includes('target_job_state=paused')&&pausedSec.includes('reason=unobserved_poll_gap'));
         }catch(error){rows.push({name:'settings.restart.probe-failed',status:'fail',detail:{message:String(error)}});}
         done=true;await report();
-        """.replace('POLICY_SETTINGS_CONSTANTS',json.dumps({'project':project})))
+        """.replace('POLICY_SETTINGS_CONSTANTS',json.dumps({'project':project,'scheduledJobId':scheduled_job_id,'pausedJobId':paused_job_id})))
         app_restart=launch(['--reader','--reader-port','9271','--reader-path',f'/settings/maintenance?project={project}','--reader-probe',str(policy_restart_probe),'--reader-close-on-done'],'150s')
         restart_rows=final_report(app_restart.pid,140)
         proof['settings_restart_probe_rows']=restart_rows
+        proof['settings_schedule_seed_mode']='controlled_sqlite_seeded_due_advance_and_inserted_paused_coalesced_records'
         assert restart_rows is not None,'native policy settings restart final report missing'
         restart_failed=[r for r in restart_rows if r['status']!='pass']
         assert not restart_failed,json.dumps(restart_failed,ensure_ascii=False)[:1200]
@@ -1035,7 +1272,7 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         restart_observations=json.loads((state/f'native-call-observations-{app_restart.pid}.json').read_text())
         restart_operations={row['operation'] for row in restart_observations}
         assert {'configurationView','configurationPlan','configurationPlanCommit'}<=restart_operations,'actual policy settings restart facade calls missing'
-        proof['cases'].append({'kind':'TASK-009-01 actual native Maintenance & Retention policy configuration (including post-daemon-restart inheritance)','input_method':'trusted-host DOM value/events/click; browser owns OS keyboard/touch proof','probe_rows':[r['name'] for r in rows],'restart_probe_rows':[r['name'] for r in restart_rows],'operations':sorted(operations|restart_operations),'daemon_restarted':True})
+        proof['cases'].append({'kind':'TASK-009-01/02 native Maintenance & Retention policy configuration and controlled-seeded post-restart schedule/coalesced/paused presentation (not natural elapsed wall-clock stop timing)','input_method':'trusted-host DOM value/events/click; browser owns OS keyboard/touch proof','schedule_seed_mode':'controlled_sqlite_seeded_due_advance_and_inserted_paused_coalesced_records','probe_rows':[r['name'] for r in rows],'restart_probe_rows':[r['name'] for r in restart_rows],'operations':sorted(operations|restart_operations),'daemon_restarted':True})
         if STAGES=={'settings'}:
             proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone Policy settings campaign'} for s in sorted(ALL_STAGES)]
 

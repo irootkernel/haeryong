@@ -193,7 +193,7 @@ D-09 makes one selected result directory, with any number of HTML pages and supp
 
 **Primary work:** [TASK-006-06](../tasks/EPIC-006/TASK-006-06.md); [TASK-009-06](../tasks/EPIC-009/TASK-009-06.md)  
 **Early / additional work:** [TASK-002-02](../tasks/EPIC-002/TASK-002-02.md); [TASK-002-06](../tasks/EPIC-002/TASK-002-06.md); [TASK-005-05](../tasks/EPIC-005/TASK-005-05.md); [TASK-006-01](../tasks/EPIC-006/TASK-006-01.md). Early/additional contribution; full scenario still requires its primary production evidence.
-**Status:** not_run
+**Status:** not_run (whole scenario pending `TASK-009-03`..`06` and Stage C; [scheduled configuration evidence](scheduled-configuration.md#task-009-02-durable-schedules-and-missed-run-coalescing) records the accepted `TASK-009-02` durable schedule/occurrence persistence across daemon stop/restart, `coalesce_one` missed-run reconciliation and non-overlapping active-scope deduplication contribution)
 
 - **Given:** Durable job at dispatch/result/application boundaries.
 - **When:** Close clients, kill/restart daemon, cancel and simulate unknown provider outcome.
@@ -204,7 +204,7 @@ D-09 makes one selected result directory, with any number of HTML pages and supp
 **Original acceptance requirement:** Test coalescing of missed/overlapping runs, configured scope and limits, and expired login or exhausted allowance. Local functions remain usable, unfinished AI work stays visible, and no unapproved billable or provider fallback occurs.
 
 **Primary work:** [TASK-006-03](../tasks/EPIC-006/TASK-006-03.md); [TASK-009-03](../tasks/EPIC-009/TASK-009-03.md)  
-**Status:** not_run
+**Status:** not_run (whole scenario pending `TASK-009-03`..`06` and Stage C; [scheduled configuration evidence](scheduled-configuration.md#task-009-02-durable-schedules-and-missed-run-coalescing) records the accepted `TASK-009-02` missed/overlapping run coalescing, unchecked-window reporting, working manual scan coexistence and zero idle timer-holding provider processes contribution)
 
 - **Given:** Configured budget and schedules plus controllable auth/quota failures.
 - **When:** Advance fake clock, overlap requests, exhaust attempts and expire login.
@@ -255,7 +255,7 @@ D-09 makes one selected result directory, with any number of HTML pages and supp
 **Original acceptance requirement:** Change schedule, automatic-action category, and retention settings without rebuilding. Persist them across restart, expose the effective values through UI and CLI, reject invalid configuration, and support manual-only and keep-indefinitely modes.
 
 **Primary work:** [TASK-009-01](../tasks/EPIC-009/TASK-009-01.md)  
-**Status:** not_run (whole scenario pending Stage C scheduled runtime execution in `TASK-009-02`..`06`; [Task01 delivered configuration evidence](scheduled-configuration.md) records the accepted `TASK-009-01` HTTP/CLI/browser/native schedule, override reset-to-inherit, category and retention configuration, invalid-input rejection, restart persistence and passing canonical `make test` common gate)
+**Status:** not_run (whole scenario pending Stage C scheduled runtime execution in `TASK-009-03`..`06`; [scheduled configuration evidence](scheduled-configuration.md) records the accepted `TASK-009-01` HTTP/CLI/browser/native schedule, override reset-to-inherit, category and retention configuration, invalid-input rejection, restart persistence and passing canonical `make test` common gate, plus the accepted `TASK-009-02` durable interval/calendar/IANA-timezone/DST schedule evaluation, `coalesce_one` missed-run coalescing and HTTP/CLI/browser/native status/report delivery)
 
 - **Given:** Effective configuration revision and implemented policy controls.
 - **When:** Change valid/invalid schedule, action and retention settings via different clients, then restart.

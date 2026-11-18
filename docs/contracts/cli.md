@@ -50,7 +50,7 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong daemon run | Foreground Go service using validated profile settings |
 | haeryong service install/start/stop/status | Local OS service operation by the owner; user service by default |
 | haeryong doctor | Check identity, single listener/private HTTPS proxy, DB/schema, source availability, provider capabilities and configured origins |
-| haeryong status --json | Redacted service/provider/backup composed status |
+| haeryong status --json | Redacted service/provider/scheduler/backup composed status (including closed `scheduler` availability, pause state, `schedules`, `recent_coalesced`, and `unchecked_windows`) |
 | haeryong auth pair list/approve/reject | First local bootstrap or an existing owner session; verify exact comparison code |
 | haeryong auth sessions list/revoke | Owner-authorized device/session management |
 | haeryong auth grant create/revoke | Owner-authenticated local CLI/IPC issues/rotates/revokes scoped credentials. --workflow-binding ID reuses a server-allocated remembered binding/principal; a new workflow allocates one. Trusted launchers derive requested scope automatically from remembered choices, without handing the owner bearer to the agent |
@@ -79,7 +79,7 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong assessments list --version ID | Published history, captured_at and applicable target/scope/coverage; --coverage-set ID follows the cursor required-unit view with each outcome/reason/assessment linkage |
 | haeryong jobs list/show/cancel/resume | Inspect/cancel/reconcile; resume carries current job ETag and any explicit uncertain-attempt retry decision |
 | haeryong operations show OPERATION_ID | Query the original principal's receipt before retrying |
-| haeryong scan --project ID --depth change-focused | Scoped manual scan; owner or a workflow scope scan.request derived from remembered authorized work, no separate grant prompt or budget/disclosure expansion |
+| haeryong scan --project ID --depth change-focused | Scoped manual scan (`haeryong jobs show JOB_ID` and `haeryong scan report JOB_ID` inspect a scan job and its maintenance report, including `schedule_trigger`, `coalesced_triggers` and `unchecked_window`); owner or a workflow scope scan.request derived from remembered authorized work, no separate grant prompt or budget/disclosure expansion |
 | haeryong findings list/approve/reject | Exact finding context and individual precondition |
 | haeryong overlays undo ID --if-match ETAG | Reverse only a still-compatible applied overlay |
 | haeryong config show/plan/apply/export/import | Same authoritative validator/revision/plan flow as UI; export is a redacted configuration snapshot |

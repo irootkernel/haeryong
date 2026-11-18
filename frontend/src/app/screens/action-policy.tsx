@@ -24,6 +24,7 @@ import {
   effectiveMaintenancePolicy,
   readSchedulerStatus,
   reconcileActionPolicyDraft,
+  scheduleTriggerOutcomeLabel,
   setScheduleMode,
 } from "./action-policy-state.ts";
 import type {
@@ -358,11 +359,78 @@ export function ActionPolicySettings({
         {projectId ? "프로젝트 " + projectId + " · 서재 정책보다 넓힐 수 없습니다." : "서재 기본 정책"} · 리비전{" "}
         <span data-testid="maintenance-config-revision">{view?.config_revision ?? "확인 필요"}</span>
       </p>
-      <p data-testid="scheduler-status-banner">
-        정책 변경은 원본 게시·개인 Review·새 출처 공개를 승인하지 않습니다. 일정 실행은 아직 제공하지 않습니다 (스케줄러 상태:{" "}
-        <code>{scheduler.available ? "available" : scheduler.reason ?? "feature_not_ready"}</code> — 일정 설정은 구성 리비전에 저장되나 스케줄러가
-        활성화될 때까지 자동 실행되지 않으며, 수동 정비는 언제든 실행할 수 있습니다).
-      </p>
+      <div data-testid="scheduler-status-banner">
+        <p>
+          정책 변경은 원본 게시·개인 Review·새 출처 공개를 승인하지 않습니다. 스케줄러 상태:{" "}
+          <code>{scheduler.available ? (scheduler.paused ? "paused" : "available") : (scheduler.reason ?? "feature_not_ready")}</code>
+          {" · "}사유: <code>{scheduler.reason ?? "none"}</code>
+          {" · "}일시 중지: <code>{String(scheduler.paused)}</code>
+          {" · "}다음 예정 실행: <code>{scheduler.next_due_at ?? "없음(manual/보류)"}</code>
+          {" · "}마지막 점검: <code>{scheduler.last_checked_at ?? "미기록"}</code>.
+          {scheduler.paused
+            ? " 복원 보류(recovery_hold_pending_review) 검토 전까지 정기 일정 실행이 일시 중지됩니다. 보호 복원 시 서재 및 프로젝트 일정 재정의는 모두 수동(manual)으로 초기화되므로, 서재 일정을 다시 활성화한 뒤에도 기존 프로젝트 일정 재정의는 개별 재설정 또는 상속 복귀(schedule: null) 전까지 수동(manual) 상태로 유지됩니다."
+            : " 정기 일정은 구성된 주기/캘린더(coalesce_one)에 따라 실행되며, 보호 복원 후에는 프로젝트별 수동(manual) 재정의가 개별 재설정 또는 상속 복귀(schedule: null) 전까지 유지됩니다. 수동 정비는 언제든 실행할 수 있습니다."}
+        </p>
+        {scheduler.recent_coalesced.length > 0 && (
+          <div data-testid="scheduler-recent-coalesced">
+            <p>최근 병합 일정 경계({scheduler.recent_coalesced.length}건):</p>
+            <ul>
+              {scheduler.recent_coalesced.map((c) => {
+                const hasJob = typeof c.job_id === "string" && c.job_id.trim() !== "";
+                return (
+                  <li key={c.occurrence_id}>
+                    <code>{c.schedule_key}</code> · {scheduleTriggerOutcomeLabel(c.outcome, hasJob)} · outcome=
+                    <code>{c.outcome}</code> · coalesced_missed_count=
+                    <code>{c.coalesced_missed_count}</code> · missed_due_count=<code>{c.missed_due_count}</code> · due=
+                    <code>{c.scheduled_due_at}</code>
+                    {c.unchecked_window ? (
+                      <>
+                        {" · "}unchecked_reason=<code>{c.unchecked_window.reason}</code> ({c.unchecked_window.from_at} ~{" "}
+                        {c.unchecked_window.to_at}, first_missed_due_at={c.unchecked_window.first_missed_due_at})
+                      </>
+                    ) : null}
+                    {hasJob ? (
+                      <>
+                        {" · "}대상 작업:{" "}
+                        <button
+                          type="button"
+                          className="link"
+                          onClick={() => navigate(`/maintenance/jobs/${encodeURIComponent(c.job_id!)}`)}
+                        >
+                          {c.job_id}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {" · "}대상 작업: <span>대상 작업 없음(job 미생성)</span>
+                      </>
+                    )}
+                    {c.target_job_state ? (
+                      <>
+                        {" · "}target_job_state=<code>{c.target_job_state}</code>
+                        {c.target_job_state === "paused"
+                          ? " (대상 스캔 일시 정지됨 — 완료된 평가 커버리지를 뜻하지 않음)"
+                          : ""}
+                      </>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+        <p data-testid="scheduler-unchecked-windows">
+          미점검 구간({scheduler.unchecked_windows.length}건):{" "}
+          {scheduler.unchecked_windows.length === 0
+            ? "기록된 미점검 구간 없음"
+            : scheduler.unchecked_windows
+                .map(
+                  (w) =>
+                    `${w.schedule_key ? `${w.schedule_key}: ` : ""}${w.reason} (${w.from_at} ~ ${w.to_at}, first_missed_due_at=${w.first_missed_due_at}, missed_due_count=${w.missed_due_count}, coalesced_missed_count=${w.coalesced_missed_count})`,
+                )
+                .join(" · ")}
+        </p>
+      </div>
 
       <div className="form-row">
         <label>
@@ -834,7 +902,17 @@ export function ActionPolicySettings({
           {plan.impact.maintenance_schedule && (
             <p data-testid="preview-schedule-impact">
               일정 영향: <code>{plan.impact.maintenance_schedule.effective_timing}</code> (스케줄러:{" "}
-              <code>{plan.impact.maintenance_schedule.reason}</code>)
+              <code>
+                {plan.impact.maintenance_schedule.scheduler_available
+                  ? "available"
+                  : (plan.impact.maintenance_schedule.reason ?? "feature_not_ready")}
+              </code>
+              {plan.impact.maintenance_schedule.reason ? (
+                <>
+                  {" · "}사유: <code>{plan.impact.maintenance_schedule.reason}</code>
+                </>
+              ) : null}
+              )
             </p>
           )}
           {plan.impact.maintenance_policy && (

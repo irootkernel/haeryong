@@ -84,4 +84,20 @@ The separate [assembled gate](../testing/epic-008-maintenance-gate.md) records
 EPIC-008 completion after actual overall acceptance. Member proof keeps its
 original scope and establishes no physical-device qualification.
 
+[TASK-009-01](EPIC-009/TASK-009-01.md) is `done` under delegated member acceptance
+and committed at `f4235b6725c8c09c52286dd05b37dc57d3bfcd3a`.
+[TASK-009-02](EPIC-009/TASK-009-02.md) is `done` under delegated member
+acceptance at SQLite schema revision 28 (on base
+`f4235b6725c8c09c52286dd05b37dc57d3bfcd3a`); its focused Go/contract/browser/E2E/native
+checks, controlled real-daemon registration replay, passing canonical
+`make test KEEP_GOING=1` common gate (`15` commands, `1,619` selected Go `It`
+cases + `6` suite hooks, `373` Python cases including `T00902` E2E in `193.7s`
+on the frozen `T02-RESULT-C03` source, distinct from the subsequent factual-only
+documentation overlay), four-role independent confirmation, `6/6` original Task
+Goal `achieved` assessment and preserved historical failures/limits are recorded
+in [scheduled configuration evidence](../testing/scheduled-configuration.md#task-009-02-durable-schedules-and-missed-run-coalescing).
+Its normal completion commit and native finalization precede `TASK-009-03`;
+`TASK-009-03` through `TASK-009-06`, Stage C and Master's overall Epic
+acceptance remain future.
+
 The [execution protocol](../execution-protocol.md) owns the shared definition of done and evidence semantics. Each task contains its unique checks; acceptance IDs indicate contribution until the complete owning-stage scenario passes.

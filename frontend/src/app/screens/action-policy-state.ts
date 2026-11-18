@@ -1,4 +1,10 @@
-import type {ConfigurationPlanView, ConfigurationView} from "../../client/types.ts";
+import type {
+  ConfigurationPlanView,
+  ConfigurationView,
+  MaintenanceScheduleState,
+  ScheduleTriggerReport,
+  ScheduleUncheckedWindow,
+} from "../../client/types.ts";
 
 export const ACTION_CATEGORIES = ["backlink_index_repair", "related_explanation", "topic_assignment", "freshness_assessment"] as const;
 export type ActionCategory = typeof ACTION_CATEGORIES[number];
@@ -64,7 +70,13 @@ export interface EffectiveMaintenancePolicy {
 
 export interface SchedulerStatusSummary {
   available: boolean;
+  paused: boolean;
   reason: string | null;
+  last_checked_at: string | null;
+  next_due_at: string | null;
+  schedules: MaintenanceScheduleState[];
+  recent_coalesced: ScheduleTriggerReport[];
+  unchecked_windows: ScheduleUncheckedWindow[];
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -543,8 +555,47 @@ export function effectiveMaintenancePolicy(view: ConfigurationView, draft: Actio
 export function readSchedulerStatus(statusPayload: unknown): SchedulerStatusSummary {
   const root = record(statusPayload);
   const sched = record(root.scheduler);
+  const available = sched.available === true;
+  const paused = sched.paused === true;
+  const reason =
+    typeof sched.reason === "string"
+      ? sched.reason
+      : available
+        ? null
+        : "feature_not_ready";
   return {
-    available: sched.available === true,
-    reason: typeof sched.reason === "string" ? sched.reason : "feature_not_ready",
+    available,
+    paused,
+    reason,
+    last_checked_at: typeof sched.last_checked_at === "string" ? sched.last_checked_at : null,
+    next_due_at: typeof sched.next_due_at === "string" ? sched.next_due_at : null,
+    schedules: Array.isArray(sched.schedules) ? (sched.schedules as MaintenanceScheduleState[]) : [],
+    recent_coalesced: Array.isArray(sched.recent_coalesced)
+      ? (sched.recent_coalesced as ScheduleTriggerReport[])
+      : [],
+    unchecked_windows: Array.isArray(sched.unchecked_windows)
+      ? (sched.unchecked_windows as ScheduleUncheckedWindow[])
+      : [],
   };
+}
+
+export function scheduleTriggerOutcomeLabel(outcome: string, hasJob: boolean): string {
+  switch (outcome) {
+    case "coalesced_active":
+      return "진행 중/일시 정지된 동일 범위 스캔에 병합 (coalesced_active)";
+    case "triggered":
+      return hasJob
+        ? "미실행 경계 병합 후 새 스캔 시작 (triggered)"
+        : "정기 일정 실행 기록됨 (작업 미생성, triggered)";
+    case "skipped_empty_scope":
+      return "선택된 대상 프로젝트 없음으로 건너뜀 (작업 미생성, skipped_empty_scope)";
+    case "skipped_no_targets":
+      return "유효한 스캔 대상 없음으로 건너뜀 (작업 미생성, skipped_no_targets)";
+    case "paused_recovery_hold":
+      return "복원 보류(recovery_hold)로 일시 중지됨 (작업 미생성, paused_recovery_hold)";
+    case "failed_admission":
+      return "스캔 접수 실패로 중단됨 (작업 미생성, failed_admission)";
+    default:
+      return `정기 일정 처리 결과 확인 필요 (작업 미생성, ${outcome || "unknown"})`;
+  }
 }

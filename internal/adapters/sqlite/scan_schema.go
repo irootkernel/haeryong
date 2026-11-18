@@ -29,12 +29,22 @@ CREATE TABLE maintenance_intents(job_id TEXT PRIMARY KEY REFERENCES jobs(job_id)
 CREATE INDEX maintenance_intents_by_scan_item ON maintenance_intents(scan_job_id,item_id);
 `
 
+const scheduleMigration = `
+CREATE TABLE maintenance_schedules(schedule_key TEXT PRIMARY KEY, scope_kind TEXT NOT NULL CHECK(scope_kind IN ('library','project')), project_id TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL CHECK(mode IN ('manual','interval','calendar')), interval_seconds INTEGER NOT NULL DEFAULT 0, cron_expr TEXT NOT NULL DEFAULT '', timezone TEXT NOT NULL DEFAULT 'UTC', coalesce_policy TEXT NOT NULL DEFAULT 'coalesce_one' CHECK(coalesce_policy IN ('coalesce_one')), spec_hash TEXT NOT NULL, config_revision INTEGER NOT NULL, effective_policy_json BLOB NOT NULL, basis_at TEXT NOT NULL, next_due_at TEXT NOT NULL DEFAULT '', last_checked_at TEXT NOT NULL DEFAULT '', last_triggered_at TEXT NOT NULL DEFAULT '', last_occurrence_id TEXT NOT NULL DEFAULT '', last_job_id TEXT NOT NULL DEFAULT '', last_outcome TEXT NOT NULL DEFAULT '', last_coalesced_count INTEGER NOT NULL DEFAULT 0, unchecked_from_at TEXT NOT NULL DEFAULT '', first_missed_due_at TEXT NOT NULL DEFAULT '', unchecked_to_at TEXT NOT NULL DEFAULT '', missed_due_count INTEGER NOT NULL DEFAULT 0, unchecked_reason TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL);
+CREATE TABLE schedule_occurrences(occurrence_id TEXT PRIMARY KEY, schedule_key TEXT NOT NULL, config_revision INTEGER NOT NULL, scheduled_due_at TEXT NOT NULL, triggered_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('triggered','coalesced_active','skipped_empty_scope','skipped_no_targets','skipped_no_match_within_horizon','paused_recovery_hold','failed_admission')), reason TEXT NOT NULL DEFAULT '', job_id TEXT NOT NULL DEFAULT '', operation_id TEXT NOT NULL DEFAULT '', coalesced_missed_count INTEGER NOT NULL DEFAULT 0, missed_due_count INTEGER NOT NULL DEFAULT 1, unchecked_from_at TEXT NOT NULL DEFAULT '', first_missed_due_at TEXT NOT NULL DEFAULT '', unchecked_to_at TEXT NOT NULL DEFAULT '', unchecked_reason TEXT NOT NULL DEFAULT '', trigger_json BLOB NOT NULL, UNIQUE(schedule_key, scheduled_due_at, config_revision));
+CREATE INDEX schedule_occurrences_by_time ON schedule_occurrences(triggered_at DESC, occurrence_id DESC);
+`
+
 func (s *Store) validateScanDeclarations(ctx context.Context) error {
 	return s.validateDDL(ctx, scanMigration, "scan")
 }
 
 func (s *Store) validateMaintenanceDeclarations(ctx context.Context) error {
 	return s.validateDDL(ctx, maintenanceMigration, "maintenance")
+}
+
+func (s *Store) validateScheduleDeclarations(ctx context.Context) error {
+	return s.validateDDL(ctx, scheduleMigration, "schedule")
 }
 
 func (s *Store) validateDDL(ctx context.Context, ddl, label string) error {

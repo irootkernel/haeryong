@@ -122,12 +122,15 @@ async page => {
     );
     record("maintenance.s07-retry-recovers-form", true);
 
-    // 1. Honest scheduler banner (feature_not_ready)
+    // 1. Active scheduler banner with real post-restart recent_coalesced & unchecked_windows
     currentStage = "maintenance.banner";
     const bannerText = await page.locator('[data-testid="scheduler-status-banner"]').innerText();
     record(
       "maintenance.honest-scheduler-banner",
-      bannerText.includes("feature_not_ready") && bannerText.includes("수동 정비"),
+      bannerText.includes("available") &&
+        bannerText.includes("service_stopped") &&
+        bannerText.includes("coalesced_missed_count=2") &&
+        bannerText.includes("수동 정비"),
       { bannerText }
     );
 
@@ -148,8 +151,8 @@ async page => {
     const schedImpactText = await page.locator('[data-testid="preview-schedule-impact"]').innerText();
     record(
       "maintenance.library-preview-impact",
-      schedImpactText.includes("saved_inactive_until_scheduler_enabled") &&
-        schedImpactText.includes("feature_not_ready"),
+      schedImpactText.includes("future_only_recompute") &&
+        schedImpactText.includes("available"),
       { schedImpactText }
     );
     record(
@@ -1323,6 +1326,371 @@ async page => {
       await page.unroute("**/api/v1/operations/*", retUncertainOpHandler);
     }
 
+    // 9. TASK-009-02 (EEP-T02-01): Real manual scan vs real post-restart coalesced scheduled scan on /maintenance & /maintenance/jobs/<id>,
+    //    plus controlled page.route observations for paused-coalesced incomplete coverage, on-time unchecked_window=null, and recovery_hold_pending_review banner.
+    currentStage = "maintenance.t00902-scheduled-and-manual-jobs";
+    await page.goto(c.base + "/maintenance");
+    await page.waitForFunction(
+      () =>
+        document.querySelector('[aria-label="관리 및 발견 항목"]') !== null &&
+        Array.from(document.querySelectorAll("button")).some(b => b.textContent?.includes("수동 스캔 준비")),
+      null,
+      { timeout: 15000 }
+    );
+    const openScanBtn = page.locator("button", { hasText: "수동 스캔 준비" });
+    await openScanBtn.focus();
+    await openScanBtn.press("Enter");
+    await page.locator('dialog[aria-labelledby="maintenance-scan-title"]').waitFor({ timeout: 15000 });
+    const allProjCheckbox = page.locator('dialog[aria-labelledby="maintenance-scan-title"] input[type="checkbox"]').first();
+    await allProjCheckbox.check();
+    const submitScanBtn = page.locator('dialog[aria-labelledby="maintenance-scan-title"] button[type="submit"]');
+    await page.waitForFunction(
+      () => {
+        const btn = document.querySelector('dialog[aria-labelledby="maintenance-scan-title"] button[type="submit"]');
+        return btn && !btn.disabled;
+      },
+      null,
+      { timeout: 15000 }
+    );
+    await submitScanBtn.focus();
+    await submitScanBtn.press("Enter");
+    await page.waitForFunction(
+      () => document.querySelector('dialog[aria-labelledby="maintenance-scan-title"] [role="status"] button.link') !== null,
+      null,
+      { timeout: 15000 }
+    );
+    const manualJobLinkBtn = page.locator('dialog[aria-labelledby="maintenance-scan-title"] [role="status"] button.link');
+    const manualJobId = (await manualJobLinkBtn.innerText()).trim();
+    await manualJobLinkBtn.focus();
+    await manualJobLinkBtn.press("Enter");
+    await page.waitForFunction(
+      jobId =>
+        location.pathname === `/maintenance/jobs/${jobId}` &&
+        document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-schedule-trigger"]') !== null &&
+        document.querySelector('section[aria-label="전체 스캔 보고서"] [data-testid="scan-schedule-trigger"]') !== null,
+      manualJobId,
+      { timeout: 20000 }
+    );
+    const manualTriggerText = await page
+      .locator('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-schedule-trigger"]')
+      .innerText();
+    const manualUncheckedCount = await page
+      .locator('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-unchecked-window"]')
+      .count();
+    record(
+      "maintenance.t00902-real-manual-scan-trigger-empty",
+      manualTriggerText.includes("수동 스캔 (정기 일정 트리거 없음)") &&
+        !manualTriggerText.includes("occurrence_id=") &&
+        manualUncheckedCount === 0,
+      { manualJobId, manualTriggerText, manualUncheckedCount }
+    );
+
+    // Navigate to real post-restart coalesced scheduled scan job via /maintenance list keyboard Enter
+    await page.goto(c.base + "/maintenance");
+    await page.waitForFunction(
+      schedId => Array.from(document.querySelectorAll("button.link")).some(b => b.textContent?.trim() === schedId),
+      c.scheduledJobId,
+      { timeout: 15000 }
+    );
+    const schedJobLinkBtn = page.locator("button.link", { hasText: c.scheduledJobId });
+    await schedJobLinkBtn.focus();
+    await schedJobLinkBtn.press("Enter");
+    await page.waitForFunction(
+      schedId =>
+        location.pathname === `/maintenance/jobs/${schedId}` &&
+        document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-schedule-trigger"]') !== null &&
+        document.querySelector('section[aria-label="전체 스캔 보고서"] [data-testid="scan-schedule-trigger"]') !== null,
+      c.scheduledJobId,
+      { timeout: 20000 }
+    );
+    const jobReportTriggerText = await page
+      .locator('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-schedule-trigger"]')
+      .innerText();
+    const jobReportUncheckedText = await page
+      .locator('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-unchecked-window"]')
+      .innerText();
+    const maintReportTriggerText = await page
+      .locator('section[aria-label="전체 스캔 보고서"] [data-testid="scan-schedule-trigger"]')
+      .innerText();
+    const maintReportUncheckedText = await page
+      .locator('section[aria-label="전체 스캔 보고서"] [data-testid="scan-unchecked-window"]')
+      .innerText();
+    record(
+      "maintenance.t00902-real-post-restart-scheduled-scan-report",
+      jobReportTriggerText.includes("schedule_key=library") &&
+        jobReportTriggerText.includes("outcome=triggered") &&
+        jobReportTriggerText.includes("coalesced_missed_count=2") &&
+        jobReportTriggerText.includes("missed_due_count=3") &&
+        jobReportUncheckedText.includes("reason=service_stopped") &&
+        maintReportTriggerText.includes("coalesced_missed_count=2") &&
+        maintReportUncheckedText.includes("reason=service_stopped"),
+      { jobReportTriggerText, jobReportUncheckedText, maintReportTriggerText, maintReportUncheckedText }
+    );
+
+    // Controlled page.route fixture observations:
+    // (a) Paused manual/scheduled job with coalesced_active and incomplete coverage (unobserved_poll_gap) vs on-time (unchecked_window=null),
+    // (b) Paused recovery_hold_pending_review banner on /settings/maintenance with TE-T02P-F13 manual project override note.
+    currentStage = "maintenance.t00902-controlled-fixtures";
+    const pausedJobId = "99999999-9999-4999-8999-999999999991";
+    const onTimeJobId = "99999999-9999-4999-8999-999999999992";
+    let routeFixtureMode = "paused_coalesced";
+    const controlledMaintRoute = async route => {
+      const url = route.request().url();
+      if (url.includes(`/api/v1/jobs/${pausedJobId}/maintenance-report`)) {
+        const origResp = await page.request.get(`${c.base}/api/v1/jobs/${c.scheduledJobId}/maintenance-report`, {
+          headers: { Authorization: `Bearer ${c.token}` },
+        });
+        const origBody = await origResp.json();
+        origBody.data.job_id = pausedJobId;
+        origBody.data.run_snapshot.job_id = pausedJobId;
+        origBody.data.run_snapshot.stage = "inspect";
+        origBody.data.run_snapshot.enumeration_complete = false;
+        origBody.data.run_snapshot.semantic = {
+          eligible: 4,
+          assessed: 1,
+          skipped: 0,
+          unresolved: 3,
+          complete: false,
+          status: "not_assessed",
+          reason: "semantic_assessment_not_run",
+        };
+        delete origBody.data.run_snapshot.schedule_trigger;
+        origBody.data.run_snapshot.coalesced_triggers = [
+          {
+            occurrence_id: "88888888-8888-4888-8888-888888888881",
+            schedule_key: "library",
+            config_revision: 3,
+            scheduled_due_at: "2026-11-18T02:00:00Z",
+            triggered_at: "2026-11-18T02:00:25Z",
+            outcome: "coalesced_active",
+            job_id: pausedJobId,
+            target_job_state: "paused",
+            operation_id: "88888888-8888-4888-8888-888888888881",
+            coalesced_missed_count: 0,
+            missed_due_count: 1,
+            unchecked_window: {
+              schedule_key: "library",
+              from_at: "2026-11-18T01:59:50Z",
+              first_missed_due_at: "2026-11-18T02:00:00Z",
+              to_at: "2026-11-18T02:00:25Z",
+              missed_due_count: 1,
+              coalesced_missed_count: 0,
+              reason: "unobserved_poll_gap",
+            },
+          },
+        ];
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(origBody) });
+        return;
+      }
+      if (url.includes(`/api/v1/jobs/${pausedJobId}`) && !url.includes("/maintenance-report") && !url.includes("/findings") && !url.includes("/members") && !url.includes("/items")) {
+        const origResp = await page.request.get(`${c.base}/api/v1/jobs/${c.scheduledJobId}`, {
+          headers: { Authorization: `Bearer ${c.token}` },
+        });
+        const origBody = await origResp.json();
+        origBody.data.job_id = pausedJobId;
+        origBody.data.state = "paused";
+        origBody.data.result.job_id = pausedJobId;
+        origBody.data.result.stage = "inspect";
+        origBody.data.result.enumeration_complete = false;
+        origBody.data.result.semantic = {
+          eligible: 4,
+          assessed: 1,
+          skipped: 0,
+          unresolved: 3,
+          complete: false,
+          status: "not_assessed",
+          reason: "semantic_assessment_not_run",
+        };
+        delete origBody.data.result.schedule_trigger;
+        origBody.data.result.coalesced_triggers = [
+          {
+            occurrence_id: "88888888-8888-4888-8888-888888888881",
+            schedule_key: "library",
+            config_revision: 3,
+            scheduled_due_at: "2026-11-18T02:00:00Z",
+            triggered_at: "2026-11-18T02:00:25Z",
+            outcome: "coalesced_active",
+            job_id: pausedJobId,
+            target_job_state: "paused",
+            operation_id: "88888888-8888-4888-8888-888888888881",
+            coalesced_missed_count: 0,
+            missed_due_count: 1,
+            unchecked_window: {
+              schedule_key: "library",
+              from_at: "2026-11-18T01:59:50Z",
+              first_missed_due_at: "2026-11-18T02:00:00Z",
+              to_at: "2026-11-18T02:00:25Z",
+              missed_due_count: 1,
+              coalesced_missed_count: 0,
+              reason: "unobserved_poll_gap",
+            },
+          },
+        ];
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(origBody) });
+        return;
+      }
+      if (url.includes(`/api/v1/jobs/${onTimeJobId}/maintenance-report`)) {
+        const origResp = await page.request.get(`${c.base}/api/v1/jobs/${c.scheduledJobId}/maintenance-report`, {
+          headers: { Authorization: `Bearer ${c.token}` },
+        });
+        const origBody = await origResp.json();
+        origBody.data.job_id = onTimeJobId;
+        origBody.data.run_snapshot.job_id = onTimeJobId;
+        origBody.data.run_snapshot.schedule_trigger = {
+          occurrence_id: "88888888-8888-4888-8888-888888888882",
+          schedule_key: "library",
+          config_revision: 3,
+          scheduled_due_at: "2026-11-18T03:00:00Z",
+          triggered_at: "2026-11-18T03:00:01Z",
+          outcome: "triggered",
+          job_id: onTimeJobId,
+          operation_id: "88888888-8888-4888-8888-888888888882",
+          coalesced_missed_count: 0,
+          missed_due_count: 1,
+          unchecked_window: null,
+        };
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(origBody) });
+        return;
+      }
+      if (url.includes(`/api/v1/jobs/${onTimeJobId}`) && !url.includes("/maintenance-report") && !url.includes("/findings") && !url.includes("/members") && !url.includes("/items")) {
+        const origResp = await page.request.get(`${c.base}/api/v1/jobs/${c.scheduledJobId}`, {
+          headers: { Authorization: `Bearer ${c.token}` },
+        });
+        const origBody = await origResp.json();
+        origBody.data.job_id = onTimeJobId;
+        origBody.data.state = "completed";
+        origBody.data.result.job_id = onTimeJobId;
+        origBody.data.result.schedule_trigger = {
+          occurrence_id: "88888888-8888-4888-8888-888888888882",
+          schedule_key: "library",
+          config_revision: 3,
+          scheduled_due_at: "2026-11-18T03:00:00Z",
+          triggered_at: "2026-11-18T03:00:01Z",
+          outcome: "triggered",
+          job_id: onTimeJobId,
+          operation_id: "88888888-8888-4888-8888-888888888882",
+          coalesced_missed_count: 0,
+          missed_due_count: 1,
+          unchecked_window: null,
+        };
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(origBody) });
+        return;
+      }
+      if ((url.includes("/findings") || url.includes("/api/v1/drafts")) && (url.includes(pausedJobId) || url.includes(onTimeJobId))) {
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ data: { items: [], next_cursor: null } }) });
+        return;
+      }
+      if (routeFixtureMode === "recovery_hold" && url.endsWith("/api/v1/status")) {
+        const origResp = await route.fetch();
+        const origBody = await origResp.json();
+        origBody.data.scheduler = {
+          available: true,
+          paused: true,
+          reason: "recovery_hold_pending_review",
+          last_checked_at: "2026-11-18T02:00:00Z",
+          next_due_at: null,
+          schedules: [],
+          recent_coalesced: [
+            {
+              occurrence_id: "88888888-8888-4888-8888-888888888883",
+              schedule_key: "library",
+              config_revision: 3,
+              scheduled_due_at: "2026-11-18T01:00:00Z",
+              triggered_at: "2026-11-18T01:03:00Z",
+              outcome: "skipped_empty_scope",
+              operation_id: "88888888-8888-4888-8888-888888888883",
+              coalesced_missed_count: 2,
+              missed_due_count: 3,
+              unchecked_window: {
+                schedule_key: "library",
+                from_at: "2026-11-18T00:59:00Z",
+                first_missed_due_at: "2026-11-18T01:00:00Z",
+                to_at: "2026-11-18T01:03:00Z",
+                missed_due_count: 3,
+                coalesced_missed_count: 2,
+                reason: "service_stopped",
+              },
+            },
+          ],
+          unchecked_windows: [],
+        };
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(origBody) });
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/v1/**", controlledMaintRoute);
+    try {
+      await page.goto(`${c.base}/maintenance/jobs/${pausedJobId}`);
+      await page.waitForFunction(
+        () =>
+          document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-schedule-trigger"]') !== null &&
+          document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-unchecked-window"]') !== null,
+        null,
+        { timeout: 15000 }
+      );
+      const pausedJobSectionText = await page.locator('section[aria-label="실제 스캔 진행 및 캡처 정책"]').innerText();
+      record(
+        "maintenance.t00902-controlled-paused-coalesced-incomplete-and-unobserved-poll-gap",
+        pausedJobSectionText.includes("상태 paused") &&
+          pausedJobSectionText.includes("원래 실행: 수동 스캔") &&
+          pausedJobSectionText.includes("원래 실행 미점검 구간 없음(원래 수동/정시 시작)") &&
+          pausedJobSectionText.includes("병합된 정기 일정 발생") &&
+          pausedJobSectionText.includes("outcome=coalesced_active") &&
+          pausedJobSectionText.includes("target_job_state=paused") &&
+          pausedJobSectionText.includes("reason=unobserved_poll_gap") &&
+          pausedJobSectionText.includes("false"),
+        { pausedJobSectionText }
+      );
+
+      await page.goto(`${c.base}/maintenance/jobs/${onTimeJobId}`);
+      await page.waitForFunction(
+        () =>
+          document.querySelector('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-unchecked-window"]') !== null,
+        null,
+        { timeout: 15000 }
+      );
+      const onTimeUncheckedText = await page
+        .locator('section[aria-label="실제 스캔 진행 및 캡처 정책"] [data-testid="scan-unchecked-window"]')
+        .innerText();
+      record(
+        "maintenance.t00902-controlled-ontime-unchecked-window-null",
+        onTimeUncheckedText.includes("미점검 구간 없음 (unchecked_window: null)"),
+        { onTimeUncheckedText }
+      );
+
+      routeFixtureMode = "recovery_hold";
+      await page.goto(`${c.base}/settings/maintenance`);
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="scheduler-status-banner"]')?.textContent?.includes("recovery_hold_pending_review"),
+        null,
+        { timeout: 15000 }
+      );
+      const holdBannerText = await page.locator('[data-testid="scheduler-status-banner"]').innerText();
+      const holdRecentText = await page.locator('[data-testid="scheduler-recent-coalesced"]').innerText();
+      const holdRecentJobLinks = await page.locator('[data-testid="scheduler-recent-coalesced"] button.link').count();
+      record(
+        "maintenance.t00902-controlled-recovery-hold-paused-banner-and-f13-note",
+        holdBannerText.includes("paused") &&
+          holdBannerText.includes("recovery_hold_pending_review") &&
+          holdBannerText.includes("schedule: null") &&
+          holdRecentText.includes("최근 병합 일정 경계(1건):") &&
+          holdRecentText.includes("선택된 대상 프로젝트 없음으로 건너뜀 (작업 미생성, skipped_empty_scope)") &&
+          holdRecentText.includes("outcome=skipped_empty_scope") &&
+          holdRecentText.includes("coalesced_missed_count=2") &&
+          holdRecentText.includes("missed_due_count=3") &&
+          holdRecentText.includes("due=2026-11-18T01:00:00Z") &&
+          holdRecentText.includes("unchecked_reason=service_stopped") &&
+          holdRecentText.includes("대상 작업 없음(job 미생성)") &&
+          !holdRecentText.includes("새 스캔 시작") &&
+          holdRecentJobLinks === 0,
+        { holdBannerText, holdRecentText, holdRecentJobLinks }
+      );
+    } finally {
+      await page.unroute("**/api/v1/**", controlledMaintRoute);
+    }
+
     currentStage = "touch.mobile-390x844";
     const touchContext = await page.context().browser().newContext({
       hasTouch: true,
@@ -1400,10 +1768,38 @@ async page => {
         null,
         { timeout: 15000 }
       );
+
+      // Tap navigation to /maintenance -> /maintenance/jobs/<scheduledJobId> -> /settings/maintenance
+      await phone.locator('a[href="/maintenance"]').tap();
+      await phone.waitForFunction(
+        schedId =>
+          location.pathname === "/maintenance" &&
+          Array.from(document.querySelectorAll("button.link")).some(b => b.textContent?.trim() === schedId),
+        c.scheduledJobId,
+        { timeout: 15000 }
+      );
+      await phone.locator("button.link", { hasText: c.scheduledJobId }).tap();
+      await phone.waitForFunction(
+        schedId =>
+          location.pathname === `/maintenance/jobs/${schedId}` &&
+          document.querySelector('[data-testid="scan-schedule-trigger"]') !== null &&
+          document.querySelector('[data-testid="scan-unchecked-window"]') !== null,
+        c.scheduledJobId,
+        { timeout: 15000 }
+      );
+      await phone.locator("button", { hasText: "관리 정책 설정" }).tap();
+      await phone.waitForFunction(
+        () =>
+          location.pathname === "/settings/maintenance" &&
+          document.querySelector('[data-testid="scheduler-status-banner"]') !== null,
+        null,
+        { timeout: 15000 }
+      );
+
       const totalTouchCount = await phone.evaluate(() => window.__trustedTouchStarts || 0);
       record(
         "touch.mobile-390x844-tap-preview-cancel-and-nav",
-        retentionTouchCount >= 2 && totalTouchCount >= 4,
+        retentionTouchCount >= 2 && totalTouchCount >= 7,
         { retentionTouchCount, totalTouchCount, viewport: "390x844", hasTouch: true }
       );
     } finally {

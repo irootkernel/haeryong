@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"haeryong.local/haeryong/internal/application/auth"
@@ -19,10 +20,32 @@ type Worker struct {
 	Store     app.Store
 	Bytes     search.ObjectReader
 	Sources   *source.Service
+	Scheduler *Service
 	Identity  func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
 	Now       func() time.Time
 	StepHook  func(jobID, stage string)
 	AutoDraft func(context.Context, string, string) error
+	schedOnce sync.Once
+	autoSched *Service
+}
+
+func (w *Worker) schedulerService() *Service {
+	if w.Scheduler != nil {
+		return w.Scheduler
+	}
+	w.schedOnce.Do(func() {
+		w.autoSched = New(w.Store, nil, w.Bytes, nil)
+		w.autoSched.Now = w.now
+	})
+	return w.autoSched
+}
+
+func (w *Worker) PollSchedules(ctx context.Context) error {
+	return w.schedulerService().PollSchedules(ctx)
+}
+
+func (w *Worker) StopSchedules() error {
+	return w.schedulerService().StopSchedules()
 }
 
 func NewWorker(store app.Store, bytes search.ObjectReader) *Worker {

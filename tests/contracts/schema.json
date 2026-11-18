@@ -10275,6 +10275,22 @@
         "job_id": {
           "$ref": "#/$defs/id"
         },
+        "schedule_trigger": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/schedule_trigger_report"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "coalesced_triggers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schedule_trigger_report"
+          }
+        },
         "stage": {
           "enum": [
             "inventory",
@@ -11932,6 +11948,365 @@
         "job_url": {
           "type": "string",
           "minLength": 1
+        }
+      }
+    },
+    "schedule_unchecked_window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from_at",
+        "first_missed_due_at",
+        "to_at",
+        "missed_due_count",
+        "coalesced_missed_count",
+        "reason"
+      ],
+      "properties": {
+        "schedule_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "from_at": {
+          "$ref": "#/$defs/time"
+        },
+        "first_missed_due_at": {
+          "$ref": "#/$defs/time"
+        },
+        "to_at": {
+          "$ref": "#/$defs/time"
+        },
+        "missed_due_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "coalesced_missed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "enum": [
+            "service_stopped",
+            "recovery_hold",
+            "unobserved_poll_gap",
+            "scheduler_delayed"
+          ]
+        }
+      }
+    },
+    "schedule_trigger_report": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "occurrence_id",
+        "schedule_key",
+        "config_revision",
+        "scheduled_due_at",
+        "triggered_at",
+        "outcome",
+        "coalesced_missed_count",
+        "missed_due_count",
+        "unchecked_window"
+      ],
+      "properties": {
+        "occurrence_id": {
+          "$ref": "#/$defs/id"
+        },
+        "schedule_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "scheduled_due_at": {
+          "$ref": "#/$defs/time"
+        },
+        "triggered_at": {
+          "$ref": "#/$defs/time"
+        },
+        "outcome": {
+          "enum": [
+            "triggered",
+            "coalesced_active",
+            "skipped_empty_scope",
+            "skipped_no_targets",
+            "skipped_no_match_within_horizon",
+            "paused_recovery_hold",
+            "failed_admission"
+          ]
+        },
+        "job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "target_job_state": {
+          "enum": [
+            "queued",
+            "running",
+            "interrupted",
+            "paused",
+            "reconciling",
+            "completed",
+            "failed",
+            "cancelled"
+          ]
+        },
+        "operation_id": {
+          "$ref": "#/$defs/id"
+        },
+        "coalesced_missed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "missed_due_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "unchecked_window": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/schedule_unchecked_window"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "maintenance_schedule_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schedule_key",
+        "scope_kind",
+        "mode",
+        "timezone",
+        "coalesce_policy",
+        "config_revision",
+        "basis_at",
+        "next_due_at",
+        "last_checked_at",
+        "last_triggered_at",
+        "last_occurrence_id",
+        "last_job_id",
+        "last_coalesced_count",
+        "updated_at"
+      ],
+      "properties": {
+        "schedule_key": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scope_kind": {
+          "enum": [
+            "library",
+            "project"
+          ]
+        },
+        "project_id": {
+          "$ref": "#/$defs/id"
+        },
+        "mode": {
+          "enum": [
+            "manual",
+            "interval",
+            "calendar"
+          ]
+        },
+        "interval_seconds": {
+          "type": "integer",
+          "minimum": 60
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 1
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1
+        },
+        "coalesce_policy": {
+          "enum": [
+            "coalesce_one"
+          ]
+        },
+        "spec_hash": {
+          "type": "string",
+          "minLength": 1
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "effective_policy": {
+          "type": "object"
+        },
+        "basis_at": {
+          "$ref": "#/$defs/time"
+        },
+        "next_due_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_checked_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_triggered_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_occurrence_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_job_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_outcome": {
+          "type": "string"
+        },
+        "last_coalesced_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "reason": {
+          "type": "string"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/time"
+        }
+      }
+    },
+    "status_scheduler": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "available",
+        "paused",
+        "reason",
+        "last_checked_at",
+        "next_due_at",
+        "schedules",
+        "recent_coalesced",
+        "unchecked_windows"
+      ],
+      "properties": {
+        "available": {
+          "enum": [
+            true
+          ]
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "recovery_hold_pending_review"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_checked_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "next_due_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schedules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/maintenance_schedule_state"
+          }
+        },
+        "recent_coalesced": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schedule_trigger_report"
+          }
+        },
+        "unchecked_windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/schedule_unchecked_window"
+          }
+        }
+      }
+    },
+    "maintenance_schedule_impact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "effective_timing",
+        "scheduler_available",
+        "reason"
+      ],
+      "properties": {
+        "effective_timing": {
+          "enum": [
+            "future_only_recompute",
+            "preserves_existing_basis"
+          ]
+        },
+        "scheduler_available": {
+          "enum": [
+            true
+          ]
+        },
+        "reason": {
+          "type": "null"
         }
       }
     }

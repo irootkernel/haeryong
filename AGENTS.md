@@ -641,3 +641,61 @@ host/provider/physical-device proof. EPIC-009 receives stable binding/recovery
 contracts and must preserve open/conflicted roots and displaced trees until its
 own guarded retention policy is implemented. Its own entry gate follows normal
 completion/handoff; this closeout starts no later Epic or release/install work.
+
+## EPIC-009 scheduling and policy controls
+
+`TASK-009-01` is complete (`status: "done"`) and committed at
+`f4235b6725c8c09c52286dd05b37dc57d3bfcd3a` (schema revision 27), delivering
+mode-clearing schedule merge, `projects.<id>.maintenance.schedule: null`
+reset-to-inherit (`EEP-T01-01`), registered project validation, structured
+schedule/policy/retention plan impact previews, the `retainBackups`
+`auto_purge_enabled` guard, shared `/settings/maintenance` and
+`/settings/retention` browser/native UI, and CLI YAML/JSON round-trip
+persistence.
+
+`TASK-009-02` is complete (`status: "done"`) under delegated member acceptance
+at SQLite schema revision 28 on base `f4235b6725c8c09c52286dd05b37dc57d3bfcd3a`
+(accepted `T02-RESULT-C04` technical baseline
+`sha256:46f53b51cf2467f43a34d5cbd346e7b32b75be22e565bf78ed05aa70fa712292` and
+common-gate-verified `T02-RESULT-C03` running source
+`sha256:7820c218ec50ec1370ede1feca50a031611b63121c92b8a50d6023d2e00c2aaf`,
+updating `T02-RESULT-C02`
+`sha256:303006fd6faa3f48829cd0f79bc6edcb63f1652bc3ffd024a4c5f321b2873012`,
+`T02-RESULT-C01`
+`sha256:55a85e0a914f78c0b63aa8db1b616d238648881f2327e9cf68dd0f92c81bf50e`, and
+earlier `sha256:0d1ab98ed7323912ea9eeb6a44532fe4a26b82c9cf8cf336fa5e983b47a9861a`
+/ Native Wails Resume 3 snapshot
+`sha256:e745f522c3aabc89966c259ce3032fca896097165a28f877db03c0da1f04d65e`),
+adding durable `maintenance_schedules` and `schedule_occurrences`, shared
+5-field cron (`domain.ParseCronFields` / `scan.ParseCronExpression`) + IANA
+timezone evaluation (spring-forward skip, fall-back earliest-UTC single
+execution via `resolveLocalMinuteEarliestUTC`, leap-year rollover, and
+`TASK-009-01` `5/15`, `*/61`, overflow-safe step compatibility), interval basis
+advancement, future-only `next_due_at` recomputation, startup `service_stopped`
+and runtime `unobserved_poll_gap` / `scheduler_delayed` `coalesce_one`
+coalescing, same-revision `SpecHash` active-roster reconciliation
+(`EE-T02-C01-R01`), same-occurrence `pendingGap` retry preservation and
+post-commit pruning, transactional non-job outcome race guards, equivalent
+active/paused scope deduplication (`target_job_state`), and shared status/report
+surfaces (including non-job `recent_coalesced` outcome rendering `EE-T02-R02`)
+across HTTP, CLI (`haeryong status`, `jobs show`, `scan report`), browser
+(`internal/adapters/http/auth/browser/check_settings_policy.py`), public E2E
+(`tests/e2e/test_maintenance_workflow.py`) and native Wails
+(`spikes/viewer/check_reader_native.py --stages app,settings`).
+[Scheduled configuration evidence](docs/testing/scheduled-configuration.md#task-009-02-durable-schedules-and-missed-run-coalescing)
+records the component-scoped pre-`C01`, `C01` and `C02` focused checks, the
+passing replacement canonical `make test KEEP_GOING=1` common gate on the frozen
+`T02-RESULT-C03` source (`15/15` native commands exit `0` in `8,240,822` ms;
+`1,619` selected Go `It` cases + `6` separate suite hooks; `373` Python cases
+including `T00902` E2E in `193.7s`; `0` aggregate failures and `0` skips for
+required cases; complete identical post-run source and empty Git index
+verified, distinct from the subsequent factual-only documentation overlay), the
+two earlier killed (`exit 143`) `make test` common runs, controlled-seeded vs
+real-wall-clock boundaries, and all historical test/driver/review negatives
+(including the unreproduced/unexplained initial native banner failure and the
+unknown Native Resume 2 non-`triggered` outcome). Four-role independent
+confirmation, the `6/6` original Task Goal `achieved` assessment and Coordinator
+product review establish the bounded `TASK-009-02` delivery; the normal
+completion commit and native finalization precede `TASK-009-03`, and
+`TASK-009-03` through `TASK-009-06` and overall `EPIC-009` Stage C acceptance
+remain future work.

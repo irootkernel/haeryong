@@ -98,9 +98,11 @@ test("Reader routes encode exact coordinates, retain valid filename characters a
 });
 
 test("scan source records are exact job context, not an assessment target/capture join", () => {
-  const record = { ...job(), result: { job_id: "scan", requested_scope: { source_mode: "pinned" }, source_targets: [{ mode: "pinned", captured_at: "observation-time" }] } };
+  const record = { ...job(), result: { job_id: "scan", requested_scope: { source_mode: "pinned" }, source_targets: [{ mode: "pinned", captured_at: "observation-time" }], schedule_trigger: { occurrence_id: "occ-1", schedule_key: "library", outcome: "triggered", coalesced_missed_count: 2, missed_due_count: 3, unchecked_window: { reason: "service_stopped", from_at: "t0", first_missed_due_at: "t1", to_at: "t3" } } } };
   assert.equal(scanContext(record, finding())!.requested!.source_mode, "pinned");
   assert.equal(scanContext(record, finding())!.requested!.source_intent, undefined);
+  assert.equal(scanContext(record, finding())!.scheduleTrigger!.occurrence_id, "occ-1");
+  assert.equal(scanContext(record, finding())!.scheduleTrigger!.coalesced_missed_count, 2);
   assert.equal(scanContext(record, finding("other", { job_id: "different" })), null);
   assert.equal(scanContext({ ...record, result: { job_id: "different" } }), null);
 });

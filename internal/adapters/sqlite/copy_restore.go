@@ -83,6 +83,19 @@ func ProtectRestoredDatabase(ctx context.Context, path string, p service.Profile
 	schedule["mode"] = "manual"
 	schedule["cron"] = nil
 	schedule["interval_seconds"] = nil
+	if projects, ok := value["projects"].(map[string]any); ok {
+		for _, rawProj := range projects {
+			if pm, ok := rawProj.(map[string]any); ok {
+				if maint, ok := pm["maintenance"].(map[string]any); ok {
+					if ps, ok := maint["schedule"].(map[string]any); ok {
+						ps["mode"] = "manual"
+						ps["cron"] = nil
+						ps["interval_seconds"] = nil
+					}
+				}
+			}
+		}
+	}
 	if validate == nil {
 		return lib, domain.ErrInvalidTarget
 	}
@@ -104,6 +117,9 @@ func ProtectRestoredDatabase(ctx context.Context, path string, p service.Profile
 		return lib, e
 	}
 	if e = pauseRestoredScanBudgets(t); e != nil {
+		return lib, e
+	}
+	if e = t.exec(`UPDATE maintenance_schedules SET mode='manual',interval_seconds=0,cron_expr='',next_due_at='',unchecked_from_at='',first_missed_due_at='',unchecked_to_at='',missed_due_count=0,unchecked_reason='restored_paused'`); e != nil {
 		return lib, e
 	}
 	if e = t.exec(`UPDATE libraries SET profile_id=?,runtime_generation=?,auth_epoch=?,stream_epoch=?`, lib.ProfileID, lib.RuntimeGeneration, lib.AuthEpoch, lib.StreamEpoch); e != nil {

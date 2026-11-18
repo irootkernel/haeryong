@@ -46,6 +46,13 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 	if providerPhases != nil {
 		defer func() { result = errors.Join(result, providerPhases.StopProviders()) }()
 	}
+	schedulePhases, _ := d.Scans.(interface {
+		PollSchedules(context.Context) error
+		StopSchedules() error
+	})
+	if schedulePhases != nil {
+		defer func() { result = errors.Join(result, schedulePhases.StopSchedules()) }()
+	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	swept := false
@@ -63,6 +70,14 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 		}
 		if providerPhases != nil {
 			if err := providerPhases.PollProvider(ctx); err != nil {
+				return err
+			}
+		}
+		if schedulePhases != nil {
+			if err := schedulePhases.PollSchedules(ctx); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
 				return err
 			}
 		}

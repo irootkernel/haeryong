@@ -1565,6 +1565,12 @@ func gitResolveRef(ctx context.Context, rootPath, ref string) (string, error) {
 // resolveAdmissionIntents repairs no imported provenance: it reads the existing
 // immutable manifest and re-prepares only the in-memory admission selection.
 func (s *Service) resolveAdmissionIntents(ctx context.Context, token string, req domain.ScanRequest, snap *admissionSnapshot) error {
+	return s.resolveAdmissionIntentsWithAuth(ctx, func(tx app.WriteTx) (domain.Session, error) {
+		return s.Auth.AuthenticateWrite(ctx, tx, token)
+	}, req, snap)
+}
+
+func (s *Service) resolveAdmissionIntentsWithAuth(ctx context.Context, authWrite func(app.WriteTx) (domain.Session, error), req domain.ScanRequest, snap *admissionSnapshot) error {
 	if s.Bytes == nil {
 		return nil
 	}
@@ -1575,7 +1581,7 @@ func (s *Service) resolveAdmissionIntents(ctx context.Context, token string, req
 		}
 		var obj domain.Object
 		e := s.Store.Write(ctx, func(tx app.WriteTx) error {
-			current, e := s.Auth.AuthenticateWrite(ctx, tx, token)
+			current, e := authWrite(tx)
 			if e != nil {
 				return e
 			}
@@ -1623,7 +1629,7 @@ func (s *Service) resolveAdmissionIntents(ctx context.Context, token string, req
 		v := *entry.Version
 		v.Metadata, _ = json.Marshal(map[string]any{"source_intent": *intent})
 		e = s.Store.Write(ctx, func(tx app.WriteTx) error {
-			current, e := s.Auth.AuthenticateWrite(ctx, tx, token)
+			current, e := authWrite(tx)
 			if e != nil {
 				return e
 			}

@@ -9,6 +9,16 @@ func (t *writeTx) SaveScanReportSnapshot(jobID string, report domain.ScanReport)
 	if report.JobID != "" && report.JobID != jobID {
 		return domain.ErrInvalidTarget
 	}
+	if report.ScheduleTrigger == nil || len(report.CoalescedTriggers) == 0 {
+		if stored, err := t.ScanRun(jobID); err == nil {
+			if report.ScheduleTrigger == nil && stored.Report.ScheduleTrigger != nil {
+				report.ScheduleTrigger = stored.Report.ScheduleTrigger
+			}
+			if len(report.CoalescedTriggers) == 0 && len(stored.Report.CoalescedTriggers) > 0 {
+				report.CoalescedTriggers = stored.Report.CoalescedTriggers
+			}
+		}
+	}
 	raw := jsonBytes(report)
 	if err := t.exec(`UPDATE scan_runs SET report=? WHERE job_id=?`, raw, jobID); err != nil {
 		return err

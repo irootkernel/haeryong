@@ -26,7 +26,7 @@ import (
 	driverSQLite "modernc.org/sqlite"
 )
 
-const SchemaRevision = 27
+const SchemaRevision = 28
 
 type Boundary string
 
@@ -697,7 +697,12 @@ func (s *Store) validateTables(ctx context.Context, revision int) error {
 		}
 	}
 	if revision >= 27 {
-		return s.validateDDL(ctx, authoringMigration, "authoring")
+		if err := s.validateDDL(ctx, authoringMigration, "authoring"); err != nil {
+			return err
+		}
+	}
+	if revision >= 28 {
+		return s.validateScheduleDeclarations(ctx)
 	}
 	return nil
 }

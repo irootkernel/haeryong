@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -19,12 +20,23 @@ import (
 )
 
 type Service struct {
-	Store         app.Store
-	Auth          *auth.Service
-	Bytes         search.ObjectReader
-	Wake          func()
-	Now           func() time.Time
-	OnSourceProbe func(projectID, versionID, sourceID, op string)
+	Store             app.Store
+	Auth              *auth.Service
+	Bytes             search.ObjectReader
+	Wake              func()
+	Now               func() time.Time
+	OnSourceProbe     func(projectID, versionID, sourceID, op string)
+	OnSchedulePhase2  func(ctx context.Context, scheduleKey, occurrenceID string)
+	schedMu           sync.Mutex
+	startupReconciled bool
+	prevPoll          time.Time
+	lastCheckWall     time.Time
+	forceCheck        bool
+	inFlight          bool
+	inFlightCancel    context.CancelFunc
+	inFlightDone      chan struct{}
+	inFlightErr       error
+	pendingGap        map[string]*domain.ScheduleUncheckedWindow
 }
 
 func New(store app.Store, a *auth.Service, bytes search.ObjectReader, wake func()) *Service {
@@ -464,15 +476,43 @@ func (s *Service) prepareAdmissionSnapshot(
 	req domain.ScanRequest,
 	normDepth, pagePath, regionID string,
 ) (admissionSnapshot, error) {
-	current, err := s.Auth.AuthenticateWrite(ctx, tx, token)
+	return s.prepareAdmissionSnapshotWithAuth(
+		ctx,
+		tx,
+		func(tx app.WriteTx) (domain.Session, error) {
+			return s.Auth.AuthenticateWrite(ctx, tx, token)
+		},
+		s.Auth.Authority(token),
+		actor,
+		opReq,
+		req,
+		normDepth,
+		pagePath,
+		regionID,
+	)
+}
+
+func (s *Service) prepareAdmissionSnapshotWithAuth(
+	ctx context.Context,
+	tx app.WriteTx,
+	authWrite func(app.WriteTx) (domain.Session, error),
+	authority app.Authority,
+	actor domain.Session,
+	opReq domain.Request,
+	req domain.ScanRequest,
+	normDepth, pagePath, regionID string,
+) (admissionSnapshot, error) {
+	current, err := authWrite(tx)
 	if err != nil {
 		return admissionSnapshot{}, err
 	}
 	if current.PrincipalID != actor.PrincipalID {
 		return admissionSnapshot{}, domain.ErrDenied
 	}
-	if err := s.Auth.Authority(token).AuthorizeWrite(ctx, tx, opReq); err != nil {
-		return admissionSnapshot{}, err
+	if authority != nil {
+		if err := authority.AuthorizeWrite(ctx, tx, opReq); err != nil {
+			return admissionSnapshot{}, err
+		}
 	}
 	authState, err := tx.AuthState()
 	if err != nil {

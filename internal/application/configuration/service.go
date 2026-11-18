@@ -39,6 +39,7 @@ type Service struct {
 	RestoreReviewID            string
 	RestoreCleanupJobs         []string
 	Backup                     func(context.Context) (domain.BackupStatus, error)
+	SyncSchedules              func(context.Context) error
 }
 
 func New(store app.Store, a *auth.Service, paths Paths) *Service {
@@ -490,11 +491,7 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		}
 	}
 	retImpact, retConfirm := retentionImpact(old, next, lastVerifiedBackupAt)
-	impact["maintenance_schedule"] = map[string]any{
-		"effective_timing":    "saved_inactive_until_scheduler_enabled",
-		"scheduler_available": false,
-		"reason":              "feature_not_ready",
-	}
+	impact["maintenance_schedule"] = scheduleImpact(old, next)
 	impact["maintenance_policy"] = map[string]any{
 		"effective_timing": "next_job_or_phase_boundary",
 	}
@@ -699,6 +696,9 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 	if e != nil {
 		return domain.Response{}, e
 	}
+	if s.SyncSchedules != nil {
+		_ = s.SyncSchedules(ctx)
+	}
 	if restart && s.Restart != nil {
 		defer s.Restart()
 	}
@@ -706,4 +706,50 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 		return domain.Response{}, e
 	}
 	return response, nil
+}
+
+func extractScheduleSpec(cfg map[string]any) map[string]any {
+	out := map[string]any{}
+	if m, ok := cfg["maintenance"].(map[string]any); ok {
+		out["schedule"] = m["schedule"]
+		out["scope"] = m["scope"]
+		out["project_ids"] = m["project_ids"]
+		out["missed_runs"] = m["missed_runs"]
+	}
+	projSpecs := map[string]any{}
+	if projs, ok := cfg["projects"].(map[string]any); ok {
+		for pid, raw := range projs {
+			if pm, ok := raw.(map[string]any); ok {
+				if maint, ok := pm["maintenance"].(map[string]any); ok {
+					if sched, exists := maint["schedule"]; exists && sched != nil {
+						projSpecs[pid] = sched
+					}
+				}
+			}
+		}
+	}
+	out["projects"] = projSpecs
+	return out
+}
+
+func scheduleImpact(old, next map[string]any) map[string]any {
+	timing := "future_only_recompute"
+	if reflect.DeepEqual(extractScheduleSpec(old), extractScheduleSpec(next)) {
+		timing = "preserves_existing_basis"
+	}
+	return map[string]any{
+		"effective_timing":    timing,
+		"scheduler_available": true,
+		"reason":              nil,
+	}
+}
+
+func (s *Service) SchedulerStatus(ctx context.Context) (domain.SchedulerStatus, error) {
+	var out domain.SchedulerStatus
+	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		var e error
+		out, e = tx.SchedulerStatus()
+		return e
+	})
+	return out, err
 }

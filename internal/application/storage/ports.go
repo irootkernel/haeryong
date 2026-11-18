@@ -303,6 +303,14 @@ type ScanTx interface {
 	ScanProviderAttemptCount(scanJobID, excludeAttemptID string) (int, error)
 	ScanSearchText(versionID, pagePath, regionID string) (title string, headings []string, terms []string, body string, err error)
 	ScanCandidateUnits(scanJobID, focalVersionID, focalPagePath, focalRegionID string, terms, sourcePaths []string, limit int) (units []domain.CandidateTarget, skipped int, err error)
+	UpsertMaintenanceSchedule(s domain.MaintenanceScheduleState) error
+	MaintenanceSchedule(scheduleKey string) (domain.MaintenanceScheduleState, bool, error)
+	MaintenanceSchedules() ([]domain.MaintenanceScheduleState, error)
+	DeleteStaleMaintenanceSchedules(activeKeys []string) error
+	RecordScheduleOccurrence(occ domain.ScheduleOccurrence) error
+	ScheduleOccurrence(occurrenceID string) (domain.ScheduleOccurrence, bool, error)
+	ScheduleOccurrences(scheduleKey string, limit int) ([]domain.ScheduleOccurrence, error)
+	SchedulerStatus() (domain.SchedulerStatus, error)
 }
 
 // SourceReadStore exposes recorded source facts to read-only composers.

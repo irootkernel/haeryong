@@ -6258,3 +6258,531 @@ var _ = It("enforces two-stage semantic nomination prephase worker order (B), Au
 	})).To(Succeed())
 	Expect(wkr.Process(ctx, scanJobCancelErr)).To(MatchError(domain.ErrNotFound), "expected missing child job in cancelActiveRepairChildren to propagate ErrNotFound (C)")
 })
+
+var _ = It("T00902-P1 upgrades SchemaRevision 27 to 28, validates schedule DDL, and enforces atomic Phase 3 admission, zero orphan target_sets on coalesced_active, ActiveCoalescedScan states, and non-equivalent admission", Label("persistence"), func() {
+	// 1. Upgrade from SchemaRevision 27 -> 28 and validate schedule DDL.
+	_, migWriter := profile(GinkgoT())
+	referenceSchema8(migWriter)
+	migDB := readDB(GinkgoT(), migWriter.Profile)
+	for n := 8; n < 27; n++ {
+		_, e := migDB.Exec(migrations[n])
+		Expect(e).NotTo(HaveOccurred())
+		_, e = migDB.Exec(`INSERT INTO schema_migrations VALUES(?,?,?)`, n+1, digest([]byte(migrations[n])), nowStamp())
+		Expect(e).NotTo(HaveOccurred())
+	}
+	_, e := migDB.Exec(`UPDATE libraries SET schema_revision=27;PRAGMA user_version=27`)
+	Expect(e).NotTo(HaveOccurred())
+	Expect(migDB.Close()).To(Succeed())
+
+	upgraded := New(nil)
+	upState, closeUpgraded, err := upgraded.Prepare(ctx, migWriter.Profile)
+	Expect(err).NotTo(HaveOccurred())
+	defer closeUpgraded()
+	Expect(upState.Ready).To(BeTrue())
+	upHealth, err := upgraded.Health(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(upHealth.Library.SchemaRevision).To(Equal(28))
+	Expect(upgraded.validateTables(ctx, SchemaRevision)).To(Succeed())
+
+	// Tampering with schedule_occurrences_by_time index is refused by validateTables.
+	_, err = upgraded.db.Exec(`DROP INDEX schedule_occurrences_by_time`)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(upgraded.validateTables(ctx, SchemaRevision)).To(MatchError("missing schedule schema declaration"))
+	_, err = upgraded.db.Exec(`CREATE INDEX schedule_occurrences_by_time ON schedule_occurrences(triggered_at DESC, occurrence_id DESC)`)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(upgraded.validateTables(ctx, SchemaRevision)).To(Succeed())
+
+	// 2. Real SQLite scheduled admission, crash atomicity, coalesced_active across nonterminal states, and zero orphan target_sets.
+	var faultErr error
+	s := New(func(b Boundary) error {
+		if b == BeforeCommit && faultErr != nil {
+			return faultErr
+		}
+		return nil
+	})
+	_, w := profile(GinkgoT())
+	_, closeS, err := s.Prepare(ctx, w.Profile)
+	Expect(err).NotTo(HaveOccurred())
+	defer closeS()
+	Expect(w.MarkStorageReady(nil)).To(Succeed())
+
+	auth := appauth.New(s)
+	_, owner := pairOwner(GinkgoT(), auth, "t00902-p1-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	proj1 := mustUnfiledProject(s)
+
+	gitDir := filepath.Join(GinkgoT().TempDir(), "git-t00902-p1")
+	_ = initTestGitRepo(gitDir, map[string]string{
+		"README.md": "# Scheduled Scan Target\n",
+	})
+	srcID := "00000000-0000-4000-8000-000000000921"
+	repoID := "00000000-0000-4000-8000-000000000922"
+
+	v1 := publishInProjectWithSourcesAndEvidence(
+		f,
+		proj1,
+		map[string]map[string]any{
+			"ev-readme": {"id": "ev-readme", "source_id": srcID, "kind": "source_span", "locator": map[string]any{"path": "README.md"}},
+		},
+		"<section id='sec-1'><h2>Scheduled Target</h2><p>Scheduled scan target body.</p></section>",
+		map[string]map[string]any{
+			srcID: {"kind": "git", "repo_id": repoID},
+		},
+		map[string]any{"page_path": "page.html", "id": "sec-1", "label": "Scheduled Target", "evidence_ids": []string{"ev-readme"}},
+	)
+	f.run(v1, "search")
+	f.run(v1, "references")
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint := body["maintenance"].(map[string]any)
+		maint["scope"] = "selected_projects"
+		maint["project_ids"] = []string{proj1}
+		maint["schedule"] = map[string]any{
+			"mode":             "interval",
+			"interval_seconds": 60,
+			"cron":             nil,
+			"timezone":         "UTC",
+		}
+		body["projects"] = map[string]any{
+			proj1: map[string]any{
+				"source_mode_default": "current",
+				"provider_id":         "codex",
+				"sources": []map[string]any{
+					{
+						"source_id":      srcID,
+						"kind":           "git",
+						"root_path":      gitDir,
+						"repo_id":        repoID,
+						"retention_mode": "reference_only",
+						"provider_ids":   []string{"codex"},
+					},
+				},
+			},
+		}
+		raw, err := json.Marshal(body)
+		Expect(err).NotTo(HaveOccurred())
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	t0 := time.Date(2026, 11, 18, 3, 0, 0, 0, time.UTC)
+	nowVal := t0
+	scanSvc := scan.New(s, auth, f.bytes, nil)
+	scanSvc.Now = func() time.Time { return nowVal }
+	Expect(scanSvc.SyncSchedules(ctx)).To(Succeed())
+
+	// Advance clock to t0 + 61s (1 due boundary). Inject BeforeCommit fault on Phase 3 to prove atomicity.
+	nowVal = t0.Add(61 * time.Second)
+	scanSvc.RecordPollTick(t0.Add(60 * time.Second))
+	faultErr = errors.New("simulated phase 3 commit fault")
+	Expect(scanSvc.EvaluateSchedules(ctx)).To(MatchError(faultErr))
+	faultErr = nil
+
+	// Verify nothing committed when Phase 3 rolled back: schedule_occurrences is empty and next_due_at is still t0+60s.
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		occs, e := tx.ScheduleOccurrences("library", 10)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(occs).To(BeEmpty())
+		sched, found, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(*sched.NextDueAt).To(Equal(t0.Add(60 * time.Second).Format(time.RFC3339Nano)))
+		return nil
+	})).To(Succeed())
+
+	// Retry without fault -> atomic Phase 3 commits job, operation receipt, occurrence, and advances next_due_at to t0+120s.
+	Expect(scanSvc.EvaluateSchedules(ctx)).To(Succeed())
+
+	var firstJobID, firstOccID string
+	var targetSetCountBefore int
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		occs, e := tx.ScheduleOccurrences("library", 10)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(occs).To(HaveLen(1))
+		Expect(occs[0].Outcome).To(Equal("triggered"))
+		Expect(occs[0].JobID).NotTo(BeEmpty())
+		Expect(occs[0].UncheckedReason).To(BeEmpty(), "on-time single tick must not record an unchecked window")
+		firstJobID = occs[0].JobID
+		firstOccID = occs[0].OccurrenceID
+
+		sched, found, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(*sched.NextDueAt).To(Equal(t0.Add(120 * time.Second).Format(time.RFC3339Nano)))
+		Expect(*sched.LastJobID).To(Equal(firstJobID))
+		Expect(*sched.LastOccurrenceID).To(Equal(firstOccID))
+
+		run, e := tx.ScanRun(firstJobID)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(run.Report.ScheduleTrigger).NotTo(BeNil())
+		Expect(run.Report.ScheduleTrigger.OccurrenceID).To(Equal(firstOccID))
+		Expect(run.Report.ScheduleTrigger.Outcome).To(Equal("triggered"))
+		Expect(run.Report.ScheduleTrigger.UncheckedWindow).To(BeNil())
+		return nil
+	})).To(Succeed())
+	Expect(s.db.QueryRow(`SELECT count(*) FROM captured_target_sets`).Scan(&targetSetCountBefore)).To(Succeed())
+
+	// Test ActiveCoalescedScan across ('queued','running','interrupted','paused','reconciling'), zero orphan target_sets,
+	// and preservation of firstJobID's original ScheduleTrigger (firstOccID, outcome='triggered') while recording coalesced_triggers!
+	for idx, state := range []string{"queued", "running", "interrupted", "paused", "reconciling"} {
+		_, err := s.db.Exec(`UPDATE jobs SET state=? WHERE job_id=?`, state, firstJobID)
+		Expect(err).NotTo(HaveOccurred())
+
+		dueAt := t0.Add(time.Duration(idx+2) * 60 * time.Second)
+		scanSvc.RecordPollTick(dueAt.Add(-time.Second))
+		nowVal = dueAt.Add(time.Second)
+		Expect(scanSvc.EvaluateSchedules(ctx)).To(Succeed())
+
+		var targetSetCountAfter int
+		Expect(s.db.QueryRow(`SELECT count(*) FROM captured_target_sets`).Scan(&targetSetCountAfter)).To(Succeed())
+		Expect(targetSetCountAfter).To(Equal(targetSetCountBefore), "coalesced_active in state %s must not write orphan target_sets", state)
+
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			sched, _, e := tx.MaintenanceSchedule("library")
+			Expect(e).NotTo(HaveOccurred())
+			Expect(sched.LastOutcome).To(Equal("coalesced_active"))
+			Expect(*sched.LastJobID).To(Equal(firstJobID))
+			j, e := tx.Job(firstJobID)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(j.State).To(Equal(state), "coalescing into a %s job must preserve its state", state)
+			run, e := tx.ScanRun(firstJobID)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(run.Report.ScheduleTrigger).NotTo(BeNil())
+			Expect(run.Report.ScheduleTrigger.OccurrenceID).To(Equal(firstOccID), "original scheduled job trigger occurrence_id must not be overwritten by coalesced_active")
+			Expect(run.Report.ScheduleTrigger.Outcome).To(Equal("triggered"), "original scheduled job trigger outcome must remain 'triggered'")
+			Expect(run.Report.CoalescedTriggers).To(HaveLen(idx + 1))
+			Expect(run.Report.CoalescedTriggers[idx].Outcome).To(Equal("coalesced_active"))
+			Expect(run.Report.CoalescedTriggers[idx].TargetJobState).To(Equal(state))
+			return nil
+		})).To(Succeed())
+	}
+
+	// Also verify coalescing into an active MANUAL scan job preserves ScheduleTrigger == nil on the manual job while appending CoalescedTriggers!
+	_, err = s.db.Exec(`UPDATE jobs SET state='completed' WHERE job_id=?`, firstJobID)
+	Expect(err).NotTo(HaveOccurred())
+	manualActiveJobID := startScanJob(scanSvc, owner.Token, domain.ScanRequest{
+		Scope:      "selected_projects",
+		ProjectIDs: []string{proj1},
+	})
+	_, err = s.db.Exec(`UPDATE jobs SET state='paused' WHERE job_id=?`, manualActiveJobID)
+	Expect(err).NotTo(HaveOccurred())
+	manualCoalesceDue := t0.Add(7 * 60 * time.Second)
+	scanSvc.RecordPollTick(manualCoalesceDue.Add(-time.Second))
+	nowVal = manualCoalesceDue.Add(time.Second)
+	Expect(scanSvc.EvaluateSchedules(ctx)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		manualRun, e := tx.ScanRun(manualActiveJobID)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(manualRun.Report.ScheduleTrigger).To(BeNil(), "manual scan job must retain ScheduleTrigger == nil when a scheduled tick coalesces into it")
+		Expect(manualRun.Report.CoalescedTriggers).To(HaveLen(1))
+		Expect(manualRun.Report.CoalescedTriggers[0].Outcome).To(Equal("coalesced_active"))
+		Expect(manualRun.Report.CoalescedTriggers[0].TargetJobState).To(Equal("paused"))
+		return nil
+	})).To(Succeed())
+
+	// Now bump config_revision (making the new due tick non-equivalent to firstJobID) while firstJobID is still paused:
+	// the due tick must NOT coalesce into firstJobID; it must admit a new scan job!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+	Expect(scanSvc.SyncSchedules(ctx)).To(Succeed())
+
+	var nextDueAfterBump time.Time
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		nextDueAfterBump, e = time.Parse(time.RFC3339Nano, *sched.NextDueAt)
+		return e
+	})).To(Succeed())
+
+	scanSvc.RecordPollTick(nextDueAfterBump.Add(-time.Second))
+	nowVal = nextDueAfterBump.Add(time.Second)
+	Expect(scanSvc.EvaluateSchedules(ctx)).To(Succeed())
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(sched.LastOutcome).To(Equal("triggered"))
+		Expect(*sched.LastJobID).NotTo(Equal(firstJobID), "non-equivalent due tick at newer config_revision must start a new scan job")
+		Expect(*sched.LastJobID).NotTo(Equal(manualActiveJobID), "non-equivalent due tick at newer config_revision must not coalesce into manualActiveJobID")
+		return nil
+	})).To(Succeed())
+})
+
+var _ = It("T00902-P2 enforces library scope ceiling on project overrides, non-job outcomes, ProtectRestoredDatabase hold safety, durable unchecked windows, and non-blocking Dispatcher Phase 2", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, owner := pairOwner(GinkgoT(), auth, "t00902-p2-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	proj1 := mustUnfiledProject(s)
+	proj2 := "00000000-0000-4000-8000-000000000932"
+	projEmpty := "00000000-0000-4000-8000-000000000933"
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		if err := tx.RegisterProject(domain.Project{ID: proj2, Name: "Project Two"}); err != nil {
+			return err
+		}
+		return tx.RegisterProject(domain.Project{ID: projEmpty, Name: "Empty Project"})
+	})).To(Succeed())
+
+	v1 := publishInProjectWithSources(f, proj1, nil, "<section id='p1'><h2>P1 Doc</h2><p>Body 1</p></section>", nil, map[string]any{"page_path": "page.html", "id": "p1", "label": "P1 Doc"})
+	f.run(v1, "search")
+	f.run(v1, "references")
+	v2 := publishInProjectWithSources(f, proj2, nil, "<section id='p2'><h2>P2 Doc</h2><p>Body 2</p></section>", nil, map[string]any{"page_path": "page.html", "id": "p2", "label": "P2 Doc"})
+	f.run(v2, "search")
+	f.run(v2, "references")
+
+	t0 := time.Date(2026, 11, 18, 4, 0, 0, 0, time.UTC)
+	nowVal := t0
+	scanSvc := scan.New(s, auth, f.bytes, nil)
+	scanSvc.Now = func() time.Time { return nowVal }
+
+	// 1. Empty scope -> skipped_empty_scope.
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint := body["maintenance"].(map[string]any)
+		maint["scope"] = "selected_projects"
+		maint["project_ids"] = []string{}
+		maint["schedule"] = map[string]any{"mode": "interval", "interval_seconds": 60, "cron": nil, "timezone": "UTC"}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+	Expect(scanSvc.SyncSchedules(ctx)).To(Succeed())
+	nowVal = t0.Add(61 * time.Second)
+	scanSvc.RecordPollTick(t0.Add(60 * time.Second))
+	Expect(scanSvc.EvaluateSchedules(ctx)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(sched.LastOutcome).To(Equal("skipped_empty_scope"))
+		return nil
+	})).To(Succeed())
+
+	// 2. Empty project (0 documents) + P1 selected / P2 out-of-scope override regression (EE Issue 1).
+	t1 := nowVal
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint := body["maintenance"].(map[string]any)
+		maint["scope"] = "selected_projects"
+		maint["project_ids"] = []string{projEmpty}
+		maint["schedule"] = map[string]any{"mode": "interval", "interval_seconds": 60, "cron": nil, "timezone": "UTC"}
+		body["projects"] = map[string]any{
+			proj2: map[string]any{
+				"maintenance": map[string]any{
+					"schedule": map[string]any{"mode": "interval", "interval_seconds": 60, "cron": nil, "timezone": "UTC"},
+				},
+			},
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+	Expect(scanSvc.SyncSchedules(ctx)).To(Succeed())
+	nowVal = t1.Add(61 * time.Second)
+	scanSvc.RecordPollTick(t1.Add(60 * time.Second))
+	Expect(scanSvc.EvaluateSchedules(ctx)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(sched.LastOutcome).To(Equal("skipped_no_targets"))
+		_, foundP2, e := tx.MaintenanceSchedule("project:" + proj2)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(foundP2).To(BeFalse(), "proj2 outside library selected_projects must not be scheduled")
+		return nil
+	})).To(Succeed())
+
+	// 3. Durable unchecked windows: service_stopped (elapsedSteps=1 and 3) + unobserved_poll_gap (elapsedSteps=1 and 2) + scheduler_delayed.
+	t2 := nowVal
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint := body["maintenance"].(map[string]any)
+		maint["scope"] = "selected_projects"
+		maint["project_ids"] = []string{proj1, proj2}
+		maint["schedule"] = map[string]any{"mode": "interval", "interval_seconds": 60, "cron": nil, "timezone": "UTC"}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+	Expect(scanSvc.SyncSchedules(ctx)).To(Succeed())
+
+	// Simulate daemon restart after 1 missed boundary on library schedule (service_stopped, missed_due_count=1, coalesced_missed_count=0).
+	restartedSvc := scan.New(s, auth, f.bytes, nil)
+	nowVal = t2.Add(65 * time.Second)
+	restartedSvc.Now = func() time.Time { return nowVal }
+	Expect(restartedSvc.EvaluateSchedules(ctx)).To(Succeed())
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(sched.UncheckedReason).To(Equal("service_stopped"))
+		Expect(sched.MissedDueCount).To(Equal(1))
+		Expect(sched.LastCoalescedCount).To(Equal(0))
+		return nil
+	})).To(Succeed())
+
+	// Next tick has an in-process inter-tick observation gap > 5s across 1 boundary (elapsedSteps=1 -> unobserved_poll_gap).
+	var libDue2 time.Time
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		libDue2, e = time.Parse(time.RFC3339Nano, *sched.NextDueAt)
+		return e
+	})).To(Succeed())
+	prevPollBeforeGap := libDue2.Add(-15 * time.Second)
+	restartedSvc.RecordPollTick(prevPollBeforeGap)
+	nowVal = libDue2.Add(5 * time.Second) // tickGap = 20s > 5s, elapsedSteps = 1
+	Expect(restartedSvc.EvaluateSchedules(ctx)).To(Succeed())
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(sched.UncheckedReason).To(Equal("unobserved_poll_gap"))
+		Expect(sched.UncheckedFromAt).To(Equal(prevPollBeforeGap.Format(time.RFC3339Nano)))
+		Expect(sched.MissedDueCount).To(Equal(1))
+		Expect(sched.LastCoalescedCount).To(Equal(0))
+
+		st, e := tx.SchedulerStatus()
+		Expect(e).NotTo(HaveOccurred())
+		Expect(st.Available).To(BeTrue())
+		Expect(st.Paused).To(BeFalse())
+		Expect(st.Reason).To(BeNil())
+		Expect(len(st.UncheckedWindows)).To(BeNumerically(">=", 4), "identical unchecked windows across distinct schedule_keys (library and project:proj2) must both be preserved without dedupe collision")
+		seenLibWindow, seenProj2Window := false, false
+		for _, uw := range st.UncheckedWindows {
+			if uw.ScheduleKey == "library" {
+				seenLibWindow = true
+			}
+			if uw.ScheduleKey == "project:"+proj2 {
+				seenProj2Window = true
+			}
+		}
+		Expect(seenLibWindow).To(BeTrue())
+		Expect(seenProj2Window).To(BeTrue())
+		return nil
+	})).To(Succeed())
+
+	// 4. ProtectRestoredDatabase resets both root and project override schedules to manual and pauses scheduler under RecoveryHold.
+	restoreCopyPath := filepath.Join(GinkgoT().TempDir(), "restored-schedule.sqlite")
+	Expect(s.SnapshotDatabase(ctx, restoreCopyPath)).To(Succeed())
+	var currentCfgRaw json.RawMessage
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		c, e := tx.Configuration()
+		currentCfgRaw = c.Value
+		return e
+	})).To(Succeed())
+	_, err := ProtectRestoredDatabase(ctx, restoreCopyPath, w.Profile, "00000000-0000-4000-8000-000000000999", currentCfgRaw, configuration.Validate)
+	Expect(err).NotTo(HaveOccurred())
+
+	restoredDB, err := openCopy(restoreCopyPath)
+	Expect(err).NotTo(HaveOccurred())
+	defer restoredDB.Close()
+	restoredStore := &Store{db: restoredDB, profile: w.Profile}
+	restoredStatus, err := restoredStore.SchedulerStatus(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(restoredStatus.Available).To(BeTrue())
+	Expect(restoredStatus.Paused).To(BeTrue())
+	Expect(restoredStatus.Reason).NotTo(BeNil())
+	Expect(*restoredStatus.Reason).To(Equal("recovery_hold_pending_review"))
+	Expect(restoredStatus.NextDueAt).To(BeNil())
+	for _, rs := range restoredStatus.Schedules {
+		Expect(rs.Mode).To(Equal("manual"))
+		Expect(rs.NextDueAt).To(BeNil())
+		Expect(rs.UncheckedReason).To(Equal("restored_paused"))
+	}
+	var restoredCfgRaw []byte
+	Expect(restoredDB.QueryRow(`SELECT validated_json FROM config_revisions ORDER BY config_revision DESC LIMIT 1`).Scan(&restoredCfgRaw)).To(Succeed())
+	var restoredCfgMap map[string]any
+	Expect(json.Unmarshal(restoredCfgRaw, &restoredCfgMap)).To(Succeed())
+	Expect(restoredCfgMap["maintenance"].(map[string]any)["schedule"].(map[string]any)["mode"]).To(Equal("manual"))
+	Expect(restoredCfgMap["projects"].(map[string]any)[proj2].(map[string]any)["maintenance"].(map[string]any)["schedule"].(map[string]any)["mode"]).To(Equal("manual"))
+
+	// 5. Real SQLite + Dispatcher barrier test: blocked Phase 2 source resolution does not stall ordinary WorkJobs on the 50ms loop.
+	var dueForBarrier time.Time
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		dueForBarrier, e = time.Parse(time.RFC3339Nano, *sched.NextDueAt)
+		if e != nil {
+			return e
+		}
+		// Force all existing scan jobs to completed so the due tick enters Phase 2 and creates a new scan job when released.
+		wt := tx.(*writeTx)
+		_, e = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='completed' WHERE kind='scan'`)
+		return e
+	})).To(Succeed())
+
+	// Create one queued manual scan job so Dispatcher.Run has ordinary WorkJobs to process while Phase 2 is blocked on the barrier.
+	manualJobID := startScanJob(scanSvc, owner.Token, domain.ScanRequest{
+		Scope:      "selected_projects",
+		ProjectIDs: []string{proj1},
+		Depth:      "change_focused",
+	})
+
+	nowVal = dueForBarrier.Add(2 * time.Second)
+	restartedSvc.RecordPollTick(dueForBarrier)
+
+	barrierEntered := make(chan struct{})
+	releaseBarrier := make(chan struct{})
+	restartedSvc.OnSchedulePhase2 = func(pCtx context.Context, schedKey, _ string) {
+		if schedKey == "library" {
+			select {
+			case <-barrierEntered:
+			default:
+				close(barrierEntered)
+			}
+			select {
+			case <-releaseBarrier:
+			case <-pCtx.Done():
+			}
+		}
+	}
+
+	wkr := scan.NewWorker(s, f.bytes)
+	wkr.Scheduler = restartedSvc
+	dispCtx, cancelDisp := context.WithCancel(ctx)
+	dispDone := make(chan error, 1)
+	go func() {
+		dispDone <- (work.Dispatcher{
+			Store: s,
+			Scans: wkr,
+		}).Run(dispCtx)
+	}()
+
+	Eventually(barrierEntered, 3*time.Second).Should(BeClosed())
+
+	// While scheduled Phase 2 is blocked on releaseBarrier, ordinary WorkJobs processing completes manualJobID!
+	Eventually(func() string {
+		var st string
+		_ = s.db.QueryRow(`SELECT state FROM jobs WHERE job_id=?`, manualJobID).Scan(&st)
+		return st
+	}, 5*time.Second, 50*time.Millisecond).Should(Equal("completed"))
+
+	close(releaseBarrier)
+	cancelDisp()
+	Eventually(dispDone, 3*time.Second).Should(Receive(BeNil()))
+})

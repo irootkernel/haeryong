@@ -34,14 +34,14 @@ var _ = It("TestActualHTTPCapabilitiesDistinguishTransfersFromUnimplementedRende
 	result := decoded[struct {
 		Features map[string]bool `json:"features"`
 	}](t, data)
-	for _, name := range []string{"resumable_uploads", "atomic_import", "cursor_files", "streamed_files", "byte_ranges"} {
+	for _, name := range []string{"resumable_uploads", "atomic_import", "cursor_files", "streamed_files", "byte_ranges", "scheduler"} {
 		{
 			enabled, present := result.Features[name]
 			Expect(!present || !enabled).To(BeFalse(), func() string { return fmt.Sprintf("implemented transfer/query capability %s is not advertised", name) })
 		}
 
 	}
-	for _, name := range []string{"html_js_v1", "multi_page_loader", "renderer", "preview", "provider", "scheduler"} {
+	for _, name := range []string{"html_js_v1", "multi_page_loader", "renderer", "preview", "provider"} {
 		{
 			enabled, present := result.Features[name]
 			Expect(!present || enabled).To(BeFalse(), func() string { return fmt.Sprintf("unimplemented capability %s is advertised", name) })

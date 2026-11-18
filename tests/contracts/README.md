@@ -299,3 +299,17 @@ It does not simulate writer leases, provider drain or publication authorization.
 Runtime schema1.0/APIv1 and the original C1–C5 cases remain unchanged. The selected
 manifest adds this test and refreshes the schema/closed-enum-test exact digests;
 actual service/process/recovery proof remains in the Task02 verification record.
+
+## Durable schedule trigger, status and plan-impact selection (TASK-009-02)
+
+This additive selected-fixture revision adds closed `schedule_unchecked_window`,
+`schedule_trigger_report`, `maintenance_schedule_state`, `status_scheduler` and
+`maintenance_schedule_impact` definitions, plus optional `schedule_trigger` and
+`coalesced_triggers` on `scan_report`. Singleton `enum` constraints (`[true]` and
+`["recovery_hold_pending_review"]`) preserve the exact literal values within the
+fixture interpreter's closed keyword vocabulary while keeping `#/$defs/time` UTC
+RFC3339 timestamps and nullable `anyOf` unions strict. Contract/runtime schema1.0,
+APIv1 and the manifest digest domain remain unchanged, and `manifest.json`
+refreshes only the changed `schema.json` and `test_provider_contracts.py` byte
+counts and SHA256 digests. The 112 executed pure contract cases remain separate
+from runtime SQLite/dispatcher, E2E, browser and native Wails verification.

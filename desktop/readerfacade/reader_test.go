@@ -2193,8 +2193,14 @@ func TestReaderTask0901ConfigurationScheduleResetAndRetentionParity(t *testing.T
 		if r.Method == "GET" && r.URL.Path == "/api/v1/status" {
 			dataReply(w, 200, map[string]any{
 				"scheduler": map[string]any{
-					"available": false,
-					"reason":    "feature_not_ready",
+					"available":         true,
+					"paused":            false,
+					"reason":            nil,
+					"last_checked_at":   nil,
+					"next_due_at":       nil,
+					"schedules":         []any{},
+					"recent_coalesced":  []any{},
+					"unchecked_windows": []any{},
 				},
 			})
 			return true
@@ -2211,9 +2217,9 @@ func TestReaderTask0901ConfigurationScheduleResetAndRetentionParity(t *testing.T
 					"controlled_restart_required": false,
 					"requires_confirmation":       true,
 					"maintenance_schedule": map[string]any{
-						"effective_timing":    "saved_inactive_until_scheduler_enabled",
-						"scheduler_available": false,
-						"reason":              "feature_not_ready",
+						"effective_timing":    "future_only_recompute",
+						"scheduler_available": true,
+						"reason":              nil,
 					},
 					"maintenance_policy": map[string]any{
 						"effective_timing": "next_job_or_phase_boundary",
@@ -2243,8 +2249,8 @@ func TestReaderTask0901ConfigurationScheduleResetAndRetentionParity(t *testing.T
 
 	status := invokeOK(t, service, "serviceStatus", "{}").(map[string]any)
 	sched, ok := status["scheduler"].(map[string]any)
-	if !ok || sched["available"] != false || sched["reason"] != "feature_not_ready" {
-		t.Fatalf("expected serviceStatus scheduler available=false reason=feature_not_ready; got %#v", status)
+	if !ok || sched["available"] != true || sched["paused"] != false || sched["reason"] != nil {
+		t.Fatalf("expected serviceStatus scheduler available=true paused=false reason=nil; got %#v", status)
 	}
 
 	// Project-scoped schedule reset (schedule: null) + retention plan/commit round-trip

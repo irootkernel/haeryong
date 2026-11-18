@@ -229,6 +229,62 @@ export interface MaintenanceScheduleImpact {
   scheduler_available: boolean;
   reason: string | null;
 }
+export interface ScheduleUncheckedWindow {
+  schedule_key?: string;
+  from_at: string;
+  first_missed_due_at: string;
+  to_at: string;
+  missed_due_count: number;
+  coalesced_missed_count: number;
+  reason: string;
+}
+export interface ScheduleTriggerReport {
+  occurrence_id: string;
+  schedule_key: string;
+  config_revision: number;
+  scheduled_due_at: string;
+  triggered_at: string;
+  outcome: string;
+  job_id?: string;
+  target_job_state?: string;
+  operation_id?: string;
+  coalesced_missed_count: number;
+  missed_due_count: number;
+  unchecked_window: ScheduleUncheckedWindow | null;
+}
+export interface MaintenanceScheduleState {
+  schedule_key: string;
+  scope_kind: "library" | "project";
+  project_id?: string;
+  mode: "manual" | "interval" | "calendar";
+  interval_seconds?: number;
+  cron?: string;
+  timezone: string;
+  coalesce_policy: "coalesce_one";
+  spec_hash?: string;
+  config_revision: number;
+  effective_policy?: Record<string, unknown>;
+  basis_at: string;
+  next_due_at: string | null;
+  last_checked_at: string | null;
+  last_triggered_at: string | null;
+  last_occurrence_id: string | null;
+  last_job_id: string | null;
+  last_outcome?: string;
+  last_coalesced_count: number;
+  reason?: string;
+  updated_at: string;
+}
+export interface SchedulerStatus {
+  available: boolean;
+  paused: boolean;
+  reason: string | null;
+  last_checked_at: string | null;
+  next_due_at: string | null;
+  schedules: MaintenanceScheduleState[];
+  recent_coalesced: ScheduleTriggerReport[];
+  unchecked_windows: ScheduleUncheckedWindow[];
+}
 export interface MaintenancePolicyImpact {
   effective_timing: string;
 }

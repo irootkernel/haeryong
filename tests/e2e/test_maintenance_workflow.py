@@ -6,6 +6,7 @@ semantic findings or ready candidates: positive bound Retry/replace/publish and
 nonzero linked-report deltas require a separately supported public fixture.
 """
 import hashlib
+from datetime import datetime, timedelta, timezone
 import http.client
 import json
 import shlex
@@ -388,11 +389,14 @@ def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
     app, save = maintenance_product, public_receipts
     owner = app.owner("T00901 configuration owner")
     caps = app.data("GET", "/api/v1/capabilities", client=owner)
+    assert caps["features"]["scheduler"] is True
     project = caps["unfiled_project_id"]
 
-    # T-009-01-02: Honest scheduler status while scheduler engine is not yet enabled (Task02)
+    # T-009-01-02 & T-009-02: Active closed scheduler status
     status_view = _call(app, owner, save, "t0901-status", "GET", "/api/v1/status")
-    assert status_view["scheduler"] == {"available": False, "reason": "feature_not_ready"}
+    assert status_view["scheduler"]["available"] is True
+    assert status_view["scheduler"]["paused"] is False
+    assert status_view["scheduler"]["reason"] is None
 
     initial = _call(app, owner, save, "t0901-initial-config", "GET", "/api/v1/configuration")
     rev0 = initial["config_revision"]
@@ -475,9 +479,9 @@ def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
         headers={"Idempotency-Key": lib_plan_key},
     )
     assert lib_plan["impact"]["maintenance_schedule"] == {
-        "effective_timing": "saved_inactive_until_scheduler_enabled",
-        "scheduler_available": False,
-        "reason": "feature_not_ready",
+        "effective_timing": "future_only_recompute",
+        "scheduler_available": True,
+        "reason": None,
     }
     assert lib_plan["impact"]["maintenance_policy"] == {
         "effective_timing": "next_job_or_phase_boundary",
@@ -690,7 +694,7 @@ def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
         ["config", "plan", "--file", str(patch_yaml), "--expected-config-revision", str(rev5)],
         client=owner,
     )["data"]["result"]
-    assert cli_plan["impact"]["maintenance_schedule"]["effective_timing"] == "saved_inactive_until_scheduler_enabled"
+    assert cli_plan["impact"]["maintenance_schedule"]["effective_timing"] == "future_only_recompute"
     cli_applied = app.cli(
         ["config", "apply", cli_plan["plan_id"], "--expected-config-revision", str(rev5), "--confirmed"],
         client=owner,
@@ -790,7 +794,7 @@ def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
         client=owner,
     )["data"]
     json_plan = json_plan_env["result"]
-    assert json_plan["impact"]["maintenance_schedule"]["effective_timing"] == "saved_inactive_until_scheduler_enabled"
+    assert json_plan["impact"]["maintenance_schedule"]["effective_timing"] == "future_only_recompute"
     assert json_plan["normalized_changes"]["projects"][project]["maintenance"]["schedule"] is None
     json_applied_env = app.cli(
         ["config", "apply", json_plan["plan_id"], "--expected-config-revision", str(rev9), "--confirmed"],
@@ -847,4 +851,200 @@ def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
     exported_yaml_after = tmp_path / "exported-after-restart.yaml"
     app.cli(["config", "export", "--output", str(exported_yaml_after)], client=owner)
     assert yaml.safe_load(exported_yaml_after.read_text(encoding="utf-8")) == final_view["configuration"]
+    assert not app.execution_marker.exists()
+
+
+def test_maintenance_T00902_scheduler_daemon_restart_coalesce_and_cli(
+        maintenance_product, public_receipts, tmp_path):
+    app, save = maintenance_product, public_receipts
+    owner = app.owner("T00902 scheduler owner")
+    caps = app.data("GET", "/api/v1/capabilities", client=owner)
+    assert caps["features"]["scheduler"] is True
+    project = caps["unfiled_project_id"]
+
+    doc_dir = tmp_path / "scheduled-scan-doc"
+    doc_dir.mkdir()
+    (doc_dir / "index.html").write_bytes(
+        b"<!doctype html><html><head><title>Scheduled Scan Doc</title></head>"
+        b"<body><section id='s1'><h2>Scheduled Section</h2><p>Scheduled scan body.</p></section></body></html>"
+    )
+    app.import_tree(owner, doc_dir, extra=("--project", project, "--new-document"))
+
+    rev0 = app.data("GET", "/api/v1/configuration", client=owner)["config_revision"]
+    sched_changes = {
+        "maintenance": {
+            "schedule": {"mode": "interval", "interval_seconds": 60, "timezone": "UTC"},
+            "scope": "selected_projects",
+            "project_ids": [project],
+            "depth": "change_focused",
+            "missed_runs": "coalesce_one",
+            "auto_apply": {
+                "backlink_index_repair": "auto",
+                "related_explanation": "disabled",
+                "topic_assignment": "disabled",
+                "freshness_assessment": "disabled",
+            },
+            "content_generation": "disabled",
+        }
+    }
+    plan = _call(
+        app, owner, save, "t0902-schedule-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "library"}, "expected_config_revision": rev0, "changes": sched_changes},
+        headers={"Idempotency-Key": operation()},
+    )
+    assert plan["impact"]["maintenance_schedule"] == {
+        "effective_timing": "future_only_recompute",
+        "scheduler_available": True,
+        "reason": None,
+    }
+    commit = _call(
+        app, owner, save, "t0902-schedule-commit", "POST",
+        f"/api/v1/configuration/plans/{plan['plan_id']}/commit",
+        body={"expected_config_revision": rev0, "confirmed": True},
+        headers={"Idempotency-Key": plan["plan_id"]},
+    )
+    assert commit["config_revision"] == rev0 + 1
+
+    # Unrelated config plan preserves existing basis
+    noop_plan = _call(
+        app, owner, save, "t0902-preserve-basis-plan", "POST", "/api/v1/configuration/plans",
+        body={"scope": {"kind": "library"}, "expected_config_revision": commit["config_revision"],
+              "changes": {"maintenance": {"max_run_seconds": 1200}}},
+        headers={"Idempotency-Key": operation()},
+    )
+    assert noop_plan["impact"]["maintenance_schedule"] == {
+        "effective_timing": "preserves_existing_basis",
+        "scheduler_available": True,
+        "reason": None,
+    }
+
+    status_before = _call(app, owner, save, "t0902-status-before-stop", "GET", "/api/v1/status")
+    assert status_before["scheduler"]["available"] is True
+    assert status_before["scheduler"]["paused"] is False
+    assert status_before["scheduler"]["reason"] is None
+    next_due_before = status_before["scheduler"]["next_due_at"]
+    assert next_due_before is not None
+    next_due_dt = datetime.fromisoformat(next_due_before.replace("Z", "+00:00")).astimezone(timezone.utc)
+    occ_raw = f"haeryong:schedule_occurrence:v1|library|{commit['config_revision']}|{next_due_before}".encode("utf-8")
+    occ_bytes = bytearray(hashlib.sha256(occ_raw).digest()[:16])
+    occ_bytes[6] = (occ_bytes[6] & 0x0F) | 0x40
+    occ_bytes[8] = (occ_bytes[8] & 0x3F) | 0x80
+    expected_occ_id = (
+        f"{occ_bytes[0:4].hex()}-{occ_bytes[4:6].hex()}-{occ_bytes[6:8].hex()}-"
+        f"{occ_bytes[8:10].hex()}-{occ_bytes[10:16].hex()}"
+    )
+
+    # Stop daemon, await actual wall-clock >= next_due_at + 2*60s + 2s margin (at least 3 due boundaries while stopped), and restart.
+    app.stop()
+    target_resume_dt = next_due_dt + timedelta(seconds=122)
+    last_milestone = 0.0
+    while True:
+        now_utc = datetime.now(timezone.utc)
+        rem = (target_resume_dt - now_utc).total_seconds()
+        if rem <= 0:
+            break
+        mono_now = time.monotonic()
+        if mono_now - last_milestone >= 15.0:
+            print(f"[T00902] waiting for stopped window past 3 due boundaries (remaining={rem:.1f}s)", flush=True)
+            last_milestone = mono_now
+        time.sleep(min(1.0, max(0.05, rem)))
+    app.start(provider_binary=app.offline_peer)
+
+    # Wait for startup reconciliation to admit and complete the single coalesced scheduled scan job.
+    deadline = time.monotonic() + 60
+    scheduled_job_id = None
+    scheduled_job_completed = False
+    while time.monotonic() < deadline:
+        st = app.data("GET", "/api/v1/status", client=owner)["scheduler"]
+        matched = [
+            e for e in st["recent_coalesced"]
+            if e["occurrence_id"] == expected_occ_id or e["scheduled_due_at"] == next_due_before
+        ]
+        if matched:
+            scheduled_job_id = matched[0]["job_id"]
+            job = app.data("GET", f"/api/v1/jobs/{scheduled_job_id}", client=owner)
+            if job["state"] == "completed":
+                scheduled_job_completed = True
+                break
+        time.sleep(0.05)
+    restart_observed_dt = datetime.now(timezone.utc)
+    assert scheduled_job_id is not None and scheduled_job_completed is True
+
+    status_after = _call(app, owner, save, "t0902-status-after-restart", "GET", "/api/v1/status")
+    sched_after = status_after["scheduler"]
+    assert sched_after["available"] is True
+    assert sched_after["paused"] is False
+    assert sched_after["reason"] is None
+    startup_entries = [
+        e for e in sched_after["recent_coalesced"]
+        if e["occurrence_id"] == expected_occ_id
+        or e["scheduled_due_at"] == next_due_before
+        or (e.get("unchecked_window") and e["unchecked_window"].get("reason") == "service_stopped")
+    ]
+    assert len(startup_entries) == 1
+    coal_entry = startup_entries[0]
+    assert coal_entry["occurrence_id"] == expected_occ_id
+    assert coal_entry["schedule_key"] == "library"
+    assert coal_entry["outcome"] == "triggered"
+    assert coal_entry["scheduled_due_at"] == next_due_before
+    triggered_dt = datetime.fromisoformat(coal_entry["triggered_at"].replace("Z", "+00:00")).astimezone(timezone.utc)
+    expected_missed_from_trigger = int((triggered_dt - next_due_dt).total_seconds() // 60) + 1
+    max_possible_missed = int((restart_observed_dt - next_due_dt).total_seconds() // 60) + 1
+    observed_missed = coal_entry["missed_due_count"]
+    assert 3 <= observed_missed <= max_possible_missed
+    assert observed_missed == expected_missed_from_trigger
+    assert coal_entry["coalesced_missed_count"] == observed_missed - 1
+    assert coal_entry["unchecked_window"]["reason"] == "service_stopped"
+    assert coal_entry["unchecked_window"]["first_missed_due_at"] == next_due_before
+    assert coal_entry["unchecked_window"]["missed_due_count"] == observed_missed
+    assert coal_entry["unchecked_window"]["coalesced_missed_count"] == observed_missed - 1
+    startup_windows = [
+        w for w in sched_after["unchecked_windows"]
+        if w["schedule_key"] == "library"
+        and w["reason"] == "service_stopped"
+        and w["first_missed_due_at"] == next_due_before
+    ]
+    assert len(startup_windows) == 1
+    assert startup_windows[0]["missed_due_count"] == observed_missed
+    assert startup_windows[0]["coalesced_missed_count"] == observed_missed - 1
+
+    sched_job = _call(app, owner, save, "t0902-scheduled-job", "GET", f"/api/v1/jobs/{scheduled_job_id}")
+    assert sched_job["result"]["schedule_trigger"]["occurrence_id"] == expected_occ_id
+    assert sched_job["result"]["schedule_trigger"]["outcome"] == "triggered"
+    assert sched_job["result"]["schedule_trigger"]["scheduled_due_at"] == next_due_before
+    assert sched_job["result"]["schedule_trigger"]["missed_due_count"] == observed_missed
+    assert sched_job["result"]["schedule_trigger"]["coalesced_missed_count"] == observed_missed - 1
+    assert sched_job["result"]["schedule_trigger"]["unchecked_window"]["reason"] == "service_stopped"
+
+    sched_report = _call(app, owner, save, "t0902-scheduled-report", "GET", f"/api/v1/jobs/{scheduled_job_id}/maintenance-report")
+    assert sched_report["run_snapshot"]["schedule_trigger"]["occurrence_id"] == expected_occ_id
+    assert sched_report["run_snapshot"]["schedule_trigger"]["unchecked_window"]["reason"] == "service_stopped"
+
+    # CLI haeryong status & haeryong scan <job_id> & manual haeryong scan alongside active schedule
+    cli_status = app.cli(["status"], client=owner)["data"]
+    assert cli_status["scheduler"]["available"] is True
+    cli_startup_entries = [
+        e for e in cli_status["scheduler"]["recent_coalesced"]
+        if e["occurrence_id"] == expected_occ_id
+    ]
+    assert len(cli_startup_entries) == 1
+    assert cli_startup_entries[0]["job_id"] == scheduled_job_id
+
+    cli_sched_job = app.cli(["jobs", "show", scheduled_job_id], client=owner)["data"]
+    assert cli_sched_job["result"]["schedule_trigger"]["occurrence_id"] == coal_entry["occurrence_id"]
+    cli_sched_report = app.cli(["scan", "report", scheduled_job_id], client=owner)["data"]
+    assert cli_sched_report["run_snapshot"]["schedule_trigger"]["unchecked_window"]["reason"] == "service_stopped"
+
+    manual_cli_scan = app.cli(["scan", "--project", project, "--depth", "change-focused", "--source-mode", "pinned"], client=owner)["data"]
+    manual_job_id = manual_cli_scan["result"]["job_id"]
+    assert manual_job_id != scheduled_job_id
+    deadline = time.monotonic() + 60
+    while True:
+        m_job = app.data("GET", f"/api/v1/jobs/{manual_job_id}", client=owner)
+        if m_job["state"] not in {"queued", "running"}:
+            assert m_job["state"] == "completed"
+            assert "schedule_trigger" not in m_job["result"]
+            break
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
     assert not app.execution_marker.exists()
