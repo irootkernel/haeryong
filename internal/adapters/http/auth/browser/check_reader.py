@@ -12,6 +12,7 @@ parser.add_argument('--backup-only',action='store_true',help='Bounded TASK-005-0
 parser.add_argument('--lifecycle-only',action='store_true',help='Bounded TASK-005-03/04 lifecycle/purge proof; no external CDN')
 parser.add_argument('--notes-only',action='store_true',help='Bounded TASK-005-02 Notes/Revisit proof; no external CDN')
 parser.add_argument('--review-only',action='store_true',help='Bounded TASK-005-01 Review/Home/Versions proof; no external CDN')
+parser.add_argument('--maintenance-budget-controlled',action='store_true',help='Bounded TASK-009-03 controlled maintenance budget, unknown quota, and Reader/Review usability proof')
 parser.add_argument('--screenshot',type=pathlib.Path,help='Optional private rendered Reader screenshot')
 args=parser.parse_args()
 REPO=pathlib.Path(__file__).resolve().parents[5]
@@ -22,11 +23,11 @@ base=args.scratch_root.resolve(strict=True) if args.scratch_root else (volume/'t
 os.umask(0o077);work=pathlib.Path(tempfile.mkdtemp(prefix='h3r-',dir=base)).resolve()
 env=os.environ|{'TMPDIR':str(work),'HAERYONG_TEST_STATE_DIR':str(work/'app-state'),'PYTHONDONTWRITEBYTECODE':'1'}
 os.environ['HAERYONG_TEST_STATE_DIR']=env['HAERYONG_TEST_STATE_DIR']
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
 spec=importlib.util.spec_from_file_location('h',REPO/'tests/e2e/harness.py');h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 cli=str(args.browser_cli.resolve(strict=True))
-session=work.name;product=None;opened=False
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
+session=work.name;product=None;controlled_runner=None;opened=False
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
 proof={'scope':__doc__,'runtime':str(work),'complete':False,'cases':[],'driver_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
 def fingerprints():
  paths=sorted([p for folder in ['cmd','internal'] for p in (REPO/folder).rglob('*.go') if not p.name.endswith('_test.go')]+[REPO/'go.mod',REPO/'go.sum']+[p for p in (REPO/'internal/webassets/dist').rglob('*') if p.is_file()])
@@ -48,35 +49,94 @@ before=fingerprints()
 try:
  subprocess.run(['go','build','-tags','haeryong_test_state','-o',str(work/'haeryong'),'./cmd/haeryong'],cwd=REPO,env=env,capture_output=True,check=True,timeout=90)
  assert fingerprints()==before,'Go/embed inputs changed during isolated build; no stable-candidate proof'
- product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=args.provider_binary if args.provider_only else None);owner=product.owner('Reader browser regression')
- source=work/'source';(source/'nested').mkdir(parents=True)
- first="""<!doctype html><meta charset=utf-8><title>Reader first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><a id=next href="nested/둘째.html?scenario=2#part">next</a><a id=popup target=_blank href="nested/둘째.html?popup=1#part">popup</a><div style="height:2600px"></div><h2 id=part>끝</h2><script type=module>import {value} from './module.js';window.moduleValue=value;import('https://esm.sh/preact@10.27.2').then(({h,render})=>{render(h('strong',{},'External Preact rendered'),document.querySelector('#framework'));window.cdnFramework='pass';}).catch(()=>window.cdnFramework='unavailable');new Worker('./worker.js').onmessage=e=>window.workerValue=e.data;</script>"""
- second="""<!doctype html><meta charset=utf-8><title>Reader second</title><h1>둘째 페이지</h1><a href='../first.html'>first</a><div style='height:2600px'></div><h2 id=part>둘째 끝</h2>"""
- if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only:
-  first="<h1 id='review-fixture'>Review fixture</h1><h2 id='retry'>Page-local note anchor</h2><p>Labelled synthetic AI minor-change assessment, no Review authority.</p><a id='next' href='nested/둘째.html'>next</a><div style='height:2600px'></div>"
-  second="<h1 id='second-review-page'>Second Review page</h1>"
- (source/'first.html').write_text(first);(source/'nested/둘째.html').write_text(second)
- (source/'module.js').write_text('export const value="module-running";');(source/'worker.js').write_text('postMessage("worker-running")');(source/'attachment.bin').write_bytes(bytes(range(256))*100)
- _,_,published=product.import_tree(owner,source)
- if args.review_only:
-  for _ in range(2):_,_,published=product.import_tree(owner,source,extra=('--document',published['document_id'],'--base-version',published['version_id']))
- version=published['version_id'];document=published['document_id']
- if args.lifecycle_only:
-  ref_spec=importlib.util.spec_from_file_location('lifecycle_reference_support',REPO/'tests/manual/reference_support.py')
-  ref_support=importlib.util.module_from_spec(ref_spec);ref_spec.loader.exec_module(ref_support)
-  ref_support.ready(product,owner,version)
-  current=product.data('GET','/api/v1/configuration',client=owner)
-  retention=product.data('POST','/api/v1/configuration/plans',client=owner,body={'scope':{'kind':'library'},'expected_config_revision':current['config_revision'],'changes':{'retention':{'trash':'1d'}}})
-  product.data('POST','/api/v1/configuration/plans/'+retention['plan_id']+'/commit',client=owner,body={'expected_config_revision':retention['base_config_revision'],'confirmed':True})
-  referrer=work/'lifecycle-referrer';referrer.mkdir();(referrer/'source.html').write_text('<h1>Incoming lifecycle reference</h1>')
-  metadata=work/'lifecycle-referrer.json';metadata.write_text(json.dumps({'references':[{'id':'lifecycle-incoming','document_id':document,'version_id':version,'page_path':'first.html','region_id':None,'from':{'page_path':'source.html','region_id':None}},{'id':'lifecycle-unresolved','document_id':document,'version_id':h.operation(),'page_path':'first.html','region_id':None,'from':{'page_path':'source.html','region_id':None}}]}))
-  _,_,referring=product.import_tree(owner,referrer,extra=('--metadata',str(metadata),'--new-document'))
-  ref_support.ready(product,owner,referring['version_id'])
-  proof['lifecycle_presentation_fixture']={'referring_version_id':referring['version_id'],'trash_retention':'1d','source':'public import and configuration plan/commit'}
- call(['open',product.endpoint+'/health/live','--browser','chrome','--profile',str(work/'profile')]);opened=True
- js("async page=>{await page.evaluate(token=>localStorage.setItem('haeryong.owner-session.v1',token),"+json.dumps(owner['token'])+");return true;}")
- route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'first.html','page_query':'scenario=1','page_fragment':''})
- if args.ai_disconnected_only:
+ if args.maintenance_budget_controlled:
+  controlled_runner=h.Task09ControlledRunner(work/'haeryong',work/'task09-controlled',repo_root=REPO)
+  controlled_runner.set_control(default_phase='fail_before_send_auth')
+  info=controlled_runner.start(mode='fresh')
+  product=controlled_runner.product;owner=controlled_runner.owner
+  document=info['document_id'];version=info['version_id'];project=info['project_id']
+  second_project=info['second_project_id'];second_doc=info['second_document_id'];second_ver=info['second_version_id']
+  def wait_state(jid,states,timeout=25):
+   deadline=time.monotonic()+timeout
+   while time.monotonic()<deadline:
+    j=product.data('GET','/api/v1/jobs/'+jid,client=owner)
+    if j['state'] in states:return j
+    time.sleep(0.05)
+   raise AssertionError(f'job {jid} did not reach {states}')
+  def set_maint(changes):
+   rev=product.data('GET','/api/v1/configuration',client=owner)['config_revision']
+   plan=product.data('POST','/api/v1/configuration/plans',client=owner,body={'scope':{'kind':'library'},'expected_config_revision':rev,'changes':{'maintenance':changes}},headers={'Idempotency-Key':h.operation()})
+   product.data('POST','/api/v1/configuration/plans/'+plan['plan_id']+'/commit',client=owner,body={'expected_config_revision':rev,'confirmed':True},headers={'Idempotency-Key':plan['plan_id']})
+  auth_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':project,'document_id':document,'version_id':version,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+  wait_state(auth_job_id,{'paused'})
+  controlled_runner.set_control(default_phase='fail_after_send_quota')
+  quota_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+  wait_state(quota_job_id,{'completed'})
+  set_maint({'max_provider_attempts_per_run':1,'max_run_seconds':1800})
+  controlled_runner.set_control(default_phase='release')
+  attempt_cap_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+  wait_state(attempt_cap_job_id,{'completed'})
+  set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1})
+  controlled_runner.set_control(default_phase='hold_unknown',reconcile_state='cancelled')
+  unk_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+  wait_state(unk_job_id,{'paused'})
+  unk_deadline=time.monotonic()+10
+  durable_unknown=False
+  while time.monotonic()<unk_deadline:
+   if (product.data('GET','/api/v1/jobs/'+unk_job_id,client=owner).get('provider_attempts') or {}).get('latest_state')=='outcome_unknown' and any(e.get('phase')=='outcome_unknown' for e in controlled_runner.peer_events()):
+    durable_unknown=True;break
+   time.sleep(0.05)
+  assert durable_unknown,'paused parent preceded durable outcome_unknown; no control file transition until witnessed'
+  proof['durable_unknown_before_phase_switch']=True
+  controlled_runner.set_control(default_phase='release',reconcile_state='cancelled')
+  exec_entries_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
+  entered_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
+  call(['open',product.endpoint+'/health/live','--browser','chrome','--profile',str(work/'profile')]);opened=True
+  pair=js("async page=>await page.evaluate(async()=>{const r=await fetch('/api/v1/auth/pairings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_label:'Chrome Task09 Budget'})});if(!r.ok)throw Error('pairing '+r.status);const d=(await r.json()).data;window.__task09Pairing={id:d.pairing_id,secret:d.polling_secret};return {pairing_id:d.pairing_id,code:d.code,origin:d.origin,etag:d.etag};})")
+  subprocess.run([product.binary,'auth','approve',pair['pairing_id'],'--profile',product.profile,'--data-dir',str(product.data_dir),'--json'],input=json.dumps({'code':pair['code'],'origin':pair['origin'],'etag':pair['etag'],'operation_id':h.operation()}),text=True,capture_output=True,check=True,timeout=30)
+  assert js("async page=>await page.evaluate(async()=>{const p=window.__task09Pairing;delete window.__task09Pairing;const r=await fetch('/api/v1/auth/pairings/'+p.id+'/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({polling_secret:p.secret})});if(!r.ok)throw Error('poll '+r.status);const d=(await r.json()).data;localStorage.setItem('haeryong.owner-session.v1',d.token);return Boolean(d.token&&d.session?.session_id);})") is True
+  code=pathlib.Path(__file__).with_name('check_provider.js').read_text()
+  proof['provider_driver_sha256']=hashlib.sha256(code.encode()).hexdigest()
+  actual=js(code.replace('INPUT',json.dumps({'mode':'maintenance-budget-controlled','origin':product.endpoint,'document':document,'version':version,'auth_job_id':auth_job_id,'quota_job_id':quota_job_id,'attempt_cap_job_id':attempt_cap_job_id,'unk_job_id':unk_job_id})))
+  exec_entries_after_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
+  entered_after_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
+  assert exec_entries_after_ui==exec_entries_before_ui and entered_after_ui==entered_before_ui,'UI reconcile_only and Reader/Review must not trigger new Execute calls'
+  rec_events=[e for e in controlled_runner.peer_events() if e['phase']=='reconcile']
+  assert rec_events and all(e.get('output_allowed') is False for e in rec_events),'expected output_allowed=False on exhausted scan reconcile'
+  proof['cases'].append({'kind':'TASK-009-03 Chrome controlled maintenance budget, unknown quota, pause/incomplete-coverage labels, reconcile_only settlement, and positive Reader/Review usability','actual':actual,'peer_execute_entries_before_ui':exec_entries_before_ui,'peer_execute_entries_after_ui':exec_entries_after_ui,'peer_entered_before_ui':entered_before_ui,'peer_entered_after_ui':entered_after_ui,'reconcile_events':rec_events})
+ else:
+  product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=args.provider_binary if args.provider_only else None);owner=product.owner('Reader browser regression')
+ if not args.maintenance_budget_controlled:
+  source=work/'source';(source/'nested').mkdir(parents=True)
+  first="""<!doctype html><meta charset=utf-8><title>Reader first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><a id=next href="nested/둘째.html?scenario=2#part">next</a><a id=popup target=_blank href="nested/둘째.html?popup=1#part">popup</a><div style="height:2600px"></div><h2 id=part>끝</h2><script type=module>import {value} from './module.js';window.moduleValue=value;import('https://esm.sh/preact@10.27.2').then(({h,render})=>{render(h('strong',{},'External Preact rendered'),document.querySelector('#framework'));window.cdnFramework='pass';}).catch(()=>window.cdnFramework='unavailable');new Worker('./worker.js').onmessage=e=>window.workerValue=e.data;</script>"""
+  second="""<!doctype html><meta charset=utf-8><title>Reader second</title><h1>둘째 페이지</h1><a href='../first.html'>first</a><div style='height:2600px'></div><h2 id=part>둘째 끝</h2>"""
+  if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only:
+   first="<h1 id='review-fixture'>Review fixture</h1><h2 id='retry'>Page-local note anchor</h2><p>Labelled synthetic AI minor-change assessment, no Review authority.</p><a id='next' href='nested/둘째.html'>next</a><div style='height:2600px'></div>"
+   second="<h1 id='second-review-page'>Second Review page</h1>"
+  (source/'first.html').write_text(first);(source/'nested/둘째.html').write_text(second)
+  (source/'module.js').write_text('export const value="module-running";');(source/'worker.js').write_text('postMessage("worker-running")');(source/'attachment.bin').write_bytes(bytes(range(256))*100)
+  _,_,published=product.import_tree(owner,source)
+  if args.review_only:
+   for _ in range(2):_,_,published=product.import_tree(owner,source,extra=('--document',published['document_id'],'--base-version',published['version_id']))
+  version=published['version_id'];document=published['document_id']
+  if args.lifecycle_only:
+   ref_spec=importlib.util.spec_from_file_location('lifecycle_reference_support',REPO/'tests/manual/reference_support.py')
+   ref_support=importlib.util.module_from_spec(ref_spec);ref_spec.loader.exec_module(ref_support)
+   ref_support.ready(product,owner,version)
+   current=product.data('GET','/api/v1/configuration',client=owner)
+   retention=product.data('POST','/api/v1/configuration/plans',client=owner,body={'scope':{'kind':'library'},'expected_config_revision':current['config_revision'],'changes':{'retention':{'trash':'1d'}}})
+   product.data('POST','/api/v1/configuration/plans/'+retention['plan_id']+'/commit',client=owner,body={'expected_config_revision':retention['base_config_revision'],'confirmed':True})
+   referrer=work/'lifecycle-referrer';referrer.mkdir();(referrer/'source.html').write_text('<h1>Incoming lifecycle reference</h1>')
+   metadata=work/'lifecycle-referrer.json';metadata.write_text(json.dumps({'references':[{'id':'lifecycle-incoming','document_id':document,'version_id':version,'page_path':'first.html','region_id':None,'from':{'page_path':'source.html','region_id':None}},{'id':'lifecycle-unresolved','document_id':document,'version_id':h.operation(),'page_path':'first.html','region_id':None,'from':{'page_path':'source.html','region_id':None}}]}))
+   _,_,referring=product.import_tree(owner,referrer,extra=('--metadata',str(metadata),'--new-document'))
+   ref_support.ready(product,owner,referring['version_id'])
+   proof['lifecycle_presentation_fixture']={'referring_version_id':referring['version_id'],'trash_retention':'1d','source':'public import and configuration plan/commit'}
+  call(['open',product.endpoint+'/health/live','--browser','chrome','--profile',str(work/'profile')]);opened=True
+  js("async page=>{await page.evaluate(token=>localStorage.setItem('haeryong.owner-session.v1',token),"+json.dumps(owner['token'])+");return true;}")
+  route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'first.html','page_query':'scenario=1','page_fragment':''})
+ if args.maintenance_budget_controlled:
+  pass
+ elif args.ai_disconnected_only:
   code=pathlib.Path(__file__).with_name('check_ai_disconnected.js').read_text()
   proof['ai_disconnected_driver_sha256']=hashlib.sha256(code.encode()).hexdigest()
   archive=work/'controlled-result.zip';archive.write_bytes(b'PK\x05\x06'+bytes(18))
@@ -272,7 +332,10 @@ try:
  proof['complete']=True
 finally:
  if opened:call(['close']);proof['browser_closed']=True
- if product is not None:
+ if controlled_runner is not None:
+  controlled_runner.close()
+  proof['daemon_closed']=controlled_runner.process is None
+ elif product is not None:
   if product.process is not None:product.stop()
   proof['daemon_closed']=product.process is None
  RECEIPT.write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n')

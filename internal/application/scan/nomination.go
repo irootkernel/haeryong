@@ -1064,11 +1064,28 @@ func (w *Worker) stepGlobalNominationPrephase(
 					return status, nil
 				}
 				switch child.Error {
-				case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid":
+				case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid", "auth_required", "provider_rate_limited":
 					if err := tx.PauseProviderJob(j.ID, child.Error); err != nil {
 						return status, err
 					}
 					return status, nil
+				case "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_attempt_budget_exhausted":
+					stopReason := child.Error
+					if err := w.cancelSingleRepairChild(tx, child.ID, stopReason, nowStr); err != nil {
+						return status, err
+					}
+					intent.NominationState = "invalidated"
+					intent.NominationReason = stopReason
+					intent.PreparedOutputJSON = nil
+					if err := tx.UpdateMaintenanceIntent(intent); err != nil {
+						return status, err
+					}
+					run.Report.Semantic.Reason = stopReason
+					run.Report.Semantic.Status = "unable_to_verify"
+					if err := tx.UpdateScanRun(*run); err != nil {
+						return status, err
+					}
+					partialBudget = true
 				default:
 					cancelReason := child.Error
 					if cancelReason == "" {
@@ -1104,6 +1121,9 @@ func (w *Worker) stepGlobalNominationPrephase(
 					partialLifecycle = true
 					continue
 				}
+				if partialBudget {
+					break
+				}
 
 			default: // failed or cancelled
 				if child.ProviderAttempts != nil && (child.ProviderAttempts.Unknown > 0 || child.ProviderAttempts.LatestState == "result_saved") {
@@ -1122,6 +1142,15 @@ func (w *Worker) stepGlobalNominationPrephase(
 				if err := tx.UpdateMaintenanceIntent(intent); err != nil {
 					return status, err
 				}
+				if scanProviderStopReason(child.Error) {
+					run.Report.Semantic.Reason = child.Error
+					run.Report.Semantic.Status = "unable_to_verify"
+					if err := tx.UpdateScanRun(*run); err != nil {
+						return status, err
+					}
+					partialBudget = true
+					break
+				}
 				partialLifecycle = true
 				continue
 			}
@@ -1134,17 +1163,20 @@ func (w *Worker) stepGlobalNominationPrephase(
 			continue
 		}
 
-		usedAttempts, err := tx.ScanProviderAttemptCount(j.ID, "")
+		if scanProviderStopReason(run.Report.Semantic.Reason) {
+			partialBudget = true
+			break
+		}
+		_, _, canAdmit, exhausted, err := app.ScanAttemptBudgetStatus(tx, j.ID, "", "", maxAttempts)
 		if err != nil {
 			return status, err
 		}
-		reserved, err := app.PendingScanGenerationAttempts(tx, j.ID)
-		if err != nil {
-			return status, err
-		}
-		usedAttempts += reserved
-		if maxAttempts > 0 && usedAttempts >= maxAttempts {
+		if maxAttempts > 0 && !canAdmit {
+			if !exhausted {
+				return status, nil
+			}
 			run.Report.BudgetExhausted = true
+			run.Report.Semantic.Reason = "provider_attempt_budget_exhausted"
 			if err := tx.UpdateScanRun(*run); err != nil {
 				return status, err
 			}

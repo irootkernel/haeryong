@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
@@ -145,6 +146,241 @@ func markFreshnessUnattempted(tx app.WriteTx, run domain.ScanRun, version, reaso
 	}
 }
 
+func encodeFreshnessBoundedCursor(setID string, inUnits bool, afterKind, afterPage string) string {
+	flag := "0"
+	if inUnits {
+		flag = "1"
+	}
+	return setID + "\x00" + flag + "\x00" + afterKind + "\x00" + afterPage
+}
+
+func markFreshnessUnattemptedBounded(tx app.WriteTx, run *domain.ScanRun, reason string, budget int) (int, bool, error) {
+	if budget <= 0 {
+		return 0, false, nil
+	}
+	versions, err := tx.ScanCapturedVersions(run.JobID, run.EnumVersionOrdinal, 16)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(versions) == 0 {
+		run.EnumAfterPath = ""
+		run.EnumAfterRegion = ""
+		return 0, true, nil
+	}
+	var resumeSetID, afterKind, afterPage string
+	var resumeInUnits bool
+	if run.EnumAfterPath != "" && !strings.HasPrefix(run.EnumAfterPath, "deadline:") {
+		parts := strings.SplitN(run.EnumAfterPath, "\x00", 4)
+		if len(parts) == 4 {
+			resumeSetID = parts[0]
+			resumeInUnits = parts[1] == "1"
+			afterKind = parts[2]
+			afterPage = parts[3]
+		}
+	}
+	afterRegion := run.EnumAfterRegion
+	used := 0
+
+	markSetUnits := func(versionID, setID, startKind, startPage, startRegion string) (bool, error) {
+		curKind, curPage, curRegion := startKind, startPage, startRegion
+		for budget > 0 {
+			reqUnitLimit := budget
+			units, uErr := tx.RequiredUnits(setID, curKind, curPage, curRegion, reqUnitLimit)
+			if uErr != nil {
+				return false, uErr
+			}
+			if len(units) == 0 {
+				return true, nil
+			}
+			for _, unit := range units {
+				used++
+				budget--
+				curKind, curPage, curRegion = unit.Kind, unit.PagePath, unit.RegionID
+				itemID := freshnessItemID(versionID, unit)
+				m, ok, mErr := tx.MaintenanceIntentByItem(run.JobID, itemID)
+				if mErr != nil {
+					return false, mErr
+				}
+				isCompleted := false
+				if ok && m.Mode == domain.MaintenanceModeFreshness && m.JobID != "" {
+					child, cErr := tx.JobRow(m.JobID)
+					if cErr != nil {
+						return false, cErr
+					}
+					if child.State == "completed" {
+						isCompleted = true
+					}
+				}
+				if !isCompleted && unit.Reason != reason {
+					if sErr := tx.SetFreshnessUnitReason(setID, unit, reason); sErr != nil {
+						return false, sErr
+					}
+				}
+				if budget <= 0 {
+					moreU, moreErr := tx.RequiredUnits(setID, curKind, curPage, curRegion, 1)
+					if moreErr != nil {
+						return false, moreErr
+					}
+					if len(moreU) > 0 {
+						run.EnumAfterPath = encodeFreshnessBoundedCursor(setID, true, curKind, curPage)
+						run.EnumAfterRegion = curRegion
+						return false, nil
+					}
+					return true, nil
+				}
+			}
+			if len(units) < reqUnitLimit {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+
+	for _, cv := range versions {
+		if budget <= 0 {
+			return used, false, nil
+		}
+		if cv.VersionID == "" {
+			run.EnumVersionOrdinal = cv.VersionOrdinal
+			run.EnumAfterPath = ""
+			run.EnumAfterRegion = ""
+			resumeSetID, resumeInUnits, afterKind, afterPage, afterRegion = "", false, "", "", ""
+			used++
+			budget--
+			continue
+		}
+
+		visitedAnyOnVersion := false
+		afterSetID := ""
+		if resumeSetID != "" {
+			if resumeInUnits {
+				visitedAnyOnVersion = true
+				set, sErr := tx.CoverageSetByID(resumeSetID)
+				if errors.Is(sErr, domain.ErrNotFound) || (sErr == nil && (set.VersionID != cv.VersionID || set.TargetSetID == "")) {
+					// Missing anchor: safely restart version walk from the beginning idempotently.
+					afterSetID = ""
+				} else if sErr != nil {
+					return used, false, sErr
+				} else {
+					setDone, uErr := markSetUnits(cv.VersionID, set.ID, afterKind, afterPage, afterRegion)
+					if uErr != nil || !setDone {
+						return used, false, uErr
+					}
+					afterSetID = set.ID
+					if budget <= 0 {
+						moreS, mErr := tx.CoverageSetsByVersionAfter(cv.VersionID, afterSetID, 1)
+						if mErr != nil {
+							return used, false, mErr
+						}
+						if len(moreS) > 0 {
+							run.EnumAfterPath = encodeFreshnessBoundedCursor(afterSetID, false, "", "")
+							run.EnumAfterRegion = ""
+							return used, false, nil
+						}
+					}
+				}
+			} else {
+				afterSetID = resumeSetID
+			}
+			resumeSetID, resumeInUnits, afterKind, afterPage, afterRegion = "", false, "", "", ""
+		}
+
+		for budget > 0 {
+			reqSetLimit := budget
+			sets, sErr := tx.CoverageSetsByVersionAfter(cv.VersionID, afterSetID, reqSetLimit)
+			if sErr != nil {
+				return used, false, sErr
+			}
+			if len(sets) == 0 {
+				break
+			}
+			for _, set := range sets {
+				visitedAnyOnVersion = true
+				used++
+				budget--
+				afterSetID = set.ID
+				if set.Origin != "freshness:"+run.JobID {
+					if budget <= 0 {
+						moreS, mErr := tx.CoverageSetsByVersionAfter(cv.VersionID, afterSetID, 1)
+						if mErr != nil {
+							return used, false, mErr
+						}
+						if len(moreS) > 0 {
+							run.EnumAfterPath = encodeFreshnessBoundedCursor(afterSetID, false, "", "")
+							run.EnumAfterRegion = ""
+							return used, false, nil
+						}
+					}
+					continue
+				}
+				if budget <= 0 {
+					moreU, moreUErr := tx.RequiredUnits(set.ID, "", "", "", 1)
+					if moreUErr != nil {
+						return used, false, moreUErr
+					}
+					if len(moreU) > 0 {
+						run.EnumAfterPath = encodeFreshnessBoundedCursor(set.ID, true, "", "")
+						run.EnumAfterRegion = ""
+						return used, false, nil
+					}
+					moreS, mErr := tx.CoverageSetsByVersionAfter(cv.VersionID, afterSetID, 1)
+					if mErr != nil {
+						return used, false, mErr
+					}
+					if len(moreS) > 0 {
+						run.EnumAfterPath = encodeFreshnessBoundedCursor(afterSetID, false, "", "")
+						run.EnumAfterRegion = ""
+						return used, false, nil
+					}
+					continue
+				}
+				setDone, uErr := markSetUnits(cv.VersionID, set.ID, "", "", "")
+				if uErr != nil || !setDone {
+					return used, false, uErr
+				}
+				if budget <= 0 {
+					moreS, mErr := tx.CoverageSetsByVersionAfter(cv.VersionID, afterSetID, 1)
+					if mErr != nil {
+						return used, false, mErr
+					}
+					if len(moreS) > 0 {
+						run.EnumAfterPath = encodeFreshnessBoundedCursor(afterSetID, false, "", "")
+						run.EnumAfterRegion = ""
+						return used, false, nil
+					}
+				}
+			}
+			if len(sets) < reqSetLimit {
+				break
+			}
+		}
+		if budget <= 0 {
+			moreS, mErr := tx.CoverageSetsByVersionAfter(cv.VersionID, afterSetID, 1)
+			if mErr != nil {
+				return used, false, mErr
+			}
+			if len(moreS) > 0 {
+				run.EnumAfterPath = encodeFreshnessBoundedCursor(afterSetID, false, "", "")
+				run.EnumAfterRegion = ""
+				return used, false, nil
+			}
+		}
+
+		run.EnumVersionOrdinal = cv.VersionOrdinal
+		run.EnumAfterPath = ""
+		run.EnumAfterRegion = ""
+		if !visitedAnyOnVersion {
+			used++
+			budget--
+		}
+	}
+	rem, err := tx.ScanCapturedVersions(run.JobID, run.EnumVersionOrdinal, 1)
+	if err != nil {
+		return used, false, err
+	}
+	return used, len(rem) == 0, nil
+}
+
 // stepFreshness fixes the complete requested denominator before its first
 // provider admission, then commits one exact required unit at a time. Every
 // child shares one selected source capture; continuation never repeats Execute.
@@ -245,6 +481,13 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 					}
 					switch child.State {
 					case "completed", "failed", "cancelled":
+						if child.State != "completed" && (scanProviderStopReason(child.Error)) {
+							run.Report.Semantic.Reason = child.Error
+							run.Report.Semantic.Status = "unable_to_verify"
+							if e = tx.SetFreshnessUnitReason(full.ID, unit, child.Error); e != nil {
+								return false, e
+							}
+						}
 						continue
 					case "paused":
 						if child.Error == "source_capture_pending" {
@@ -253,10 +496,31 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 						if child.ProviderAttempts != nil && (child.ProviderAttempts.Unknown > 0 || child.ProviderAttempts.LatestState == "result_saved") {
 							return true, tx.PauseProviderJob(j.ID, child.Error)
 						}
+						switch child.Error {
+						case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid", "auth_required", "provider_rate_limited":
+							return true, tx.PauseProviderJob(j.ID, child.Error)
+						case "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_attempt_budget_exhausted":
+							stopReason := child.Error
+							if e = w.cancelSingleRepairChild(tx, child.ID, stopReason, w.now().Format(time.RFC3339Nano)); e != nil {
+								return false, e
+							}
+							run.Report.Semantic.Reason = stopReason
+							run.Report.Semantic.Status = "unable_to_verify"
+							if e = tx.SetFreshnessUnitReason(full.ID, unit, stopReason); e != nil {
+								return false, e
+							}
+							continue
+						}
 						continue
 					default:
 						return true, nil
 					}
+				}
+				if scanProviderStopReason(run.Report.Semantic.Reason) {
+					if e = tx.SetFreshnessUnitReason(full.ID, unit, run.Report.Semantic.Reason); e != nil {
+						return false, e
+					}
+					continue
 				}
 				// A failed shared capture cannot be silently replaced with another target
 				// for the remaining units. Their fixed rows remain unattempted.
@@ -272,19 +536,21 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 					}
 					break
 				}
-				count, e := tx.ScanProviderAttemptCount(j.ID, "")
-				if e != nil {
-					return false, e
-				}
-				reserved, e := app.PendingScanGenerationAttempts(tx, j.ID)
-				if e != nil {
-					return false, e
-				}
-				count += reserved
 				limit := StricterPositiveInt(run.EffectivePolicy.MaxProviderAttemptsPerRun, current.MaxProviderAttemptsPerRun)
-				if limit > 0 && count >= limit {
+				_, _, canAdmit, exhausted, e := app.ScanAttemptBudgetStatus(tx, j.ID, "", "", limit)
+				if e != nil {
+					return false, e
+				}
+				if limit > 0 && !canAdmit {
+					if !exhausted {
+						return true, nil
+					}
 					run.Report.BudgetExhausted = true
-					return false, markFreshnessUnattempted(tx, *run, "", "provider_attempt_budget_exhausted")
+					run.Report.Semantic.Reason = "provider_attempt_budget_exhausted"
+					if e = tx.SetFreshnessUnitReason(full.ID, unit, "provider_attempt_budget_exhausted"); e != nil {
+						return false, e
+					}
+					continue
 				}
 				if _, _, _, ok := w.checkCandidateTargetFence(tx, *run, cv.VersionID, "codex"); !ok {
 					reason := "target_fence_refused"
@@ -781,7 +1047,11 @@ func (w *Worker) applyFreshness(tx app.WriteTx, a domain.ProviderAttempt, m doma
 	if parent.CancelRequested || parent.State != "running" {
 		return domain.ErrStaleWorker
 	}
-	if err = w.checkGlobalRunAuthority(tx, parent, run, w.now()); err != nil {
+	nowTime := w.now()
+	if _, exhausted := w.currentElapsedAndBudget(tx, run, nowTime); exhausted {
+		return domain.ErrDenied
+	}
+	if err = w.checkGlobalRunAuthority(tx, parent, run, nowTime); err != nil {
 		return err
 	}
 	cv, _, _, ok := w.checkCandidateTargetFence(tx, run, m.VersionID, "codex")

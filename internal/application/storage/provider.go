@@ -22,6 +22,7 @@ type ProviderTx interface {
 	ApplyProviderResult(string, func(WriteTx) error) error
 	RebindProviderResult(string) error
 	PauseProviderJob(string, string) error
+	RequeueProviderJob(string, int64) error
 	NextProviderReconciliation(string) (string, error)
 	ClaimProviderReconciliation(string, string) error
 	CompleteProviderReconciliation(string, string) error

@@ -8,6 +8,7 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -66,7 +67,9 @@ type ProviderCoordinator struct {
 	Prepare           func(context.Context, domain.ProviderAttempt) error
 	Apply             func(app.WriteTx, domain.ProviderAttempt) error
 	MaintenanceSource func(context.Context, string) error
-	active            atomic.Pointer[providerPhase]
+	mu                sync.Mutex
+	active            map[string]*providerPhase
+	order             []string
 	accountingFailure atomic.Pointer[providerAccountingError]
 	accountingUnsafe  atomic.Pointer[providerAccountingError]
 }
@@ -122,6 +125,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 	var reconcile bool
 	var ownerRuntime string
 	var normalizing bool
+	var unschedulable bool
 	var runningSaved *domain.ProviderAttempt
 	var cached *domain.ProviderAttempt
 	var cachedObjects []domain.Object
@@ -173,9 +177,28 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			// Reconciliation is owned by this authorized carrier job.
 			originalJob := a.JobID
 			a.JobID = id
-			outputAllowed = originalJob == id && !terminalProviderJob(j.State)
+			outputAllowed = originalJob == id && !terminalProviderJob(j.State) && !j.CancelRequested
 			if a.Runtime == "" {
 				outputAllowed = false
+			}
+			if outputAllowed {
+				parentScanID := ""
+				if j.Kind == "maintenance" {
+					parentScanID = j.ParentID
+				} else if j.Kind == "generation" {
+					if link, lErr := tx.GenerationLink(j.ID); lErr == nil && link.AdmissionKind == "scan_policy" {
+						parentScanID = link.ScanJobID
+					}
+				}
+				if parentScanID != "" {
+					if parentRun, rErr := tx.ScanRun(parentScanID); rErr == nil {
+						if parentRun.Report.BudgetExhausted {
+							outputAllowed = false
+						} else if _, _, expired, dErr := app.CheckScanRunDeadline(tx, parentRun, time.Now().UTC()); dErr == nil && expired {
+							outputAllowed = false
+						}
+					}
+				}
 			}
 			var scope domain.ProviderScope
 			if json.Unmarshal(j.Scope, &scope) != nil {
@@ -210,6 +233,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 					return nil
 				}
 			}
+			unschedulable = true
 			return domain.ErrTransition
 		}
 
@@ -218,6 +242,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 		}
 
 		if j.State != "queued" {
+			unschedulable = true
 			return domain.ErrTransition
 		}
 		// Exact owner-authorized cached work is a distinct branch. Unavailable
@@ -266,7 +291,18 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			inputs = append(inputs, domain.ProviderInput{AttemptID: a.ID, ReadID: readID, Hash: read.BytesSHA})
 		}
 		if e = tx.PrepareProviderAttempt(a, inputs); e != nil {
-			return e
+			if !errors.Is(e, app.ErrScanAttemptBudgetSpent) {
+				return e
+			}
+			// Preparation refused before inserting a new attempt. Preserve any
+			// older unresolved attempt independently of this local no-send.
+			unschedulable = true
+			a = domain.ProviderAttempt{}
+			reason := providerPreparationReason(e)
+			if j.ProviderAttempts != nil && j.ProviderAttempts.Unknown > 0 {
+				reason = "outcome_unknown"
+			}
+			return tx.PauseProviderJob(j.ID, reason)
 		}
 		return nil
 	})
@@ -288,14 +324,25 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 	if e == nil && cached != nil {
 		return p.continueSaved(ctx, j, *cached, cachedObjects)
 	}
+	if errors.Is(e, app.ErrScanAttemptBudgetDeferred) {
+		// The claim and failed preparation rolled back together. No new
+		// local transport or durable attempt was created.
+		if phase != nil {
+			phase.accounted = true
+		}
+		return nil
+	}
 	if e != nil || a.ID == "" {
-		if e != nil && ctx.Err() == nil && !normalizing {
+		if e != nil && ctx.Err() == nil && !normalizing && !unschedulable {
 			reason := providerPreparationReason(e)
 			if cached != nil {
 				_ = p.pauseContinuation(context.WithoutCancel(ctx), j, reason)
 			} else {
 				_ = p.pause(context.WithoutCancel(ctx), id, reason)
 			}
+		}
+		if phase != nil && unschedulable {
+			phase.accounted = true
 		}
 		return e
 	}
@@ -313,9 +360,19 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 		if p.Driver == nil {
 			out = ProviderOutcome{State: "outcome_unknown", Reason: "provider_unavailable"}
 		} else {
+			if phase != nil {
+				phase.attemptID = a.ID
+				phase.driverInvoked = true
+				phase.localClosed = false
+			}
 			out, e = p.Driver.Reconcile(ctx, a, outputAllowed)
 		}
 	} else {
+		if phase != nil {
+			phase.attemptID = a.ID
+			phase.driverInvoked = true
+			phase.localClosed = false
+		}
 		callCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		watchDone := make(chan struct{})
@@ -353,13 +410,31 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 				}
 			}
 		}()
+		var localBudgetRefusal atomic.Pointer[error]
 		out, e = p.Driver.Execute(callCtx, a, inputs, func() error {
 			if dispatched.Load() {
 				return domain.ErrTransition
 			}
-			err := p.Store.Write(callCtx, func(tx app.WriteTx) error { return tx.DispatchProviderAttempt(a.ID) })
+			err := p.Store.Write(callCtx, func(tx app.WriteTx) error {
+				if phase != nil && phase.lane == laneAutomatic {
+					if err := p.checkAutomaticSendCapacity(tx, phase); err != nil {
+						return err
+					}
+				}
+				if err := tx.DispatchProviderAttempt(a.ID); err != nil {
+					if phase != nil && phase.lane == laneAutomatic {
+						p.mu.Lock()
+						phase.sent = false
+						p.mu.Unlock()
+					}
+					return err
+				}
+				return nil
+			})
 			if err == nil {
 				dispatched.Store(true)
+			} else if errors.Is(err, errCapacityDeferred) || errors.Is(err, app.ErrScanAttemptBudgetDeferred) || errors.Is(err, app.ErrScanAttemptBudgetSpent) {
+				localBudgetRefusal.Store(&err)
 			}
 			return err
 		}, func(progress ProviderProgress) error {
@@ -368,6 +443,17 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			}
 			return p.observeProgress(context.WithoutCancel(ctx), a, progress)
 		})
+		// The driver may return a generic no-send outcome after a callback
+		// refusal. Retain the coordinator's exact local capacity decision.
+		if refusal := localBudgetRefusal.Load(); !dispatched.Load() && refusal != nil {
+			e = errors.Join(e, *refusal)
+		}
+		if !dispatched.Load() && phase != nil {
+			p.mu.Lock()
+			phase.unsentDone = true
+			phase.unsentLocalClosed = providerLocalDrainConfirmed(out)
+			p.mu.Unlock()
+		}
 	}
 	return p.settleProvider(ctx, a, j, out, e, reconcile, outputAllowed, dispatched.Load(), ownerRuntime, phase)
 }
@@ -500,6 +586,8 @@ func (p *ProviderCoordinator) pauseContinuation(ctx context.Context, expected do
 // These are local preparation/authority categories, never backend terminal facts.
 func providerPreparationReason(e error) string {
 	switch {
+	case errors.Is(e, app.ErrScanAttemptBudgetSpent):
+		return "provider_attempt_budget_exhausted"
 	case errors.Is(e, domain.ErrNotFound), errors.Is(e, domain.ErrDeleting):
 		return "captured_input_unavailable"
 	case errors.Is(e, domain.ErrInvalidTarget), errors.Is(e, domain.ErrContentIntegrity):

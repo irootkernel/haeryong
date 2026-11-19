@@ -8,6 +8,7 @@ parser.add_argument('--stages',default='selfcheck,app,seed,restart,crash,evidenc
 parser.add_argument('--existing-records',type=pathlib.Path,help='Explicit saved-record campaign manifest; requires evidence-only')
 parser.add_argument('--saved-record-subset',action='store_true',help='Observe available saved cases; retain missing campaign obligations explicitly')
 parser.add_argument('--saved-browser-cli',type=pathlib.Path,help=argparse.SUPPRESS)
+parser.add_argument('--prepared-native-dist',type=pathlib.Path,help='Optional pre-verified dist-native directory from frontend/check_build.py --prepared-output-dir')
 parser.add_argument('--maintenance-records',type=pathlib.Path,help='Explicit saved-record or Task06 finite Maintenance observer; requires separate runtime release')
 args=parser.parse_args()
 if args.maintenance_records:
@@ -22,10 +23,11 @@ assert not args.existing_records or args.stages=='evidence','saved campaign sele
 STAGES=set(args.stages.split(','))
 ALL_STAGES={'selfcheck','app','seed','restart','crash','evidence','search','references'}
 assert sys.platform=='darwin','this check requires the existing native macOS Wails harness'
-assert STAGES and STAGES<=ALL_STAGES|{'corpus','reference-corpus','versions','owner-records','sources','providers','settings'},STAGES
+assert STAGES and STAGES<=ALL_STAGES|{'corpus','reference-corpus','versions','owner-records','sources','providers','settings','maintenance-budget-controlled'},STAGES
 assert 'providers' not in STAGES or STAGES=={'providers'},'providers is a standalone zero-inference status campaign'
 assert 'sources' not in STAGES or STAGES=={'sources'},'sources is an explicit standalone settings campaign'
 assert 'owner-records' not in STAGES or STAGES=={'owner-records'},'owner-records is an explicit standalone local campaign'
+assert 'maintenance-budget-controlled' not in STAGES or STAGES=={'maintenance-budget-controlled'},'maintenance-budget-controlled is an explicit standalone controlled campaign'
 assert not ('restart' in STAGES and 'seed' not in STAGES),'restart requires the seed stage'
 assert not (STAGES&{'seed','restart','crash','search','corpus','reference-corpus'} and 'app' not in STAGES),'these stages require the app smoke context'
 # Versions/evidence/references launch the same compiled App themselves and
@@ -66,6 +68,8 @@ def fingerprints():
         paths += [REPO/name for name in ('frontend/src/app/screens/sources.tsx','frontend/src/app/screens/source-configuration.ts','frontend/src/client/types.ts')]
     if 'settings' in STAGES:
         paths += [REPO/name for name in ('frontend/src/app/screens/action-policy.tsx','frontend/src/app/screens/action-policy-state.ts','frontend/src/app/screens/retention-policy.tsx','frontend/src/app/screens/retention-policy-state.ts','frontend/src/app/screens/maintenance.tsx','frontend/src/app/screens/maintenance-state.ts','frontend/src/client/types.ts')]
+    if 'maintenance-budget-controlled' in STAGES:
+        paths += [REPO/name for name in ('frontend/src/app/screens/provider.tsx','frontend/src/app/screens/maintenance.tsx','frontend/src/app/screens/maintenance-state.ts','frontend/src/client/generation.ts','frontend/src/client/types.ts')]
     result={str(p.relative_to(REPO)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     # Explicit new compiler/helper/fixture closure; historical lists are not
     # automatic dependency discovery. This helper performs no product setup.
@@ -102,7 +106,7 @@ def wait_for(predicate,timeout,step=0.2):
         if value is not None:return value
         time.sleep(step)
     return None
-product=None;runs=[]
+product=None;controlled_runner=None;runs=[]
 def launch(args,close_after,base=None):
     log=work/f'native-{len(runs)}.log'
     handle=log.open('w')
@@ -683,11 +687,165 @@ if args.existing_records:
 try:
     subprocess.run(['go','build','-tags','haeryong_test_state','-o',str(work/'haeryong'),'./cmd/haeryong'],cwd=REPO,env=env,capture_output=True,check=True,timeout=180)
     subprocess.run(['go','-C','spikes/viewer/desktop','build','-o',str(work/'native'),'.'],cwd=REPO,env=env,capture_output=True,check=True,timeout=240)
-    subprocess.run([str(REPO/'frontend/node_modules/.bin/vite'),'build','--config','vite.native.config.ts','--outDir',str(work/'dist-native'),'--emptyOutDir'],cwd=REPO/'frontend',env=env,capture_output=True,check=True,timeout=240)
+    if args.prepared_native_dist:
+        shutil.copytree(args.prepared_native_dist.resolve(strict=True),work/'dist-native')
+    else:
+        subprocess.run([str(REPO/'frontend/node_modules/.bin/vite'),'build','--config','vite.native.config.ts','--outDir',str(work/'dist-native'),'--emptyOutDir'],cwd=REPO/'frontend',env=env,capture_output=True,check=True,timeout=240)
     assert_inputs_unchanged('isolated build')
-    product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=args.provider_binary if 'providers' in STAGES else None);owner=product.owner('native reader mode')
-    source=work/'source';(source/'nested').mkdir(parents=True)
-    first="""<!doctype html><meta charset=utf-8><title>Native first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><div style="height:2600px"></div><h2 id=part>끝</h2>
+    if 'maintenance-budget-controlled' in STAGES:
+        controlled_runner=h.Task09ControlledRunner(work/'haeryong',work/'task09-controlled',repo_root=REPO)
+        controlled_runner.set_control(default_phase='fail_before_send_auth')
+        info=controlled_runner.start(mode='fresh')
+        product=controlled_runner.product;owner=controlled_runner.owner
+        document=info['document_id'];version=info['version_id'];project=info['project_id']
+        second_project=info['second_project_id'];second_doc=info['second_document_id'];second_ver=info['second_version_id']
+        credential=state/'native-session';credential.write_text(owner['token']+'\n');os.chmod(credential,0o600)
+        def wait_state(jid,states,timeout=25):
+            deadline=time.monotonic()+timeout
+            while time.monotonic()<deadline:
+                j=product.data('GET','/api/v1/jobs/'+jid,client=owner)
+                if j['state'] in states:return j
+                time.sleep(0.05)
+            raise AssertionError(f'job {jid} did not reach {states}')
+        def set_maint(changes):
+            rev=product.data('GET','/api/v1/configuration',client=owner)['config_revision']
+            plan=product.data('POST','/api/v1/configuration/plans',client=owner,body={'scope':{'kind':'library'},'expected_config_revision':rev,'changes':{'maintenance':changes}},headers={'Idempotency-Key':h.operation()})
+            product.data('POST','/api/v1/configuration/plans/'+plan['plan_id']+'/commit',client=owner,body={'expected_config_revision':rev,'confirmed':True},headers={'Idempotency-Key':plan['plan_id']})
+        auth_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':project,'document_id':document,'version_id':version,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+        wait_state(auth_job_id,{'paused'})
+        controlled_runner.set_control(default_phase='fail_after_send_quota')
+        quota_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+        wait_state(quota_job_id,{'completed'})
+        set_maint({'max_provider_attempts_per_run':1,'max_run_seconds':1800})
+        controlled_runner.set_control(default_phase='release')
+        attempt_cap_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+        wait_state(attempt_cap_job_id,{'completed'})
+        set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1})
+        controlled_runner.set_control(default_phase='hold_unknown',reconcile_state='cancelled')
+        unk_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+        wait_state(unk_job_id,{'paused'})
+        durable_unknown=wait_for(lambda: (
+            product.data('GET','/api/v1/jobs/'+unk_job_id,client=owner).get('provider_attempts') or {}
+        ).get('latest_state')=='outcome_unknown' and any(e.get('phase')=='outcome_unknown' for e in controlled_runner.peer_events()) or None,10)
+        assert durable_unknown, 'paused parent preceded durable outcome_unknown; no control file transition until witnessed'
+        proof['durable_unknown_before_phase_switch']=True
+        controlled_runner.set_control(default_phase='release',reconcile_state='cancelled')
+        exec_entries_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
+        entered_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
+        probe=work/'probe-maintenance-budget.js'
+        probe_cfg={'document':document,'version':version,'auth_job_id':auth_job_id,'quota_job_id':quota_job_id,'attempt_cap_job_id':attempt_cap_job_id,'unk_job_id':unk_job_id}
+        probe.write_text("""
+        window.__pageError=null;window.onerror=(m)=>{window.__pageError=String(m)};
+        window.__progress=[];window.__done=false;
+        const CFG="""+json.dumps(probe_cfg)+""";
+        const rows=[];const log=(name,ok,detail={})=>rows.push({name,status:ok?"pass":"fail",detail});
+        const wait=async(predicate,timeout=25000)=>{const deadline=Date.now()+timeout;while(Date.now()<deadline){let value;try{value=predicate();}catch(e){window.__pageError=String(e);throw e;}if(value)return value;await new Promise(r=>setTimeout(r,150));}return null;};
+        const nav=async(path)=>{window.history.pushState({},'',path);window.dispatchEvent(new PopStateEvent('popstate'));await new Promise(r=>setTimeout(r,150));};
+        const report=async()=>{try{const r=await window.haeryongNativeCall(701101,[{Rows:[...rows,{name:"page.progress",status:"pass",detail:{steps:window.__progress}},{name:"page.error",status:window.__pageError?"fail":"pass",detail:{error:window.__pageError}},{name:"page.done",status:window.__done?"pass":"pending",detail:{}}]}]);return !!(r&&r.written===true);}catch(e){return false;}};
+        setInterval(()=>{void report();},2000);
+        (async()=>{
+          try{
+            await wait(()=>window.__haeryongNativeTransport==="HAEYONG_NATIVE_TRANSPORT_BOUND",30000);
+            await wait(()=>document.querySelector('.service-state[data-state="verified"]'),30000);
+            log("native.transport-bound-and-verified",true,{});
+            await nav('/settings/ai');
+            const provReady=await wait(()=>{
+              const st=document.querySelector('[data-provider-status]')?.textContent||'';
+              const rs=document.querySelector('[data-provider-reason]')?.textContent||'';
+              return st.includes('연결은 확인했으나 사용량 정보가 없습니다')&&rs.includes('구독 사용량 정보가 제공되지 않았습니다')?true:null;
+            },25000);
+            log("provider.unknown-quota-rendered",!!provReady,{});
+
+            await nav('/maintenance/jobs/'+CFG.auth_job_id);
+            const authReady=await wait(()=>{
+              const t=document.querySelector('.maintenance-screen')?.textContent||'';
+              return t.includes('제공자 인증 필요 — 일시 정지 (auth_required)')&&t.includes('관측 사용량: 확인되지 않음')&&document.querySelector('[data-testid="scan-job-resume-controls"]')?true:null;
+            },25000);
+            log("maintenance.auth-paused-and-unknown-usage",!!authReady,{});
+
+            await nav('/library');
+            const libReady=await wait(()=>document.querySelector('h1')?.textContent?.includes('서재')&&document.querySelector('[data-testid="library-count"]')?true:null,20000);
+            log("library.usable-during-paused-scan",!!libReady,{});
+
+            await nav('/documents/'+CFG.document+'/versions/'+CFG.version+'?page=index.html');
+            const frame1=await wait(()=>{
+              const f=document.querySelector('iframe[title="결과 뷰어"]');
+              return f&&!document.body.textContent.includes('페이지를 여는 중…')?f:null;
+            },25000);
+            log("reader.page1-rendered-during-paused-scan",!!frame1,{});
+            const revStartBtn=await wait(()=>document.querySelector('#review-start'),20000);
+            if(revStartBtn)revStartBtn.click();
+            const rev1Ok=await wait(()=>document.querySelector('#review-state')?.textContent?.startsWith('검토 중')?true:null,20000);
+            log("review.started-during-paused-scan",!!rev1Ok,{});
+
+            await nav('/maintenance/jobs/'+CFG.quota_job_id);
+            const quotaReady=await wait(()=>{
+              const t=document.querySelector('[data-testid="scan-ai-budget-summary"]')?.textContent||'';
+              return t.includes('제공자 할당량 소진 (quota_exhausted)')?true:null;
+            },25000);
+            log("maintenance.quota-exhausted-rendered",!!quotaReady,{});
+
+            await nav('/maintenance/jobs/'+CFG.attempt_cap_job_id);
+            const capReady=await wait(()=>{
+              const t=document.querySelector('[data-testid="scan-ai-budget-summary"]')?.textContent||'';
+              return t.includes('AI 호출 횟수 예산 소진 (provider_attempt_budget_exhausted)')&&t.includes('budget_exhausted=true')?true:null;
+            },25000);
+            log("maintenance.attempt-cap-exhausted-rendered",!!capReady,{});
+
+            await nav('/maintenance/jobs/'+CFG.unk_job_id);
+            const unkBefore=await wait(()=>{
+              const t=document.querySelector('.maintenance-screen')?.textContent||'';
+              const recBtn=document.querySelector('[data-testid="scan-job-resume-reconcile"]');
+              const contBtn=document.querySelector('[data-testid="scan-job-resume-continue"]');
+              const retryBtn=document.querySelector('[data-testid="scan-job-resume-retry"]');
+              return t.includes('외부 AI 호출 결과 미확정 — 정산 확인 필요 (outcome_unknown)')&&t.includes('실행 시간 예산 소진 (run_budget_exhausted)')&&recBtn&&!contBtn&&!retryBtn?recBtn:null;
+            },25000);
+            log("maintenance.deadline-unknown-reconcile-only-controls",!!unkBefore,{});
+            if(unkBefore)unkBefore.click();
+            const unkSettled=await wait(()=>{
+              const t=document.querySelector('.maintenance-screen')?.textContent||'';
+              return t.includes('상태 completed')?true:null;
+            },25000);
+            log("maintenance.reconcile-only-settled-completed",!!unkSettled,{});
+
+            await nav('/documents/'+CFG.document+'/versions/'+CFG.version+'?page=details.html');
+            const frame2=await wait(()=>{
+              const f=document.querySelector('iframe[title="결과 뷰어"]');
+              return f&&!document.body.textContent.includes('페이지를 여는 중…')?f:null;
+            },25000);
+            log("reader.page2-rendered-during-incomplete-scans",!!frame2,{});
+            const revCompBtn=await wait(()=>document.querySelector('#review-complete'),20000);
+            if(revCompBtn)revCompBtn.click();
+            const rev2Ok=await wait(()=>document.querySelector('#review-state')?.textContent?.startsWith('검토 완료')?true:null,20000);
+            log("review.completed-during-incomplete-scans",!!rev2Ok,{});
+          }catch(error){
+            log("probe.exception",false,{error:String(error)});
+          }
+          window.__done=true;
+          for(let i=0;i<3;i++){if(await report())break;}
+        })();
+        """)
+        app_proc=launch(['--reader','--reader-port','9271','--reader-path','/settings/ai','--reader-probe',str(probe),'--reader-close-on-done'],'150s')
+        rows=final_report(app_proc.pid,140)
+        assert rows is not None,'maintenance-budget-controlled native final report never appeared'
+        failed=[r for r in rows if r['status']!='pass' and r['name'] not in ('page.done',)]
+        assert not failed,json.dumps(failed,ensure_ascii=False)[:1500]
+        assert app_proc.wait(timeout=60)==0
+        rev_final=product.data('GET',f'/api/v1/versions/{version}/review',client=owner)
+        assert rev_final['value']['state']=='reviewed'
+        unk_final=product.data('GET',f'/api/v1/jobs/{unk_job_id}',client=owner)
+        assert unk_final['state']=='completed' and unk_final['result']['budget_exhausted'] is True
+        exec_entries_after_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
+        entered_after_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
+        assert exec_entries_after_ui==exec_entries_before_ui and entered_after_ui==entered_before_ui,'native UI reconcile_only and Reader/Review must not trigger new Execute calls'
+        rec_events=[e for e in controlled_runner.peer_events() if e['phase']=='reconcile']
+        assert rec_events and all(e.get('output_allowed') is False for e in rec_events),'expected output_allowed=False on exhausted scan reconcile'
+        proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone controlled Task09 budget/quota/reconcile/Reader-Review campaign'} for s in sorted(ALL_STAGES)]
+        proof['cases'].append({'kind':'TASK-009-03 native Wails controlled maintenance budget, unknown quota, pause/incomplete-coverage labels, reconcile_only settlement, and positive Reader/Review usability','probe_rows':[r['name'] for r in rows],'peer_execute_entries_before_ui':exec_entries_before_ui,'peer_execute_entries_after_ui':exec_entries_after_ui,'peer_entered_before_ui':entered_before_ui,'peer_entered_after_ui':entered_after_ui,'reconcile_events':rec_events})
+    else:
+        product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=args.provider_binary if 'providers' in STAGES else None);owner=product.owner('native reader mode')
+        source=work/'source';(source/'nested').mkdir(parents=True)
+        first="""<!doctype html><meta charset=utf-8><title>Native first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><div style="height:2600px"></div><h2 id=part>끝</h2>
 <script>new Worker('./worker.js').onmessage=e=>{window.workerValue=e.data;window.dispatchEvent(new Event('workerready'));};</script>
 <script type="module">
 import {value} from './module.js';window.moduleValue=value;
@@ -723,12 +881,12 @@ for(let i=0;i<8;i++){try{window.webkit.messageHandlers.external.postMessage(JSON
 for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
 (async()=>{try{await __nativeCapture;window.open('first.html?popup=native#part','_blank','noopener');}catch(e){window.__nativeCaptureError=window.__nativeCaptureError||String(e);}})();
 </script>"""
-    (source/'first.html').write_text(first)
-    (source/'module.js').write_text('export const value="module-running";')
-    (source/'worker.js').write_text('postMessage("worker-running")')
-    (source/'attachment.bin').write_bytes(bytes(range(256))*513)
-    _,_,published=product.import_tree(owner,source);version=published['version_id'];document=published['document_id']
-    credential=state/'native-session';credential.write_text(owner['token']+'\n');os.chmod(credential,0o600)
+        (source/'first.html').write_text(first)
+        (source/'module.js').write_text('export const value="module-running";')
+        (source/'worker.js').write_text('postMessage("worker-running")')
+        (source/'attachment.bin').write_bytes(bytes(range(256))*513)
+        _,_,published=product.import_tree(owner,source);version=published['version_id'];document=published['document_id']
+        credential=state/'native-session';credential.write_text(owner['token']+'\n');os.chmod(credential,0o600)
 
     if 'providers' in STAGES:
         probe=work/'provider-probe.js'
@@ -1927,13 +2085,17 @@ finally:
             if process.poll() is None:process.kill();process.wait(timeout=5)
         except Exception as error:proof['cleanup_errors'].append({'pid':process.pid,'error':type(error).__name__})
         finally:handle.close()
-    if product is not None and product.process is not None:
+    if controlled_runner is not None:
+        try:controlled_runner.stop(kill=False)
+        except Exception as error:proof['cleanup_errors'].append({'controlled_daemon':type(error).__name__})
+        finally:controlled_runner.close()
+    elif product is not None and product.process is not None:
         try:product.stop()
         except Exception as error:
             proof['cleanup_errors'].append({'daemon':type(error).__name__})
             try:product.close()
             except Exception as fallback:proof['cleanup_errors'].append({'daemon_fallback':type(fallback).__name__})
-    proof['daemon_closed']=product is None or product.process is None
+    proof['daemon_closed']=(controlled_runner is None or controlled_runner.process is None) and (product is None or product.process is None)
     # Preserve source binding on failed campaigns too. A stable input inventory
     # and a normal process exit cannot promote failed/missing scenario rows.
     proof['inputs']=before

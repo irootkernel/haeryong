@@ -194,77 +194,65 @@ func guardScanGeneration(tx WriteTx, link domain.GenerationLink, scope domain.Pr
 	if json.Unmarshal(cfg.Value, &policy) != nil {
 		return domain.ErrDenied
 	}
-	minimum := func(a, b int) int {
-		if b > 0 && (a <= 0 || b < a) {
-			return b
-		}
-		return a
+	extraProjects := make([]string, 0, len(link.Permissions))
+	for pid := range link.Permissions {
+		extraProjects = append(extraProjects, pid)
 	}
-	maxAttempts := minimum(run.EffectivePolicy.MaxProviderAttemptsPerRun, policy.Maintenance.MaxAttempts)
-	maxSeconds := minimum(run.EffectivePolicy.MaxRunSeconds, policy.Maintenance.MaxSeconds)
-	concurrency := minimum(run.EffectivePolicy.MaxConcurrentAIJobs, policy.Maintenance.Concurrency)
+	capturedProjects, err := CapturedScanProjectIDs(tx, run)
+	if err != nil {
+		return err
+	}
+	capturedProjects = append(capturedProjects, extraProjects...)
 	if policy.Maintenance.ContentGeneration != "draft" {
 		return domain.ErrDenied
 	}
-	for _, id := range run.RequestedScope.ProjectIDs {
+	for _, id := range capturedProjects {
 		if p, ok := policy.Projects[id]; ok && p.Maintenance != nil {
 			if p.Maintenance.ContentGeneration != nil && *p.Maintenance.ContentGeneration != "draft" {
 				return domain.ErrDenied
 			}
-			if p.Maintenance.MaxAttempts != nil {
-				maxAttempts = minimum(maxAttempts, *p.Maintenance.MaxAttempts)
-			}
-			if p.Maintenance.MaxSeconds != nil {
-				maxSeconds = minimum(maxSeconds, *p.Maintenance.MaxSeconds)
-			}
-			if p.Maintenance.Concurrency != nil {
-				concurrency = minimum(concurrency, *p.Maintenance.Concurrency)
-			}
 		}
 	}
-	elapsed := run.ElapsedMs
-	if run.StartedAt != nil {
-		if started, e := time.Parse(time.RFC3339Nano, *run.StartedAt); e == nil {
-			if delta := time.Since(started).Milliseconds(); delta > 0 {
-				elapsed += delta
-			}
-		}
+	concurrency, maxAttempts, maxSeconds, err := EffectiveScanNumericBounds(tx, run, extraProjects...)
+	if err != nil {
+		return err
 	}
-	if maxSeconds > 0 && elapsed >= int64(maxSeconds)*1000 {
+	elapsed := FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, time.Now().UTC())
+	if IsScanRunSecondsExhausted(elapsed, maxSeconds) || IsScanDeadlineFenced(run) {
 		return domain.ErrDenied
 	}
 	if !admission && excludeAttempt == "" {
 		return nil
 	}
-	count, err := tx.ScanProviderAttemptCount(run.JobID, excludeAttempt)
-	if err != nil {
-		return err
+	if maxAttempts > 0 && !admission {
+		return GuardScanAttemptBudget(tx, run.JobID, link.JobID, excludeAttempt, maxAttempts)
 	}
-	jobs, err := ScanProviderChildren(tx, run.JobID)
-	if err != nil {
-		return err
-	}
-	active := 0
-	for _, job := range jobs {
-		if job.ParentID != run.JobID || (job.Kind != "generation" && job.Kind != "maintenance") || job.ID == link.JobID {
-			continue
+	if maxAttempts > 0 {
+		_, _, canSend, _, err := ScanAttemptBudgetStatus(tx, run.JobID, link.JobID, excludeAttempt, maxAttempts)
+		if err != nil {
+			return err
 		}
-		if job.State == "queued" || job.State == "running" || job.State == "paused" || job.State == "interrupted" {
-			active++
-			attempts, e := tx.ProviderAttempts(job.ID)
-			if e != nil {
-				return e
-			}
-			if len(attempts) == 0 {
-				count++
-			}
+		if !canSend {
+			return domain.ErrDenied
 		}
 	}
-	if maxAttempts > 0 && count >= maxAttempts {
-		return domain.ErrDenied
-	}
-	if concurrency > 0 && active >= concurrency {
-		return domain.ErrDenied
+	if admission && concurrency > 0 {
+		jobs, err := ScanProviderChildren(tx, run.JobID)
+		if err != nil {
+			return err
+		}
+		active := 0
+		for _, job := range jobs {
+			if job.ParentID != run.JobID || (job.Kind != "generation" && job.Kind != "maintenance") || job.ID == link.JobID || job.CancelRequested {
+				continue
+			}
+			if job.State == "queued" || job.State == "running" || (job.State == "paused" && job.Error == "source_capture_pending") {
+				active++
+			}
+		}
+		if active >= concurrency {
+			return domain.ErrDenied
+		}
 	}
 	return nil
 }
@@ -292,11 +280,15 @@ func PendingScanGenerationAttempts(tx WriteTx, scan string) (int, error) {
 			if job.CancelRequested || job.State == "completed" || job.State == "failed" || job.State == "cancelled" {
 				continue
 			}
-			attempts, err := tx.ProviderAttempts(job.ID)
+			isPendingState := job.State == "queued" || job.State == "running" || (job.State == "paused" && job.Error == "source_capture_pending")
+			if !isPendingState {
+				continue
+			}
+			activeSent, savedCont, err := ScanChildAttemptStatus(tx, job)
 			if err != nil {
 				return 0, err
 			}
-			if len(attempts) == 0 {
+			if !activeSent && !savedCont {
 				count++
 			}
 		}

@@ -101,6 +101,60 @@ func (t *writeTx) CoverageSetsByVersion(version, target string) ([]domain.Covera
 	return out, rows.Err()
 }
 
+func (t *writeTx) CoverageSetsByVersionAfter(version, afterID string, limit int) ([]domain.CoverageSet, error) {
+	capLimit := batch(limit)
+	out := make([]domain.CoverageSet, 0, capLimit)
+	scanRows := func(rows *sql.Rows) error {
+		defer rows.Close()
+		for rows.Next() {
+			var s domain.CoverageSet
+			if err := rows.Scan(&s.ID, &s.VersionID, &s.TargetSetID, &s.RunID, &s.ScopeJSON, &s.UnitKind, &s.CapturedAt, &s.Origin); err != nil {
+				return err
+			}
+			out = append(out, s)
+		}
+		return rows.Err()
+	}
+	var anchorTarget string
+	var anchorRowID int64
+	hasAnchor := false
+	if afterID != "" {
+		err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(target_set_id,''),rowid FROM coverage_sets WHERE coverage_set_id=? AND version_id=?`, afterID, version).Scan(&anchorTarget, &anchorRowID)
+		if err == nil && anchorTarget != "" {
+			hasAnchor = true
+		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if !hasAnchor {
+		rows, err := t.tx.QueryContext(t.ctx, `SELECT coverage_set_id,version_id,coalesce(target_set_id,''),coalesce(run_id,''),scope_json,unit_kind,captured_at,origin FROM coverage_sets WHERE version_id=? AND target_set_id>'' ORDER BY target_set_id ASC,rowid ASC LIMIT ?`, version, capLimit)
+		if err != nil {
+			return nil, err
+		}
+		if err := scanRows(rows); err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	sameTargetRows, err := t.tx.QueryContext(t.ctx, `SELECT coverage_set_id,version_id,coalesce(target_set_id,''),coalesce(run_id,''),scope_json,unit_kind,captured_at,origin FROM coverage_sets WHERE version_id=? AND target_set_id=? AND rowid>? ORDER BY rowid ASC LIMIT ?`, version, anchorTarget, anchorRowID, capLimit)
+	if err != nil {
+		return nil, err
+	}
+	if err := scanRows(sameTargetRows); err != nil {
+		return nil, err
+	}
+	if rem := capLimit - len(out); rem > 0 {
+		laterTargetRows, err := t.tx.QueryContext(t.ctx, `SELECT coverage_set_id,version_id,coalesce(target_set_id,''),coalesce(run_id,''),scope_json,unit_kind,captured_at,origin FROM coverage_sets WHERE version_id=? AND target_set_id>? ORDER BY target_set_id ASC,rowid ASC LIMIT ?`, version, anchorTarget, rem)
+		if err != nil {
+			return nil, err
+		}
+		if err := scanRows(laterTargetRows); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
 func (t *writeTx) LatestAssessmentUnit(version, target string, r domain.RequiredUnit) (domain.AssessmentUnit, bool, error) {
 	var u domain.AssessmentUnit
 	err := t.tx.QueryRowContext(t.ctx, `SELECT u.coverage_set_id,u.assessment_id,u.target_set_id,u.kind,u.page_path,u.region_id,u.outcome,coalesce(u.discrepancy,''),coalesce(u.reason,''),a.created_at FROM assessment_units u JOIN assessments a USING(assessment_id) JOIN required_units r ON r.coverage_set_id=u.coverage_set_id AND r.kind=u.kind AND r.page_path=u.page_path AND r.region_id=u.region_id WHERE a.version_id=? AND a.target_set_id=? AND u.target_set_id=? AND u.kind=? AND u.page_path=? AND u.region_id=? ORDER BY `+assessmentInstantSQL("a.created_at")+` DESC,a.assessment_id DESC LIMIT 1`, version, target, target, r.Kind, r.PagePath, r.RegionID).Scan(&u.CoverageSetID, &u.AssessmentID, &u.TargetSetID, &u.Kind, &u.PagePath, &u.RegionID, &u.Outcome, &u.Discrepancy, &u.Reason, &u.AssessedAt)
@@ -238,6 +292,7 @@ func (t *writeTx) BindFreshnessCoverage(m *domain.MaintenanceIntent, target stri
 // The scan result describes completed semantic work, including a validated
 // proposed result. Applicable views independently count only published rows.
 func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
+	priorReason := run.Report.Semantic.Reason
 	intents, err := t.MaintenanceIntentsByScan(run.JobID)
 	if err != nil {
 		return err
@@ -248,6 +303,7 @@ func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 	// report refresh or linked retry never increments this public counter twice.
 	outdated := map[string]bool{}
 	blocked := false
+	childStopReason := ""
 	// The captured roster fixes eligibility even when no source/provider child
 	// can be admitted. Never substitute Task02 region/candidate work counts.
 	after := 0
@@ -284,7 +340,18 @@ func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 			return err
 		}
 		if j.State != "completed" {
-			blocked = blocked || j.State == "paused" || j.State == "failed"
+			switch j.Error {
+			case "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_attempt_budget_exhausted":
+				if childStopReason == "" {
+					childStopReason = j.Error
+				}
+			case "auth_required", "provider_rate_limited", "provider_unavailable":
+				if childStopReason == "" {
+					childStopReason = "provider_unavailable"
+				}
+			default:
+				blocked = blocked || j.State == "paused" || j.State == "failed"
+			}
 			counts.Unresolved += len(units)
 			continue
 		}
@@ -341,11 +408,33 @@ func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 			}
 		}
 	}
-	if blocked && counts.Status != "outdated_against_target" {
-		counts.Status = "unable_to_verify"
-		counts.Reason = "structural_or_source_blocked"
+	explicitReason := ""
+	if !counts.Complete {
+		if run.Report.BudgetExhausted && priorReason == "run_budget_exhausted" {
+			explicitReason = "run_budget_exhausted"
+		} else {
+			switch priorReason {
+			case "structural_or_source_blocked", "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_unavailable", "provider_attempt_budget_exhausted", "run_budget_exhausted":
+				explicitReason = priorReason
+			}
+			if explicitReason == "" && childStopReason != "" {
+				explicitReason = childStopReason
+			}
+			if run.Report.BudgetExhausted && (explicitReason == "" || explicitReason == "structural_or_source_blocked" || explicitReason == "run_budget_exhausted") && childStopReason == "" {
+				explicitReason = "run_budget_exhausted"
+			}
+			if blocked && explicitReason == "" {
+				explicitReason = "structural_or_source_blocked"
+			}
+		}
+		if explicitReason != "" {
+			counts.Reason = explicitReason
+			if counts.Status != "outdated_against_target" {
+				counts.Status = "unable_to_verify"
+			}
+		}
 	}
-	if run.Report.BudgetExhausted {
+	if run.Report.BudgetExhausted && (explicitReason == "" || explicitReason == "run_budget_exhausted") {
 		counts.Reason = "run_budget_exhausted"
 	}
 	run.Report.Semantic = counts

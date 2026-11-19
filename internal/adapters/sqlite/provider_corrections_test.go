@@ -446,7 +446,7 @@ var _ = It("PA43 restored terminal lookups wait for global owner review and expl
 	defer db.Close()
 	restored := New(nil)
 	restored.db = db
-	d := &providerFake{reconciled: "cancelled"}
+	d := &providerFake{reconciled: "cancelled", localClosed: true}
 	p := work.ProviderCoordinator{Store: restored, Driver: d}
 	Expect(p.Process(ctx, a.JobID)).To(MatchError(domain.ErrReconciliation))
 	Expect(d.lookups).To(BeZero())
@@ -928,6 +928,8 @@ var _ = It("PA20 acknowledged acceptance identifiers survive loss of the entire 
 		if e := s.Close(); e != nil {
 			return e
 		}
+		_, closedErr := s.Job(ctx, a.JobID)
+		Expect(closedErr).To(MatchError("store closed"))
 		return context.Canceled
 	}}
 	p := work.ProviderCoordinator{Store: s, Driver: d, Bytes: providerFixtureBytes{s}}
@@ -1202,18 +1204,18 @@ type providerSlowDriver struct {
 func (d *providerSlowDriver) Execute(ctx context.Context, a domain.ProviderAttempt, _ []domain.ProviderInput, send func() error, observe func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
 	defer close(d.stopped)
 	if e := send(); e != nil {
-		return work.ProviderOutcome{}, e
+		return work.ProviderOutcome{LocalClosed: true}, e
 	}
 	if e := observe(work.ProviderProgress{RequestID: "accepted-turn", SessionID: "accepted-thread"}); e != nil {
-		return work.ProviderOutcome{}, e
+		return work.ProviderOutcome{LocalClosed: true}, e
 	}
 	d.once.Do(func() { close(d.entered) })
 	<-ctx.Done()
-	return work.ProviderOutcome{}, ctx.Err()
+	return work.ProviderOutcome{LocalClosed: true}, ctx.Err()
 }
 func (d *providerSlowDriver) Cancel(context.Context, domain.ProviderAttempt) error { return nil }
 func (d *providerSlowDriver) Reconcile(context.Context, domain.ProviderAttempt, bool) (work.ProviderOutcome, error) {
-	return work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown"}, nil
+	return work.ProviderOutcome{LocalClosed: true, State: "outcome_unknown", Reason: "transport_unknown"}, nil
 }
 
 type providerLocalProcessor struct {
@@ -1897,7 +1899,7 @@ var _ = It("PA63 a real preparation rollback pauses outside WorkJobs while the d
 	pairOwner(GinkgoT(), core, "prepare-rollback")
 	bad, e := providerEmptyJob(s)
 	Expect(e).NotTo(HaveOccurred())
-	d := &providerFake{}
+	d := &providerFake{localClosed: true}
 	p := &work.ProviderCoordinator{Store: s, Driver: d, Bytes: providerFixtureBytes{s}}
 	sentinel := errors.New("fixture transaction failure")
 	armed := true
@@ -2300,17 +2302,17 @@ type providerReconcileBoundary struct {
 func (d *providerReconcileBoundary) Reconcile(ctx context.Context, a domain.ProviderAttempt, allowed bool) (work.ProviderOutcome, error) {
 	j, e := d.store.Job(ctx, d.job)
 	if e != nil {
-		return work.ProviderOutcome{}, e
+		return work.ProviderOutcome{LocalClosed: true}, e
 	}
 	select {
 	case d.entered <- j:
 	case <-ctx.Done():
-		return work.ProviderOutcome{}, ctx.Err()
+		return work.ProviderOutcome{LocalClosed: true}, ctx.Err()
 	}
 	select {
 	case <-d.release:
 	case <-ctx.Done():
-		return work.ProviderOutcome{}, ctx.Err()
+		return work.ProviderOutcome{LocalClosed: true}, ctx.Err()
 	}
 	return d.providerFake.Reconcile(ctx, a, allowed)
 }
@@ -2348,7 +2350,7 @@ var _ = It("PA77 actual Dispatcher keeps finite restarted status work reconcilin
 	health, e := reopened.Health(ctx)
 	Expect(e).NotTo(HaveOccurred())
 
-	d := &providerReconcileBoundary{providerFake: providerFake{reconciled: "cancelled"}, store: reopened, job: carrier.JobID, entered: make(chan domain.Job, 1), release: make(chan struct{})}
+	d := &providerReconcileBoundary{providerFake: providerFake{reconciled: "cancelled", localClosed: true}, store: reopened, job: carrier.JobID, entered: make(chan domain.Job, 1), release: make(chan struct{})}
 	p := &work.ProviderCoordinator{Store: reopened, Driver: d}
 	turn, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)

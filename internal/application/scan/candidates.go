@@ -2558,7 +2558,7 @@ func (w *Worker) stepUnitSemanticEvaluation(
 					return tx.PauseProviderJob(j.ID, reason)
 				}
 				switch child.Error {
-				case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid":
+				case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid", "auth_required", "provider_rate_limited":
 					curItem.State = "pending"
 					curItem.Stage = "inspect"
 					curItem.UpdatedAt = nowStr
@@ -2566,6 +2566,15 @@ func (w *Worker) stepUnitSemanticEvaluation(
 						return err
 					}
 					return tx.PauseProviderJob(j.ID, child.Error)
+				case "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_attempt_budget_exhausted":
+					stopReason := child.Error
+					if err := w.cancelSingleRepairChild(tx, child.ID, stopReason, nowStr); err != nil {
+						return err
+					}
+					curRun.Report.Semantic.Reason = stopReason
+					curRun.Report.Semantic.Status = "unable_to_verify"
+					baseDetail["eval_job_id"] = child.ID
+					return completeWithDetail("skipped", stopReason)
 				default:
 					if err := w.cancelSingleRepairChild(tx, child.ID, child.Error, nowStr); err != nil {
 						return err
@@ -2575,12 +2584,21 @@ func (w *Worker) stepUnitSemanticEvaluation(
 				}
 			default: // failed or cancelled
 				baseDetail["eval_job_id"] = child.ID
+				if scanProviderStopReason(child.Error) {
+					curRun.Report.Semantic.Reason = child.Error
+					curRun.Report.Semantic.Status = "unable_to_verify"
+					return completeWithDetail("skipped", child.Error)
+				}
 				return completeWithDetail("skipped", "provider_unavailable")
 			}
 		}
 
 		if w.Identity == nil {
 			return completeWithDetail("skipped", "provider_unavailable")
+		}
+
+		if scanProviderStopReason(curRun.Report.Semantic.Reason) {
+			return completeWithDetail("skipped", curRun.Report.Semantic.Reason)
 		}
 
 		// Step global semantic nomination prephase across all structural_ready units before Stage 2.
@@ -2603,18 +2621,24 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			baseDetail["nomination_abstained"] = agg.Abstained
 		}
 
+		if scanProviderStopReason(curRun.Report.Semantic.Reason) {
+			return completeWithDetail("skipped", curRun.Report.Semantic.Reason)
+		}
+
 		// Check aggregate provider attempt budget before creating a new Stage-2 maintenance child job.
-		usedAttempts, err := tx.ScanProviderAttemptCount(j.ID, "")
+		_, _, canAdmit, exhausted, err := app.ScanAttemptBudgetStatus(tx, j.ID, "", "", maxAttempts)
 		if err != nil {
 			return err
 		}
-		reserved, err := app.PendingScanGenerationAttempts(tx, j.ID)
-		if err != nil {
-			return err
-		}
-		usedAttempts += reserved
-		if maxAttempts > 0 && usedAttempts >= maxAttempts {
+		if maxAttempts > 0 && !canAdmit {
+			if !exhausted {
+				curItem.State = "pending"
+				curItem.Stage = "inspect"
+				curItem.UpdatedAt = nowStr
+				return tx.UpdateJobItem(curItem)
+			}
 			curRun.Report.BudgetExhausted = true
+			curRun.Report.Semantic.Reason = "provider_attempt_budget_exhausted"
 			if err := tx.UpdateScanRun(curRun); err != nil {
 				return err
 			}
@@ -4174,6 +4198,9 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 			return err
 		}
 		now := w.now()
+		if _, exhausted := w.currentElapsedAndBudget(tx, run, now); exhausted {
+			return domain.ErrDenied
+		}
 		if err := w.checkGlobalRunAuthority(tx, parent, run, now); err != nil {
 			return domain.ErrDenied
 		}
@@ -4258,6 +4285,9 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 	}
 	now := w.now()
 	nowStr := now.Format(time.RFC3339Nano)
+	if _, exhausted := w.currentElapsedAndBudget(tx, run, now); exhausted {
+		return domain.ErrDenied
+	}
 	if err := w.checkGlobalRunAuthority(tx, parent, run, now); err != nil {
 		return domain.ErrDenied
 	}

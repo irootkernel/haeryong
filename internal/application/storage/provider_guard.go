@@ -8,6 +8,7 @@ import (
 	"io"
 	"reflect"
 	"strings"
+	"time"
 
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -565,11 +566,22 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 	if json.Unmarshal(cfg.Value, &cfgParsed) != nil {
 		return domain.ErrDenied
 	}
+	extraProjects := []string{scope.Invocation.Maintenance.ProjectID}
+	for _, exp := range scope.Invocation.Maintenance.Explanations {
+		if exp.ProjectID != "" {
+			extraProjects = append(extraProjects, exp.ProjectID)
+		}
+	}
+	capturedProjects, e := CapturedScanProjectIDs(tx, run)
+	if e != nil {
+		return e
+	}
+	capturedProjects = append(capturedProjects, extraProjects...)
 	if m.Mode == domain.MaintenanceModeFreshness {
 		if run.EffectivePolicy.AutoApply.FreshnessAssessment == "disabled" {
 			return domain.ErrDenied
 		}
-		for _, pid := range run.RequestedScope.ProjectIDs {
+		for _, pid := range capturedProjects {
 			mode := cfgParsed.Maintenance.AutoApply["freshness_assessment"]
 			if p, ok := cfgParsed.Projects[pid]; ok && p.Maintenance != nil {
 				if v := p.Maintenance.AutoApply["freshness_assessment"]; v != "" {
@@ -581,22 +593,19 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 			}
 		}
 	}
-	maxAttempts := run.EffectivePolicy.MaxProviderAttemptsPerRun
-	if cfgParsed.Maintenance.MaxProviderAttemptsPerRun > 0 && (maxAttempts <= 0 || cfgParsed.Maintenance.MaxProviderAttemptsPerRun < maxAttempts) {
-		maxAttempts = cfgParsed.Maintenance.MaxProviderAttemptsPerRun
+	_, maxAttempts, maxRunSeconds, e := EffectiveScanNumericBounds(tx, run, extraProjects...)
+	if e != nil {
+		return e
 	}
-	for _, pid := range run.RequestedScope.ProjectIDs {
-		if p, ok := cfgParsed.Projects[pid]; ok && p.Maintenance != nil && p.Maintenance.MaxProviderAttemptsPerRun != nil && *p.Maintenance.MaxProviderAttemptsPerRun > 0 && (maxAttempts <= 0 || *p.Maintenance.MaxProviderAttemptsPerRun < maxAttempts) {
-			maxAttempts = *p.Maintenance.MaxProviderAttemptsPerRun
+	if attemptState != "reconciling" {
+		elapsed := FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, time.Now().UTC())
+		if IsScanRunSecondsExhausted(elapsed, maxRunSeconds) || IsScanDeadlineFenced(run) {
+			return domain.ErrDenied
 		}
 	}
 	if (attemptState == "" || attemptState == "prepared") && maxAttempts > 0 {
-		count, e := tx.ScanProviderAttemptCount(j.ParentID, attemptID)
-		if e != nil {
+		if e := GuardScanAttemptBudget(tx, j.ParentID, j.ID, attemptID, maxAttempts); e != nil {
 			return e
-		}
-		if count >= maxAttempts {
-			return domain.ErrDenied
 		}
 	}
 	rosterVersions := map[string]bool{}

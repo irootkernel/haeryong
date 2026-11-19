@@ -5,7 +5,10 @@ import (
 	"errors"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"time"
 )
+
+var errUnsafeLocalDrain = errors.New("provider local transport drain not confirmed")
 
 // A handled provider accounting error is failed AI work, not dispatcher health.
 // Direct Process and Stop retain it; Poll only reports collection/writer health.
@@ -16,19 +19,27 @@ type providerAccountingError struct {
 
 func (e *providerAccountingError) Error() string { return "provider accounting failed" }
 func (e *providerAccountingError) Unwrap() error { return e.cause }
+func providerLocalDrainConfirmed(out ProviderOutcome) bool {
+	drained := out.LocalClosed && providerDrainedReason(out.LocalCleanupReason)
+	if out.Transport != nil {
+		drained = drained || out.Transport.LocalClosed && out.Transport.CleanupState == "drained" && providerDrainedReason(out.Transport.CleanupReason)
+	}
+	if out.Lookup != nil {
+		drained = drained || out.Lookup.LocalClosed && providerDrainedReason(out.Lookup.CleanupReason)
+	}
+	return drained && out.CleanupError == nil
+}
+
 func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.ProviderAttempt, j domain.Job, out ProviderOutcome, callErr error, reconcile, outputAllowed, dispatched bool, runtime string, phase *providerPhase) error {
 	accounting := context.WithoutCancel(ctx)
+
+	if phase != nil && phase.driverInvoked {
+		phase.localClosed = providerLocalDrainConfirmed(out)
+	}
 	// Only a positively observed drain can make a settled error historical-only.
 	// Missing attachments do not prove that an owned transport was collected.
 	diagnostic := func(cause error, settled bool) error {
-		drained := out.LocalClosed && providerDrainedReason(out.LocalCleanupReason)
-		if out.Transport != nil {
-			drained = drained || out.Transport.LocalClosed && out.Transport.CleanupState == "drained" && providerDrainedReason(out.Transport.CleanupReason)
-		}
-		if out.Lookup != nil {
-			drained = drained || out.Lookup.LocalClosed && providerDrainedReason(out.Lookup.CleanupReason)
-		}
-		return &providerAccountingError{cause: cause, restartSafe: settled && drained && out.CleanupError == nil}
+		return &providerAccountingError{cause: cause, restartSafe: settled && providerLocalDrainConfirmed(out)}
 	}
 	intentActive := reconcile
 	expected := a.Generation
@@ -70,6 +81,49 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 		return diagnostic(errors.Join(cause, e), e == nil)
 	}
 	if !reconcile && !dispatched {
+		if errors.Is(callErr, errCapacityDeferred) || errors.Is(callErr, app.ErrScanAttemptBudgetDeferred) {
+			var auditErr error
+			if out.Transport != nil {
+				auditErr = p.Store.Write(accounting, func(tx app.WriteTx) error { return tx.RecordProviderTransport(a.ID, *out.Transport) })
+			}
+			e := p.Store.Write(accounting, func(tx app.WriteTx) error {
+				current, e := tx.Job(a.JobID)
+				if e != nil {
+					return e
+				}
+				if current.CancelRequested {
+					if err := tx.ConfirmStop(a.JobID, current.AttemptGeneration); err != nil {
+						return err
+					}
+					return settleParentScanAfterChild(tx, current)
+				}
+				if current.AttemptGeneration != expected {
+					return domain.ErrStaleWorker
+				}
+				if err := tx.ObserveProviderAttempt(a.ID, "cancelled", "", "", "cancel_before_dispatch"); err != nil {
+					return err
+				}
+				return tx.RequeueProviderJob(a.JobID, expected)
+			})
+			if e != nil {
+				if !ProviderAuthorityRefusal(e) {
+					return fail(e)
+				}
+				done()
+				return nil
+			}
+			done()
+			if auditErr != nil && !ProviderAuthorityRefusal(auditErr) {
+				return diagnostic(auditErr, true)
+			}
+			if out.CleanupError != nil {
+				return diagnostic(out.CleanupError, true)
+			}
+			if phase != nil && phase.driverInvoked && !phase.localClosed {
+				return diagnostic(errUnsafeLocalDrain, true)
+			}
+			return nil
+		}
 		reason := out.Reason
 		if callErr != nil {
 			classified := providerPreparationReason(callErr)
@@ -98,6 +152,14 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 			if current.AttemptGeneration != expected {
 				return domain.ErrStaleWorker
 			}
+			if errors.Is(callErr, app.ErrScanAttemptBudgetSpent) {
+				if err := tx.ObserveProviderAttempt(a.ID, "cancelled", "", "", "cancel_before_dispatch"); err != nil {
+					return err
+				}
+				if current.ProviderAttempts != nil && current.ProviderAttempts.Unknown > 0 {
+					reason = "outcome_unknown"
+				}
+			}
 			if err := tx.PauseProviderJob(a.JobID, reason); err != nil {
 				return err
 			}
@@ -118,6 +180,12 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 		}
 		if callErr != nil && out.Reason == "provider_accounting_unavailable" && !ProviderAuthorityRefusal(callErr) {
 			return diagnostic(callErr, true)
+		}
+		if phase != nil && phase.driverInvoked && !phase.localClosed {
+			if callErr != nil {
+				return diagnostic(callErr, true)
+			}
+			return diagnostic(errUnsafeLocalDrain, true)
 		}
 		return nil
 	}
@@ -157,6 +225,9 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 				out.State, out.Reason = "failed", "result_unavailable"
 			}
 		}
+	}
+	if phase != nil && phase.driverInvoked {
+		phase.resultSaved = saved
 	}
 	if !saved {
 		// Completion is a backend fact, independent of transient local retrieval.
@@ -355,6 +426,9 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 	if callErr != nil && !ProviderAuthorityRefusal(callErr) && !errors.Is(callErr, context.Canceled) && !errors.Is(callErr, context.DeadlineExceeded) && (saved || out.State == "failed" || out.State == "cancelled") {
 		return diagnostic(callErr, true)
 	}
+	if phase != nil && phase.driverInvoked && !phase.localClosed {
+		return diagnostic(errUnsafeLocalDrain, true)
+	}
 	return nil
 }
 
@@ -389,10 +463,27 @@ func providerDrainedReason(reason string) bool {
 }
 
 func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
-	if (child.Kind != "maintenance" && child.Kind != "generation") || child.ParentID == "" {
+	if child.Kind != "maintenance" && child.Kind != "generation" {
 		return nil
 	}
-	parent, err := tx.Job(child.ParentID)
+	parentID := child.ParentID
+	if child.Kind == "generation" {
+		link, lErr := tx.GenerationLink(child.ID)
+		if lErr != nil || link.AdmissionKind != "scan_policy" {
+			return nil
+		}
+		if link.ScanJobID != "" {
+			parentID = link.ScanJobID
+		}
+	}
+	if parentID == "" {
+		return nil
+	}
+	parentRun, rErr := tx.ScanRun(parentID)
+	if rErr == nil && app.IsScanDeadlineFenced(parentRun) && parentRun.Stage != "complete" {
+		return nil
+	}
+	parent, err := tx.Job(parentID)
 	if err != nil || parent.Kind != "scan" {
 		return nil
 	}
@@ -406,9 +497,23 @@ func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
 		}
 		return nil
 	}
+	if rErr == nil && parentRun.Report.BudgetExhausted && parentRun.Stage == "complete" {
+		if parent.State == "paused" {
+			return tx.FinalizeExhaustedScanAfterReconcile(parent.ID, parent.AttemptGeneration)
+		}
+		return nil
+	}
+	if rErr == nil {
+		if app.IsScanDeadlineFenced(parentRun) {
+			return nil
+		}
+		if _, _, expired, dErr := app.CheckScanRunDeadline(tx, parentRun, time.Now().UTC()); dErr == nil && expired {
+			return nil
+		}
+	}
 	if (parent.State == "running" || parent.State == "queued") && !parent.CancelRequested && updatedChild.State == "paused" {
 		switch updatedChild.Error {
-		case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid":
+		case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid", "auth_required", "provider_rate_limited":
 			return tx.PauseProviderJob(parent.ID, updatedChild.Error)
 		}
 		if updatedChild.ProviderAttempts != nil && (updatedChild.ProviderAttempts.Unknown > 0 || updatedChild.ProviderAttempts.LatestState == "result_saved") {

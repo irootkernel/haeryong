@@ -500,8 +500,12 @@ def validate_layers():
                 path.relative_to(ROOT).as_posix() == "cmd/haeryong/controlled_ui_launcher_test.go"
                 and text.startswith("//go:build haeryong_controlled_ui\n\n")
                 and re.findall(r"^//go:build.*$", text, re.M) == ["//go:build haeryong_controlled_ui"]
-                and re.findall(r"\bfunc\s+(Test\w*)\s*\(", text) == ["TestTask06ControlledUILauncher"]
+                and re.findall(r"\bfunc\s+(Test\w*)\s*\(", text) == [
+                    "TestTask06ControlledUILauncher",
+                    "TestTask09BudgetControlledUILauncher",
+                ]
                 and "\nfunc TestTask06ControlledUILauncher(t *testing.T) {\n" in text
+                and "\nfunc TestTask09BudgetControlledUILauncher(t *testing.T) {\n" in text
             )
             if path.name != "suite_test.go" and "func Test" in text and not controlled_launcher:
                 raise RuntimeError("Legacy Go test entrypoint remains: " + str(path.relative_to(ROOT)))

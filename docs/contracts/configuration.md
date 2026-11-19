@@ -359,3 +359,35 @@ existing SQLite schema revision (no schema migration):
   `auto_purge_enabled` is `false`. Retention settings remain independent of
   `network.remote_enabled`, and package/supplied metadata cannot modify
   configuration. See [scheduled configuration evidence](../testing/scheduled-configuration.md).
+
+## Per-run AI budgets and uncertain-outcome accounting (TASK-009-03)
+
+`TASK-009-03` binds the configured `max_concurrent_ai_jobs`,
+`max_provider_attempts_per_run`, and `max_run_seconds` limits (library defaults
+and stricter per-project overrides) to runtime scan and provider execution
+without changing the configuration schema or SQLite schema revision 28:
+
+- **Stricter captured-vs-current numeric bounds:** `ResolveCurrentNumericBounds`
+  and `EffectiveScanNumericBounds` (`internal/application/storage/scan_budget.go`)
+  resolve the stricter positive integer (`StricterPositiveInt`, with defaults
+  `max_concurrent_ai_jobs = 1`, `max_provider_attempts_per_run = 20`,
+  `max_run_seconds = 1800`) across the scan's captured policy snapshot, the
+  current library configuration, and every eligible captured project's current
+  configuration (`CapturedScanProjectIDs`). Lowering a numeric budget takes
+  effect immediately at the next admission, `beforeSend`, `PollScanDeadlines`,
+  or `Apply` check; raising a budget in live configuration never widens an
+  already-captured scan run's effective ceiling.
+- **Honest unknown usage and non-fallback stops:** When subscription quota/usage
+  telemetry is not supplied by the host provider (`ordinary_usage_allowed: null`),
+  `GET /api/v1/providers` reports `state: "quota_unavailable", reason: "quota_unknown"`
+  and `GET /api/v1/jobs/{id}/maintenance-report` keeps `usage: null` and
+  `snapshot_basis.metric_known.usage: false` (rendered in Korean as
+  `연결은 확인했으나 사용량 정보가 없습니다` / `관측 사용량: 확인되지 않음`, never `0`, `100%`, or
+  `무제한`). Pre-send `auth_required` and `provider_rate_limited` pause the child
+  and parent scan (`may_have_dispatched = 0`) so the owner can re-authenticate
+  and resume, whereas `quota_exhausted`, `provider_budget_exhausted`,
+  `usage_not_allowed`, `provider_attempt_budget_exhausted`, and
+  `run_budget_exhausted` stop remaining semantic AI admissions and complete the
+  scan with `semantic.complete = false` and the specific stop reason preserved,
+  with zero API-key, account, or billing fallback. See
+  [scan AI budget evidence](../testing/scan-ai-budgets.md).

@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 import pytest
 import yaml
 
-from .harness import Product, Proxy, operation
+from .harness import Product, Proxy, Task09ControlledRunner, operation
 
 
 pytestmark = pytest.mark.e2e
@@ -1048,3 +1048,324 @@ def test_maintenance_T00902_scheduler_daemon_restart_coalesce_and_cli(
         assert time.monotonic() < deadline
         time.sleep(0.05)
     assert not app.execution_marker.exists()
+
+
+def test_maintenance_T00903_budget_quota_and_daemon_reconcile(
+        binaries, public_receipts, tmp_path):
+    save = public_receipts
+    runner = Task09ControlledRunner(binaries / "haeryong", tmp_path / "t0903-controlled")
+    try:
+        runner.set_control(default_phase="hold", kinds={"question": {"phase": "release"}})
+        info = runner.start(mode="fresh")
+        app, owner = runner.product, runner.owner
+        project_a = info["project_id"]
+        doc_a = info["document_id"]
+        ver_a = info["version_id"]
+        project_b = info["second_project_id"]
+        doc_b = info["second_document_id"]
+        ver_b = info["second_version_id"]
+
+        def commit_maint_config(changes):
+            rev = app.data("GET", "/api/v1/configuration", client=owner)["config_revision"]
+            plan = _call(
+                app, owner, save, "t0903-cfg-plan", "POST", "/api/v1/configuration/plans",
+                body={"scope": {"kind": "library"}, "expected_config_revision": rev, "changes": {"maintenance": changes}},
+                headers={"Idempotency-Key": operation()},
+            )
+            return _call(
+                app, owner, save, "t0903-cfg-commit", "POST",
+                f"/api/v1/configuration/plans/{plan['plan_id']}/commit",
+                body={"expected_config_revision": rev, "confirmed": True},
+                headers={"Idempotency-Key": plan["plan_id"]},
+            )
+
+        def wait_job(job_id, states, timeout=30):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                j = app.data("GET", f"/api/v1/jobs/{job_id}", client=owner)
+                if j["state"] in states:
+                    return j
+                time.sleep(0.05)
+            raise AssertionError(f"job {job_id} did not reach {states}")
+
+        # --- Case E1: Scheduled + Manual Overlap, Concurrency/Attempt Cap & Independent Owner Ask ---
+        commit_maint_config({
+            "schedule": {"mode": "interval", "interval_seconds": 60, "timezone": "UTC"},
+            "scope": "selected_projects",
+            "project_ids": [project_a],
+            "depth": "deep_semantic",
+            "missed_runs": "coalesce_one",
+            "max_concurrent_ai_jobs": 1,
+            "max_provider_attempts_per_run": 1,
+            "max_run_seconds": 1800,
+        })
+        st_sched = _call(app, owner, save, "t0903-e1-status", "GET", "/api/v1/status")["scheduler"]
+        assert st_sched["available"] is True and st_sched["next_due_at"] is not None
+
+        # Wait for the real scheduler to generate a persisted occurrence and genuine scheduled scan job.
+        sched_job_id = None
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            cur_st = app.data("GET", "/api/v1/status", client=owner)["scheduler"]
+            for s_entry in cur_st.get("schedules", []):
+                if s_entry.get("schedule_key") == "library" and s_entry.get("last_job_id"):
+                    sched_job_id = s_entry["last_job_id"]
+                    break
+            if sched_job_id:
+                break
+            time.sleep(0.2)
+        assert sched_job_id is not None, "scheduler did not trigger scheduled scan job within window"
+        sched_job_init = _call(app, owner, save, "t0903-e1-sched-job", "GET", f"/api/v1/jobs/{sched_job_id}")
+        assert sched_job_init["result"]["schedule_trigger"]["outcome"] == "triggered"
+        assert sched_job_init["result"]["schedule_trigger"]["occurrence_id"]
+
+        # Wait for the scheduled scan's first child attempt to enter Execute and hold the single automatic slot.
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            entered = [e for e in runner.peer_events() if e["phase"] == "entered"]
+            if len(entered) >= 1:
+                break
+            time.sleep(0.05)
+        assert len([e for e in runner.peer_events() if e["phase"] == "entered"]) == 1
+
+        # Start a non-equivalent manual scan on project_b while the automatic slot is held by sched_job_id.
+        manual_admitted = _call(
+            app, owner, save, "t0903-e1-manual-scan", "POST", "/api/v1/scans",
+            expected=202,
+            body={"project_id": project_b, "document_id": doc_b, "version_id": ver_b, "depth": "deep_semantic"},
+            headers={"Idempotency-Key": operation()},
+        )
+        manual_job_id = manual_admitted["job_id"]
+        assert manual_job_id != sched_job_id
+
+        # Disable future schedule ticks now that E1's scheduled scan is active.
+        commit_maint_config({"schedule": {"mode": "manual", "interval_seconds": None, "cron": None, "timezone": "UTC"}})
+
+        # Wait until manual_job_id finishes enumeration; verify no second automatic child entered Execute (queued backpressure).
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            mj = app.data("GET", f"/api/v1/jobs/{manual_job_id}", client=owner)
+            if mj.get("result", {}).get("enumeration_complete") is True:
+                break
+            time.sleep(0.05)
+        time.sleep(0.2)
+        assert len([e for e in runner.peer_events() if e["phase"] == "execute_entry"]) == 1
+        assert len([e for e in runner.peer_events() if e["phase"] == "entered"]) == 1
+
+        # Verify explicit owner Ask succeeds in Lane B while Lane A is completely full.
+        ask_accepted = _call(
+            app, owner, save, "t0903-e1-owner-ask", "POST", f"/api/v1/versions/{ver_a}/questions",
+            expected=202,
+            body={
+                "question": "Does owner Ask complete in Lane B while automatic scan slot is full?",
+                "page_path": "index.html",
+                "region_id": None,
+                "source_selection": {"selections": []},
+            },
+            headers={"Idempotency-Key": operation()},
+        )
+        ask_job = wait_job(ask_accepted["job_id"], {"completed", "failed", "paused"})
+        assert ask_job["state"] == "completed"
+
+        # Release automatic children; both scans must complete and enforce max_provider_attempts_per_run=1.
+        runner.set_control(default_phase="release", kinds={"question": {"phase": "release"}})
+        sched_done = wait_job(sched_job_id, {"completed", "failed", "paused"})
+        manual_done = wait_job(manual_job_id, {"completed", "failed", "paused"})
+        assert sched_done["state"] == "completed"
+        assert manual_done["state"] == "completed"
+        assert sched_done["result"]["provider_attempts"] == 1
+        assert sched_done["result"]["budget_exhausted"] is True
+        assert sched_done["result"]["semantic"]["complete"] is False
+        assert sched_done["result"]["semantic"]["reason"] == "provider_attempt_budget_exhausted"
+        assert manual_done["result"]["provider_attempts"] == 1
+        assert manual_done["result"]["budget_exhausted"] is True
+        assert manual_done["result"]["semantic"]["complete"] is False
+        assert manual_done["result"]["semantic"]["reason"] == "provider_attempt_budget_exhausted"
+
+        # --- Case E2: Expired Login Pause, Positive Reader/Review Usability & Resume ---
+        commit_maint_config({"max_provider_attempts_per_run": 4, "max_run_seconds": 1800})
+        runner.set_control(default_phase="fail_before_send_auth")
+        prov_auth = _call(app, owner, save, "t0903-e2-providers-auth", "GET", "/api/v1/providers")
+        assert prov_auth["state"] == "auth_required" and prov_auth["reason"] == "login_required"
+
+        auth_scan = _call(
+            app, owner, save, "t0903-e2-auth-scan", "POST", "/api/v1/scans",
+            expected=202,
+            body={"project_id": project_a, "document_id": doc_a, "version_id": ver_a, "depth": "deep_semantic"},
+            headers={"Idempotency-Key": operation()},
+        )
+        auth_scan_id = auth_scan["job_id"]
+        paused_auth = wait_job(auth_scan_id, {"paused", "completed", "failed"})
+        assert paused_auth["state"] == "paused" and paused_auth["error"] == "auth_required"
+        rep_auth_paused = _call(app, owner, save, "t0903-e2-auth-report", "GET", f"/api/v1/jobs/{auth_scan_id}/maintenance-report")
+        assert rep_auth_paused["current"]["provider_attempts"] == 0
+
+        # Positive Reader, Library & Review usability over HTTP and CLI while scan is paused for auth_required.
+        docs_http = _call(app, owner, save, "t0903-e2-docs", "GET", "/api/v1/documents")
+        assert len(docs_http["items"]) >= 2
+        ver_http = _call(app, owner, save, "t0903-e2-ver", "GET", f"/api/v1/versions/{ver_a}")
+        assert ver_http["version_id"] == ver_a
+        docs_cli = app.cli(["documents", "list"], client=owner)["data"]
+        assert len(docs_cli["items"]) >= 2
+
+        rev_put = _call(
+            app, owner, save, "t0903-e2-review-put", "PUT", f"/api/v1/versions/{ver_a}/review",
+            body={"action": "complete", "state": "reviewed"},
+            headers={"Idempotency-Key": operation(), "If-None-Match": "*"},
+        )
+        assert rev_put["value"]["state"] == "reviewed"
+        rev_get = _call(app, owner, save, "t0903-e2-review-get", "GET", f"/api/v1/versions/{ver_a}/review")
+        assert rev_get["value"]["state"] == "reviewed"
+        rev_cli = app.cli(["review", "show", "--version", ver_a], client=owner)["data"]
+        assert rev_cli["value"]["state"] == "reviewed"
+
+        # Switch control to release and resume via retry.
+        runner.set_control(default_phase="release")
+        _call(
+            app, owner, save, "t0903-e2-resume", "POST", f"/api/v1/jobs/{auth_scan_id}/resume",
+            body={"decision": "retry", "expected_attempt_generation": paused_auth["attempt_generation"]},
+            headers={"Idempotency-Key": operation(), "If-Match": paused_auth["etag"]},
+        )
+        resumed_done = wait_job(auth_scan_id, {"completed", "failed", "paused"})
+        assert resumed_done["state"] == "completed"
+
+        # --- Case E3: Unknown Usage, Quota Exhaustion & Deadline cancel_confirmed Incomplete Coverage ---
+        prov_unk = _call(app, owner, save, "t0903-e3-providers-quota", "GET", "/api/v1/providers")
+        assert prov_unk["state"] == "quota_unavailable"
+        assert prov_unk["reason"] == "quota_unknown"
+        assert prov_unk["ordinary_usage_allowed"] is None
+        rep_done = _call(app, owner, save, "t0903-e3-report-usage", "GET", f"/api/v1/jobs/{auth_scan_id}/maintenance-report")
+        assert rep_done["current"]["usage"] is None
+        assert rep_done["snapshot_basis"]["metric_known"]["usage"] is False
+
+        runner.set_control(default_phase="fail_after_send_quota")
+        quota_scan = _call(
+            app, owner, save, "t0903-e3-quota-scan", "POST", "/api/v1/scans",
+            expected=202,
+            body={"project_id": project_b, "document_id": doc_b, "version_id": ver_b, "depth": "deep_semantic"},
+            headers={"Idempotency-Key": operation()},
+        )
+        quota_done = wait_job(quota_scan["job_id"], {"completed", "failed", "paused"})
+        assert quota_done["state"] == "completed"
+        assert quota_done["result"]["semantic"]["complete"] is False
+        assert quota_done["result"]["semantic"]["reason"] == "quota_exhausted"
+
+        commit_maint_config({"max_provider_attempts_per_run": 10, "max_run_seconds": 1})
+        runner.set_control(default_phase="hold_cancel_confirmed")
+        dl_scan = _call(
+            app, owner, save, "t0903-e3-deadline-scan", "POST", "/api/v1/scans",
+            expected=202,
+            body={"project_id": project_a, "document_id": doc_a, "version_id": ver_a, "depth": "deep_semantic"},
+            headers={"Idempotency-Key": operation()},
+        )
+        dl_done = wait_job(dl_scan["job_id"], {"completed", "failed"}, timeout=20)
+        assert dl_done["state"] == "completed"
+        assert dl_done["result"]["budget_exhausted"] is True
+        assert dl_done["result"]["semantic"]["complete"] is False
+        assert dl_done["result"]["semantic"]["reason"] == "run_budget_exhausted"
+
+        rev_b = _call(
+            app, owner, save, "t0903-e3-review-b", "PUT", f"/api/v1/versions/{ver_b}/review",
+            body={"action": "complete", "state": "reviewed"},
+            headers={"Idempotency-Key": operation(), "If-None-Match": "*"},
+        )
+        assert rev_b["value"]["state"] == "reviewed"
+
+        # --- Case E4: Real Runner SIGKILL Restart & Public reconcile_only Without Execute ---
+        commit_maint_config({"max_provider_attempts_per_run": 10, "max_run_seconds": 2})
+        runner.set_control(default_phase="hold_unknown", reconcile_state="outcome_unknown")
+        events_before_e4 = len(runner.peer_events())
+        kill_scan = _call(
+            app, owner, save, "t0903-e4-kill-scan", "POST", "/api/v1/scans",
+            expected=202,
+            body={"project_id": project_b, "document_id": doc_b, "version_id": ver_b, "depth": "deep_semantic"},
+            headers={"Idempotency-Key": operation()},
+        )
+        kill_scan_id = kill_scan["job_id"]
+        active_child_id = None
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            new_entered = [e for e in runner.peer_events()[events_before_e4:] if e["phase"] == "entered"]
+            if len(new_entered) >= 1:
+                active_child_id = new_entered[0]["job_id"]
+                break
+            time.sleep(0.02)
+        assert active_child_id is not None
+
+        # (a) Assert the sent child is still actively running and parent report is unexhausted immediately before SIGKILL.
+        child_before_kill = _call(app, owner, save, "t0903-e4-child-before-kill", "GET", f"/api/v1/jobs/{active_child_id}")
+        scan_before_kill = _call(app, owner, save, "t0903-e4-scan-before-kill", "GET", f"/api/v1/jobs/{kill_scan_id}")
+        rep_before_kill = _call(app, owner, save, "t0903-e4-report-before-kill", "GET", f"/api/v1/jobs/{kill_scan_id}/maintenance-report")
+        assert child_before_kill["state"] == "running"
+        assert child_before_kill["cancel_requested"] is False
+        assert child_before_kill["attempt_generation"] >= 1
+        assert child_before_kill["provider_attempts"]["latest_state"] == "running"
+        assert scan_before_kill["state"] == "running"
+        assert scan_before_kill["result"].get("budget_exhausted", False) is False
+        assert rep_before_kill["current"]["provider_attempts"] >= 1
+        assert rep_before_kill["run_snapshot"].get("budget_exhausted", False) is False
+
+        exec_entries_before_kill = sum(1 for e in runner.peer_events() if e["phase"] == "execute_entry")
+        entered_before_kill = sum(1 for e in runner.peer_events() if e["phase"] == "entered")
+        prior_ready_pid = info["pid"]
+        assert (runner.run_dir / "ready.json").exists()
+
+        # Kill the runner in-flight while active_child_id is still running.
+        runner.stop(kill=True)
+        # Keep ready.json in place so the restarted launcher verifies prior_ready_pid is dead.
+        assert json.loads((runner.run_dir / "ready.json").read_text(encoding="utf-8"))["pid"] == prior_ready_pid
+        # Cross the 2s max_run_seconds boundary while the daemon is dead before restart.
+        time.sleep(2.2)
+
+        restarted_info = runner.start(mode="restart")
+        assert restarted_info["pid"] != prior_ready_pid
+        assert restarted_info["endpoint"] == info["endpoint"]
+        assert restarted_info["profile_id"] == info["profile_id"]
+        assert restarted_info["library_id"] == info["library_id"]
+        assert restarted_info["instance_id"] != info["instance_id"]
+        app, owner = runner.product, runner.owner
+
+        paused_kill = wait_job(kill_scan_id, {"paused"}, timeout=20)
+        assert paused_kill["state"] == "paused"
+        assert paused_kill["error"] == "outcome_unknown"
+        assert paused_kill["result"]["budget_exhausted"] is True
+
+        child_after_restart = _call(app, owner, save, "t0903-e4-child-after-restart", "GET", f"/api/v1/jobs/{active_child_id}")
+        assert child_after_restart["state"] == "paused"
+        assert child_after_restart["error"] == "outcome_unknown"
+        assert child_after_restart["attempt_generation"] > child_before_kill["attempt_generation"]
+        assert child_after_restart["provider_attempts"]["unknown"] == 1
+        assert child_after_restart["provider_attempts"]["latest_state"] == "outcome_unknown"
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "execute_entry") == exec_entries_before_kill
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "entered") == entered_before_kill
+
+        # Switch reconcile_state to cancelled and invoke public reconcile_only.
+        runner.set_control(default_phase="hold_unknown", reconcile_state="cancelled")
+        reconcile_events_before = len([e for e in runner.peer_events() if e["phase"] == "reconcile"])
+        _call(
+            app, owner, save, "t0903-e4-reconcile-only", "POST", f"/api/v1/jobs/{kill_scan_id}/resume",
+            body={"decision": "reconcile_only", "expected_attempt_generation": paused_kill["attempt_generation"]},
+            headers={"Idempotency-Key": operation(), "If-Match": paused_kill["etag"]},
+        )
+        settled_kill = wait_job(kill_scan_id, {"completed", "failed"}, timeout=20)
+        assert settled_kill["state"] == "completed"
+        assert settled_kill["result"]["budget_exhausted"] is True
+        assert settled_kill["result"]["semantic"]["complete"] is False
+        assert settled_kill["result"]["semantic"]["reason"] == "run_budget_exhausted"
+        child_reconciled = _call(app, owner, save, "t0903-e4-child-reconciled", "GET", f"/api/v1/jobs/{active_child_id}")
+        assert child_reconciled["state"] == "cancelled"
+        assert child_reconciled["attempt_generation"] == child_after_restart["attempt_generation"]
+        assert child_reconciled["provider_attempts"]["unknown"] == 0
+        assert child_reconciled["provider_attempts"]["latest_state"] == "cancelled"
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "execute_entry") == exec_entries_before_kill
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "entered") == entered_before_kill
+
+        reconcile_events = [e for e in runner.peer_events() if e["phase"] == "reconcile"]
+        assert len(reconcile_events) > reconcile_events_before
+        for rev_ev in reconcile_events[reconcile_events_before:]:
+            assert rev_ev.get("output_allowed") is False, f"expected output_allowed=False on exhausted scan reconcile, got {rev_ev}"
+
+        drain = runner.stop(kill=False)
+        assert drain["native_model_calls"] == 0 and drain["active"] == 0
+    finally:
+        runner.close()

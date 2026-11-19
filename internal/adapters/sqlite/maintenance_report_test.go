@@ -16,9 +16,12 @@ var _ = It("T06REPORT SQL attributes distinct actual attempts through lineage an
 	for _, q := range []string{
 		`CREATE TABLE jobs(job_id TEXT PRIMARY KEY,parent_id TEXT,kind TEXT)`,
 		`CREATE TABLE provider_attempts(attempt_id TEXT PRIMARY KEY,job_id TEXT,state TEXT,reason TEXT,may_have_dispatched INTEGER)`,
+		`CREATE TABLE provider_orphans(attempt_id TEXT PRIMARY KEY,state TEXT,value TEXT)`,
+		`CREATE TABLE provider_linked_retry_authorizations(job_id TEXT,prior_attempt_id TEXT,decision TEXT)`,
 		`CREATE TABLE finding_generations(job_id TEXT PRIMARY KEY,scan_job_id TEXT,admission_kind TEXT)`,
 		`INSERT INTO jobs VALUES('m','scan','maintenance'),('g','scan','generation'),('e','','generation'),('r','','generation'),('other','scan','question')`,
 		`INSERT INTO finding_generations VALUES('g','scan','scan_policy'),('e','scan','owner_selected'),('r','scan','owner_retry')`,
+		`INSERT INTO provider_orphans VALUES('g_orphan','outcome_unknown','{"job_id":"g","may_have_dispatched":1}'),('g_unsent','cancelled','{"job_id":"g","may_have_dispatched":0}')`,
 		`INSERT INTO provider_attempts VALUES('m1','m','result_saved','',1),('m2','m','outcome_unknown','',1),('g1','g','failed','',1),('e1','e','result_saved','',1),('r1','r','running','',1),('none','r','cancelled','cancel_before_dispatch',0),('unknown','r','cancelled','cancel_before_dispatch',1),('unrelated','other','result_saved','',1)`,
 	} {
 		_, e = db.Exec(q)
@@ -30,9 +33,11 @@ var _ = It("T06REPORT SQL attributes distinct actual attempts through lineage an
 	t := &writeTx{ctx: context.Background(), tx: tx}
 	rows, e := t.MaintenanceAttempts("scan")
 	Expect(e).NotTo(HaveOccurred())
-	Expect(rows).To(HaveLen(6))
+	Expect(rows).To(HaveLen(7))
 	Expect(rows["m1"]).To(Equal("scan_policy"))
 	Expect(rows["g1"]).To(Equal("scan_policy"))
+	Expect(rows["g_orphan"]).To(Equal("scan_policy"))
+	Expect(rows).NotTo(HaveKey("g_unsent"))
 	Expect(rows["e1"]).To(Equal("owner_selected"))
 	Expect(rows["r1"]).To(Equal("owner_retry"))
 	Expect(rows).NotTo(HaveKey("none"))

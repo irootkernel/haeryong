@@ -32,6 +32,10 @@ func findingGenerationFixture(f *fixture, mode, kind string, actors ...func(stri
 	return findingGenerationFixtureWithPurpose(f, mode, kind, "", actors...)
 }
 func findingGenerationFixtureWithPurpose(f *fixture, mode, kind, purpose string, actors ...func(string, string) string) (*generation.Service, *scan.Worker, domain.Finding) {
+	return findingGenerationFixtureWithRequest(f, mode, kind, purpose, nil, actors...)
+}
+
+func findingGenerationFixtureWithRequest(f *fixture, mode, kind, purpose string, shape func(domain.ScanRequest) domain.ScanRequest, actors ...func(string, string) string) (*generation.Service, *scan.Worker, domain.Finding) {
 	var doc, version string
 	if purpose == "" {
 		doc, version = f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "original complete explanation"), keyUUID())
@@ -64,6 +68,9 @@ func findingGenerationFixtureWithPurpose(f *fixture, mode, kind, purpose string,
 	})).To(Succeed())
 	svc := scan.New(f.store, f.auth, f.store, nil)
 	request := domain.ScanRequest{ProjectID: f.project, DocumentID: doc, VersionID: version, Depth: "full_scope"}
+	if shape != nil {
+		request = shape(request)
+	}
 	raw, _ := json.Marshal(request)
 	token := f.token
 	if len(actors) > 0 {

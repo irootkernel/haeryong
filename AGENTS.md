@@ -699,3 +699,41 @@ product review establish the bounded `TASK-009-02` delivery; the normal
 completion commit and native finalization precede `TASK-009-03`, and
 `TASK-009-03` through `TASK-009-06` and overall `EPIC-009` Stage C acceptance
 remain future work.
+
+`TASK-009-03` is complete (`status: "done"`) under delegated member acceptance
+on base `e46dd6ae4a4df70e2bd5e2a568a5509a6b9eb42c` at SQLite schema revision 28
+(zero DDL migration; accepted `C08` `sha256:02029cbf…` over common-gate-verified
+`C07` `sha256:9304b301…`, with `C08` documentation integrity separately verified
+and all `1,424` non-overlay product and test inputs identical to `C07`), adding
+three-lane `ProviderCoordinator` isolation (`Lane A` automatic scan children,
+`Lane B` explicit owner requests, `Lane C` reconciliation/cancellation, `X12`)
+under strict `Store.mu -> p.mu` lock order, queued backpressure and `beforeSend`
+capacity deferral (`RequeueProviderJob`), fail-closed undrained automatic slot
+retention (`LocalClosed = false`), dispatched-only attempt accounting
+(`may_have_dispatched = 1` + unresolved orphans via `ScanAttemptBudgetStatus`),
+overflow-safe `max_run_seconds` deadline folding, bounded wrapping-cursor
+`PollScanDeadlines` and `<= 64`-unit keyset-paginated Phase 1 child-cancellation
+/ pin-release / pin-handoff slices (`stepExhaustRunBudgetBounded`), narrowed
+`jobForRequestVisibility` `tx.JobRow` metadata lookup on
+`POST /api/v1/jobs/{id}/cancel` for incomplete elapsed-fenced scans with
+ordinary `tx.Job` preserved elsewhere, exhausted-scan coalescing exclusion
+(`ActiveCoalescedScan`), exhausted-parent `reconcile_only` settlement
+(`outputAllowed = false`, zero `Execute`,
+`FinalizeExhaustedScanAfterReconcile`), and honest unknown-usage /
+incomplete-semantic-coverage reporting across HTTP, CLI, shared browser and
+native Wails (`internal/webassets/dist` inputs digest `faaddae0e4ec`).
+[Scan AI budget evidence](docs/testing/scan-ai-budgets.md) records the passing
+authoritative `C07` full `make test KEEP_GOING=1` common gate (`5` stages and
+`15` commands in `8,593,486` ms, `1,637` Go cases including `1,308` mandatory
+persistence once and `375` Python cases including `T00903` in `72.464s`), `C07`
+focused `-race` `6/6`, controlled native Wails `15/15`, and unchanged-source
+headless Chrome retry pass, while preserving the first `C07` Chrome HTTP
+409/Reader `#overview` timeout (cause/frequency unestablished) and the
+earlier `C01`/`C02`/`C04`/`C06` common failures. Four scoped affected
+independent assessments (`TE`, `TO1`, `TO2`, `EE`) passed and independent
+original Task Goal evaluation satisfied `6/6` criteria (`achieved`, with `TE`'s
+`O-C05-1` fenced-cancel part satisfied and current restrictions on the unfenced
+path belonging to `TASK-009-04`). The verified local `TASK-009-03` completion
+commit and native handoff precede `TASK-009-04` (neither is asserted as executed
+now); `TASK-009-04` through `TASK-009-06`, Stage C, and Master's overall Epic
+acceptance remain future work.

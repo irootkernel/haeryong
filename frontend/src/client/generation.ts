@@ -205,7 +205,7 @@ export function acknowledgeGenerationRefusal(journal:GenerationJournal,expected:
 export interface FindingGenerationBinding {finding:FindingView;predecessor?:DraftView}
 /** Automatic admission refusal does not consume the owner\'s explicit Create. */
 export function ownerContentCreateEligible(f:Pick<FindingView,"kind"|"status"|"reason">):boolean {
- return ["new_version_proposal","new_document_proposal"].includes(f.kind)&&(f.status==="proposed"||f.status==="blocked"&&["generation_admission_refused","generation_unavailable"].includes(f.reason??""));
+ return ["new_version_proposal","new_document_proposal"].includes(f.kind)&&(f.status==="proposed"||f.status==="blocked"&&["generation_admission_refused","generation_unavailable","provider_attempt_budget_exhausted","run_budget_exhausted","quota_exhausted","provider_budget_exhausted","usage_not_allowed"].includes(f.reason??""));
 }
 export function findingGenerationTarget(binding:FindingGenerationBinding):Pick<GenerationRequest,"project_id"|"document_id"|"base_version_id"|"intent"|"finding_id"|"expected_finding_revision"> {
  const {finding:f,predecessor:d}=binding;

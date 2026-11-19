@@ -483,7 +483,7 @@ func authorizeScope(tx app.WriteTx, record domain.Session, r domain.Request) err
 			return domain.ErrDenied
 		}
 		if len(parts) > 3 {
-			j, e := tx.Job(parts[3])
+			j, e := jobForRequestVisibility(tx, r, parts[3])
 			if e != nil {
 				return e
 			}

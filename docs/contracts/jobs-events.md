@@ -1040,3 +1040,95 @@ Repair approval reports proposed/approved_repair_pending until actual guarded
 job completion, then applied; a paused/refused child is never applied. Freshness
 approval publishes only the retained validated exact fixed-unit contribution.
 Content approval remains with Task06. See [decision evidence](../testing/finding-decisions.md).
+
+## Per-run AI budgets, lane capacity and uncertain-outcome accounting (TASK-009-03)
+
+`TASK-009-03` enforces per-run AI budgets (`max_concurrent_ai_jobs`,
+`max_provider_attempts_per_run`, `max_run_seconds`), three-lane dispatcher
+isolation (`X12`), and honest uncertain-outcome accounting across
+`job.kind = "scan"`, `job.kind = "maintenance"`, and `scan_policy`
+`job.kind = "generation"` children at SQLite schema revision 28 (zero DDL
+migration):
+
+1. **Three-lane `ProviderCoordinator` isolation and `Store.mu -> p.mu` lock order (`T-009-03-01`, `X12`):**
+   - `ProviderCoordinator` (`internal/application/work/provider_phases.go`,
+     `provider.go`, `provider_settlement.go`) separates active phases into
+     **Lane A (`laneAutomatic`)** for `maintenance` and `scan_policy`
+     `generation` children, **Lane B (`laneOwner`)** for explicit owner
+     `question` and owner-admitted `generation` jobs, and **Lane C
+     (`laneReconcile`)** for `interrupted` / `reconciling` / `CancelRequested`
+     normalization and `reconcile_only` status lookups.
+   - All callers obey the strict lock hierarchy `Store.mu -> ProviderCoordinator.mu`,
+     never invoking `Store.Read` or `Store.Write` while holding `p.mu`.
+   - Lane A enforces three simultaneous ceilings using `ResolveCurrentNumericBounds`
+     and `EffectiveScanNumericBounds` over the scan's captured eligible project
+     set (`CapturedScanProjectIDs`): the current library ceiling
+     `currentCfg.Maintenance.MaxConcurrentAIJobs`, each affected project's
+     stricter current ceiling, and the scan's effective ceiling
+     `min(captured, current)`. When any ceiling is reached, additional automatic
+     children remain `queued` (backpressure, never `paused`) while Lane B and
+     Lane C proceed independently (`X12`). If a live configuration narrowing
+     lowers concurrency while phases are already poised at `beforeSend`,
+     `checkAutomaticSendCapacity` grants `phase.sent = true` in deterministic
+     reservation order and returns `errCapacityDeferred` to excess phases,
+     marking their `prepared` attempt `cancelled` (`reason = "cancel_before_dispatch"`,
+     `may_have_dispatched = 0`) and returning the child job to `queued` via
+     `RequeueProviderJob`.
+   - If an owned driver invocation returns `LocalClosed = false`,
+     `retainOrReleasePhase` records unsafe local drain diagnostics
+     (`ProviderRestartDiagnostics == false`), keeps `PollProvider` and the local
+     UI usable, and retains the automatic slot reservation (`undrained:...`)
+     fail-closed until process restart; status-only `Reconcile` (`laneReconcile`)
+     and synthetic cancel normalization settle SQLite state without releasing
+     the earlier undrained local process reservation.
+2. **Dispatched-only attempt accounting and `ScanAttemptBudgetStatus` (`T-009-03-01`, `T-009-03-03`):**
+   - `ScanProviderAttemptCount` and `MaintenanceAttempts` (`automatic_attempts`
+     in `GET /api/v1/jobs/{id}/maintenance-report`) count only attempts with
+     `may_have_dispatched = 1` (`dispatching`, `running`, `result_saved`,
+     `outcome_unknown`, post-send `failed`/`cancelled`) plus retained restore
+     orphans with `may_have_dispatched != 0` or `state IN ('dispatching','running','outcome_unknown')`.
+     Undispatched `prepared` rows and pre-send failures (`auth_required`,
+     `usage_not_allowed`, `cancel_before_dispatch` with `may_have_dispatched = 0`)
+     preserve their audit rows while contributing `0` to `provider_attempts`.
+   - `ScanAttemptBudgetStatus` combines `sent` (`may_have_dispatched = 1`),
+     `pendingReservations` (claimed pre-send children), and `hasActiveInFlight`
+     (sent children still `running`/`reconciling` or awaiting `result_saved`
+     application) so `canSend = (sent + pending < maxAttempts)` prevents
+     over-admission while `exhausted = (sent >= maxAttempts && !hasActiveInFlight)`
+     allows an already-sent in-flight child under `max_provider_attempts_per_run = 1`
+     to complete and apply before the parent scan records
+     `budget_exhausted = true` and `semantic.reason = "provider_attempt_budget_exhausted"`.
+   - `ResumeProviderJob` (`retry`, `continue`, `reconcile_only`) resolves parent
+     scan ownership via `scanParentJobID` across both `maintenance` and
+     `scan_policy` `generation` children, skips already-`queued` siblings during
+     parent `resumeScanProviderJob`, exempts `reconcile_only` and `result_saved`
+     continuation from consuming a new attempt slot, and requires an available
+     attempt/elapsed slot for `retry`.
+3. **Overflow-safe `max_run_seconds`, bounded `PollScanDeadlines`, and exhausted-parent `reconcile_only` (`T-009-03-02`, `T-009-03-03`):**
+   - `FoldScanElapsedMs` and `IsScanRunSecondsExhausted` compute active elapsed
+     wall-clock time (`run.ElapsedMs + max(0, now - run.StartedAt)`, including
+     ordinary child waiting and active daemon downtime while `StartedAt != nil`,
+     and excluding explicit `paused` intervals and `restore_job_hold`) using
+     overflow-safe `int64` arithmetic without double-charging when
+     `exhaustRunBudget` or `stepInspectAndRepair` clears `run.StartedAt = nil`
+     before `PauseProviderJob`.
+   - `PollScanDeadlines` executes one bounded 64-row durable-ID batch per
+     dispatcher turn using a wrapping cursor (`deadlineCursor`), rechecking
+     exact `AttemptGeneration`, `CancelRequested`, `RecoveryHold`,
+     `restore_job_hold`, `StartedAt`, current stricter `max_run_seconds`, and
+     global run authority (`checkGlobalRunAuthority` -> `revokeRunAuthority` on
+     revocation) before invoking `exhaustRunBudget`.
+   - When `max_run_seconds` expires while a sent child attempt remains
+     `outcome_unknown`, the parent scan transitions to `state = "paused", error = "outcome_unknown"`
+     with `result.budget_exhausted = true`. `ActiveCoalescedScan` excludes
+     `budget_exhausted != 0` scans so future scheduled occurrences are not
+     swallowed by a budget-exhausted paused scan. During startup recovery or
+     public `POST /api/v1/jobs/{id}/resume` with `decision = "reconcile_only"`
+     on an exhausted scan, `ProviderCoordinator` forces `outputAllowed = false`
+     (`includeTurns = false`), performs zero `Execute` calls, and once
+     `Unknown == 0`, `FinalizeExhaustedScanAfterReconcile` cancels any remaining
+     paused children (`run_budget_exhausted`), releases `"job"` owner pins, and
+     transitions the parent scan to terminal `state = "completed"`
+     (`result.budget_exhausted = true`, `result.semantic.complete = false`,
+     `result.semantic.reason = "run_budget_exhausted"`). See
+     [scan AI budget evidence](../testing/scan-ai-budgets.md).

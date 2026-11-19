@@ -9,7 +9,7 @@ import (
 // All progress refreshes and every actual scan terminal transition share this
 // short writer transaction. Historical terminal rows are never backfilled.
 func (t *writeTx) captureMaintenanceSnapshot(run domain.ScanRun, terminal bool) error {
-	job, err := t.Job(run.JobID)
+	job, err := t.JobRow(run.JobID)
 	if err != nil {
 		return err
 	}

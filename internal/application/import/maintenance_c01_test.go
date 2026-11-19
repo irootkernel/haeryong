@@ -274,7 +274,7 @@ var _ = It("T806C01BUDGET01 automatic attempt refusal preserves explicit owner C
 		}
 	}
 	Expect(second.Status).To(Equal("blocked"))
-	Expect(second.Reason).To(Equal("generation_admission_refused"))
+	Expect(second.Reason).To(Equal("provider_attempt_budget_exhausted"))
 	Expect(c01Links(f, finding.JobID)).To(HaveLen(1))
 	admitted, err := gen.Start(ctx, f.token, keyUUID(), selectedGeneration(f, second))
 	Expect(err).NotTo(HaveOccurred())
@@ -1502,4 +1502,283 @@ var _ = It("T806SAT04 normal dispatcher defers same-scan inspection behind a sat
 	}
 	Expect(gate.calls.Load()).To(Equal(int32(2)))
 	AddReportEntry("same-scan-dispatcher-release", map[string]any{"generation": job.State, "draft": draft.State, "target_attempts": len(attempts), "all_generation_Execute": gate.calls.Load(), "parent": parent.State, "dispatcher_joined": joined})
+})
+
+var _ = It("T00903 DOWN03 scheduled generation reservations send once after a durable two-to-one attempt downshift", Label("persistence"), func() {
+	f := newFixture(GinkgoT())
+	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
+		c01Config(f, func(v map[string]any) {
+			settings := v["maintenance"].(map[string]any)
+			settings["max_concurrent_ai_jobs"] = 2
+			settings["max_provider_attempts_per_run"] = 2
+		})
+		return f.token
+	})
+	second := c01HSecondFinding(f, finding)
+	Expect(gen.StartScanDraft(ctx, finding.JobID, finding.ID)).To(Succeed())
+	Expect(gen.StartScanDraft(ctx, finding.JobID, second.ID)).To(Succeed())
+	links := c01Links(f, finding.JobID)
+	Expect(links).To(HaveLen(2))
+	selected, excess := links[0], links[1]
+	if selected.JobID > excess.JobID {
+		selected, excess = excess, selected
+	}
+	c01Config(f, func(v map[string]any) {
+		v["maintenance"].(map[string]any)["max_provider_attempts_per_run"] = 1
+	})
+
+	driver := &generationDriver{data: generationArchive()}
+	provider := &work.ProviderCoordinator{Store: f.store, Bytes: f.store, Driver: driver, Prepare: f.core.PrepareGeneration, Apply: f.core.ApplyGeneration}
+	Expect(provider.Process(ctx, excess.JobID)).To(Succeed())
+	excessJob, excessAttempts, _ := c01HObserved(f, excess)
+	Expect(excessJob.State).To(Equal("queued"))
+	Expect(excessAttempts).To(BeEmpty())
+	Expect(driver.calls.Load()).To(BeZero())
+
+	Expect(provider.Process(ctx, selected.JobID)).To(Succeed())
+	selectedJob, selectedAttempts, _ := c01HObserved(f, selected)
+	Expect(selectedJob.State).To(Equal("completed"))
+	Expect(selectedAttempts).To(HaveLen(1))
+	Expect(selectedAttempts[0].MayHaveDispatched).To(BeTrue())
+
+	Expect(provider.Process(ctx, excess.JobID)).To(Succeed())
+	excessJob, excessAttempts, _ = c01HObserved(f, excess)
+	Expect(excessJob.State).To(Equal("paused"))
+	Expect(excessJob.Error).To(Equal("provider_attempt_budget_exhausted"))
+	Expect(excessAttempts).To(BeEmpty())
+	Expect(driver.calls.Load()).To(Equal(int32(1)))
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		count, e := tx.ScanProviderAttemptCount(finding.JobID, "")
+		Expect(count).To(Equal(1))
+		return e
+	})).To(Succeed())
+
+	Expect(worker.Process(ctx, finding.JobID)).To(Succeed())
+	parent, err := f.store.Job(ctx, finding.JobID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(parent.State).NotTo(Equal("paused"), "local attempt exhaustion requires no authority decision")
+	excessJob, excessAttempts, _ = c01HObserved(f, excess)
+	Expect(excessJob.State).To(Equal("cancelled"))
+	Expect(excessAttempts).To(BeEmpty())
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		run, err := tx.ScanRun(finding.JobID)
+		if err != nil {
+			return err
+		}
+		Expect(run.Report.BudgetExhausted).To(BeTrue())
+		Expect(run.Report.Semantic.Complete).To(BeFalse())
+		Expect(run.Report.Semantic.Reason).To(Equal("provider_attempt_budget_exhausted"))
+		return nil
+	})).To(Succeed())
+})
+
+type c01AttemptBudgetBarrierDriver struct {
+	*generationDriver
+	entered chan string
+	release map[string]chan struct{}
+	sent    atomic.Int32
+}
+
+func (d *c01AttemptBudgetBarrierDriver) Execute(ctx context.Context, attempt domain.ProviderAttempt, inputs []domain.ProviderInput, send func() error, progress func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
+	d.entered <- attempt.JobID
+	select {
+	case <-ctx.Done():
+		return work.ProviderOutcome{LocalClosed: true}, ctx.Err()
+	case <-d.release[attempt.JobID]:
+	}
+	var denied error
+	out, err := d.generationDriver.Execute(ctx, attempt, inputs, func() error {
+		denied = send()
+		if denied == nil {
+			d.sent.Add(1)
+		}
+		return denied
+	}, progress)
+	if denied != nil {
+		// Match the pinned Codex adapter's actual pre-send refusal shape.
+		return work.ProviderOutcome{LocalClosed: true, Reason: "dispatch_not_authorized"}, nil
+	}
+	return out, err
+}
+
+var _ = It("T00903 DOWN04 completes one already-prepared durable send after the attempt cap drops", Label("persistence"), func() {
+	f := newFixture(GinkgoT())
+	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
+		c01Config(f, func(v map[string]any) {
+			settings := v["maintenance"].(map[string]any)
+			settings["max_concurrent_ai_jobs"] = 2
+			settings["max_provider_attempts_per_run"] = 2
+		})
+		return f.token
+	})
+	second := c01HSecondFinding(f, finding)
+	Expect(gen.StartScanDraft(ctx, finding.JobID, finding.ID)).To(Succeed())
+	Expect(gen.StartScanDraft(ctx, finding.JobID, second.ID)).To(Succeed())
+	links := c01Links(f, finding.JobID)
+	Expect(links).To(HaveLen(2))
+	selected, excess := links[0], links[1]
+	if selected.JobID > excess.JobID {
+		selected, excess = excess, selected
+	}
+
+	driver := &c01AttemptBudgetBarrierDriver{
+		generationDriver: &generationDriver{data: generationArchive()},
+		entered:          make(chan string, 2),
+		release:          map[string]chan struct{}{selected.JobID: make(chan struct{}), excess.JobID: make(chan struct{})},
+	}
+	provider := &work.ProviderCoordinator{Store: f.store, Bytes: f.store, Driver: driver, Prepare: f.core.PrepareGeneration, Apply: f.core.ApplyGeneration}
+	workCtx, cancel := context.WithCancel(ctx)
+	DeferCleanup(func() {
+		cancel()
+		Expect(provider.StopProviders()).To(Succeed())
+	})
+	Expect(provider.ScheduleProvider(workCtx, selected.JobID)).To(Succeed())
+	Expect(provider.ScheduleProvider(workCtx, excess.JobID)).To(Succeed())
+	eventualJobs := map[string]bool{}
+	for range 2 {
+		var id string
+		Eventually(driver.entered, 3*time.Second).Should(Receive(&id))
+		eventualJobs[id] = true
+	}
+	Expect(eventualJobs).To(Equal(map[string]bool{selected.JobID: true, excess.JobID: true}))
+	for _, link := range links {
+		j, attempts, _ := c01HObserved(f, link)
+		Expect(j.State).To(Equal("running"))
+		Expect(attempts).To(HaveLen(1))
+		Expect(attempts[0].State).To(Equal("prepared"))
+		Expect(attempts[0].MayHaveDispatched).To(BeFalse())
+	}
+	c01Config(f, func(v map[string]any) {
+		v["maintenance"].(map[string]any)["max_provider_attempts_per_run"] = 1
+	})
+
+	close(driver.release[excess.JobID])
+	Eventually(func() string {
+		Expect(provider.PollProvider(workCtx)).To(Succeed())
+		j, _ := f.store.Job(ctx, excess.JobID)
+		return j.State
+	}, 4*time.Second).Should(Equal("queued"))
+	_, excessAttempts, _ := c01HObserved(f, excess)
+	Expect(excessAttempts).To(HaveLen(1))
+	Expect(excessAttempts[0].State).To(Equal("cancelled"))
+	Expect(excessAttempts[0].Reason).To(Equal("cancel_before_dispatch"))
+	Expect(excessAttempts[0].MayHaveDispatched).To(BeFalse())
+	Expect(driver.sent.Load()).To(BeZero())
+
+	close(driver.release[selected.JobID])
+	Eventually(func() string {
+		Expect(provider.PollProvider(workCtx)).To(Succeed())
+		j, _ := f.store.Job(ctx, selected.JobID)
+		return j.State
+	}, 4*time.Second).Should(Equal("completed"))
+	Eventually(func() string {
+		Expect(provider.PollProvider(workCtx)).To(Succeed())
+		Expect(provider.ScheduleProvider(workCtx, excess.JobID)).To(Succeed())
+		j, _ := f.store.Job(ctx, excess.JobID)
+		return j.State
+	}, 4*time.Second).Should(Equal("paused"))
+	j, attempts, _ := c01HObserved(f, excess)
+	Expect(j.Error).To(Equal("provider_attempt_budget_exhausted"))
+	Expect(attempts).To(HaveLen(1))
+	Expect(attempts[0].MayHaveDispatched).To(BeFalse())
+	Expect(driver.calls.Load()).To(Equal(int32(2)))
+	Expect(driver.sent.Load()).To(Equal(int32(1)))
+
+	Expect(worker.Process(ctx, finding.JobID)).To(Succeed())
+	parent, err := f.store.Job(ctx, finding.JobID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(parent.State).NotTo(Equal("paused"))
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		count, err := tx.ScanProviderAttemptCount(finding.JobID, "")
+		Expect(count).To(Equal(1))
+		return err
+	})).To(Succeed())
+})
+
+var _ = It("T00903 DOWN05 a sibling project's current stricter policy fences an already-prepared single-project automatic child", Label("persistence"), func() {
+	for _, restriction := range []string{"elapsed", "content_generation"} {
+		f := newFixture(GinkgoT())
+		childProject, sibling := f.project, keyUUID()
+		Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+			return tx.CreateProject(domain.Project{ID: sibling, Name: "Second captured scope"})
+		})).To(Succeed())
+		f.project = sibling
+		f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "sibling explanation"), keyUUID())
+		f.project = childProject
+		gen, _, finding := findingGenerationFixtureWithRequest(f, "draft", "new_version_proposal", "", func(domain.ScanRequest) domain.ScanRequest {
+			return domain.ScanRequest{Scope: "selected_projects", ProjectIDs: []string{childProject, sibling}, Depth: "full_scope"}
+		})
+		Expect(gen.StartScanDraft(ctx, finding.JobID, finding.ID)).To(Succeed())
+		links := c01Links(f, finding.JobID)
+		Expect(links).To(HaveLen(1))
+		link := links[0]
+		Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+			run, err := tx.ScanRun(finding.JobID)
+			if err != nil {
+				return err
+			}
+			Expect(run.RequestedScope.ProjectIDs).To(ConsistOf(childProject, sibling))
+			rows, err := tx.ScanCapturedVersions(finding.JobID, 0, 8)
+			if err != nil {
+				return err
+			}
+			projects := make([]string, 0, len(rows))
+			for _, row := range rows {
+				projects = append(projects, row.ProjectID)
+			}
+			Expect(projects).To(ConsistOf(childProject, sibling))
+			job, err := tx.Job(link.JobID)
+			if err != nil {
+				return err
+			}
+			Expect(job.Permissions).NotTo(HaveKey(sibling), "the child actually captures only its own project")
+			return nil
+		})).To(Succeed())
+		driver := &c01AttemptBudgetBarrierDriver{
+			generationDriver: &generationDriver{data: generationArchive()},
+			entered:          make(chan string, 1),
+			release:          map[string]chan struct{}{link.JobID: make(chan struct{})},
+		}
+		provider := &work.ProviderCoordinator{Store: f.store, Bytes: f.store, Driver: driver, Prepare: f.core.PrepareGeneration, Apply: f.core.ApplyGeneration}
+		workCtx, cancel := context.WithCancel(ctx)
+		DeferCleanup(func() {
+			cancel()
+			Expect(provider.StopProviders()).To(Succeed())
+		})
+		Expect(provider.ScheduleProvider(workCtx, link.JobID)).To(Succeed())
+		Eventually(driver.entered, 4*time.Second).Should(Receive(Equal(link.JobID)))
+		preparedJob, attempts, _ := c01HObserved(f, link)
+		Expect(preparedJob.State).To(Equal("running"))
+		Expect(attempts).To(HaveLen(1))
+		Expect(attempts[0].State).To(Equal("prepared"))
+		Expect(attempts[0].MayHaveDispatched).To(BeFalse())
+
+		c01Config(f, func(v map[string]any) {
+			projects := v["projects"].(map[string]any)
+			m := map[string]any{}
+			if restriction == "elapsed" {
+				m["max_run_seconds"] = 1
+			} else {
+				m["content_generation"] = "disabled"
+			}
+			projects[sibling] = map[string]any{"maintenance": m}
+		})
+		if restriction == "elapsed" {
+			c01HElapsed(f, finding.JobID, 2_000)
+		}
+		close(driver.release[link.JobID])
+		Eventually(func() string {
+			Expect(provider.PollProvider(workCtx)).To(Succeed())
+			job, _ := f.store.Job(ctx, link.JobID)
+			return job.State
+		}, 4*time.Second).Should(Equal("paused"), restriction)
+		child, attempts, draft := c01HObserved(f, link)
+		Expect(child.Error).To(Equal("dispatch_not_authorized"))
+		Expect(attempts).To(HaveLen(1))
+		Expect(attempts[0].MayHaveDispatched).To(BeFalse())
+		Expect(driver.sent.Load()).To(BeZero())
+		Expect(draft.State).NotTo(Equal("ready"))
+		cancel()
+		Expect(provider.StopProviders()).To(Succeed())
+	}
 })

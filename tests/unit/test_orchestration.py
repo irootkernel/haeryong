@@ -880,7 +880,7 @@ def test_unreaped_fatal_cleanup_keeps_unknown_raw_child_status(tmp_path, monkeyp
 
 @pytest.mark.parametrize("case", [
     "approved", "ordinary", "other_path", "missing_tag", "wrong_tag",
-    "combined_tag", "wrong_entrypoint", "extra_entrypoint", "unlabelled_scenario",
+    "combined_tag", "wrong_entrypoint", "missing_entrypoint", "extra_entrypoint", "unlabelled_scenario",
 ])
 def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypatch, case):
     from tests import run_checks as r
@@ -895,7 +895,7 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
         for layer in ("unit", "integration", "persistence")))
     relative = "cmd/haeryong/controlled_ui_launcher_test.go"
     tag = "//go:build haeryong_controlled_ui\n\n"
-    entrypoint = "func TestTask06ControlledUILauncher(t *testing.T) {"
+    entrypoints = ["TestTask06ControlledUILauncher", "TestTask09BudgetControlledUILauncher"]
     extra = ""
     if case == "ordinary":
         relative, tag = "cmd/haeryong/ordinary_test.go", ""
@@ -908,14 +908,17 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
     elif case == "combined_tag":
         tag = "//go:build haeryong_controlled_ui || darwin\n\n"
     elif case == "wrong_entrypoint":
-        entrypoint = "func TestOther(t *testing.T) {"
+        entrypoints[1] = "TestOther"
+    elif case == "missing_entrypoint":
+        entrypoints.pop()
     elif case == "extra_entrypoint":
-        extra = "\nfunc TestOther(t *testing.T) {}\n"
+        entrypoints.append("TestOther")
     elif case == "unlabelled_scenario":
         extra = '\nvar _ = It("missing layer", func() {})\n'
     selected = root / relative
     selected.parent.mkdir(parents=True, exist_ok=True)
-    selected.write_text(tag + "package main\n\n" + entrypoint + "\n}\n" + extra)
+    declarations = "".join(f"func {name}(t *testing.T) {{\n}}\n" for name in entrypoints)
+    selected.write_text(tag + "package main\n\n" + declarations + extra)
     monkeypatch.setattr(r, "ROOT", root)
     if case == "approved":
         r.validate_layers()

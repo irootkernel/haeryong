@@ -355,3 +355,178 @@ class Proxy:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+
+
+class Task09ControlledRunner:
+    """Test-only attachment for TestTask09BudgetControlledUILauncher (haeryong_controlled_ui)."""
+
+    def __init__(self, cli_binary, root, repo_root=None):
+        self.cli_binary = str(cli_binary)
+        self.root = Path(root).resolve()
+        self.root.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.root, 0o700)
+        self.repo_root = Path(repo_root).resolve() if repo_root else Path(__file__).resolve().parents[2]
+        self.runner_binary = self.root / "haeryong-task09-controlled.test"
+        self.run_dir = self.root / "controlled-run"
+        self.process = None
+        self.ready = None
+        self.product = None
+        self.owner = None
+        self.instances = []
+
+    def build(self):
+        if self.runner_binary.exists():
+            return self.runner_binary
+        env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly"}
+        subprocess.run(
+            ["go", "test", "-c", "-tags", "haeryong_controlled_ui,haeryong_test_state", "-o", str(self.runner_binary), "./cmd/haeryong"],
+            cwd=str(self.repo_root),
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return self.runner_binary
+
+    def start(self, mode="fresh", timeout=30):
+        assert self.process is None
+        self.build()
+        ready_path = self.run_dir / "ready.json"
+        run_env = os.environ | {"HAERYONG_TEST_STATE_DIR": os.environ.get("HAERYONG_TEST_STATE_DIR") or str(self.root / "app-state")}
+        self.process = subprocess.Popen(
+            [
+                str(self.runner_binary),
+                "-test.run", "^TestTask09BudgetControlledUILauncher$",
+                "-controlled-root", str(self.run_dir),
+                "-task09-mode", mode,
+            ],
+            cwd=str(self.repo_root),
+            env=run_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.process.poll() is not None:
+                out = self.process.stdout.read() if self.process.stdout else ""
+                raise RuntimeError(f"Task09ControlledRunner exited early ({self.process.returncode}): {out[-1000:]}")
+            if ready_path.exists():
+                try:
+                    info = json.loads(ready_path.read_text(encoding="utf-8"))
+                except ValueError:
+                    time.sleep(0.05)
+                    continue
+                if info.get("pid") == self.process.pid and info.get("schema") == "haeryong.controlled_ui.task09.v1":
+                    self._bind(info, mode)
+                    return info
+            time.sleep(0.05)
+        self.close()
+        raise TimeoutError(f"Timed out waiting for Task09ControlledRunner ready.json ({mode})")
+
+    def _bind(self, info, mode):
+        parsed = urllib.parse.urlsplit(info["endpoint"])
+        assert parsed.scheme == "http" and parsed.hostname == "127.0.0.1" and parsed.port > 0
+        cred_path = Path(info["credential_file"]).resolve()
+        assert cred_path.is_file() and cred_path.is_relative_to(self.run_dir)
+        cred = json.loads(cred_path.read_text(encoding="utf-8"))
+        assert cred["endpoint"] == info["endpoint"] and cred["library_id"] == info["library_id"]
+        if self.instances:
+            prev = self.instances[-1]
+            assert info["endpoint"] == prev["endpoint"]
+            assert info["profile_id"] == prev["profile_id"]
+            assert info["library_id"] == prev["library_id"]
+            assert info["instance_id"] != prev["instance_id"]
+        self.instances.append(info)
+        self.ready = info
+        app = Product(self.cli_binary, self.root)
+        app.profile = info["profile"]
+        app.data_dir = Path(info["profile_dir"])
+        app.address = parsed.port
+        app.endpoint = info["endpoint"]
+        caller = self.root / f"caller-{len(self.instances)}"
+        caller.mkdir(mode=0o700, exist_ok=True)
+        owner = PrivateClient({
+            "token": cred["token"],
+            "credential": cred_path,
+            "caller": caller,
+            "flags": [
+                "--profile", info["profile"],
+                "--endpoint", info["endpoint"],
+                "--client-dir", str(caller),
+                "--credential", str(cred_path),
+                "--json",
+            ],
+        })
+        app.clients.append(owner)
+        self.product = app
+        self.owner = owner
+
+    def set_control(self, *, default_phase="release", output="generated", delay_ms=0, jobs=None, kinds=None, status_state="", reconcile_state=""):
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.run_dir, 0o700)
+        payload = {
+            "default": {"phase": default_phase, "output": output, "delay_ms": delay_ms},
+            "jobs": jobs or {},
+            "kinds": kinds or {},
+            "status_state": status_state,
+            "reconcile_state": reconcile_state,
+        }
+        control_path = self.run_dir / "control.json"
+        tmp = self.run_dir / "control.json.next"
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        tmp.replace(control_path)
+
+    def peer_events(self):
+        events_path = self.run_dir / "peer-events.jsonl"
+        if not events_path.exists():
+            return []
+        out = []
+        for line in events_path.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                out.append(json.loads(line))
+        return out
+
+    def stop(self, *, kill=False, timeout=20):
+        proc = self.process
+        if proc is None:
+            return None
+        if kill:
+            proc.kill()
+            rc = proc.wait(timeout=timeout)
+            assert rc == -signal.SIGKILL
+            if proc.stdout:
+                proc.stdout.close()
+            self.process = None
+            return None
+        stop_path = Path(self.ready["stop_file"])
+        stop_path.write_text("stop requested\n", encoding="utf-8")
+        rc = proc.wait(timeout=timeout)
+        out = proc.stdout.read() if proc.stdout else ""
+        if proc.stdout:
+            proc.stdout.close()
+        self.process = None
+        assert rc == 0, f"Task09ControlledRunner graceful stop failed ({rc}): {out[-1000:]}"
+        drain_path = self.run_dir / "drain.json"
+        assert drain_path.exists(), "Task09ControlledRunner missing drain.json after graceful stop"
+        drain = json.loads(drain_path.read_text(encoding="utf-8"))
+        assert drain.get("runner_done_observed") is True and drain.get("active") == 0 and drain.get("native_model_calls") == 0
+        return drain
+
+    def close(self):
+        if self.process is not None:
+            try:
+                if self.process.poll() is None and self.ready and not Path(self.ready["stop_file"]).exists():
+                    self.stop(kill=False, timeout=10)
+                    return
+            except BaseException:
+                pass
+            if self.process is not None:
+                if self.process.poll() is None:
+                    self.process.kill()
+                self.process.wait(timeout=10)
+                if self.process.stdout:
+                    self.process.stdout.close()
+                self.process = None

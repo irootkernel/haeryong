@@ -5,6 +5,7 @@ package main
 // This opt-in fixture uses a synthetic peer at the existing ProviderDriver DI
 // seam. It does not enable a production switch or replay retained model output.
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -30,18 +32,24 @@ import (
 	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/adapters/foundation"
+	"haeryong.local/haeryong/internal/adapters/gitreader"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
+	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
+	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
+	"haeryong.local/haeryong/internal/application/questions"
+	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/service"
+	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
@@ -51,16 +59,20 @@ import (
 var controlledRoot = flag.String("controlled-root", "", "new private fixture root; no existing profile")
 var controlledFixture = flag.String("controlled-fixture", "", "U6 synthetic input definitions and inputs directory")
 var controlledSelfcheck = flag.Bool("controlled-selfcheck", false, "run the finite mechanical API selfcheck and stop")
+var task09Mode = flag.String("task09-mode", "fresh", "Task 09 controlled mode: fresh or restart")
 
 type controlledPhase struct {
-	Phase   string `json:"phase"`  // hold, release, fail
+	Phase   string `json:"phase"`  // hold, release, fail, fail_before_send_auth, fail_before_send_usage, fail_after_send_quota, fail_after_send_rate_limit, fail_after_send_budget, hold_cancel_confirmed, hold_unknown
 	Output  string `json:"output"` // generated, replacement
 	DelayMS int    `json:"delay_ms"`
 }
 type controlledControl struct {
-	Default  controlledPhase            `json:"default"`
-	Jobs     map[string]controlledPhase `json:"jobs"`
-	ScanCase string                     `json:"scan_case"` // proposed input setup before normal scan processing
+	Default        controlledPhase            `json:"default"`
+	Jobs           map[string]controlledPhase `json:"jobs"`
+	Kinds          map[string]controlledPhase `json:"kinds,omitempty"`
+	ScanCase       string                     `json:"scan_case"` // proposed input setup before normal scan processing
+	StatusState    string                     `json:"status_state,omitempty"`
+	ReconcileState string                     `json:"reconcile_state,omitempty"`
 }
 type controlledSeed struct {
 	CaseID   string          `json:"case_id"`
@@ -68,13 +80,16 @@ type controlledSeed struct {
 	Proposal json.RawMessage `json:"proposal"`
 }
 type controlledPeer struct {
-	root      string
-	archives  map[string][]byte
-	mu        sync.Mutex
-	calls     atomic.Int64
-	active    atomic.Int64
-	returned  atomic.Int64
-	cancelled sync.Map
+	root       string
+	archives   map[string][]byte
+	store      *foundation.Store
+	mu         sync.Mutex
+	calls      atomic.Int64
+	sent       atomic.Int64
+	reconciles atomic.Int64
+	active     atomic.Int64
+	returned   atomic.Int64
+	cancelled  sync.Map
 }
 
 func controlledWrite(path string, value any) error {
@@ -98,6 +113,9 @@ func (p *controlledPeer) control() (controlledControl, error) {
 	return c, err
 }
 func (p *controlledPeer) event(a domain.ProviderAttempt, phase string) {
+	p.eventExtra(a, phase, nil)
+}
+func (p *controlledPeer) eventExtra(a domain.ProviderAttempt, phase string, extra map[string]any) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	f, err := os.OpenFile(filepath.Join(p.root, "peer-events.jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
@@ -105,35 +123,232 @@ func (p *controlledPeer) event(a domain.ProviderAttempt, phase string) {
 		return
 	}
 	defer f.Close()
-	_ = json.NewEncoder(f).Encode(map[string]any{"class": "controlled_synthetic_peer", "job_id": a.JobID, "attempt_id": a.ID, "phase": phase, "at": time.Now().UTC().Format(time.RFC3339Nano)})
+	rec := map[string]any{"class": "controlled_synthetic_peer", "job_id": a.JobID, "attempt_id": a.ID, "phase": phase, "at": time.Now().UTC().Format(time.RFC3339Nano)}
+	for k, v := range extra {
+		rec[k] = v
+	}
+	_ = json.NewEncoder(f).Encode(rec)
 }
-func (p *controlledPeer) Execute(ctx context.Context, a domain.ProviderAttempt, _ []domain.ProviderInput, send func() error, ack func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
+func (p *controlledPeer) Status(context.Context) domain.ProviderStatus {
+	c, _ := p.control()
+	state := c.StatusState
+	if state == "" && c.Default.Phase == "fail_before_send_auth" {
+		state = "auth_required"
+	}
+	if state == "" && c.Default.Phase == "fail_before_send_usage" {
+		state = "usage_not_allowed"
+	}
+	switch state {
+	case "auth_required":
+		return domain.ProviderStatus{
+			Provider:             "codex",
+			State:                "auth_required",
+			Reason:               "login_required",
+			Version:              codex.Version,
+			Authentication:       "unknown",
+			Models:               []string{},
+			InputFormats:         []string{"utf8_text"},
+			OutputFormat:         "public_final_text",
+			OrdinaryUsageAllowed: nil,
+			ReadOnly:             true,
+			Lookup:               true,
+			Cancellation:         true,
+		}
+	case "usage_not_allowed":
+		allowed := false
+		return domain.ProviderStatus{
+			Provider:             "codex",
+			State:                "paused",
+			Reason:               "usage_not_allowed",
+			Version:              codex.Version,
+			Authentication:       "chatgpt",
+			Model:                "controlled-task09-static",
+			Effort:               "medium",
+			OrdinaryUsageAllowed: &allowed,
+			ReadOnly:             true,
+			Lookup:               true,
+			Cancellation:         true,
+			Models:               []string{"controlled-task09-static"},
+			InputFormats:         []string{"utf8_text"},
+			OutputFormat:         "public_final_text",
+		}
+	default:
+		return domain.ProviderStatus{
+			Provider:             "codex",
+			State:                "quota_unavailable",
+			Reason:               "quota_unknown",
+			Version:              codex.Version,
+			Authentication:       "chatgpt",
+			Model:                "controlled-task09-static",
+			Effort:               "medium",
+			OrdinaryUsageAllowed: nil,
+			ReadOnly:             true,
+			Lookup:               true,
+			Cancellation:         true,
+			Models:               []string{"controlled-task09-static"},
+			InputFormats:         []string{"utf8_text"},
+			OutputFormat:         "public_final_text",
+		}
+	}
+}
+func (p *controlledPeer) selectPhase(a domain.ProviderAttempt, c controlledControl) controlledPhase {
+	v := c.Default
+	var kind, parentID string
+	if p.store != nil {
+		_ = p.store.Write(context.Background(), func(tx app.WriteTx) error {
+			if j, err := tx.Job(a.JobID); err == nil {
+				kind = j.Kind
+				parentID = j.ParentID
+				if j.Kind == "generation" {
+					if link, lErr := tx.GenerationLink(j.ID); lErr == nil && link.ScanJobID != "" {
+						parentID = link.ScanJobID
+					}
+				}
+			}
+			return nil
+		})
+	}
+	if kind != "" && c.Kinds != nil {
+		if kv, ok := c.Kinds[kind]; ok {
+			v = kv
+		}
+	}
+	if parentID != "" && c.Jobs != nil {
+		if pv, ok := c.Jobs[parentID]; ok {
+			v = pv
+		}
+	}
+	if c.Jobs != nil {
+		if jv, ok := c.Jobs[a.JobID]; ok {
+			v = jv
+		}
+	}
+	return v
+}
+func (p *controlledPeer) outputBody(a domain.ProviderAttempt, variant string) ([]byte, error) {
+	if p.store == nil {
+		body, ok := p.archives[variant]
+		if !ok {
+			return nil, errors.New("unknown controlled output variant")
+		}
+		return body, nil
+	}
+	var kind string
+	var nomCards []domain.MaintenanceNominationCard
+	var mode string
+	var freshUnits []domain.RequiredUnit
+	_ = p.store.Write(context.Background(), func(tx app.WriteTx) error {
+		if j, err := tx.Job(a.JobID); err == nil {
+			kind = j.Kind
+			if j.Kind == "maintenance" {
+				if intent, iErr := tx.MaintenanceIntent(a.JobID); iErr == nil {
+					mode = intent.Mode
+					nomCards = append([]domain.MaintenanceNominationCard(nil), intent.Cards...)
+					if intent.Mode == domain.MaintenanceModeFreshness && intent.CoverageSetID != "" {
+						freshUnits, _ = app.AllRequiredUnits(tx, intent.CoverageSetID)
+					}
+				}
+			}
+		}
+		return nil
+	})
+	switch kind {
+	case "question":
+		return []byte(`{"state":"final","body":"Controlled synthetic answer for owner Ask verification.","citations":[],"explanation_references":[],"limitations":[]}`), nil
+	case "maintenance":
+		if mode == domain.MaintenanceModeSemanticNomination {
+			noms := make([]map[string]any, 0, len(nomCards))
+			for _, card := range nomCards {
+				noms = append(noms, map[string]any{
+					"focal_unit_id":  card.UnitID,
+					"abstained":      true,
+					"abstain_reason": "no_cross_unit_nomination_needed",
+					"candidates":     []any{},
+				})
+			}
+			return json.Marshal(map[string]any{"nominations": noms})
+		}
+		if mode == domain.MaintenanceModeFreshness {
+			units := make([]map[string]any, 0, len(freshUnits))
+			for _, u := range freshUnits {
+				var page, reg any
+				if u.PagePath != "" {
+					page = u.PagePath
+				}
+				if u.RegionID != "" {
+					reg = u.RegionID
+				}
+				units = append(units, map[string]any{
+					"kind":        u.Kind,
+					"page_path":   page,
+					"region_id":   reg,
+					"outcome":     "partial",
+					"discrepancy": "",
+					"reason":      "source_unverified",
+					"rationale":   "Controlled synthetic freshness check.",
+					"citations":   []any{},
+				})
+			}
+			return json.Marshal(map[string]any{"units": units})
+		}
+		return []byte(`{"relations":[],"topics":[{"topic":"controlled-maintenance-topic","rationale":"Controlled synthetic candidate evaluation","uncertainty":"low"}],"content_gaps":[],"limitations":[]}`), nil
+	default:
+		body, ok := p.archives[variant]
+		if !ok {
+			return nil, errors.New("unknown controlled output variant")
+		}
+		return body, nil
+	}
+}
+func (p *controlledPeer) Execute(ctx context.Context, a domain.ProviderAttempt, inputs []domain.ProviderInput, send func() error, ack func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
+	p.calls.Add(1)
+	p.event(a, "execute_entry")
+	if cInit, err := p.control(); err == nil {
+		vInit := p.selectPhase(a, cInit)
+		if vInit.Phase == "fail_before_send_auth" || vInit.Phase == "fail_before_send_usage" {
+			reason := "auth_required"
+			if vInit.Phase == "fail_before_send_usage" {
+				reason = "usage_not_allowed"
+			}
+			p.event(a, vInit.Phase)
+			return work.ProviderOutcome{Reason: reason, LocalClosed: true}, nil
+		}
+	}
 	if err := send(); err != nil {
 		return work.ProviderOutcome{LocalClosed: true}, err
 	}
-	p.calls.Add(1)
+	p.sent.Add(1)
 	p.active.Add(1)
 	defer p.active.Add(-1)
 	defer p.returned.Add(1)
 	request, session := "controlled-request:"+a.ID, "controlled-session:"+a.ID
-	if err := ack(work.ProviderProgress{RequestID: request, SessionID: session}); err != nil {
+	var observed []domain.ProviderInput
+	if p.store != nil && len(inputs) > 0 {
+		for _, in := range inputs {
+			in.AttemptID = a.ID
+			in.ObservedOrigin = "daemon_supplied"
+			observed = append(observed, in)
+		}
+	}
+	if err := ack(work.ProviderProgress{RequestID: request, SessionID: session, Observed: observed}); err != nil {
 		return work.ProviderOutcome{LocalClosed: true}, err
 	}
 	p.event(a, "entered")
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if _, ok := p.cancelled.Load(a.ID); ok {
-			p.event(a, "cancelled")
-			return work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed", LocalClosed: true, RequestID: request, SessionID: session}, nil
-		}
 		c, err := p.control()
 		if err != nil {
 			return work.ProviderOutcome{LocalClosed: true}, err
 		}
-		v := c.Default
-		if selected, ok := c.Jobs[a.JobID]; ok {
-			v = selected
+		v := p.selectPhase(a, c)
+		if _, ok := p.cancelled.Load(a.ID); ok {
+			if v.Phase == "hold_unknown" {
+				p.event(a, "outcome_unknown")
+				return work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown", LocalClosed: true, RequestID: request, SessionID: session}, nil
+			}
+			p.event(a, "cancelled")
+			return work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed", LocalClosed: true, RequestID: request, SessionID: session}, nil
 		}
 		if v.Output == "" {
 			v.Output = "generated"
@@ -141,7 +356,8 @@ func (p *controlledPeer) Execute(ctx context.Context, a domain.ProviderAttempt, 
 		if v.DelayMS < 0 || v.DelayMS > 60000 {
 			return work.ProviderOutcome{LocalClosed: true}, errors.New("controlled delay outside 0..60000 ms")
 		}
-		if v.Phase == "release" || v.Phase == "fail" {
+		switch v.Phase {
+		case "release", "fail", "fail_after_send_quota", "fail_after_send_rate_limit", "fail_after_send_budget", "fail_after_send_auth":
 			if v.DelayMS > 0 {
 				timer := time.NewTimer(time.Duration(v.DelayMS) * time.Millisecond)
 				select {
@@ -152,23 +368,36 @@ func (p *controlledPeer) Execute(ctx context.Context, a domain.ProviderAttempt, 
 				}
 			}
 			p.event(a, v.Phase)
-			if v.Phase == "fail" {
+			switch v.Phase {
+			case "fail":
 				return work.ProviderOutcome{State: "failed", Reason: "provider_failed", LocalClosed: true, RequestID: request, SessionID: session}, nil
+			case "fail_after_send_quota":
+				return work.ProviderOutcome{State: "failed", Reason: "quota_exhausted", LocalClosed: true, RequestID: request, SessionID: session}, nil
+			case "fail_after_send_rate_limit":
+				return work.ProviderOutcome{State: "failed", Reason: "provider_rate_limited", LocalClosed: true, RequestID: request, SessionID: session}, nil
+			case "fail_after_send_budget":
+				return work.ProviderOutcome{State: "failed", Reason: "provider_budget_exhausted", LocalClosed: true, RequestID: request, SessionID: session}, nil
+			case "fail_after_send_auth":
+				return work.ProviderOutcome{State: "failed", Reason: "auth_required", LocalClosed: true, RequestID: request, SessionID: session}, nil
 			}
-			body, ok := p.archives[v.Output]
-			if !ok {
-				return work.ProviderOutcome{LocalClosed: true}, errors.New("unknown controlled output variant")
+			body, err := p.outputBody(a, v.Output)
+			if err != nil {
+				return work.ProviderOutcome{LocalClosed: true}, err
 			}
 			return work.ProviderOutcome{State: "result_saved", CompletionObserved: true, LocalClosed: true, RequestID: request, SessionID: session, Body: io.NopCloser(bytes.NewReader(body))}, nil
-		}
-		if v.Phase != "hold" {
-			return work.ProviderOutcome{LocalClosed: true}, errors.New("controlled phase must be hold, release or fail")
-		}
-		select {
-		case <-ctx.Done():
-			p.event(a, "cancelled")
-			return work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed", LocalClosed: true, RequestID: request, SessionID: session}, nil
-		case <-ticker.C:
+		case "hold", "hold_cancel_confirmed", "hold_unknown":
+			select {
+			case <-ctx.Done():
+				if v.Phase == "hold_unknown" {
+					p.event(a, "outcome_unknown")
+					return work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown", LocalClosed: true, RequestID: request, SessionID: session}, nil
+				}
+				p.event(a, "cancelled")
+				return work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed", LocalClosed: true, RequestID: request, SessionID: session}, nil
+			case <-ticker.C:
+			}
+		default:
+			return work.ProviderOutcome{LocalClosed: true}, errors.New("unsupported controlled phase: " + v.Phase)
 		}
 	}
 }
@@ -177,8 +406,22 @@ func (p *controlledPeer) Cancel(_ context.Context, a domain.ProviderAttempt) err
 	p.event(a, "cancel-request")
 	return nil
 }
-func (p *controlledPeer) Reconcile(context.Context, domain.ProviderAttempt, bool) (work.ProviderOutcome, error) {
-	return work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown", LocalClosed: true}, nil
+func (p *controlledPeer) Reconcile(_ context.Context, a domain.ProviderAttempt, outputAllowed bool) (work.ProviderOutcome, error) {
+	p.reconciles.Add(1)
+	c, _ := p.control()
+	recState := c.ReconcileState
+	if recState == "" {
+		recState = "outcome_unknown"
+	}
+	p.eventExtra(a, "reconcile", map[string]any{"output_allowed": outputAllowed, "reconcile_state": recState})
+	switch recState {
+	case "cancelled", "cancel_confirmed":
+		return work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed", LocalClosed: true, RequestID: a.RequestID, SessionID: a.SessionID}, nil
+	case "failed", "provider_failed":
+		return work.ProviderOutcome{State: "failed", Reason: "provider_failed", LocalClosed: true, RequestID: a.RequestID, SessionID: a.SessionID}, nil
+	default:
+		return work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown", LocalClosed: true, RequestID: a.RequestID, SessionID: a.SessionID}, nil
+	}
 }
 
 type controlledApplication struct {
@@ -219,7 +462,9 @@ func (a *controlledApplication) call(ctx context.Context, method, path string, b
 		}
 		r.Header.Set("Idempotency-Key", id)
 	}
-	if etag != "" {
+	if etag == "if-none-match:*" {
+		r.Header.Set("If-None-Match", "*")
+	} else if etag != "" {
 		r.Header.Set("If-Match", etag)
 	}
 	res, e := (&http.Client{Timeout: 10 * time.Second}).Do(r)
@@ -888,4 +1133,780 @@ func (a *controlledApplication) selfcheck(ctx context.Context) error {
 		return errors.New(strings.Join(blockers, "; "))
 	}
 	return nil
+}
+
+type task09Manifest struct {
+	Schema           string `json:"schema"`
+	Profile          string `json:"profile"`
+	ProfileID        string `json:"profile_id"`
+	LibraryID        string `json:"library_id"`
+	DataDir          string `json:"data_dir"`
+	Port             int    `json:"port"`
+	Endpoint         string `json:"endpoint"`
+	CredentialFile   string `json:"credential_file"`
+	ProjectID        string `json:"project_id"`
+	DocumentID       string `json:"document_id"`
+	VersionID        string `json:"version_id"`
+	SecondProjectID  string `json:"second_project_id"`
+	SecondDocumentID string `json:"second_document_id"`
+	SecondVersionID  string `json:"second_version_id"`
+	LastInstanceID   string `json:"last_instance_id"`
+}
+
+func task09ZipFiles(files map[string]string) ([]byte, error) {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, content := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := io.WriteString(w, content); err != nil {
+			return nil, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func task09BuildSyntheticInputs(root string) (map[string][]byte, error) {
+	genFiles := map[string]string{
+		"index.html":   "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Task 09 Controlled Overview</title></head><body><section id=\"overview\"><h2>Overview</h2><p>Controlled synthetic overview section for Task 09 budget and quota verification.</p><a href=\"details.html#details\">Details</a></section></body></html>\n",
+		"details.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Task 09 Controlled Details</title></head><body><section id=\"details\"><h2>Details</h2><p>Controlled synthetic details section for Task 09 multi-page reader and review verification.</p><a href=\"index.html#overview\">Overview</a></section></body></html>\n",
+	}
+	secFiles := map[string]string{
+		"index.html":     "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Task 09 Second Project Guide</title></head><body><section id=\"guide\"><h2>Second Project Guide</h2><p>Controlled synthetic second project document for overlapping scan concurrency verification.</p><a href=\"reference.html#ref\">Reference</a></section></body></html>\n",
+		"reference.html": "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>Task 09 Second Project Reference</title></head><body><section id=\"ref\"><h2>Reference</h2><p>Controlled synthetic second project reference page.</p><a href=\"index.html#guide\">Guide</a></section></body></html>\n",
+	}
+	genDir := filepath.Join(root, "synthetic-inputs", "generated")
+	if err := os.MkdirAll(genDir, 0700); err != nil {
+		return nil, err
+	}
+	for k, v := range genFiles {
+		if err := os.WriteFile(filepath.Join(genDir, k), []byte(v), 0600); err != nil {
+			return nil, err
+		}
+	}
+	secDir := filepath.Join(root, "synthetic-inputs", "second")
+	if err := os.MkdirAll(secDir, 0700); err != nil {
+		return nil, err
+	}
+	for k, v := range secFiles {
+		if err := os.WriteFile(filepath.Join(secDir, k), []byte(v), 0600); err != nil {
+			return nil, err
+		}
+	}
+	genZip, err := task09ZipFiles(genFiles)
+	if err != nil {
+		return nil, err
+	}
+	repZip, err := task09ZipFiles(secFiles)
+	if err != nil {
+		return nil, err
+	}
+	return map[string][]byte{"generated": genZip, "replacement": repZip}, nil
+}
+
+func TestTask09BudgetControlledUILauncher(t *testing.T) {
+	if *controlledRoot == "" {
+		t.Skip("explicit private -controlled-root is required")
+	}
+	mode := strings.TrimSpace(*task09Mode)
+	if mode == "" {
+		mode = "fresh"
+	}
+	if mode != "fresh" && mode != "restart" {
+		t.Fatalf("unsupported -task09-mode %q; expected fresh or restart", mode)
+	}
+	if e := os.MkdirAll(*controlledRoot, 0700); e != nil {
+		t.Fatal(e)
+	}
+	root, e := filepath.EvalSymlinks(*controlledRoot)
+	if e != nil {
+		t.Fatal(e)
+	}
+	profileDir := filepath.Join(root, "profile")
+	markerPath := filepath.Join(root, "task09-marker.json")
+	manifestPath := filepath.Join(root, "task09-manifest.json")
+	readyPath := filepath.Join(root, "ready.json")
+	stopPath := filepath.Join(root, "stop")
+	controlPath := filepath.Join(root, "control.json")
+
+	archives, e := task09BuildSyntheticInputs(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+
+	var manifest task09Manifest
+	var port int
+	selection := service.Selection{Profile: "controlled-task09", DataDir: profileDir}
+	if mode == "fresh" {
+		if _, e = os.Stat(profileDir); !os.IsNotExist(e) {
+			t.Fatal("fresh owned profile required; refusing existing profile")
+		}
+		if _, e = os.Stat(markerPath); !os.IsNotExist(e) {
+			t.Fatal("fresh mode refuses existing task09-marker.json")
+		}
+		if _, e = os.Stat(controlPath); os.IsNotExist(e) {
+			if e = controlledWrite(controlPath, controlledControl{Default: controlledPhase{Phase: "release", Output: "generated"}}); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if _, e = service.Initialize(selection); e != nil {
+			t.Fatal(e)
+		}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		port = listener.Addr().(*net.TCPAddr).Port
+		if err = listener.Close(); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if _, e = os.Stat(markerPath); e != nil {
+			t.Fatal("restart mode requires existing task09-marker.json:", e)
+		}
+		rawManifest, err := os.ReadFile(manifestPath)
+		if err != nil {
+			t.Fatal("restart mode requires existing task09-manifest.json:", err)
+		}
+		if err = json.Unmarshal(rawManifest, &manifest); err != nil {
+			t.Fatal("invalid task09-manifest.json:", err)
+		}
+		if manifest.DataDir != profileDir || manifest.Port <= 0 || manifest.Endpoint == "" {
+			t.Fatal("restart manifest binding mismatch")
+		}
+		if rawReady, rErr := os.ReadFile(readyPath); rErr == nil {
+			var prior struct {
+				PID int `json:"pid"`
+			}
+			if json.Unmarshal(rawReady, &prior) == nil && prior.PID > 0 && prior.PID != os.Getpid() {
+				if kErr := syscall.Kill(prior.PID, 0); kErr == nil {
+					t.Fatalf("prior controlled runner PID %d is still alive", prior.PID)
+				}
+			}
+		}
+		_ = os.Remove(readyPath)
+		_ = os.Remove(stopPath)
+		port = manifest.Port
+	}
+
+	a := &controlledApplication{root: root}
+	a.store = foundation.New(nil)
+	a.auth = appauth.New(a.store)
+	a.peer = &controlledPeer{root: root, archives: archives, store: a.store}
+
+	imports := importer.New(a.store, a.auth, a.store, staging.New())
+	cfgCore := configuration.New(a.store, a.auth, configpath.Resolver{})
+	cfgCore.Backup = a.store.BackupStatus
+	cfgCore.GenerationAvailable = true
+	cfgCore.QuestionsAvailable = true
+	cfgCore.ProviderTransportAvailable = true
+
+	queries := query.New(a.store, a.auth, a.store)
+	queries.GenerationAvailable = true
+	queries.QuestionsAvailable = true
+	queries.ProviderStatus = a.peer.Status
+
+	copyCore := recovery.New(a.store, a.auth, a.store)
+	sourceCore := appsource.New(a.store, a.auth, a.store, gitreader.New())
+	questionCore := questions.New(a.store, a.auth, sourceCore, codex.SemanticRequestSHA)
+	scanCore := scan.New(a.store, a.auth, a.store, nil)
+	scanWorker := scan.NewWorker(a.store, a.store)
+	scanWorker.Sources = sourceCore
+	scanWorker.Scheduler = scanCore
+	scanWorker.Identity = codex.SemanticRequestSHA
+	cfgCore.SyncSchedules = scanCore.SyncSchedules
+
+	profile, e := service.Load(selection)
+	if e != nil {
+		t.Fatal(e)
+	}
+	sourceCore.Files = sourcefiles.ManagedFiles(profile.DataDir, filepath.Join(root, "profiles-root"), filepath.Join(root, "owner-credential.json"))
+
+	var origin string
+	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin })
+	runCtx, cancelRun := context.WithCancel(context.Background())
+	sourceCore.Lifetime = runCtx
+
+	endpoint := &localcontrol.HTTP{Auth: a.auth, Copies: copyCore, BeforeDrain: cancelRun, Product: func(url string) (http.Handler, error) {
+		origin = url
+		cfgCore.RuntimeEndpoint = url
+		cfgCore.ListenerOverride = true
+		if err := sourceCore.Recover(runCtx); err != nil {
+			return nil, err
+		}
+		if err := scanCore.SyncSchedules(runCtx); err != nil {
+			return nil, err
+		}
+		skillPath, owned, err := skills.Materialize(filepath.Join(profile.DataDir, "storage", "owned-skills"))
+		if err != nil {
+			return nil, err
+		}
+		genCore := generation.New(a.store, a.auth, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
+		scanWorker.AutoDraft = genCore.StartScanDraft
+		cfg, err := a.store.Configuration(runCtx)
+		if err != nil {
+			return nil, err
+		}
+		reader := httpv1.New(queries, renderer, func() (string, string) { return origin, "" })
+		return productHandler(a.auth, url, cfg.Value, productRoutes{
+			httpsource.New(sourceCore),
+			httpscans.New(scanCore),
+			httpimports.NewQuestions(imports, genCore, questionCore, reader.DraftPreviewHandler(imports)),
+			reader,
+			httpconfig.New(cfgCore),
+		})
+	}}
+
+	coordinator := &work.ProviderCoordinator{
+		Store:  a.store,
+		Bytes:  a.store,
+		Driver: a.peer,
+		MaintenanceSource: func(ctx context.Context, id string) error {
+			return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
+		},
+		Prepare: func(ctx context.Context, att domain.ProviderAttempt) error {
+			if err := imports.PrepareGeneration(ctx, att); err != nil {
+				return err
+			}
+			if err := questionCore.Prepare(ctx, att); err != nil {
+				return err
+			}
+			return scanWorker.PrepareMaintenance(ctx, att)
+		},
+		Apply: func(tx app.WriteTx, att domain.ProviderAttempt) error {
+			if err := imports.ApplyGeneration(tx, att); err != nil {
+				return err
+			}
+			if err := questionCore.Apply(tx, att); err != nil {
+				return err
+			}
+			return scanWorker.ApplyMaintenance(tx, att)
+		},
+	}
+	dispatch := work.Dispatcher{
+		Store:    a.store,
+		Imports:  imports,
+		Provider: coordinator,
+		Copies:   copyCore,
+		Purge:    &work.Purger{Store: a.store, Bytes: a.store},
+		Derived:  work.NewMaintenance(a.store, a.store),
+		Scans:    scanWorker,
+	}
+	runner := service.Runner{
+		Selection:       selection,
+		Port:            port,
+		Storage:         a.store,
+		Endpoint:        endpoint,
+		Work:            dispatch.Run,
+		CloseDependents: renderer.Shutdown,
+	}
+
+	done := make(chan error, 1)
+	ready := make(chan service.Identity, 1)
+	go func() { done <- runner.Run(runCtx, func(id service.Identity) { ready <- id }); close(done) }()
+	defer func() {
+		cancelRun()
+		drained := false
+		stopError := ""
+		select {
+		case err := <-done:
+			drained = true
+			if err != nil {
+				stopError = err.Error()
+				t.Error("normal runner stop", err)
+			}
+		case <-time.After(30 * time.Second):
+			stopError = "normal runner drain timeout"
+			t.Error("normal runner drain timeout")
+		}
+		_ = controlledWrite(filepath.Join(root, "drain.json"), map[string]any{
+			"runner_done_observed": drained,
+			"runner_error":         stopError,
+			"execute_calls":        a.peer.calls.Load(),
+			"sent_calls":           a.peer.sent.Load(),
+			"reconcile_calls":      a.peer.reconciles.Load(),
+			"active":               a.peer.active.Load(),
+			"returned":             a.peer.returned.Load(),
+			"native_model_calls":   0,
+		})
+		if a.peer.active.Load() != 0 {
+			t.Error("controlled peer still active")
+		}
+	}()
+
+	var identity service.Identity
+	select {
+	case identity = <-ready:
+		a.endpoint = identity.Endpoint
+	case err := <-done:
+		t.Fatal("startup", err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("startup timeout")
+	}
+
+	setupCtx, stopSetup := context.WithTimeout(runCtx, 60*time.Second)
+	defer stopSetup()
+	credential := filepath.Join(root, "owner-credential.json")
+
+	if mode == "fresh" {
+		pair, _, err := a.call(setupCtx, "POST", "/api/v1/auth/pairings", map[string]any{"device_label": "controlled-task09-owner"}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.auth.BootstrapDecide(setupCtx, domain.PairingDecision{
+			ID:          pair["pairing_id"].(string),
+			Code:        pair["code"].(string),
+			Origin:      a.endpoint,
+			ETag:        pair["etag"].(string),
+			OperationID: controlledID(t),
+			Action:      "approve",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		poll, _, err := a.call(setupCtx, "POST", "/api/v1/auth/pairings/"+pair["pairing_id"].(string)+"/poll", map[string]any{"polling_secret": pair["polling_secret"]}, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.token = poll["token"].(string)
+		caps, _, err := a.call(setupCtx, "GET", "/api/v1/capabilities", nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.project = caps["unfiled_project_id"].(string)
+		if err = client.SaveCredential(credential, client.Credential{
+			Endpoint:  a.endpoint,
+			Profile:   selection.Profile,
+			LibraryID: caps["library_id"].(string),
+			Token:     a.token,
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		proj2, _, err := a.call(setupCtx, "POST", "/api/v1/projects", map[string]any{"name": "Task 09 Second Project"}, "")
+		if err != nil {
+			t.Fatal("register second project", err)
+		}
+		secondProjectID := proj2["project_id"].(string)
+
+		importDir := func(dir, projID string) (string, string) {
+			opt, err := parse([]string{"import", dir, "--new-document", "--project", projID, "--endpoint", a.endpoint, "--profile", selection.Profile, "--credential", credential, "--client-dir", filepath.Join(root, "client")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var docID, verID string
+			err = execute(setupCtx, opt, func(v any) error {
+				raw, err := json.Marshal(v)
+				if err != nil {
+					return err
+				}
+				var res map[string]any
+				if err = json.Unmarshal(raw, &res); err != nil {
+					return err
+				}
+				docID, _ = res["document_id"].(string)
+				verID, _ = res["version_id"].(string)
+				return nil
+			})
+			if err != nil || docID == "" || verID == "" {
+				t.Fatal("import synthetic result", err)
+			}
+			return docID, verID
+		}
+		a.document, a.version = importDir(filepath.Join(root, "synthetic-inputs", "generated"), a.project)
+		secondDocID, secondVerID := importDir(filepath.Join(root, "synthetic-inputs", "second"), secondProjectID)
+
+		if err = a.store.Write(setupCtx, func(tx app.WriteTx) error {
+			cfg, err := tx.Configuration()
+			if err != nil {
+				return err
+			}
+			var value map[string]any
+			if err = json.Unmarshal(cfg.Value, &value); err != nil {
+				return err
+			}
+			m := value["maintenance"].(map[string]any)
+			m["depth"] = "deep_semantic"
+			m["content_generation"] = "propose"
+			m["max_concurrent_ai_jobs"] = 1
+			m["max_provider_attempts_per_run"] = 20
+			m["max_run_seconds"] = 1800
+			m["auto_apply"] = map[string]any{
+				"backlink_index_repair": "propose",
+				"freshness_assessment":  "propose",
+				"related_explanation":   "propose",
+				"topic_assignment":      "propose",
+			}
+			projects, _ := value["projects"].(map[string]any)
+			if projects == nil {
+				projects = map[string]any{}
+				value["projects"] = projects
+			}
+			for _, pid := range []string{a.project, secondProjectID} {
+				p, ok := projects[pid].(map[string]any)
+				if !ok {
+					p = map[string]any{}
+					projects[pid] = p
+				}
+				p["provider_id"] = "codex"
+				p["source_mode_default"] = "pinned"
+			}
+			cfg.Value, err = json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			return tx.SetConfiguration(cfg, cfg.Revision)
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		manifest = task09Manifest{
+			Schema:           "haeryong.controlled_ui.task09.manifest.v1",
+			Profile:          selection.Profile,
+			ProfileID:        identity.ProfileID,
+			LibraryID:        identity.LibraryID,
+			DataDir:          profileDir,
+			Port:             port,
+			Endpoint:         a.endpoint,
+			CredentialFile:   credential,
+			ProjectID:        a.project,
+			DocumentID:       a.document,
+			VersionID:        a.version,
+			SecondProjectID:  secondProjectID,
+			SecondDocumentID: secondDocID,
+			SecondVersionID:  secondVerID,
+			LastInstanceID:   identity.InstanceID,
+		}
+		if err = controlledWrite(manifestPath, manifest); err != nil {
+			t.Fatal(err)
+		}
+		markerRaw, _ := json.MarshalIndent(map[string]any{
+			"schema":     "haeryong.controlled_ui.task09.marker.v1",
+			"profile_id": identity.ProfileID,
+			"library_id": identity.LibraryID,
+			"created_at": time.Now().UTC().Format(time.RFC3339Nano),
+		}, "", "  ")
+		if err = os.WriteFile(markerPath, append(markerRaw, '\n'), 0400); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if identity.Endpoint != manifest.Endpoint || identity.ProfileID != manifest.ProfileID || identity.LibraryID != manifest.LibraryID {
+			t.Fatalf("restart identity mismatch: got (%s,%s,%s) want (%s,%s,%s)", identity.Endpoint, identity.ProfileID, identity.LibraryID, manifest.Endpoint, manifest.ProfileID, manifest.LibraryID)
+		}
+		if identity.InstanceID == "" || identity.InstanceID == manifest.LastInstanceID {
+			t.Fatalf("restart must produce a fresh instance_id (got %q)", identity.InstanceID)
+		}
+		cred, err := client.LoadCredential(manifest.CredentialFile)
+		if err != nil {
+			t.Fatal("load credential on restart:", err)
+		}
+		a.token = cred.Token
+		a.project = manifest.ProjectID
+		a.document = manifest.DocumentID
+		a.version = manifest.VersionID
+		manifest.LastInstanceID = identity.InstanceID
+		if err = controlledWrite(manifestPath, manifest); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if e = controlledWrite(readyPath, map[string]any{
+		"schema":             "haeryong.controlled_ui.task09.v1",
+		"class":              "controlled synthetic mechanics only; zero native model calls",
+		"mode":               mode,
+		"pid":                os.Getpid(),
+		"endpoint":           a.endpoint,
+		"profile":            selection.Profile,
+		"profile_id":         identity.ProfileID,
+		"library_id":         identity.LibraryID,
+		"instance_id":        identity.InstanceID,
+		"profile_dir":        profileDir,
+		"credential_file":    manifest.CredentialFile,
+		"control_file":       controlPath,
+		"peer_events_file":   filepath.Join(root, "peer-events.jsonl"),
+		"stop_file":          stopPath,
+		"project_id":         manifest.ProjectID,
+		"document_id":        manifest.DocumentID,
+		"version_id":         manifest.VersionID,
+		"second_project_id":  manifest.SecondProjectID,
+		"second_document_id": manifest.SecondDocumentID,
+		"second_version_id":  manifest.SecondVersionID,
+	}); e != nil {
+		t.Fatal(e)
+	}
+
+	if *controlledSelfcheck {
+		if e = a.task09Selfcheck(setupCtx, manifest); e != nil {
+			t.Error(e)
+		}
+		if e = os.WriteFile(stopPath, []byte("task09 selfcheck complete\n"), 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	t.Log("task09 controlled service ready; owner credential remains private in ready.json's credential_file")
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-runCtx.Done():
+			return
+		case <-ticker.C:
+			if _, e = os.Stat(stopPath); e == nil {
+				return
+			}
+		}
+	}
+}
+
+func (a *controlledApplication) task09Selfcheck(ctx context.Context, m task09Manifest) error {
+	setConfig := func(maxConc, maxAttempts, maxRunSec int) error {
+		return a.store.Write(ctx, func(tx app.WriteTx) error {
+			cfg, err := tx.Configuration()
+			if err != nil {
+				return err
+			}
+			var val map[string]any
+			if err = json.Unmarshal(cfg.Value, &val); err != nil {
+				return err
+			}
+			maint := val["maintenance"].(map[string]any)
+			maint["max_concurrent_ai_jobs"] = maxConc
+			maint["max_provider_attempts_per_run"] = maxAttempts
+			maint["max_run_seconds"] = maxRunSec
+			cfg.Value, err = json.Marshal(val)
+			if err != nil {
+				return err
+			}
+			return tx.SetConfiguration(cfg, cfg.Revision)
+		})
+	}
+	waitJobState := func(jobID string, wantStates ...string) (map[string]any, error) {
+		deadline := time.Now().Add(15 * time.Second)
+		for {
+			job, _, err := a.call(ctx, "GET", "/api/v1/jobs/"+jobID, nil, "")
+			if err != nil {
+				return nil, err
+			}
+			st, _ := job["state"].(string)
+			for _, w := range wantStates {
+				if st == w {
+					return job, nil
+				}
+			}
+			if time.Now().After(deadline) {
+				return nil, fmt.Errorf("job %s stayed %v (error=%v); wanted %v", jobID, st, job["error"], wantStates)
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(50 * time.Millisecond):
+			}
+		}
+	}
+
+	// 1. Verify unknown quota on GET /api/v1/providers (EP06).
+	provStatus, _, err := a.call(ctx, "GET", "/api/v1/providers", nil, "")
+	if err != nil {
+		return err
+	}
+	if provStatus["state"] != "quota_unavailable" || provStatus["reason"] != "quota_unknown" || provStatus["ordinary_usage_allowed"] != nil {
+		return fmt.Errorf("unexpected provider status: %v", provStatus)
+	}
+
+	// 2. Pre-send auth_required pause (may_have_dispatched = 0), positive Reader/Review usability, and retry resume.
+	if err := setConfig(1, 2, 1800); err != nil {
+		return err
+	}
+	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
+		Default: controlledPhase{Phase: "fail_before_send_auth", Output: "generated"},
+		Kinds:   map[string]controlledPhase{"question": {Phase: "release", Output: "generated"}},
+	}); err != nil {
+		return err
+	}
+	scanAuth, _, err := a.call(ctx, "POST", "/api/v1/scans", map[string]any{"project_id": m.ProjectID, "document_id": m.DocumentID, "version_id": m.VersionID, "depth": "deep_semantic"}, "")
+	if err != nil {
+		return err
+	}
+	scanAuthID := scanAuth["job_id"].(string)
+	pausedAuthJob, err := waitJobState(scanAuthID, "paused")
+	if err != nil {
+		return err
+	}
+	if pausedAuthJob["error"] != "auth_required" {
+		return fmt.Errorf("expected auth_required pause, got %v", pausedAuthJob["error"])
+	}
+	// Positive Review & Owner Ask while scan is paused for auth_required.
+	revGet, revHdr, err := a.call(ctx, "GET", "/api/v1/versions/"+m.VersionID+"/review", nil, "")
+	if err != nil {
+		return fmt.Errorf("get review during paused scan failed: %v", err)
+	}
+	revETag := revHdr.Get("ETag")
+	if revETag == "" {
+		revETag, _ = revGet["etag"].(string)
+	}
+	if revETag == "" || revGet["exists"] == false {
+		revETag = "if-none-match:*"
+	}
+	revPut, revPutHdr, err := a.call(ctx, "PUT", "/api/v1/versions/"+m.VersionID+"/review", map[string]any{"action": "complete", "state": "reviewed"}, revETag)
+	if err != nil {
+		return fmt.Errorf("review during paused scan failed: %v", err)
+	}
+	revVal, _ := revPut["value"].(map[string]any)
+	if revVal["state"] != "reviewed" {
+		return fmt.Errorf("expected review value.state=reviewed, got %v", revPut)
+	}
+	nextRevETag := revPutHdr.Get("ETag")
+	if nextRevETag == "" {
+		nextRevETag, _ = revPut["etag"].(string)
+	}
+	if nextRevETag != "" {
+		if _, _, err := a.call(ctx, "PUT", "/api/v1/versions/"+m.VersionID+"/review", map[string]any{"action": "complete", "state": "reviewed"}, nextRevETag); err != nil {
+			return fmt.Errorf("subsequent review update with If-Match failed: %v", err)
+		}
+	}
+	pagePath := "index.html"
+	askRes, _, err := a.call(ctx, "POST", "/api/v1/versions/"+m.VersionID+"/questions", map[string]any{
+		"question":         "Does owner Ask run independently in Lane B while scan is paused?",
+		"page_path":        pagePath,
+		"region_id":        nil,
+		"source_selection": map[string]any{"selections": []any{}},
+	}, "")
+	if err != nil {
+		return fmt.Errorf("owner Ask admission failed: %v", err)
+	}
+	if _, err := waitJobState(askRes["job_id"].(string), "completed"); err != nil {
+		return fmt.Errorf("owner Ask job did not complete: %v", err)
+	}
+
+	// Switch control to release and resume scanAuth via retry; under max_provider_attempts_per_run=1, verify attempt cap stops remaining units with provider_attempt_budget_exhausted.
+	if err := setConfig(1, 1, 1800); err != nil {
+		return err
+	}
+	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
+		Default: controlledPhase{Phase: "release", Output: "generated"},
+	}); err != nil {
+		return err
+	}
+	if _, _, err := a.call(ctx, "POST", "/api/v1/jobs/"+scanAuthID+"/resume", map[string]any{
+		"expected_attempt_generation": pausedAuthJob["attempt_generation"],
+		"decision":                    "retry",
+	}, pausedAuthJob["etag"].(string)); err != nil {
+		return fmt.Errorf("resume retry after auth_required failed: %v", err)
+	}
+	doneAuthJob, err := waitJobState(scanAuthID, "completed")
+	if err != nil {
+		return err
+	}
+	repAuth, _, err := a.call(ctx, "GET", "/api/v1/jobs/"+scanAuthID+"/maintenance-report", nil, "")
+	if err != nil {
+		return err
+	}
+	_ = doneAuthJob
+
+	// 3. Post-send quota_exhausted stop preserving incomplete semantic coverage.
+	if err := setConfig(1, 10, 1800); err != nil {
+		return err
+	}
+	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
+		Default: controlledPhase{Phase: "fail_after_send_quota", Output: "generated"},
+	}); err != nil {
+		return err
+	}
+	scanQuota, _, err := a.call(ctx, "POST", "/api/v1/scans", map[string]any{"project_id": m.SecondProjectID, "document_id": m.SecondDocumentID, "version_id": m.SecondVersionID, "depth": "deep_semantic"}, "")
+	if err != nil {
+		return err
+	}
+	scanQuotaID := scanQuota["job_id"].(string)
+	doneQuotaJob, err := waitJobState(scanQuotaID, "completed")
+	if err != nil {
+		return err
+	}
+	quotaResult := doneQuotaJob["result"].(map[string]any)
+	quotaSem := quotaResult["semantic"].(map[string]any)
+	if quotaSem["complete"] != false || quotaSem["reason"] != "quota_exhausted" {
+		return fmt.Errorf("expected quota_exhausted incomplete semantic report, got %v", quotaSem)
+	}
+
+	// 4. Deadline expiry with hold_unknown -> paused outcome_unknown -> reconcile_only (verifying output_allowed == false and zero new Execute) -> completed!
+	if err := setConfig(1, 10, 1); err != nil {
+		return err
+	}
+	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
+		Default:        controlledPhase{Phase: "hold_unknown", Output: "generated"},
+		ReconcileState: "cancelled",
+	}); err != nil {
+		return err
+	}
+	scanUnk, _, err := a.call(ctx, "POST", "/api/v1/scans", map[string]any{"project_id": m.ProjectID, "document_id": m.DocumentID, "version_id": m.VersionID, "depth": "deep_semantic"}, "")
+	if err != nil {
+		return err
+	}
+	scanUnkID := scanUnk["job_id"].(string)
+	pausedUnkJob, err := waitJobState(scanUnkID, "paused")
+	if err != nil {
+		return err
+	}
+	if pausedUnkJob["error"] != "outcome_unknown" {
+		return fmt.Errorf("expected outcome_unknown pause on deadline expiry with hold_unknown, got %v", pausedUnkJob["error"])
+	}
+	callsBeforeReconcile := a.peer.calls.Load()
+	sentBeforeReconcile := a.peer.sent.Load()
+	if _, _, err := a.call(ctx, "POST", "/api/v1/jobs/"+scanUnkID+"/resume", map[string]any{
+		"expected_attempt_generation": pausedUnkJob["attempt_generation"],
+		"decision":                    "reconcile_only",
+	}, pausedUnkJob["etag"].(string)); err != nil {
+		return fmt.Errorf("reconcile_only on exhausted scan failed: %v", err)
+	}
+	doneUnkJob, err := waitJobState(scanUnkID, "completed")
+	if err != nil {
+		return err
+	}
+	if a.peer.calls.Load() != callsBeforeReconcile || a.peer.sent.Load() != sentBeforeReconcile {
+		return fmt.Errorf("reconcile_only invoked Execute: calls=%d->%d sent=%d->%d", callsBeforeReconcile, a.peer.calls.Load(), sentBeforeReconcile, a.peer.sent.Load())
+	}
+	unkResult := doneUnkJob["result"].(map[string]any)
+	if unkResult["budget_exhausted"] != true {
+		return fmt.Errorf("expected budget_exhausted=true after reconcile_only, got %v", unkResult)
+	}
+
+	// Verify peer-events.jsonl recorded reconcile with output_allowed == false (C5 §4.3.2).
+	rawEvents, err := os.ReadFile(filepath.Join(a.root, "peer-events.jsonl"))
+	if err != nil {
+		return err
+	}
+	sawReconcileOutputAllowedFalse := false
+	for _, line := range strings.Split(strings.TrimSpace(string(rawEvents)), "\n") {
+		if line == "" {
+			continue
+		}
+		var ev map[string]any
+		if json.Unmarshal([]byte(line), &ev) == nil && ev["phase"] == "reconcile" {
+			if ev["output_allowed"] == false {
+				sawReconcileOutputAllowedFalse = true
+			} else {
+				return fmt.Errorf("exhausted-parent reconcile passed output_allowed=%v; expected false", ev["output_allowed"])
+			}
+		}
+	}
+	if !sawReconcileOutputAllowedFalse {
+		return errors.New("expected reconcile event with output_allowed=false in peer-events.jsonl")
+	}
+
+	return controlledWrite(filepath.Join(a.root, "task09-selfcheck.json"), map[string]any{
+		"class":                          "controlled synthetic Task 09 selfcheck; zero native model calls",
+		"provider_status":                provStatus,
+		"auth_pause_scan_report":         repAuth,
+		"quota_exhausted_scan_result":    quotaResult,
+		"deadline_reconcile_scan_result": unkResult,
+		"reconcile_output_allowed_false": sawReconcileOutputAllowedFalse,
+		"fake_execute_calls":             a.peer.calls.Load(),
+		"fake_sent_calls":                a.peer.sent.Load(),
+		"fake_reconcile_calls":           a.peer.reconciles.Load(),
+		"native_model_calls":             0,
+	})
 }

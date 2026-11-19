@@ -1,5 +1,92 @@
 async page => {
   const input=INPUT, errors=[], metadataReplies=[], responseReads=[];
+  if(input.mode==='maintenance-budget-controlled'){
+    page.on('pageerror',error=>errors.push({kind:'pageerror',message:String(error).slice(0,300)}));
+    page.on('console',message=>{if(message.type()==='error')errors.push({kind:'console_error',message:message.text().slice(0,300),url:message.location().url})});
+    const fetchJSON=async path=>page.evaluate(async p=>{
+      const r=await fetch(p,{headers:{Authorization:'Bearer '+localStorage.getItem('haeryong.owner-session.v1')}});
+      if(!r.ok)throw Error('HTTP '+r.status+' for '+p);
+      return (await r.json()).data;
+    },path);
+    await page.goto(input.origin+'/settings/ai');
+    await page.getByRole('heading',{name:'AI 제공자',exact:true}).waitFor();
+    await page.locator('[data-provider-status]').waitFor({timeout:30000});
+    const prov=await fetchJSON('/api/v1/providers');
+    if(prov.state!=='quota_unavailable'||prov.reason!=='quota_unknown'||prov.ordinary_usage_allowed!==null)throw Error('unexpected provider status: '+JSON.stringify(prov));
+    await page.locator('[data-provider-status]').getByText('연결은 확인했으나 사용량 정보가 없습니다',{exact:false}).waitFor();
+    await page.locator('[data-provider-reason]').getByText('구독 사용량 정보가 제공되지 않았습니다',{exact:false}).waitFor();
+
+    // 1. Inspect paused auth_required scan job in /maintenance/jobs/<auth_job_id>.
+    await page.goto(input.origin+'/maintenance/jobs/'+input.auth_job_id);
+    await page.getByTestId('scan-ai-budget-summary').waitFor({timeout:20000});
+    await page.getByTestId('scan-job-resume-controls').waitFor();
+    const authText=await page.locator('.maintenance-screen').innerText();
+    if(!authText.includes('제공자 인증 필요 — 일시 정지 (auth_required)')||!authText.includes('확인되지 않음'))throw Error('missing Korean auth_required or unknown usage label');
+
+    // 2. Positive Reader & Review usability while auth_job_id remains paused.
+    await page.goto(input.origin+'/library');
+    await page.getByRole('heading',{name:'서재',exact:true}).waitFor();
+    await page.getByTestId('library-count').waitFor();
+    await page.goto(input.origin+'/documents/'+input.document+'/versions/'+input.version+'?page=index.html');
+    const frame1=page.frameLocator('iframe[title="결과 뷰어"]');
+    await frame1.locator('#overview').waitFor({timeout:20000});
+    await page.waitForFunction(()=>!document.body.textContent.includes('페이지를 여는 중…'));
+    await page.locator('#review-start').waitFor();
+    await page.locator('#review-start').click();
+    await page.waitForFunction(()=>document.querySelector('#review-state')?.textContent?.startsWith('검토 중'));
+    const rev1=await fetchJSON('/api/v1/versions/'+input.version+'/review');
+    if(rev1.value?.state!=='reviewing')throw Error('review state during paused scan did not persist');
+
+    // 3. Inspect quota_exhausted incomplete scan job.
+    await page.goto(input.origin+'/maintenance/jobs/'+input.quota_job_id);
+    await page.getByTestId('scan-ai-budget-summary').waitFor({timeout:20000});
+    const quotaSummary=await page.getByTestId('scan-ai-budget-summary').innerText();
+    if(!quotaSummary.includes('제공자 할당량 소진 (quota_exhausted)'))throw Error('missing Korean quota_exhausted label: '+quotaSummary);
+
+    // 4. Inspect provider_attempt_budget_exhausted incomplete scan job.
+    await page.goto(input.origin+'/maintenance/jobs/'+input.attempt_cap_job_id);
+    await page.getByTestId('scan-ai-budget-summary').waitFor({timeout:20000});
+    const capSummary=await page.getByTestId('scan-ai-budget-summary').innerText();
+    if(!capSummary.includes('AI 호출 횟수 예산 소진 (provider_attempt_budget_exhausted)')||!capSummary.includes('budget_exhausted=true'))throw Error('missing Korean provider_attempt_budget_exhausted label: '+capSummary);
+
+    // 5. Inspect outcome_unknown + run_budget_exhausted paused scan job and settle via reconcile_only button.
+    await page.goto(input.origin+'/maintenance/jobs/'+input.unk_job_id);
+    await page.getByTestId('scan-ai-budget-summary').waitFor({timeout:20000});
+    await page.getByTestId('scan-job-resume-controls').waitFor();
+    const unkMainBefore=await page.locator('.maintenance-screen').innerText();
+    if(!unkMainBefore.includes('외부 AI 호출 결과 미확정 — 정산 확인 필요 (outcome_unknown)')||!unkMainBefore.includes('실행 시간 예산 소진 (run_budget_exhausted)'))throw Error('missing outcome_unknown or run_budget_exhausted Korean label: '+unkMainBefore);
+    if(await page.getByTestId('scan-job-resume-continue').count()!==0||await page.getByTestId('scan-job-resume-retry').count()!==0)throw Error('exhausted scan must not offer continue or retry buttons');
+    await page.getByTestId('scan-job-resume-reconcile').click();
+    await page.waitForFunction(()=>document.querySelector('.maintenance-screen')?.innerText.includes('상태 completed'),null,{timeout:20000});
+    const unkJobAfter=await fetchJSON('/api/v1/jobs/'+input.unk_job_id);
+    if(unkJobAfter.state!=='completed'||unkJobAfter.result?.budget_exhausted!==true||unkJobAfter.result?.semantic?.reason!=='run_budget_exhausted')throw Error('reconcile_only did not settle exhausted scan to completed');
+
+    // 6. Positive Reader & Review usability on second page while scans are terminal incomplete.
+    await page.goto(input.origin+'/documents/'+input.document+'/versions/'+input.version+'?page=details.html');
+    const frame2=page.frameLocator('iframe[title="결과 뷰어"]');
+    await frame2.locator('#details').waitFor({timeout:20000});
+    await page.waitForFunction(()=>!document.body.textContent.includes('페이지를 여는 중…'));
+    await page.locator('#review-complete').waitFor();
+    await page.locator('#review-complete').click();
+    await page.waitForFunction(()=>document.querySelector('#review-state')?.textContent?.startsWith('검토 완료'));
+    const rev2=await fetchJSON('/api/v1/versions/'+input.version+'/review');
+    if(rev2.value?.state!=='reviewed')throw Error('review completion during incomplete scan state did not persist');
+    const unexpectedErrors=errors.filter(e=>!(e.kind==='console_error'&&e.message?.includes('404 (Not Found)')&&e.url?.includes('/metadata?kind=supplied')));
+    if(unexpectedErrors.length)throw Error('unexpected console/page errors: '+JSON.stringify(unexpectedErrors));
+    return {
+      mode:'maintenance-budget-controlled',
+      providerState:prov.state,
+      providerReason:prov.reason,
+      ordinaryUsageAllowed:prov.ordinary_usage_allowed,
+      authPausedJobId:input.auth_job_id,
+      quotaExhaustedJobId:input.quota_job_id,
+      attemptCapJobId:input.attempt_cap_job_id,
+      reconciledDeadlineJobId:input.unk_job_id,
+      reviewDuringPaused:rev1.value.state,
+      reviewDuringIncomplete:rev2.value.state,
+      unexpectedErrors:0,
+    };
+  }
   const metadataBase=input.origin+'/api/v1/versions/'+input.version+'/metadata';
   const metadataURL=metadataBase+'?kind=supplied';
   const classify=(observations,replies)=>{

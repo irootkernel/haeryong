@@ -135,7 +135,8 @@ func (t *writeTx) AuthAudit(actor, target, kind string) error {
 	}
 	return t.appendEvent(resourceKind, target, event, revision, jsonBytes(map[string]string{"actor": actor}))
 }
-func (t *writeTx) Job(id string) (domain.Job, error) { return job(t.ctx, t.tx, id) }
+func (t *writeTx) Job(id string) (domain.Job, error)    { return job(t.ctx, t.tx, id) }
+func (t *writeTx) JobRow(id string) (domain.Job, error) { return jobRow(t.ctx, t.tx, id) }
 func (t *writeTx) Jobs() ([]domain.Job, error) {
 	// Close the ID cursor before reading rows on the same serialized connection.
 	rows, err := t.tx.QueryContext(t.ctx, "SELECT job_id FROM jobs ORDER BY job_id")

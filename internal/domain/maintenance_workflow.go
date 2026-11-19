@@ -8,7 +8,18 @@ func OwnerContentCreateEligible(f Finding) bool {
 	if f.Kind != "new_version_proposal" && f.Kind != "new_document_proposal" {
 		return false
 	}
-	return f.Status == "proposed" || f.Status == "blocked" && (f.Reason == "generation_admission_refused" || f.Reason == "generation_unavailable")
+	if f.Status == "proposed" {
+		return true
+	}
+	if f.Status != "blocked" {
+		return false
+	}
+	switch f.Reason {
+	case "generation_admission_refused", "generation_unavailable", "provider_attempt_budget_exhausted", "run_budget_exhausted", "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed":
+		return true
+	default:
+		return false
+	}
 }
 
 // DraftLineage records admission, independently of candidate and job state.

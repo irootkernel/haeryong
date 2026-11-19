@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,16 +18,19 @@ import (
 )
 
 type Worker struct {
-	Store     app.Store
-	Bytes     search.ObjectReader
-	Sources   *source.Service
-	Scheduler *Service
-	Identity  func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
-	Now       func() time.Time
-	StepHook  func(jobID, stage string)
-	AutoDraft func(context.Context, string, string) error
-	schedOnce sync.Once
-	autoSched *Service
+	Store            app.Store
+	Bytes            search.ObjectReader
+	Sources          *source.Service
+	Scheduler        *Service
+	Identity         func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
+	Now              func() time.Time
+	StepHook         func(jobID, stage string)
+	AutoDraft        func(context.Context, string, string) error
+	schedOnce        sync.Once
+	autoSched        *Service
+	deadlineCursorMu sync.Mutex
+	deadlineCursor   string
+	handoffCursor    string
 }
 
 func (w *Worker) schedulerService() *Service {
@@ -46,6 +50,198 @@ func (w *Worker) PollSchedules(ctx context.Context) error {
 
 func (w *Worker) StopSchedules() error {
 	return w.schedulerService().StopSchedules()
+}
+
+func (w *Worker) PollScanDeadlines(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return nil
+	}
+	w.deadlineCursorMu.Lock()
+	startCursor := w.deadlineCursor
+	startHandoff := w.handoffCursor
+	w.deadlineCursorMu.Unlock()
+
+	const batchLimit = 64
+	var batch []domain.Job
+	nextCursor := ""
+	nextHandoff := ""
+	err := w.Store.Write(ctx, func(tx app.WriteTx) error {
+		var hErr error
+		nextHandoff, _, hErr = tx.StepScanDeadlinePinHandoff(startHandoff, batchLimit)
+		if hErr != nil {
+			return hErr
+		}
+		first, e := tx.ScanDeadlineCandidates(startCursor, batchLimit)
+		if e != nil {
+			return e
+		}
+		batch = first
+		if len(batch) == batchLimit {
+			nextCursor = batch[len(batch)-1].ID
+			return nil
+		}
+		if startCursor != "" && len(batch) < batchLimit {
+			wrapped, wErr := tx.ScanDeadlineCandidates("", batchLimit-len(batch))
+			if wErr != nil {
+				return wErr
+			}
+			for _, c := range wrapped {
+				if c.ID >= startCursor {
+					break
+				}
+				batch = append(batch, c)
+			}
+		}
+		nextCursor = ""
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	w.deadlineCursorMu.Lock()
+	w.deadlineCursor = nextCursor
+	w.handoffCursor = nextHandoff
+	w.deadlineCursorMu.Unlock()
+	if len(batch) == 0 {
+		return nil
+	}
+
+	for _, cand := range batch {
+		if ctx.Err() != nil {
+			return nil
+		}
+		needsCleanupSlice := false
+		var authorityRevoked bool
+		claimedGen := cand.AttemptGeneration
+		err := w.Store.Write(ctx, func(tx app.WriteTx) error {
+			if cand.ID == "" {
+				return nil
+			}
+			hold, e := tx.RecoveryHold()
+			if e != nil {
+				return e
+			}
+			if hold != nil && hold.State != "reviewed" {
+				return nil
+			}
+			if _, hErr := tx.ResourceRow("restore_job_hold", cand.ID); hErr == nil {
+				return nil
+			} else if !errors.Is(hErr, domain.ErrNotFound) {
+				return hErr
+			}
+			curJob, e := tx.JobRow(cand.ID)
+			if e != nil {
+				if errors.Is(e, domain.ErrNotFound) {
+					return nil
+				}
+				return e
+			}
+			if curJob.Kind != "scan" || curJob.AttemptGeneration != cand.AttemptGeneration {
+				return nil
+			}
+			run, e := tx.ScanRun(curJob.ID)
+			if e != nil {
+				return e
+			}
+			fencedInProgress := app.IsScanDeadlineFenced(run) && run.Stage != "complete"
+			if !fencedInProgress {
+				if curJob.CancelRequested || (curJob.State != "running" && curJob.State != "interrupted") || run.StartedAt == nil || *run.StartedAt == "" {
+					return nil
+				}
+			} else {
+				if curJob.State != "running" && curJob.State != "interrupted" && !(curJob.State == "cancelling" && curJob.CancelRequested) {
+					return nil
+				}
+			}
+			now := w.now()
+			elapsedMs, exhausted := w.currentElapsedAndBudget(tx, run, now)
+			if !exhausted && !fencedInProgress {
+				return nil
+			}
+			if curJob.State == "interrupted" {
+				if e = tx.ReconcileJob(curJob.ID); e != nil {
+					return e
+				}
+				reconciled, e := tx.JobRow(curJob.ID)
+				if e != nil {
+					return e
+				}
+				if fencedInProgress && reconciled.CancelRequested && reconciled.State == "cancelling" {
+					if reconciled.AttemptGeneration != cand.AttemptGeneration {
+						return nil
+					}
+					curJob = reconciled
+					claimedGen = curJob.AttemptGeneration
+				} else {
+					if reconciled.CancelRequested || reconciled.State != "queued" || reconciled.AttemptGeneration != cand.AttemptGeneration {
+						return nil
+					}
+					curJob, e = tx.ClaimJob(curJob.ID)
+					if e != nil {
+						return e
+					}
+					claimedGen = curJob.AttemptGeneration
+				}
+				run, e = tx.ScanRun(curJob.ID)
+				if e != nil {
+					return e
+				}
+				elapsedMs, exhausted = w.currentElapsedAndBudget(tx, run, now)
+				if !exhausted && !fencedInProgress {
+					return nil
+				}
+			}
+			if !fencedInProgress {
+				if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
+					if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+						authorityRevoked = true
+						return w.revokeRunAuthority(tx, curJob, run, "authority_revoked", now)
+					}
+					return err
+				}
+				if err := w.fenceRunBudget(tx, &run, elapsedMs, now); err != nil {
+					return err
+				}
+			} else {
+				revokedReason, rErr := tx.ScanDeadlineRevokeReason(curJob.ID)
+				if rErr != nil {
+					return rErr
+				}
+				if revokedReason == "" && !curJob.CancelRequested {
+					if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
+						if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+							if sErr := tx.SetScanDeadlineRevokeReason(curJob.ID, "authority_revoked"); sErr != nil {
+								return sErr
+							}
+							if run.EnumAfterPath == "deadline:settle:maint" || run.EnumAfterPath == "deadline:settle:gen" || run.EnumAfterPath == "deadline:orphans:release" {
+								if _, _, vErr := tx.StepScanDeadlinePinVerify(curJob.ID, run.EnumAfterPath, run.EnumAfterRegion, 1); vErr != nil {
+									return vErr
+								}
+							}
+							authorityRevoked = true
+							return nil
+						}
+						return err
+					}
+				}
+			}
+			needsCleanupSlice = true
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if authorityRevoked || !needsCleanupSlice {
+			continue
+		}
+		if _, err := w.stepExhaustRunBudgetSlice(ctx, cand.ID, claimedGen); err != nil {
+			if errors.Is(err, domain.ErrStaleWorker) {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func NewWorker(store app.Store, bytes search.ObjectReader) *Worker {
@@ -71,34 +267,40 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 
 	err := w.Store.Write(ctx, func(tx app.WriteTx) error {
 		var err error
-		j, err = tx.Job(jobID)
+		j, err = tx.JobRow(jobID)
 		if err != nil {
 			return err
 		}
 		if j.Kind != "scan" {
 			return domain.ErrTransition
 		}
-		if j.CancelRequested {
+		preRun, preErr := tx.ScanRun(jobID)
+		fencedInProgress := preErr == nil && app.IsScanDeadlineFenced(preRun) && preRun.Stage != "complete"
+		if !fencedInProgress && j.CancelRequested {
 			return tx.ConfirmStop(jobID, j.AttemptGeneration)
 		}
-		if j.State == "paused" {
+		if j.State == "paused" || j.State == "completed" || j.State == "failed" || j.State == "cancelled" {
 			return nil
 		}
 		if j.State == "interrupted" {
 			if err = tx.ReconcileJob(jobID); err != nil {
 				return err
 			}
-			j, err = tx.Job(jobID)
+			j, err = tx.JobRow(jobID)
 			if err != nil {
 				return err
 			}
-			if j.CancelRequested || j.State != "queued" {
+			if !fencedInProgress {
+				if j.CancelRequested || j.State != "queued" {
+					return nil
+				}
+			} else if j.State != "queued" && !(j.State == "cancelling" && j.CancelRequested) {
 				return nil
 			}
 		}
 		var hadStartedAt bool
 		if j.State == "queued" {
-			if preRun, e := tx.ScanRun(jobID); e == nil && preRun.StartedAt != nil && *preRun.StartedAt != "" {
+			if preErr == nil && ((preRun.StartedAt != nil && *preRun.StartedAt != "") || fencedInProgress) {
 				hadStartedAt = true
 			}
 			j, err = tx.ClaimJob(jobID)
@@ -108,7 +310,10 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		} else {
 			hadStartedAt = true
 		}
-		if j.State != "running" {
+		if !fencedInProgress && j.State != "running" {
+			return nil
+		}
+		if fencedInProgress && j.State != "running" && !(j.State == "cancelling" && j.CancelRequested) {
 			return nil
 		}
 		run, err = tx.ScanRun(jobID)
@@ -117,7 +322,8 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		}
 
 		now := w.now()
-		if !hadStartedAt || run.StartedAt == nil || *run.StartedAt == "" {
+		fencedInProgress = app.IsScanDeadlineFenced(run) && run.Stage != "complete"
+		if !fencedInProgress && (!hadStartedAt || run.StartedAt == nil || *run.StartedAt == "") {
 			nowStr := now.Format(time.RFC3339Nano)
 			run.StartedAt = &nowStr
 			run.UpdatedAt = nowStr
@@ -125,21 +331,35 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 				return err
 			}
 		}
-		elapsedMs, exhausted := w.currentElapsedAndBudget(tx, run, now)
-		if exhausted {
-			budgetExhausted = true
-			if err := w.exhaustRunBudget(tx, j, run, elapsedMs, now); err != nil {
+		if !fencedInProgress {
+			if err := w.checkGlobalRunAuthority(tx, j, run, now); err != nil {
+				if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+					authorityRevoked = true
+					return w.revokeRunAuthority(tx, j, run, "authority_revoked", now)
+				}
 				return err
 			}
-			return nil
-		}
-
-		if err := w.checkGlobalRunAuthority(tx, j, run, now); err != nil {
-			if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
-				authorityRevoked = true
-				return w.revokeRunAuthority(tx, j, run, "authority_revoked", now)
+		} else {
+			revokedReason, rErr := tx.ScanDeadlineRevokeReason(jobID)
+			if rErr != nil {
+				return rErr
 			}
-			return err
+			if revokedReason == "" && !j.CancelRequested {
+				if err := w.checkGlobalRunAuthority(tx, j, run, now); err != nil {
+					if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+						if sErr := tx.SetScanDeadlineRevokeReason(jobID, "authority_revoked"); sErr != nil {
+							return sErr
+						}
+					} else {
+						return err
+					}
+				}
+			}
+		}
+		elapsedMs, exhausted := w.currentElapsedAndBudget(tx, run, now)
+		if exhausted || fencedInProgress {
+			budgetExhausted = true
+			return w.exhaustRunBudget(tx, j, run, elapsedMs, now)
 		}
 		return nil
 	})
@@ -161,24 +381,21 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 }
 
 func (w *Worker) effectiveMaxRunSeconds(tx app.WriteTx, run domain.ScanRun) int {
-	maxRunSec := run.EffectivePolicy.MaxRunSeconds
-	if cfg, err := tx.Configuration(); err == nil {
-		maxRunSec = EffectiveMaxRunSeconds(maxRunSec, cfg, run.RequestedScope.ProjectIDs)
+	_, _, maxRunSec, err := app.EffectiveScanNumericBounds(tx, run)
+	if err != nil {
+		return run.EffectivePolicy.MaxRunSeconds
 	}
 	return maxRunSec
 }
 
 func (w *Worker) currentElapsedAndBudget(tx app.WriteTx, run domain.ScanRun, now time.Time) (int64, bool) {
-	elapsedMs := run.ElapsedMs
-	if run.StartedAt != nil && *run.StartedAt != "" {
-		if started, e := time.Parse(time.RFC3339Nano, *run.StartedAt); e == nil {
-			if delta := now.Sub(started).Milliseconds(); delta > 0 {
-				elapsedMs += delta
-			}
-		}
+	elapsedMs, _, exhausted, err := app.CheckScanRunDeadline(tx, run, now)
+	if err != nil {
+		elapsedMs = app.FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, now)
+		maxRunSec := w.effectiveMaxRunSeconds(tx, run)
+		return elapsedMs, app.IsScanRunSecondsExhausted(elapsedMs, maxRunSec)
 	}
-	maxRunSec := w.effectiveMaxRunSeconds(tx, run)
-	return elapsedMs, maxRunSec > 0 && elapsedMs >= int64(maxRunSec)*1000
+	return elapsedMs, exhausted
 }
 
 func (w *Worker) checkGlobalRunAuthority(tx app.WriteTx, j domain.Job, run domain.ScanRun, now time.Time) error {
@@ -221,40 +438,813 @@ func containsScanAction(list []string, target string) bool {
 	return false
 }
 
-func (w *Worker) exhaustRunBudget(tx app.WriteTx, j domain.Job, run domain.ScanRun, elapsedMs int64, now time.Time) error {
+func (w *Worker) fenceRunBudget(tx app.WriteTx, run *domain.ScanRun, elapsedMs int64, now time.Time) error {
 	nowStr := now.Format(time.RFC3339Nano)
-	// Settle any active repair children before skipping remaining items.
-	if err := w.cancelActiveRepairChildren(tx, j.ID, "run_budget_exhausted", nowStr); err != nil {
-		return err
-	}
-	if err := w.materializeRemainingUnitsAs(tx, &run, "skipped", "run_budget_exhausted", false, nowStr); err != nil {
-		return err
-	}
-	if err := tx.SkipRemainingScanItems(j.ID, "run_budget_exhausted"); err != nil {
-		return err
-	}
 	run.ElapsedMs = elapsedMs
+	run.StartedAt = nil
+	run.Report.BudgetExhausted = true
+	run.Report.Semantic.Complete = false
+	run.Report.Semantic.Reason = "run_budget_exhausted"
+	if run.EnumerationComplete {
+		run.EnumVersionOrdinal = 0
+	}
+	run.EnumAfterPath = "deadline:children"
+	run.EnumAfterRegion = ""
+	run.UpdatedAt = nowStr
+	return tx.UpdateScanRun(*run)
+}
+
+func (w *Worker) stepExhaustRunBudgetSlice(ctx context.Context, jobID string, expectedGen int64) (bool, error) {
+	var done bool
+	err := w.Store.Write(ctx, func(tx app.WriteTx) error {
+		hold, e := tx.RecoveryHold()
+		if e != nil {
+			return e
+		}
+		if hold != nil && hold.State != "reviewed" {
+			done = true
+			return nil
+		}
+		if _, hErr := tx.ResourceRow("restore_job_hold", jobID); hErr == nil {
+			done = true
+			return nil
+		} else if !errors.Is(hErr, domain.ErrNotFound) {
+			return hErr
+		}
+		curJob, e := tx.JobRow(jobID)
+		if e != nil {
+			if errors.Is(e, domain.ErrNotFound) {
+				done = true
+				return nil
+			}
+			return e
+		}
+		run, e := tx.ScanRun(jobID)
+		if e != nil {
+			return e
+		}
+		fencedInProgress := app.IsScanDeadlineFenced(run) && run.Stage != "complete"
+		now := w.now()
+		if !fencedInProgress {
+			if curJob.CancelRequested {
+				done = true
+				return tx.ConfirmStop(jobID, curJob.AttemptGeneration)
+			}
+			if curJob.State != "running" || curJob.AttemptGeneration != expectedGen {
+				return domain.ErrStaleWorker
+			}
+			if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
+				if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+					done = true
+					return w.revokeRunAuthority(tx, curJob, run, "authority_revoked", now)
+				}
+				return err
+			}
+		} else {
+			if curJob.AttemptGeneration != expectedGen || (curJob.State != "running" && !(curJob.State == "cancelling" && curJob.CancelRequested)) {
+				return domain.ErrStaleWorker
+			}
+			revokedReason, rErr := tx.ScanDeadlineRevokeReason(jobID)
+			if rErr != nil {
+				return rErr
+			}
+			if revokedReason == "" && !curJob.CancelRequested {
+				if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
+					if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+						if sErr := tx.SetScanDeadlineRevokeReason(jobID, "authority_revoked"); sErr != nil {
+							return sErr
+						}
+					} else {
+						return err
+					}
+				}
+			}
+		}
+		var stepErr error
+		done, stepErr = w.stepExhaustRunBudgetBounded(tx, curJob, run, now)
+		return stepErr
+	})
+	return done, err
+}
+
+func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run domain.ScanRun, now time.Time) (bool, error) {
+	nowStr := now.Format(time.RFC3339Nano)
+	budget := 64
+	fencedInspectCredit := map[string]bool{}
+	revokedReason, rErr := tx.ScanDeadlineRevokeReason(j.ID)
+	if rErr != nil {
+		return false, rErr
+	}
+	itemState := "skipped"
+	itemReason := "run_budget_exhausted"
+	findingReason := "run_budget_exhausted"
+	if revokedReason != "" {
+		itemState = "blocked"
+		itemReason = revokedReason
+		findingReason = revokedReason
+	} else if j.CancelRequested {
+		itemState = "cancelled"
+		itemReason = "cancelled"
+	}
+
+	// Phase 1: Truly paginated index-aligned cancellation of scan-linked provider children.
+	if run.EnumAfterPath == "deadline:children" {
+		if budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		var afterItemID string
+		var afterRowID int64
+		if run.EnumAfterRegion != "" {
+			if idx := strings.LastIndexByte(run.EnumAfterRegion, '\x00'); idx >= 0 {
+				afterItemID = run.EnumAfterRegion[:idx]
+				afterRowID, _ = strconv.ParseInt(run.EnumAfterRegion[idx+1:], 10, 64)
+			} else {
+				afterItemID = run.EnumAfterRegion
+			}
+		}
+		reqLimit := budget
+		childIDs, nextItemID, nextRowID, err := tx.ScanMaintenanceChildrenAfter(j.ID, afterItemID, afterRowID, reqLimit)
+		if err != nil {
+			return false, err
+		}
+		for _, cid := range childIDs {
+			if _, err := tx.RequestScanChildCancel(cid); err != nil {
+				return false, err
+			}
+			fencedInspectCredit[cid] = true
+			budget--
+		}
+		if len(childIDs) > 0 {
+			run.EnumAfterRegion = nextItemID + "\x00" + strconv.FormatInt(nextRowID, 10)
+		}
+		if len(childIDs) == reqLimit {
+			more, _, _, err := tx.ScanMaintenanceChildrenAfter(j.ID, nextItemID, nextRowID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(more) > 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		run.EnumAfterPath = "deadline:children:gen"
+		run.EnumAfterRegion = ""
+	}
+	if run.EnumAfterPath == "deadline:children:gen" {
+		if budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		reqLimit := budget
+		childIDs, nextDraftID, err := tx.ScanGenerationChildrenAfter(j.ID, run.EnumAfterRegion, reqLimit)
+		if err != nil {
+			return false, err
+		}
+		for _, cid := range childIDs {
+			if _, err := tx.RequestScanChildCancel(cid); err != nil {
+				return false, err
+			}
+			fencedInspectCredit[cid] = true
+			budget--
+		}
+		if len(childIDs) > 0 {
+			run.EnumAfterRegion = nextDraftID
+		}
+		if len(childIDs) == reqLimit {
+			more, _, err := tx.ScanGenerationChildrenAfter(j.ID, nextDraftID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(more) > 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		run.EnumAfterPath = "deadline:attempts:maint"
+		run.EnumAfterRegion = ""
+	}
+	if run.EnumAfterPath == "deadline:attempts:maint" {
+		var afterItemID, activeChildID, subCursor string
+		var afterRowID int64
+		if run.EnumAfterRegion != "" {
+			parts := strings.SplitN(run.EnumAfterRegion, "\x00", 4)
+			if len(parts) >= 2 {
+				afterItemID = parts[0]
+				afterRowID, _ = strconv.ParseInt(parts[1], 10, 64)
+			}
+			if len(parts) == 4 {
+				activeChildID = parts[2]
+				subCursor = parts[3]
+			}
+		}
+		inspectMaintChild := func(cid, curSub string) (bool, error) {
+			avail := budget
+			if fencedInspectCredit[cid] && curSub == "" {
+				avail++
+			}
+			if avail <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, used, err := tx.StepScanChildInspectCancelEvidence(cid, curSub, avail)
+			if err != nil {
+				return false, err
+			}
+			charge := used
+			if fencedInspectCredit[cid] && curSub == "" {
+				delete(fencedInspectCredit, cid)
+				if charge > 0 {
+					charge--
+				}
+			}
+			budget -= charge
+			if !childDone {
+				run.EnumAfterRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10) + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			run.EnumAfterRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := inspectMaintChild(activeChildID, subCursor)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextItemID, nextRowID, err := tx.ScanMaintenanceChildrenAfter(j.ID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(childIDs) == 0 {
+				run.EnumAfterPath = "deadline:attempts:gen"
+				run.EnumAfterRegion = ""
+				break
+			}
+			cid := childIDs[0]
+			avail := budget
+			if fencedInspectCredit[cid] {
+				avail++
+			}
+			if avail <= 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			afterItemID, afterRowID = nextItemID, nextRowID
+			ok, err := inspectMaintChild(cid, "")
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		if run.EnumAfterPath == "deadline:attempts:maint" {
+			more, _, _, err := tx.ScanMaintenanceChildrenAfter(j.ID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(more) > 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			run.EnumAfterPath = "deadline:attempts:gen"
+			run.EnumAfterRegion = ""
+		}
+	}
+	if run.EnumAfterPath == "deadline:attempts:gen" {
+		var afterDraftID, activeChildID, subCursor string
+		if run.EnumAfterRegion != "" {
+			parts := strings.SplitN(run.EnumAfterRegion, "\x00", 3)
+			afterDraftID = parts[0]
+			if len(parts) == 3 {
+				activeChildID = parts[1]
+				subCursor = parts[2]
+			}
+		}
+		inspectGenChild := func(cid, curSub string) (bool, error) {
+			avail := budget
+			if fencedInspectCredit[cid] && curSub == "" {
+				avail++
+			}
+			if avail <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, used, err := tx.StepScanChildInspectCancelEvidence(cid, curSub, avail)
+			if err != nil {
+				return false, err
+			}
+			charge := used
+			if fencedInspectCredit[cid] && curSub == "" {
+				delete(fencedInspectCredit, cid)
+				if charge > 0 {
+					charge--
+				}
+			}
+			budget -= charge
+			if !childDone {
+				run.EnumAfterRegion = afterDraftID + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			run.EnumAfterRegion = afterDraftID
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := inspectGenChild(activeChildID, subCursor)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextDraftID, err := tx.ScanGenerationChildrenAfter(j.ID, afterDraftID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(childIDs) == 0 {
+				run.EnumAfterPath = "deadline:orphans"
+				run.EnumAfterRegion = ""
+				break
+			}
+			cid := childIDs[0]
+			avail := budget
+			if fencedInspectCredit[cid] {
+				avail++
+			}
+			if avail <= 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			afterDraftID = nextDraftID
+			ok, err := inspectGenChild(cid, "")
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		if run.EnumAfterPath == "deadline:attempts:gen" {
+			more, _, err := tx.ScanGenerationChildrenAfter(j.ID, afterDraftID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(more) > 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			run.EnumAfterPath = "deadline:orphans"
+			run.EnumAfterRegion = ""
+		}
+	}
+	if run.EnumAfterPath == "deadline:orphans" {
+		if budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		nextAttemptID, orphansDone, used, err := tx.StepScanCancelOrphans(j.ID, run.EnumAfterRegion, budget)
+		if err != nil {
+			return false, err
+		}
+		budget -= used
+		run.EnumAfterRegion = nextAttemptID
+		if !orphansDone {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		run.EnumAfterPath = "deadline:settle:maint"
+		run.EnumAfterRegion = ""
+	}
+	if run.EnumAfterPath == "deadline:settle:maint" || run.EnumAfterPath == "deadline:settle:gen" || run.EnumAfterPath == "deadline:orphans:release" {
+		if budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		vDone, vUsed, vErr := tx.StepScanDeadlinePinVerify(j.ID, run.EnumAfterPath, run.EnumAfterRegion, budget)
+		if vErr != nil {
+			return false, vErr
+		}
+		budget -= vUsed
+		if !vDone || budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+	}
+	if run.EnumAfterPath == "deadline:settle:maint" {
+		var afterItemID, activeChildID, subCursor string
+		var afterRowID int64
+		if run.EnumAfterRegion != "" {
+			parts := strings.SplitN(run.EnumAfterRegion, "\x00", 4)
+			if len(parts) >= 2 {
+				afterItemID = parts[0]
+				afterRowID, _ = strconv.ParseInt(parts[1], 10, 64)
+			}
+			if len(parts) == 4 {
+				activeChildID = parts[2]
+				subCursor = parts[3]
+			}
+		}
+		settleMaintChild := func(cid, curSub string) (bool, error) {
+			blocked, bErr := tx.IsScanDeadlinePinChildBlocked(j.ID, cid)
+			if bErr != nil {
+				return false, bErr
+			}
+			if blocked {
+				run.EnumAfterRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
+				budget--
+				return true, nil
+			}
+			if budget <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, used, err := tx.StepScanChildSettleAndReleasePins(cid, curSub, budget)
+			if err != nil {
+				return false, err
+			}
+			budget -= used
+			if !childDone {
+				run.EnumAfterRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10) + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			run.EnumAfterRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := settleMaintChild(activeChildID, subCursor)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextItemID, nextRowID, err := tx.ScanMaintenanceChildrenAfter(j.ID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(childIDs) == 0 {
+				run.EnumAfterPath = "deadline:settle:gen"
+				run.EnumAfterRegion = ""
+				break
+			}
+			if budget <= 0 {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			afterItemID, afterRowID = nextItemID, nextRowID
+			ok, err := settleMaintChild(childIDs[0], "")
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		if run.EnumAfterPath == "deadline:settle:maint" {
+			more, _, _, err := tx.ScanMaintenanceChildrenAfter(j.ID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(more) > 0 {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			run.EnumAfterPath = "deadline:settle:gen"
+			run.EnumAfterRegion = ""
+		}
+	}
+	if run.EnumAfterPath == "deadline:settle:gen" {
+		var afterDraftID, activeChildID, subCursor string
+		if run.EnumAfterRegion != "" {
+			parts := strings.SplitN(run.EnumAfterRegion, "\x00", 3)
+			afterDraftID = parts[0]
+			if len(parts) == 3 {
+				activeChildID = parts[1]
+				subCursor = parts[2]
+			}
+		}
+		settleGenChild := func(cid, curSub string) (bool, error) {
+			blocked, bErr := tx.IsScanDeadlinePinChildBlocked(j.ID, cid)
+			if bErr != nil {
+				return false, bErr
+			}
+			if blocked {
+				run.EnumAfterRegion = afterDraftID
+				budget--
+				return true, nil
+			}
+			if budget <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, used, err := tx.StepScanChildSettleAndReleasePins(cid, curSub, budget)
+			if err != nil {
+				return false, err
+			}
+			budget -= used
+			if !childDone {
+				run.EnumAfterRegion = afterDraftID + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			run.EnumAfterRegion = afterDraftID
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := settleGenChild(activeChildID, subCursor)
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextDraftID, err := tx.ScanGenerationChildrenAfter(j.ID, afterDraftID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(childIDs) == 0 {
+				run.EnumAfterPath = "deadline:orphans:release"
+				run.EnumAfterRegion = ""
+				break
+			}
+			if budget <= 0 {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			afterDraftID = nextDraftID
+			ok, err := settleGenChild(childIDs[0], "")
+			if err != nil {
+				return false, err
+			}
+			if !ok {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		if run.EnumAfterPath == "deadline:settle:gen" {
+			more, _, err := tx.ScanGenerationChildrenAfter(j.ID, afterDraftID, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(more) > 0 {
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+					return false, err
+				}
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			run.EnumAfterPath = "deadline:orphans:release"
+			run.EnumAfterRegion = ""
+		}
+	}
+	if run.EnumAfterPath == "deadline:orphans:release" {
+		if budget <= 0 {
+			if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+				return false, err
+			}
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		nextCur, relDone, used, err := tx.StepScanReleaseStandaloneOrphanPins(j.ID, run.EnumAfterRegion, budget)
+		if err != nil {
+			return false, err
+		}
+		budget -= used
+		run.EnumAfterRegion = nextCur
+		if !relDone {
+			if err := tx.SyncScanDeadlinePinMarker(j.ID, run.EnumAfterPath, run.EnumAfterRegion); err != nil {
+				return false, err
+			}
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		run.EnumAfterPath = "deadline:holds:cleanup"
+		run.EnumAfterRegion = ""
+	}
+	if run.EnumAfterPath == "deadline:holds:cleanup" {
+		nextHold, holdsDone, holdsUsed, err := tx.StepScanDeadlinePinHoldsCleanup(j.ID, run.EnumAfterRegion, budget)
+		if err != nil {
+			return false, err
+		}
+		budget -= holdsUsed
+		run.EnumAfterRegion = nextHold
+		if !holdsDone {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		run.EnumAfterPath = "deadline:items"
+		run.EnumAfterRegion = "0"
+	}
+
+	// Phase 2: Truly paginated keyset settlement of pre-existing job_items.
+	if run.EnumAfterPath == "deadline:items" {
+		if budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		afterOrd, _ := strconv.Atoi(run.EnumAfterRegion)
+		reqLimit := budget
+		items, err := tx.JobItems(j.ID, afterOrd, reqLimit)
+		if err != nil {
+			return false, err
+		}
+		for _, it := range items {
+			afterOrd = it.Ordinal
+			run.EnumAfterRegion = strconv.Itoa(afterOrd)
+			if it.RepairJobID != "" {
+				if _, err := tx.RequestScanChildCancel(it.RepairJobID); err != nil {
+					return false, err
+				}
+			}
+			mIntent, ok, e := tx.MaintenanceIntentByItem(j.ID, it.ItemID)
+			if e != nil {
+				return false, e
+			}
+			if ok && mIntent.JobID != "" {
+				mChild, cErr := tx.JobRow(mIntent.JobID)
+				if cErr != nil {
+					return false, cErr
+				}
+				if mChild.State != "completed" && mChild.State != "failed" && mChild.State != "cancelled" && !(mChild.State == "paused" && mChild.CancelRequested && mChild.Error == "outcome_unknown") {
+					if _, err := tx.RequestScanChildCancel(mIntent.JobID); err != nil {
+						return false, err
+					}
+					lim := budget
+					if lim < 1 {
+						lim = 1
+					}
+					_, done, used, err := tx.StepScanChildInspectCancelEvidence(mIntent.JobID, "", lim)
+					if err != nil {
+						return false, err
+					}
+					budget -= used
+					if !done {
+						run.EnumAfterPath = "deadline:attempts:maint"
+						run.EnumAfterRegion = ""
+						run.UpdatedAt = nowStr
+						return false, tx.UpdateScanRun(run)
+					}
+					lim = budget
+					if lim < 1 {
+						lim = 1
+					}
+					_, done, used, err = tx.StepScanChildSettleAndReleasePins(mIntent.JobID, "", lim)
+					if err != nil {
+						return false, err
+					}
+					budget -= used
+					if !done {
+						run.EnumAfterPath = "deadline:settle:maint"
+						run.EnumAfterRegion = ""
+						run.UpdatedAt = nowStr
+						return false, tx.UpdateScanRun(run)
+					}
+				}
+			}
+			if it.FindingID != "" {
+				if f, e := tx.Finding(it.FindingID); e == nil && f.Status == "proposed" {
+					f.Status = "blocked"
+					f.Reason = findingReason
+					f.Revision++
+					f.UpdatedAt = nowStr
+					if err := tx.PutFinding(f); err != nil {
+						return false, err
+					}
+				}
+			}
+			if it.State == "pending" || it.State == "running" {
+				it.State = itemState
+				it.Reason = itemReason
+				it.Stage = "complete"
+				it.UpdatedAt = nowStr
+				if err := tx.UpdateJobItem(it); err != nil {
+					return false, err
+				}
+			}
+			budget--
+		}
+		if len(items) == reqLimit {
+			moreItems, err := tx.JobItems(j.ID, afterOrd, 1)
+			if err != nil {
+				return false, err
+			}
+			if len(moreItems) > 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+		run.EnumAfterPath = ""
+		run.EnumAfterRegion = ""
+	}
+
+	// Phase 3: Bounded unit materialization when enumeration was not complete.
+	if !run.EnumerationComplete {
+		if budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+		used, enumDone, err := w.materializeRemainingUnitsBounded(tx, &run, itemState, itemReason, false, nowStr, budget)
+		if err != nil {
+			return false, err
+		}
+		budget -= used
+		if !enumDone || budget <= 0 {
+			run.UpdatedAt = nowStr
+			return false, tx.UpdateScanRun(run)
+		}
+	}
+
+	// Phase 4: Bounded cursor-tracked freshness unattempted marking.
+	if budget <= 0 {
+		run.UpdatedAt = nowStr
+		return false, tx.UpdateScanRun(run)
+	}
+	_, freshDone, err := markFreshnessUnattemptedBounded(tx, &run, "run_budget_exhausted", budget)
+	if err != nil {
+		return false, err
+	}
+	if !freshDone {
+		run.UpdatedAt = nowStr
+		return false, tx.UpdateScanRun(run)
+	}
+
+	if err := tx.ClearScanDeadlineRevokeReason(j.ID); err != nil {
+		return false, err
+	}
+	run.StartedAt = nil
 	run.Stage = "complete"
 	run.Report.BudgetExhausted = true
-	if err := markFreshnessUnattempted(tx, run, "", "run_budget_exhausted"); err != nil {
-		return err
-	}
 	run.Report.Semantic.Complete = false
+	run.Report.Semantic.Reason = "run_budget_exhausted"
 	run.UpdatedAt = nowStr
 	if err := tx.UpdateScanRun(run); err != nil {
-		return err
+		return false, err
 	}
-	if curJob, err := tx.Job(j.ID); err == nil && curJob.ProviderAttempts != nil && curJob.ProviderAttempts.Unknown > 0 {
-		return tx.PauseProviderJob(j.ID, "outcome_unknown")
+	if j.CancelRequested {
+		return true, tx.ConfirmStop(j.ID, j.AttemptGeneration)
 	}
-	return tx.FinishJob(j.ID, j.AttemptGeneration, "", func(tx app.WriteTx) error {
+	curJob, err := tx.Job(j.ID)
+	if err != nil {
+		return false, err
+	}
+	if curJob.ProviderAttempts != nil && curJob.ProviderAttempts.Unknown > 0 {
+		return true, tx.PauseProviderJob(j.ID, "outcome_unknown")
+	}
+	return true, tx.FinishJob(j.ID, curJob.AttemptGeneration, "", func(tx app.WriteTx) error {
 		return tx.ReleaseOwnerPins("job", j.ID)
 	})
+}
+
+func (w *Worker) exhaustRunBudget(tx app.WriteTx, j domain.Job, run domain.ScanRun, elapsedMs int64, now time.Time) error {
+	if !app.IsScanDeadlineFenced(run) || run.Stage == "complete" {
+		if err := w.fenceRunBudget(tx, &run, elapsedMs, now); err != nil {
+			return err
+		}
+	}
+	_, err := w.stepExhaustRunBudgetBounded(tx, j, run, now)
+	return err
 }
 
 func (w *Worker) revokeRunAuthority(tx app.WriteTx, j domain.Job, run domain.ScanRun, reason string, now time.Time) error {
 	nowStr := now.Format(time.RFC3339Nano)
 	if err := w.cancelActiveRepairChildren(tx, j.ID, reason, nowStr); err != nil {
+		return err
+	}
+	if err := tx.HandoffInterruptedScanDeadlinePins(j.ID); err != nil {
 		return err
 	}
 	if err := w.materializeRemainingUnitsAs(tx, &run, "blocked", reason, false, nowStr); err != nil {
@@ -282,6 +1272,10 @@ func (w *Worker) revokeRunAuthority(tx app.WriteTx, j domain.Job, run domain.Sca
 			}
 		}
 	}
+	run.ElapsedMs = app.FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, now)
+	run.StartedAt = nil
+	run.EnumAfterPath = ""
+	run.EnumAfterRegion = ""
 	run.Stage = "complete"
 	run.UpdatedAt = nowStr
 	if err := tx.UpdateScanRun(run); err != nil {
@@ -468,6 +1462,119 @@ func (w *Worker) materializeVersionRemainder(tx app.WriteTx, run *domain.ScanRun
 	cv.EntryAfterPath = ""
 	cv.SourceAfterIdx = 0
 	return tx.UpdateScanCapturedVersion(*cv)
+}
+
+func (w *Worker) materializeRemainingUnitsBounded(tx app.WriteTx, run *domain.ScanRun, state, reason string, purged bool, nowStr string, budget int) (int, bool, error) {
+	if run.EnumerationComplete {
+		return 0, true, nil
+	}
+	cvs, err := tx.ScanCapturedVersions(run.JobID, run.EnumVersionOrdinal, 16)
+	if err != nil {
+		return 0, false, err
+	}
+	if len(cvs) == 0 {
+		run.EnumerationComplete = true
+		run.EnumVersionOrdinal = 0
+		run.EnumAfterPath = ""
+		run.EnumAfterRegion = ""
+		return 0, true, nil
+	}
+	usedTotal := 0
+	for i := range cvs {
+		if budget <= 0 {
+			break
+		}
+		cv := cvs[i]
+		used, done, err := w.materializeVersionRemainderBounded(tx, run, &cv, state, reason, purged, nowStr, budget)
+		if err != nil {
+			return usedTotal, false, err
+		}
+		usedTotal += used
+		budget -= used
+		if done {
+			run.EnumVersionOrdinal = cv.VersionOrdinal
+		} else {
+			break
+		}
+	}
+	rem, err := tx.ScanCapturedVersions(run.JobID, run.EnumVersionOrdinal, 1)
+	if err != nil {
+		return usedTotal, false, err
+	}
+	if len(rem) == 0 {
+		run.EnumerationComplete = true
+		run.EnumVersionOrdinal = 0
+		run.EnumAfterPath = ""
+		run.EnumAfterRegion = ""
+		return usedTotal, true, nil
+	}
+	return usedTotal, false, nil
+}
+
+func (w *Worker) materializeVersionRemainderBounded(tx app.WriteTx, run *domain.ScanRun, cv *domain.ScanCapturedVersion, state, reason string, purged bool, nowStr string, budget int) (int, bool, error) {
+	if cv.MaterializedUnits >= cv.UnitCount {
+		if cv.EnumState != "complete" && cv.EnumState != "purged" {
+			cv.EnumState = "complete"
+			if err := tx.UpdateScanCapturedVersion(*cv); err != nil {
+				return 0, false, err
+			}
+		}
+		return 0, true, nil
+	}
+	detail := []byte("{}")
+	if purged || cv.EnumState == "purged" || reason == "document_purged" {
+		detail = []byte(`{"purged":true}`)
+	}
+	used := 0
+	for cv.MaterializedUnits < cv.UnitCount && budget > 0 {
+		idx := cv.MaterializedUnits
+		ord := run.NextItemOrdinal
+		run.NextItemOrdinal++
+		itemState := state
+		itemReason := reason
+		if cv.ExclusionReason != "" {
+			itemState = "skipped"
+			itemReason = cv.ExclusionReason
+		}
+		uk := w.unitKindAtOffset(*cv, idx)
+		item := domain.JobItem{
+			JobID:       run.JobID,
+			ItemID:      fmt.Sprintf("item-%06d", ord),
+			Ordinal:     ord,
+			UnitKind:    uk,
+			ProjectID:   cv.ProjectID,
+			DocumentID:  cv.DocumentID,
+			VersionID:   cv.VersionID,
+			TargetSetID: cv.TargetSetID,
+			Stage:       "complete",
+			State:       itemState,
+			Reason:      itemReason,
+			Detail:      detail,
+			UpdatedAt:   nowStr,
+		}
+		if err := tx.PutJobItem(item); err != nil {
+			return used, false, err
+		}
+		cv.MaterializedUnits++
+		used++
+		budget--
+	}
+	done := cv.MaterializedUnits >= cv.UnitCount
+	if done {
+		if purged || cv.EnumState == "purged" || reason == "document_purged" || cv.ExclusionReason == "document_purged" {
+			cv.EnumState = "purged"
+		} else {
+			cv.EnumState = "complete"
+		}
+		cv.EnumAfterPath = ""
+		cv.EnumAfterRegion = ""
+		cv.EntryAfterPath = ""
+		cv.SourceAfterIdx = 0
+	}
+	if err := tx.UpdateScanCapturedVersion(*cv); err != nil {
+		return used, false, err
+	}
+	return used, done, nil
 }
 
 func (w *Worker) unitKindAtOffset(cv domain.ScanCapturedVersion, idx int) string {

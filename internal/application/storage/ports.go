@@ -120,6 +120,7 @@ type WriteTx interface {
 	PutPairing(domain.Pairing) error
 	AuthAudit(string, string, string) error
 	Job(string) (domain.Job, error)
+	JobRow(string) (domain.Job, error)
 	Jobs() ([]domain.Job, error)
 
 	Scope(string) (domain.ScopeState, error)
@@ -237,6 +238,7 @@ type AssessmentTx interface {
 	PutAssessment(domain.Assessment, []domain.AssessmentUnit) error
 	AssessmentsByVersion(string, string, string, int) ([]domain.Assessment, error)
 	CoverageSetsByVersion(string, string) ([]domain.CoverageSet, error)
+	CoverageSetsByVersionAfter(string, string, int) ([]domain.CoverageSet, error)
 	LatestAssessmentUnit(string, string, domain.RequiredUnit) (domain.AssessmentUnit, bool, error)
 	ClearAssessmentTriggers(domain.Assessment) error
 	FreshnessIntent(string, string) (domain.MaintenanceIntent, bool, error)
@@ -301,6 +303,24 @@ type ScanTx interface {
 	PauseMaintenanceCapture(jobID, reason string, limitations []domain.MaintenanceLimitation) error
 	RecordPreparedMaintenanceOutput(jobID, attemptID string, outputJSON json.RawMessage) error
 	ScanProviderAttemptCount(scanJobID, excludeAttemptID string) (int, error)
+	ScanMaintenanceChildrenAfter(scanJobID, afterItemID string, afterRowID int64, limit int) ([]string, string, int64, error)
+	ScanGenerationChildrenAfter(scanJobID, afterDraftID string, limit int) ([]string, string, error)
+	RequestScanChildCancel(jobID string) (domain.Job, error)
+	StepScanChildInspectCancelEvidence(jobID, subCursor string, limit int) (nextSubCursor string, done bool, used int, err error)
+	StepScanCancelOrphans(scanJobID, afterAttemptID string, limit int) (nextAttemptID string, done bool, used int, err error)
+	StepScanChildSettleAndReleasePins(jobID, subCursor string, limit int) (nextSubCursor string, done bool, used int, err error)
+	StepScanReleaseStandaloneOrphanPins(scanJobID, cursor string, limit int) (nextCursor string, done bool, used int, err error)
+	HandoffInterruptedScanDeadlinePins(scanJobID string) error
+	StepScanDeadlinePinHandoff(afterScanJobID string, limit int) (nextScanJobID string, stepped bool, err error)
+	SetScanDeadlineRevokeReason(scanJobID, reason string) error
+	ScanDeadlineRevokeReason(scanJobID string) (string, error)
+	ClearScanDeadlineRevokeReason(scanJobID string) error
+	StepScanDeadlinePinVerify(scanJobID, path, region string, limit int) (done bool, used int, err error)
+	SyncScanDeadlinePinMarker(scanJobID, path, region string) error
+	IsScanDeadlinePinChildBlocked(scanJobID, childJobID string) (bool, error)
+	StepScanDeadlinePinHoldsCleanup(scanJobID, afterHoldID string, limit int) (nextHoldID string, done bool, used int, err error)
+	ScanDeadlineCandidates(afterJobID string, limit int) ([]domain.Job, error)
+	FinalizeExhaustedScanAfterReconcile(scanJobID string, expectedGeneration int64) error
 	ScanSearchText(versionID, pagePath, regionID string) (title string, headings []string, terms []string, body string, err error)
 	ScanCandidateUnits(scanJobID, focalVersionID, focalPagePath, focalRegionID string, terms, sourcePaths []string, limit int) (units []domain.CandidateTarget, skipped int, err error)
 	UpsertMaintenanceSchedule(s domain.MaintenanceScheduleState) error

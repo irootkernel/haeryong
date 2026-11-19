@@ -15,6 +15,7 @@ import (
 )
 
 type providerFake struct {
+	localClosed          bool
 	preparationError     error
 	preparationReason    string
 	before               func()
@@ -39,10 +40,10 @@ func (d *providerFake) Execute(ctx context.Context, a domain.ProviderAttempt, in
 		d.before()
 	}
 	if d.preparationError != nil {
-		return work.ProviderOutcome{Reason: d.preparationReason}, d.preparationError
+		return work.ProviderOutcome{LocalClosed: d.localClosed, Reason: d.preparationReason}, d.preparationError
 	}
 	if e := send(); e != nil {
-		return work.ProviderOutcome{}, e
+		return work.ProviderOutcome{LocalClosed: d.localClosed}, e
 	}
 	d.calls++
 	for i := range inputs {
@@ -61,17 +62,17 @@ func (d *providerFake) Execute(ctx context.Context, a domain.ProviderAttempt, in
 		observed = nil
 	}
 	if e := observe(work.ProviderProgress{RequestID: requestID, SessionID: sessionID, Observed: observed}); e != nil {
-		return work.ProviderOutcome{}, e
+		return work.ProviderOutcome{LocalClosed: d.localClosed}, e
 	}
 	if d.afterProgress != nil {
 		if e := d.afterProgress(); e != nil {
-			return work.ProviderOutcome{}, e
+			return work.ProviderOutcome{LocalClosed: d.localClosed}, e
 		}
 	}
 	if d.failure {
-		return work.ProviderOutcome{State: "outcome_unknown", RequestID: requestID, SessionID: sessionID, Observed: inputs, Reason: "transport_unknown"}, nil
+		return work.ProviderOutcome{LocalClosed: d.localClosed, State: "outcome_unknown", RequestID: requestID, SessionID: sessionID, Observed: inputs, Reason: "transport_unknown"}, nil
 	}
-	return work.ProviderOutcome{State: "result_saved", CompletionObserved: !d.withoutCompletion, RequestID: requestID, SessionID: sessionID, Observed: inputs, Body: io.NopCloser(strings.NewReader("complete fake provider output"))}, nil
+	return work.ProviderOutcome{LocalClosed: d.localClosed, State: "result_saved", CompletionObserved: !d.withoutCompletion, RequestID: requestID, SessionID: sessionID, Observed: inputs, Body: io.NopCloser(strings.NewReader("complete fake provider output"))}, nil
 }
 func (d *providerFake) Cancel(context.Context, domain.ProviderAttempt) error {
 	if d.cancels.Add(1) == 1 && d.cancelled != nil {
@@ -83,9 +84,9 @@ func (d *providerFake) Reconcile(_ context.Context, _ domain.ProviderAttempt, ou
 	d.outputAllowed = outputAllowed
 	d.lookups++
 	if d.reconciled != "" {
-		return work.ProviderOutcome{State: d.reconciled, CompletionObserved: d.completionObserved, Reason: "cancel_confirmed", Body: d.reconciledBody}, nil
+		return work.ProviderOutcome{LocalClosed: d.localClosed, State: d.reconciled, CompletionObserved: d.completionObserved, Reason: "cancel_confirmed", Body: d.reconciledBody}, nil
 	}
-	return work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown"}, nil
+	return work.ProviderOutcome{LocalClosed: d.localClosed, State: "outcome_unknown", Reason: "transport_unknown"}, nil
 }
 
 var _ = It("PA14 cancelled uncertain work performs explicit reconciliation without new execution", Label("persistence"), func() {

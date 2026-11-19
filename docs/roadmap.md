@@ -122,6 +122,27 @@ surfaces, focused/client/common-gate checks (`15/15` native commands exit `0`,
 `T00902` E2E in `193.7s` on the frozen `T02-RESULT-C03` source, distinct from
 the subsequent factual-only documentation overlay), four-role independent
 confirmation, `6/6` original Task Goal `achieved` assessment and preserved
-historical failures/limits. The normal `TASK-009-02` completion commit and
-native finalization precede `TASK-009-03`; `TASK-009-03` through `TASK-009-06`,
-the Stage C exit gate and Master's overall Epic acceptance remain future.
+historical failures/limits. The normal `TASK-009-02` completion commit at
+`e46dd6ae4a4df70e2bd5e2a568a5509a6b9eb42c` and native finalization preceded
+`TASK-009-03`. [TASK-009-03](tasks/EPIC-009/TASK-009-03.md) is `done` under
+delegated member acceptance on base `e46dd6ae4a4df70e2bd5e2a568a5509a6b9eb42c`
+at SQLite schema revision 28 (zero DDL migration; accepted `C08`
+`sha256:02029cbf…` over tested `C07` `sha256:9304b301…`, with `C08`
+documentation integrity separately verified and all `1,424` non-overlay product
+and test inputs identical to `C07`); [scan AI budget evidence](testing/scan-ai-budgets.md)
+records three-lane `ProviderCoordinator` isolation (`X12`), dispatched-only
+attempt accounting, bounded `<= 64`-unit elapsed-deadline child-cancellation and
+pin-handoff slices, narrowed elapsed-fenced cancel `tx.JobRow` visibility,
+exhausted-parent `reconcile_only` settlement, honest unknown-usage and
+incomplete-coverage reporting, the passing `C07` 5-stage/15-command canonical
+common gate (`1,637` Go cases including `1,308` mandatory persistence once and
+`375` Python cases including `T00903` in `72.464s`), `C07` focused `-race`
+`6/6`, controlled native Wails `15/15`, and unchanged-source Chrome retry pass
+(with the first `C07` Chrome HTTP 409/Reader timeout and earlier common failures
+preserved, Chrome cause/frequency unestablished), four passed scoped affected
+assessments, and independent original Task Goal `6/6` `achieved` (`TE`'s
+`O-C05-1` fenced-cancel part satisfied; current restrictions on the unfenced
+path belong to `TASK-009-04`). The verified local `TASK-009-03` completion
+commit and native handoff precede `TASK-009-04` (neither is asserted as executed
+now); `TASK-009-04` through `TASK-009-06`, the Stage C exit gate, and Master's
+overall Epic acceptance remain future.

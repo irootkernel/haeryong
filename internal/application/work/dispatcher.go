@@ -50,6 +50,9 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 		PollSchedules(context.Context) error
 		StopSchedules() error
 	})
+	deadlinePhases, _ := d.Scans.(interface {
+		PollScanDeadlines(context.Context) error
+	})
 	if schedulePhases != nil {
 		defer func() { result = errors.Join(result, schedulePhases.StopSchedules()) }()
 	}
@@ -75,6 +78,14 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 		}
 		if schedulePhases != nil {
 			if err := schedulePhases.PollSchedules(ctx); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+		}
+		if deadlinePhases != nil {
+			if err := deadlinePhases.PollScanDeadlines(ctx); err != nil {
 				if ctx.Err() != nil {
 					return nil
 				}

@@ -30,7 +30,7 @@ func (t *writeTx) SaveScanReportSnapshot(jobID string, report domain.ScanReport)
 // reservations or a count inferred from job/draft state. Proven pre-dispatch
 // cancellations are excluded exactly as in the existing automatic budget read.
 func (t *writeTx) MaintenanceAttempts(scan string) (map[string]string, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT a.attempt_id,coalesce(g.admission_kind,'scan_policy') FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id LEFT JOIN finding_generations g ON g.job_id=j.job_id WHERE (g.scan_job_id=? OR (j.kind='maintenance' AND j.parent_id=?)) AND NOT(a.state='cancelled' AND a.reason='cancel_before_dispatch' AND a.may_have_dispatched=0) ORDER BY a.attempt_id`, scan, scan)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT a.attempt_id,coalesce(g.admission_kind,'scan_policy') FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id LEFT JOIN finding_generations g ON g.job_id=j.job_id WHERE (g.scan_job_id=? OR (j.kind='maintenance' AND j.parent_id=?)) AND a.may_have_dispatched=1 UNION SELECT o.attempt_id,coalesce(g.admission_kind,'scan_policy') FROM provider_orphans o LEFT JOIN jobs j ON j.job_id=json_extract(o.value,'$.job_id') OR o.attempt_id IN (SELECT prior_attempt_id FROM provider_linked_retry_authorizations lr WHERE lr.job_id=j.job_id AND lr.decision='reconcile_only') LEFT JOIN finding_generations g ON g.job_id=j.job_id WHERE (g.scan_job_id=? OR (j.kind='maintenance' AND j.parent_id=?)) AND (coalesce(json_extract(o.value,'$.may_have_dispatched'),1)!=0 OR o.state IN ('dispatching','running','outcome_unknown')) ORDER BY 1`, scan, scan, scan, scan)
 	if err != nil {
 		return nil, err
 	}

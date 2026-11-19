@@ -820,7 +820,7 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 			_ = json.Unmarshal(data.Data, &data)
 		}
 		if data.JobID != "" {
-			job, err := tx.Job(data.JobID)
+			job, err := jobForRequestVisibility(tx, r, data.JobID)
 			if err != nil {
 				return err
 			}
@@ -1231,7 +1231,7 @@ func visibleRequest(tx app.WriteTx, r domain.Request) error {
 		return nil
 	}
 	if parts[2] == "jobs" && len(parts) > 3 {
-		j, err := tx.Job(parts[3])
+		j, err := jobForRequestVisibility(tx, r, parts[3])
 		if err != nil {
 			return err
 		}
@@ -1264,6 +1264,19 @@ func visibleRequest(tx app.WriteTx, r domain.Request) error {
 	return nil
 }
 func visibleUploadTarget(tx app.WriteTx, raw []byte) error { return app.AuthorizeTarget(tx, raw) }
+
+func jobForRequestVisibility(tx app.WriteTx, r domain.Request, jobID string) (domain.Job, error) {
+	if jobID != "" && r.Method == "POST" && r.Target == "/api/v1/jobs/"+jobID+"/cancel" {
+		run, err := tx.ScanRun(jobID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return domain.Job{}, err
+		}
+		if err == nil && app.IsScanDeadlineFenced(run) && run.Stage != "complete" {
+			return tx.JobRow(jobID)
+		}
+	}
+	return tx.Job(jobID)
+}
 
 func visibleJob(tx app.WriteTx, j domain.Job) error {
 	if j.Kind == "local_authoring" {

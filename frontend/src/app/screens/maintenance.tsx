@@ -69,7 +69,7 @@ function MaintenanceSelection({ controller, jobId }: { controller: ShellControll
       <p className="muted-code">작업 {jobId}</p>
       {snap.jobLoading && <p role="status">작업을 확인하는 중…</p>}
       {snap.jobError && <p role="alert">작업 확인 실패: {snap.jobError} — 이전에 확인된 상태가 있으면 유지합니다.</p>}
-      {snap.job && <JobReport job={snap.job} />}
+      {snap.job && <JobReport job={snap.job} controller={controller} onChanged={() => model.refresh()} />}
       <section aria-label="전체 스캔 보고서"><h2>캡처된 실행 기록과 현재 집계</h2>
         {snap.reportLoading&&<p role="status">현재 보고서 확인 중…</p>}{snap.reportError&&<p role="alert">{snap.reportError} · 앞선 확인 기록을 유지합니다.</p>}
         {snap.report?<><h3>실행 당시 기록 · {snap.report.snapshot_basis.kind}</h3><p>시각 {snap.report.snapshot_basis.as_of??"측정 시각 없음"} · run revision {snap.report.snapshot_basis.run_revision}</p><p>미측정 과거 값은 측정된 0이 아닙니다.</p><ScheduleTriggerSection trigger={snap.report.run_snapshot.schedule_trigger} coalescedTriggers={snap.report.run_snapshot.coalesced_triggers}/><RecordFields value={snap.report.snapshot_basis.metric_known} fields={Object.keys(snap.report.snapshot_basis.metric_known)}/><RecordFields value={snap.report.run_snapshot} fields={Object.keys(snap.report.run_snapshot)}/>
@@ -155,11 +155,74 @@ function ScheduleTriggerSection({ trigger, coalescedTriggers }: { trigger: unkno
   </div>;
 }
 
-function JobReport({ job }: { job: JobView }) {
+const SCAN_REASON_LABELS: Record<string, string> = {
+  run_budget_exhausted: "실행 시간 예산 소진 (run_budget_exhausted)",
+  provider_attempt_budget_exhausted: "AI 호출 횟수 예산 소진 (provider_attempt_budget_exhausted)",
+  quota_exhausted: "제공자 할당량 소진 (quota_exhausted)",
+  provider_budget_exhausted: "제공자 예산 소진 (provider_budget_exhausted)",
+  usage_not_allowed: "제공자 사용 허용 안 됨 (usage_not_allowed)",
+  provider_unavailable: "제공자 사용 불가 (provider_unavailable)",
+  structural_or_source_blocked: "구조 또는 소스 차단 (structural_or_source_blocked)",
+  auth_required: "제공자 인증 필요 — 일시 정지 (auth_required)",
+  provider_rate_limited: "제공자 속도 제한 — 일시 정지 (provider_rate_limited)",
+  outcome_unknown: "외부 AI 호출 결과 미확정 — 정산 확인 필요 (outcome_unknown)",
+  saved_result_requires_continuation: "저장된 AI 결과 계속 적용 필요 (saved_result_requires_continuation)",
+  reconciliation_required: "제공자 정산 확인 필요 (reconciliation_required)",
+  authority_reconciliation_required: "권한/정책 변경 후 확인 필요 (authority_reconciliation_required)",
+  incomplete_semantic_coverage: "의미 평가 미완료 (incomplete_semantic_coverage)",
+  semantic_assessment_not_run: "의미 평가 미실행 (semantic_assessment_not_run)",
+};
+
+function formatScanReason(reason: unknown): string {
+  if (typeof reason !== "string" || !reason) return "기록 없음";
+  return SCAN_REASON_LABELS[reason] ?? reason;
+}
+
+function JobReport({ job, controller, onChanged }: { job: JobView; controller: ShellController; onChanged(): Promise<void> }) {
   const context = scanContext(job);
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const semantic = context ? object(context.report.semantic) : null;
+  const effPolicy = context ? object(context.report.effective_policy) : null;
+  const budgetExhausted = Boolean(context?.report.budget_exhausted);
+  const semReason = typeof semantic?.reason === "string" ? semantic.reason : "";
+  const unknownCount = job.provider_attempts?.unknown ?? 0;
+  const isOwner = controller.state.session?.scope.kind === "owner";
+  const canResume = isOwner && Boolean(controller.client.jobResume) && (job.state === "paused" || job.state === "interrupted" || unknownCount > 0);
+  const runResume = async (decision: "reconcile_only" | "continue" | "retry") => {
+    if (!job.etag || typeof job.attempt_generation !== "number") return;
+    try {
+      controller.requireVerifiedDispatch(controller.captureDispatchAuthority());
+      setResumeBusy(true);
+      setResumeError(null);
+      await controller.client.jobResume(job.job_id, decision, job.attempt_generation, job.etag, crypto.randomUUID());
+      await onChanged();
+    } catch (error) {
+      setResumeError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setResumeBusy(false);
+    }
+  };
   return <section aria-label="실제 스캔 진행 및 캡처 정책">
-    <p>상태 {job.state} · 작업 revision {job.revision}{job.cancel_requested && " · 취소 요청됨"}{job.error && ` · ${job.error}`}</p>
+    <p>상태 {job.state} · 작업 revision {job.revision}{job.cancel_requested && " · 취소 요청됨"}{job.error && ` · ${job.error} (${formatScanReason(job.error)})`}</p>
     {!context ? <p>스캔 보고서의 상세 형식을 확인할 수 없습니다. 작업 상태를 완전한 의미 평가로 추정하지 않습니다.</p> : <>
+      <div data-testid="scan-ai-budget-summary">
+        <p>
+          예산 및 AI 실행 요약: budget_exhausted=<code>{String(budgetExhausted)}</code>
+          {" · "}의미 평가 사유=<span>{formatScanReason(semReason)}</span>
+          {" · "}발송된 AI 호출(provider_attempts)=<code>{String(context.report.provider_attempts ?? 0)}</code>
+          {" / "}호출 한도(max_provider_attempts_per_run)=<code>{String(effPolicy?.max_provider_attempts_per_run ?? "미지정")}</code>
+          {" · "}실행 시간 한도(max_run_seconds)=<code>{String(effPolicy?.max_run_seconds ?? "미지정")}</code>
+          {" · "}동시 AI 작업 한도(max_concurrent_ai_jobs)=<code>{String(effPolicy?.max_concurrent_ai_jobs ?? "미지정")}</code>
+          {unknownCount > 0 && <> · 미확정 외부 호출(unknown)=<code>{String(unknownCount)}</code> (정산 전까지 호출 예산에 포함)</>}
+        </p>
+      </div>
+      {canResume && <div className="form-row" data-testid="scan-job-resume-controls">
+        <button type="button" data-testid="scan-job-resume-reconcile" disabled={resumeBusy} onClick={() => { void runResume("reconcile_only"); }}>정산 확인만 수행 (reconcile_only)</button>
+        {job.state === "paused" && !budgetExhausted && <button type="button" data-testid="scan-job-resume-continue" disabled={resumeBusy} onClick={() => { void runResume("continue"); }}>계속 진행 (continue)</button>}
+        {job.state === "paused" && !budgetExhausted && <button type="button" data-testid="scan-job-resume-retry" disabled={resumeBusy} onClick={() => { void runResume("retry"); }}>재시도 (retry)</button>}
+      </div>}
+      {resumeError && <p role="alert" data-testid="scan-job-resume-error">{resumeError}</p>}
       <ScheduleTriggerSection trigger={context.scheduleTrigger} coalescedTriggers={context.coalescedTriggers} />
       <RecordFields value={context.report} fields={["stage", "enumeration_complete", ...(context.scheduleTrigger ? ["schedule_trigger"] : []), ...(context.coalescedTriggers.length > 0 ? ["coalesced_triggers"] : []), "captured", "structural", "semantic", "inspected_candidate_relations", "overlays", "drafts", "outdated_units", "findings", "provider_attempts", "config_revision", "permissions_revisions"]} />
       <p className="muted">구조 검사·후보 검사·의미 평가·게시된 평가는 별도입니다. 작업의 assessed/eligible 및 complete는 현재 적용된 버전 전체 정렬 판정이 아닙니다.</p>

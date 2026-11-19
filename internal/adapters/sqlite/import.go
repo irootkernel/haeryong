@@ -401,18 +401,22 @@ func (t *writeTx) FinalizeImport(i domain.ImportIntent, v domain.Version) error 
 	return nil
 }
 func (t *writeTx) WorkJobs(limit int) ([]domain.Job, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM (SELECT job_id,kind,row_number() OVER (PARTITION BY kind ORDER BY (state='paused'),job_id) AS turn FROM jobs WHERE NOT EXISTS (SELECT 1 FROM resource_revisions hold WHERE hold.resource_kind='restore_job_hold' AND hold.resource_id=jobs.job_id) AND ((kind IN ('generation','question','maintenance') AND (state IN ('queued','interrupted','cancelling','reconciling','running') OR (kind='maintenance' AND state='paused' AND error='source_capture_pending' AND cancel_requested=0) OR EXISTS(SELECT 1 FROM provider_reconcile_intents pr WHERE pr.job_id=jobs.job_id AND pr.state='pending'))) OR (kind IN ('upload_seal','import') AND state IN ('queued','interrupted','cancelling')) OR (kind IN ('backup','export','scan') AND state IN ('queued','interrupted','cancelling','running')) OR (kind='lifecycle' AND EXISTS(SELECT 1 FROM purge_intents pi WHERE pi.job_id=jobs.job_id AND (jobs.state IN('queued','interrupted','running') OR (jobs.state='paused' AND (COALESCE(julianday(json_extract(pi.value,'$.next_retry_at')),0)<=julianday('now') OR julianday(json_extract(pi.value,'$.next_retry_at'))>julianday('now','+61 seconds')))))) OR (kind='derived_index' AND state IN ('queued','interrupted','cancelling','running','paused'))) AND (cancel_requested=1 OR NOT EXISTS (SELECT 1 FROM derived_work r WHERE r.job_id=jobs.job_id AND r.work_kind='references' AND (NOT EXISTS(SELECT 1 FROM reference_materializations m WHERE m.job_id=r.job_id) OR EXISTS (SELECT 1 FROM derived_work s JOIN jobs sj ON sj.job_id=s.job_id WHERE s.version_id=r.version_id AND s.work_kind='search' AND s.extractor_revision=? AND sj.state NOT IN ('completed','failed','cancelled'))))) AND (kind!='scan' OR NOT EXISTS (SELECT 1 FROM jobs mc WHERE mc.parent_id=jobs.job_id AND mc.kind='maintenance' AND (mc.state IN ('queued','interrupted','cancelling','reconciling','running') OR (mc.state='paused' AND mc.error='source_capture_pending' AND mc.cancel_requested=0) OR EXISTS(SELECT 1 FROM provider_reconcile_intents pr WHERE pr.job_id=mc.job_id AND pr.state='pending'))))) ORDER BY turn,kind,job_id LIMIT ?`, domain.SearchExtractorRevision, batch(limit))
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT job_id,deadline_scan FROM (SELECT job_id,kind,CASE WHEN kind='scan' AND EXISTS(SELECT 1 FROM scan_runs sr WHERE sr.job_id=jobs.job_id AND coalesce(json_extract(sr.report,'$.budget_exhausted'),0)!=0 AND coalesce(json_extract(sr.report,'$.semantic.reason'),'')='run_budget_exhausted' AND sr.stage!='complete' AND sr.started_at IS NULL) THEN 1 ELSE 0 END AS deadline_scan,row_number() OVER (PARTITION BY kind ORDER BY (state='paused'),job_id) AS turn FROM jobs WHERE NOT EXISTS (SELECT 1 FROM resource_revisions hold WHERE hold.resource_kind='restore_job_hold' AND hold.resource_id=jobs.job_id) AND ((kind IN ('generation','question','maintenance') AND (state IN ('queued','interrupted','cancelling','reconciling','running') OR (kind='maintenance' AND state='paused' AND error='source_capture_pending' AND cancel_requested=0) OR EXISTS(SELECT 1 FROM provider_reconcile_intents pr WHERE pr.job_id=jobs.job_id AND pr.state='pending')) AND NOT (kind IN ('maintenance','generation') AND NOT EXISTS(SELECT 1 FROM provider_reconcile_intents pr WHERE pr.job_id=jobs.job_id AND pr.state='pending') AND EXISTS(SELECT 1 FROM scan_runs sr JOIN jobs pj ON pj.job_id=sr.job_id WHERE sr.job_id=CASE jobs.kind WHEN 'maintenance' THEN jobs.parent_id WHEN 'generation' THEN (SELECT fg.scan_job_id FROM finding_generations fg WHERE fg.job_id=jobs.job_id AND fg.admission_kind='scan_policy') ELSE '' END AND pj.state IN ('running','interrupted','queued','cancelling') AND NOT EXISTS(SELECT 1 FROM resource_revisions hold WHERE hold.resource_kind='restore_job_hold' AND hold.resource_id=pj.job_id) AND coalesce(json_extract(sr.report,'$.budget_exhausted'),0)!=0 AND coalesce(json_extract(sr.report,'$.semantic.reason'),'')='run_budget_exhausted' AND sr.stage!='complete' AND sr.started_at IS NULL))) OR (kind IN ('upload_seal','import') AND state IN ('queued','interrupted','cancelling')) OR (kind IN ('backup','export','scan') AND state IN ('queued','interrupted','cancelling','running')) OR (kind='lifecycle' AND EXISTS(SELECT 1 FROM purge_intents pi WHERE pi.job_id=jobs.job_id AND (jobs.state IN('queued','interrupted','running') OR (jobs.state='paused' AND (COALESCE(julianday(json_extract(pi.value,'$.next_retry_at')),0)<=julianday('now') OR julianday(json_extract(pi.value,'$.next_retry_at'))>julianday('now','+61 seconds')))))) OR (kind='derived_index' AND state IN ('queued','interrupted','cancelling','running','paused'))) AND (cancel_requested=1 OR NOT EXISTS (SELECT 1 FROM derived_work r WHERE r.job_id=jobs.job_id AND r.work_kind='references' AND (NOT EXISTS(SELECT 1 FROM reference_materializations m WHERE m.job_id=r.job_id) OR EXISTS (SELECT 1 FROM derived_work s JOIN jobs sj ON sj.job_id=s.job_id WHERE s.version_id=r.version_id AND s.work_kind='search' AND s.extractor_revision=? AND sj.state NOT IN ('completed','failed','cancelled'))))) AND (kind!='scan' OR EXISTS(SELECT 1 FROM scan_runs sr WHERE sr.job_id=jobs.job_id AND coalesce(json_extract(sr.report,'$.budget_exhausted'),0)!=0 AND coalesce(json_extract(sr.report,'$.semantic.reason'),'')='run_budget_exhausted' AND sr.stage!='complete' AND sr.started_at IS NULL) OR NOT EXISTS (SELECT 1 FROM jobs mc WHERE mc.parent_id=jobs.job_id AND mc.kind='maintenance' AND (mc.state IN ('queued','interrupted','cancelling','reconciling','running') OR (mc.state='paused' AND mc.error='source_capture_pending' AND mc.cancel_requested=0) OR EXISTS(SELECT 1 FROM provider_reconcile_intents pr WHERE pr.job_id=mc.job_id AND pr.state='pending'))))) ORDER BY turn,kind,job_id LIMIT ?`, domain.SearchExtractorRevision, batch(limit))
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	type selectedWorkJob struct {
+		id           string
+		deadlineScan int
+	}
+	var selected []selectedWorkJob
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var s selectedWorkJob
+		if err := rows.Scan(&s.id, &s.deadlineScan); err != nil {
 			rows.Close()
 			return nil, err
 		}
-		ids = append(ids, id)
+		selected = append(selected, s)
 	}
 	err = rows.Err()
 	rows.Close()
@@ -420,8 +424,13 @@ func (t *writeTx) WorkJobs(limit int) ([]domain.Job, error) {
 		return nil, err
 	}
 	out := []domain.Job{}
-	for _, id := range ids {
-		j, err := t.Job(id)
+	for _, s := range selected {
+		var j domain.Job
+		if s.deadlineScan != 0 {
+			j, err = t.JobRow(s.id)
+		} else {
+			j, err = t.Job(s.id)
+		}
 		if err != nil {
 			return nil, err
 		}

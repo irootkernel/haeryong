@@ -96,8 +96,25 @@ on the frozen `T02-RESULT-C03` source, distinct from the subsequent factual-only
 documentation overlay), four-role independent confirmation, `6/6` original Task
 Goal `achieved` assessment and preserved historical failures/limits are recorded
 in [scheduled configuration evidence](../testing/scheduled-configuration.md#task-009-02-durable-schedules-and-missed-run-coalescing).
-Its normal completion commit and native finalization precede `TASK-009-03`;
-`TASK-009-03` through `TASK-009-06`, Stage C and Master's overall Epic
+Its normal completion commit at `e46dd6ae4a4df70e2bd5e2a568a5509a6b9eb42c` and
+native finalization preceded `TASK-009-03`.
+[TASK-009-03](EPIC-009/TASK-009-03.md) is `done` under delegated member
+acceptance on base `e46dd6ae4a4df70e2bd5e2a568a5509a6b9eb42c` at SQLite schema
+revision 28 (zero DDL migration; accepted `C08` `sha256:02029cbf…` over tested
+`C07` `sha256:9304b301…`, with `C08` documentation integrity separately verified
+and all `1,424` non-overlay product and test inputs identical to `C07`).
+[Scan AI budget evidence](../testing/scan-ai-budgets.md) records the passing
+authoritative `C07` 5-stage/15-command canonical `make test KEEP_GOING=1` common
+gate (`1,637` Go cases including `1,308` mandatory persistence once and `375`
+Python cases including `T00903` in `72.464s`), `C07` focused `-race` `6/6`,
+controlled native Wails `15/15`, and unchanged-source headless Chrome retry pass
+(with the first `C07` Chrome HTTP 409/Reader timeout and earlier common failures
+preserved, Chrome cause/frequency unestablished), four passed scoped affected
+assessments, and independent original Task Goal `6/6` `achieved` (`TE`'s
+`O-C05-1` fenced-cancel part satisfied; current restrictions on the unfenced
+path belong to `TASK-009-04`). The verified local `TASK-009-03` completion
+commit and native handoff precede `TASK-009-04` (neither is asserted as executed
+now); `TASK-009-04` through `TASK-009-06`, Stage C, and Master's overall Epic
 acceptance remain future.
 
 The [execution protocol](../execution-protocol.md) owns the shared definition of done and evidence semantics. Each task contains its unique checks; acceptance IDs indicate contribution until the complete owning-stage scenario passes.

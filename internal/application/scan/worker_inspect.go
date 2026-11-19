@@ -79,6 +79,11 @@ func (w *Worker) stepInspectAndRepair(ctx context.Context, j domain.Job) error {
 				item = activeRunning[0]
 				hasItem = true
 			} else {
+				now := w.now()
+				if elapsedMs, exhausted := w.currentElapsedAndBudget(tx, run, now); exhausted {
+					settledInTx = true
+					return w.exhaustRunBudget(tx, curJob, run, elapsedMs, now)
+				}
 				// Complete the separately owned freshness phase before parent settlement.
 				if pending, e := w.stepFreshness(tx, curJob, &run); e != nil {
 					return e
@@ -97,13 +102,8 @@ func (w *Worker) stepInspectAndRepair(ctx context.Context, j domain.Job) error {
 				}
 				run.Stage = "complete"
 				run.UpdatedAt = nowStr
-				if run.StartedAt != nil && *run.StartedAt != "" {
-					if started, e := time.Parse(time.RFC3339Nano, *run.StartedAt); e == nil {
-						if delta := w.now().Sub(started).Milliseconds(); delta > 0 {
-							run.ElapsedMs += delta
-						}
-					}
-				}
+				run.ElapsedMs = app.FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, now)
+				run.StartedAt = nil
 				if err := tx.UpdateScanRun(run); err != nil {
 					return err
 				}

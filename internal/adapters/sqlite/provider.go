@@ -397,7 +397,7 @@ func (t *writeTx) RebindProviderResult(id string) error {
 	return t.exec(`UPDATE provider_attempts SET application_generation=? WHERE attempt_id=?`, a.ApplyGeneration, id)
 }
 func (t *writeTx) PauseProviderJob(id, reason string) error {
-	j, e := t.Job(id)
+	j, e := t.JobRow(id)
 	if e != nil {
 		return e
 	}
@@ -425,16 +425,35 @@ func (t *writeTx) pauseScanRunElapsed(id string, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	add := int64(0)
+	var startedPtr *string
 	if started.Valid && started.String != "" {
-		if ts, e := time.Parse(time.RFC3339Nano, started.String); e == nil && now.After(ts) {
-			add = now.Sub(ts).Milliseconds()
-		}
+		s := started.String
+		startedPtr = &s
 	}
-	return t.exec(`UPDATE scan_runs SET started_at=NULL,elapsed_ms=?,updated_at=? WHERE job_id=?`, elapsed+add, now.Format(time.RFC3339Nano), id)
+	folded := app.FoldScanElapsedMs(elapsed, startedPtr, now)
+	return t.exec(`UPDATE scan_runs SET started_at=NULL,elapsed_ms=?,updated_at=? WHERE job_id=?`, folded, now.Format(time.RFC3339Nano), id)
+}
+
+func (t *writeTx) scanParentJobID(j domain.Job) (string, error) {
+	if j.Kind == "maintenance" && j.ParentID != "" {
+		return j.ParentID, nil
+	}
+	if j.Kind == "generation" {
+		var scanID string
+		err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(scan_job_id,'') FROM finding_generations WHERE job_id=? AND admission_kind='scan_policy'`, j.ID).Scan(&scanID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return scanID, err
+	}
+	return "", nil
 }
 
 func (t *writeTx) checkScanResumeBudget(scanID, decision string) error {
+	return t.checkScanChildResumeBudget(scanID, "", decision)
+}
+
+func (t *writeTx) checkScanChildResumeBudget(scanID, childJobID, decision string) error {
 	if decision != "continue" && decision != "retry" {
 		return nil
 	}
@@ -442,27 +461,71 @@ func (t *writeTx) checkScanResumeBudget(scanID, decision string) error {
 	if err != nil {
 		return err
 	}
-	maxRunSec, err := t.effectiveScanMaxRunSeconds(run, "")
-	if err != nil {
-		return err
-	}
-	elapsed := run.ElapsedMs
-	if run.StartedAt != nil && *run.StartedAt != "" {
-		if ts, e := time.Parse(time.RFC3339Nano, *run.StartedAt); e == nil {
-			now := time.Now().UTC()
-			if now.After(ts) {
-				elapsed += now.Sub(ts).Milliseconds()
-			}
-		}
-	}
-	if maxRunSec > 0 && elapsed >= int64(maxRunSec)*1000 {
+	if run.Report.BudgetExhausted {
 		return domain.ErrDenied
 	}
-	if decision == "retry" {
-		maxAttempts, err := t.effectiveScanMaxProviderAttempts(run, "")
+	var child domain.Job
+	var childProjs []string
+	if childJobID != "" {
+		child, err = t.Job(childJobID)
 		if err != nil {
 			return err
 		}
+		var scope domain.ProviderScope
+		if json.Unmarshal(child.Scope, &scope) == nil && scope.Invocation != nil {
+			if scope.Invocation.Maintenance != nil {
+				for _, exp := range scope.Invocation.Maintenance.Explanations {
+					if exp.ProjectID != "" {
+						childProjs = append(childProjs, exp.ProjectID)
+					}
+				}
+			} else if scope.Invocation.Generation != nil {
+				if link, le := t.GenerationLink(child.ID); le == nil {
+					for pid := range link.Permissions {
+						if pid != "" {
+							childProjs = append(childProjs, pid)
+						}
+					}
+					if f, fe := t.Finding(link.FindingID); fe == nil && f.ProjectID != "" {
+						childProjs = append(childProjs, f.ProjectID)
+					}
+				}
+				if g, ge := t.GenerationIntent(child.ID); ge == nil {
+					if d, de := t.Draft(g.DraftID); de == nil && d.ProjectID != "" {
+						childProjs = append(childProjs, d.ProjectID)
+					}
+				}
+			}
+		}
+	}
+	_, _, expired, err := app.CheckScanRunDeadline(t, run, time.Now().UTC(), childProjs...)
+	if err != nil {
+		return err
+	}
+	if expired {
+		return domain.ErrDenied
+	}
+	_, maxAttempts, _, err := app.EffectiveScanNumericBounds(t, run, childProjs...)
+	if err != nil {
+		return err
+	}
+	if childJobID != "" {
+		hasActiveDispatched, hasSavedContinuation, err := app.ScanChildAttemptStatus(t, child)
+		if err != nil {
+			return err
+		}
+		if decision == "retry" || (decision == "continue" && !hasSavedContinuation && !hasActiveDispatched) {
+			_, _, canSend, _, err := app.ScanAttemptBudgetStatus(t, scanID, childJobID, "", maxAttempts)
+			if err != nil {
+				return err
+			}
+			if maxAttempts > 0 && !canSend {
+				return domain.ErrDenied
+			}
+		}
+		return nil
+	}
+	if decision == "retry" {
 		count, err := t.ScanProviderAttemptCount(scanID, "")
 		if err != nil {
 			return err
@@ -501,7 +564,7 @@ func (t *writeTx) resumeScanProviderJob(j domain.Job, decision string) (domain.J
 	if decision != "reconcile_only" && decision != "continue" && decision != "retry" {
 		return j, domain.ErrInvalidTarget
 	}
-	cRows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM jobs WHERE parent_id=? AND kind IN ('maintenance','generation') ORDER BY rowid,job_id`, j.ID)
+	cRows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM jobs WHERE parent_id=? AND (kind='maintenance' OR (kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=jobs.job_id AND fg.admission_kind='scan_policy'))) ORDER BY rowid,job_id`, j.ID)
 	if err != nil {
 		return j, err
 	}
@@ -547,7 +610,7 @@ func (t *writeTx) resumeScanProviderJob(j domain.Job, decision string) (domain.J
 			resumedAny = true
 			continue
 		}
-		if terminal(child.State) {
+		if terminal(child.State) || child.State == "queued" {
 			continue
 		}
 		if _, err = t.ResumeProviderJob(cid, child.AttemptGeneration, decision); err != nil {
@@ -566,6 +629,9 @@ func (t *writeTx) resumeScanProviderJob(j domain.Job, decision string) (domain.J
 			return j, err
 		}
 		if err = t.jobUpdated(j.ID); err != nil {
+			return j, err
+		}
+		if err = t.FinalizeExhaustedScanAfterReconcile(j.ID, j.AttemptGeneration); err != nil {
 			return j, err
 		}
 		return job(t.ctx, t.tx, j.ID)
@@ -592,6 +658,15 @@ func (t *writeTx) ResumeProviderJob(id string, generation int64, decision string
 	}
 	if !domain.ProviderJob(j.Kind) {
 		return j, domain.ErrTransition
+	}
+	scanParentID, e := t.scanParentJobID(j)
+	if e != nil {
+		return j, e
+	}
+	if scanParentID != "" && decision != "reconcile_only" {
+		if e = t.checkScanChildResumeBudget(scanParentID, j.ID, decision); e != nil {
+			return j, e
+		}
 	}
 	if j.Kind == "generation" && decision != "reconcile_only" {
 		var scope domain.ProviderScope
@@ -632,11 +707,6 @@ func (t *writeTx) ResumeProviderJob(id string, generation int64, decision string
 		}
 	}
 	if j.Kind == "maintenance" && decision != "reconcile_only" {
-		if j.ParentID != "" {
-			if e = t.checkScanResumeBudget(j.ParentID, decision); e != nil {
-				return j, e
-			}
-		}
 		var scope domain.ProviderScope
 		if json.Unmarshal(j.Scope, &scope) != nil {
 			return j, domain.ErrInvalidTarget
@@ -790,8 +860,8 @@ func (t *writeTx) ResumeProviderJob(id string, generation int64, decision string
 			return j, e
 		}
 	}
-	if j.Kind == "maintenance" && j.ParentID != "" && (decision == "continue" || decision == "retry") {
-		parent, pErr := t.Job(j.ParentID)
+	if scanParentID != "" && (decision == "continue" || decision == "retry") {
+		parent, pErr := t.Job(scanParentID)
 		if pErr == nil && parent.State == "paused" && !parent.CancelRequested {
 			var parentHeld int
 			_ = t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?`, parent.ID).Scan(&parentHeld)
@@ -807,6 +877,23 @@ func (t *writeTx) ResumeProviderJob(id string, generation int64, decision string
 	}
 
 	return job(t.ctx, t.tx, id)
+}
+
+func (t *writeTx) RequeueProviderJob(id string, expectedGeneration int64) error {
+	j, err := t.Job(id)
+	if err != nil {
+		return err
+	}
+	if j.State != "running" || j.CancelRequested || j.AttemptGeneration != expectedGeneration || !domain.ProviderJob(j.Kind) {
+		return domain.ErrStaleWorker
+	}
+	if err := t.exec(`INSERT INTO provider_retry_authorizations(job_id,attempt_generation) SELECT job_id,? FROM provider_retry_authorizations WHERE job_id=? AND attempt_generation=? ON CONFLICT(job_id,attempt_generation) DO NOTHING`, expectedGeneration, id, expectedGeneration-1); err != nil {
+		return err
+	}
+	if err := t.exec(`UPDATE jobs SET state='queued',error='',revision=revision+1 WHERE job_id=?`, id); err != nil {
+		return err
+	}
+	return t.jobUpdated(id)
 }
 func (t *writeTx) providerUpdated(id string) error {
 	if e := t.releaseProviderInputs(id); e != nil {

@@ -417,7 +417,7 @@ var _ = It("T06REPORT automatic admission refusal keeps an otherwise current own
 	tx.run.PermissionsRevisions = map[string]int64{"p": 1}
 	tx.reviews["v"] = domain.Review{State: "reviewed", Revision: 2}
 	f := domain.Finding{ID: "f", JobID: "scan", Kind: "new_version_proposal", ProjectID: "p", DocumentID: nullableStr("d-v"), VersionID: nullableStr("v"), Status: "blocked", Proposal: json.RawMessage(`{"origin_unit":{"project_id":"p","document_id":"d-v","version_id":"v"}}`)}
-	for _, reason := range []string{"generation_admission_refused", "generation_unavailable", "source_authority_changed"} {
+	for _, reason := range []string{"generation_admission_refused", "generation_unavailable", "provider_attempt_budget_exhausted", "run_budget_exhausted", "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "source_authority_changed"} {
 		f.Reason = reason
 		tx.findings = []domain.Finding{f}
 		counts, impacts, err := maintenanceCurrent(tx, domain.Session{PrincipalID: "owner", Scope: domain.CredentialScope{Kind: "owner"}}, tx.run, "2026-11-12T00:00:00Z")
@@ -431,6 +431,81 @@ var _ = It("T06REPORT automatic admission refusal keeps an otherwise current own
 		}
 		Expect(tx.findings[0]).To(Equal(f))
 	}
+})
+
+type budgetStatusTestTx struct {
+	app.WriteTx
+	sentCount int
+	children  map[string]domain.Job
+	attempts  map[string][]domain.ProviderAttempt
+}
+
+func (t *budgetStatusTestTx) ScanProviderAttemptCount(string, string) (int, error) {
+	return t.sentCount, nil
+}
+func (t *budgetStatusTestTx) MaintenanceIntentsByScan(string) ([]domain.MaintenanceIntent, error) {
+	out := make([]domain.MaintenanceIntent, 0, len(t.children))
+	for id := range t.children {
+		out = append(out, domain.MaintenanceIntent{JobID: id, ScanJobID: "scan", ItemID: "item-" + id})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].JobID < out[j].JobID })
+	return out, nil
+}
+func (t *budgetStatusTestTx) GenerationLinks(string, string, int) ([]domain.GenerationLink, error) {
+	return nil, nil
+}
+func (t *budgetStatusTestTx) Job(id string) (domain.Job, error) {
+	j, ok := t.children[id]
+	if !ok {
+		return domain.Job{}, domain.ErrNotFound
+	}
+	return j, nil
+}
+func (t *budgetStatusTestTx) ProviderAttempts(id string) ([]domain.ProviderAttempt, error) {
+	return t.attempts[id], nil
+}
+
+var _ = It("T00903 EP02 keeps cap-1 queued-to-sent-to-settled non-exhausted while in flight and marks exhausted only after settlement", Label("unit"), func() {
+	btx := &budgetStatusTestTx{
+		sentCount: 0,
+		children: map[string]domain.Job{
+			"c1": {ID: "c1", Kind: "maintenance", ParentID: "scan", State: "queued", AttemptGeneration: 1},
+		},
+		attempts: map[string][]domain.ProviderAttempt{},
+	}
+	// Stage 1: c1 is queued before send (cap=1): blocks a second child admission, allow c1 itself to send, not exhausted.
+	sent, res, canAdmitOther, exhausted, err := app.ScanAttemptBudgetStatus(btx, "scan", "", "", 1)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(sent).To(Equal(0))
+	Expect(res).To(Equal(1))
+	Expect(canAdmitOther).To(BeFalse())
+	Expect(exhausted).To(BeFalse())
+
+	_, _, canSendSelf, exhaustedSelf, err := app.ScanAttemptBudgetStatus(btx, "scan", "c1", "", 1)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(canSendSelf).To(BeTrue())
+	Expect(exhaustedSelf).To(BeFalse())
+
+	// Stage 2: c1 crosses beforeSend (sentCount=1, running in flight): still NOT exhausted while awaiting settlement.
+	btx.sentCount = 1
+	btx.children["c1"] = domain.Job{ID: "c1", Kind: "maintenance", ParentID: "scan", State: "running", AttemptGeneration: 2}
+	btx.attempts["c1"] = []domain.ProviderAttempt{{ID: "a1", JobID: "c1", Generation: 2, ApplyGeneration: 2, State: "running", MayHaveDispatched: true}}
+	sent, res, canAdmitOther, exhausted, err = app.ScanAttemptBudgetStatus(btx, "scan", "", "", 1)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(sent).To(Equal(1))
+	Expect(res).To(Equal(0))
+	Expect(canAdmitOther).To(BeFalse())
+	Expect(exhausted).To(BeFalse())
+
+	// Stage 3: c1 settles (completed): now settled budget exhaustion is true.
+	btx.children["c1"] = domain.Job{ID: "c1", Kind: "maintenance", ParentID: "scan", State: "completed", AttemptGeneration: 2}
+	btx.attempts["c1"] = []domain.ProviderAttempt{{ID: "a1", JobID: "c1", Generation: 2, ApplyGeneration: 2, State: "result_saved", MayHaveDispatched: true}}
+	sent, res, canAdmitOther, exhausted, err = app.ScanAttemptBudgetStatus(btx, "scan", "", "", 1)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(sent).To(Equal(1))
+	Expect(res).To(Equal(0))
+	Expect(canAdmitOther).To(BeFalse())
+	Expect(exhausted).To(BeTrue())
 })
 
 var _ = It("T06REPORT current actionable impact refuses moved bases cancelled scans changed permission or rejected owner basis", Label("unit"), func() {
@@ -463,4 +538,74 @@ var _ = It("T06REPORT current actionable impact refuses moved bases cancelled sc
 	ok, e = reportActionableUpdate(tx, run, f)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(ok).To(BeFalse())
+})
+
+type downshiftNumericTestTx struct {
+	app.WriteTx
+}
+
+func (downshiftNumericTestTx) Configuration() (domain.Configuration, error) {
+	return domain.Configuration{Value: json.RawMessage(`{
+		"maintenance": {
+			"max_concurrent_ai_jobs": 3,
+			"max_provider_attempts_per_run": 20,
+			"max_run_seconds": 120
+		},
+		"projects": {
+			"captured-sibling": {"maintenance": {
+				"max_concurrent_ai_jobs": 1,
+				"max_provider_attempts_per_run": 2,
+				"max_run_seconds": 11
+			}}
+		}
+	}`)}, nil
+}
+
+var _ = It("T00903 DOWN02 a child project's occupancy selection cannot narrow its parent's current numeric policy", Label("unit"), func() {
+	run := domain.ScanRun{
+		RequestedScope: domain.ScanRequestedScope{
+			ProjectIDs: []string{"child-project", "captured-sibling"},
+		},
+		EffectivePolicy: domain.ScanPolicySnapshot{
+			MaxConcurrentAIJobs: 3, MaxProviderAttemptsPerRun: 20, MaxRunSeconds: 120,
+		},
+	}
+	tx := downshiftNumericTestTx{}
+	childProjects, err := app.CapturedScanProjectIDs(tx, run, "child-project")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(childProjects).To(Equal([]string{"child-project"}))
+	concurrency, attempts, seconds, err := app.EffectiveScanNumericBounds(tx, run, childProjects...)
+	Expect(err).NotTo(HaveOccurred())
+	Expect([]int{concurrency, attempts, seconds}).To(Equal([]int{1, 2, 11}))
+})
+
+var _ = It("T00903 DOWN03 two admitted automatic reservations at cap two leave one legal send after the cap becomes one", Label("unit"), func() {
+	tx := &budgetStatusTestTx{
+		children: map[string]domain.Job{
+			"first-child":  {ID: "first-child", Kind: "maintenance", ParentID: "scan", State: "running", AttemptGeneration: 2},
+			"second-child": {ID: "second-child", Kind: "generation", ParentID: "scan", State: "running", AttemptGeneration: 2},
+		},
+		attempts: map[string][]domain.ProviderAttempt{},
+	}
+	// The fake has no generation lineage; model two otherwise equivalent maintenance children.
+	job := tx.children["second-child"]
+	job.Kind = "maintenance"
+	tx.children[job.ID] = job
+	_, _, first, _, firstErr := app.ScanAttemptBudgetStatus(tx, "scan", "first-child", "", 1)
+	_, _, second, _, secondErr := app.ScanAttemptBudgetStatus(tx, "scan", "second-child", "", 1)
+	Expect(firstErr).NotTo(HaveOccurred())
+	Expect(secondErr).NotTo(HaveOccurred())
+	Expect(first).To(BeTrue(), "the first eligible durable job may take the sole allowance")
+	Expect(second).To(BeFalse(), "an oversubscribed sibling must wait")
+	_, _, additional, _, err := app.ScanAttemptBudgetStatus(tx, "scan", "", "", 1)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(additional).To(BeFalse(), "a new admission cannot displace existing reservations")
+	tx.sentCount = 1
+	tx.attempts["first-child"] = []domain.ProviderAttempt{{
+		ID: "attempt-one", JobID: "first-child", Generation: 2, State: "running", MayHaveDispatched: true,
+	}}
+	_, _, second, exhausted, err := app.ScanAttemptBudgetStatus(tx, "scan", "second-child", "", 1)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(second).To(BeFalse(), "the acknowledged first send consumed the allowance")
+	Expect(exhausted).To(BeFalse(), "in-flight sent work still has to settle")
 })

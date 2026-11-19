@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 
 func (t *writeTx) ActiveCoalescedScan(scopeHash string) (domain.Job, bool, error) {
 	var id string
-	err := t.tx.QueryRowContext(t.ctx, `SELECT j.job_id FROM scan_runs s JOIN jobs j USING(job_id) WHERE s.scope_hash=? AND j.state IN ('queued','running','interrupted','paused','reconciling') AND j.cancel_requested=0 AND NOT EXISTS(SELECT 1 FROM resource_revisions h WHERE h.resource_kind='restore_job_hold' AND h.resource_id=j.job_id) ORDER BY s.captured_at,j.job_id LIMIT 1`, scopeHash).Scan(&id)
+	err := t.tx.QueryRowContext(t.ctx, `SELECT j.job_id FROM scan_runs s JOIN jobs j USING(job_id) WHERE s.scope_hash=? AND j.state IN ('queued','running','interrupted','paused','reconciling') AND j.cancel_requested=0 AND NOT (j.state IN ('paused','reconciling') AND COALESCE(json_extract(CAST(s.report AS TEXT),'$.budget_exhausted'),0)!=0) AND NOT EXISTS(SELECT 1 FROM resource_revisions h WHERE h.resource_kind='restore_job_hold' AND h.resource_id=j.job_id) ORDER BY s.captured_at,j.job_id LIMIT 1`, scopeHash).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Job{}, false, nil
 	}
@@ -152,7 +153,7 @@ func (t *writeTx) ScanRun(jobID string) (domain.ScanRun, error) {
 	_ = json.Unmarshal(run.DenominatorJSON, &run.Denominator)
 	_ = json.Unmarshal(run.ReportJSON, &run.Report)
 	run.ScheduleTrigger = run.Report.ScheduleTrigger
-	if j, err := t.Job(jobID); err == nil && len(j.Scope) > 0 {
+	if j, err := t.JobRow(jobID); err == nil && len(j.Scope) > 0 {
 		var js struct {
 			CredScope         domain.CredentialScope `json:"credential_scope"`
 			MutationProjectID string                 `json:"mutation_project_id"`
@@ -170,13 +171,22 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	if err != nil {
 		return err
 	}
-	job, err := t.Job(run.JobID)
+	job, err := t.JobRow(run.JobID)
 	if err != nil {
 		return err
 	}
 	frozen := terminal(job.State) || stored.Report.SnapshotBasis != nil && stored.Report.SnapshotBasis.Kind == "terminal"
+	shortFenceOrSlice := app.IsScanDeadlineFenced(run) && run.Stage != "complete" && run.StartedAt == nil
 	if frozen {
 		run.Report = stored.Report
+	} else if shortFenceOrSlice {
+		fencedRep := stored.Report
+		fencedRep.BudgetExhausted = true
+		fencedRep.Stage = run.Stage
+		fencedRep.EnumerationComplete = run.EnumerationComplete
+		fencedRep.Semantic.Complete = false
+		fencedRep.Semantic.Reason = "run_budget_exhausted"
+		run.Report = fencedRep
 	} else if err := t.refreshScanReportCounts(&run); err != nil {
 		return err
 	}
@@ -206,7 +216,7 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	if err := t.SetJobResult(run.JobID, run.ReportJSON); err != nil {
 		return err
 	}
-	if frozen {
+	if frozen || shortFenceOrSlice {
 		return nil
 	}
 	return t.captureMaintenanceSnapshot(run, false)
@@ -493,81 +503,17 @@ func sliceContainsStr(list []string, val string) bool {
 }
 
 func (t *writeTx) effectiveScanMaxRunSeconds(run domain.ScanRun, projectID string) (int, error) {
-	maxRunSec := run.EffectivePolicy.MaxRunSeconds
-	cfg, err := t.Configuration()
+	_, _, maxRunSec, err := app.EffectiveScanNumericBounds(t, run, projectID)
 	if err != nil {
-		return maxRunSec, err
-	}
-	var parsed struct {
-		Maintenance struct {
-			MaxRunSeconds int `json:"max_run_seconds"`
-		} `json:"maintenance"`
-		Projects map[string]struct {
-			Maintenance *struct {
-				MaxRunSeconds *int `json:"max_run_seconds"`
-			} `json:"maintenance"`
-		} `json:"projects"`
-	}
-	if err := json.Unmarshal(cfg.Value, &parsed); err != nil {
-		return maxRunSec, nil
-	}
-	curMax := parsed.Maintenance.MaxRunSeconds
-	if curMax <= 0 {
-		curMax = 1800
-	}
-	checkProj := func(pid string) {
-		if p, ok := parsed.Projects[pid]; ok && p.Maintenance != nil && p.Maintenance.MaxRunSeconds != nil && *p.Maintenance.MaxRunSeconds > 0 && *p.Maintenance.MaxRunSeconds < curMax {
-			curMax = *p.Maintenance.MaxRunSeconds
-		}
-	}
-	for _, pid := range run.RequestedScope.ProjectIDs {
-		checkProj(pid)
-	}
-	if projectID != "" {
-		checkProj(projectID)
-	}
-	if maxRunSec <= 0 || (curMax > 0 && curMax < maxRunSec) {
-		maxRunSec = curMax
+		return run.EffectivePolicy.MaxRunSeconds, err
 	}
 	return maxRunSec, nil
 }
 
 func (t *writeTx) effectiveScanMaxProviderAttempts(run domain.ScanRun, projectID string) (int, error) {
-	maxAttempts := run.EffectivePolicy.MaxProviderAttemptsPerRun
-	cfg, err := t.Configuration()
+	_, maxAttempts, _, err := app.EffectiveScanNumericBounds(t, run, projectID)
 	if err != nil {
-		return maxAttempts, err
-	}
-	var parsed struct {
-		Maintenance struct {
-			MaxProviderAttemptsPerRun int `json:"max_provider_attempts_per_run"`
-		} `json:"maintenance"`
-		Projects map[string]struct {
-			Maintenance *struct {
-				MaxProviderAttemptsPerRun *int `json:"max_provider_attempts_per_run"`
-			} `json:"maintenance"`
-		} `json:"projects"`
-	}
-	if err := json.Unmarshal(cfg.Value, &parsed); err != nil {
-		return maxAttempts, nil
-	}
-	curMax := parsed.Maintenance.MaxProviderAttemptsPerRun
-	if curMax <= 0 {
-		curMax = 32
-	}
-	checkProj := func(pid string) {
-		if p, ok := parsed.Projects[pid]; ok && p.Maintenance != nil && p.Maintenance.MaxProviderAttemptsPerRun != nil && *p.Maintenance.MaxProviderAttemptsPerRun > 0 && *p.Maintenance.MaxProviderAttemptsPerRun < curMax {
-			curMax = *p.Maintenance.MaxProviderAttemptsPerRun
-		}
-	}
-	for _, pid := range run.RequestedScope.ProjectIDs {
-		checkProj(pid)
-	}
-	if projectID != "" {
-		checkProj(projectID)
-	}
-	if maxAttempts <= 0 || (curMax > 0 && curMax < maxAttempts) {
-		maxAttempts = curMax
+		return run.EffectivePolicy.MaxProviderAttemptsPerRun, err
 	}
 	return maxAttempts, nil
 }
@@ -684,15 +630,8 @@ func (t *writeTx) scanRepairAuthority(scanJobID, itemID, versionID string) error
 		return err
 	}
 	if maxRunSec > 0 {
-		elapsedMs := run.ElapsedMs
-		if run.StartedAt != nil && *run.StartedAt != "" {
-			if started, e := time.Parse(time.RFC3339Nano, *run.StartedAt); e == nil {
-				if delta := time.Now().UTC().Sub(started).Milliseconds(); delta > 0 {
-					elapsedMs += delta
-				}
-			}
-		}
-		if elapsedMs >= int64(maxRunSec)*1000 {
+		elapsedMs := app.FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, time.Now().UTC())
+		if app.IsScanRunSecondsExhausted(elapsedMs, maxRunSec) {
 			return domain.ErrSearchRestricted
 		}
 	}
@@ -944,8 +883,20 @@ func (t *writeTx) refreshScanReportCounts(run *domain.ScanRun) error {
 	if inspectedRelations > run.Report.InspectedCandidateRelations {
 		run.Report.InspectedCandidateRelations = inspectedRelations
 	}
-	var hasAttemptBudgetExhausted, hasProviderUnavailable int
-	_ = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='provider_attempt_budget_exhausted' THEN 1 ELSE 0 END),0), coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='provider_unavailable' THEN 1 ELSE 0 END),0) FROM job_items WHERE job_id=?`, run.JobID).Scan(&hasAttemptBudgetExhausted, &hasProviderUnavailable)
+	var hasAttemptBudgetExhausted, hasProviderUnavailable, hasQuotaExhausted, hasProviderBudgetExhausted, hasUsageNotAllowed int
+	_ = t.tx.QueryRowContext(t.ctx, `SELECT coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='provider_attempt_budget_exhausted' THEN 1 ELSE 0 END),0), coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='provider_unavailable' THEN 1 ELSE 0 END),0), coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='quota_exhausted' THEN 1 ELSE 0 END),0), coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='provider_budget_exhausted' THEN 1 ELSE 0 END),0), coalesce(sum(CASE WHEN json_extract(detail,'$.semantic_reason')='usage_not_allowed' THEN 1 ELSE 0 END),0) FROM job_items WHERE job_id=?`, run.JobID).Scan(&hasAttemptBudgetExhausted, &hasProviderUnavailable, &hasQuotaExhausted, &hasProviderBudgetExhausted, &hasUsageNotAllowed)
+	priorSemanticReason := run.Report.Semantic.Reason
+	if !run.Report.BudgetExhausted && (priorSemanticReason == "provider_attempt_budget_exhausted" || hasAttemptBudgetExhausted > 0) {
+		_, maxAttempts, _, err := app.EffectiveScanNumericBounds(t, *run)
+		if err != nil {
+			return err
+		}
+		_, _, _, exhausted, err := app.ScanAttemptBudgetStatus(t, run.JobID, "", "", maxAttempts)
+		if err != nil {
+			return err
+		}
+		run.Report.BudgetExhausted = exhausted
+	}
 	run.Report.ProviderAttempts = provAttempts
 	run.Report.Stage = run.Stage
 	run.Report.EnumerationComplete = run.EnumerationComplete
@@ -962,18 +913,38 @@ func (t *writeTx) refreshScanReportCounts(run *domain.ScanRun) error {
 	run.Report.Semantic.Unresolved = semUnresolved
 	run.Report.Semantic.Assessed = 0
 	run.Report.Semantic.Complete = false
-	if run.Report.BudgetExhausted {
-		run.Report.Semantic.Status = "not_assessed"
+	if run.Report.BudgetExhausted && priorSemanticReason == "run_budget_exhausted" {
+		if st.Failed > 0 || st.Blocked > 0 || hasQuotaExhausted > 0 || hasProviderBudgetExhausted > 0 || hasUsageNotAllowed > 0 || hasProviderUnavailable > 0 || hasAttemptBudgetExhausted > 0 {
+			run.Report.Semantic.Status = "unable_to_verify"
+		} else {
+			run.Report.Semantic.Status = "not_assessed"
+		}
+		run.Report.Semantic.Reason = "run_budget_exhausted"
+	} else if priorSemanticReason == "quota_exhausted" || hasQuotaExhausted > 0 {
+		run.Report.Semantic.Status = "unable_to_verify"
+		run.Report.Semantic.Reason = "quota_exhausted"
+	} else if priorSemanticReason == "provider_budget_exhausted" || hasProviderBudgetExhausted > 0 {
+		run.Report.Semantic.Status = "unable_to_verify"
+		run.Report.Semantic.Reason = "provider_budget_exhausted"
+	} else if priorSemanticReason == "usage_not_allowed" || hasUsageNotAllowed > 0 {
+		run.Report.Semantic.Status = "unable_to_verify"
+		run.Report.Semantic.Reason = "usage_not_allowed"
+	} else if priorSemanticReason == "provider_unavailable" || hasProviderUnavailable > 0 {
+		run.Report.Semantic.Status = "unable_to_verify"
+		run.Report.Semantic.Reason = "provider_unavailable"
+	} else if priorSemanticReason == "provider_attempt_budget_exhausted" || hasAttemptBudgetExhausted > 0 {
+		run.Report.Semantic.Status = "unable_to_verify"
+		run.Report.Semantic.Reason = "provider_attempt_budget_exhausted"
+	} else if run.Report.BudgetExhausted {
+		if st.Failed > 0 || st.Blocked > 0 {
+			run.Report.Semantic.Status = "unable_to_verify"
+		} else {
+			run.Report.Semantic.Status = "not_assessed"
+		}
 		run.Report.Semantic.Reason = "run_budget_exhausted"
 	} else if st.Failed > 0 || st.Blocked > 0 {
 		run.Report.Semantic.Status = "unable_to_verify"
 		run.Report.Semantic.Reason = "structural_or_source_blocked"
-	} else if hasProviderUnavailable > 0 {
-		run.Report.Semantic.Status = "unable_to_verify"
-		run.Report.Semantic.Reason = "provider_unavailable"
-	} else if hasAttemptBudgetExhausted > 0 {
-		run.Report.Semantic.Status = "unable_to_verify"
-		run.Report.Semantic.Reason = "provider_attempt_budget_exhausted"
 	} else {
 		run.Report.Semantic.Status = "not_assessed"
 		run.Report.Semantic.Reason = "semantic_assessment_not_run"
@@ -1474,8 +1445,2080 @@ func (t *writeTx) RecordPreparedMaintenanceOutput(jobID, attemptID string, outpu
 
 func (t *writeTx) ScanProviderAttemptCount(scanJobID, excludeAttemptID string) (int, error) {
 	var n int
-	err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id WHERE j.parent_id=? AND (j.kind='maintenance' OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.admission_kind='scan_policy'))) AND (?='' OR a.attempt_id!=?) AND NOT (a.state='cancelled' AND a.reason='cancel_before_dispatch' AND a.may_have_dispatched=0)`, scanJobID, excludeAttemptID, excludeAttemptID).Scan(&n)
+	err := t.tx.QueryRowContext(t.ctx, `WITH child_jobs AS (
+		SELECT j.job_id
+		FROM jobs j
+		WHERE j.parent_id=? AND (j.kind='maintenance' OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.admission_kind='scan_policy')))
+	), dispatched_attempts AS (
+		SELECT a.attempt_id FROM provider_attempts a JOIN child_jobs c ON c.job_id=a.job_id WHERE a.may_have_dispatched=1 AND (?='' OR a.attempt_id!=?)
+		UNION
+		SELECT o.attempt_id FROM provider_orphans o WHERE (json_extract(o.value,'$.job_id') IN (SELECT job_id FROM child_jobs) OR o.attempt_id IN (SELECT prior_attempt_id FROM provider_linked_retry_authorizations WHERE job_id IN (SELECT job_id FROM child_jobs) AND decision='reconcile_only')) AND (?='' OR o.attempt_id!=?) AND (coalesce(json_extract(o.value,'$.may_have_dispatched'),1)!=0 OR o.state IN ('dispatching','running','outcome_unknown'))
+	) SELECT count(*) FROM dispatched_attempts`, scanJobID, excludeAttemptID, excludeAttemptID, excludeAttemptID, excludeAttemptID).Scan(&n)
 	return n, err
+}
+
+func (t *writeTx) ScanMaintenanceChildrenAfter(scanJobID, afterItemID string, afterRowID int64, limit int) ([]string, string, int64, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT job_id, item_id, rowid FROM maintenance_intents WHERE scan_job_id=? AND (item_id, rowid)>(?, ?) ORDER BY item_id ASC, rowid ASC LIMIT ?`, scanJobID, afterItemID, afterRowID, batch(limit))
+	if err != nil {
+		return nil, afterItemID, afterRowID, err
+	}
+	var ids []string
+	nextItem := afterItemID
+	nextRow := afterRowID
+	for rows.Next() {
+		var id, itemID string
+		var rowID int64
+		if err := rows.Scan(&id, &itemID, &rowID); err != nil {
+			_ = rows.Close()
+			return nil, afterItemID, afterRowID, err
+		}
+		ids = append(ids, id)
+		nextItem = itemID
+		nextRow = rowID
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, afterItemID, afterRowID, err
+	}
+	return ids, nextItem, nextRow, nil
+}
+
+func (t *writeTx) ScanGenerationChildrenAfter(scanJobID, afterDraftID string, limit int) ([]string, string, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT job_id, draft_id FROM finding_generations WHERE scan_job_id=? AND draft_id>? AND admission_kind='scan_policy' ORDER BY draft_id ASC LIMIT ?`, scanJobID, afterDraftID, batch(limit))
+	if err != nil {
+		return nil, afterDraftID, err
+	}
+	var ids []string
+	nextDraft := afterDraftID
+	for rows.Next() {
+		var id, draftID string
+		if err := rows.Scan(&id, &draftID); err != nil {
+			_ = rows.Close()
+			return nil, afterDraftID, err
+		}
+		ids = append(ids, id)
+		nextDraft = draftID
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, afterDraftID, err
+	}
+	return ids, nextDraft, nil
+}
+
+func (t *writeTx) RequestScanChildCancel(jobID string) (domain.Job, error) {
+	if jobID == "" {
+		return domain.Job{}, nil
+	}
+	j, err := jobRow(t.ctx, t.tx, jobID)
+	if err != nil {
+		return j, err
+	}
+	if terminal(j.State) {
+		return j, nil
+	}
+	if !domain.ProviderJob(j.Kind) {
+		if j.State == "interrupted" {
+			if err := t.ReconcileJob(j.ID); err != nil {
+				return j, err
+			}
+			j, err = jobRow(t.ctx, t.tx, jobID)
+			if err != nil {
+				return j, err
+			}
+		}
+		if !j.CancelRequested {
+			if _, err := t.CancelJob(j.ID); err != nil {
+				return j, err
+			}
+			j, err = jobRow(t.ctx, t.tx, jobID)
+			if err != nil {
+				return j, err
+			}
+		}
+		if !terminal(j.State) {
+			if err := t.ConfirmStop(j.ID, j.AttemptGeneration); err != nil {
+				return j, err
+			}
+			j, err = jobRow(t.ctx, t.tx, jobID)
+			if err != nil {
+				return j, err
+			}
+		}
+		return j, nil
+	}
+	if j.State == "interrupted" && !j.CancelRequested {
+		if err := t.ReconcileJob(j.ID); err != nil {
+			return j, err
+		}
+		j, err = jobRow(t.ctx, t.tx, jobID)
+		if err != nil {
+			return j, err
+		}
+	}
+	if !j.CancelRequested {
+		j.CancelRequested = true
+		j.AttemptGeneration++
+		j.State = "cancelling"
+		if j.Error == "outcome_unknown" {
+			j.Error = ""
+		}
+		j.Revision++
+		if err := t.exec(`UPDATE jobs SET state='cancelling',cancel_requested=1,attempt_generation=?,error=?,revision=revision+1 WHERE job_id=?`, j.AttemptGeneration, j.Error, j.ID); err != nil {
+			return j, err
+		}
+		return j, t.jobUpdated(j.ID)
+	}
+	if j.State != "cancelling" && j.State != "interrupted" && j.State != "paused" && j.State != "reconciling" {
+		return j, domain.ErrStaleWorker
+	}
+	if j.State == "interrupted" {
+		nextState := "cancelling"
+		if j.Error == "outcome_unknown" {
+			nextState = "paused"
+		}
+		if err := t.exec(`UPDATE jobs SET state=?,revision=revision+1 WHERE job_id=? AND state='interrupted' AND cancel_requested=1`, nextState, j.ID); err != nil {
+			return j, err
+		}
+		j.State = nextState
+		j.Revision++
+		return j, t.jobUpdated(j.ID)
+	}
+	if j.State != "cancelling" && !(j.State == "paused" && j.Error == "outcome_unknown") {
+		if err := t.exec(`UPDATE jobs SET state='cancelling',revision=revision+1 WHERE job_id=? AND cancel_requested=1`, j.ID); err != nil {
+			return j, err
+		}
+		j.State = "cancelling"
+		j.Revision++
+		return j, t.jobUpdated(j.ID)
+	}
+	return j, nil
+}
+
+func (t *writeTx) pauseScanChildOutcomeUnknown(jobID string) error {
+	j, err := jobRow(t.ctx, t.tx, jobID)
+	if err != nil {
+		return err
+	}
+	if terminal(j.State) || (j.State == "paused" && j.Error == "outcome_unknown") {
+		return nil
+	}
+	if err := t.exec(`UPDATE jobs SET state='paused',error='outcome_unknown',revision=revision+1 WHERE job_id=?`, jobID); err != nil {
+		return err
+	}
+	return t.jobUpdated(jobID)
+}
+
+func (t *writeTx) providerRevisionUpdated(id string) error {
+	if e := t.exec(`UPDATE jobs SET revision=revision+1 WHERE job_id=?`, id); e != nil {
+		return e
+	}
+	if e := t.jobUpdated(id); e != nil {
+		return e
+	}
+	var kind, parentID string
+	if e := t.tx.QueryRowContext(t.ctx, `SELECT kind,coalesce(parent_id,'') FROM jobs WHERE job_id=?`, id).Scan(&kind, &parentID); e == nil && (kind == "maintenance" || kind == "generation") && parentID != "" {
+		if e := t.exec(`UPDATE jobs SET revision=revision+1 WHERE job_id=?`, parentID); e != nil {
+			return e
+		}
+		if e := t.jobUpdated(parentID); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+func (t *writeTx) settlePreparedScanChildAttempt(jobID, attemptID string, hasOrphan bool) error {
+	if hasOrphan {
+		if err := t.observeRetainedOrphan(attemptID, "cancelled", "", "", "cancel_before_dispatch"); err != nil {
+			return err
+		}
+	}
+	res, err := t.tx.ExecContext(t.ctx, `UPDATE provider_attempts SET state='cancelled',reason='cancel_before_dispatch' WHERE attempt_id=? AND job_id=? AND state='prepared' AND may_have_dispatched=0`, attemptID, jobID)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n > 0 || hasOrphan {
+		return t.providerRevisionUpdated(jobID)
+	}
+	return nil
+}
+
+func (t *writeTx) StepScanChildInspectCancelEvidence(jobID, subCursor string, limit int) (nextSubCursor string, done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	j, err := t.RequestScanChildCancel(jobID)
+	if err != nil || j.ID == "" || terminal(j.State) || !domain.ProviderJob(j.Kind) {
+		return "", true, 1, err
+	}
+	if subCursor == "" || strings.HasPrefix(subCursor, "a|") {
+		var afterGen int64
+		if strings.HasPrefix(subCursor, "a|") {
+			afterGen, _ = strconv.ParseInt(subCursor[2:], 10, 64)
+		}
+		pageLimit := batch(limit)
+		rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,attempt_generation,state,may_have_dispatched FROM provider_attempts WHERE job_id=? AND attempt_generation>? ORDER BY attempt_generation ASC LIMIT ?`, jobID, afterGen, pageLimit)
+		if err != nil {
+			return "", false, used, err
+		}
+		type localAttemptRow struct {
+			id                string
+			gen               int64
+			state             string
+			mayHaveDispatched bool
+		}
+		var localRows []localAttemptRow
+		for rows.Next() {
+			var r localAttemptRow
+			var dispatched int
+			if err := rows.Scan(&r.id, &r.gen, &r.state, &dispatched); err != nil {
+				_ = rows.Close()
+				return "", false, used, err
+			}
+			r.mayHaveDispatched = dispatched != 0
+			localRows = append(localRows, r)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return "", false, used, err
+		}
+		hasUnknown := false
+		for _, r := range localRows {
+			used++
+			afterGen = r.gen
+			var orphanState string
+			var orphanRaw []byte
+			oErr := t.tx.QueryRowContext(t.ctx, `SELECT state,value FROM provider_orphans WHERE attempt_id=?`, r.id).Scan(&orphanState, &orphanRaw)
+			if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+				return "", false, used, oErr
+			}
+			hasOrphan := oErr == nil
+			if hasOrphan {
+				var fact providerRestoreFact
+				if err := json.Unmarshal(orphanRaw, &fact); err != nil {
+					return "", false, used, err
+				}
+				if orphanState == "dispatching" || orphanState == "running" || orphanState == "outcome_unknown" || hasProviderConflict(fact.Conflict) || r.state == "dispatching" || r.state == "running" || r.state == "outcome_unknown" {
+					hasUnknown = true
+				} else if r.state == "prepared" && !r.mayHaveDispatched && orphanState == "prepared" {
+					if err := t.settlePreparedScanChildAttempt(jobID, r.id, true); err != nil {
+						return "", false, used, err
+					}
+				}
+			} else {
+				if r.state == "dispatching" || r.state == "running" || r.state == "outcome_unknown" {
+					hasUnknown = true
+				} else if r.state == "prepared" && !r.mayHaveDispatched {
+					if err := t.settlePreparedScanChildAttempt(jobID, r.id, false); err != nil {
+						return "", false, used, err
+					}
+				}
+			}
+		}
+		if hasUnknown {
+			if err := t.pauseScanChildOutcomeUnknown(jobID); err != nil {
+				return "", false, used, err
+			}
+		}
+		if len(localRows) == pageLimit {
+			var more int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_attempts WHERE job_id=? AND attempt_generation>? LIMIT 1)`, jobID, afterGen).Scan(&more); err != nil {
+				return "", false, used, err
+			}
+			if more > 0 {
+				return fmt.Sprintf("a|%d", afterGen), false, used, nil
+			}
+		}
+		if used >= limit {
+			var moreLinked int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_linked_retry_authorizations WHERE job_id=? AND prior_attempt_id>'' LIMIT 1)`, jobID).Scan(&moreLinked); err != nil {
+				return "", false, used, err
+			}
+			if moreLinked > 0 {
+				return "l|", false, used, nil
+			}
+			if used == 0 {
+				used = 1
+			}
+			return "", true, used, nil
+		}
+		subCursor = "l|"
+	}
+
+	afterPriorID := ""
+	if strings.HasPrefix(subCursor, "l|") {
+		afterPriorID = subCursor[2:]
+	}
+	remLimit := limit - used
+	if remLimit < 1 {
+		remLimit = 1
+	}
+	remLimit = batch(remLimit)
+	lRows, err := t.tx.QueryContext(t.ctx, `SELECT prior_attempt_id,decision FROM provider_linked_retry_authorizations WHERE job_id=? AND prior_attempt_id>? ORDER BY prior_attempt_id ASC LIMIT ?`, jobID, afterPriorID, remLimit)
+	if err != nil {
+		return "", false, used, err
+	}
+	type linkedAuthRow struct {
+		priorID  string
+		decision string
+	}
+	var linkedRows []linkedAuthRow
+	for lRows.Next() {
+		var r linkedAuthRow
+		if err := lRows.Scan(&r.priorID, &r.decision); err != nil {
+			_ = lRows.Close()
+			return "", false, used, err
+		}
+		linkedRows = append(linkedRows, r)
+	}
+	if err := errors.Join(lRows.Err(), lRows.Close()); err != nil {
+		return "", false, used, err
+	}
+	hasUnknown := false
+	for _, lr := range linkedRows {
+		used++
+		afterPriorID = lr.priorID
+		if lr.decision != "reconcile_only" {
+			continue
+		}
+		pid := lr.priorID
+		var orphanState string
+		var orphanRaw []byte
+		oErr := t.tx.QueryRowContext(t.ctx, `SELECT state,value FROM provider_orphans WHERE attempt_id=?`, pid).Scan(&orphanState, &orphanRaw)
+		if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+			return "", false, used, oErr
+		}
+		if oErr == nil {
+			var fact providerRestoreFact
+			if err := json.Unmarshal(orphanRaw, &fact); err != nil {
+				return "", false, used, err
+			}
+			if orphanState == "dispatching" || orphanState == "running" || orphanState == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+				hasUnknown = true
+			}
+		}
+		var localState string
+		lErr := t.tx.QueryRowContext(t.ctx, `SELECT state FROM provider_attempts WHERE attempt_id=?`, pid).Scan(&localState)
+		if lErr != nil && !errors.Is(lErr, sql.ErrNoRows) {
+			return "", false, used, lErr
+		}
+		if lErr == nil && (localState == "dispatching" || localState == "running" || localState == "outcome_unknown") {
+			hasUnknown = true
+		}
+	}
+	if hasUnknown {
+		if err := t.pauseScanChildOutcomeUnknown(jobID); err != nil {
+			return "", false, used, err
+		}
+	}
+	if len(linkedRows) == remLimit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_linked_retry_authorizations WHERE job_id=? AND prior_attempt_id>? LIMIT 1)`, jobID, afterPriorID).Scan(&more); err != nil {
+			return "", false, used, err
+		}
+		if more > 0 {
+			return fmt.Sprintf("l|%s", afterPriorID), false, used, nil
+		}
+	}
+	if used == 0 {
+		used = 1
+	}
+	return "", true, used, nil
+}
+
+func (t *writeTx) isScanProviderChild(scanJobID, childJobID string) (bool, error) {
+	if scanJobID == "" || childJobID == "" {
+		return false, nil
+	}
+	var sID string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT scan_job_id FROM maintenance_intents WHERE job_id=?`, childJobID).Scan(&sID)
+	if err == nil {
+		return sID == scanJobID, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	var admissionKind string
+	err = t.tx.QueryRowContext(t.ctx, `SELECT scan_job_id,admission_kind FROM finding_generations WHERE job_id=?`, childJobID).Scan(&sID, &admissionKind)
+	if err == nil {
+		return sID == scanJobID && admissionKind == "scan_policy", nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	j, jErr := jobRow(t.ctx, t.tx, childJobID)
+	if jErr == nil && j.ParentID == scanJobID && j.Kind == "maintenance" {
+		return true, nil
+	}
+	return false, nil
+}
+
+func (t *writeTx) StepScanCancelOrphans(scanJobID, afterAttemptID string, limit int) (nextAttemptID string, done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	pageLimit := batch(limit)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,state,coalesce(json_extract(value,'$.job_id'),''),value FROM provider_orphans WHERE attempt_id>? ORDER BY attempt_id ASC LIMIT ?`, afterAttemptID, pageLimit)
+	if err != nil {
+		return afterAttemptID, false, 0, err
+	}
+	type orphanRow struct {
+		id    string
+		state string
+		jobID string
+		raw   []byte
+	}
+	var list []orphanRow
+	for rows.Next() {
+		var r orphanRow
+		if err := rows.Scan(&r.id, &r.state, &r.jobID, &r.raw); err != nil {
+			_ = rows.Close()
+			return afterAttemptID, false, 0, err
+		}
+		list = append(list, r)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return afterAttemptID, false, 0, err
+	}
+	nextAttemptID = afterAttemptID
+	for _, r := range list {
+		used++
+		nextAttemptID = r.id
+		if r.jobID == "" {
+			continue
+		}
+		isChild, err := t.isScanProviderChild(scanJobID, r.jobID)
+		if err != nil {
+			return nextAttemptID, false, used, err
+		}
+		if !isChild {
+			continue
+		}
+		if _, err := t.RequestScanChildCancel(r.jobID); err != nil {
+			return nextAttemptID, false, used, err
+		}
+		var fact providerRestoreFact
+		if err := json.Unmarshal(r.raw, &fact); err != nil {
+			return nextAttemptID, false, used, err
+		}
+		if r.state == "dispatching" || r.state == "running" || r.state == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+			if err := t.pauseScanChildOutcomeUnknown(r.jobID); err != nil {
+				return nextAttemptID, false, used, err
+			}
+		} else if r.state == "prepared" {
+			if err := t.settlePreparedScanChildAttempt(r.jobID, r.id, true); err != nil {
+				return nextAttemptID, false, used, err
+			}
+		}
+	}
+	if len(list) == pageLimit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_orphans WHERE attempt_id>? LIMIT 1)`, nextAttemptID).Scan(&more); err != nil {
+			return nextAttemptID, false, used, err
+		}
+		if more > 0 {
+			return nextAttemptID, false, used, nil
+		}
+	}
+	return nextAttemptID, true, used, nil
+}
+
+type ownedPinRecord struct {
+	pinID string
+	hash  string
+}
+
+func (t *writeTx) stepDeleteSettledOrphanInputPins(fact providerRestoreFact, startPin string, remBudget int) (string, bool, int, error) {
+	settled, err := t.orphanInputsSettled(fact)
+	if err != nil || !settled {
+		return "", true, 0, err
+	}
+	lowerPin := "provider-orphan:" + fact.ID + ":"
+	if startPin != "" {
+		lowerPin = startPin
+	}
+	upperPin := "provider-orphan:" + fact.ID + ";"
+	resExact := "provider-orphan:" + fact.ID + ":result"
+	resLower := "provider-orphan:" + fact.ID + ":result:"
+	resUpper := "provider-orphan:" + fact.ID + ":result;"
+	if remBudget <= 0 {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='provider_orphan' AND owner_id=? AND pin_id!=? AND NOT (pin_id>=? AND pin_id<?) LIMIT 1)`, lowerPin, upperPin, fact.ID, resExact, resLower, resUpper).Scan(&more); err != nil {
+			return startPin, false, 0, err
+		}
+		if more > 0 {
+			return startPin, false, 0, nil
+		}
+		return "", true, 0, nil
+	}
+	pinLimit := batch(remBudget)
+	pRows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='provider_orphan' AND owner_id=? AND pin_id!=? AND NOT (pin_id>=? AND pin_id<?) ORDER BY pin_id ASC LIMIT ?`, lowerPin, upperPin, fact.ID, resExact, resLower, resUpper, pinLimit)
+	if err != nil {
+		return startPin, false, 0, err
+	}
+	var pins []ownedPinRecord
+	for pRows.Next() {
+		var pr ownedPinRecord
+		if err := pRows.Scan(&pr.pinID, &pr.hash); err != nil {
+			_ = pRows.Close()
+			return startPin, false, 0, err
+		}
+		pins = append(pins, pr)
+	}
+	if err := errors.Join(pRows.Err(), pRows.Close()); err != nil {
+		return startPin, false, 0, err
+	}
+	lastPin := startPin
+	deleted := 0
+	for _, pr := range pins {
+		if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='provider_orphan' AND owner_id=? AND content_hash=?`, pr.pinID, fact.ID, pr.hash); err != nil {
+			return lastPin, false, deleted, err
+		}
+		deleted++
+		lastPin = pr.pinID
+	}
+	if len(pins) == pinLimit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='provider_orphan' AND owner_id=? AND pin_id!=? AND NOT (pin_id>=? AND pin_id<?) LIMIT 1)`, lastPin, upperPin, fact.ID, resExact, resLower, resUpper).Scan(&more); err != nil {
+			return lastPin, false, deleted, err
+		}
+		if more > 0 {
+			return lastPin, false, deleted, nil
+		}
+	}
+	return "", true, deleted, nil
+}
+
+func (t *writeTx) StepScanChildSettleAndReleasePins(jobID, subCursor string, limit int) (nextSubCursor string, done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	j, err := jobRow(t.ctx, t.tx, jobID)
+	if err != nil {
+		return "", false, 0, err
+	}
+	if j.State == "interrupted" && j.CancelRequested && j.Error == "outcome_unknown" {
+		if err := t.exec(`UPDATE jobs SET state='paused',revision=revision+1 WHERE job_id=? AND state='interrupted' AND cancel_requested=1`, jobID); err != nil {
+			return "", false, 0, err
+		}
+		if err := t.jobUpdated(jobID); err != nil {
+			return "", false, 0, err
+		}
+		return "", true, 1, nil
+	}
+	if j.State == "paused" || j.State == "completed" || j.State == "failed" {
+		return "", true, 1, nil
+	}
+	if j.State != "cancelled" {
+		if err := t.exec(`UPDATE jobs SET state='cancelled',revision=revision+1 WHERE job_id=?`, jobID); err != nil {
+			return "", false, 0, err
+		}
+		if err := t.jobUpdated(jobID); err != nil {
+			return "", false, 0, err
+		}
+	}
+	return t.stepReleaseTerminalChildInputPins(jobID, subCursor, limit)
+}
+
+func (t *writeTx) stepReleaseTerminalChildInputPins(jobID, subCursor string, limit int) (nextSubCursor string, done bool, used int, err error) {
+	j, err := jobRow(t.ctx, t.tx, jobID)
+	if err != nil {
+		return "", false, 0, err
+	}
+	if !terminal(j.State) {
+		return "", true, 0, nil
+	}
+
+	type attPair struct {
+		id    string
+		gen   int64
+		state string
+	}
+
+	mode := "p"
+	var afterGen, curGen int64
+	var afterPinID string
+	switch {
+	case strings.HasPrefix(subCursor, "j|"):
+		mode = "j"
+		afterPinID = subCursor[2:]
+	case strings.HasPrefix(subCursor, "a|"):
+		mode = "a"
+		rest := subCursor[2:]
+		if idx := strings.IndexByte(rest, '|'); idx >= 0 {
+			curGen, _ = strconv.ParseInt(rest[:idx], 10, 64)
+			afterPinID = rest[idx+1:]
+		} else {
+			curGen, _ = strconv.ParseInt(rest, 10, 64)
+		}
+	case strings.HasPrefix(subCursor, "p|"):
+		rest := subCursor[2:]
+		if idx := strings.IndexByte(rest, '|'); idx >= 0 {
+			afterGen, _ = strconv.ParseInt(rest[:idx], 10, 64)
+			afterPinID = rest[idx+1:]
+		} else {
+			afterGen, _ = strconv.ParseInt(rest, 10, 64)
+		}
+		if afterPinID != "" {
+			mode = "a"
+			curGen = afterGen + 1
+		}
+	}
+
+	var curAtt attPair
+	for mode != "j" {
+		if mode == "p" {
+			if used >= limit {
+				var moreAtts int
+				if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_attempts WHERE job_id=? AND attempt_generation>? LIMIT 1)`, jobID, afterGen).Scan(&moreAtts); err != nil {
+					return "", false, used, err
+				}
+				if moreAtts > 0 {
+					return fmt.Sprintf("p|%d|", afterGen), false, used, nil
+				}
+				mode = "j"
+				afterPinID = ""
+				break
+			}
+			var ap attPair
+			qErr := t.tx.QueryRowContext(t.ctx, `SELECT attempt_id,attempt_generation,state FROM provider_attempts WHERE job_id=? AND attempt_generation>? ORDER BY attempt_generation ASC LIMIT 1`, jobID, afterGen).Scan(&ap.id, &ap.gen, &ap.state)
+			if errors.Is(qErr, sql.ErrNoRows) {
+				mode = "j"
+				afterPinID = ""
+				break
+			}
+			if qErr != nil {
+				return "", false, used, qErr
+			}
+			used++
+			curAtt = ap
+			curGen = ap.gen
+			afterPinID = ""
+			mode = "a"
+		}
+
+		if curAtt.id == "" {
+			qErr := t.tx.QueryRowContext(t.ctx, `SELECT attempt_id,attempt_generation,state FROM provider_attempts WHERE job_id=? AND attempt_generation=? LIMIT 1`, jobID, curGen).Scan(&curAtt.id, &curAtt.gen, &curAtt.state)
+			if errors.Is(qErr, sql.ErrNoRows) {
+				afterGen = curGen
+				afterPinID = ""
+				curAtt = attPair{}
+				mode = "p"
+				continue
+			}
+			if qErr != nil {
+				return "", false, used, qErr
+			}
+		}
+		if curAtt.state == "prepared" || curAtt.state == "dispatching" || curAtt.state == "running" || curAtt.state == "outcome_unknown" {
+			return "", true, used, nil
+		}
+		if !strings.HasPrefix(afterPinID, "provider-orphan:") {
+			lowerPin := curAtt.id + ":"
+			if afterPinID != "" {
+				lowerPin = afterPinID
+			}
+			upperPin := curAtt.id + ";"
+			resultPin := curAtt.id + ":result"
+			pinBudget := limit - used
+			if pinBudget <= 0 {
+				var morePins int
+				if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='provider_attempt' AND owner_id=? AND pin_id!=? LIMIT 1)`, lowerPin, upperPin, curAtt.id, resultPin).Scan(&morePins); err != nil {
+					return "", false, used, err
+				}
+				if morePins > 0 {
+					return fmt.Sprintf("a|%d|%s", curGen, afterPinID), false, used, nil
+				}
+			} else {
+				pinLimit := batch(pinBudget)
+				pRows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='provider_attempt' AND owner_id=? AND pin_id!=? ORDER BY pin_id ASC LIMIT ?`, lowerPin, upperPin, curAtt.id, resultPin, pinLimit)
+				if err != nil {
+					return "", false, used, err
+				}
+				var pins []ownedPinRecord
+				for pRows.Next() {
+					var pr ownedPinRecord
+					if err := pRows.Scan(&pr.pinID, &pr.hash); err != nil {
+						_ = pRows.Close()
+						return "", false, used, err
+					}
+					pins = append(pins, pr)
+				}
+				if err := errors.Join(pRows.Err(), pRows.Close()); err != nil {
+					return "", false, used, err
+				}
+				for _, pr := range pins {
+					if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='provider_attempt' AND owner_id=? AND content_hash=?`, pr.pinID, curAtt.id, pr.hash); err != nil {
+						return "", false, used, err
+					}
+					used++
+					afterPinID = pr.pinID
+				}
+				if len(pins) == pinLimit {
+					var morePins int
+					if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='provider_attempt' AND owner_id=? AND pin_id!=? LIMIT 1)`, afterPinID, upperPin, curAtt.id, resultPin).Scan(&morePins); err != nil {
+						return "", false, used, err
+					}
+					if morePins > 0 {
+						return fmt.Sprintf("a|%d|%s", curGen, afterPinID), false, used, nil
+					}
+				}
+			}
+			afterPinID = ""
+		}
+
+		var orphanState string
+		var orphanRaw []byte
+		oErr := t.tx.QueryRowContext(t.ctx, `SELECT state,value FROM provider_orphans WHERE attempt_id=?`, curAtt.id).Scan(&orphanState, &orphanRaw)
+		if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+			return "", false, used, oErr
+		}
+		if oErr == nil {
+			var fact providerRestoreFact
+			if err := json.Unmarshal(orphanRaw, &fact); err != nil {
+				return "", false, used, err
+			}
+			if orphanState == "dispatching" || orphanState == "running" || orphanState == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+				return "", true, used, nil
+			}
+			startOrphanPin := ""
+			if strings.HasPrefix(afterPinID, "provider-orphan:") {
+				startOrphanPin = afterPinID
+			}
+			lastOPin, oDone, oDeleted, err := t.stepDeleteSettledOrphanInputPins(fact, startOrphanPin, limit-used)
+			used += oDeleted
+			if err != nil {
+				return "", false, used, err
+			}
+			if !oDone {
+				if lastOPin == "" {
+					lastOPin = "provider-orphan:" + fact.ID + ":"
+				}
+				return fmt.Sprintf("a|%d|%s", curGen, lastOPin), false, used, nil
+			}
+		}
+		afterGen = curGen
+		afterPinID = ""
+		curAtt = attPair{}
+		mode = "p"
+	}
+
+	afterJobPinID := afterPinID
+	lowerJobPin := "job-input:" + jobID + ":"
+	if afterJobPinID != "" {
+		lowerJobPin = afterJobPinID
+	}
+	upperJobPin := "job-input:" + jobID + ";"
+	rem := limit - used
+	if rem <= 0 {
+		var moreJobPins int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, lowerJobPin, upperJobPin, jobID).Scan(&moreJobPins); err != nil {
+			return "", false, used, err
+		}
+		if moreJobPins > 0 {
+			return fmt.Sprintf("j|%s", afterJobPinID), false, used, nil
+		}
+		if used == 0 {
+			used = 1
+		}
+		return "", true, used, nil
+	}
+	jobPinLimit := batch(rem)
+	jpRows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? ORDER BY pin_id ASC LIMIT ?`, lowerJobPin, upperJobPin, jobID, jobPinLimit)
+	if err != nil {
+		return "", false, used, err
+	}
+	var jobPins []ownedPinRecord
+	for jpRows.Next() {
+		var pr ownedPinRecord
+		if err := jpRows.Scan(&pr.pinID, &pr.hash); err != nil {
+			_ = jpRows.Close()
+			return "", false, used, err
+		}
+		jobPins = append(jobPins, pr)
+	}
+	if err := errors.Join(jpRows.Err(), jpRows.Close()); err != nil {
+		return "", false, used, err
+	}
+	for _, pr := range jobPins {
+		if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='job_input' AND owner_id=? AND content_hash=?`, pr.pinID, jobID, pr.hash); err != nil {
+			return "", false, used, err
+		}
+		used++
+		afterJobPinID = pr.pinID
+	}
+	if len(jobPins) == jobPinLimit {
+		var moreJobPins int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, afterJobPinID, upperJobPin, jobID).Scan(&moreJobPins); err != nil {
+			return "", false, used, err
+		}
+		if moreJobPins > 0 {
+			return fmt.Sprintf("j|%s", afterJobPinID), false, used, nil
+		}
+	}
+	if used == 0 {
+		used = 1
+	}
+	return "", true, used, nil
+}
+
+func (t *writeTx) StepScanReleaseStandaloneOrphanPins(scanJobID, cursor string, limit int) (nextCursor string, done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	lib, err := t.Library()
+	if err != nil {
+		return cursor, false, 0, err
+	}
+	var activeOrphanID, afterPinID, afterOrphanID string
+	if idx := strings.IndexByte(cursor, '|'); idx >= 0 {
+		activeOrphanID = cursor[:idx]
+		afterPinID = cursor[idx+1:]
+	} else {
+		afterOrphanID = cursor
+	}
+
+	releaseForOrphan := func(attemptID, orphanJobID string, raw []byte, startPin string) (string, bool, error) {
+		isChild, err := t.isScanProviderChild(scanJobID, orphanJobID)
+		if err != nil || !isChild {
+			return "", true, err
+		}
+		blocked, err := t.isHandoffChildBlocked(scanJobID, orphanJobID, lib.StreamEpoch)
+		if err != nil || blocked {
+			return "", true, err
+		}
+		var fact providerRestoreFact
+		if err := json.Unmarshal(raw, &fact); err != nil {
+			return "", false, err
+		}
+		lastPin, oDone, oDeleted, err := t.stepDeleteSettledOrphanInputPins(fact, startPin, limit-used)
+		used += oDeleted
+		return lastPin, oDone, err
+	}
+
+	if activeOrphanID != "" {
+		var orphanJobID string
+		var raw []byte
+		oErr := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(json_extract(value,'$.job_id'),''),value FROM provider_orphans WHERE attempt_id=?`, activeOrphanID).Scan(&orphanJobID, &raw)
+		if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+			return cursor, false, used, oErr
+		}
+		if oErr == nil && orphanJobID != "" {
+			nextPin, finished, err := releaseForOrphan(activeOrphanID, orphanJobID, raw, afterPinID)
+			if err != nil {
+				return cursor, false, used, err
+			}
+			if !finished {
+				return activeOrphanID + "|" + nextPin, false, used, nil
+			}
+		}
+		afterOrphanID = activeOrphanID
+		activeOrphanID = ""
+		afterPinID = ""
+	}
+
+	rem := limit - used
+	if rem <= 0 {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_orphans WHERE attempt_id>? LIMIT 1)`, afterOrphanID).Scan(&more); err != nil {
+			return afterOrphanID, false, used, err
+		}
+		if more > 0 {
+			return afterOrphanID, false, used, nil
+		}
+		return afterOrphanID, true, used, nil
+	}
+	pageLimit := batch(rem)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,coalesce(json_extract(value,'$.job_id'),''),value FROM provider_orphans WHERE attempt_id>? ORDER BY attempt_id ASC LIMIT ?`, afterOrphanID, pageLimit)
+	if err != nil {
+		return afterOrphanID, false, used, err
+	}
+	type oRow struct {
+		id    string
+		jobID string
+		raw   []byte
+	}
+	var list []oRow
+	for rows.Next() {
+		var r oRow
+		if err := rows.Scan(&r.id, &r.jobID, &r.raw); err != nil {
+			_ = rows.Close()
+			return afterOrphanID, false, used, err
+		}
+		list = append(list, r)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return afterOrphanID, false, used, err
+	}
+	if len(list) == 0 {
+		return afterOrphanID, true, used, nil
+	}
+	for i, r := range list {
+		if used >= limit {
+			return afterOrphanID, false, used, nil
+		}
+		used++
+		if r.jobID != "" {
+			nextPin, finished, err := releaseForOrphan(r.id, r.jobID, r.raw, "")
+			if err != nil {
+				return afterOrphanID, false, used, err
+			}
+			if !finished {
+				return r.id + "|" + nextPin, false, used, nil
+			}
+		}
+		afterOrphanID = r.id
+		if used >= limit && i < len(list)-1 {
+			return afterOrphanID, false, used, nil
+		}
+	}
+	if len(list) == pageLimit || used >= limit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_orphans WHERE attempt_id>? LIMIT 1)`, afterOrphanID).Scan(&more); err != nil {
+			return afterOrphanID, false, used, err
+		}
+		if more > 0 {
+			return afterOrphanID, false, used, nil
+		}
+	}
+	return afterOrphanID, true, used, nil
+}
+
+const (
+	scanDeadlinePinHandoffKind   = "scan_deadline_pin_handoff"
+	scanDeadlinePinChildHoldKind = "scan_deadline_pin_child_hold"
+	scanDeadlineRevokeKind       = "scan_deadline_revoke"
+)
+
+type scanDeadlineRevokeValue struct {
+	Reason string `json:"reason"`
+}
+
+func (t *writeTx) SetScanDeadlineRevokeReason(scanJobID, reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		reason = "authority_revoked"
+	}
+	return t.exec(`INSERT INTO resource_revisions(resource_kind,resource_id,revision,value) VALUES(?,?,1,?) ON CONFLICT(resource_kind,resource_id) DO NOTHING`,
+		scanDeadlineRevokeKind, scanJobID, jsonBytes(scanDeadlineRevokeValue{Reason: reason}))
+}
+
+func (t *writeTx) ScanDeadlineRevokeReason(scanJobID string) (string, error) {
+	var raw []byte
+	err := t.tx.QueryRowContext(t.ctx, `SELECT value FROM resource_revisions WHERE resource_kind=? AND resource_id=?`,
+		scanDeadlineRevokeKind, scanJobID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var rv scanDeadlineRevokeValue
+	if err := json.Unmarshal(raw, &rv); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(rv.Reason) == "" {
+		return "authority_revoked", nil
+	}
+	return rv.Reason, nil
+}
+
+func (t *writeTx) ClearScanDeadlineRevokeReason(scanJobID string) error {
+	return t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`, scanDeadlineRevokeKind, scanJobID)
+}
+
+func (t *writeTx) ensureScanDeadlinePinMarker(scanJobID, path, region string) error {
+	if path != "deadline:settle:maint" && path != "deadline:settle:gen" && path != "deadline:orphans:release" {
+		return nil
+	}
+	lib, err := t.Library()
+	if err != nil {
+		return err
+	}
+	cur := scanDeadlinePinHandoffCursor{
+		StreamEpoch: lib.StreamEpoch,
+		Path:        path,
+		Region:      region,
+	}
+	return t.exec(`INSERT INTO resource_revisions(resource_kind,resource_id,revision,value) VALUES(?,?,1,?) ON CONFLICT(resource_kind,resource_id) DO NOTHING`,
+		scanDeadlinePinHandoffKind, scanJobID, jsonBytes(cur))
+}
+
+func (t *writeTx) SyncScanDeadlinePinMarker(scanJobID, path, region string) error {
+	var raw []byte
+	err := t.tx.QueryRowContext(t.ctx, `SELECT value FROM resource_revisions WHERE resource_kind=? AND resource_id=?`,
+		scanDeadlinePinHandoffKind, scanJobID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return t.ensureScanDeadlinePinMarker(scanJobID, path, region)
+	}
+	if err != nil {
+		return err
+	}
+	var cur scanDeadlinePinHandoffCursor
+	if err := json.Unmarshal(raw, &cur); err != nil {
+		return err
+	}
+	cur.Path = path
+	cur.Region = region
+	return t.exec(`UPDATE resource_revisions SET revision=revision+1,value=? WHERE resource_kind=? AND resource_id=?`,
+		jsonBytes(cur), scanDeadlinePinHandoffKind, scanJobID)
+}
+
+func (t *writeTx) IsScanDeadlinePinChildBlocked(scanJobID, childJobID string) (bool, error) {
+	lib, err := t.Library()
+	if err != nil {
+		return false, err
+	}
+	return t.isHandoffChildBlocked(scanJobID, childJobID, lib.StreamEpoch)
+}
+
+func (t *writeTx) StepScanDeadlinePinVerify(scanJobID, path, region string, limit int) (done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	hold, err := t.RecoveryHold()
+	if err != nil {
+		return false, 0, err
+	}
+	if hold != nil && hold.State != "reviewed" {
+		return false, 0, nil
+	}
+	lib, err := t.Library()
+	if err != nil {
+		return false, 0, err
+	}
+	var raw []byte
+	qErr := t.tx.QueryRowContext(t.ctx, `SELECT value FROM resource_revisions WHERE resource_kind=? AND resource_id=?`,
+		scanDeadlinePinHandoffKind, scanJobID).Scan(&raw)
+	if errors.Is(qErr, sql.ErrNoRows) {
+		if err := t.ensureScanDeadlinePinMarker(scanJobID, path, region); err != nil {
+			return false, 0, err
+		}
+		return true, 0, nil
+	}
+	if qErr != nil {
+		return false, 0, qErr
+	}
+	var cur scanDeadlinePinHandoffCursor
+	if err := json.Unmarshal(raw, &cur); err != nil {
+		return false, 0, err
+	}
+	cur.Path = path
+	cur.Region = region
+	if cur.StreamEpoch == lib.StreamEpoch && cur.VerifyPath == "" {
+		return true, 0, nil
+	}
+	vDone, vUsed, err := t.stepVerifyScanDeadlinePinCursor(scanJobID, &cur, lib.StreamEpoch, limit)
+	if err != nil {
+		return false, vUsed, err
+	}
+	if err := t.exec(`UPDATE resource_revisions SET revision=revision+1,value=? WHERE resource_kind=? AND resource_id=?`,
+		jsonBytes(cur), scanDeadlinePinHandoffKind, scanJobID); err != nil {
+		return false, vUsed, err
+	}
+	return vDone, vUsed, nil
+}
+
+func (t *writeTx) StepScanDeadlinePinHoldsCleanup(scanJobID, afterHoldID string, limit int) (nextHoldID string, done bool, used int, err error) {
+	lowerHold := scanJobID + ":"
+	if afterHoldID != "" {
+		lowerHold = afterHoldID
+	}
+	upperHold := scanJobID + ";"
+	if limit <= 0 {
+		var moreHolds int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM resource_revisions WHERE resource_kind=? AND resource_id>? AND resource_id<? LIMIT 1)`,
+			scanDeadlinePinChildHoldKind, lowerHold, upperHold).Scan(&moreHolds); err != nil {
+			return afterHoldID, false, 0, err
+		}
+		if moreHolds > 0 {
+			return afterHoldID, false, 0, nil
+		}
+		return "", true, 0, t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`, scanDeadlinePinHandoffKind, scanJobID)
+	}
+	holdLimit := batch(limit)
+	hRows, err := t.tx.QueryContext(t.ctx, `SELECT resource_id FROM resource_revisions WHERE resource_kind=? AND resource_id>? AND resource_id<? ORDER BY resource_id ASC LIMIT ?`,
+		scanDeadlinePinChildHoldKind, lowerHold, upperHold, holdLimit)
+	if err != nil {
+		return afterHoldID, false, 0, err
+	}
+	var holdIDs []string
+	for hRows.Next() {
+		var hid string
+		if err := hRows.Scan(&hid); err != nil {
+			_ = hRows.Close()
+			return afterHoldID, false, 0, err
+		}
+		holdIDs = append(holdIDs, hid)
+	}
+	if err := errors.Join(hRows.Err(), hRows.Close()); err != nil {
+		return afterHoldID, false, 0, err
+	}
+	nextHoldID = afterHoldID
+	for _, hid := range holdIDs {
+		if err := t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`, scanDeadlinePinChildHoldKind, hid); err != nil {
+			return nextHoldID, false, used, err
+		}
+		nextHoldID = hid
+		used++
+	}
+	if len(holdIDs) == holdLimit {
+		var moreHolds int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM resource_revisions WHERE resource_kind=? AND resource_id>? AND resource_id<? LIMIT 1)`,
+			scanDeadlinePinChildHoldKind, nextHoldID, upperHold).Scan(&moreHolds); err != nil {
+			return nextHoldID, false, used, err
+		}
+		if moreHolds > 0 {
+			return nextHoldID, false, used, nil
+		}
+	}
+	return "", true, used, t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`, scanDeadlinePinHandoffKind, scanJobID)
+}
+
+type scanDeadlinePinHandoffCursor struct {
+	StreamEpoch  string `json:"stream_epoch,omitempty"`
+	Path         string `json:"path"`
+	Region       string `json:"region"`
+	VerifyEpoch  string `json:"verify_epoch,omitempty"`
+	VerifyPath   string `json:"verify_path,omitempty"`
+	VerifyRegion string `json:"verify_region,omitempty"`
+}
+
+type scanDeadlinePinChildHoldValue struct {
+	StreamEpoch string `json:"stream_epoch"`
+}
+
+func (t *writeTx) markHandoffChildBlocked(scanJobID, childJobID, verifyEpoch string) error {
+	val := jsonBytes(scanDeadlinePinChildHoldValue{StreamEpoch: verifyEpoch})
+	return t.exec(`INSERT INTO resource_revisions(resource_kind,resource_id,revision,value) VALUES(?,?,1,?) ON CONFLICT(resource_kind,resource_id) DO UPDATE SET revision=resource_revisions.revision+1,value=excluded.value`,
+		scanDeadlinePinChildHoldKind, scanJobID+":"+childJobID, val)
+}
+
+func (t *writeTx) isHandoffChildBlocked(scanJobID, childJobID, streamEpoch string) (bool, error) {
+	var raw []byte
+	err := t.tx.QueryRowContext(t.ctx, `SELECT value FROM resource_revisions WHERE resource_kind=? AND resource_id=?`,
+		scanDeadlinePinChildHoldKind, scanJobID+":"+childJobID).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var hv scanDeadlinePinChildHoldValue
+	if err := json.Unmarshal(raw, &hv); err != nil {
+		return false, err
+	}
+	return hv.StreamEpoch == streamEpoch, nil
+}
+
+func (t *writeTx) HandoffInterruptedScanDeadlinePins(scanJobID string) error {
+	run, err := t.ScanRun(scanJobID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !app.IsScanDeadlineFenced(run) || run.Stage == "complete" || run.StartedAt != nil {
+		return nil
+	}
+	return t.ensureScanDeadlinePinMarker(scanJobID, run.EnumAfterPath, run.EnumAfterRegion)
+}
+
+func (t *writeTx) stepVerifyTerminalChildNoUnknown(jobID, subCursor string, limit int) (nextSubCursor string, done bool, hasUnknown bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	j, err := jobRow(t.ctx, t.tx, jobID)
+	if err != nil {
+		return "", false, false, 0, err
+	}
+	if !terminal(j.State) {
+		return "", true, true, 1, nil
+	}
+	if subCursor == "" || strings.HasPrefix(subCursor, "a|") {
+		var afterGen int64
+		if strings.HasPrefix(subCursor, "a|") {
+			afterGen, _ = strconv.ParseInt(subCursor[2:], 10, 64)
+		}
+		pageLimit := batch(limit)
+		rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,attempt_generation,state FROM provider_attempts WHERE job_id=? AND attempt_generation>? ORDER BY attempt_generation ASC LIMIT ?`, jobID, afterGen, pageLimit)
+		if err != nil {
+			return "", false, false, 0, err
+		}
+		type attRow struct {
+			id    string
+			gen   int64
+			state string
+		}
+		var atts []attRow
+		for rows.Next() {
+			var r attRow
+			if err := rows.Scan(&r.id, &r.gen, &r.state); err != nil {
+				_ = rows.Close()
+				return "", false, false, 0, err
+			}
+			atts = append(atts, r)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return "", false, false, 0, err
+		}
+		for _, a := range atts {
+			used++
+			afterGen = a.gen
+			if a.state == "prepared" || a.state == "dispatching" || a.state == "running" || a.state == "outcome_unknown" {
+				return "", true, true, used, nil
+			}
+			var orphanState string
+			var orphanRaw []byte
+			oErr := t.tx.QueryRowContext(t.ctx, `SELECT state,value FROM provider_orphans WHERE attempt_id=?`, a.id).Scan(&orphanState, &orphanRaw)
+			if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+				return "", false, false, used, oErr
+			}
+			if oErr == nil {
+				var fact providerRestoreFact
+				if err := json.Unmarshal(orphanRaw, &fact); err != nil {
+					return "", false, false, used, err
+				}
+				if orphanState == "dispatching" || orphanState == "running" || orphanState == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+					return "", true, true, used, nil
+				}
+			}
+		}
+		if len(atts) == pageLimit {
+			var more int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_attempts WHERE job_id=? AND attempt_generation>? LIMIT 1)`, jobID, afterGen).Scan(&more); err != nil {
+				return "", false, false, used, err
+			}
+			if more > 0 {
+				return fmt.Sprintf("a|%d", afterGen), false, false, used, nil
+			}
+		}
+		if used >= limit {
+			var moreLinked int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_linked_retry_authorizations WHERE job_id=? AND prior_attempt_id>'' LIMIT 1)`, jobID).Scan(&moreLinked); err != nil {
+				return "", false, false, used, err
+			}
+			if moreLinked > 0 {
+				return "l|", false, false, used, nil
+			}
+			return "", true, false, used, nil
+		}
+		subCursor = "l|"
+	}
+
+	var afterPriorID string
+	if strings.HasPrefix(subCursor, "l|") {
+		afterPriorID = subCursor[2:]
+	}
+	remLimit := limit - used
+	if remLimit < 1 {
+		remLimit = 1
+	}
+	remLimit = batch(remLimit)
+	lRows, err := t.tx.QueryContext(t.ctx, `SELECT prior_attempt_id,decision FROM provider_linked_retry_authorizations WHERE job_id=? AND prior_attempt_id>? ORDER BY prior_attempt_id ASC LIMIT ?`, jobID, afterPriorID, remLimit)
+	if err != nil {
+		return "", false, false, used, err
+	}
+	type linkedAuthRow struct {
+		priorID  string
+		decision string
+	}
+	var linkedRows []linkedAuthRow
+	for lRows.Next() {
+		var r linkedAuthRow
+		if err := lRows.Scan(&r.priorID, &r.decision); err != nil {
+			_ = lRows.Close()
+			return "", false, false, used, err
+		}
+		linkedRows = append(linkedRows, r)
+	}
+	if err := errors.Join(lRows.Err(), lRows.Close()); err != nil {
+		return "", false, false, used, err
+	}
+	for _, lr := range linkedRows {
+		used++
+		afterPriorID = lr.priorID
+		if lr.decision != "reconcile_only" {
+			continue
+		}
+		pid := lr.priorID
+		var orphanState string
+		var orphanRaw []byte
+		oErr := t.tx.QueryRowContext(t.ctx, `SELECT state,value FROM provider_orphans WHERE attempt_id=?`, pid).Scan(&orphanState, &orphanRaw)
+		if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
+			return "", false, false, used, oErr
+		}
+		if oErr == nil {
+			var fact providerRestoreFact
+			if err := json.Unmarshal(orphanRaw, &fact); err != nil {
+				return "", false, false, used, err
+			}
+			if orphanState == "dispatching" || orphanState == "running" || orphanState == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+				return "", true, true, used, nil
+			}
+		}
+		var localState string
+		lErr := t.tx.QueryRowContext(t.ctx, `SELECT state FROM provider_attempts WHERE attempt_id=?`, pid).Scan(&localState)
+		if lErr != nil && !errors.Is(lErr, sql.ErrNoRows) {
+			return "", false, false, used, lErr
+		}
+		if lErr == nil && (localState == "prepared" || localState == "dispatching" || localState == "running" || localState == "outcome_unknown") {
+			return "", true, true, used, nil
+		}
+	}
+	if len(linkedRows) == remLimit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_linked_retry_authorizations WHERE job_id=? AND prior_attempt_id>? LIMIT 1)`, jobID, afterPriorID).Scan(&more); err != nil {
+			return "", false, false, used, err
+		}
+		if more > 0 {
+			return fmt.Sprintf("l|%s", afterPriorID), false, false, used, nil
+		}
+	}
+	if used == 0 {
+		used = 1
+	}
+	return "", true, false, used, nil
+}
+
+func (t *writeTx) stepVerifyScanOrphansNoUnknown(scanJobID, afterAttemptID, verifyEpoch string, limit int) (nextAttemptID string, done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	pageLimit := batch(limit)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,state,coalesce(json_extract(value,'$.job_id'),''),value FROM provider_orphans WHERE attempt_id>? ORDER BY attempt_id ASC LIMIT ?`, afterAttemptID, pageLimit)
+	if err != nil {
+		return afterAttemptID, false, 0, err
+	}
+	type orphanRow struct {
+		id    string
+		state string
+		jobID string
+		raw   []byte
+	}
+	var list []orphanRow
+	for rows.Next() {
+		var r orphanRow
+		if err := rows.Scan(&r.id, &r.state, &r.jobID, &r.raw); err != nil {
+			_ = rows.Close()
+			return afterAttemptID, false, 0, err
+		}
+		list = append(list, r)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return afterAttemptID, false, 0, err
+	}
+	nextAttemptID = afterAttemptID
+	for _, r := range list {
+		used++
+		nextAttemptID = r.id
+		if r.jobID == "" {
+			continue
+		}
+		isChild, err := t.isScanProviderChild(scanJobID, r.jobID)
+		if err != nil {
+			return nextAttemptID, false, used, err
+		}
+		if !isChild {
+			continue
+		}
+		var fact providerRestoreFact
+		if err := json.Unmarshal(r.raw, &fact); err != nil {
+			return nextAttemptID, false, used, err
+		}
+		if r.state == "dispatching" || r.state == "running" || r.state == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+			if err := t.markHandoffChildBlocked(scanJobID, r.jobID, verifyEpoch); err != nil {
+				return nextAttemptID, false, used, err
+			}
+		}
+	}
+	if len(list) == pageLimit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM provider_orphans WHERE attempt_id>? LIMIT 1)`, nextAttemptID).Scan(&more); err != nil {
+			return nextAttemptID, false, used, err
+		}
+		if more > 0 {
+			return nextAttemptID, false, used, nil
+		}
+	}
+	return nextAttemptID, true, used, nil
+}
+
+func (t *writeTx) stepVerifyScanDeadlinePinCursor(scanJobID string, cur *scanDeadlinePinHandoffCursor, streamEpoch string, limit int) (done bool, used int, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	budget := batch(limit)
+	if cur.StreamEpoch != streamEpoch {
+		if cur.VerifyPath == "" || cur.VerifyEpoch != streamEpoch {
+			cur.VerifyEpoch = streamEpoch
+			cur.VerifyPath = "verify:attempts:maint"
+			cur.VerifyRegion = ""
+		}
+	}
+	if cur.VerifyPath == "verify:attempts:maint" {
+		var afterItemID, activeChildID, subCursor string
+		var afterRowID int64
+		if cur.VerifyRegion != "" {
+			parts := strings.SplitN(cur.VerifyRegion, "\x00", 4)
+			if len(parts) >= 2 {
+				afterItemID = parts[0]
+				afterRowID, _ = strconv.ParseInt(parts[1], 10, 64)
+			}
+			if len(parts) == 4 {
+				activeChildID = parts[2]
+				subCursor = parts[3]
+			}
+		}
+		verifyMaint := func(cid, curSub string) (bool, error) {
+			if budget <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, hasUnk, cUsed, err := t.stepVerifyTerminalChildNoUnknown(cid, curSub, budget)
+			if err != nil {
+				return false, err
+			}
+			if hasUnk {
+				if err := t.markHandoffChildBlocked(scanJobID, cid, cur.VerifyEpoch); err != nil {
+					return false, err
+				}
+			}
+			charge := cUsed
+			if charge == 0 {
+				charge = 1
+			}
+			budget -= charge
+			if !childDone {
+				cur.VerifyRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10) + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			cur.VerifyRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := verifyMaint(activeChildID, subCursor)
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if !ok {
+				return false, batch(limit) - budget, nil
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextItemID, nextRowID, err := t.ScanMaintenanceChildrenAfter(scanJobID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if len(childIDs) == 0 {
+				cur.VerifyPath = "verify:attempts:gen"
+				cur.VerifyRegion = ""
+				break
+			}
+			if budget <= 0 {
+				return false, batch(limit) - budget, nil
+			}
+			afterItemID, afterRowID = nextItemID, nextRowID
+			ok, err := verifyMaint(childIDs[0], "")
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if !ok {
+				return false, batch(limit) - budget, nil
+			}
+		}
+		if cur.VerifyPath == "verify:attempts:maint" {
+			more, _, _, err := t.ScanMaintenanceChildrenAfter(scanJobID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if len(more) > 0 {
+				return false, batch(limit) - budget, nil
+			}
+			cur.VerifyPath = "verify:attempts:gen"
+			cur.VerifyRegion = ""
+		}
+	}
+	if cur.VerifyPath == "verify:attempts:gen" {
+		var afterDraftID, activeChildID, subCursor string
+		if cur.VerifyRegion != "" {
+			parts := strings.SplitN(cur.VerifyRegion, "\x00", 3)
+			afterDraftID = parts[0]
+			if len(parts) == 3 {
+				activeChildID = parts[1]
+				subCursor = parts[2]
+			}
+		}
+		verifyGen := func(cid, curSub string) (bool, error) {
+			if budget <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, hasUnk, cUsed, err := t.stepVerifyTerminalChildNoUnknown(cid, curSub, budget)
+			if err != nil {
+				return false, err
+			}
+			if hasUnk {
+				if err := t.markHandoffChildBlocked(scanJobID, cid, cur.VerifyEpoch); err != nil {
+					return false, err
+				}
+			}
+			charge := cUsed
+			if charge == 0 {
+				charge = 1
+			}
+			budget -= charge
+			if !childDone {
+				cur.VerifyRegion = afterDraftID + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			cur.VerifyRegion = afterDraftID
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := verifyGen(activeChildID, subCursor)
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if !ok {
+				return false, batch(limit) - budget, nil
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextDraftID, err := t.ScanGenerationChildrenAfter(scanJobID, afterDraftID, 1)
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if len(childIDs) == 0 {
+				cur.VerifyPath = "verify:orphans"
+				cur.VerifyRegion = ""
+				break
+			}
+			if budget <= 0 {
+				return false, batch(limit) - budget, nil
+			}
+			afterDraftID = nextDraftID
+			ok, err := verifyGen(childIDs[0], "")
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if !ok {
+				return false, batch(limit) - budget, nil
+			}
+		}
+		if cur.VerifyPath == "verify:attempts:gen" {
+			more, _, err := t.ScanGenerationChildrenAfter(scanJobID, afterDraftID, 1)
+			if err != nil {
+				return false, batch(limit) - budget, err
+			}
+			if len(more) > 0 {
+				return false, batch(limit) - budget, nil
+			}
+			cur.VerifyPath = "verify:orphans"
+			cur.VerifyRegion = ""
+		}
+	}
+	if cur.VerifyPath == "verify:orphans" {
+		if budget <= 0 {
+			return false, batch(limit) - budget, nil
+		}
+		nextOrphanID, orphansDone, oUsed, err := t.stepVerifyScanOrphansNoUnknown(scanJobID, cur.VerifyRegion, cur.VerifyEpoch, budget)
+		if err != nil {
+			return false, batch(limit) - budget, err
+		}
+		budget -= oUsed
+		cur.VerifyRegion = nextOrphanID
+		if !orphansDone {
+			return false, batch(limit) - budget, nil
+		}
+		cur.StreamEpoch = cur.VerifyEpoch
+		cur.VerifyEpoch = ""
+		cur.VerifyPath = ""
+		cur.VerifyRegion = ""
+	}
+	return true, batch(limit) - budget, nil
+}
+
+func (t *writeTx) StepScanDeadlinePinHandoff(afterScanJobID string, limit int) (nextScanJobID string, stepped bool, err error) {
+	if limit < 1 {
+		limit = 1
+	}
+	budget := batch(limit)
+	hold, err := t.RecoveryHold()
+	if err != nil {
+		return "", false, err
+	}
+	if hold != nil && hold.State != "reviewed" {
+		return "", false, nil
+	}
+	lib, err := t.Library()
+	if err != nil {
+		return "", false, err
+	}
+
+	type rawHandoffRow struct {
+		id  string
+		raw []byte
+	}
+	fetchPage := func(afterID string, maxRows int) ([]rawHandoffRow, error) {
+		rows, qErr := t.tx.QueryContext(t.ctx, `SELECT resource_id,value FROM resource_revisions WHERE resource_kind=? AND resource_id>? ORDER BY resource_id ASC LIMIT ?`, scanDeadlinePinHandoffKind, afterID, batch(maxRows))
+		if qErr != nil {
+			return nil, qErr
+		}
+		var out []rawHandoffRow
+		for rows.Next() {
+			var r rawHandoffRow
+			if err := rows.Scan(&r.id, &r.raw); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out = append(out, r)
+		}
+		return out, errors.Join(rows.Err(), rows.Close())
+	}
+
+	page, err := fetchPage(afterScanJobID, budget)
+	if err != nil {
+		return "", false, err
+	}
+	if afterScanJobID != "" && len(page) < budget {
+		wrapped, wErr := fetchPage("", budget-len(page))
+		if wErr != nil {
+			return "", false, wErr
+		}
+		for _, wRow := range wrapped {
+			if wRow.id > afterScanJobID {
+				break
+			}
+			page = append(page, wRow)
+		}
+	}
+	if len(page) == 0 {
+		return "", false, nil
+	}
+
+	var scanJobID string
+	var raw []byte
+	for _, r := range page {
+		nextScanJobID = r.id
+		var held int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?`, r.id).Scan(&held); err != nil {
+			return "", false, err
+		}
+		if held > 0 {
+			budget--
+			if budget <= 0 {
+				return nextScanJobID, true, nil
+			}
+			continue
+		}
+		var activeStage, activePath string
+		if sErr := t.tx.QueryRowContext(t.ctx, `SELECT stage,enum_after_path FROM scan_runs WHERE job_id=?`, r.id).Scan(&activeStage, &activePath); sErr == nil && activeStage != "complete" && activePath != "" {
+			continue
+		}
+		scanJobID = r.id
+		raw = r.raw
+		break
+	}
+	if scanJobID == "" {
+		return nextScanJobID, true, nil
+	}
+
+	var cur scanDeadlinePinHandoffCursor
+	if err := json.Unmarshal(raw, &cur); err != nil {
+		return "", false, err
+	}
+	saveHandoff := func() error {
+		return t.exec(`UPDATE resource_revisions SET revision=revision+1,value=? WHERE resource_kind=? AND resource_id=?`, jsonBytes(cur), scanDeadlinePinHandoffKind, scanJobID)
+	}
+	deleteHandoff := func() error {
+		return t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`, scanDeadlinePinHandoffKind, scanJobID)
+	}
+
+	if cur.StreamEpoch != lib.StreamEpoch || cur.VerifyPath != "" {
+		vDone, vUsed, err := t.stepVerifyScanDeadlinePinCursor(scanJobID, &cur, lib.StreamEpoch, budget)
+		if err != nil {
+			return "", false, err
+		}
+		budget -= vUsed
+		if !vDone {
+			return scanJobID, true, saveHandoff()
+		}
+	}
+
+	if cur.Path == "deadline:settle:maint" {
+		var afterItemID, activeChildID, subCursor string
+		var afterRowID int64
+		if cur.Region != "" {
+			parts := strings.SplitN(cur.Region, "\x00", 4)
+			if len(parts) >= 2 {
+				afterItemID = parts[0]
+				afterRowID, _ = strconv.ParseInt(parts[1], 10, 64)
+			}
+			if len(parts) == 4 {
+				activeChildID = parts[2]
+				subCursor = parts[3]
+			}
+		}
+		drainMaintChild := func(cid, curSub string) (bool, error) {
+			blocked, err := t.isHandoffChildBlocked(scanJobID, cid, cur.StreamEpoch)
+			if err != nil {
+				return false, err
+			}
+			if blocked {
+				cur.Region = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
+				budget--
+				return true, nil
+			}
+			if budget <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, used, err := t.stepReleaseTerminalChildInputPins(cid, curSub, budget)
+			if err != nil {
+				return false, err
+			}
+			charge := used
+			if charge == 0 {
+				charge = 1
+			}
+			budget -= charge
+			if !childDone {
+				cur.Region = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10) + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			cur.Region = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := drainMaintChild(activeChildID, subCursor)
+			if err != nil {
+				return "", false, err
+			}
+			if !ok {
+				return scanJobID, true, saveHandoff()
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextItemID, nextRowID, err := t.ScanMaintenanceChildrenAfter(scanJobID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return "", false, err
+			}
+			if len(childIDs) == 0 {
+				cur.Path = "deadline:settle:gen"
+				cur.Region = ""
+				break
+			}
+			if budget <= 0 {
+				return scanJobID, true, saveHandoff()
+			}
+			afterItemID, afterRowID = nextItemID, nextRowID
+			ok, err := drainMaintChild(childIDs[0], "")
+			if err != nil {
+				return "", false, err
+			}
+			if !ok {
+				return scanJobID, true, saveHandoff()
+			}
+		}
+		if cur.Path == "deadline:settle:maint" {
+			more, _, _, err := t.ScanMaintenanceChildrenAfter(scanJobID, afterItemID, afterRowID, 1)
+			if err != nil {
+				return "", false, err
+			}
+			if len(more) > 0 {
+				return scanJobID, true, saveHandoff()
+			}
+			cur.Path = "deadline:settle:gen"
+			cur.Region = ""
+		}
+	}
+
+	if cur.Path == "deadline:settle:gen" {
+		var afterDraftID, activeChildID, subCursor string
+		if cur.Region != "" {
+			parts := strings.SplitN(cur.Region, "\x00", 3)
+			afterDraftID = parts[0]
+			if len(parts) == 3 {
+				activeChildID = parts[1]
+				subCursor = parts[2]
+			}
+		}
+		drainGenChild := func(cid, curSub string) (bool, error) {
+			blocked, err := t.isHandoffChildBlocked(scanJobID, cid, cur.StreamEpoch)
+			if err != nil {
+				return false, err
+			}
+			if blocked {
+				cur.Region = afterDraftID
+				budget--
+				return true, nil
+			}
+			if budget <= 0 {
+				return false, nil
+			}
+			nextSub, childDone, used, err := t.stepReleaseTerminalChildInputPins(cid, curSub, budget)
+			if err != nil {
+				return false, err
+			}
+			charge := used
+			if charge == 0 {
+				charge = 1
+			}
+			budget -= charge
+			if !childDone {
+				cur.Region = afterDraftID + "\x00" + cid + "\x00" + nextSub
+				return false, nil
+			}
+			cur.Region = afterDraftID
+			return true, nil
+		}
+		if activeChildID != "" {
+			ok, err := drainGenChild(activeChildID, subCursor)
+			if err != nil {
+				return "", false, err
+			}
+			if !ok {
+				return scanJobID, true, saveHandoff()
+			}
+		}
+		for visited := 0; visited < 64; visited++ {
+			childIDs, nextDraftID, err := t.ScanGenerationChildrenAfter(scanJobID, afterDraftID, 1)
+			if err != nil {
+				return "", false, err
+			}
+			if len(childIDs) == 0 {
+				cur.Path = "deadline:orphans:release"
+				cur.Region = ""
+				break
+			}
+			if budget <= 0 {
+				return scanJobID, true, saveHandoff()
+			}
+			afterDraftID = nextDraftID
+			ok, err := drainGenChild(childIDs[0], "")
+			if err != nil {
+				return "", false, err
+			}
+			if !ok {
+				return scanJobID, true, saveHandoff()
+			}
+		}
+		if cur.Path == "deadline:settle:gen" {
+			more, _, err := t.ScanGenerationChildrenAfter(scanJobID, afterDraftID, 1)
+			if err != nil {
+				return "", false, err
+			}
+			if len(more) > 0 {
+				return scanJobID, true, saveHandoff()
+			}
+			cur.Path = "deadline:orphans:release"
+			cur.Region = ""
+		}
+	}
+
+	if cur.Path == "deadline:orphans:release" {
+		if budget <= 0 {
+			return scanJobID, true, saveHandoff()
+		}
+		nextCur, relDone, used, err := t.StepScanReleaseStandaloneOrphanPins(scanJobID, cur.Region, budget)
+		if err != nil {
+			return "", false, err
+		}
+		budget -= used
+		cur.Region = nextCur
+		if !relDone {
+			return scanJobID, true, saveHandoff()
+		}
+		cur.Path = "deadline:holds:cleanup"
+		cur.Region = ""
+	}
+
+	if cur.Path == "deadline:holds:cleanup" {
+		lowerHold := scanJobID + ":"
+		if cur.Region != "" {
+			lowerHold = cur.Region
+		}
+		upperHold := scanJobID + ";"
+		if budget <= 0 {
+			var moreHolds int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM resource_revisions WHERE resource_kind=? AND resource_id>? AND resource_id<? LIMIT 1)`,
+				scanDeadlinePinChildHoldKind, lowerHold, upperHold).Scan(&moreHolds); err != nil {
+				return "", false, err
+			}
+			if moreHolds > 0 {
+				return scanJobID, true, saveHandoff()
+			}
+			return "", true, deleteHandoff()
+		}
+		holdLimit := batch(budget)
+		hRows, err := t.tx.QueryContext(t.ctx, `SELECT resource_id FROM resource_revisions WHERE resource_kind=? AND resource_id>? AND resource_id<? ORDER BY resource_id ASC LIMIT ?`,
+			scanDeadlinePinChildHoldKind, lowerHold, upperHold, holdLimit)
+		if err != nil {
+			return "", false, err
+		}
+		var holdIDs []string
+		for hRows.Next() {
+			var hid string
+			if err := hRows.Scan(&hid); err != nil {
+				_ = hRows.Close()
+				return "", false, err
+			}
+			holdIDs = append(holdIDs, hid)
+		}
+		if err := errors.Join(hRows.Err(), hRows.Close()); err != nil {
+			return "", false, err
+		}
+		for _, hid := range holdIDs {
+			if err := t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`, scanDeadlinePinChildHoldKind, hid); err != nil {
+				return "", false, err
+			}
+			cur.Region = hid
+			budget--
+		}
+		if len(holdIDs) == holdLimit {
+			var moreHolds int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM resource_revisions WHERE resource_kind=? AND resource_id>? AND resource_id<? LIMIT 1)`,
+				scanDeadlinePinChildHoldKind, cur.Region, upperHold).Scan(&moreHolds); err != nil {
+				return "", false, err
+			}
+			if moreHolds > 0 {
+				return scanJobID, true, saveHandoff()
+			}
+		}
+	}
+
+	return "", true, deleteHandoff()
+}
+
+func (t *writeTx) ScanDeadlineCandidates(afterJobID string, limit int) ([]domain.Job, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT jobs.job_id FROM scan_runs JOIN jobs ON jobs.job_id=scan_runs.job_id WHERE jobs.kind='scan' AND NOT EXISTS(SELECT 1 FROM resource_revisions hold WHERE hold.resource_kind='restore_job_hold' AND hold.resource_id=jobs.job_id) AND ((jobs.state IN ('running','interrupted') AND jobs.cancel_requested=0 AND scan_runs.started_at IS NOT NULL AND scan_runs.started_at!='') OR (jobs.state IN ('running','interrupted','cancelling') AND coalesce(json_extract(scan_runs.report,'$.budget_exhausted'),0)!=0 AND coalesce(json_extract(scan_runs.report,'$.semantic.reason'),'')='run_budget_exhausted' AND scan_runs.stage!='complete')) AND scan_runs.job_id>? ORDER BY scan_runs.job_id ASC LIMIT ?`, afterJobID, batch(limit))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
+	}
+	out := make([]domain.Job, 0, len(ids))
+	for _, id := range ids {
+		j, err := jobRow(t.ctx, t.tx, id)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, j)
+	}
+	return out, nil
+}
+
+func (t *writeTx) FinalizeExhaustedScanAfterReconcile(scanJobID string, expectedGeneration int64) error {
+	j, err := t.Job(scanJobID)
+	if err != nil {
+		return err
+	}
+	if j.Kind != "scan" || j.CancelRequested || j.AttemptGeneration != expectedGeneration || j.State != "paused" {
+		return nil
+	}
+	run, err := t.ScanRun(scanJobID)
+	if err != nil {
+		return err
+	}
+	if !run.Report.BudgetExhausted || run.Stage != "complete" {
+		return nil
+	}
+	hold, err := t.RecoveryHold()
+	if err != nil {
+		return err
+	}
+	if hold != nil && hold.State != "reviewed" {
+		return nil
+	}
+	var held int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM resource_revisions WHERE resource_kind='restore_job_hold' AND (resource_id=? OR resource_id IN (SELECT j.job_id FROM jobs j LEFT JOIN finding_generations fg ON fg.job_id=j.job_id WHERE j.parent_id=? OR (j.kind='generation' AND fg.scan_job_id=? AND fg.admission_kind='scan_policy')))`, scanJobID, scanJobID, scanJobID).Scan(&held); err != nil {
+		return err
+	}
+	if held > 0 {
+		return nil
+	}
+	if j.ProviderAttempts != nil && (j.ProviderAttempts.Unknown > 0 || j.ProviderAttempts.ReconciliationPending > 0) {
+		return nil
+	}
+	var activeChildren int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM jobs j LEFT JOIN finding_generations fg ON fg.job_id=j.job_id WHERE (j.parent_id=? OR (j.kind='generation' AND fg.scan_job_id=? AND fg.admission_kind='scan_policy')) AND j.kind IN ('maintenance','generation') AND j.state IN ('queued','running','reconciling','interrupted')`, scanJobID, scanJobID).Scan(&activeChildren); err != nil {
+		return err
+	}
+	if activeChildren > 0 {
+		return nil
+	}
+	authState, err := t.AuthState()
+	if err != nil {
+		return err
+	}
+	var parentScope struct {
+		AuthEpoch string `json:"auth_epoch"`
+	}
+	_ = json.Unmarshal(j.Scope, &parentScope)
+	if (parentScope.AuthEpoch != "" && parentScope.AuthEpoch != authState.AuthEpoch) || (run.AuthKind == "owner" && (authState.OwnerID == "" || run.PrincipalID != authState.OwnerID)) {
+		return t.PauseProviderJob(scanJobID, "authority_reconciliation_required")
+	}
+	if run.AuthKind != "owner" {
+		wp, wpErr := t.WorkflowPrincipal(run.PrincipalID)
+		if wpErr != nil || !wp.Active || !sliceContainsStr(domain.RestrictCredentialScope(run.CapturedScope, wp.Scope).Actions, "scan.request") {
+			return t.PauseProviderJob(scanJobID, "authority_reconciliation_required")
+		}
+	}
+	pRows, err := t.tx.QueryContext(t.ctx, `SELECT j.job_id FROM jobs j LEFT JOIN finding_generations fg ON fg.job_id=j.job_id WHERE (j.parent_id=? OR (j.kind='generation' AND fg.scan_job_id=? AND fg.admission_kind='scan_policy')) AND j.kind IN ('maintenance','generation') AND j.state='paused' ORDER BY j.job_id`, scanJobID, scanJobID)
+	if err != nil {
+		return err
+	}
+	var pausedChildren []string
+	for pRows.Next() {
+		var cid string
+		if err := pRows.Scan(&cid); err != nil {
+			pRows.Close()
+			return err
+		}
+		pausedChildren = append(pausedChildren, cid)
+	}
+	pRows.Close()
+	if err := pRows.Err(); err != nil {
+		return err
+	}
+	for _, cid := range pausedChildren {
+		if err := t.exec(`UPDATE provider_attempts SET state='cancelled',reason='cancel_before_dispatch' WHERE job_id=? AND state='prepared'`, cid); err != nil {
+			return err
+		}
+		if err := t.ReleaseOwnerPins("job", cid); err != nil {
+			return err
+		}
+		if err := t.exec(`UPDATE jobs SET state='cancelled',error='run_budget_exhausted',revision=revision+1 WHERE job_id=?`, cid); err != nil {
+			return err
+		}
+		if err := t.jobUpdated(cid); err != nil {
+			return err
+		}
+	}
+	run.StartedAt = nil
+	run.Report.BudgetExhausted = true
+	if run.Report.Semantic.Reason == "" || run.Report.Semantic.Reason == "incomplete_semantic_coverage" || run.Report.Semantic.Reason == "structural_or_source_blocked" {
+		run.Report.Semantic.Reason = "run_budget_exhausted"
+	}
+	run.Stage = "complete"
+	run.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if err := t.UpdateScanRun(run); err != nil {
+		return err
+	}
+	if err := t.ReleaseOwnerPins("job", scanJobID); err != nil {
+		return err
+	}
+	if err := t.exec(`UPDATE jobs SET state='completed',error='',revision=revision+1 WHERE job_id=?`, scanJobID); err != nil {
+		return err
+	}
+	return t.jobUpdated(scanJobID)
 }
 
 func (t *writeTx) ScanSearchText(versionID, pagePath, regionID string) (title string, headings []string, terms []string, body string, err error) {
