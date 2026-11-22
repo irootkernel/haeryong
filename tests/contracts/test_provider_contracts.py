@@ -312,6 +312,65 @@ def test_scan_request_accepted_report_and_findings_page_shapes():
         "unchecked_window": None,
     }
     c.validate("scan_report", {**report, "schedule_trigger": trig_rep, "coalesced_triggers": [coal_rep]})
+    policy_snap = {
+        "schedule": {
+            "mode": "interval",
+            "interval_seconds": 60,
+            "cron": None,
+            "timezone": "UTC",
+        },
+        "schedule_overridden": False,
+        "scope": "selected_projects",
+        "project_ids": [u1],
+        "depth": "deep_semantic",
+        "missed_runs": "coalesce_one",
+        "max_concurrent_ai_jobs": 2,
+        "max_provider_attempts_per_run": 10,
+        "max_run_seconds": 300,
+        "auto_apply": {
+            "backlink_index_repair": "auto",
+            "related_explanation": "propose",
+            "topic_assignment": "propose",
+            "freshness_assessment": "propose",
+        },
+        "content_generation": "propose",
+    }
+    policy_audit = {
+        "captured_config_revision": 1,
+        "last_evaluated_config_revision": 2,
+        "captured_permissions_revisions": {u1: 1},
+        "last_evaluated_permissions_revisions": {u1: 2},
+        "captured_policy": {**policy_snap, "content_generation": "draft"},
+        "effective_policy": policy_snap,
+        "project_modes": {
+            u1: {
+                "auto_apply": policy_snap["auto_apply"],
+                "content_generation": "propose",
+            }
+        },
+        "observations": [
+            {
+                "config_revision": 2,
+                "permissions_revisions": {u1: 2},
+                "trigger": "policy_draft_check",
+                "project_id": u1,
+                "auto_apply": policy_snap["auto_apply"],
+                "content_generation": "propose",
+            }
+        ],
+    }
+    c.validate("scan_report", {**report, "effective_policy": policy_snap, "policy_audit": policy_audit})
+    c.validate("scan_report", {**report, "effective_policy": {"depth": "deep_semantic"}, "policy_audit": policy_audit})
+    with pytest.raises(c.ContractError):
+        c.validate("scan_report", {**report, "policy_audit": {**policy_audit, "unknown_field": True}})
+    with pytest.raises(c.ContractError):
+        c.validate("scan_report", {**report, "policy_audit": {**policy_audit, "captured_config_revision": 0}})
+    with pytest.raises(c.ContractError):
+        c.validate("scan_report", {**report, "policy_audit": {**policy_audit, "effective_policy": {"depth": "deep_semantic"}}})
+    with pytest.raises(c.ContractError):
+        c.validate("scan_report", {**report, "policy_audit": {**policy_audit, "project_modes": {u1: {**policy_audit["project_modes"][u1], "unknown": True}}}})
+    with pytest.raises(c.ContractError):
+        c.validate("scan_report", {**report, "policy_audit": {**policy_audit, "observations": [{**policy_audit["observations"][0], "unknown": True}]}})
     c.validate("status_scheduler", {
         "available": True,
         "paused": False,

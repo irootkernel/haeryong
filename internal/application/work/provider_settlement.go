@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -126,9 +127,15 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 		}
 		reason := out.Reason
 		if callErr != nil {
-			classified := providerPreparationReason(callErr)
-			if classified != "preparation_failed" || reason == "" {
-				reason = classified
+			if ProviderAuthorityRefusal(callErr) && !errors.Is(callErr, app.ErrScanAttemptBudgetSpent) {
+				if reason == "" {
+					reason = "dispatch_not_authorized"
+				}
+			} else {
+				classified := providerPreparationReason(callErr)
+				if classified != "preparation_failed" || reason == "" {
+					reason = classified
+				}
 			}
 			if ctx.Err() != nil && (errors.Is(callErr, context.Canceled) || errors.Is(callErr, context.DeadlineExceeded)) || errors.Is(callErr, domain.ErrTransition) || errors.Is(callErr, domain.ErrStaleWorker) {
 				reason = "dispatch_not_authorized"
@@ -147,12 +154,15 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 				return e
 			}
 			if current.CancelRequested {
-				return tx.ConfirmStop(a.JobID, current.AttemptGeneration)
+				if err := tx.ConfirmStop(a.JobID, current.AttemptGeneration); err != nil {
+					return err
+				}
+				return settleParentScanAfterChild(tx, current)
 			}
 			if current.AttemptGeneration != expected {
 				return domain.ErrStaleWorker
 			}
-			if errors.Is(callErr, app.ErrScanAttemptBudgetSpent) {
+			if errors.Is(callErr, app.ErrScanAttemptBudgetSpent) || (ProviderAuthorityRefusal(callErr) && (j.Kind == "maintenance" || (phase != nil && phase.lane == laneAutomatic))) {
 				if err := tx.ObserveProviderAttempt(a.ID, "cancelled", "", "", "cancel_before_dispatch"); err != nil {
 					return err
 				}
@@ -296,33 +306,94 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 		phase.reconcileAttempt = ""
 	}
 	if saved && !reconcile && p.Prepare != nil {
-		// The complete result is durable already. New parsing/copying remains
-		// cancellable by this phase; only its required accounting is detached.
-		if preparationErr := p.Prepare(ctx, a); preparationErr != nil {
-			settleErr := p.Store.Write(accounting, func(tx app.WriteTx) error {
-				current, e := tx.Job(a.JobID)
+		// Verify current authority on automatic scan children before Prepare opens any saved result bytes.
+		var skipPrepareForCancel bool
+		if j.Kind == "maintenance" || (phase != nil && phase.lane == laneAutomatic) {
+			if preGuardErr := p.Store.Write(accounting, func(tx app.WriteTx) error {
+				current, e := tx.JobRow(a.JobID)
 				if e != nil {
 					return e
 				}
-				if terminalProviderJob(current.State) {
+				if terminalProviderJob(current.State) || current.CancelRequested {
+					skipPrepareForCancel = true
 					return nil
-				}
-				if current.CancelRequested {
-					return tx.ConfirmStop(current.ID, current.AttemptGeneration)
 				}
 				if current.AttemptGeneration != expected {
 					return domain.ErrStaleWorker
 				}
-				if err := tx.PauseProviderJob(current.ID, providerPreparationReason(preparationErr)); err != nil {
-					return err
+				curAtt, e := tx.ProviderAttempt(a.ID)
+				if e != nil {
+					return e
 				}
-				return settleParentScanAfterChild(tx, current)
-			})
-			if settleErr != nil {
-				return fail(errors.Join(preparationErr, settleErr))
+				return app.GuardProvider(tx, curAtt)
+			}); preGuardErr != nil {
+				if !ProviderAuthorityRefusal(preGuardErr) {
+					return fail(preGuardErr)
+				}
+				if refusalErr := p.Store.Write(accounting, func(tx app.WriteTx) error {
+					current, readErr := tx.Job(a.JobID)
+					if readErr != nil {
+						return readErr
+					}
+					if terminalProviderJob(current.State) {
+						return nil
+					}
+					if current.CancelRequested {
+						if err := tx.ConfirmStop(current.ID, current.AttemptGeneration); err != nil {
+							return err
+						}
+						return settleParentScanAfterChild(tx, current)
+					}
+					if current.AttemptGeneration != expected {
+						return domain.ErrStaleWorker
+					}
+					if err := tx.PauseProviderJob(a.JobID, "authority_reconciliation_required"); err != nil {
+						return err
+					}
+					return settleParentScanAfterChild(tx, current)
+				}); refusalErr != nil {
+					if ProviderAuthorityRefusal(refusalErr) {
+						done()
+						return refusalErr
+					}
+					return fail(refusalErr)
+				}
+				done()
+				return nil
 			}
-			done()
-			return diagnostic(errors.Join(preparationErr, callErr, out.CleanupError), true)
+		}
+		if !skipPrepareForCancel {
+			// The complete result is durable already. New parsing/copying remains
+			// cancellable by this phase; only its required accounting is detached.
+			if preparationErr := p.Prepare(ctx, a); preparationErr != nil {
+				settleErr := p.Store.Write(accounting, func(tx app.WriteTx) error {
+					current, e := tx.Job(a.JobID)
+					if e != nil {
+						return e
+					}
+					if terminalProviderJob(current.State) {
+						return nil
+					}
+					if current.CancelRequested {
+						if err := tx.ConfirmStop(current.ID, current.AttemptGeneration); err != nil {
+							return err
+						}
+						return settleParentScanAfterChild(tx, current)
+					}
+					if current.AttemptGeneration != expected {
+						return domain.ErrStaleWorker
+					}
+					if err := tx.PauseProviderJob(current.ID, providerPreparationReason(preparationErr)); err != nil {
+						return err
+					}
+					return settleParentScanAfterChild(tx, current)
+				})
+				if settleErr != nil {
+					return fail(errors.Join(preparationErr, settleErr))
+				}
+				done()
+				return diagnostic(errors.Join(preparationErr, callErr, out.CleanupError), true)
+			}
 		}
 	}
 	e := p.Store.Write(accounting, func(tx app.WriteTx) error {
@@ -397,7 +468,10 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 				return nil
 			}
 			if current.CancelRequested {
-				return tx.ConfirmStop(current.ID, current.AttemptGeneration)
+				if err := tx.ConfirmStop(current.ID, current.AttemptGeneration); err != nil {
+					return err
+				}
+				return settleParentScanAfterChild(tx, current)
 			}
 			if current.AttemptGeneration != expected {
 				return domain.ErrStaleWorker
@@ -480,7 +554,34 @@ func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
 		return nil
 	}
 	parentRun, rErr := tx.ScanRun(parentID)
-	if rErr == nil && app.IsScanDeadlineFenced(parentRun) && parentRun.Stage != "complete" {
+	var stopFenced bool
+	if rErr == nil && app.IsScheduledScanOrigin(parentRun) {
+		var stopErr error
+		stopFenced, stopErr = app.IsScanStopFenced(tx, parentID)
+		if stopErr != nil {
+			return stopErr
+		}
+	}
+	if rErr == nil && (app.IsScanDeadlineFenced(parentRun) || stopFenced) && parentRun.Stage != "complete" {
+		return nil
+	}
+	if stopFenced {
+		parentRow, err := tx.JobRow(parentID)
+		if err != nil || parentRow.Kind != "scan" {
+			return nil
+		}
+		if parentRun.Stage == "complete" && parentRow.State == "interrupted" && parentRow.CancelRequested {
+			if err := tx.ConfirmStop(parentRow.ID, parentRow.AttemptGeneration); err != nil {
+				return err
+			}
+			parentRow, err = tx.JobRow(parentID)
+			if err != nil || parentRow.Kind != "scan" {
+				return nil
+			}
+		}
+		if parentRun.Stage == "complete" && (parentRow.State == "paused" || parentRow.State == "cancelling") {
+			return app.FinalizeStoppedScanAfterReconcile(tx, parentRow.ID, parentRow.AttemptGeneration)
+		}
 		return nil
 	}
 	parent, err := tx.Job(parentID)
@@ -497,11 +598,13 @@ func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
 		}
 		return nil
 	}
-	if rErr == nil && parentRun.Report.BudgetExhausted && parentRun.Stage == "complete" {
-		if parent.State == "paused" {
-			return tx.FinalizeExhaustedScanAfterReconcile(parent.ID, parent.AttemptGeneration)
+	if rErr == nil && parentRun.Stage == "complete" {
+		if parentRun.Report.BudgetExhausted {
+			if parent.State == "paused" {
+				return tx.FinalizeExhaustedScanAfterReconcile(parent.ID, parent.AttemptGeneration)
+			}
+			return nil
 		}
-		return nil
 	}
 	if rErr == nil {
 		if app.IsScanDeadlineFenced(parentRun) {
@@ -512,6 +615,13 @@ func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
 		}
 	}
 	if (parent.State == "running" || parent.State == "queued") && !parent.CancelRequested && updatedChild.State == "paused" {
+		if updatedChild.CancelRequested {
+			return nil
+		}
+		hasUnknown := updatedChild.ProviderAttempts != nil && updatedChild.ProviderAttempts.Unknown > 0
+		if !hasUnknown && (updatedChild.Error == "authority_reconciliation_required" || updatedChild.Error == "dispatch_not_authorized" || updatedChild.Error == "captured_input_unavailable" || updatedChild.Error == "captured_input_invalid") && parentRunAuthorityIntact(tx, parent, parentRun) {
+			return nil
+		}
 		switch updatedChild.Error {
 		case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid", "auth_required", "provider_rate_limited":
 			return tx.PauseProviderJob(parent.ID, updatedChild.Error)
@@ -533,4 +643,32 @@ func settleParentScanAfterChild(tx app.WriteTx, child domain.Job) error {
 		}
 	}
 	return nil
+}
+
+func parentRunAuthorityIntact(tx app.WriteTx, parent domain.Job, run domain.ScanRun) bool {
+	authState, err := tx.AuthState()
+	if err != nil {
+		return false
+	}
+	var parentScope struct {
+		AuthEpoch string `json:"auth_epoch"`
+	}
+	_ = json.Unmarshal(parent.Scope, &parentScope)
+	if parentScope.AuthEpoch != "" && parentScope.AuthEpoch != authState.AuthEpoch {
+		return false
+	}
+	if run.AuthKind == "owner" {
+		return authState.OwnerID != "" && run.PrincipalID == authState.OwnerID
+	}
+	wp, err := tx.WorkflowPrincipal(run.PrincipalID)
+	if err != nil || !wp.Active {
+		return false
+	}
+	eff := domain.RestrictCredentialScope(run.CapturedScope, wp.Scope)
+	for _, act := range eff.Actions {
+		if act == "scan.request" {
+			return true
+		}
+	}
+	return false
 }

@@ -21,7 +21,7 @@ func (t *writeTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
 		if e = json.Unmarshal(raw, &fact); e != nil {
 			return a, e
 		}
-		a = domain.ProviderAttempt{ID: id, JobID: fact.JobID, Generation: fact.Generation, State: fact.State, RequestSHA: fact.SHA, RequestID: fact.RequestID, SessionID: fact.SessionID, ResultHash: fact.ResultHash, Reason: fact.Reason, Transport: fact.Transport, MayHaveDispatched: fact.MayHaveDispatched == nil || *fact.MayHaveDispatched || fact.State == "dispatching" || fact.State == "running" || fact.State == "outcome_unknown"}
+		a = domain.ProviderAttempt{ID: id, JobID: fact.JobID, Generation: fact.Generation, State: fact.State, RequestSHA: fact.SHA, RequestID: fact.RequestID, SessionID: fact.SessionID, ResultHash: fact.ResultHash, Reason: fact.Reason, Transport: fact.Transport, MayHaveDispatched: fact.MayHaveDispatched == nil || *fact.MayHaveDispatched || fact.State == "dispatching" || fact.State == "running" || fact.State == "outcome_unknown" || hasProviderConflict(fact.Conflict)}
 	}
 	if e == nil {
 		var raw []byte
@@ -39,6 +39,9 @@ func (t *writeTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
 				if a.ResultHash == "" {
 					a.ResultHash = fact.ResultHash
 				}
+			}
+			if fact.MayHaveDispatched == nil || *fact.MayHaveDispatched || fact.State == "dispatching" || fact.State == "running" || fact.State == "outcome_unknown" || hasProviderConflict(fact.Conflict) {
+				a.MayHaveDispatched = true
 			}
 			if a.Transport == nil {
 				a.Transport = fact.Transport
@@ -67,6 +70,26 @@ func (t *writeTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
 	}
 	return a, notFound(e)
 }
+
+func (t *writeTx) ProviderAttemptByGeneration(jobID string, generation int64) (domain.ProviderAttempt, bool, error) {
+	var attemptID string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT attempt_id FROM provider_attempts WHERE job_id=? AND attempt_generation=?`, jobID, generation).Scan(&attemptID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ProviderAttempt{}, false, nil
+	}
+	if err != nil {
+		return domain.ProviderAttempt{}, false, err
+	}
+	a, err := t.ProviderAttempt(attemptID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ProviderAttempt{}, false, nil
+	}
+	if err != nil {
+		return domain.ProviderAttempt{}, false, err
+	}
+	return a, true, nil
+}
+
 func (t *writeTx) ProviderAttempts(jobID string) ([]domain.ProviderAttempt, error) {
 	rows, e := t.tx.QueryContext(t.ctx, `SELECT attempt_id FROM provider_attempts WHERE job_id=? ORDER BY attempt_generation`, jobID)
 	if e != nil {
@@ -435,8 +458,16 @@ func (t *writeTx) pauseScanRunElapsed(id string, now time.Time) error {
 }
 
 func (t *writeTx) scanParentJobID(j domain.Job) (string, error) {
-	if j.Kind == "maintenance" && j.ParentID != "" {
-		return j.ParentID, nil
+	if j.Kind == "maintenance" {
+		if j.ParentID != "" {
+			return j.ParentID, nil
+		}
+		var scanID string
+		err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(scan_job_id,'') FROM maintenance_intents WHERE job_id=?`, j.ID).Scan(&scanID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return scanID, err
 	}
 	if j.Kind == "generation" {
 		var scanID string
@@ -461,7 +492,11 @@ func (t *writeTx) checkScanChildResumeBudget(scanID, childJobID, decision string
 	if err != nil {
 		return err
 	}
-	if run.Report.BudgetExhausted {
+	stopFenced, stopErr := app.IsScanStopFenced(t, scanID)
+	if stopErr != nil {
+		return stopErr
+	}
+	if run.Report.BudgetExhausted || stopFenced {
 		return domain.ErrDenied
 	}
 	var child domain.Job
@@ -564,7 +599,7 @@ func (t *writeTx) resumeScanProviderJob(j domain.Job, decision string) (domain.J
 	if decision != "reconcile_only" && decision != "continue" && decision != "retry" {
 		return j, domain.ErrInvalidTarget
 	}
-	cRows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM jobs WHERE parent_id=? AND (kind='maintenance' OR (kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=jobs.job_id AND fg.admission_kind='scan_policy'))) ORDER BY rowid,job_id`, j.ID)
+	cRows, err := t.tx.QueryContext(t.ctx, `SELECT job_id FROM jobs WHERE (kind='maintenance' AND (parent_id=? OR EXISTS(SELECT 1 FROM maintenance_intents mi WHERE mi.job_id=jobs.job_id AND mi.scan_job_id=?))) OR (kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=jobs.job_id AND fg.scan_job_id=? AND fg.admission_kind='scan_policy')) ORDER BY rowid,job_id`, j.ID, j.ID, j.ID)
 	if err != nil {
 		return j, err
 	}
@@ -632,6 +667,9 @@ func (t *writeTx) resumeScanProviderJob(j domain.Job, decision string) (domain.J
 			return j, err
 		}
 		if err = t.FinalizeExhaustedScanAfterReconcile(j.ID, j.AttemptGeneration); err != nil {
+			return j, err
+		}
+		if err = t.FinalizeStoppedScanAfterReconcile(j.ID, j.AttemptGeneration); err != nil {
 			return j, err
 		}
 		return job(t.ctx, t.tx, j.ID)

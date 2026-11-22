@@ -132,6 +132,93 @@ func (s *Service) MaintenanceReport(ctx context.Context, token, id string) (doma
 			}
 		}
 		out.RunSnapshot.PermissionsRevisions = permissions
+		if ep := out.RunSnapshot.EffectivePolicy; ep != nil && len(ep.ProjectIDs) > 0 {
+			epCopy := *ep
+			var epProjs []string
+			for _, pid := range ep.ProjectIDs {
+				if reportMemberVisible(tx, actor, pid, "", "") {
+					epProjs = append(epProjs, pid)
+				}
+			}
+			epCopy.ProjectIDs = epProjs
+			out.RunSnapshot.EffectivePolicy = &epCopy
+		}
+		if out.RunSnapshot.PolicyAudit == nil && run.Report.PolicyAudit != nil {
+			out.RunSnapshot.PolicyAudit = run.Report.PolicyAudit
+		}
+		if pa := out.RunSnapshot.PolicyAudit; pa != nil {
+			auditCopy := *pa
+			if pa.CapturedPolicy != nil && len(pa.CapturedPolicy.ProjectIDs) > 0 {
+				cpCopy := *pa.CapturedPolicy
+				var cpProjs []string
+				for _, pid := range pa.CapturedPolicy.ProjectIDs {
+					if reportMemberVisible(tx, actor, pid, "", "") {
+						cpProjs = append(cpProjs, pid)
+					}
+				}
+				cpCopy.ProjectIDs = cpProjs
+				auditCopy.CapturedPolicy = &cpCopy
+			}
+			if pa.EffectivePolicy != nil && len(pa.EffectivePolicy.ProjectIDs) > 0 {
+				epCopy := *pa.EffectivePolicy
+				var epProjs []string
+				for _, pid := range pa.EffectivePolicy.ProjectIDs {
+					if reportMemberVisible(tx, actor, pid, "", "") {
+						epProjs = append(epProjs, pid)
+					}
+				}
+				epCopy.ProjectIDs = epProjs
+				auditCopy.EffectivePolicy = &epCopy
+			}
+			if len(pa.CapturedPermissionsRevisions) > 0 {
+				capPerms := map[string]int64{}
+				for pid, rev := range pa.CapturedPermissionsRevisions {
+					if reportMemberVisible(tx, actor, pid, "", "") {
+						capPerms[pid] = rev
+					}
+				}
+				auditCopy.CapturedPermissionsRevisions = capPerms
+			}
+			if len(pa.LastEvaluatedPermissionsRevisions) > 0 {
+				evalPerms := map[string]int64{}
+				for pid, rev := range pa.LastEvaluatedPermissionsRevisions {
+					if reportMemberVisible(tx, actor, pid, "", "") {
+						evalPerms[pid] = rev
+					}
+				}
+				auditCopy.LastEvaluatedPermissionsRevisions = evalPerms
+			}
+			if len(pa.ProjectModes) > 0 {
+				pModes := map[string]domain.ScanPolicyProjectModes{}
+				for pid, pm := range pa.ProjectModes {
+					if reportMemberVisible(tx, actor, pid, "", "") {
+						pModes[pid] = pm
+					}
+				}
+				auditCopy.ProjectModes = pModes
+			}
+			if len(pa.Observations) > 0 {
+				var obsList []domain.ScanPolicyRevisionObservation
+				for _, obs := range pa.Observations {
+					if obs.ProjectID != "" && !reportMemberVisible(tx, actor, obs.ProjectID, "", "") {
+						continue
+					}
+					obsCopy := obs
+					if len(obs.PermissionsRevisions) > 0 {
+						op := map[string]int64{}
+						for pid, rev := range obs.PermissionsRevisions {
+							if reportMemberVisible(tx, actor, pid, "", "") {
+								op[pid] = rev
+							}
+						}
+						obsCopy.PermissionsRevisions = op
+					}
+					obsList = append(obsList, obsCopy)
+				}
+				auditCopy.Observations = obsList
+			}
+			out.RunSnapshot.PolicyAudit = &auditCopy
+		}
 		if q := out.RunSnapshot.RequestedScope; q != nil {
 			copy := *q
 			copy.Sources = nil

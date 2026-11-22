@@ -202,6 +202,9 @@ func (t *fakeScanTx) Library() (domain.Library, error) {
 func (t *fakeScanTx) RecoveryHold() (*domain.RecoveryHold, error) {
 	return nil, nil
 }
+func (t *fakeScanTx) ResourceRow(string, string) (domain.Resource, error) {
+	return domain.Resource{}, domain.ErrNotFound
+}
 func (t *fakeScanTx) Configuration() (domain.Configuration, error) {
 	return t.store.config, nil
 }

@@ -146,3 +146,25 @@ path belong to `TASK-009-04`). The verified local `TASK-009-03` completion
 commit and native handoff precede `TASK-009-04` (neither is asserted as executed
 now); `TASK-009-04` through `TASK-009-06`, the Stage C exit gate, and Master's
 overall Epic acceptance remain future.
+
+The preceding sentences retain the historical `TASK-009-03` checkpoint (`TASK-009-03`
+is committed at `cd2e3b31bb9ea6428d65490c2da9369f75be0d18`). [TASK-009-04](tasks/EPIC-009/TASK-009-04.md)
+is `done` under delegated member acceptance on base `cd2e3b31bb9ea6428d65490c2da9369f75be0d18`
+at SQLite schema revision 28 (zero DDL migration; accepted bounded D2
+`sha256:a172991598a7873b7866df2ef3b656424eab9f75dee731569ed466ea58c54bc1` over tested
+C11 `sha256:eff77aab57ccb7fc704f73d8256ad408f0df3eade8397932a923832f8521effe`, with
+all `1,428` source/input rows matched post-run); [running-job restriction evidence](testing/running-job-restrictions.md)
+records live action-time policy, source-permission, lifecycle, and stop-fence
+enforcement (`T-009-04-01..03`, `M04`, `M05`, `M12`, `X12`, `X13`), the passing C11
+5-stage/15-command canonical common gate (`8,981,179` ms, `1,645` Go `It` cases + `6`
+suite hooks, `376` Python cases including `T00904` `E1–E4` in `143.094s`), focused
+`14/14` SQLite persistence `-race`, controlled Native Wails (`18.955s`, `16/16`
+probes) and Headless Chrome (`16.745s`, zero live product-provider calls and no
+physical-device execution), preserved historical C1–C10 negatives and limits,
+independent original Task Goal `6/6` `achieved`, strict current composition (`17`
+report references / `180` exact original closures), and Coordinator product review
+and delegated member acceptance. This factual acceptance overlay receives separate
+affected documentation checks without claiming a fresh backend common rerun. Verified
+local `TASK-009-04` completion commit and native handoff precede `TASK-009-05`
+(neither is asserted as executed yet); `TASK-009-05`, `TASK-009-06`, the Stage C exit
+gate, and Master's overall Epic acceptance remain future.

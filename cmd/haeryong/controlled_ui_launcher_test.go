@@ -291,8 +291,14 @@ func (p *controlledPeer) outputBody(a domain.ProviderAttempt, variant string) ([
 			}
 			return json.Marshal(map[string]any{"units": units})
 		}
+		if variant == "topic_and_gap" {
+			return []byte(`{"relations":[],"topics":[{"topic":"controlled-synthetic","rationale":"Controlled synthetic focal topic grounded in overview and guide.","uncertainty":"low"}],"content_gaps":[{"kind":"new_version_proposal","theme":"synthetic-recovery-detail","rationale":"Missing focal detail on synthetic recovery semantics.","uncertainty":"bounded_shortlist_only"}],"limitations":[]}`), nil
+		}
 		return []byte(`{"relations":[],"topics":[{"topic":"controlled-maintenance-topic","rationale":"Controlled synthetic candidate evaluation","uncertainty":"low"}],"content_gaps":[],"limitations":[]}`), nil
 	default:
+		if variant == "topic_and_gap" {
+			variant = "generated"
+		}
 		body, ok := p.archives[variant]
 		if !ok {
 			return nil, errors.New("unknown controlled output variant")
@@ -1833,9 +1839,11 @@ func (a *controlledApplication) task09Selfcheck(ctx context.Context, m task09Man
 	}
 
 	// 4. Deadline expiry with hold_unknown -> paused outcome_unknown -> reconcile_only (verifying output_allowed == false and zero new Execute) -> completed!
-	if err := setConfig(1, 10, 1); err != nil {
+	// Start with an adequate deadline (1800s), wait for positively observed child in-flight dispatch, then tighten max_run_seconds to 1s while hold_unknown remains active.
+	if err := setConfig(1, 10, 1800); err != nil {
 		return err
 	}
+	sentBeforeUnk := a.peer.sent.Load()
 	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
 		Default:        controlledPhase{Phase: "hold_unknown", Output: "generated"},
 		ReconcileState: "cancelled",
@@ -1847,6 +1855,16 @@ func (a *controlledApplication) task09Selfcheck(ctx context.Context, m task09Man
 		return err
 	}
 	scanUnkID := scanUnk["job_id"].(string)
+	waitUnkSentDeadline := time.Now().Add(15 * time.Second)
+	for a.peer.sent.Load() <= sentBeforeUnk {
+		if time.Now().After(waitUnkSentDeadline) {
+			return errors.New("timed out waiting for in-flight child dispatch on scanUnk before tightening max_run_seconds")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if err := setConfig(1, 10, 1); err != nil {
+		return err
+	}
 	pausedUnkJob, err := waitJobState(scanUnkID, "paused")
 	if err != nil {
 		return err
@@ -1897,12 +1915,115 @@ func (a *controlledApplication) task09Selfcheck(ctx context.Context, m task09Man
 		return errors.New("expected reconcile event with output_allowed=false in peer-events.jsonl")
 	}
 
+	// 5. TASK-009-04 policy narrowing during running scan: start with topic_assignment=auto and content_generation=draft,
+	// narrow both to propose while the child attempt is in-flight, and verify findings stay proposed and policy_audit is recorded!
+	if err := a.store.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var val map[string]any
+		if err = json.Unmarshal(cfg.Value, &val); err != nil {
+			return err
+		}
+		maint := val["maintenance"].(map[string]any)
+		maint["max_concurrent_ai_jobs"] = 1
+		maint["max_provider_attempts_per_run"] = 10
+		maint["max_run_seconds"] = 1800
+		maint["content_generation"] = "draft"
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"freshness_assessment":  "propose",
+			"related_explanation":   "propose",
+			"topic_assignment":      "auto",
+		}
+		cfg.Value, err = json.Marshal(val)
+		if err != nil {
+			return err
+		}
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	}); err != nil {
+		return err
+	}
+	sentBeforeNarrow := a.peer.sent.Load()
+	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
+		Default: controlledPhase{Phase: "hold", Output: "topic_and_gap"},
+	}); err != nil {
+		return err
+	}
+	scanNarrow, _, err := a.call(ctx, "POST", "/api/v1/scans", map[string]any{"project_id": m.SecondProjectID, "document_id": m.SecondDocumentID, "version_id": m.SecondVersionID, "depth": "deep_semantic"}, "")
+	if err != nil {
+		return err
+	}
+	scanNarrowID := scanNarrow["job_id"].(string)
+	waitSentDeadline := time.Now().Add(15 * time.Second)
+	for a.peer.sent.Load() <= sentBeforeNarrow {
+		if time.Now().After(waitSentDeadline) {
+			return errors.New("timed out waiting for in-flight child attempt before policy narrowing")
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if err := a.store.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var val map[string]any
+		if err = json.Unmarshal(cfg.Value, &val); err != nil {
+			return err
+		}
+		maint := val["maintenance"].(map[string]any)
+		maint["content_generation"] = "propose"
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"freshness_assessment":  "propose",
+			"related_explanation":   "propose",
+			"topic_assignment":      "propose",
+		}
+		cfg.Value, err = json.Marshal(val)
+		if err != nil {
+			return err
+		}
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	}); err != nil {
+		return err
+	}
+	if err := controlledWrite(filepath.Join(a.root, "control.json"), controlledControl{
+		Default: controlledPhase{Phase: "release", Output: "topic_and_gap"},
+	}); err != nil {
+		return err
+	}
+	doneNarrowJob, err := waitJobState(scanNarrowID, "completed")
+	if err != nil {
+		return err
+	}
+	narrowResult := doneNarrowJob["result"].(map[string]any)
+	narrowAudit, _ := narrowResult["policy_audit"].(map[string]any)
+	if narrowAudit == nil {
+		return fmt.Errorf("expected policy_audit on narrowed scan result, got %v", narrowResult)
+	}
+	narrowFindings, _, err := a.call(ctx, "GET", "/api/v1/jobs/"+scanNarrowID+"/findings", nil, "")
+	if err != nil {
+		return err
+	}
+	fItems, _ := narrowFindings["items"].([]any)
+	if len(fItems) == 0 {
+		return fmt.Errorf("expected proposed findings on narrowed scan %s, got 0", scanNarrowID)
+	}
+	for _, rawF := range fItems {
+		fm, _ := rawF.(map[string]any)
+		if fm["status"] != "proposed" {
+			return fmt.Errorf("expected finding %v to stay proposed after narrowing, got %v", fm["finding_id"], fm["status"])
+		}
+	}
+
 	return controlledWrite(filepath.Join(a.root, "task09-selfcheck.json"), map[string]any{
 		"class":                          "controlled synthetic Task 09 selfcheck; zero native model calls",
 		"provider_status":                provStatus,
 		"auth_pause_scan_report":         repAuth,
 		"quota_exhausted_scan_result":    quotaResult,
 		"deadline_reconcile_scan_result": unkResult,
+		"policy_narrowed_scan_result":    narrowResult,
 		"reconcile_output_allowed_false": sawReconcileOutputAllowedFalse,
 		"fake_execute_calls":             a.peer.calls.Load(),
 		"fake_sent_calls":                a.peer.sent.Load(),

@@ -177,16 +177,50 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	}
 	frozen := terminal(job.State) || stored.Report.SnapshotBasis != nil && stored.Report.SnapshotBasis.Kind == "terminal"
 	shortFenceOrSlice := app.IsScanDeadlineFenced(run) && run.Stage != "complete" && run.StartedAt == nil
+	var stopIntent domain.ScanStopIntent
+	var hasStopIntent bool
+	if app.IsScheduledScanOrigin(run) || app.IsScheduledScanOrigin(stored) {
+		var stopErr error
+		stopIntent, hasStopIntent, stopErr = app.ScanStopIntent(t, run.JobID)
+		if stopErr != nil {
+			return stopErr
+		}
+	}
+	shortTypedStopSlice := !shortFenceOrSlice && hasStopIntent && run.Stage != "complete" && run.StartedAt == nil
+	if !frozen && run.Report.PolicyAudit == nil && stored.Report.PolicyAudit != nil {
+		run.Report.PolicyAudit = stored.Report.PolicyAudit
+	}
 	if frozen {
 		run.Report = stored.Report
 	} else if shortFenceOrSlice {
 		fencedRep := stored.Report
+		if run.Report.PolicyAudit != nil {
+			fencedRep.PolicyAudit = run.Report.PolicyAudit
+		}
 		fencedRep.BudgetExhausted = true
 		fencedRep.Stage = run.Stage
 		fencedRep.EnumerationComplete = run.EnumerationComplete
 		fencedRep.Semantic.Complete = false
 		fencedRep.Semantic.Reason = "run_budget_exhausted"
 		run.Report = fencedRep
+	} else if shortTypedStopSlice {
+		stoppedRep := stored.Report
+		if run.Report.PolicyAudit != nil {
+			stoppedRep.PolicyAudit = run.Report.PolicyAudit
+		}
+		stoppedRep.Stage = run.Stage
+		stoppedRep.EnumerationComplete = run.EnumerationComplete
+		stoppedRep.Semantic.Complete = false
+		if stopIntent.Reason == "authority_revoked" {
+			stoppedRep.Semantic.Reason = "authority_revoked"
+			stoppedRep.Semantic.Status = "unable_to_verify"
+		} else {
+			stoppedRep.Semantic.Reason = "cancelled"
+			if stoppedRep.Semantic.Status == "" || stoppedRep.Semantic.Status == "complete" {
+				stoppedRep.Semantic.Status = "not_assessed"
+			}
+		}
+		run.Report = stoppedRep
 	} else if err := t.refreshScanReportCounts(&run); err != nil {
 		return err
 	}
@@ -216,7 +250,7 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	if err := t.SetJobResult(run.JobID, run.ReportJSON); err != nil {
 		return err
 	}
-	if frozen || shortFenceOrSlice {
+	if frozen || shortFenceOrSlice || shortTypedStopSlice {
 		return nil
 	}
 	return t.captureMaintenanceSnapshot(run, false)
@@ -913,6 +947,15 @@ func (t *writeTx) refreshScanReportCounts(run *domain.ScanRun) error {
 	run.Report.Semantic.Unresolved = semUnresolved
 	run.Report.Semantic.Assessed = 0
 	run.Report.Semantic.Complete = false
+	var stopIntent domain.ScanStopIntent
+	var hasStopIntent bool
+	if app.IsScheduledScanOrigin(*run) {
+		var stopErr error
+		stopIntent, hasStopIntent, stopErr = app.ScanStopIntent(t, run.JobID)
+		if stopErr != nil {
+			return stopErr
+		}
+	}
 	if run.Report.BudgetExhausted && priorSemanticReason == "run_budget_exhausted" {
 		if st.Failed > 0 || st.Blocked > 0 || hasQuotaExhausted > 0 || hasProviderBudgetExhausted > 0 || hasUsageNotAllowed > 0 || hasProviderUnavailable > 0 || hasAttemptBudgetExhausted > 0 {
 			run.Report.Semantic.Status = "unable_to_verify"
@@ -920,6 +963,16 @@ func (t *writeTx) refreshScanReportCounts(run *domain.ScanRun) error {
 			run.Report.Semantic.Status = "not_assessed"
 		}
 		run.Report.Semantic.Reason = "run_budget_exhausted"
+	} else if (hasStopIntent && stopIntent.Reason == "authority_revoked") || (!hasStopIntent && priorSemanticReason == "authority_revoked") {
+		run.Report.Semantic.Status = "unable_to_verify"
+		run.Report.Semantic.Reason = "authority_revoked"
+	} else if (hasStopIntent && stopIntent.Reason == "cancelled") || (!hasStopIntent && priorSemanticReason == "cancelled") {
+		if st.Failed > 0 || st.Blocked > 0 {
+			run.Report.Semantic.Status = "unable_to_verify"
+		} else {
+			run.Report.Semantic.Status = "not_assessed"
+		}
+		run.Report.Semantic.Reason = "cancelled"
 	} else if priorSemanticReason == "quota_exhausted" || hasQuotaExhausted > 0 {
 		run.Report.Semantic.Status = "unable_to_verify"
 		run.Report.Semantic.Reason = "quota_exhausted"
@@ -1385,11 +1438,11 @@ func (t *writeTx) AdmitMaintenanceCapture(next domain.Job, intent domain.Mainten
 	if json.Unmarshal(next.Scope, &scope) != nil || scope.Invocation == nil || scope.Invocation.Maintenance == nil || len(scope.RequestSHA) != 64 {
 		return domain.ErrInvalidTarget
 	}
-	if err := app.AuthorizeMaintenance(t, next, scope, "", ""); err != nil {
-		return err
-	}
 	intent.AdmissionReady = true
 	if err := t.UpdateMaintenanceIntent(intent); err != nil {
+		return err
+	}
+	if err := app.AuthorizeMaintenance(t, next, scope, "", ""); err != nil {
 		return err
 	}
 	if err := t.exec(`UPDATE jobs SET scope=?,permissions_revisions=?,state='queued',error='',revision=revision+1 WHERE job_id=?`, next.Scope, jsonBytes(next.Permissions), next.ID); err != nil {
@@ -1988,6 +2041,51 @@ func (t *writeTx) stepDeleteSettledOrphanInputPins(fact providerRestoreFact, sta
 	return "", true, deleted, nil
 }
 
+func (t *writeTx) childHasUnresolvedProviderWork(jobID string) (bool, error) {
+	if jobID == "" {
+		return false, nil
+	}
+	var exists int
+	err := t.tx.QueryRowContext(t.ctx, `SELECT CASE WHEN
+		EXISTS(SELECT 1 FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?)
+		OR EXISTS(SELECT 1 FROM provider_attempts WHERE job_id=? AND state IN ('dispatching','running','outcome_unknown'))
+		OR EXISTS(SELECT 1 FROM provider_reconcile_intents WHERE job_id=? AND state IN ('pending','executing'))
+		OR EXISTS(SELECT 1 FROM provider_orphans WHERE (coalesce(json_extract(value,'$.job_id'),'')=? OR attempt_id IN (SELECT prior_attempt_id FROM provider_linked_retry_authorizations WHERE job_id=? AND decision='reconcile_only')) AND (state IN ('dispatching','running','outcome_unknown') OR json_type(value,'$.conflicting_prior_fact')='object' OR coalesce(json_extract(value,'$.conflict'),'')!=''))
+		OR EXISTS(SELECT 1 FROM provider_linked_retry_authorizations l JOIN provider_attempts a ON a.attempt_id=l.prior_attempt_id WHERE l.job_id=? AND l.decision='reconcile_only' AND a.state IN ('dispatching','running','outcome_unknown'))
+		THEN 1 ELSE 0 END`, jobID, jobID, jobID, jobID, jobID, jobID).Scan(&exists)
+	return exists != 0, err
+}
+
+func (t *writeTx) markTypedChildCleanupPending(isTypedChild bool, scanParentID string, stopIntent domain.ScanStopIntent) error {
+	if !isTypedChild || scanParentID == "" || stopIntent.ChildCleanupPending {
+		return nil
+	}
+	stopIntent.ChildCleanupPending = true
+	return app.PutScanStopIntent(t, scanParentID, stopIntent)
+}
+
+func (t *writeTx) markTypedScanChildCleanupPending(scanJobID string) error {
+	if scanJobID == "" {
+		return nil
+	}
+	stopIntent, hasStop, err := app.ScanStopIntent(t, scanJobID)
+	if err != nil || !hasStop || stopIntent.ChildCleanupPending {
+		return err
+	}
+	pRun, rErr := t.ScanRun(scanJobID)
+	if rErr != nil {
+		if errors.Is(rErr, domain.ErrNotFound) {
+			return nil
+		}
+		return rErr
+	}
+	if !app.IsScheduledScanOrigin(pRun) {
+		return nil
+	}
+	stopIntent.ChildCleanupPending = true
+	return app.PutScanStopIntent(t, scanJobID, stopIntent)
+}
+
 func (t *writeTx) StepScanChildSettleAndReleasePins(jobID, subCursor string, limit int) (nextSubCursor string, done bool, used int, err error) {
 	if limit < 1 {
 		limit = 1
@@ -2003,14 +2101,55 @@ func (t *writeTx) StepScanChildSettleAndReleasePins(jobID, subCursor string, lim
 		if err := t.jobUpdated(jobID); err != nil {
 			return "", false, 0, err
 		}
+		isTypedChild, scanParentID, stopIntent, sErr := t.isStopFencedScheduledScanChild(jobID)
+		if sErr != nil {
+			return "", false, 0, sErr
+		}
+		if err := t.markTypedChildCleanupPending(isTypedChild, scanParentID, stopIntent); err != nil {
+			return "", false, 0, err
+		}
 		return "", true, 1, nil
 	}
-	if j.State == "paused" || j.State == "completed" || j.State == "failed" {
+	isTypedChild, scanParentID, stopIntent, sErr := t.isStopFencedScheduledScanChild(jobID)
+	if sErr != nil {
+		return "", false, 0, sErr
+	}
+	if (j.State == "completed" || j.State == "failed") && !isTypedChild {
 		return "", true, 1, nil
+	}
+	if isTypedChild || j.State == "paused" {
+		hasUnresolved, uErr := t.childHasUnresolvedProviderWork(jobID)
+		if uErr != nil {
+			return "", false, 0, uErr
+		}
+		if hasUnresolved {
+			if err := t.markTypedChildCleanupPending(isTypedChild, scanParentID, stopIntent); err != nil {
+				return "", false, 0, err
+			}
+			return "", true, 1, nil
+		}
+	}
+	if j.State == "completed" || j.State == "failed" {
+		return t.stepReleaseTerminalChildInputPins(jobID, subCursor, limit)
+	}
+	if j.State == "paused" {
+		if err := t.exec(`UPDATE provider_attempts SET state='cancelled',reason='cancel_before_dispatch' WHERE job_id=? AND state='prepared' AND may_have_dispatched=0`, jobID); err != nil {
+			return "", false, 0, err
+		}
 	}
 	if j.State != "cancelled" {
-		if err := t.exec(`UPDATE jobs SET state='cancelled',revision=revision+1 WHERE job_id=?`, jobID); err != nil {
-			return "", false, 0, err
+		if isTypedChild {
+			childErrReason := stopIntent.Reason
+			if childErrReason == "" {
+				childErrReason = "cancelled"
+			}
+			if err := t.exec(`UPDATE jobs SET state='cancelled',error=?,revision=revision+1 WHERE job_id=?`, childErrReason, jobID); err != nil {
+				return "", false, 0, err
+			}
+		} else {
+			if err := t.exec(`UPDATE jobs SET state='cancelled',revision=revision+1 WHERE job_id=?`, jobID); err != nil {
+				return "", false, 0, err
+			}
 		}
 		if err := t.jobUpdated(jobID); err != nil {
 			return "", false, 0, err
@@ -2038,6 +2177,12 @@ func (t *writeTx) stepReleaseTerminalChildInputPins(jobID, subCursor string, lim
 	var afterGen, curGen int64
 	var afterPinID string
 	switch {
+	case strings.HasPrefix(subCursor, "g|"):
+		mode = "g"
+		afterPinID = subCursor[2:]
+	case strings.HasPrefix(subCursor, "o|"):
+		mode = "o"
+		afterPinID = subCursor[2:]
 	case strings.HasPrefix(subCursor, "j|"):
 		mode = "j"
 		afterPinID = subCursor[2:]
@@ -2065,7 +2210,7 @@ func (t *writeTx) stepReleaseTerminalChildInputPins(jobID, subCursor string, lim
 	}
 
 	var curAtt attPair
-	for mode != "j" {
+	for mode == "p" || mode == "a" {
 		if mode == "p" {
 			if used >= limit {
 				var moreAtts int
@@ -2202,61 +2347,181 @@ func (t *writeTx) stepReleaseTerminalChildInputPins(jobID, subCursor string, lim
 		mode = "p"
 	}
 
-	afterJobPinID := afterPinID
-	lowerJobPin := "job-input:" + jobID + ":"
-	if afterJobPinID != "" {
-		lowerJobPin = afterJobPinID
+	if mode == "j" {
+		afterJobPinID := afterPinID
+		lowerJobPin := "job-input:" + jobID + ":"
+		if afterJobPinID != "" {
+			lowerJobPin = afterJobPinID
+		}
+		upperJobPin := "job-input:" + jobID + ";"
+		rem := limit - used
+		if rem <= 0 {
+			var moreJobPins int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, lowerJobPin, upperJobPin, jobID).Scan(&moreJobPins); err != nil {
+				return "", false, used, err
+			}
+			if moreJobPins > 0 {
+				return fmt.Sprintf("j|%s", afterJobPinID), false, used, nil
+			}
+			mode = "o"
+			afterPinID = ""
+		} else {
+			jobPinLimit := batch(rem)
+			jpRows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? ORDER BY pin_id ASC LIMIT ?`, lowerJobPin, upperJobPin, jobID, jobPinLimit)
+			if err != nil {
+				return "", false, used, err
+			}
+			var jobPins []ownedPinRecord
+			for jpRows.Next() {
+				var pr ownedPinRecord
+				if err := jpRows.Scan(&pr.pinID, &pr.hash); err != nil {
+					_ = jpRows.Close()
+					return "", false, used, err
+				}
+				jobPins = append(jobPins, pr)
+			}
+			if err := errors.Join(jpRows.Err(), jpRows.Close()); err != nil {
+				return "", false, used, err
+			}
+			for _, pr := range jobPins {
+				if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='job_input' AND owner_id=? AND content_hash=?`, pr.pinID, jobID, pr.hash); err != nil {
+					return "", false, used, err
+				}
+				used++
+				afterJobPinID = pr.pinID
+			}
+			if len(jobPins) == jobPinLimit {
+				var moreJobPins int
+				if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, afterJobPinID, upperJobPin, jobID).Scan(&moreJobPins); err != nil {
+					return "", false, used, err
+				}
+				if moreJobPins > 0 {
+					return fmt.Sprintf("j|%s", afterJobPinID), false, used, nil
+				}
+			}
+			mode = "o"
+			afterPinID = ""
+		}
 	}
-	upperJobPin := "job-input:" + jobID + ";"
-	rem := limit - used
-	if rem <= 0 {
-		var moreJobPins int
-		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, lowerJobPin, upperJobPin, jobID).Scan(&moreJobPins); err != nil {
+
+	if mode == "o" {
+		nextOwnerPin, ownerDone, ownerUsed, err := t.StepScanReleaseParentPins(jobID, afterPinID, limit-used)
+		used += ownerUsed
+		if err != nil {
 			return "", false, used, err
 		}
-		if moreJobPins > 0 {
-			return fmt.Sprintf("j|%s", afterJobPinID), false, used, nil
+		if !ownerDone {
+			return fmt.Sprintf("o|%s", nextOwnerPin), false, used, nil
 		}
-		if used == 0 {
-			used = 1
+		mode = "g"
+		afterPinID = ""
+	}
+
+	if mode == "g" {
+		afterGenPinID := afterPinID
+		lowerGenPin := "generation-input:" + jobID + ":"
+		if afterGenPinID != "" {
+			lowerGenPin = afterGenPinID
 		}
-		return "", true, used, nil
-	}
-	jobPinLimit := batch(rem)
-	jpRows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? ORDER BY pin_id ASC LIMIT ?`, lowerJobPin, upperJobPin, jobID, jobPinLimit)
-	if err != nil {
-		return "", false, used, err
-	}
-	var jobPins []ownedPinRecord
-	for jpRows.Next() {
-		var pr ownedPinRecord
-		if err := jpRows.Scan(&pr.pinID, &pr.hash); err != nil {
-			_ = jpRows.Close()
-			return "", false, used, err
-		}
-		jobPins = append(jobPins, pr)
-	}
-	if err := errors.Join(jpRows.Err(), jpRows.Close()); err != nil {
-		return "", false, used, err
-	}
-	for _, pr := range jobPins {
-		if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='job_input' AND owner_id=? AND content_hash=?`, pr.pinID, jobID, pr.hash); err != nil {
-			return "", false, used, err
-		}
-		used++
-		afterJobPinID = pr.pinID
-	}
-	if len(jobPins) == jobPinLimit {
-		var moreJobPins int
-		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, afterJobPinID, upperJobPin, jobID).Scan(&moreJobPins); err != nil {
-			return "", false, used, err
-		}
-		if moreJobPins > 0 {
-			return fmt.Sprintf("j|%s", afterJobPinID), false, used, nil
+		upperGenPin := "generation-input:" + jobID + ";"
+		rem := limit - used
+		if rem <= 0 {
+			var moreGenPins int
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, lowerGenPin, upperGenPin, jobID).Scan(&moreGenPins); err != nil {
+				return "", false, used, err
+			}
+			if moreGenPins > 0 {
+				return fmt.Sprintf("g|%s", afterGenPinID), false, used, nil
+			}
+		} else {
+			genPinLimit := batch(rem)
+			gpRows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? ORDER BY pin_id ASC LIMIT ?`, lowerGenPin, upperGenPin, jobID, genPinLimit)
+			if err != nil {
+				return "", false, used, err
+			}
+			var genPins []ownedPinRecord
+			for gpRows.Next() {
+				var pr ownedPinRecord
+				if err := gpRows.Scan(&pr.pinID, &pr.hash); err != nil {
+					_ = gpRows.Close()
+					return "", false, used, err
+				}
+				genPins = append(genPins, pr)
+			}
+			if err := errors.Join(gpRows.Err(), gpRows.Close()); err != nil {
+				return "", false, used, err
+			}
+			for _, pr := range genPins {
+				if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='job_input' AND owner_id=? AND content_hash=?`, pr.pinID, jobID, pr.hash); err != nil {
+					return "", false, used, err
+				}
+				used++
+				afterGenPinID = pr.pinID
+			}
+			if len(genPins) == genPinLimit {
+				var moreGenPins int
+				if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND pin_id<? AND owner_kind='job_input' AND owner_id=? LIMIT 1)`, afterGenPinID, upperGenPin, jobID).Scan(&moreGenPins); err != nil {
+					return "", false, used, err
+				}
+				if moreGenPins > 0 {
+					return fmt.Sprintf("g|%s", afterGenPinID), false, used, nil
+				}
+			}
 		}
 	}
 	if used == 0 {
 		used = 1
+	}
+	return "", true, used, nil
+}
+
+func (t *writeTx) StepScanReleaseParentPins(scanJobID, afterPinID string, limit int) (nextPinID string, done bool, used int, err error) {
+	if scanJobID == "" {
+		return "", true, 0, nil
+	}
+	if limit <= 0 {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND owner_kind='job' AND owner_id=? LIMIT 1)`, afterPinID, scanJobID).Scan(&more); err != nil {
+			return afterPinID, false, 0, err
+		}
+		if more > 0 {
+			return afterPinID, false, 0, nil
+		}
+		return "", true, 0, nil
+	}
+	pageLimit := batch(limit)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT pin_id,content_hash FROM object_pins WHERE pin_id>? AND owner_kind='job' AND owner_id=? ORDER BY pin_id ASC LIMIT ?`, afterPinID, scanJobID, pageLimit)
+	if err != nil {
+		return afterPinID, false, 0, err
+	}
+	var pins []ownedPinRecord
+	for rows.Next() {
+		var pr ownedPinRecord
+		if err := rows.Scan(&pr.pinID, &pr.hash); err != nil {
+			_ = rows.Close()
+			return afterPinID, false, 0, err
+		}
+		pins = append(pins, pr)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return afterPinID, false, 0, err
+	}
+	nextPinID = afterPinID
+	for _, pr := range pins {
+		if err := t.exec(`DELETE FROM object_pins WHERE pin_id=? AND owner_kind='job' AND owner_id=? AND content_hash=?`, pr.pinID, scanJobID, pr.hash); err != nil {
+			return nextPinID, false, used, err
+		}
+		used++
+		nextPinID = pr.pinID
+	}
+	if len(pins) == pageLimit {
+		var more int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE pin_id>? AND owner_kind='job' AND owner_id=? LIMIT 1)`, nextPinID, scanJobID).Scan(&more); err != nil {
+			return nextPinID, false, used, err
+		}
+		if more > 0 {
+			return nextPinID, false, used, nil
+		}
 	}
 	return "", true, used, nil
 }
@@ -2277,14 +2542,20 @@ func (t *writeTx) StepScanReleaseStandaloneOrphanPins(scanJobID, cursor string, 
 		afterOrphanID = cursor
 	}
 
-	releaseForOrphan := func(attemptID, orphanJobID string, raw []byte, startPin string) (string, bool, error) {
+	releaseForOrphan := func(attemptID, orphanJobID string, orphanUnresolved bool, raw []byte, startPin string) (string, bool, error) {
 		isChild, err := t.isScanProviderChild(scanJobID, orphanJobID)
 		if err != nil || !isChild {
 			return "", true, err
 		}
 		blocked, err := t.isHandoffChildBlocked(scanJobID, orphanJobID, lib.StreamEpoch)
-		if err != nil || blocked {
-			return "", true, err
+		if err != nil {
+			return "", false, err
+		}
+		if blocked || orphanUnresolved {
+			if err := t.markTypedScanChildCleanupPending(scanJobID); err != nil {
+				return "", false, err
+			}
+			return "", true, nil
 		}
 		var fact providerRestoreFact
 		if err := json.Unmarshal(raw, &fact); err != nil {
@@ -2297,13 +2568,14 @@ func (t *writeTx) StepScanReleaseStandaloneOrphanPins(scanJobID, cursor string, 
 
 	if activeOrphanID != "" {
 		var orphanJobID string
+		var orphanUnresolved int
 		var raw []byte
-		oErr := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(json_extract(value,'$.job_id'),''),value FROM provider_orphans WHERE attempt_id=?`, activeOrphanID).Scan(&orphanJobID, &raw)
+		oErr := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(json_extract(value,'$.job_id'),''),CASE WHEN state IN ('dispatching','running','outcome_unknown') OR json_type(value,'$.conflicting_prior_fact')='object' OR coalesce(json_extract(value,'$.conflict'),'')!='' THEN 1 ELSE 0 END,value FROM provider_orphans WHERE attempt_id=?`, activeOrphanID).Scan(&orphanJobID, &orphanUnresolved, &raw)
 		if oErr != nil && !errors.Is(oErr, sql.ErrNoRows) {
 			return cursor, false, used, oErr
 		}
 		if oErr == nil && orphanJobID != "" {
-			nextPin, finished, err := releaseForOrphan(activeOrphanID, orphanJobID, raw, afterPinID)
+			nextPin, finished, err := releaseForOrphan(activeOrphanID, orphanJobID, orphanUnresolved != 0, raw, afterPinID)
 			if err != nil {
 				return cursor, false, used, err
 			}
@@ -2328,19 +2600,20 @@ func (t *writeTx) StepScanReleaseStandaloneOrphanPins(scanJobID, cursor string, 
 		return afterOrphanID, true, used, nil
 	}
 	pageLimit := batch(rem)
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,coalesce(json_extract(value,'$.job_id'),''),value FROM provider_orphans WHERE attempt_id>? ORDER BY attempt_id ASC LIMIT ?`, afterOrphanID, pageLimit)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT attempt_id,coalesce(json_extract(value,'$.job_id'),''),CASE WHEN state IN ('dispatching','running','outcome_unknown') OR json_type(value,'$.conflicting_prior_fact')='object' OR coalesce(json_extract(value,'$.conflict'),'')!='' THEN 1 ELSE 0 END,value FROM provider_orphans WHERE attempt_id>? ORDER BY attempt_id ASC LIMIT ?`, afterOrphanID, pageLimit)
 	if err != nil {
 		return afterOrphanID, false, used, err
 	}
 	type oRow struct {
-		id    string
-		jobID string
-		raw   []byte
+		id         string
+		jobID      string
+		unresolved int
+		raw        []byte
 	}
 	var list []oRow
 	for rows.Next() {
 		var r oRow
-		if err := rows.Scan(&r.id, &r.jobID, &r.raw); err != nil {
+		if err := rows.Scan(&r.id, &r.jobID, &r.unresolved, &r.raw); err != nil {
 			_ = rows.Close()
 			return afterOrphanID, false, used, err
 		}
@@ -2358,7 +2631,7 @@ func (t *writeTx) StepScanReleaseStandaloneOrphanPins(scanJobID, cursor string, 
 		}
 		used++
 		if r.jobID != "" {
-			nextPin, finished, err := releaseForOrphan(r.id, r.jobID, r.raw, "")
+			nextPin, finished, err := releaseForOrphan(r.id, r.jobID, r.unresolved != 0, r.raw, "")
 			if err != nil {
 				return afterOrphanID, false, used, err
 			}
@@ -2609,6 +2882,51 @@ func (t *writeTx) isHandoffChildBlocked(scanJobID, childJobID, streamEpoch strin
 	return hv.StreamEpoch == streamEpoch, nil
 }
 
+func (t *writeTx) PutScanStopIntentDirect(scanJobID string, intent domain.ScanStopIntent) error {
+	val := jsonBytes(intent)
+	return t.exec(`INSERT INTO resource_revisions(resource_kind,resource_id,revision,value) VALUES(?,?,1,?) ON CONFLICT(resource_kind,resource_id) DO UPDATE SET revision=resource_revisions.revision+1,value=excluded.value`,
+		app.ScanStopIntentResourceKind, scanJobID, val)
+}
+
+func (t *writeTx) ClearScanStopIntentDirect(scanJobID string) error {
+	return t.exec(`DELETE FROM resource_revisions WHERE resource_kind=? AND resource_id=?`,
+		app.ScanStopIntentResourceKind, scanJobID)
+}
+
+func (t *writeTx) HasActiveOrUnresolvedScanProviderWork(scanJobID string) (bool, error) {
+	var hasWork int
+	err := t.tx.QueryRowContext(t.ctx, `WITH child_jobs AS (
+		SELECT j.job_id,j.state,j.error
+		FROM jobs j
+		WHERE (j.kind='maintenance' AND (j.parent_id=? OR EXISTS(SELECT 1 FROM maintenance_intents mi WHERE mi.job_id=j.job_id AND mi.scan_job_id=?)))
+		   OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.scan_job_id=? AND fg.admission_kind='scan_policy'))
+	)
+	SELECT CASE WHEN
+		EXISTS(SELECT 1 FROM resource_revisions rr WHERE rr.resource_kind='restore_job_hold' AND (rr.resource_id=? OR rr.resource_id IN (SELECT job_id FROM child_jobs)))
+		OR (SELECT count(*) FROM (SELECT 1 FROM object_pins op WHERE op.owner_kind='job' AND op.owner_id=? LIMIT 65)) > 64
+		OR EXISTS(
+			SELECT 1 FROM child_jobs cj WHERE
+				cj.state IN ('running','reconciling','interrupted','cancelling')
+				OR (cj.state='paused' AND cj.error IN ('outcome_unknown','saved_result_requires_continuation'))
+				OR (SELECT count(*) FROM (SELECT 1 FROM object_pins op WHERE op.owner_kind IN ('job','job_input') AND op.owner_id=cj.job_id LIMIT 65)) > 64
+				OR EXISTS(SELECT 1 FROM provider_attempts pa WHERE pa.job_id=cj.job_id AND pa.state IN ('prepared','dispatching','running','outcome_unknown','result_saved'))
+				OR EXISTS(SELECT 1 FROM provider_reconcile_intents pr WHERE pr.job_id=cj.job_id AND pr.state IN ('pending','executing'))
+				OR EXISTS(
+					SELECT 1 FROM provider_linked_retry_authorizations pl
+					WHERE pl.job_id=cj.job_id AND pl.decision='reconcile_only' AND (
+						EXISTS(SELECT 1 FROM provider_orphans po WHERE po.attempt_id=pl.prior_attempt_id AND (po.state IN ('dispatching','running','outcome_unknown') OR json_type(po.value,'$.conflicting_prior_fact')='object' OR coalesce(json_extract(po.value,'$.conflict'),'')!=''))
+						OR EXISTS(SELECT 1 FROM provider_attempts lpa WHERE lpa.attempt_id=pl.prior_attempt_id AND lpa.state IN ('prepared','dispatching','running','outcome_unknown'))
+					)
+				)
+				OR EXISTS(SELECT 1 FROM provider_orphans po WHERE coalesce(json_extract(po.value,'$.job_id'),'')=cj.job_id AND (po.state IN ('dispatching','running','outcome_unknown') OR json_type(po.value,'$.conflicting_prior_fact')='object' OR coalesce(json_extract(po.value,'$.conflict'),'')!=''))
+		)
+		THEN 1 ELSE 0 END`, scanJobID, scanJobID, scanJobID, scanJobID, scanJobID).Scan(&hasWork)
+	if err != nil {
+		return false, err
+	}
+	return hasWork != 0, nil
+}
+
 func (t *writeTx) HandoffInterruptedScanDeadlinePins(scanJobID string) error {
 	run, err := t.ScanRun(scanJobID)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -2617,7 +2935,11 @@ func (t *writeTx) HandoffInterruptedScanDeadlinePins(scanJobID string) error {
 	if err != nil {
 		return err
 	}
-	if !app.IsScanDeadlineFenced(run) || run.Stage == "complete" || run.StartedAt != nil {
+	stopFenced, stopErr := app.IsScanStopFenced(t, scanJobID)
+	if stopErr != nil {
+		return stopErr
+	}
+	if (!app.IsScanDeadlineFenced(run) && !stopFenced) || run.Stage == "complete" || run.StartedAt != nil {
 		return nil
 	}
 	return t.ensureScanDeadlinePinMarker(scanJobID, run.EnumAfterPath, run.EnumAfterRegion)
@@ -3388,7 +3710,7 @@ func (t *writeTx) StepScanDeadlinePinHandoff(afterScanJobID string, limit int) (
 }
 
 func (t *writeTx) ScanDeadlineCandidates(afterJobID string, limit int) ([]domain.Job, error) {
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT jobs.job_id FROM scan_runs JOIN jobs ON jobs.job_id=scan_runs.job_id WHERE jobs.kind='scan' AND NOT EXISTS(SELECT 1 FROM resource_revisions hold WHERE hold.resource_kind='restore_job_hold' AND hold.resource_id=jobs.job_id) AND ((jobs.state IN ('running','interrupted') AND jobs.cancel_requested=0 AND scan_runs.started_at IS NOT NULL AND scan_runs.started_at!='') OR (jobs.state IN ('running','interrupted','cancelling') AND coalesce(json_extract(scan_runs.report,'$.budget_exhausted'),0)!=0 AND coalesce(json_extract(scan_runs.report,'$.semantic.reason'),'')='run_budget_exhausted' AND scan_runs.stage!='complete')) AND scan_runs.job_id>? ORDER BY scan_runs.job_id ASC LIMIT ?`, afterJobID, batch(limit))
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT jobs.job_id FROM scan_runs JOIN jobs ON jobs.job_id=scan_runs.job_id WHERE jobs.kind='scan' AND NOT EXISTS(SELECT 1 FROM resource_revisions hold WHERE hold.resource_kind='restore_job_hold' AND hold.resource_id=jobs.job_id) AND ((jobs.state IN ('running','interrupted') AND jobs.cancel_requested=0 AND scan_runs.started_at IS NOT NULL AND scan_runs.started_at!='') OR (jobs.state IN ('running','interrupted','cancelling') AND ((coalesce(json_extract(scan_runs.report,'$.budget_exhausted'),0)!=0 AND coalesce(json_extract(scan_runs.report,'$.semantic.reason'),'')='run_budget_exhausted') OR EXISTS(SELECT 1 FROM resource_revisions si WHERE si.resource_kind='scan_stop_intent' AND si.resource_id=scan_runs.job_id)) AND scan_runs.stage!='complete')) AND scan_runs.job_id>? ORDER BY scan_runs.job_id ASC LIMIT ?`, afterJobID, batch(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -3516,6 +3838,176 @@ func (t *writeTx) FinalizeExhaustedScanAfterReconcile(scanJobID string, expected
 		return err
 	}
 	if err := t.exec(`UPDATE jobs SET state='completed',error='',revision=revision+1 WHERE job_id=?`, scanJobID); err != nil {
+		return err
+	}
+	return t.jobUpdated(scanJobID)
+}
+
+func (t *writeTx) PersistScanPolicyAuditDirect(scanJobID string, audit *domain.ScanPolicyAudit) error {
+	if scanJobID == "" || audit == nil {
+		return nil
+	}
+	var reportRaw []byte
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT report FROM scan_runs WHERE job_id=?`, scanJobID).Scan(&reportRaw); err != nil {
+		return notFound(err)
+	}
+	var rep domain.ScanReport
+	if len(reportRaw) > 0 {
+		if err := json.Unmarshal(reportRaw, &rep); err != nil {
+			return err
+		}
+	}
+	rep.PolicyAudit = audit
+	nextRaw := jsonBytes(rep)
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	if err := t.exec(`UPDATE scan_runs SET report=?,updated_at=? WHERE job_id=?`, nextRaw, nowStr, scanJobID); err != nil {
+		return err
+	}
+	return t.SetJobResult(scanJobID, nextRaw)
+}
+
+func (t *writeTx) HasUnresolvedScanProviderWork(scanJobID string) (bool, error) {
+	if scanJobID == "" {
+		return false, nil
+	}
+	var exists int
+	err := t.tx.QueryRowContext(t.ctx, `WITH child_jobs AS (
+		SELECT j.job_id
+		FROM jobs j
+		WHERE (j.kind='maintenance' AND (j.parent_id=? OR EXISTS(SELECT 1 FROM maintenance_intents mi WHERE mi.job_id=j.job_id AND mi.scan_job_id=?)))
+		   OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.scan_job_id=? AND fg.admission_kind='scan_policy'))
+	)
+	SELECT CASE WHEN
+		EXISTS(SELECT 1 FROM resource_revisions WHERE resource_kind='restore_job_hold' AND (resource_id=? OR resource_id IN (SELECT job_id FROM child_jobs)))
+		OR EXISTS(SELECT 1 FROM provider_attempts WHERE job_id IN (SELECT job_id FROM child_jobs) AND state IN ('dispatching','running','outcome_unknown'))
+		OR EXISTS(SELECT 1 FROM provider_reconcile_intents WHERE job_id IN (SELECT job_id FROM child_jobs) AND state IN ('pending','executing'))
+		OR EXISTS(SELECT 1 FROM provider_orphans WHERE (coalesce(json_extract(value,'$.job_id'),'') IN (SELECT job_id FROM child_jobs) OR attempt_id IN (SELECT prior_attempt_id FROM provider_linked_retry_authorizations WHERE job_id IN (SELECT job_id FROM child_jobs) AND decision='reconcile_only')) AND (state IN ('dispatching','running','outcome_unknown') OR json_type(value,'$.conflicting_prior_fact')='object' OR coalesce(json_extract(value,'$.conflict'),'')!=''))
+		OR EXISTS(SELECT 1 FROM provider_linked_retry_authorizations l JOIN provider_attempts a ON a.attempt_id=l.prior_attempt_id WHERE l.job_id IN (SELECT job_id FROM child_jobs) AND l.decision='reconcile_only' AND a.state IN ('dispatching','running','outcome_unknown'))
+		THEN 1 ELSE 0 END`, scanJobID, scanJobID, scanJobID, scanJobID).Scan(&exists)
+	return exists != 0, err
+}
+
+func (t *writeTx) scanHasOwedChildCleanup(scanJobID string) (bool, error) {
+	var owed int
+	err := t.tx.QueryRowContext(t.ctx, `WITH scan_children AS (
+		SELECT j.job_id, j.state FROM jobs j
+		WHERE (j.kind='maintenance' AND (j.parent_id=? OR EXISTS(SELECT 1 FROM maintenance_intents mi WHERE mi.job_id=j.job_id AND mi.scan_job_id=?)))
+		   OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.scan_job_id=? AND fg.admission_kind='scan_policy'))
+	)
+	SELECT CASE WHEN
+		EXISTS(SELECT 1 FROM scan_children WHERE state IN ('queued','running','reconciling','interrupted','cancelling','paused'))
+		OR EXISTS(SELECT 1 FROM object_pins p WHERE p.owner_kind IN ('job','job_input') AND p.owner_id IN (SELECT job_id FROM scan_children))
+		OR EXISTS(SELECT 1 FROM object_pins p JOIN provider_attempts a ON a.attempt_id=p.owner_id WHERE p.owner_kind='provider_attempt' AND a.job_id IN (SELECT job_id FROM scan_children) AND p.pin_id NOT LIKE '%:result' AND p.pin_id NOT LIKE '%:result:%')
+		OR EXISTS(SELECT 1 FROM object_pins p JOIN provider_orphans o ON o.attempt_id=p.owner_id WHERE p.owner_kind='provider_orphan' AND coalesce(json_extract(o.value,'$.job_id'),'') IN (SELECT job_id FROM scan_children) AND p.pin_id NOT LIKE '%:result' AND p.pin_id NOT LIKE '%:result:%')
+	THEN 1 ELSE 0 END`, scanJobID, scanJobID, scanJobID).Scan(&owed)
+	return owed != 0, err
+}
+
+func (t *writeTx) FinalizeStoppedScanAfterReconcile(scanJobID string, expectedGeneration int64) error {
+	stopIntent, hasStop, err := app.ScanStopIntent(t, scanJobID)
+	if err != nil {
+		return err
+	}
+	if !hasStop {
+		return nil
+	}
+	j, err := jobRow(t.ctx, t.tx, scanJobID)
+	if err != nil {
+		return err
+	}
+	if j.Kind != "scan" || j.AttemptGeneration != expectedGeneration || (j.State != "paused" && j.State != "cancelling" && j.State != "interrupted") {
+		return nil
+	}
+	run, err := t.ScanRun(scanJobID)
+	if err != nil {
+		return err
+	}
+	if run.Stage != "complete" {
+		return nil
+	}
+	hold, err := t.RecoveryHold()
+	if err != nil {
+		return err
+	}
+	if hold != nil && hold.State != "reviewed" {
+		return nil
+	}
+	hasUnresolved, err := t.HasUnresolvedScanProviderWork(scanJobID)
+	if err != nil || hasUnresolved {
+		return err
+	}
+	var activeChildren int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT CASE WHEN EXISTS(SELECT 1 FROM jobs j WHERE ((j.kind='maintenance' AND (j.parent_id=? OR EXISTS(SELECT 1 FROM maintenance_intents mi WHERE mi.job_id=j.job_id AND mi.scan_job_id=?))) OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.scan_job_id=? AND fg.admission_kind='scan_policy'))) AND j.state IN ('queued','running','reconciling','interrupted','cancelling')) THEN 1 ELSE 0 END`, scanJobID, scanJobID, scanJobID).Scan(&activeChildren); err != nil {
+		return err
+	}
+	if activeChildren > 0 {
+		return nil
+	}
+	owed, err := t.scanHasOwedChildCleanup(scanJobID)
+	if err != nil {
+		return err
+	}
+	var parentPinCount int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM (SELECT 1 FROM object_pins WHERE owner_kind='job' AND owner_id=? LIMIT 65)`, scanJobID).Scan(&parentPinCount); err != nil {
+		return err
+	}
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	if owed || parentPinCount > 64 {
+		stopIntent.Phase = "deadline:settle:maint"
+		stopIntent.Cursor = "post_reconcile"
+		stopIntent.ChildCleanupPending = false
+		if err := app.PutScanStopIntent(t, scanJobID, stopIntent); err != nil {
+			return err
+		}
+		if err := t.SyncScanDeadlinePinMarker(scanJobID, "deadline:settle:maint", ""); err != nil {
+			return err
+		}
+		if err := t.exec(`UPDATE scan_runs SET stage='inspect',enum_after_path='deadline:settle:maint',enum_after_region='',started_at=NULL,updated_at=? WHERE job_id=?`, nowStr, scanJobID); err != nil {
+			return err
+		}
+		nextState := "running"
+		if j.CancelRequested {
+			nextState = "cancelling"
+		}
+		if err := t.exec(`UPDATE jobs SET state=?,error='',revision=revision+1 WHERE job_id=?`, nextState, scanJobID); err != nil {
+			return err
+		}
+		return t.jobUpdated(scanJobID)
+	}
+	run.StartedAt = nil
+	if stopIntent.Reason == "authority_revoked" {
+		run.Report.Semantic.Reason = "authority_revoked"
+		run.Report.Semantic.Status = "unable_to_verify"
+	} else {
+		run.Report.Semantic.Reason = "cancelled"
+	}
+	run.Stage = "complete"
+	run.Report.Stage = "complete"
+	run.UpdatedAt = nowStr
+	if err := app.RecordRequiredScanPolicyAudit(t, &run, "post_reconcile_finalize"); err != nil {
+		return err
+	}
+	repRaw := jsonBytes(run.Report)
+	if err := t.exec(`UPDATE scan_runs SET stage='complete',enum_after_path='',enum_after_region='',started_at=NULL,report=?,updated_at=? WHERE job_id=?`, repRaw, nowStr, scanJobID); err != nil {
+		return err
+	}
+	if err := t.SetJobResult(scanJobID, repRaw); err != nil {
+		return err
+	}
+	if _, _, _, err := t.StepScanReleaseParentPins(scanJobID, "", 64); err != nil {
+		return err
+	}
+	if err := app.ClearScanStopIntent(t, scanJobID); err != nil {
+		return err
+	}
+	if err := t.ClearScanDeadlineRevokeReason(scanJobID); err != nil {
+		return err
+	}
+	targetState := "completed"
+	if stopIntent.Reason == "cancelled" || (stopIntent.Reason != "authority_revoked" && j.CancelRequested) {
+		targetState = "cancelled"
+	}
+	if err := t.exec(`UPDATE jobs SET state=?,error='',revision=revision+1 WHERE job_id=?`, targetState, scanJobID); err != nil {
 		return err
 	}
 	return t.jobUpdated(scanJobID)

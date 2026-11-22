@@ -76,9 +76,32 @@ try:
   controlled_runner.set_control(default_phase='release')
   attempt_cap_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
   wait_state(attempt_cap_job_id,{'completed'})
-  set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1})
+  set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1800,'content_generation':'draft','auto_apply':{'backlink_index_repair':'auto','related_explanation':'propose','topic_assignment':'auto','freshness_assessment':'propose'}})
+  entered_before_narrow=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
+  controlled_runner.set_control(default_phase='hold',output='topic_and_gap')
+  policy_narrow_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+  narrow_deadline=time.monotonic()+15
+  narrow_entered=False
+  while time.monotonic()<narrow_deadline:
+   if sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')>entered_before_narrow:
+    narrow_entered=True;break
+   time.sleep(0.05)
+  assert narrow_entered,'timed out waiting for in-flight child attempt before policy narrowing'
+  set_maint({'content_generation':'propose','auto_apply':{'backlink_index_repair':'auto','related_explanation':'propose','topic_assignment':'propose','freshness_assessment':'propose'}})
+  controlled_runner.set_control(default_phase='release',output='topic_and_gap')
+  wait_state(policy_narrow_job_id,{'completed'})
+  set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1800})
+  entered_before_unk=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
   controlled_runner.set_control(default_phase='hold_unknown',reconcile_state='cancelled')
   unk_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+  unk_enter_deadline=time.monotonic()+15
+  unk_entered=False
+  while time.monotonic()<unk_enter_deadline:
+   if sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')>entered_before_unk:
+    unk_entered=True;break
+   time.sleep(0.05)
+  assert unk_entered,'timed out waiting for in-flight child attempt before tightening max_run_seconds'
+  set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1})
   wait_state(unk_job_id,{'paused'})
   unk_deadline=time.monotonic()+10
   durable_unknown=False
@@ -88,7 +111,6 @@ try:
    time.sleep(0.05)
   assert durable_unknown,'paused parent preceded durable outcome_unknown; no control file transition until witnessed'
   proof['durable_unknown_before_phase_switch']=True
-  controlled_runner.set_control(default_phase='release',reconcile_state='cancelled')
   exec_entries_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
   entered_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
   call(['open',product.endpoint+'/health/live','--browser','chrome','--profile',str(work/'profile')]);opened=True
@@ -97,13 +119,13 @@ try:
   assert js("async page=>await page.evaluate(async()=>{const p=window.__task09Pairing;delete window.__task09Pairing;const r=await fetch('/api/v1/auth/pairings/'+p.id+'/poll',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({polling_secret:p.secret})});if(!r.ok)throw Error('poll '+r.status);const d=(await r.json()).data;localStorage.setItem('haeryong.owner-session.v1',d.token);return Boolean(d.token&&d.session?.session_id);})") is True
   code=pathlib.Path(__file__).with_name('check_provider.js').read_text()
   proof['provider_driver_sha256']=hashlib.sha256(code.encode()).hexdigest()
-  actual=js(code.replace('INPUT',json.dumps({'mode':'maintenance-budget-controlled','origin':product.endpoint,'document':document,'version':version,'auth_job_id':auth_job_id,'quota_job_id':quota_job_id,'attempt_cap_job_id':attempt_cap_job_id,'unk_job_id':unk_job_id})))
+  actual=js(code.replace('INPUT',json.dumps({'mode':'maintenance-budget-controlled','origin':product.endpoint,'document':document,'version':version,'auth_job_id':auth_job_id,'quota_job_id':quota_job_id,'attempt_cap_job_id':attempt_cap_job_id,'unk_job_id':unk_job_id,'policy_narrow_job_id':policy_narrow_job_id})))
   exec_entries_after_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
   entered_after_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
   assert exec_entries_after_ui==exec_entries_before_ui and entered_after_ui==entered_before_ui,'UI reconcile_only and Reader/Review must not trigger new Execute calls'
   rec_events=[e for e in controlled_runner.peer_events() if e['phase']=='reconcile']
   assert rec_events and all(e.get('output_allowed') is False for e in rec_events),'expected output_allowed=False on exhausted scan reconcile'
-  proof['cases'].append({'kind':'TASK-009-03 Chrome controlled maintenance budget, unknown quota, pause/incomplete-coverage labels, reconcile_only settlement, and positive Reader/Review usability','actual':actual,'peer_execute_entries_before_ui':exec_entries_before_ui,'peer_execute_entries_after_ui':exec_entries_after_ui,'peer_entered_before_ui':entered_before_ui,'peer_entered_after_ui':entered_after_ui,'reconcile_events':rec_events})
+  proof['cases'].append({'kind':'TASK-009-03/04 Chrome controlled maintenance budget, unknown quota, pause/incomplete-coverage labels, reconcile_only settlement, in-flight policy-narrowing audit/pending proposals, and positive Reader/Review usability','actual':actual,'peer_execute_entries_before_ui':exec_entries_before_ui,'peer_execute_entries_after_ui':exec_entries_after_ui,'peer_entered_before_ui':entered_before_ui,'peer_entered_after_ui':entered_after_ui,'reconcile_events':rec_events})
  else:
   product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=args.provider_binary if args.provider_only else None);owner=product.owner('Reader browser regression')
  if not args.maintenance_budget_controlled:

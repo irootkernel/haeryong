@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/configuration"
+	"haeryong.local/haeryong/internal/application/generation"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/search"
@@ -7394,6 +7397,18 @@ type p6RecordingDriver struct {
 	reconcileOutputs []bool
 }
 
+type p1InterceptReader struct {
+	inner  *searchBytes
+	onOpen func(hash string)
+}
+
+func (r *p1InterceptReader) Read(ctx context.Context, o domain.Object, pin domain.Pin, fn func(io.ReadSeeker) error) error {
+	if r.onOpen != nil {
+		r.onOpen(o.Hash)
+	}
+	return r.inner.Read(ctx, o, pin, fn)
+}
+
 func (d *p6RecordingDriver) Execute(_ context.Context, a domain.ProviderAttempt, _ []domain.ProviderInput, beforeSend func() error, onProgress func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
 	d.executeEntries++
 	if err := beforeSend(); err != nil {
@@ -7513,7 +7528,7 @@ var _ = It("TestScanAIElapsedStructuralAndAuditSeparation_T00903_P5 preserves ru
 	Expect(wkr.Process(ctx, scanID)).To(Succeed())
 
 	// Seed a real structural failure (failed index repair on v1) + a blocked item, plus two child attempts:
-	// 1) A prepared/cancel_before_dispatch attempt on a scan_policy finding_generations child (ParentID == "", linked via finding_generations, may_have_dispatched=0).
+	// 1) A prepared/cancel_before_dispatch attempt on a retained terminal scan_policy generation child (ParentID == scanID, unlinked as after finding purge, may_have_dispatched=0).
 	// 2) A dispatched attempt on a maintenance child (may_have_dispatched=1).
 	maintChildID := "00000000-0000-4000-8000-000000090351"
 	genChildID := "00000000-0000-4000-8000-000000090352"
@@ -7639,6 +7654,37 @@ var _ = It("TestScanAIElapsedStructuralAndAuditSeparation_T00903_P5 preserves ru
 	Expect(maintRep.RunSnapshot.ProviderAttempts).To(Equal(1))
 	Expect(maintRep.Current.ProviderAttempts).To(Equal(1))
 	Expect(maintRep.Current.AutomaticAttempts).To(Equal(1))
+
+	attOrphanOnlyID := "00000000-0000-4000-8000-000000090355"
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		// Duplicate local+orphan identity on attPrepID plus a clean terminal orphan-only fact on genChildID.
+		Expect(wt.exec(`INSERT INTO provider_orphans(attempt_id,request_sha256,state,value) VALUES(?,?,?,?),(?,?,?,?)`,
+			attPrepID, strings.Repeat("6", 64), "cancelled", fmt.Sprintf(`{"attempt_id":%q,"job_id":%q,"attempt_generation":2,"state":"cancelled","reason":"cancel_before_dispatch"}`, attPrepID, genChildID),
+			attOrphanOnlyID, strings.Repeat("7", 64), "failed", fmt.Sprintf(`{"attempt_id":%q,"job_id":%q,"attempt_generation":3,"state":"failed","reason":"provider_failed"}`, attOrphanOnlyID, genChildID),
+		)).To(Succeed())
+		return nil
+	})).To(Succeed())
+	jOrphanClean, err := s.Job(ctx, scanID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jOrphanClean.ProviderAttempts).NotTo(BeNil())
+	Expect(jOrphanClean.ProviderAttempts.Count).To(Equal(3))
+	Expect(jOrphanClean.ProviderAttempts.Unknown).To(Equal(0))
+	Expect(jOrphanClean.ProviderAttempts.LatestState).To(Equal("result_saved"))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		// Conflicting orphan fact on attOrphanOnlyID is excluded from settled Count and never inflates Unknown.
+		return wt.exec(`UPDATE provider_orphans SET value=? WHERE attempt_id=?`,
+			fmt.Sprintf(`{"attempt_id":%q,"job_id":%q,"attempt_generation":3,"state":"failed","conflicting_prior_fact":{"state":"result_saved"}}`, attOrphanOnlyID, genChildID),
+			attOrphanOnlyID,
+		)
+	})).To(Succeed())
+	jOrphanConflict, err := s.Job(ctx, scanID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jOrphanConflict.ProviderAttempts).NotTo(BeNil())
+	Expect(jOrphanConflict.ProviderAttempts.Count).To(Equal(2))
+	Expect(jOrphanConflict.ProviderAttempts.Unknown).To(Equal(0))
 
 	for idx, specificReason := range []string{"quota_exhausted", "provider_attempt_budget_exhausted"} {
 		scanSpecID := startScanJob(scanSvc, owner.Token, domain.ScanRequest{
@@ -7843,6 +7889,83 @@ func (tx *observingDeadlineWriteTx) StepScanReleaseStandaloneOrphanPins(scanJobI
 	return tx.WriteTx.StepScanReleaseStandaloneOrphanPins(scanJobID, cursor, limit)
 }
 
+func (tx *observingDeadlineWriteTx) StepScanReleaseParentPins(scanJobID, afterPinID string, limit int) (string, bool, int, error) {
+	tx.obs.boundedPinReleaseSteps++
+	if limit > tx.obs.maxBoundedCancelLimit {
+		tx.obs.maxBoundedCancelLimit = limit
+	}
+	if ptx, ok := tx.WriteTx.(interface {
+		StepScanReleaseParentPins(scanJobID, afterPinID string, limit int) (string, bool, int, error)
+	}); ok {
+		return ptx.StepScanReleaseParentPins(scanJobID, afterPinID, limit)
+	}
+	return "", false, 0, errors.New("bounded parent scan pin release port not supported by transaction")
+}
+
+func (tx *observingDeadlineWriteTx) ProviderAttemptByGeneration(jobID string, generation int64) (domain.ProviderAttempt, bool, error) {
+	if gtx, ok := tx.WriteTx.(interface {
+		ProviderAttemptByGeneration(jobID string, generation int64) (domain.ProviderAttempt, bool, error)
+	}); ok {
+		return gtx.ProviderAttemptByGeneration(jobID, generation)
+	}
+	return domain.ProviderAttempt{}, false, nil
+}
+
+func (tx *observingDeadlineWriteTx) FinalizeStoppedScanAfterReconcile(scanJobID string, expectedGeneration int64) error {
+	tx.obs.stoppedScanFinalizeCalls++
+	if ftx, ok := tx.WriteTx.(interface {
+		FinalizeStoppedScanAfterReconcile(scanJobID string, expectedGeneration int64) error
+	}); ok {
+		return ftx.FinalizeStoppedScanAfterReconcile(scanJobID, expectedGeneration)
+	}
+	return nil
+}
+
+func (tx *observingDeadlineWriteTx) HasUnresolvedScanProviderWork(scanJobID string) (bool, error) {
+	if utx, ok := tx.WriteTx.(interface {
+		HasUnresolvedScanProviderWork(scanJobID string) (bool, error)
+	}); ok {
+		return utx.HasUnresolvedScanProviderWork(scanJobID)
+	}
+	return false, nil
+}
+
+func (tx *observingDeadlineWriteTx) HasActiveOrUnresolvedScanProviderWork(scanJobID string) (bool, error) {
+	if atx, ok := tx.WriteTx.(interface {
+		HasActiveOrUnresolvedScanProviderWork(scanJobID string) (bool, error)
+	}); ok {
+		return atx.HasActiveOrUnresolvedScanProviderWork(scanJobID)
+	}
+	return false, nil
+}
+
+func (tx *observingDeadlineWriteTx) PersistScanPolicyAuditDirect(scanJobID string, audit *domain.ScanPolicyAudit) error {
+	if dtx, ok := tx.WriteTx.(interface {
+		PersistScanPolicyAuditDirect(scanJobID string, audit *domain.ScanPolicyAudit) error
+	}); ok {
+		return dtx.PersistScanPolicyAuditDirect(scanJobID, audit)
+	}
+	return nil
+}
+
+func (tx *observingDeadlineWriteTx) PutScanStopIntentDirect(scanJobID string, intent domain.ScanStopIntent) error {
+	if stx, ok := tx.WriteTx.(interface {
+		PutScanStopIntentDirect(scanJobID string, intent domain.ScanStopIntent) error
+	}); ok {
+		return stx.PutScanStopIntentDirect(scanJobID, intent)
+	}
+	return nil
+}
+
+func (tx *observingDeadlineWriteTx) ClearScanStopIntentDirect(scanJobID string) error {
+	if stx, ok := tx.WriteTx.(interface {
+		ClearScanStopIntentDirect(scanJobID string) error
+	}); ok {
+		return stx.ClearScanStopIntentDirect(scanJobID)
+	}
+	return nil
+}
+
 type firstMixedDeadlineWriteObservation struct {
 	app.Store
 	jobID                      string
@@ -7862,6 +7985,7 @@ type firstMixedDeadlineWriteObservation struct {
 	boundedPinReleaseSteps     int
 	boundedOrphanPinSteps      int
 	boundedHandoffPinSteps     int
+	stoppedScanFinalizeCalls   int
 	maxBoundedCancelLimit      int
 	failNextWrite              error
 }
@@ -10182,6 +10306,5872 @@ var _ = It("TestScanAISevereHistoryBoundedChildCancelAndPinRelease_T00903_P7 bou
 		jSBDone, err := tx.JobRow(scanSharedBoundID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(jSBDone.State).To(Equal("cancelled"))
+		return nil
+	})).To(Succeed())
+})
+
+type t00904BarrierDriver struct {
+	mu           sync.Mutex
+	entered      map[string]chan struct{}
+	release      map[string]chan struct{}
+	cancelled    map[string]chan struct{}
+	outcomes     map[string]work.ProviderOutcome
+	executeCalls atomic.Int32
+	sendCalls    atomic.Int32
+	cancelCalls  atomic.Int32
+	cancelledIDs []string
+}
+
+func newT00904BarrierDriver() *t00904BarrierDriver {
+	return &t00904BarrierDriver{
+		entered:   map[string]chan struct{}{},
+		release:   map[string]chan struct{}{},
+		cancelled: map[string]chan struct{}{},
+		outcomes:  map[string]work.ProviderOutcome{},
+	}
+}
+
+func (d *t00904BarrierDriver) registerJob(jobID string, out work.ProviderOutcome) (entered, release, cancelled chan struct{}) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	entered = make(chan struct{})
+	release = make(chan struct{})
+	cancelled = make(chan struct{})
+	d.entered[jobID] = entered
+	d.release[jobID] = release
+	d.cancelled[jobID] = cancelled
+	d.outcomes[jobID] = out
+	return entered, release, cancelled
+}
+
+func (d *t00904BarrierDriver) Execute(ctx context.Context, a domain.ProviderAttempt, _ []domain.ProviderInput, beforeSend func() error, progress func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
+	d.executeCalls.Add(1)
+	d.mu.Lock()
+	ent := d.entered[a.JobID]
+	rel := d.release[a.JobID]
+	out, hasOut := d.outcomes[a.JobID]
+	d.mu.Unlock()
+
+	if out.Reason == "hold_before_send" {
+		if ent != nil {
+			close(ent)
+		}
+		if rel != nil {
+			select {
+			case <-rel:
+			case <-ctx.Done():
+				return work.ProviderOutcome{LocalClosed: true}, ctx.Err()
+			}
+		}
+	}
+	if err := beforeSend(); err != nil {
+		return work.ProviderOutcome{LocalClosed: true, Reason: "dispatch_not_authorized"}, nil
+	}
+	d.sendCalls.Add(1)
+	if progress != nil {
+		_ = progress(work.ProviderProgress{
+			RequestID: "req-" + a.ID,
+			SessionID: "sess-" + a.ID,
+		})
+	}
+	if out.Reason != "hold_before_send" && ent != nil {
+		close(ent)
+	}
+	if out.Reason != "hold_before_send" && rel != nil {
+		select {
+		case <-rel:
+		case <-ctx.Done():
+		}
+	}
+	if hasOut && out.State != "" {
+		if out.RequestID == "" {
+			out.RequestID = "req-" + a.ID
+		}
+		if out.SessionID == "" {
+			out.SessionID = "sess-" + a.ID
+		}
+		if out.State == "result_saved" && out.Body == nil {
+			out.CompletionObserved = true
+			out.Body = io.NopCloser(strings.NewReader(`{"relations":[],"topics":[],"content_gaps":[],"limitations":[]}`))
+		}
+		return out, nil
+	}
+	return work.ProviderOutcome{
+		State:              "result_saved",
+		RequestID:          "req-" + a.ID,
+		SessionID:          "sess-" + a.ID,
+		CompletionObserved: true,
+		Body:               io.NopCloser(strings.NewReader(`{"relations":[],"topics":[],"content_gaps":[],"limitations":[]}`)),
+		LocalClosed:        true,
+	}, nil
+}
+
+func (d *t00904BarrierDriver) Cancel(_ context.Context, a domain.ProviderAttempt) error {
+	d.cancelCalls.Add(1)
+	d.mu.Lock()
+	d.cancelledIDs = append(d.cancelledIDs, a.JobID)
+	ch := d.cancelled[a.JobID]
+	delete(d.cancelled, a.JobID)
+	d.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+	return nil
+}
+
+func (d *t00904BarrierDriver) Reconcile(_ context.Context, a domain.ProviderAttempt, _ bool) (work.ProviderOutcome, error) {
+	return work.ProviderOutcome{
+		State:       "cancelled",
+		Reason:      "cancel_confirmed",
+		RequestID:   a.RequestID,
+		SessionID:   a.SessionID,
+		LocalClosed: true,
+	}, nil
+}
+
+var _ = It("TestScanRevokedSourcePermissionInFlightChildren_T00904_P1 stops new affected reads/sends, cancels active scheduled children with cancel_confirmed and outcome_unknown, blocks saved-result Prepare before opening bytes, leaves manual children untouched by scheduled poll, and completes sibling project B", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, _ = pairOwner(GinkgoT(), auth, "scan-t00904-p1-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projA := mustUnfiledProject(s)
+	projB := "00000000-0000-4000-8000-000000094002"
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		if err := tx.CreateProject(domain.Project{ID: projB, Name: "Project B"}); err != nil {
+			return err
+		}
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint, _ := body["maintenance"].(map[string]any)
+		maint["scope"] = "selected_projects"
+		maint["project_ids"] = []string{projA, projB}
+		maint["depth"] = "deep_semantic"
+		maint["max_concurrent_ai_jobs"] = 4
+		maint["max_provider_attempts_per_run"] = 20
+		maint["max_run_seconds"] = 300
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "propose",
+			"topic_assignment":      "propose",
+			"freshness_assessment":  "propose",
+		}
+		maint["content_generation"] = "propose"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		for _, pid := range []string{projA, projB} {
+			srcID := "src-a"
+			if pid == projB {
+				srcID = "src-b"
+			}
+			projects[pid] = map[string]any{
+				"source_mode_default":         "pinned",
+				"provider_id":                 "codex",
+				"provider_disclosure_enabled": true,
+				"post_work_scan_enabled":      true,
+				"sources": []map[string]any{
+					{
+						"source_id":      srcID,
+						"kind":           "files",
+						"root_path":      "/tmp/" + srcID,
+						"repo_id":        nil,
+						"retention_mode": "selected_snapshot",
+						"provider_ids":   []string{"codex"},
+					},
+				},
+			}
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	vA := publishInProjectWithSourcesAndEvidence(f, projA, nil, "<section id='ra'><h2>Project A</h2><p>Alpha details</p></section>", nil, map[string]any{"page_path": "page.html", "id": "ra", "label": "Project A"})
+	vB := publishInProjectWithSourcesAndEvidence(f, projB, nil, "<section id='rb'><h2>Project B</h2><p>Beta details</p></section>", nil, map[string]any{"page_path": "page.html", "id": "rb", "label": "Project B"})
+	f.run(vA, "search")
+	f.run(vB, "search")
+
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	scanSchedID := "00000000-0000-4000-8000-000000094100"
+	scanManualID := "00000000-0000-4000-8000-000000094101"
+	childA1PreSend := "00000000-0000-4000-8000-000000094111"
+	childA2Confirm := "00000000-0000-4000-8000-000000094112"
+	childA3Unknown := "00000000-0000-4000-8000-000000094113"
+	childA4Saved := "00000000-0000-4000-8000-000000094114"
+	childB1Sibling := "00000000-0000-4000-8000-000000094115"
+	childManualA := "00000000-0000-4000-8000-000000094116"
+	attA4SavedID := "00000000-0000-4000-8000-000000094124"
+
+	sharedHashA := fmt.Sprintf("%x", sha256.Sum256([]byte("p1 source bytes A")))
+	sharedHashB := fmt.Sprintf("%x", sha256.Sum256([]byte("p1 source bytes B")))
+	savedResultHash := fmt.Sprintf("%x", sha256.Sum256([]byte(`{"relations":[],"topics":[],"content_gaps":[],"limitations":[]}`)))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		scA, _ := tx.Scope(projA)
+		scB, _ := tx.Scope(projB)
+		verA, _ := tx.Version(vA)
+		verB, _ := tx.Version(vB)
+
+		for _, obj := range []domain.Object{
+			{Hash: sharedHashA, Size: int64(len("p1 source bytes A")), State: "ready"},
+			{Hash: sharedHashB, Size: int64(len("p1 source bytes B")), State: "ready"},
+			{Hash: savedResultHash, Size: int64(len(`{"relations":[],"topics":[],"content_gaps":[],"limitations":[]}`)), State: "ready"},
+		} {
+			if err := tx.PutDurableObject(obj); err != nil {
+				return err
+			}
+		}
+		if err := tx.PutTargetSet(domain.TargetSet{ID: "ts-p1-a", ProjectID: projA, RequestedSelection: []byte(`{"kind":"pinned"}`), TargetsJSON: []byte(`[]`), CapturedAt: nowStr}); err != nil {
+			return err
+		}
+		if err := tx.PutTargetSet(domain.TargetSet{ID: "ts-p1-b", ProjectID: projB, RequestedSelection: []byte(`{"kind":"pinned"}`), TargetsJSON: []byte(`[]`), CapturedAt: nowStr}); err != nil {
+			return err
+		}
+		if err := tx.CreateSourceCapture(domain.SourceCapture{ID: "cap-p1-a", PrincipalID: authSt.OwnerID, ProjectID: projA, TargetSetID: "ts-p1-a", State: "capturing", Selection: []byte(`{"source_mode":"pinned"}`), ConfigRevision: cfg.Revision, PermissionsRevision: scA.Project.PermissionsRevision, CapturedAt: nowStr, OperationID: "op-cap-p1-a"}); err != nil {
+			return err
+		}
+		if err := tx.PutSourceCaptureRead(domain.SourceCaptureRead{ID: "read-p1-a", CaptureID: "cap-p1-a", SourceID: "src-a", SourceJSON: []byte(`{"source_id":"src-a"}`), LocationJSON: []byte(`{"path":"a.go"}`), Hash: sharedHashA, Size: int64(len("p1 source bytes A")), RetentionMode: "selected_snapshot", Availability: "available"}); err != nil {
+			return err
+		}
+		if err := tx.FinishSourceCapture("cap-p1-a", "completed", ""); err != nil {
+			return err
+		}
+		if err := tx.CreateSourceCapture(domain.SourceCapture{ID: "cap-p1-b", PrincipalID: authSt.OwnerID, ProjectID: projB, TargetSetID: "ts-p1-b", State: "capturing", Selection: []byte(`{"source_mode":"pinned"}`), ConfigRevision: cfg.Revision, PermissionsRevision: scB.Project.PermissionsRevision, CapturedAt: nowStr, OperationID: "op-cap-p1-b"}); err != nil {
+			return err
+		}
+		if err := tx.PutSourceCaptureRead(domain.SourceCaptureRead{ID: "read-p1-b", CaptureID: "cap-p1-b", SourceID: "src-b", SourceJSON: []byte(`{"source_id":"src-b"}`), LocationJSON: []byte(`{"path":"b.go"}`), Hash: sharedHashB, Size: int64(len("p1 source bytes B")), RetentionMode: "selected_snapshot", Availability: "available"}); err != nil {
+			return err
+		}
+		if err := tx.FinishSourceCapture("cap-p1-b", "completed", ""); err != nil {
+			return err
+		}
+
+		parentPerms := map[string]int64{
+			projA: scA.Project.PermissionsRevision,
+			projB: scB.Project.PermissionsRevision,
+		}
+		parentScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projA, projB},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		schedTrig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p1",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanSchedID,
+		}
+		effPol, err := app.ResolveEffectiveScanPolicy(cfg, []string{projA, projB}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, sSpec := range []struct {
+			id   string
+			trig *domain.ScheduleTriggerReport
+		}{
+			{id: scanSchedID, trig: schedTrig},
+			{id: scanManualID, trig: nil},
+		} {
+			Expect(tx.CreateJob(domain.Job{
+				ID:                sSpec.id,
+				Kind:              "scan",
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             parentScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       parentPerms,
+			})).To(Succeed())
+			run := domain.ScanRun{
+				JobID:                sSpec.id,
+				PrincipalID:          authSt.OwnerID,
+				AuthKind:             "owner",
+				ScheduleTrigger:      sSpec.trig,
+				RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA, projB}, Depth: "deep_semantic"},
+				ScopeHash:            "scope-" + sSpec.id,
+				EffectivePolicy:      effPol,
+				ConfigRevision:       cfg.Revision,
+				PermissionsRevisions: parentPerms,
+				Stage:                "inspect",
+				EnumerationComplete:  true,
+				NextItemOrdinal:      10,
+				StartedAt:            &nowStr,
+				CapturedAt:           nowStr,
+				UpdatedAt:            nowStr,
+				Report: domain.ScanReport{
+					JobID:           sSpec.id,
+					ScheduleTrigger: sSpec.trig,
+					Stage:           "inspect",
+				},
+			}
+			Expect(tx.CreateScanRun(run, nil)).To(Succeed())
+			_, err := tx.ClaimJob(sSpec.id)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		makeChild := func(scanID, cid, itemID, pid, docID, verID, tsID, readID, readHash, reqChar string, ord int) {
+			Expect(tx.PutJobItem(domain.JobItem{
+				JobID:       scanID,
+				ItemID:      itemID,
+				Ordinal:     ord,
+				UnitKind:    "region",
+				ProjectID:   pid,
+				DocumentID:  docID,
+				VersionID:   verID,
+				PagePath:    "page.html",
+				RegionID:    "ra",
+				TargetSetID: tsID,
+				Stage:       "inspect",
+				State:       "pending",
+				Detail:      []byte(`{"structural_ready":true}`),
+				UpdatedAt:   nowStr,
+			})).To(Succeed())
+			vRow, _ := tx.Version(verID)
+			mObj, _ := tx.Object(vRow.ManifestSHA)
+			pRev := parentPerms[pid]
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:     "body",
+				PrincipalID: authSt.OwnerID,
+				AuthEpoch:   authSt.AuthEpoch,
+				ProviderID:  "codex",
+				TargetSetID: tsID,
+				RequestSHA:  strings.Repeat(reqChar, 64),
+				ReadIDs:     []string{readID},
+				Target:      json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":%q}`, pid, docID, verID, scanID, itemID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: "{}",
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:  scanID,
+						ItemID:     itemID,
+						UnitKind:   "region",
+						ProjectID:  pid,
+						DocumentID: docID,
+						VersionID:  verID,
+						SourceMode: "pinned",
+						Explanations: []domain.MaintenanceExplanation{{
+							Role:       "focal",
+							ProjectID:  pid,
+							DocumentID: docID,
+							VersionID:  verID,
+							ObjectHash: mObj.Hash,
+							Size:       mObj.Size,
+						}},
+						ReadBindings: []domain.MaintenanceReadBinding{{
+							ReadID:      readID,
+							ProjectID:   pid,
+							VersionID:   verID,
+							TargetSetID: tsID,
+						}},
+					},
+				},
+			})
+			Expect(tx.CreateMaintenanceJob(domain.Job{
+				ID:                cid,
+				Kind:              "maintenance",
+				ParentID:          scanID,
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{pid: pRev},
+			}, domain.MaintenanceIntent{
+				JobID:          cid,
+				ScanJobID:      scanID,
+				ItemID:         itemID,
+				UnitKind:       "region",
+				ProjectID:      pid,
+				DocumentID:     docID,
+				VersionID:      verID,
+				PagePath:       "page.html",
+				RegionID:       "ra",
+				SourceMode:     "pinned",
+				AdmissionReady: true,
+				SourceReadIDs:  []string{readID},
+				ReadBindings: []domain.MaintenanceReadBinding{{
+					ReadID:      readID,
+					ProjectID:   pid,
+					VersionID:   verID,
+					TargetSetID: tsID,
+				}},
+			})).To(Succeed())
+			Expect(tx.AcquirePin(domain.Pin{
+				ID:      "job-input:" + cid + ":" + readID + ":" + readHash,
+				Kind:    "job_input",
+				OwnerID: cid,
+				Hash:    readHash,
+			})).To(Succeed())
+		}
+
+		makeChild(scanSchedID, childA1PreSend, "item-a1", projA, verA.DocumentID, vA, "ts-p1-a", "read-p1-a", sharedHashA, "1", 1)
+		makeChild(scanSchedID, childA2Confirm, "item-a2", projA, verA.DocumentID, vA, "ts-p1-a", "read-p1-a", sharedHashA, "2", 2)
+		makeChild(scanSchedID, childA3Unknown, "item-a3", projA, verA.DocumentID, vA, "ts-p1-a", "read-p1-a", sharedHashA, "3", 3)
+		makeChild(scanSchedID, childA4Saved, "item-a4", projA, verA.DocumentID, vA, "ts-p1-a", "read-p1-a", sharedHashA, "4", 4)
+		makeChild(scanSchedID, childB1Sibling, "item-b1", projB, verB.DocumentID, vB, "ts-p1-b", "read-p1-b", sharedHashB, "5", 5)
+		makeChild(scanManualID, childManualA, "item-ma1", projA, verA.DocumentID, vA, "ts-p1-a", "read-p1-a", sharedHashA, "6", 1)
+
+		// Put childA4Saved in running state with a result_saved attempt at generation 1 so Process hits runningSaved before Prepare.
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, childA4Saved)
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,result_hash,may_have_dispatched,reason) VALUES(?,?,1,1,'result_saved',?,?,'req-a4','sess-a4',?,1,'')`,
+			attA4SavedID, childA4Saved, lib.RuntimeGeneration, strings.Repeat("4", 64), savedResultHash)).To(Succeed())
+		Expect(tx.AcquirePin(domain.Pin{ID: attA4SavedID + ":result", Kind: "provider_attempt", OwnerID: attA4SavedID, Hash: savedResultHash})).To(Succeed())
+		return nil
+	})).To(Succeed())
+
+	driver := newT00904BarrierDriver()
+	entA1, relA1, _ := driver.registerJob(childA1PreSend, work.ProviderOutcome{Reason: "hold_before_send", LocalClosed: true})
+	entA2, relA2, canA2 := driver.registerJob(childA2Confirm, work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed", LocalClosed: true})
+	entA3, relA3, canA3 := driver.registerJob(childA3Unknown, work.ProviderOutcome{State: "outcome_unknown", Reason: "transport_unknown", LocalClosed: true})
+	entMan, relMan, _ := driver.registerJob(childManualA, work.ProviderOutcome{State: "result_saved", CompletionObserved: true, Body: io.NopCloser(strings.NewReader(`{"relations":[],"topics":[],"content_gaps":[],"limitations":[]}`)), LocalClosed: true})
+
+	var prepareCallsA4 atomic.Int32
+	coord := &work.ProviderCoordinator{
+		Store:  s,
+		Bytes:  providerContinuationFixtureBytes{providerFixtureBytes{s}},
+		Driver: driver,
+		Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
+			if a.JobID == childA4Saved {
+				prepareCallsA4.Add(1)
+			}
+			return nil
+		},
+		Apply: func(tx app.WriteTx, a domain.ProviderAttempt) error {
+			return tx.SetJobResult(a.JobID, []byte(`{"ok":true}`))
+		},
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	DeferCleanup(func() {
+		cancel()
+		_ = coord.StopProviders()
+	})
+
+	Expect(coord.ScheduleProvider(workCtx, childA1PreSend)).To(Succeed())
+	Expect(coord.ScheduleProvider(workCtx, childA2Confirm)).To(Succeed())
+	Expect(coord.ScheduleProvider(workCtx, childA3Unknown)).To(Succeed())
+	Expect(coord.ScheduleProvider(workCtx, childManualA)).To(Succeed())
+
+	Eventually(entA1, 5*time.Second).Should(BeClosed())
+	Eventually(entA2, 5*time.Second).Should(BeClosed())
+	Eventually(entA3, 5*time.Second).Should(BeClosed())
+	Eventually(entMan, 5*time.Second).Should(BeClosed())
+
+	// Revoke Project A source permission (increment PermissionsRevision and disable provider disclosure).
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		scA, err := tx.Scope(projA)
+		if err != nil {
+			return err
+		}
+		return tx.ApplyProjectConfiguration(projA, "", "", true, scA.Project.PermissionsRevision)
+	})).To(Succeed())
+
+	// 1. Saved-result child A4: Process must check GuardProvider BEFORE calling Prepare (prepareCallsA4 == 0),
+	// preserve the saved attempt and :result pin, and keep parent scanSchedID running without a false outcome_unknown pause.
+	Expect(coord.Process(workCtx, childA4Saved)).To(Succeed())
+	Expect(prepareCallsA4.Load()).To(Equal(int32(0)), "unauthorized saved result bytes must never be opened by Prepare")
+	jA4, err := s.Job(ctx, childA4Saved)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jA4.State).To(Equal("paused"))
+	Expect(jA4.Error).To(Equal("authority_reconciliation_required"))
+	jSchedParentAfterA4, err := s.Job(ctx, scanSchedID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jSchedParentAfterA4.State).To(Equal("running"), "known saved child-local authority refusal must not pause parent scan as outcome_unknown")
+	var a4ResultPinCount int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE pin_id=? AND owner_kind='provider_attempt' AND owner_id=?`, attA4SavedID+":result", attA4SavedID).Scan(&a4ResultPinCount)).To(Succeed())
+	Expect(a4ResultPinCount).To(Equal(1))
+
+	// 2. Release pre-send child A1 before PollProvider runs: beforeSend (DispatchProviderAttempt -> GuardProvider) must refuse,
+	// settling attempt as cancelled/cancel_before_dispatch with MayHaveDispatched=false.
+	close(relA1)
+	Eventually(func() string {
+		j, _ := s.Job(ctx, childA1PreSend)
+		return j.State
+	}, 5*time.Second).Should(Equal("paused"))
+
+	// Verify atomic cutoff audit failure rolls back child cancellation and suppresses Driver.Cancel (EE-T04-C1-R07, P-C2-02):
+	var prevA2, prevA3 domain.Job
+	var prevParentReport []byte
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var err error
+		prevA2, err = tx.JobRow(childA2Confirm)
+		if err != nil {
+			return err
+		}
+		prevA3, err = tx.JobRow(childA3Unknown)
+		if err != nil {
+			return err
+		}
+		return tx.(*writeTx).tx.QueryRowContext(ctx, `SELECT report FROM scan_runs WHERE job_id=?`, scanSchedID).Scan(&prevParentReport)
+	})).To(Succeed())
+	Expect(prevA2.CancelRequested).To(BeFalse())
+	Expect(prevA3.CancelRequested).To(BeFalse())
+
+	_, trigErr := s.db.ExecContext(ctx, fmt.Sprintf(`CREATE TRIGGER t04_cutoff_audit_fault BEFORE UPDATE OF report ON scan_runs WHEN NEW.job_id=%q BEGIN SELECT RAISE(ABORT,'t04-cutoff-audit-fault'); END`, scanSchedID))
+	Expect(trigErr).NotTo(HaveOccurred())
+	DeferCleanup(func() {
+		_, _ = s.db.ExecContext(ctx, `DROP TRIGGER IF EXISTS t04_cutoff_audit_fault`)
+	})
+
+	pollFaultErr := coord.PollProvider(workCtx)
+	Expect(pollFaultErr).To(HaveOccurred())
+	Expect(pollFaultErr.Error()).To(ContainSubstring("t04-cutoff-audit-fault"))
+	Expect(canA2).NotTo(BeClosed(), "Driver.Cancel must not be invoked when active_provider_authority_cutoff audit persistence fails")
+	Expect(canA3).NotTo(BeClosed(), "Driver.Cancel must not be invoked when active_provider_authority_cutoff audit persistence fails")
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		curA2, err := tx.JobRow(childA2Confirm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(curA2.CancelRequested).To(Equal(prevA2.CancelRequested))
+		Expect(curA2.AttemptGeneration).To(Equal(prevA2.AttemptGeneration))
+		curA3, err := tx.JobRow(childA3Unknown)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(curA3.CancelRequested).To(Equal(prevA3.CancelRequested))
+		Expect(curA3.AttemptGeneration).To(Equal(prevA3.AttemptGeneration))
+		var curReport []byte
+		Expect(tx.(*writeTx).tx.QueryRowContext(ctx, `SELECT report FROM scan_runs WHERE job_id=?`, scanSchedID).Scan(&curReport)).To(Succeed())
+		Expect(curReport).To(Equal(prevParentReport))
+		return nil
+	})).To(Succeed())
+
+	_, dropErr := s.db.ExecContext(ctx, `DROP TRIGGER t04_cutoff_audit_fault`)
+	Expect(dropErr).NotTo(HaveOccurred())
+
+	Expect(coord.PollProvider(workCtx)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		atts, err := tx.ProviderAttempts(childA1PreSend)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(atts).To(HaveLen(1))
+		Expect(atts[0].State).To(Equal("cancelled"))
+		Expect(atts[0].Reason).To(Equal("cancel_before_dispatch"))
+		Expect(atts[0].MayHaveDispatched).To(BeFalse())
+		return nil
+	})).To(Succeed())
+
+	// 3. PollProvider active authority check cancels in-flight scheduled children A2 and A3, invoking Driver.Cancel,
+	// while leaving manual scan child childManualA uncancelled (R1/BG1).
+	Eventually(canA2, 5*time.Second).Should(BeClosed())
+	Eventually(canA3, 5*time.Second).Should(BeClosed())
+	jManMid, err := s.Job(ctx, childManualA)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jManMid.CancelRequested).To(BeFalse(), "PollProvider scheduled authority check must not cancel manual scan automatic children")
+
+	close(relA2)
+	close(relA3)
+	close(relMan)
+
+	Eventually(func() string {
+		Expect(coord.PollProvider(workCtx)).To(Succeed())
+		j, _ := s.Job(ctx, childA2Confirm)
+		return j.State
+	}, 5*time.Second).Should(Equal("cancelled"))
+	Eventually(func() string {
+		Expect(coord.PollProvider(workCtx)).To(Succeed())
+		j, _ := s.Job(ctx, childA3Unknown)
+		return j.State
+	}, 5*time.Second).Should(Equal("paused"))
+
+	// Verify EE-T04-C1-R07 action-time cutoff audit: observeActiveAutomaticAuthority already persisted
+	// "active_provider_authority_cutoff" in scan_runs.report.policy_audit in the same transaction as RequestScanChildCancel,
+	// BEFORE wkrP1.Process runs, and even if configuration advances or 32 later general evaluation observations occur,
+	// the action-time cutoff observation survives at the 32-observation cap.
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		runImmediate, err := tx.ScanRun(scanSchedID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runImmediate.Report.PolicyAudit).NotTo(BeNil())
+		var foundCutoff bool
+		for _, obs := range runImmediate.Report.PolicyAudit.Observations {
+			if obs.Trigger == "active_provider_authority_cutoff" && obs.ProjectID == projA {
+				foundCutoff = true
+			}
+		}
+		Expect(foundCutoff).To(BeTrue(), "action-time active_provider_authority_cutoff must be persisted in the same transaction as RequestScanChildCancel")
+
+		// Advance config revision 35 times and record general evaluation triggers to test cap-32 cutoff survival.
+		for i := 0; i < 35; i++ {
+			cfg, cErr := tx.Configuration()
+			Expect(cErr).NotTo(HaveOccurred())
+			Expect(tx.SetConfiguration(cfg, cfg.Revision)).To(Succeed())
+			app.RecordScanPolicyAudit(tx, &runImmediate, "policy_draft_check", projB)
+		}
+		Expect(len(runImmediate.Report.PolicyAudit.Observations)).To(BeNumerically("<=", 32))
+		var cutoffSurvivedCap bool
+		for _, obs := range runImmediate.Report.PolicyAudit.Observations {
+			if obs.Trigger == "active_provider_authority_cutoff" && obs.ProjectID == projA {
+				cutoffSurvivedCap = true
+			}
+		}
+		Expect(cutoffSurvivedCap).To(BeTrue(), "action-time cutoff observation must never be evicted by general evaluation triggers at the 32-observation cap")
+		return app.PersistScanPolicyAudit(tx, runImmediate)
+	})).To(Succeed())
+
+	wkrP1 := scan.NewWorker(s, f.bytes)
+	Expect(wkrP1.Process(workCtx, scanSchedID)).To(Succeed())
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		attsA2, err := tx.ProviderAttempts(childA2Confirm)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(attsA2).To(HaveLen(1))
+		Expect(attsA2[0].State).To(Equal("cancelled"))
+		Expect(attsA2[0].Reason).To(Equal("cancel_confirmed"))
+
+		jA3, err := tx.Job(childA3Unknown)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jA3.State).To(Equal("paused"))
+		Expect(jA3.Error).To(Equal("outcome_unknown"))
+		attsA3, err := tx.ProviderAttempts(childA3Unknown)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(attsA3).To(HaveLen(1))
+		Expect(attsA3[0].State).To(Equal("outcome_unknown"))
+
+		itA1, err := tx.JobItem(scanSchedID, "item-a1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(itA1.State).To(Equal("blocked"))
+		Expect(itA1.Reason).To(Equal("permission_changed"))
+
+		runAfterCancel, err := tx.ScanRun(scanSchedID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runAfterCancel.Report.PolicyAudit).NotTo(BeNil())
+		return nil
+	})).To(Succeed())
+
+	// 4. Sibling project B child B1 remains eligible and completes normally.
+	Expect(coord.Process(workCtx, childB1Sibling)).To(Succeed())
+	jB1, err := s.Job(ctx, childB1Sibling)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jB1.State).To(Equal("completed"))
+
+	// 5. Verify EE-T04-C1-R06 per-read current authority in PrepareMaintenance:
+	// when a saved-result child has two retained source reads (read-1 and read-2) and project source permission is revoked
+	// immediately after read-1 opens, PrepareMaintenance aborts before opening read-2 (zero unauthorized read of read-2).
+	scanMultiParentID := "00000000-0000-4000-8000-000000094199"
+	childMultiRead := "00000000-0000-4000-8000-000000094119"
+	attMultiRead := "00000000-0000-4000-8000-000000094129"
+	hashSrc1 := fmt.Sprintf("%x", sha256.Sum256([]byte("package alpha // source 1")))
+	hashSrc2 := fmt.Sprintf("%x", sha256.Sum256([]byte("package alpha // source 2")))
+	f.bytes.files[hashSrc1] = "package alpha // source 1"
+	f.bytes.files[hashSrc2] = "package alpha // source 2"
+	f.bytes.files[savedResultHash] = `{"relations":[],"topics":[],"content_gaps":[],"limitations":[]}`
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		scB, _ := tx.Scope(projB)
+		verB, _ := tx.Version(vB)
+		objB, _ := tx.Object(verB.ManifestSHA)
+		if err := tx.CreateSourceCapture(domain.SourceCapture{ID: "cap-p1-b-multi", PrincipalID: authSt.OwnerID, ProjectID: projB, TargetSetID: "ts-p1-b", State: "capturing", Selection: []byte(`{"source_mode":"pinned"}`), ConfigRevision: cfg.Revision, PermissionsRevision: scB.Project.PermissionsRevision, CapturedAt: nowStr, OperationID: "op-cap-p1-b-multi"}); err != nil {
+			return err
+		}
+		for _, h := range []struct {
+			hash, body, rid, path string
+		}{
+			{hash: hashSrc1, body: "package alpha // source 1", rid: "read-p1-b-multi-1", path: "src1.go"},
+			{hash: hashSrc2, body: "package alpha // source 2", rid: "read-p1-b-multi-2", path: "src2.go"},
+		} {
+			Expect(tx.PutDurableObject(domain.Object{Hash: h.hash, Size: int64(len(h.body)), State: "ready"})).To(Succeed())
+			Expect(tx.PutSourceCaptureRead(domain.SourceCaptureRead{
+				ID:            h.rid,
+				CaptureID:     "cap-p1-b-multi",
+				SourceID:      "src-b",
+				SourceJSON:    []byte(`{"source_id":"src-b","kind":"git","resolved_revision":"rev-b"}`),
+				LocationJSON:  []byte(fmt.Sprintf(`{"path":%q}`, h.path)),
+				Hash:          h.hash,
+				Size:          int64(len(h.body)),
+				RetentionMode: "selected_snapshot",
+				Availability:  "available",
+			})).To(Succeed())
+		}
+		Expect(tx.FinishSourceCapture("cap-p1-b-multi", "completed", "")).To(Succeed())
+
+		parentPermsB := map[string]int64{projB: scB.Project.PermissionsRevision}
+		parentScopeB, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projB},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		schedTrigMulti := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p1-multi",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanMultiParentID,
+		}
+		effPolB, err := app.ResolveEffectiveScanPolicy(cfg, []string{projB}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanMultiParentID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             parentScopeB,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       parentPermsB,
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanMultiParentID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			ScheduleTrigger:      schedTrigMulti,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projB}, Depth: "deep_semantic"},
+			ScopeHash:            "scope-" + scanMultiParentID,
+			EffectivePolicy:      effPolB,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: parentPermsB,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      10,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID:           scanMultiParentID,
+				ScheduleTrigger: schedTrigMulti,
+				Stage:           "inspect",
+			},
+		}, nil)).To(Succeed())
+		claimedParent, err := tx.ClaimJob(scanMultiParentID)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(tx.PutJobItem(domain.JobItem{
+			JobID:             scanMultiParentID,
+			ItemID:            "item-b-multi",
+			Ordinal:           9,
+			UnitKind:          "region",
+			ProjectID:         projB,
+			DocumentID:        verB.DocumentID,
+			VersionID:         vB,
+			PagePath:          "page.html",
+			RegionID:          "rb",
+			Stage:             "inspect",
+			State:             "running",
+			AttemptGeneration: claimedParent.AttemptGeneration,
+			UpdatedAt:         nowStr,
+		})).To(Succeed())
+		bindings := []domain.MaintenanceReadBinding{
+			{ReadID: "read-p1-b-multi-1", ProjectID: projB, VersionID: vB, TargetSetID: "ts-p1-b"},
+			{ReadID: "read-p1-b-multi-2", ProjectID: projB, VersionID: vB, TargetSetID: "ts-p1-b"},
+		}
+		cScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:     "body",
+			PrincipalID: authSt.OwnerID,
+			AuthEpoch:   authSt.AuthEpoch,
+			ProviderID:  "codex",
+			TargetSetID: "ts-p1-b",
+			RequestSHA:  strings.Repeat("9", 64),
+			ReadIDs:     []string{"read-p1-b-multi-1", "read-p1-b-multi-2"},
+			Target:      json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-b-multi"}`, projB, verB.DocumentID, vB, scanMultiParentID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: "{}",
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:    scanMultiParentID,
+					ItemID:       "item-b-multi",
+					UnitKind:     "region",
+					ProjectID:    projB,
+					DocumentID:   verB.DocumentID,
+					VersionID:    vB,
+					SourceMode:   "pinned",
+					ReadBindings: bindings,
+					Explanations: []domain.MaintenanceExplanation{{
+						Role:        "focal",
+						ProjectID:   projB,
+						DocumentID:  verB.DocumentID,
+						VersionID:   vB,
+						ObjectHash:  objB.Hash,
+						Size:        objB.Size,
+						TargetSetID: "ts-p1-b",
+					}},
+				},
+			},
+		})
+		Expect(tx.CreateMaintenanceJob(domain.Job{
+			ID:                childMultiRead,
+			Kind:              "maintenance",
+			ParentID:          scanMultiParentID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             cScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projB: scB.Project.PermissionsRevision},
+		}, domain.MaintenanceIntent{
+			JobID:          childMultiRead,
+			ScanJobID:      scanMultiParentID,
+			ItemID:         "item-b-multi",
+			UnitKind:       "region",
+			ProjectID:      projB,
+			DocumentID:     verB.DocumentID,
+			VersionID:      vB,
+			PagePath:       "page.html",
+			RegionID:       "rb",
+			SourceMode:     "pinned",
+			AdmissionReady: true,
+			SourceReadIDs:  []string{"read-p1-b-multi-1", "read-p1-b-multi-2"},
+			ReadBindings:   bindings,
+		})).To(Succeed())
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, childMultiRead)
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,target_set_id,request_sha256,provider_request_id,provider_session_id,result_hash,may_have_dispatched,reason) VALUES(?,?,1,1,'result_saved',?,'ts-p1-b',?,'req-m','sess-m',?,1,'')`,
+			attMultiRead, childMultiRead, lib.RuntimeGeneration, strings.Repeat("9", 64), savedResultHash)).To(Succeed())
+		Expect(tx.AcquirePin(domain.Pin{ID: attMultiRead + ":result", Kind: "provider_attempt", OwnerID: attMultiRead, Hash: savedResultHash})).To(Succeed())
+		Expect(wt.exec(`INSERT INTO provider_inputs(attempt_id,read_id,content_hash,input_origin,observed_at) VALUES(?,'read-p1-b-multi-1',?,'daemon_supplied',?),(?,'read-p1-b-multi-2',?,'daemon_supplied',?)`,
+			attMultiRead, hashSrc1, nowStr, attMultiRead, hashSrc2, nowStr)).To(Succeed())
+		return nil
+	})).To(Succeed())
+
+	var openedSourceHashes []string
+	interceptBytes := &p1InterceptReader{
+		inner: f.bytes,
+		onOpen: func(hash string) {
+			if hash == hashSrc1 || hash == hashSrc2 {
+				openedSourceHashes = append(openedSourceHashes, hash)
+			}
+			if hash == hashSrc1 {
+				// Revoke projB source permissions right as the first source file is read!
+				_ = s.Write(ctx, func(tx app.WriteTx) error {
+					scB, err := tx.Scope(projB)
+					if err != nil {
+						return err
+					}
+					return tx.ApplyProjectConfiguration(projB, "", "", true, scB.Project.PermissionsRevision)
+				})
+			}
+		},
+	}
+	wkrMulti := scan.NewWorker(s, interceptBytes)
+	var attMultiRow domain.ProviderAttempt
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var err error
+		attMultiRow, err = tx.ProviderAttempt(attMultiRead)
+		return err
+	})).To(Succeed())
+	prepErr := wkrMulti.PrepareMaintenance(ctx, attMultiRow)
+	Expect(prepErr).To(HaveOccurred())
+	Expect(work.ProviderAuthorityRefusal(prepErr)).To(BeTrue())
+	Expect(openedSourceHashes).To(Equal([]string{hashSrc1}), "second retained source read must never be opened after authority is revoked mid-PrepareMaintenance")
+})
+
+var _ = It("TestScanMidRunPolicyNarrowingAndNoRetroactiveExpansion_T00904_P2 enforces F-009-04-TP-04 same-project vs cross-project nomination guards, leaves narrowed proposals pending, fences previously evaluated pending auto-draft proposals against later re-expansion, admits eligible sibling drafts, and preserves owner decisions", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p2-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projA := mustUnfiledProject(s)
+	projB := "00000000-0000-4000-8000-000000094202"
+	projC := "00000000-0000-4000-8000-000000094203"
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		for _, p := range []domain.Project{
+			{ID: projB, Name: "Project B"},
+			{ID: projC, Name: "Project C"},
+		} {
+			if err := tx.CreateProject(p); err != nil {
+				return err
+			}
+		}
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint, _ := body["maintenance"].(map[string]any)
+		maint["scope"] = "selected_projects"
+		maint["project_ids"] = []string{projA, projB}
+		maint["depth"] = "deep_semantic"
+		maint["max_concurrent_ai_jobs"] = 4
+		maint["max_provider_attempts_per_run"] = 20
+		maint["max_run_seconds"] = 300
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "auto",
+			"topic_assignment":      "auto",
+			"freshness_assessment":  "auto",
+		}
+		maint["content_generation"] = "draft"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		for _, pid := range []string{projA, projB, projC} {
+			projects[pid] = map[string]any{
+				"source_mode_default":         "pinned",
+				"provider_id":                 "codex",
+				"provider_disclosure_enabled": true,
+				"post_work_scan_enabled":      true,
+			}
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	vA := publishInProjectWithSourcesAndEvidence(f, projA, nil, "<section id='ra'><h2>Caching Architecture</h2><p>Cache eviction and write-through synchronization</p></section><section id='ra2'><h2>Cache Invalidation</h2><p>Write-through invalidation</p></section>", nil,
+		map[string]any{"page_path": "page.html", "id": "ra", "label": "Caching Architecture"},
+		map[string]any{"page_path": "page.html", "id": "ra2", "label": "Cache Invalidation"})
+	vB := publishInProjectWithSourcesAndEvidence(f, projB, nil, "<section id='rb'><h2>Storage Engine</h2><p>Durable write-ahead log and checkpointing</p></section>", nil, map[string]any{"page_path": "page.html", "id": "rb", "label": "Storage Engine"})
+	f.run(vA, "search")
+	f.run(vB, "search")
+
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	scanID := "00000000-0000-4000-8000-000000094210"
+	nomSameProjA := "00000000-0000-4000-8000-000000094211"
+	nomCrossProjAB := "00000000-0000-4000-8000-000000094212"
+	attNomSameID := "00000000-0000-4000-8000-000000094221"
+	attNomCrossID := "00000000-0000-4000-8000-000000094222"
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		scA, _ := tx.Scope(projA)
+		scB, _ := tx.Scope(projB)
+		verA, _ := tx.Version(vA)
+		verB, _ := tx.Version(vB)
+		objA, _ := tx.Object(verA.ManifestSHA)
+		objB, _ := tx.Object(verB.ManifestSHA)
+
+		parentPerms := map[string]int64{
+			projA: scA.Project.PermissionsRevision,
+			projB: scB.Project.PermissionsRevision,
+		}
+		parentScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projA, projB},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		effPol, err := app.ResolveEffectiveScanPolicy(cfg, []string{projA, projB}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		schedTrig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p2",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             parentScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       parentPerms,
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			CapturedScope:        domain.CredentialScope{Kind: "owner"},
+			ScheduleTrigger:      schedTrig,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA, projB}, Depth: "deep_semantic"},
+			ScopeHash:            "scope-t04-p2",
+			EffectivePolicy:      effPol,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: parentPerms,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      10,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID:           scanID,
+				ScheduleTrigger: schedTrig,
+				Stage:           "inspect",
+			},
+		}, []domain.ScanCapturedVersion{
+			{JobID: scanID, VersionOrdinal: 1, ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, ContentSetID: verA.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 2, MaterializedUnits: 2, PageCount: 1, RegionCount: 2},
+			{JobID: scanID, VersionOrdinal: 2, ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, ContentSetID: verB.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 1, MaterializedUnits: 1, PageCount: 1, RegionCount: 1},
+		})).To(Succeed())
+		_, err = tx.ClaimJob(scanID)
+		Expect(err).NotTo(HaveOccurred())
+
+		for idx, it := range []domain.JobItem{
+			{JobID: scanID, ItemID: "item-p2-a1", Ordinal: 1, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra", Stage: "inspect", State: "pending", Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanID, ItemID: "item-p2-a2", Ordinal: 2, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra2", Stage: "inspect", State: "pending", Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanID, ItemID: "item-p2-b1", Ordinal: 3, UnitKind: "region", ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, PagePath: "page.html", RegionID: "rb", Stage: "inspect", State: "pending", Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+		} {
+			_ = idx
+			Expect(tx.PutJobItem(it)).To(Succeed())
+		}
+
+		makeNomBatch := func(jobID, attID, batchID string, cards []domain.MaintenanceNominationCard) {
+			projCards := make([]domain.MaintenanceProjectedCard, len(cards))
+			exps := make([]domain.MaintenanceExplanation, len(cards))
+			batchItems := make([]string, len(cards))
+			for i, c := range cards {
+				batchItems[i] = c.ItemID
+				projCards[i] = domain.MaintenanceProjectedCard{
+					UnitID:          c.UnitID,
+					UnitKind:        c.UnitKind,
+					ProjectID:       c.ProjectID,
+					VersionID:       c.VersionID,
+					Title:           c.Title,
+					BodyExcerpt:     c.BodyExcerpt,
+					ExcerptCoverage: c.ExcerptCoverage,
+					TotalBodyBytes:  c.TotalBodyBytes,
+				}
+				var pPtr, rPtr *string
+				if c.PagePath != "" {
+					p := c.PagePath
+					pPtr = &p
+				}
+				if c.RegionID != "" {
+					r := c.RegionID
+					rPtr = &r
+				}
+				exps[i] = domain.MaintenanceExplanation{
+					Role:       "card",
+					UnitID:     c.UnitID,
+					ItemID:     c.ItemID,
+					UnitKind:   c.UnitKind,
+					ProjectID:  c.ProjectID,
+					DocumentID: c.DocumentID,
+					VersionID:  c.VersionID,
+					PagePath:   pPtr,
+					RegionID:   rPtr,
+					ObjectHash: c.ObjectHash,
+					Size:       c.ByteSize,
+				}
+			}
+			promptEnv := struct {
+				Consumer string                            `json:"consumer"`
+				Cards    []domain.MaintenanceProjectedCard `json:"cards"`
+			}{
+				Consumer: "managed-maintenance-nomination",
+				Cards:    projCards,
+			}
+			promptJSON, _ := json.Marshal(promptEnv)
+			cardsJSON, _ := json.Marshal(projCards)
+			cardsSum := sha256.Sum256(cardsJSON)
+			digest := "sha256:" + hex.EncodeToString(cardsSum[:])
+			reqSum := sha256.Sum256(promptJSON)
+			reqSHA := hex.EncodeToString(reqSum[:])
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:     "body",
+				PrincipalID: authSt.OwnerID,
+				AuthEpoch:   authSt.AuthEpoch,
+				ProviderID:  "codex",
+				RequestSHA:  reqSHA,
+				Target:      json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"scan_job_id":%q,"item_id":%q}`, cards[0].ProjectID, scanID, batchID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: string(promptJSON),
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:         scanID,
+						ItemID:            batchID,
+						Mode:              domain.MaintenanceModeSemanticNomination,
+						BatchID:           batchID,
+						BatchItemIDs:      batchItems,
+						CardPayloadDigest: digest,
+						ProjectID:         cards[0].ProjectID,
+						DocumentID:        cards[0].DocumentID,
+						VersionID:         cards[0].VersionID,
+						SourceMode:        "pinned",
+						Explanations:      exps,
+					},
+				},
+			})
+			Expect(tx.CreateMaintenanceJob(domain.Job{
+				ID:                jobID,
+				Kind:              "maintenance",
+				ParentID:          scanID,
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       parentPerms,
+			}, domain.MaintenanceIntent{
+				JobID:               jobID,
+				ScanJobID:           scanID,
+				ItemID:              batchID,
+				Mode:                domain.MaintenanceModeSemanticNomination,
+				BatchID:             batchID,
+				BatchPass:           1,
+				TotalPlannedBatches: 2,
+				BatchItemIDs:        batchItems,
+				Cards:               cards,
+				CardPayloadDigest:   digest,
+				NominationState:     "pending",
+				ProjectID:           cards[0].ProjectID,
+				DocumentID:          cards[0].DocumentID,
+				VersionID:           cards[0].VersionID,
+				SourceMode:          "pinned",
+				AdmissionReady:      true,
+			})).To(Succeed())
+			_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, jobID)
+			Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'prepared',?,?,0,'')`,
+				attID, jobID, lib.RuntimeGeneration, reqSHA)).To(Succeed())
+		}
+
+		cardA1 := domain.MaintenanceNominationCard{UnitID: "u01", ItemID: "item-p2-a1", UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra", ObjectHash: objA.Hash, ByteSize: objA.Size, Title: "A1", BodyExcerpt: "Cache eviction", ExcerptCoverage: "full", TotalBodyBytes: 14}
+		cardA2 := domain.MaintenanceNominationCard{UnitID: "u02", ItemID: "item-p2-a2", UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra2", ObjectHash: objA.Hash, ByteSize: objA.Size, Title: "A2", BodyExcerpt: "Write through", ExcerptCoverage: "full", TotalBodyBytes: 13}
+		cardB1 := domain.MaintenanceNominationCard{UnitID: "u02", ItemID: "item-p2-b1", UnitKind: "region", ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, PagePath: "page.html", RegionID: "rb", ObjectHash: objB.Hash, ByteSize: objB.Size, Title: "B1", BodyExcerpt: "WAL checkpoint", ExcerptCoverage: "full", TotalBodyBytes: 14}
+
+		makeNomBatch(nomSameProjA, attNomSameID, "nom-pass1-batch001", []domain.MaintenanceNominationCard{cardA1, cardA2})
+		makeNomBatch(nomCrossProjAB, attNomCrossID, "nom-pass1-batch002", []domain.MaintenanceNominationCard{cardA1, cardB1})
+		return nil
+	})).To(Succeed())
+
+	// 1. Narrow Project A: RelatedExplanation="disabled", TopicAssignment="propose", FreshnessAssessment="propose", BacklinkIndexRepair="propose", ContentGeneration="propose".
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		projects := body["projects"].(map[string]any)
+		pA := projects[projA].(map[string]any)
+		pA["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "propose",
+				"related_explanation":   "disabled",
+				"topic_assignment":      "propose",
+				"freshness_assessment":  "propose",
+			},
+			"content_generation": "propose",
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	// Verify F-009-04-TP-04 in AuthorizeMaintenance / GuardProvider:
+	// - Same-project nomination batch on Project A (nomSameProjA) SURVIVES when RelatedExplanation is disabled because TopicAssignment & ContentGeneration are still enabled!
+	// - Cross-project nomination batch spanning Project A and Project B (nomCrossProjAB) is DENIED because Project A RelatedExplanation is disabled!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		attSame, err := tx.ProviderAttempt(attNomSameID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(app.GuardProvider(tx, attSame)).To(Succeed(), "same-project nomination batch must survive when topic/content-gap remains enabled (F-009-04-TP-04)")
+
+		attCross, err := tx.ProviderAttempt(attNomCrossID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(app.GuardProvider(tx, attCross)).To(MatchError(domain.ErrDenied), "cross-project nomination batch must be denied when a participating project disables related_explanation")
+		return nil
+	})).To(Succeed())
+
+	// 2. Seed pending content-gap findings on Project A (fA1) and Project B (fB1), plus an overlay finding on Project A (fOverlayA).
+	fA1ID := "fnd-t04-p2-a1"
+	fB1ID := "fnd-t04-p2-b1"
+	fOverlayAID := "fnd-t04-p2-overlay-a"
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		run, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		verA, _ := tx.Version(vA)
+		verB, _ := tx.Version(vB)
+		docA := verA.DocumentID
+		docB := verB.DocumentID
+		regA := "ra"
+		regB := "rb"
+		page := "page.html"
+
+		for _, spec := range []struct {
+			id, pid, doc, ver, reg, theme string
+		}{
+			{id: fA1ID, pid: projA, doc: docA, ver: vA, reg: regA, theme: "Explain cache write-through recovery"},
+			{id: fB1ID, pid: projB, doc: docB, ver: vB, reg: regB, theme: "Explain WAL checkpoint recovery"},
+		} {
+			prop, _ := json.Marshal(map[string]any{
+				"origin_unit": map[string]any{"project_id": spec.pid, "document_id": spec.doc, "version_id": spec.ver, "unit_kind": "region"},
+				"theme":       spec.theme,
+			})
+			fnd := domain.Finding{
+				ID:                     spec.id,
+				JobID:                  scanID,
+				Kind:                   "new_version_proposal",
+				Origin:                 "ai",
+				ProjectID:              spec.pid,
+				DocumentID:             &spec.doc,
+				VersionID:              &spec.ver,
+				PagePath:               &page,
+				RegionID:               &spec.reg,
+				Evidence:               json.RawMessage("[]"),
+				EvidenceFingerprint:    fmt.Sprintf("%064x", len(spec.id)),
+				Rationale:              "Grounded content gap rationale",
+				Uncertainty:            "bounded_shortlist_only",
+				Proposal:               prop,
+				Status:                 "proposed",
+				ApprovalRequired:       true,
+				Reason:                 "candidate_discovered",
+				CapturedConfigRevision: run.ConfigRevision,
+				PermissionsRevision:    run.PermissionsRevisions[spec.pid],
+				AppliedRef:             json.RawMessage("null"),
+				Revision:               1,
+				CreatedAt:              nowStr,
+				UpdatedAt:              nowStr,
+			}
+			Expect(tx.PutFinding(fnd)).To(Succeed())
+			k, mat, err := scan.DecisionIdentity(tx, fnd)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(tx.SaveFindingDecisionBasis(domain.FindingDecisionBasis{FindingID: fnd.ID, Key: k, Material: mat})).To(Succeed())
+		}
+
+		// Also save an overlay finding on Project A under narrowed "propose" mode; it must stay Status="proposed".
+		ovProp, _ := json.Marshal(map[string]any{
+			"evidence_basis": "explanation_text",
+			"origin_unit":    map[string]any{"project_id": projA, "document_id": docA, "version_id": vA, "page_path": "page.html", "region_id": "ra"},
+			"action":         "assign_topic",
+			"topic":          "cache-eviction",
+			"version_id":     vA,
+			"page_path":      "page.html",
+			"region_id":      "ra",
+		})
+		Expect(tx.PutFinding(domain.Finding{
+			ID:                     fOverlayAID,
+			JobID:                  scanID,
+			Kind:                   "topic_assignment",
+			Origin:                 "ai",
+			ProjectID:              projA,
+			DocumentID:             &docA,
+			VersionID:              &vA,
+			PagePath:               &page,
+			RegionID:               &regA,
+			Evidence:               json.RawMessage("[]"),
+			EvidenceFingerprint:    strings.Repeat("7", 64),
+			Rationale:              "Grounded topic assignment",
+			Uncertainty:            "none",
+			Proposal:               ovProp,
+			Status:                 "proposed",
+			ApprovalRequired:       true,
+			Reason:                 "candidate_discovered",
+			CapturedConfigRevision: run.ConfigRevision,
+			PermissionsRevision:    run.PermissionsRevisions[projA],
+			AppliedRef:             json.RawMessage("null"),
+			Revision:               1,
+			CreatedAt:              nowStr,
+			UpdatedAt:              nowStr,
+		})).To(Succeed())
+		return nil
+	})).To(Succeed())
+
+	genSvc := generation.New(s, auth, nil, domain.GenerationInvocation{
+		SkillPath:    "/tmp/SKILL.md",
+		SkillSHA:     strings.Repeat("1", 64),
+		SkillVersion: "1.0.0",
+	}, codex.SemanticRequestSHA)
+	genSvc.Bytes = testCaptureBytes{s: s, bytes: f.bytes}
+	wkr := scan.NewWorker(s, f.bytes)
+	var lastAutoDraftErr error
+	wkr.AutoDraft = func(ctx context.Context, scanJobID, findingID string) error {
+		err := genSvc.StartScanDraft(ctx, scanJobID, findingID)
+		lastAutoDraftErr = err
+		return err
+	}
+
+	// Run one Worker.Process turn while Project A has content_generation="propose" and Project B has content_generation="draft":
+	// - policyDraftCandidate evaluates fA1 under narrowed "propose", durably fences fA1 against automatic draft admission, and leaves fA1 in Status="proposed", Revision=1!
+	// - policyDraftCandidate then finds sibling fB1 on Project B (which is still "draft") and admits automatic scan_policy draft generation for fB1!
+	Expect(wkr.Process(ctx, scanID)).To(Succeed())
+
+	var fA1AfterNarrow, fB1AfterAdmit domain.Finding
+	var linksAfterTurn1 []domain.GenerationLink
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var err error
+		fA1AfterNarrow, err = tx.Finding(fA1ID)
+		if err != nil {
+			return err
+		}
+		fenced, err := app.IsFindingAutoDraftFenced(tx, fA1AfterNarrow)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fenced).To(BeTrue(), "previously evaluated pending proposal under narrowed policy must be durably fenced")
+		fB1AfterAdmit, err = tx.Finding(fB1ID)
+		if err != nil {
+			return err
+		}
+		linksAfterTurn1, err = tx.GenerationLinks(scanID, "", 256)
+		return err
+	})).To(Succeed())
+	Expect(fA1AfterNarrow.Status).To(Equal("proposed"))
+	Expect(fA1AfterNarrow.Revision).To(Equal(int64(1)))
+	Expect(fB1AfterAdmit.Status).To(Equal("applied"), "auto-draft error: %v", lastAutoDraftErr)
+	Expect(linksAfterTurn1).To(HaveLen(1))
+	Expect(linksAfterTurn1[0].FindingID).To(Equal(fB1ID))
+	Expect(linksAfterTurn1[0].AdmissionKind).To(Equal("scan_policy"))
+
+	// 3. Re-expand Project A back to auto_apply="auto" and content_generation="draft", and add Project C to maintenance.project_ids:
+	// - fA1 must NOT be automatically admitted on subsequent worker turns or direct StartScanDraft, and fA1's pending state (Status="proposed", Revision=1) must remain unchanged!
+	// - fOverlayA must remain Status="proposed" (never retroactively auto-applied!).
+	// - Captured project scope must remain [projA, projB] (never widened to projC).
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint := body["maintenance"].(map[string]any)
+		maint["project_ids"] = []string{projA, projB, projC}
+		projects := body["projects"].(map[string]any)
+		pA := projects[projA].(map[string]any)
+		pA["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "auto",
+				"topic_assignment":      "auto",
+				"freshness_assessment":  "auto",
+			},
+			"content_generation": "draft",
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	// Direct automatic StartScanDraft on fenced fA1 must be denied even after re-expansion to "draft"!
+	Expect(genSvc.StartScanDraft(ctx, scanID, fA1ID)).To(MatchError(domain.ErrDenied))
+
+	// Worker turn after re-expansion must also leave fA1 and fOverlayA pending in Status="proposed", Revision=1 with zero new automatic links!
+	Expect(wkr.Process(ctx, scanID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		fA1Now, err := tx.Finding(fA1ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fA1Now.Status).To(Equal("proposed"))
+		Expect(fA1Now.Revision).To(Equal(int64(1)))
+
+		fOvNow, err := tx.Finding(fOverlayAID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fOvNow.Status).To(Equal("proposed"))
+		Expect(fOvNow.Revision).To(Equal(int64(1)))
+
+		linksNow, err := tx.GenerationLinks(scanID, "", 256)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(linksNow).To(HaveLen(1), "re-expansion must not create an automatic generation link for previously evaluated fA1")
+
+		runNow, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runNow.RequestedScope.ProjectIDs).To(ConsistOf(projA, projB))
+		Expect(runNow.Report.PolicyAudit).NotTo(BeNil())
+		Expect(runNow.Report.PolicyAudit.CapturedConfigRevision).To(BeNumerically("<", runNow.Report.PolicyAudit.LastEvaluatedConfigRevision))
+		Expect(runNow.Report.PolicyAudit.Observations).NotTo(BeEmpty())
+		return nil
+	})).To(Succeed())
+
+	// Explicit owner admission on fA1 (with input.scanID == "") MUST still succeed!
+	rev1 := int64(1)
+	verARow, err := s.Version(ctx, vA)
+	Expect(err).NotTo(HaveOccurred())
+	docAID := verARow.DocumentID
+	ownerAdmitResp, err := genSvc.Start(ctx, ownerSess.Token, "00000000-0000-4000-8000-000000094299", generation.Request{
+		ProjectID:       projA,
+		DocumentID:      &docAID,
+		BaseVersionID:   &vA,
+		DocumentPresent: true,
+		BasePresent:     true,
+		Intent:          "draft",
+		ProviderID:      "codex",
+		Prompt:          "Owner explicit draft creation on pending narrowed finding",
+		FindingID:       fA1ID,
+		FindingRevision: &rev1,
+	})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(ownerAdmitResp.Status).To(Equal(202))
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		linksFinal, err := tx.GenerationLinks(scanID, "", 256)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(linksFinal).To(HaveLen(2))
+		var foundOwnerSelected bool
+		for _, l := range linksFinal {
+			if l.FindingID == fA1ID {
+				Expect(l.AdmissionKind).To(Equal("owner_selected"))
+				foundOwnerSelected = true
+			}
+		}
+		Expect(foundOwnerSelected).To(BeTrue())
+		return nil
+	})).To(Succeed())
+
+	// 4. Verify EE-T04-C1-R05 narrow workflow projection on Job, Jobs, and Report after projC was added to global configuration:
+	// a workflow principal scoped only to projA on an accessible projA-owned scan must see only projA in EffectivePolicy.ProjectIDs,
+	// CapturedPolicy.ProjectIDs, PermissionsRevisions, ProjectModes, and Observations (never projB or projC).
+	scanNarrowID := "00000000-0000-4000-8000-000000094299"
+	wfNarrowToken, tokErr := sec.Secret()
+	Expect(tokErr).NotTo(HaveOccurred())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		authSt, _ := tx.AuthState()
+		cfg, _ := tx.Configuration()
+		scA, _ := tx.Scope(projA)
+		scB, _ := tx.Scope(projB)
+		scC, _ := tx.Scope(projC)
+		wpScope := domain.CredentialScope{
+			Kind:       "workflow",
+			ProjectIDs: []string{projA},
+			VersionIDs: []string{vA},
+			Actions:    []string{"scan.request", "job.read", "version.read"},
+		}
+		Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+			ID:        "wp-p2-narrow-a",
+			BindingID: "bind-p2-narrow-a",
+			Active:    true,
+			Scope:     wpScope,
+		})).To(Succeed())
+		Expect(tx.PutScopedCredential(domain.ScopedCredential{
+			ID:             "cred-p2-narrow-a",
+			PrincipalID:    "wp-p2-narrow-a",
+			TokenHash:      sec.Verifier("workflow", wfNarrowToken),
+			AuthEpoch:      authSt.AuthEpoch,
+			Scope:          wpScope,
+			Permissions:    map[string]int64{projA: scA.Project.PermissionsRevision},
+			ConfigRevision: cfg.Revision,
+			CreatedAt:      time.Now().UTC(),
+		})).To(Succeed())
+
+		origRun, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		narrowPerms := map[string]int64{
+			projA: scA.Project.PermissionsRevision,
+			projB: scB.Project.PermissionsRevision,
+			projC: scC.Project.PermissionsRevision,
+		}
+		narrowScopeBytes, _ := json.Marshal(map[string]any{
+			"principal_id":     "wp-p2-narrow-a",
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "workflow",
+			"project_ids":      []string{projA},
+			"credential_scope": wpScope,
+		})
+		effPolWide := origRun.EffectivePolicy
+		effPolWide.ProjectIDs = []string{projA, projB, projC}
+		capPolWide := origRun.EffectivePolicy
+		capPolWide.ProjectIDs = []string{projA, projB, projC}
+		narrowAudit := &domain.ScanPolicyAudit{
+			CapturedConfigRevision:      origRun.ConfigRevision,
+			LastEvaluatedConfigRevision: cfg.Revision,
+			CapturedPolicy:              &capPolWide,
+			EffectivePolicy:             &effPolWide,
+			ProjectModes: map[string]domain.ScanPolicyProjectModes{
+				projA: {AutoApply: effPolWide.AutoApply, ContentGeneration: effPolWide.ContentGeneration},
+				projB: {AutoApply: effPolWide.AutoApply, ContentGeneration: effPolWide.ContentGeneration},
+				projC: {AutoApply: effPolWide.AutoApply, ContentGeneration: effPolWide.ContentGeneration},
+			},
+			Observations: []domain.ScanPolicyRevisionObservation{
+				{ConfigRevision: cfg.Revision, PermissionsRevisions: narrowPerms, Trigger: "item_evaluation", ProjectID: projA, ContentGeneration: effPolWide.ContentGeneration},
+				{ConfigRevision: cfg.Revision, PermissionsRevisions: narrowPerms, Trigger: "item_evaluation", ProjectID: projB, ContentGeneration: effPolWide.ContentGeneration},
+				{ConfigRevision: cfg.Revision, PermissionsRevisions: narrowPerms, Trigger: "item_evaluation", ProjectID: projC, ContentGeneration: effPolWide.ContentGeneration},
+			},
+		}
+		narrowRep := domain.ScanReport{
+			JobID:                scanNarrowID,
+			Stage:                "inspect",
+			RequestedScope:       &domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA}, Depth: "deep_semantic"},
+			EffectivePolicy:      &effPolWide,
+			ConfigRevision:       origRun.ConfigRevision,
+			PermissionsRevisions: narrowPerms,
+			PolicyAudit:          narrowAudit,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanNarrowID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             narrowScopeBytes,
+			ConfigRevision:    origRun.ConfigRevision,
+			Permissions:       narrowPerms,
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanNarrowID,
+			PrincipalID:          "wp-p2-narrow-a",
+			AuthKind:             "workflow",
+			CapturedScope:        wpScope,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA}, Depth: "deep_semantic"},
+			ScopeHash:            "scope-" + scanNarrowID,
+			EffectivePolicy:      effPolWide,
+			ConfigRevision:       origRun.ConfigRevision,
+			PermissionsRevisions: narrowPerms,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report:               narrowRep,
+		}, nil)).To(Succeed())
+		return tx.SetJobResult(scanNarrowID, jsonBytes(narrowRep))
+	})).To(Succeed())
+
+	jNarrow, err := auth.Job(ctx, wfNarrowToken, scanNarrowID)
+	Expect(err).NotTo(HaveOccurred())
+	var repNarrow domain.ScanReport
+	Expect(json.Unmarshal(jNarrow.Result, &repNarrow)).To(Succeed())
+	Expect(repNarrow.EffectivePolicy.ProjectIDs).To(Equal([]string{projA}))
+	Expect(repNarrow.PermissionsRevisions).To(HaveKey(projA))
+	Expect(repNarrow.PermissionsRevisions).NotTo(HaveKey(projB))
+	Expect(repNarrow.PermissionsRevisions).NotTo(HaveKey(projC))
+	Expect(repNarrow.PolicyAudit).NotTo(BeNil())
+	Expect(repNarrow.PolicyAudit.CapturedPolicy.ProjectIDs).To(Equal([]string{projA}))
+	Expect(repNarrow.PolicyAudit.EffectivePolicy.ProjectIDs).To(Equal([]string{projA}))
+	Expect(repNarrow.PolicyAudit.ProjectModes).To(HaveKey(projA))
+	Expect(repNarrow.PolicyAudit.ProjectModes).NotTo(HaveKey(projB))
+	Expect(repNarrow.PolicyAudit.ProjectModes).NotTo(HaveKey(projC))
+	for _, obs := range repNarrow.PolicyAudit.Observations {
+		if obs.ProjectID != "" {
+			Expect(obs.ProjectID).To(Equal(projA))
+		}
+		Expect(obs.PermissionsRevisions).To(HaveKey(projA))
+		Expect(obs.PermissionsRevisions).NotTo(HaveKey(projB))
+		Expect(obs.PermissionsRevisions).NotTo(HaveKey(projC))
+	}
+	jListNarrow, err := auth.Jobs(ctx, wfNarrowToken)
+	Expect(err).NotTo(HaveOccurred())
+	var foundNarrowInList bool
+	for _, item := range jListNarrow {
+		if item.ID == scanNarrowID {
+			foundNarrowInList = true
+			var listRep domain.ScanReport
+			Expect(json.Unmarshal(item.Result, &listRep)).To(Succeed())
+			Expect(listRep.EffectivePolicy.ProjectIDs).To(Equal([]string{projA}))
+			Expect(listRep.PolicyAudit.ProjectModes).To(HaveKey(projA))
+			Expect(listRep.PolicyAudit.ProjectModes).NotTo(HaveKey(projB))
+			Expect(listRep.PolicyAudit.ProjectModes).NotTo(HaveKey(projC))
+		}
+	}
+	Expect(foundNarrowInList).To(BeTrue())
+
+	// 5. Verify Group 8 (co_source_obligation) draft admission race:
+	// when policy narrows to "propose" at the atomic StartScanDraft findingAdmission guard (ConfigRevision R_narrow)
+	// and immediately re-expands to "draft" (ConfigRevision R_expand) before processPolicyDrafts consumes the error,
+	// the proposal remains Status="proposed", is fenced at the exact rejected R_narrow, records R_narrow in PolicyAudit.Observations,
+	// and is never auto-drafted on subsequent turns while remaining available for explicit owner draft creation.
+	fRaceID := "fnd-t04-p2-race-b2"
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		run, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		verB, _ := tx.Version(vB)
+		docB := verB.DocumentID
+		regB := "rb"
+		page := "page.html"
+		prop, _ := json.Marshal(map[string]any{
+			"origin_unit": map[string]any{"project_id": projB, "document_id": docB, "version_id": vB, "unit_kind": "region"},
+			"theme":       "Explain atomic draft race fence",
+		})
+		fnd := domain.Finding{
+			ID:                     fRaceID,
+			JobID:                  scanID,
+			Kind:                   "new_version_proposal",
+			Origin:                 "ai",
+			ProjectID:              projB,
+			DocumentID:             &docB,
+			VersionID:              &vB,
+			PagePath:               &page,
+			RegionID:               &regB,
+			Evidence:               json.RawMessage("[]"),
+			EvidenceFingerprint:    strings.Repeat("9", 64),
+			Rationale:              "Grounded race proposal",
+			Uncertainty:            "none",
+			Proposal:               prop,
+			Status:                 "proposed",
+			ApprovalRequired:       true,
+			Reason:                 "candidate_discovered",
+			CapturedConfigRevision: run.ConfigRevision,
+			PermissionsRevision:    run.PermissionsRevisions[projB],
+			AppliedRef:             json.RawMessage("null"),
+			Revision:               1,
+			CreatedAt:              nowStr,
+			UpdatedAt:              nowStr,
+		}
+		Expect(tx.PutFinding(fnd)).To(Succeed())
+		k, mat, err := scan.DecisionIdentity(tx, fnd)
+		Expect(err).NotTo(HaveOccurred())
+		return tx.SaveFindingDecisionBasis(domain.FindingDecisionBasis{FindingID: fnd.ID, Key: k, Material: mat})
+	})).To(Succeed())
+
+	var rejectedRevAtGuard, reExpandedRevAfterGuard int64
+	wkr.AutoDraft = func(ctx context.Context, scanJobID, findingID string) error {
+		if findingID == fRaceID {
+			// Narrow projB content_generation to "propose" right before StartScanDraft runs findingAdmission.
+			Expect(s.Write(ctx, func(tx app.WriteTx) error {
+				cfg, err := tx.Configuration()
+				if err != nil {
+					return err
+				}
+				var body map[string]any
+				Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+				projects := body["projects"].(map[string]any)
+				pB := projects[projB].(map[string]any)
+				pB["maintenance"] = map[string]any{"content_generation": "propose"}
+				raw, _ := json.Marshal(body)
+				cfg.Value = raw
+				if err := tx.SetConfiguration(cfg, cfg.Revision); err != nil {
+					return err
+				}
+				cfgNow, _ := tx.Configuration()
+				rejectedRevAtGuard = cfgNow.Revision
+				return nil
+			})).To(Succeed())
+
+			admitErr := genSvc.StartScanDraft(ctx, scanJobID, findingID)
+
+			// Immediately re-expand projB content_generation back to "draft" BEFORE returning admitErr to processPolicyDrafts!
+			Expect(s.Write(ctx, func(tx app.WriteTx) error {
+				cfg, err := tx.Configuration()
+				if err != nil {
+					return err
+				}
+				var body map[string]any
+				Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+				projects := body["projects"].(map[string]any)
+				pB := projects[projB].(map[string]any)
+				pB["maintenance"] = map[string]any{"content_generation": "draft"}
+				raw, _ := json.Marshal(body)
+				cfg.Value = raw
+				if err := tx.SetConfiguration(cfg, cfg.Revision); err != nil {
+					return err
+				}
+				cfgNow, _ := tx.Configuration()
+				reExpandedRevAfterGuard = cfgNow.Revision
+				return nil
+			})).To(Succeed())
+			return admitErr
+		}
+		return genSvc.StartScanDraft(ctx, scanJobID, findingID)
+	}
+
+	Expect(wkr.Process(ctx, scanID)).To(Succeed())
+	Expect(rejectedRevAtGuard).To(BeNumerically(">", 0))
+	Expect(reExpandedRevAfterGuard).To(Equal(rejectedRevAtGuard + 1))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		fRace, err := tx.Finding(fRaceID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fRace.Status).To(Equal("proposed"), "atomic policy denial race must keep proposal in proposed state rather than blocking it")
+		Expect(fRace.Revision).To(Equal(int64(1)))
+
+		fenceRes, err := tx.ResourceRow(app.ScanFindingAutoDraftFenceResourceKind, fRaceID)
+		Expect(err).NotTo(HaveOccurred())
+		var fencePayload struct {
+			FindingID      string `json:"finding_id"`
+			Reason         string `json:"reason"`
+			ConfigRevision int64  `json:"config_revision"`
+		}
+		Expect(json.Unmarshal(fenceRes.Value, &fencePayload)).To(Succeed())
+		Expect(fencePayload.ConfigRevision).To(Equal(rejectedRevAtGuard), "fence must record the exact revision rejected at the atomic guard even when config re-expands before worker persistence")
+
+		runRace, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		var sawRejectedRevObs bool
+		for _, obs := range runRace.Report.PolicyAudit.Observations {
+			if obs.Trigger == "content_generation_policy_narrowed" && obs.ProjectID == projB && obs.ConfigRevision == rejectedRevAtGuard && obs.ContentGeneration == "propose" {
+				sawRejectedRevObs = true
+			}
+		}
+		Expect(sawRejectedRevObs).To(BeTrue(), "PolicyAudit.Observations must preserve the exact rejected revision observed at the atomic admission guard")
+		return nil
+	})).To(Succeed())
+
+	// Subsequent worker turn under re-expanded ConfigRevision must NOT auto-draft fRaceID.
+	wkr.AutoDraft = func(ctx context.Context, scanJobID, findingID string) error {
+		return genSvc.StartScanDraft(ctx, scanJobID, findingID)
+	}
+	Expect(wkr.Process(ctx, scanID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		fRaceAfter, err := tx.Finding(fRaceID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fRaceAfter.Status).To(Equal("proposed"))
+		return nil
+	})).To(Succeed())
+
+	// 6. Verify Group 4 (EE-T04-C1-R03) prepared-but-unsent mixed nomination replanning:
+	// when nomination:p0:b0000 has a prepared attempt (Count=1, Sent=0, MayHaveDispatched=false) and projB is disabled,
+	// wkr.Process invalidates nomination:p0:b0000, cancels its prepared attempt as cancel_before_dispatch, and replans
+	// deterministic successor batch nomination:r1:p0:b0000 covering only the remaining eligible projA units with TotalPlannedBatches=1.
+	scanNomID := "00000000-0000-4000-8000-000000094270"
+	mixedJobID := "00000000-0000-4000-8000-000000094277"
+	mixedAttID := "00000000-0000-4000-8000-000000094278"
+	wkr.Identity = codex.SemanticRequestSHA
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		scA, _ := tx.Scope(projA)
+		scB, _ := tx.Scope(projB)
+		verA, _ := tx.Version(vA)
+		verB, _ := tx.Version(vB)
+		objA, _ := tx.Object(verA.ManifestSHA)
+		objB, _ := tx.Object(verB.ManifestSHA)
+
+		parentPerms := map[string]int64{
+			projA: scA.Project.PermissionsRevision,
+			projB: scB.Project.PermissionsRevision,
+		}
+		parentScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projA, projB},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		effPol, err := app.ResolveEffectiveScanPolicy(cfg, []string{projA, projB}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		schedTrigNom := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p2-nom",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanNomID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanNomID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             parentScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       parentPerms,
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanNomID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			CapturedScope:        domain.CredentialScope{Kind: "owner"},
+			ScheduleTrigger:      schedTrigNom,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA, projB}, Depth: "deep_semantic"},
+			ScopeHash:            "scope-t04-p2-nom",
+			EffectivePolicy:      effPol,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: parentPerms,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      10,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID:           scanNomID,
+				ScheduleTrigger: schedTrigNom,
+				Stage:           "inspect",
+			},
+		}, []domain.ScanCapturedVersion{
+			{JobID: scanNomID, VersionOrdinal: 1, ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, ContentSetID: verA.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 2, MaterializedUnits: 2, PageCount: 1, RegionCount: 2},
+			{JobID: scanNomID, VersionOrdinal: 2, ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, ContentSetID: verB.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 1, MaterializedUnits: 1, PageCount: 1, RegionCount: 1},
+		})).To(Succeed())
+		claimedNomParent, err := tx.ClaimJob(scanNomID)
+		Expect(err).NotTo(HaveOccurred())
+
+		for _, it := range []domain.JobItem{
+			{JobID: scanNomID, ItemID: "item-p2-a1", Ordinal: 1, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra", Stage: "inspect", State: "pending", AttemptGeneration: claimedNomParent.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanNomID, ItemID: "item-p2-a2", Ordinal: 2, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra2", Stage: "inspect", State: "pending", AttemptGeneration: claimedNomParent.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanNomID, ItemID: "item-p2-b1", Ordinal: 3, UnitKind: "region", ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, PagePath: "page.html", RegionID: "rb", Stage: "inspect", State: "pending", AttemptGeneration: claimedNomParent.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+		} {
+			Expect(tx.PutJobItem(it)).To(Succeed())
+		}
+
+		cards := []domain.MaintenanceNominationCard{
+			{UnitID: "u01", ItemID: "item-p2-a1", UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra", ObjectHash: objA.Hash, ByteSize: objA.Size, Title: "A1", BodyExcerpt: "Cache eviction", ExcerptCoverage: "full", TotalBodyBytes: 14},
+			{UnitID: "u02", ItemID: "item-p2-a2", UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra2", ObjectHash: objA.Hash, ByteSize: objA.Size, Title: "A2", BodyExcerpt: "Write through", ExcerptCoverage: "full", TotalBodyBytes: 13},
+			{UnitID: "u03", ItemID: "item-p2-b1", UnitKind: "region", ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, PagePath: "page.html", RegionID: "rb", ObjectHash: objB.Hash, ByteSize: objB.Size, Title: "B1", BodyExcerpt: "WAL checkpoint", ExcerptCoverage: "full", TotalBodyBytes: 14},
+		}
+		projCards := make([]domain.MaintenanceProjectedCard, len(cards))
+		exps := make([]domain.MaintenanceExplanation, len(cards))
+		batchItems := make([]string, len(cards))
+		for i, c := range cards {
+			batchItems[i] = c.ItemID
+			projCards[i] = domain.MaintenanceProjectedCard{UnitID: c.UnitID, UnitKind: c.UnitKind, ProjectID: c.ProjectID, VersionID: c.VersionID, Title: c.Title, BodyExcerpt: c.BodyExcerpt, ExcerptCoverage: c.ExcerptCoverage, TotalBodyBytes: c.TotalBodyBytes}
+			var pPtr, rPtr *string
+			if c.PagePath != "" {
+				p := c.PagePath
+				pPtr = &p
+			}
+			if c.RegionID != "" {
+				r := c.RegionID
+				rPtr = &r
+			}
+			exps[i] = domain.MaintenanceExplanation{Role: "card", UnitID: c.UnitID, ItemID: c.ItemID, UnitKind: c.UnitKind, ProjectID: c.ProjectID, DocumentID: c.DocumentID, VersionID: c.VersionID, PagePath: pPtr, RegionID: rPtr, ObjectHash: c.ObjectHash, Size: c.ByteSize}
+		}
+		promptJSON, _ := json.Marshal(struct {
+			Consumer string                            `json:"consumer"`
+			Cards    []domain.MaintenanceProjectedCard `json:"cards"`
+		}{Consumer: "managed-maintenance-nomination", Cards: projCards})
+		cardsJSON, _ := json.Marshal(projCards)
+		cardsSum := sha256.Sum256(cardsJSON)
+		digest := "sha256:" + hex.EncodeToString(cardsSum[:])
+		reqSum := sha256.Sum256(promptJSON)
+		reqSHA := hex.EncodeToString(reqSum[:])
+		cScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:     "body",
+			PrincipalID: authSt.OwnerID,
+			AuthEpoch:   authSt.AuthEpoch,
+			ProviderID:  "codex",
+			RequestSHA:  reqSHA,
+			Target:      json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"scan_job_id":%q,"item_id":"nomination:p0:b0000"}`, projA, scanNomID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: string(promptJSON),
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:         scanNomID,
+					ItemID:            "nomination:p0:b0000",
+					Mode:              domain.MaintenanceModeSemanticNomination,
+					BatchID:           "nomination:p0:b0000",
+					BatchItemIDs:      batchItems,
+					CardPayloadDigest: digest,
+					ProjectID:         projA,
+					DocumentID:        verA.DocumentID,
+					VersionID:         vA,
+					SourceMode:        "pinned",
+					Explanations:      exps,
+				},
+			},
+		})
+		Expect(tx.CreateMaintenanceJob(domain.Job{
+			ID:                mixedJobID,
+			Kind:              "maintenance",
+			ParentID:          scanNomID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             cScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projA: scA.Project.PermissionsRevision, projB: scB.Project.PermissionsRevision},
+		}, domain.MaintenanceIntent{
+			JobID:               mixedJobID,
+			ScanJobID:           scanNomID,
+			ItemID:              "nomination:p0:b0000",
+			Mode:                domain.MaintenanceModeSemanticNomination,
+			BatchID:             "nomination:p0:b0000",
+			BatchPass:           0,
+			TotalPlannedBatches: 1,
+			BatchItemIDs:        batchItems,
+			Cards:               cards,
+			CardPayloadDigest:   digest,
+			NominationState:     "pending",
+			ProjectID:           projA,
+			DocumentID:          verA.DocumentID,
+			VersionID:           vA,
+			SourceMode:          "pinned",
+			AdmissionReady:      true,
+		})).To(Succeed())
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, mixedJobID)
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'prepared',?,?,0,'')`,
+			mixedAttID, mixedJobID, lib.RuntimeGeneration, reqSHA)).To(Succeed())
+
+		// Disable all semantic categories on projB while keeping projA eligible.
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		projects := body["projects"].(map[string]any)
+		pB := projects[projB].(map[string]any)
+		pB["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "disabled",
+				"topic_assignment":      "disabled",
+				"freshness_assessment":  "disabled",
+			},
+			"content_generation": "disabled",
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	// Turn 1 retires the prepared mixed batch nomination:p0:b0000; Turn 2 replans and creates successor batch nomination:r1:p0:b0000 for projA!
+	Expect(wkr.Process(ctx, scanNomID)).To(Succeed())
+	Expect(wkr.Process(ctx, scanNomID)).To(Succeed())
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		attRetired, err := tx.ProviderAttempt(mixedAttID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(attRetired.State).To(Equal("cancelled"))
+		Expect(attRetired.Reason).To(Equal("cancel_before_dispatch"))
+		Expect(attRetired.MayHaveDispatched).To(BeFalse())
+		intents, err := tx.MaintenanceIntentsByScan(scanNomID)
+		Expect(err).NotTo(HaveOccurred())
+		byBatch := map[string]domain.MaintenanceIntent{}
+		for _, m := range intents {
+			if m.Mode == domain.MaintenanceModeSemanticNomination {
+				byBatch[m.BatchID] = m
+			}
+		}
+		oldBatch, ok := byBatch["nomination:p0:b0000"]
+		Expect(ok).To(BeTrue())
+		Expect(oldBatch.NominationState).To(Equal("invalidated"))
+		newBatch, ok := byBatch["nomination:r1:p0:b0000"]
+		Expect(ok).To(BeTrue(), "replanned successor batch nomination:r1:p0:b0000 must be created after prepared mixed batch is invalidated before dispatch")
+		Expect(newBatch.BatchItemIDs).To(Equal([]string{"item-p2-a1", "item-p2-a2"}))
+		Expect(newBatch.TotalPlannedBatches).To(Equal(1))
+		return nil
+	})).To(Succeed())
+
+	// 6b. Concrete prior-admitted nomination:proj:<projA>:p0:b0000 vs newly computed nomination:p0:b0000 identity edge:
+	// when projA has related_explanation=disabled + topic_assignment=propose (2 A units) and projB has 1 unit,
+	// initial prephase admits nomination:proj:<projA>:p0:b0000 (TotalPlannedBatches=1); when projB is then fully disabled,
+	// the remaining A-only units compute nomination:p0:b0000 (which sorts ahead of nomination:proj:<projA>:p0:b0000),
+	// and prephase must preserve the existing admitted nomination:proj:<projA>:p0:b0000 without hiding it or creating a duplicate batch.
+	scanSameProjID := "00000000-0000-4000-8000-000000094280"
+	expectedProjBatchID := fmt.Sprintf("nomination:proj:%s:p0:b0000", projA)
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		authSt, _ := tx.AuthState()
+		cfg, _ := tx.Configuration()
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		projects := body["projects"].(map[string]any)
+		pA := projects[projA].(map[string]any)
+		pA["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "disabled",
+				"topic_assignment":      "propose",
+				"freshness_assessment":  "propose",
+			},
+			"content_generation": "disabled",
+		}
+		pB := projects[projB].(map[string]any)
+		pB["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "propose",
+				"topic_assignment":      "propose",
+				"freshness_assessment":  "propose",
+			},
+			"content_generation": "disabled",
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		Expect(tx.SetConfiguration(cfg, cfg.Revision)).To(Succeed())
+		cfg, _ = tx.Configuration()
+
+		scA, _ := tx.Scope(projA)
+		scB, _ := tx.Scope(projB)
+		verA, _ := tx.Version(vA)
+		verB, _ := tx.Version(vB)
+		parentPerms := map[string]int64{
+			projA: scA.Project.PermissionsRevision,
+			projB: scB.Project.PermissionsRevision,
+		}
+		parentScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projA, projB},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		effPol, err := app.ResolveEffectiveScanPolicy(cfg, []string{projA, projB}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		schedTrigSP := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p2-sp",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanSameProjID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanSameProjID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             parentScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       parentPerms,
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanSameProjID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			CapturedScope:        domain.CredentialScope{Kind: "owner"},
+			ScheduleTrigger:      schedTrigSP,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA, projB}, Depth: "deep_semantic"},
+			ScopeHash:            "scope-t04-p2-sp",
+			EffectivePolicy:      effPol,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: parentPerms,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      10,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID:           scanSameProjID,
+				ScheduleTrigger: schedTrigSP,
+				Stage:           "inspect",
+			},
+		}, []domain.ScanCapturedVersion{
+			{JobID: scanSameProjID, VersionOrdinal: 1, ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, ContentSetID: verA.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 2, MaterializedUnits: 2, PageCount: 1, RegionCount: 2},
+			{JobID: scanSameProjID, VersionOrdinal: 2, ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, ContentSetID: verB.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 1, MaterializedUnits: 1, PageCount: 1, RegionCount: 1},
+		})).To(Succeed())
+		claimedSP, err := tx.ClaimJob(scanSameProjID)
+		Expect(err).NotTo(HaveOccurred())
+		for _, it := range []domain.JobItem{
+			{JobID: scanSameProjID, ItemID: "item-sp-a1", Ordinal: 1, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra", Stage: "inspect", State: "pending", AttemptGeneration: claimedSP.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanSameProjID, ItemID: "item-sp-a2", Ordinal: 2, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra2", Stage: "inspect", State: "pending", AttemptGeneration: claimedSP.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanSameProjID, ItemID: "item-sp-b1", Ordinal: 3, UnitKind: "region", ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, PagePath: "page.html", RegionID: "rb", Stage: "inspect", State: "pending", AttemptGeneration: claimedSP.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+		} {
+			Expect(tx.PutJobItem(it)).To(Succeed())
+		}
+		return nil
+	})).To(Succeed())
+
+	// Initial turn admits nomination:proj:<projA>:p0:b0000 for the 2 A units while B has 1 cross-eligible unit.
+	Expect(wkr.Process(ctx, scanSameProjID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		intents, err := tx.MaintenanceIntentsByScan(scanSameProjID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(intents).To(HaveLen(1))
+		Expect(intents[0].BatchID).To(Equal(expectedProjBatchID))
+		Expect(intents[0].BatchItemIDs).To(Equal([]string{"item-sp-a1", "item-sp-a2"}))
+		Expect(intents[0].TotalPlannedBatches).To(Equal(1))
+
+		// Now disable projB completely so only projA remains eligible (computing nomination:p0:b0000).
+		cfg, _ := tx.Configuration()
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		projects := body["projects"].(map[string]any)
+		pB := projects[projB].(map[string]any)
+		pB["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "disabled",
+				"topic_assignment":      "disabled",
+				"freshness_assessment":  "disabled",
+			},
+			"content_generation": "disabled",
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	// Next turn after projB is disabled must preserve nomination:proj:<projA>:p0:b0000 and never create a duplicate nomination:p0:b0000!
+	Expect(wkr.Process(ctx, scanSameProjID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		intents, err := tx.MaintenanceIntentsByScan(scanSameProjID)
+		Expect(err).NotTo(HaveOccurred())
+		var nomBatches []domain.MaintenanceIntent
+		for _, m := range intents {
+			if m.Mode == domain.MaintenanceModeSemanticNomination {
+				nomBatches = append(nomBatches, m)
+			}
+		}
+		Expect(nomBatches).To(HaveLen(1), "existing valid nomination:proj:<projA>:p0:b0000 must be preserved without duplicate nomination:p0:b0000 admission")
+		Expect(nomBatches[0].BatchID).To(Equal(expectedProjBatchID))
+		Expect(nomBatches[0].NominationState).To(Equal("pending"))
+		return nil
+	})).To(Succeed())
+
+	// 6c. Retained orphan attempt accounting (EE-T04-C1-R03):
+	// when nomination:p0:b0000 has no local provider_attempts row (len(ProviderAttempts)==0)
+	// but has a retained provider_orphans fact counted in Job.ProviderAttempts.Count,
+	// nominationChildDefinitelyUnsent must return false and prephase must NOT admit an
+	// overlapping replacement nomination:r1:p0:b0000 batch after invalidating nomination:p0:b0000.
+	scanOrphanNomID := "00000000-0000-4000-8000-000000094290"
+	orphanNomAttID := "00000000-0000-4000-8000-000000094292"
+	var orphanNomJobID string
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		authSt, _ := tx.AuthState()
+		cfg, _ := tx.Configuration()
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		projects := body["projects"].(map[string]any)
+		for _, pid := range []string{projA, projB} {
+			pm := projects[pid].(map[string]any)
+			pm["maintenance"] = map[string]any{
+				"auto_apply": map[string]any{
+					"backlink_index_repair": "auto",
+					"related_explanation":   "propose",
+					"topic_assignment":      "propose",
+					"freshness_assessment":  "propose",
+				},
+				"content_generation": "disabled",
+			}
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		Expect(tx.SetConfiguration(cfg, cfg.Revision)).To(Succeed())
+		cfg, _ = tx.Configuration()
+
+		scA, _ := tx.Scope(projA)
+		scB, _ := tx.Scope(projB)
+		verA, _ := tx.Version(vA)
+		verB, _ := tx.Version(vB)
+		parentPerms := map[string]int64{
+			projA: scA.Project.PermissionsRevision,
+			projB: scB.Project.PermissionsRevision,
+		}
+		parentScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projA, projB},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		effPol, err := app.ResolveEffectiveScanPolicy(cfg, []string{projA, projB}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		schedTrigOrph := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p2-orph",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanOrphanNomID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanOrphanNomID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             parentScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       parentPerms,
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanOrphanNomID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			CapturedScope:        domain.CredentialScope{Kind: "owner"},
+			ScheduleTrigger:      schedTrigOrph,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projA, projB}, Depth: "deep_semantic"},
+			ScopeHash:            "scope-t04-p2-orph",
+			EffectivePolicy:      effPol,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: parentPerms,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      10,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID:           scanOrphanNomID,
+				ScheduleTrigger: schedTrigOrph,
+				Stage:           "inspect",
+			},
+		}, []domain.ScanCapturedVersion{
+			{JobID: scanOrphanNomID, VersionOrdinal: 1, ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, ContentSetID: verA.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 2, MaterializedUnits: 2, PageCount: 1, RegionCount: 2},
+			{JobID: scanOrphanNomID, VersionOrdinal: 2, ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, ContentSetID: verB.ContentSetID, SelectedMode: "pinned", EnumState: "complete", UnitCount: 1, MaterializedUnits: 1, PageCount: 1, RegionCount: 1},
+		})).To(Succeed())
+		claimedOrphParent, err := tx.ClaimJob(scanOrphanNomID)
+		Expect(err).NotTo(HaveOccurred())
+		for _, it := range []domain.JobItem{
+			{JobID: scanOrphanNomID, ItemID: "item-orph-a1", Ordinal: 1, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra", Stage: "inspect", State: "pending", AttemptGeneration: claimedOrphParent.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanOrphanNomID, ItemID: "item-orph-a2", Ordinal: 2, UnitKind: "region", ProjectID: projA, DocumentID: verA.DocumentID, VersionID: vA, PagePath: "page.html", RegionID: "ra2", Stage: "inspect", State: "pending", AttemptGeneration: claimedOrphParent.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+			{JobID: scanOrphanNomID, ItemID: "item-orph-b1", Ordinal: 3, UnitKind: "region", ProjectID: projB, DocumentID: verB.DocumentID, VersionID: vB, PagePath: "page.html", RegionID: "rb", Stage: "inspect", State: "pending", AttemptGeneration: claimedOrphParent.AttemptGeneration, Detail: []byte(`{"structural_ready":true}`), UpdatedAt: nowStr},
+		} {
+			Expect(tx.PutJobItem(it)).To(Succeed())
+		}
+		return nil
+	})).To(Succeed())
+
+	// Turn 1 naturally admits mixed nomination:p0:b0000 for the 2 A + 1 B units.
+	Expect(wkr.Process(ctx, scanOrphanNomID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		intents, err := tx.MaintenanceIntentsByScan(scanOrphanNomID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(intents).To(HaveLen(1))
+		Expect(intents[0].BatchID).To(Equal("nomination:p0:b0000"))
+		orphanNomJobID = intents[0].JobID
+		childJob, err := tx.JobRow(orphanNomJobID)
+		Expect(err).NotTo(HaveOccurred())
+		var childScope domain.ProviderScope
+		Expect(json.Unmarshal(childJob.Scope, &childScope)).To(Succeed())
+		Expect(childScope.RequestSHA).To(HaveLen(64))
+
+		// Insert an unmatched retained orphan attempt row (no local provider_attempts row) using the actual child RequestSHA.
+		orphanVal, _ := json.Marshal(map[string]any{
+			"attempt_id":          orphanNomAttID,
+			"job_id":              orphanNomJobID,
+			"attempt_generation":  1,
+			"state":               "failed",
+			"reason":              "provider_failed",
+			"request_sha256":      childScope.RequestSHA,
+			"may_have_dispatched": true,
+		})
+		Expect(wt.exec(`INSERT INTO provider_orphans(attempt_id,request_sha256,state,value) VALUES(?,?,'failed',?)`,
+			orphanNomAttID, childScope.RequestSHA, string(orphanVal))).To(Succeed())
+
+		// Disable projB semantic maintenance so nomination:p0:b0000 is invalidated.
+		cfg, _ := tx.Configuration()
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		projects := body["projects"].(map[string]any)
+		pB := projects[projB].(map[string]any)
+		pB["maintenance"] = map[string]any{
+			"auto_apply": map[string]any{
+				"backlink_index_repair": "auto",
+				"related_explanation":   "disabled",
+				"topic_assignment":      "disabled",
+				"freshness_assessment":  "disabled",
+			},
+			"content_generation": "disabled",
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	Expect(wkr.Process(ctx, scanOrphanNomID)).To(Succeed())
+	Expect(wkr.Process(ctx, scanOrphanNomID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		localAtts, err := tx.ProviderAttempts(orphanNomJobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(localAtts).To(BeEmpty(), "fixture has no local provider_attempts rows")
+		cj, err := tx.Job(orphanNomJobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cj.ProviderAttempts).NotTo(BeNil())
+		Expect(cj.ProviderAttempts.Count).To(Equal(1), "retained orphan attempt is counted in Job.ProviderAttempts.Count")
+
+		intents, err := tx.MaintenanceIntentsByScan(scanOrphanNomID)
+		Expect(err).NotTo(HaveOccurred())
+		byBatch := map[string]domain.MaintenanceIntent{}
+		var stage2Intents []domain.MaintenanceIntent
+		for _, m := range intents {
+			if m.Mode == domain.MaintenanceModeSemanticNomination {
+				byBatch[m.BatchID] = m
+			} else if m.Mode == "" {
+				stage2Intents = append(stage2Intents, m)
+			}
+		}
+		oldBatch, ok := byBatch["nomination:p0:b0000"]
+		Expect(ok).To(BeTrue())
+		Expect(oldBatch.NominationState).To(Equal("invalidated"))
+		_, hasReplanned := byBatch["nomination:r1:p0:b0000"]
+		Expect(hasReplanned).To(BeFalse(), "unmatched retained orphan attempt must prevent definite-unsent classification and block overlapping nomination:r1:p0:b0000 admission")
+		Expect(stage2Intents).NotTo(BeEmpty(), "non-replannable invalidated nomination batch must settle prephase and allow eligible projA Stage-2 admission")
+		for _, s2 := range stage2Intents {
+			Expect(s2.ProjectID).To(Equal(projA))
+			for _, cand := range s2.Shortlist.Candidates {
+				Expect(cand.ProjectID).NotTo(Equal(projB), "disallowed cross-project projB candidate must not appear in Stage-2 shortlist")
+			}
+			for _, cs := range s2.Captures {
+				Expect(cs.ProjectID).NotTo(Equal(projB), "disallowed cross-project projB must not appear in Stage-2 capture steps")
+			}
+			for _, rb := range s2.ReadBindings {
+				Expect(rb.ProjectID).NotTo(Equal(projB), "disallowed cross-project projB must not appear in Stage-2 read bindings")
+			}
+			s2Job, jErr := tx.JobRow(s2.JobID)
+			Expect(jErr).NotTo(HaveOccurred())
+			var s2Scope domain.ProviderScope
+			Expect(json.Unmarshal(s2Job.Scope, &s2Scope)).To(Succeed())
+			Expect(s2Scope.Invocation).NotTo(BeNil())
+			Expect(s2Scope.Invocation.Maintenance).NotTo(BeNil())
+			for _, exp := range s2Scope.Invocation.Maintenance.Explanations {
+				Expect(exp.ProjectID).NotTo(Equal(projB), "disallowed cross-project projB must not appear in Stage-2 invocation explanations")
+			}
+		}
+		return nil
+	})).To(Succeed())
+})
+
+var _ = It("TestScanPreElapsedAuthorityLossBoundedStop_T00904_P3 keeps deterministic no-provider revocation on its one-turn path and bounds pre-elapsed authority loss on scheduled scans with active provider children across >64 pins and items with BudgetExhausted=false and first-cause preservation", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p3-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projID := mustUnfiledProject(s)
+
+	v1 := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='r1'><h2>Alpha</h2><p>Body</p></section>", nil, map[string]any{"page_path": "page.html", "id": "r1", "label": "Alpha"})
+	f.run(v1, "search")
+
+	clock := time.Now().UTC().Truncate(time.Second)
+	startedStr := clock.Format(time.RFC3339Nano)
+	wkr := scan.NewWorker(s, f.bytes)
+	wkr.Now = func() time.Time { return clock }
+
+	// Part 1: Deterministic no-provider scheduled scan with >64 pending items and a queued no-attempt child (0 active attempts).
+	// HasActiveOrUnresolvedScanProviderWork must be FALSE, and authority loss must complete in one turn without creating scan_stop_intent!
+	scanNoProvID := "00000000-0000-4000-8000-000000094301"
+	wpNoProvID := "wp-t04-p3-noprov"
+	queuedNoAttemptChildID := "00000000-0000-4000-8000-000000094302"
+
+	// Part 2: Active scheduled scan with active/unresolved provider children, >64 job_input pins, and 70 pending job_items.
+	scanActiveProvID := "00000000-0000-4000-8000-000000094310"
+	wpActiveProvID := "wp-t04-p3-active"
+	childActivePinnedID := "00000000-0000-4000-8000-000000094311"
+	childActiveUnkID := "00000000-0000-4000-8000-000000094312"
+	attActivePrepID := "00000000-0000-4000-8000-000000094321"
+	attActiveUnkID := "00000000-0000-4000-8000-000000094322"
+	sharedHash := fmt.Sprintf("%x", sha256.Sum256([]byte("p3 pinned content")))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg0, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg0.Value, &body)).To(Succeed())
+		maint, _ := body["maintenance"].(map[string]any)
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "propose",
+			"topic_assignment":      "propose",
+			"freshness_assessment":  "propose",
+		}
+		maint["content_generation"] = "propose"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		projects[projID] = map[string]any{
+			"source_mode_default":         "pinned",
+			"provider_id":                 "codex",
+			"provider_disclosure_enabled": true,
+			"post_work_scan_enabled":      true,
+		}
+		rawCfg, _ := json.Marshal(body)
+		cfg0.Value = rawCfg
+		Expect(tx.SetConfiguration(cfg0, cfg0.Revision)).To(Succeed())
+
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		ver1, _ := tx.Version(v1)
+		obj1, _ := tx.Object(ver1.ManifestSHA)
+
+		if err := tx.PutDurableObject(domain.Object{Hash: sharedHash, Size: int64(len("p3 pinned content")), State: "ready"}); err != nil {
+			return err
+		}
+		if err := tx.PutTargetSet(domain.TargetSet{ID: "ts-p3", ProjectID: projID, RequestedSelection: []byte(`{"kind":"pinned"}`), TargetsJSON: []byte(`[]`), CapturedAt: startedStr}); err != nil {
+			return err
+		}
+		if err := tx.PutCapturedRead(domain.CapturedRead{ID: "read-p3", TargetSetID: "ts-p3", Basis: "project_source", SourceJSON: []byte(`{}`), LocationJSON: []byte(`{}`), BytesSHA: sharedHash, ConfigRevision: cfg.Revision, PermissionsRevision: pScope.Project.PermissionsRevision, CreatedAt: startedStr}); err != nil {
+			return err
+		}
+
+		wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+		for _, wpID := range []string{wpNoProvID, wpActiveProvID} {
+			Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+				ID:        wpID,
+				BindingID: "bind-" + wpID,
+				Scope:     wpCredScope,
+				Active:    true,
+			})).To(Succeed())
+		}
+
+		createScheduledRun := func(scanID, wpID string) {
+			jScope, _ := json.Marshal(map[string]any{
+				"principal_id":     wpID,
+				"auth_epoch":       authSt.AuthEpoch,
+				"auth_kind":        "workflow",
+				"project_ids":      []string{projID},
+				"credential_scope": wpCredScope,
+			})
+			trig := &domain.ScheduleTriggerReport{
+				OccurrenceID:   "occ-" + scanID,
+				ScheduleKey:    "library",
+				ConfigRevision: cfg.Revision,
+				ScheduledDueAt: startedStr,
+				TriggeredAt:    startedStr,
+				Outcome:        "triggered",
+				JobID:          scanID,
+			}
+			Expect(tx.CreateJob(domain.Job{
+				ID:                scanID,
+				Kind:              "scan",
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             jScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			})).To(Succeed())
+			Expect(tx.CreateScanRun(domain.ScanRun{
+				JobID:                scanID,
+				PrincipalID:          wpID,
+				AuthKind:             "workflow",
+				CapturedScope:        wpCredScope,
+				ScheduleTrigger:      trig,
+				RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+				ScopeHash:            "hash-" + scanID,
+				EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 2, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+				ConfigRevision:       cfg.Revision,
+				PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+				Stage:                "inspect",
+				EnumerationComplete:  true,
+				NextItemOrdinal:      71,
+				StartedAt:            &startedStr,
+				CapturedAt:           startedStr,
+				UpdatedAt:            startedStr,
+				Report: domain.ScanReport{
+					JobID:           scanID,
+					ScheduleTrigger: trig,
+					Stage:           "inspect",
+				},
+			}, nil)).To(Succeed())
+			_, err := tx.ClaimJob(scanID)
+			Expect(err).NotTo(HaveOccurred())
+			for idx := 1; idx <= 70; idx++ {
+				Expect(tx.PutJobItem(domain.JobItem{
+					JobID:      scanID,
+					ItemID:     fmt.Sprintf("item-%03d", idx),
+					Ordinal:    idx,
+					UnitKind:   "page",
+					ProjectID:  projID,
+					DocumentID: ver1.DocumentID,
+					VersionID:  v1,
+					PagePath:   fmt.Sprintf("p%03d.html", idx),
+					Stage:      "inspect",
+					State:      "pending",
+					UpdatedAt:  startedStr,
+				})).To(Succeed())
+			}
+		}
+
+		admitMaintChild := func(scanID, wpID, cid, itID, reqChar string, ready bool) {
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:         "body",
+				PrincipalID:     wpID,
+				AuthEpoch:       authSt.AuthEpoch,
+				CredentialScope: wpCredScope,
+				ProviderID:      "codex",
+				TargetSetID:     "ts-p3",
+				RequestSHA:      strings.Repeat(reqChar, 64),
+				Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":%q}`, projID, ver1.DocumentID, v1, scanID, itID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: "{}",
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:  scanID,
+						ItemID:     itID,
+						UnitKind:   "page",
+						ProjectID:  projID,
+						DocumentID: ver1.DocumentID,
+						VersionID:  v1,
+						SourceMode: "pinned",
+						Explanations: []domain.MaintenanceExplanation{{
+							Role:       "focal",
+							ProjectID:  projID,
+							DocumentID: ver1.DocumentID,
+							VersionID:  v1,
+							ObjectHash: obj1.Hash,
+							Size:       obj1.Size,
+						}},
+					},
+				},
+			})
+			Expect(tx.CreateMaintenanceJob(domain.Job{
+				ID:                cid,
+				Kind:              "maintenance",
+				ParentID:          scanID,
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}, domain.MaintenanceIntent{
+				JobID:          cid,
+				ScanJobID:      scanID,
+				ItemID:         itID,
+				UnitKind:       "page",
+				ProjectID:      projID,
+				DocumentID:     ver1.DocumentID,
+				VersionID:      v1,
+				PagePath:       "p001.html",
+				SourceMode:     "pinned",
+				AdmissionReady: ready,
+			})).To(Succeed())
+		}
+
+		createScheduledRun(scanNoProvID, wpNoProvID)
+		// Admit a normal queued child with 0 provider_attempts on scanNoProvID: must NOT count as active provider work!
+		admitMaintChild(scanNoProvID, wpNoProvID, queuedNoAttemptChildID, "item-001", "a", true)
+
+		hasWorkNoProv, err := app.HasActiveOrUnresolvedScanProviderWork(tx, scanNoProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasWorkNoProv).To(BeFalse(), "queued child with zero attempts must not trigger bounded provider stop path")
+
+		createScheduledRun(scanActiveProvID, wpActiveProvID)
+		admitMaintChild(scanActiveProvID, wpActiveProvID, childActivePinnedID, "item-001", "b", true)
+		admitMaintChild(scanActiveProvID, wpActiveProvID, childActiveUnkID, "item-002", "c", true)
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id IN (?,?)`, childActivePinnedID, childActiveUnkID)
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'prepared','',?,0,'')`,
+			attActivePrepID, childActivePinnedID, strings.Repeat("b", 64))).To(Succeed())
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,may_have_dispatched,reason) VALUES(?,?,1,1,'outcome_unknown',?,?,'req-unk-p3','sess-unk-p3',1,'transport_unknown')`,
+			attActiveUnkID, childActiveUnkID, lib.RuntimeGeneration, strings.Repeat("c", 64))).To(Succeed())
+		for pIdx := 1; pIdx <= 70; pIdx++ {
+			Expect(wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("job-input:%s:read-p3-%03d:%s", childActivePinnedID, pIdx, sharedHash), "job_input", childActivePinnedID, sharedHash)).To(Succeed())
+		}
+		Expect(wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+			"job-input:"+childActiveUnkID+":read-p3:"+sharedHash, "job_input", childActiveUnkID, sharedHash)).To(Succeed())
+
+		// Now revoke workflow principal authority mid-run (before elapsed expiry)!
+		for _, wpID := range []string{wpNoProvID, wpActiveProvID} {
+			Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+				ID:        wpID,
+				BindingID: "bind-" + wpID,
+				Scope:     wpCredScope,
+				Active:    false,
+			})).To(Succeed())
+		}
+
+		hasWorkAct, err := app.HasActiveOrUnresolvedScanProviderWork(tx, scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasWorkAct).To(BeTrue())
+		return nil
+	})).To(Succeed())
+
+	// Execute Part 1: wkr.Process on scanNoProvID must complete deterministically in 1 turn with 0 scan_stop_intent!
+	Expect(wkr.Process(ctx, scanNoProvID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		_, hasStop, err := app.ScanStopIntent(tx, scanNoProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStop).To(BeFalse())
+		jNoProv, err := tx.JobRow(scanNoProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jNoProv.State).To(Equal("completed"))
+		rNoProv, err := tx.ScanRun(scanNoProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rNoProv.Stage).To(Equal("complete"))
+		Expect(rNoProv.Report.BudgetExhausted).To(BeFalse())
+		Expect(rNoProv.Report.Semantic.Reason).To(Equal("structural_or_source_blocked"))
+		Expect(rNoProv.Report.Semantic.Status).To(Equal("unable_to_verify"))
+		Expect(rNoProv.Report.Structural.Blocked).To(Equal(70))
+		noProvItems, err := tx.JobItems(scanNoProvID, 0, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(noProvItems).To(HaveLen(70))
+		for _, it := range noProvItems {
+			Expect(it.State).To(Equal("blocked"))
+			Expect(it.Reason).To(Equal("authority_revoked"))
+		}
+		return nil
+	})).To(Succeed())
+
+	// Execute Part 2: Advance clock by only 5s (well below max_run_seconds=600s) and run PollScanDeadlines for scanActiveProvID!
+	clock = clock.Add(5 * time.Second)
+	obsP3 := &firstMixedDeadlineWriteObservation{Store: s, jobID: scanActiveProvID}
+	wkr.Store = obsP3
+	Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+	Expect(obsP3.fullParentJobReads).To(Equal(0))
+	Expect(obsP3.fullChildJobReads).To(Equal(0))
+	Expect(obsP3.maxBoundedCancelLimit).To(BeNumerically("<=", 64))
+
+	// After Turn 1: scan_stop_intent exists with Reason="authority_revoked", childActivePinnedID still has remaining pins (70 -> 14 after 64-unit slice),
+	// Stage is still "inspect", BudgetExhausted is FALSE, Semantic.Reason is "authority_revoked".
+	var firstStopIntent domain.ScanStopIntent
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var hasStop bool
+		var err error
+		firstStopIntent, hasStop, err = app.ScanStopIntent(tx, scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStop).To(BeTrue())
+		Expect(firstStopIntent.Reason).To(Equal("authority_revoked"))
+		rAct, err := tx.ScanRun(scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rAct.Stage).To(Equal("inspect"))
+		Expect(rAct.Report.BudgetExhausted).To(BeFalse())
+		Expect(rAct.Report.Semantic.Reason).To(Equal("authority_revoked"))
+		Expect(rAct.Report.Semantic.Status).To(Equal("unable_to_verify"))
+		return nil
+	})).To(Succeed())
+
+	// Test first-cause preservation (authority_revoked -> cancelled): call CancelJob while stop_intent is active with authority_revoked!
+	auth.Store = obsP3
+	respCancelAfterRevoke, err := auth.CancelJob(ctx, ownerSess.Token, scanActiveProvID, "00000000-0000-4000-8000-000000094391")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(respCancelAfterRevoke.Status).To(Equal(200))
+	Expect(obsP3.fullParentJobReads).To(Equal(0))
+	Expect(obsP3.fullChildJobReads).To(Equal(0))
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		intentNow, hasStop, err := app.ScanStopIntent(tx, scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStop).To(BeTrue())
+		Expect(intentNow.Reason).To(Equal("authority_revoked"), "first effective stop cause authority_revoked must be preserved when CancelJob arrives later")
+		Expect(intentNow.TriggeredAt).To(Equal(firstStopIntent.TriggeredAt))
+		Expect(intentNow.OwnerGeneration).To(Equal(firstStopIntent.OwnerGeneration))
+		return nil
+	})).To(Succeed())
+
+	// Step remaining bounded slices across same-profile Close/openStore restart until Stage="complete".
+	Expect(s.Close()).To(Succeed())
+	s = openStore(GinkgoT(), w, nil)
+	obsP3.Store = s
+	wkr.Store = obsP3
+	auth.Store = s
+
+	for step := 0; step < 6; step++ {
+		var st string
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, scanActiveProvID).Scan(&st)).To(Succeed())
+		if st == "complete" {
+			break
+		}
+		Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+	}
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		rDone, err := tx.ScanRun(scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rDone.Stage).To(Equal("complete"))
+		Expect(rDone.Report.BudgetExhausted).To(BeFalse())
+		Expect(rDone.Report.Semantic.Reason).To(Equal("authority_revoked"))
+		Expect(rDone.Report.Semantic.Status).To(Equal("unable_to_verify"))
+		items, err := tx.JobItems(scanActiveProvID, 0, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items).To(HaveLen(70))
+		for _, it := range items {
+			Expect(it.State).To(Equal("blocked"))
+			Expect(it.Reason).To(Equal("authority_revoked"))
+		}
+		jParent, err := tx.Job(scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jParent.State).To(Equal("paused"))
+		Expect(jParent.Error).To(Equal("outcome_unknown"))
+		return nil
+	})).To(Succeed())
+
+	// Reconcile the unknown child via ResumeProviderJob("reconcile_only") and ProviderCoordinator:
+	// outputAllowed must be false (0 Execute calls), fullParentJobReads and fullChildJobReads must stay 0,
+	// and when >64 child job_input pins AND >64 parent owner_kind='job' pins remain, FinalizeStoppedScanAfterReconcile
+	// hands off in O(1) to bounded deadline:settle:maint -> deadline:parent:pins slices which drain both child and parent
+	// pins in <=64-unit pages and finalize the parent scan with scan_stop_intent cleared!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		for pIdx := 1; pIdx <= 70; pIdx++ {
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("job-input:%s:read-p3-unk-%03d:%s", childActiveUnkID, pIdx, sharedHash), "job_input", childActiveUnkID, sharedHash); err != nil {
+				return err
+			}
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("job-parent:%s:pin-%03d:%s", scanActiveProvID, pIdx, sharedHash), "job", scanActiveProvID, sharedHash); err != nil {
+				return err
+			}
+		}
+		jParent, err := tx.JobRow(scanActiveProvID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ResumeProviderJob(scanActiveProvID, jParent.AttemptGeneration, "reconcile_only")
+		return err
+	})).To(Succeed())
+
+	var pinsBeforeCallback, parentPinsBeforeCallback int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childActiveUnkID).Scan(&pinsBeforeCallback)).To(Succeed())
+	Expect(pinsBeforeCallback).To(BeNumerically(">", 64))
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, scanActiveProvID).Scan(&parentPinsBeforeCallback)).To(Succeed())
+	Expect(parentPinsBeforeCallback).To(Equal(70))
+
+	obsP3.fullParentJobReads = 0
+	obsP3.fullChildJobReads = 0
+	obsP3.stoppedScanFinalizeCalls = 0
+	recDriver := &p6RecordingDriver{}
+	coord := &work.ProviderCoordinator{Store: obsP3, Bytes: providerContinuationFixtureBytes{providerFixtureBytes{s}}, Driver: recDriver}
+	Expect(coord.Process(ctx, childActiveUnkID)).To(Succeed())
+	Expect(recDriver.executeEntries).To(Equal(0))
+	Expect(recDriver.reconcileCalls).To(Equal(1))
+	Expect(recDriver.reconcileOutputs).To(Equal([]bool{false}), "stopped scan child reconciliation must force outputAllowed=false")
+	Expect(obsP3.fullParentJobReads).To(Equal(0), "reconciling last unknown child on stopped scan must make zero full tx.Job parent reads")
+	Expect(obsP3.stoppedScanFinalizeCalls).To(Equal(1), "settleParentScanAfterChild must invoke FinalizeStoppedScanAfterReconcile through the Store observer")
+
+	// Because childActiveUnkID had >64 job_input pins and scanActiveProvID had 70 parent job pins, FinalizeStoppedScanAfterReconcile handed off in O(1)
+	// without draining either child or parent pins inside the reconcile callback; bounded PollScanDeadlines turns now drain them in <=64-unit pages and finalize!
+	var unkPinsAfterCallback, parentPinsAfterCallback int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childActiveUnkID).Scan(&unkPinsAfterCallback)).To(Succeed())
+	Expect(unkPinsAfterCallback).To(Equal(pinsBeforeCallback), "FinalizeStoppedScanAfterReconcile must hand off multi-page child pin release to bounded slices")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, scanActiveProvID).Scan(&parentPinsAfterCallback)).To(Succeed())
+	Expect(parentPinsAfterCallback).To(Equal(parentPinsBeforeCallback), "FinalizeStoppedScanAfterReconcile must not bulk-delete >64 parent job pins inside the reconcile callback")
+	var handoffStage, handoffPath string
+	Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path FROM scan_runs WHERE job_id=?`, scanActiveProvID).Scan(&handoffStage, &handoffPath)).To(Succeed())
+	Expect(handoffStage).To(Equal("inspect"))
+	Expect(handoffPath).To(Equal("deadline:settle:maint"))
+
+	obsP3.fullParentJobReads = 0
+	obsP3.fullChildJobReads = 0
+	obsP3.boundedPinReleaseSteps = 0
+	obsP3.maxBoundedCancelLimit = 0
+	for step := 0; step < 8; step++ {
+		var st string
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, scanActiveProvID).Scan(&st)).To(Succeed())
+		if st == "complete" {
+			break
+		}
+		Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+		if step == 0 {
+			var pinsAfterSlice1, parentPinsAfterSlice1 int
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childActiveUnkID).Scan(&pinsAfterSlice1)).To(Succeed())
+			Expect(pinsAfterSlice1).To(BeNumerically(">", 0), "first bounded slice must leave remainder beyond 64-unit budget")
+			Expect(pinsAfterSlice1).To(BeNumerically("<", pinsBeforeCallback))
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, scanActiveProvID).Scan(&parentPinsAfterSlice1)).To(Succeed())
+			Expect(parentPinsAfterSlice1).To(Equal(parentPinsBeforeCallback), "parent pins wait until child pin pages drain")
+		}
+		if step == 1 {
+			var parentPinsAfterSlice2 int
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, scanActiveProvID).Scan(&parentPinsAfterSlice2)).To(Succeed())
+			Expect(parentPinsAfterSlice2).To(BeNumerically(">", 0), "second bounded slice must drain remaining child pins and only a bounded partial slice of the 70 parent job pins")
+			Expect(parentPinsAfterSlice2).To(BeNumerically("<", parentPinsBeforeCallback))
+		}
+	}
+	Expect(obsP3.fullParentJobReads).To(Equal(0), "bounded post-reconcile finalization slices must make zero full tx.Job parent reads")
+	Expect(obsP3.fullChildJobReads).To(Equal(0))
+	Expect(obsP3.boundedPinReleaseSteps).To(BeNumerically(">=", 3))
+	Expect(obsP3.maxBoundedCancelLimit).To(BeNumerically("<=", 64))
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childActiveUnkID).Scan(&unkPinsAfterCallback)).To(Succeed())
+	Expect(unkPinsAfterCallback).To(Equal(0), "all pins on reconciled childActiveUnkID must be released across bounded slices")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, scanActiveProvID).Scan(&parentPinsAfterCallback)).To(Succeed())
+	Expect(parentPinsAfterCallback).To(Equal(0), "all 70 parent job pins on scanActiveProvID must be released across bounded deadline:parent:pins slices")
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		_, hasStop, err := app.ScanStopIntent(tx, scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStop).To(BeFalse(), "post-reconcile finalization must clear scan_stop_intent")
+		rFinal, err := tx.ScanRun(scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rFinal.Stage).To(Equal("complete"))
+		Expect(rFinal.Report.BudgetExhausted).To(BeFalse())
+		Expect(rFinal.Report.Semantic.Reason).To(Equal("authority_revoked"))
+		jFinal, err := tx.JobRow(scanActiveProvID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jFinal.State).To(Equal("completed"))
+		return nil
+	})).To(Succeed())
+
+	// Part 3: Verify authoritative scan-level HasUnresolvedScanProviderWork on an independent parent scan
+	// with link-only (parent_id='') scan_policy vs owner_selected generation children (EE-T04-C1-R04),
+	// P-C2-01 (ConfirmStop surfaces parent/stop lookup errors without bulk pin deletion),
+	// and EE-T04-C1-R07 / P-C2-02 (mandatory cutoff/finalize policy audit failure aborts and rolls back child cancel in the same transaction).
+	errChildID := "00000000-0000-4000-8000-000000094351"
+	errScanID := "00000000-0000-4000-8000-000000094350"
+	genLinkOnlyChildID := "00000000-0000-4000-8000-000000094313"
+	genLinkOnlyDraftID := "00000000-0000-4000-8000-000000094314"
+	genLinkOnlyOrphanID := "00000000-0000-4000-8000-000000094323"
+	genOwnerSelChildID := "00000000-0000-4000-8000-000000094315"
+	genOwnerSelDraftID := "00000000-0000-4000-8000-000000094316"
+	genOwnerSelAttID := "00000000-0000-4000-8000-000000094324"
+	findingGenP3ID := "00000000-0000-4000-8000-000000094317"
+	findingGenP3OwnerID := "00000000-0000-4000-8000-000000094318"
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		ver1, _ := tx.Version(v1)
+		docID := ver1.DocumentID
+		obj1, _ := tx.Object(ver1.ManifestSHA)
+		wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+		Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+			ID:        wpActiveProvID,
+			BindingID: "bind-" + wpActiveProvID,
+			Scope:     wpCredScope,
+			Active:    true,
+		})).To(Succeed())
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     wpActiveProvID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "workflow",
+			"project_ids":      []string{projID},
+			"credential_scope": wpCredScope,
+		})
+		trig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-" + errScanID,
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: startedStr,
+			TriggeredAt:    startedStr,
+			Outcome:        "triggered",
+			JobID:          errScanID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                errScanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                errScanID,
+			PrincipalID:          wpActiveProvID,
+			AuthKind:             "workflow",
+			CapturedScope:        wpCredScope,
+			ScheduleTrigger:      trig,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-" + errScanID,
+			EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 2, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			StartedAt:            &startedStr,
+			CapturedAt:           startedStr,
+			UpdatedAt:            startedStr,
+			Report: domain.ScanReport{
+				JobID:           errScanID,
+				ScheduleTrigger: trig,
+				Stage:           "inspect",
+			},
+		}, nil)).To(Succeed())
+		claimedErrScan, err := tx.ClaimJob(errScanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tx.PutJobItem(domain.JobItem{
+			JobID:             errScanID,
+			ItemID:            "item-err",
+			Ordinal:           1,
+			UnitKind:          "page",
+			ProjectID:         projID,
+			DocumentID:        docID,
+			VersionID:         v1,
+			PagePath:          "p001.html",
+			Stage:             "inspect",
+			State:             "pending",
+			AttemptGeneration: claimedErrScan.AttemptGeneration,
+			UpdatedAt:         startedStr,
+		})).To(Succeed())
+
+		// Independent parent errScanID has zero direct maintenance children here.
+		// Attach link-only (ParentID="") scan_policy and owner_selected generation children to errScanID:
+		genScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:     "body",
+			PrincipalID: authSt.OwnerID,
+			AuthEpoch:   authSt.AuthEpoch,
+			ProviderID:  "codex",
+			RequestSHA:  strings.Repeat("d", 64),
+			Target:      json.RawMessage(fmt.Sprintf(`{"action":"generation","project_id":%q,"document_id":%q}`, projID, docID)),
+		})
+		for idx, gSpec := range []struct {
+			jobID, draftID, findingID, admKind string
+		}{
+			{genLinkOnlyChildID, genLinkOnlyDraftID, findingGenP3ID, "scan_policy"},
+			{genOwnerSelChildID, genOwnerSelDraftID, findingGenP3OwnerID, "owner_selected"},
+		} {
+			if err := tx.PutFinding(domain.Finding{
+				ID:                     gSpec.findingID,
+				JobID:                  errScanID,
+				Kind:                   "new_version_proposal",
+				Origin:                 "ai",
+				ProjectID:              projID,
+				DocumentID:             &docID,
+				VersionID:              &v1,
+				Evidence:               json.RawMessage("{}"),
+				EvidenceFingerprint:    fmt.Sprintf("%064d", idx+1),
+				Rationale:              "P3 link-only generation ownership check",
+				Uncertainty:            "Controlled fixture",
+				Proposal:               json.RawMessage(`{"theme":"P3"}`),
+				Status:                 "proposed",
+				ApprovalRequired:       true,
+				AppliedRef:             json.RawMessage("null"),
+				CapturedConfigRevision: cfg.Revision,
+				PermissionsRevision:    pScope.Project.PermissionsRevision,
+				Revision:               1,
+				CreatedAt:              startedStr,
+				UpdatedAt:              startedStr,
+			}); err != nil {
+				return err
+			}
+			if err := tx.CreateJob(domain.Job{
+				ID:                gSpec.jobID,
+				Kind:              "generation",
+				ParentID:          "",
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             genScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}); err != nil {
+				return err
+			}
+			proposedVer := fmt.Sprintf("00000000-0000-4000-8000-00000009438%d", idx+1)
+			if err := tx.CreateDraft(domain.Draft{
+				ID:                  gSpec.draftID,
+				ProjectID:           projID,
+				DocumentID:          &docID,
+				BaseVersionID:       &v1,
+				AllocatedDocumentID: docID,
+				ProposedVersionID:   proposedVer,
+				JobID:               gSpec.jobID,
+				State:               "preparing",
+				Intent:              "draft",
+				CreatedAt:           startedStr,
+				Lineage: &domain.DraftLineage{
+					FindingID:   gSpec.findingID,
+					RootDraftID: gSpec.draftID,
+				},
+			}); err != nil {
+				return err
+			}
+			if err := tx.CreateGenerationIntent(domain.GenerationIntent{
+				JobID:               gSpec.jobID,
+				ProjectID:           projID,
+				DocumentID:          &docID,
+				BaseVersionID:       &v1,
+				AllocatedDocumentID: docID,
+				VersionID:           proposedVer,
+				DraftID:             gSpec.draftID,
+				Intent:              "draft",
+				RequestHash:         strings.Repeat("d", 64),
+			}); err != nil {
+				return err
+			}
+			if err := tx.CreateGenerationLink(domain.GenerationLink{
+				JobID:           gSpec.jobID,
+				DraftID:         gSpec.draftID,
+				RootDraftID:     gSpec.draftID,
+				FindingID:       gSpec.findingID,
+				FindingRevision: 1,
+				ScanJobID:       errScanID,
+				AdmissionKind:   gSpec.admKind,
+			}); err != nil {
+				return err
+			}
+			_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='cancelled',cancel_requested=1 WHERE job_id=?`, gSpec.jobID)
+		}
+		// 1) With an outcome_unknown attempt ONLY on the owner_selected generation child, scan-level HasUnresolvedScanProviderWork must be FALSE!
+		if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'outcome_unknown',?,?,1,'transport_unknown')`,
+			genOwnerSelAttID, genOwnerSelChildID, lib.RuntimeGeneration, strings.Repeat("d", 64)); err != nil {
+			return err
+		}
+		hasUnresOwnerOnly, err := app.HasUnresolvedScanProviderWork(tx, errScanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasUnresOwnerOnly).To(BeFalse(), "owner_selected generation unknown attempt must be excluded from scan-level HasUnresolvedScanProviderWork")
+
+		// 2) Now insert a terminal orphan with conflicting_prior_fact object on the link-only (ParentID="") scan_policy generation child:
+		// scan-level HasUnresolvedScanProviderWork on errScanID must become TRUE!
+		conflictOrphanJSON := fmt.Sprintf(`{"attempt_id":%q,"job_id":%q,"attempt_generation":1,"state":"failed","reason":"provider_failed","request_sha256":%q,"may_have_dispatched":true,"conflicting_prior_fact":{"state":"completed","result_hash":%q}}`,
+			genLinkOnlyOrphanID, genLinkOnlyChildID, strings.Repeat("d", 64), sharedHash)
+		if err := wt.exec(`INSERT INTO provider_orphans(attempt_id,request_sha256,state,value) VALUES(?,?,'failed',?)`,
+			genLinkOnlyOrphanID, strings.Repeat("d", 64), conflictOrphanJSON); err != nil {
+			return err
+		}
+		hasUnresScanLinkOnly, err := app.HasUnresolvedScanProviderWork(tx, errScanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasUnresScanLinkOnly).To(BeTrue(), "link-only (ParentID='') scan_policy generation child with terminal conflicting_prior_fact orphan must make scan-level HasUnresolvedScanProviderWork true")
+
+		// 3) Resolve the conflict on genLinkOnlyOrphanID while genOwnerSelChildID's unknown attempt remains:
+		// scan-level HasUnresolvedScanProviderWork on errScanID must return to FALSE!
+		resolvedOrphanJSON := fmt.Sprintf(`{"attempt_id":%q,"job_id":%q,"attempt_generation":1,"state":"failed","reason":"provider_failed","request_sha256":%q,"may_have_dispatched":true}`,
+			genLinkOnlyOrphanID, genLinkOnlyChildID, strings.Repeat("d", 64))
+		if err := wt.exec(`UPDATE provider_orphans SET value=? WHERE attempt_id=?`, resolvedOrphanJSON, genLinkOnlyOrphanID); err != nil {
+			return err
+		}
+		hasUnresScanAfterResolve, err := app.HasUnresolvedScanProviderWork(tx, errScanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasUnresScanAfterResolve).To(BeFalse())
+
+		// Seed >64 canonical generation-input:<jobID>:<hash> pins, 2 job-input: pins, 2 owner_kind='job' pins,
+		// and 1 protected provider_attempt :result pin on paused link-only scan_policy genLinkOnlyChildID,
+		// plus 1 generation-input: pin on owner_selected genOwnerSelChildID (which must remain untouched).
+		genLinkOnlySavedAttID := "00000000-0000-4000-8000-000000094325"
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='paused',cancel_requested=1,error='cancelled' WHERE job_id=?`, genLinkOnlyChildID)
+		if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,result_hash,may_have_dispatched,reason) VALUES(?,?,1,1,'result_saved',?,?,?,1,'')`,
+			genLinkOnlySavedAttID, genLinkOnlyChildID, lib.RuntimeGeneration, strings.Repeat("d", 64), sharedHash); err != nil {
+			return err
+		}
+		if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+			genLinkOnlySavedAttID+":result", "provider_attempt", genLinkOnlySavedAttID, sharedHash); err != nil {
+			return err
+		}
+		for pIdx := 1; pIdx <= 2; pIdx++ {
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?),(?,?,?,?)`,
+				fmt.Sprintf("job-input:%s:read-gen-%03d:%s", genLinkOnlyChildID, pIdx, sharedHash), "job_input", genLinkOnlyChildID, sharedHash,
+				fmt.Sprintf("generation-manifest:%s:pin-%03d:%s", genLinkOnlyChildID, pIdx, sharedHash), "job", genLinkOnlyChildID, sharedHash,
+			); err != nil {
+				return err
+			}
+		}
+		for pIdx := 1; pIdx <= 70; pIdx++ {
+			pinHash := fmt.Sprintf("%064x", pIdx)
+			if err := tx.PutDurableObject(domain.Object{Hash: pinHash, Size: 16, State: "ready"}); err != nil {
+				return err
+			}
+			if err := tx.AcquirePin(domain.Pin{
+				ID:      "generation-input:" + genLinkOnlyChildID + ":" + pinHash,
+				Kind:    "job_input",
+				OwnerID: genLinkOnlyChildID,
+				Hash:    pinHash,
+			}); err != nil {
+				return err
+			}
+		}
+		if err := tx.AcquirePin(domain.Pin{
+			ID:      "generation-input:" + genOwnerSelChildID + ":" + sharedHash,
+			Kind:    "job_input",
+			OwnerID: genOwnerSelChildID,
+			Hash:    sharedHash,
+		}); err != nil {
+			return err
+		}
+
+		cScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:         "body",
+			PrincipalID:     wpActiveProvID,
+			AuthEpoch:       authSt.AuthEpoch,
+			CredentialScope: wpCredScope,
+			ProviderID:      "codex",
+			TargetSetID:     "ts-p3",
+			RequestSHA:      strings.Repeat("e", 64),
+			Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-err"}`, projID, ver1.DocumentID, v1, errScanID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: "{}",
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:  errScanID,
+					ItemID:     "item-err",
+					UnitKind:   "page",
+					ProjectID:  projID,
+					DocumentID: ver1.DocumentID,
+					VersionID:  v1,
+					SourceMode: "pinned",
+					Explanations: []domain.MaintenanceExplanation{{
+						Role:       "focal",
+						ProjectID:  projID,
+						DocumentID: ver1.DocumentID,
+						VersionID:  v1,
+						ObjectHash: obj1.Hash,
+						Size:       obj1.Size,
+					}},
+				},
+			},
+		})
+		Expect(tx.CreateJob(domain.Job{
+			ID:                errChildID,
+			Kind:              "maintenance",
+			ParentID:          errScanID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             cScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		if err := wt.exec(`INSERT INTO maintenance_intents(job_id,scan_job_id,item_id,value) VALUES(?,?,?,?)`,
+			errChildID, errScanID, "item-err", jsonBytes(domain.MaintenanceIntent{JobID: errChildID, ScanJobID: errScanID, ItemID: "item-err", ProjectID: projID, DocumentID: docID, VersionID: v1, AdmissionReady: true})); err != nil {
+			return err
+		}
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='cancelling',cancel_requested=1,attempt_generation=2 WHERE job_id=?`, errChildID)
+		errChildOrphanID := "00000000-0000-4000-8000-000000094352"
+		orphanInputs := make([]map[string]any, 0, 70)
+		for pIdx := 1; pIdx <= 70; pIdx++ {
+			rid := fmt.Sprintf("read-p3-orph-%03d", pIdx)
+			orphanInputs = append(orphanInputs, map[string]any{
+				"attempt_id":   errChildOrphanID,
+				"read_id":      rid,
+				"content_hash": sharedHash,
+			})
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("provider-orphan:%s:%s:%s", errChildOrphanID, rid, sharedHash), "provider_orphan", errChildOrphanID, sharedHash); err != nil {
+				return err
+			}
+		}
+		if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+			"provider-orphan:"+errChildOrphanID+":result:"+sharedHash, "provider_orphan", errChildOrphanID, sharedHash); err != nil {
+			return err
+		}
+		errOrphanFactBytes, _ := json.Marshal(map[string]any{
+			"attempt_id":          errChildOrphanID,
+			"job_id":              errChildID,
+			"principal_id":        wpActiveProvID,
+			"request_sha256":      strings.Repeat("e", 64),
+			"state":               "failed",
+			"reason":              "provider_unavailable",
+			"may_have_dispatched": true,
+			"resolution_job_id":   "res-err-p3",
+			"resolution": map[string]any{
+				"job_id":         "res-err-p3",
+				"state":          "completed",
+				"kind":           "provider_reconciliation",
+				"principal_id":   wpActiveProvID,
+				"request_sha256": strings.Repeat("e", 64),
+				"attempt_id":     errChildOrphanID,
+				"outcome":        "failed",
+				"completed_at":   startedStr,
+			},
+			"inputs": orphanInputs,
+		})
+		if err := wt.exec(`INSERT INTO provider_orphans(attempt_id,request_sha256,state,value) VALUES(?,?,'failed',?)`,
+			errChildOrphanID, strings.Repeat("e", 64), errOrphanFactBytes); err != nil {
+			return err
+		}
+		// Inject corrupt scan_stop_intent JSON on errScanID: ConfirmStop(errChildID, 2) must surface the error and never fall through to bulk pin delete!
+		if err := wt.exec(`INSERT INTO resource_revisions(resource_kind,resource_id,revision,value) VALUES(?,?,1,'{corrupt-json')`,
+			app.ScanStopIntentResourceKind, errScanID); err != nil {
+			return err
+		}
+		stopErr := tx.ConfirmStop(errChildID, 2)
+		Expect(stopErr).To(HaveOccurred(), "ConfirmStop must return scan_stop_intent lookup error instead of falling through to generic bulk pin delete")
+		var remOrphPins int
+		Expect(wt.tx.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_orphan' AND owner_id=? AND pin_id NOT LIKE '%:result:%'`, errChildOrphanID).Scan(&remOrphPins)).To(Succeed())
+		Expect(remOrphPins).To(Equal(70), "all 70 child orphan input pins must remain intact when ConfirmStop aborts on lookup error")
+
+		// Repair scan_stop_intent and verify ConfirmStop pauses errChildID with all 70 orphan input pins preserved.
+		Expect(app.ClearScanStopIntent(tx, errScanID)).To(Succeed())
+		Expect(app.PutScanStopIntent(tx, errScanID, domain.ScanStopIntent{
+			Reason:          "authority_revoked",
+			OwnerGeneration: 2,
+			Phase:           "deadline:children",
+			ConfigRevision:  cfg.Revision,
+			TriggeredAt:     startedStr,
+		})).To(Succeed())
+		Expect(tx.ConfirmStop(errChildID, 2)).To(Succeed())
+		cAfter, err := tx.JobRow(errChildID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cAfter.State).To(Equal("paused"))
+		Expect(wt.tx.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_orphan' AND owner_id=? AND pin_id NOT LIKE '%:result:%'`, errChildOrphanID).Scan(&remOrphPins)).To(Succeed())
+		Expect(remOrphPins).To(Equal(70))
+
+		// Verify FinalizeStoppedScanAfterReconcile counts provider_orphan input pins on paused children (P-C2-01):
+		// even with 0 job_input pins and 0 parent job pins, >64 settled provider_orphan input pins on paused errChildID
+		// must bypass the fast path and hand off to bounded deadline slices while preserving the protected :result: pin!
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE scan_runs SET stage='complete',started_at=NULL WHERE job_id=?`, errScanID)
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='paused',error='outcome_unknown' WHERE job_id=?`, errScanID)
+		Expect(app.FinalizeStoppedScanAfterReconcile(tx, errScanID, claimedErrScan.AttemptGeneration)).To(Succeed())
+		Expect(wt.tx.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_orphan' AND owner_id=? AND pin_id NOT LIKE '%:result:%'`, errChildOrphanID).Scan(&remOrphPins)).To(Succeed())
+		Expect(remOrphPins).To(Equal(70), "FinalizeStoppedScanAfterReconcile must hand off >64 child provider_orphan input pins to bounded slices instead of bulk deleting them")
+
+		// Verify mandatory audit error propagation (EE-T04-C1-R07, P-C2-02):
+		// PersistScanPolicyAudit with nil PolicyAudit must fail, and RecordScanPolicyAuditWithConfig with invalid non-empty config JSON must return an error.
+		runErr, err := tx.ScanRun(errScanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runErr.Stage).To(Equal("inspect"))
+		Expect(runErr.EnumAfterPath).To(Equal("deadline:settle:maint"))
+		runNilAudit := runErr
+		runNilAudit.Report.PolicyAudit = nil
+		Expect(app.PersistScanPolicyAudit(tx, runNilAudit)).To(MatchError(domain.ErrInvalidTarget))
+		badCfg := domain.Configuration{Revision: cfg.Revision, Value: []byte(`{invalid-config`)}
+		Expect(app.RecordScanPolicyAuditWithConfig(tx, badCfg, &runErr, "active_provider_authority_cutoff", projID)).To(HaveOccurred())
+		return nil
+	})).To(Succeed())
+
+	errChildOrphanID := "00000000-0000-4000-8000-000000094352"
+	genLinkOnlySavedAttID := "00000000-0000-4000-8000-000000094325"
+	// Verify legacy persisted j| and o| subcursors on genLinkOnlyChildID transition cleanly into the new final g| stage:
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		nextSubJ, doneJ, usedJ, err := wt.StepScanChildSettleAndReleasePins(genLinkOnlyChildID, "j|", 3)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doneJ).To(BeFalse())
+		Expect(usedJ).To(Equal(3), "2 job-input: pins + 1 owner_kind='job' pin must consume 3 budget units and pause at o|")
+		Expect(nextSubJ).To(HavePrefix("o|generation-manifest:"))
+
+		nextSubO, doneO, usedO, err := wt.StepScanChildSettleAndReleasePins(genLinkOnlyChildID, nextSubJ, 3)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(doneO).To(BeFalse())
+		Expect(usedO).To(Equal(3), "remaining 1 owner_kind='job' pin + first 2 generation-input: pins must fall through from o| into g|")
+		Expect(nextSubO).To(HavePrefix("g|generation-input:" + genLinkOnlyChildID + ":"))
+		return nil
+	})).To(Succeed())
+
+	var genPinsBeforeTurn1 int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, genLinkOnlyChildID).Scan(&genPinsBeforeTurn1)).To(Succeed())
+	Expect(genPinsBeforeTurn1).To(Equal(68))
+
+	// Turn 1 of PollScanDeadlines on errScanID advances into deadline:settle:gen, releases <=64 generation-input: pins,
+	// and persists an active g| subcursor with a positive remaining generation-input: pin count.
+	Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+	var errStageTurn1, errPathTurn1, errRegionTurn1 string
+	var genPinsAfterTurn1 int
+	Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path,enum_after_region FROM scan_runs WHERE job_id=?`, errScanID).Scan(&errStageTurn1, &errPathTurn1, &errRegionTurn1)).To(Succeed())
+	Expect(errStageTurn1).To(Equal("inspect"))
+	Expect(errPathTurn1).To(Equal("deadline:settle:gen"))
+	Expect(errRegionTurn1).To(ContainSubstring("\x00" + genLinkOnlyChildID + "\x00g|generation-input:" + genLinkOnlyChildID + ":"))
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, genLinkOnlyChildID).Scan(&genPinsAfterTurn1)).To(Succeed())
+	Expect(genPinsAfterTurn1).To(BeNumerically(">", 0), "Turn 1 must leave positive remaining generation-input: pins under the 64-unit turn budget")
+	Expect(genPinsBeforeTurn1-genPinsAfterTurn1).To(BeNumerically("<=", 64), "Turn 1 must release at most 64 generation-input: pins")
+
+	// Physical Close/openStore on the same profile while deadline:settle:gen is persisted at g|, then resume remaining g| and orphan slices!
+	Expect(s.Close()).To(Succeed())
+	s = openStore(GinkgoT(), w, nil)
+	obsP3.Store = s
+	wkr.Store = obsP3
+	auth.Store = s
+	coord.Bytes = providerContinuationFixtureBytes{providerFixtureBytes{s}}
+
+	for step := 0; step < 8; step++ {
+		var st string
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, errScanID).Scan(&st)).To(Succeed())
+		if st == "complete" {
+			break
+		}
+		Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+	}
+	var finalOrphInputPins, finalOrphResultPins int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_orphan' AND owner_id=? AND pin_id NOT LIKE '%:result:%'`, errChildOrphanID).Scan(&finalOrphInputPins)).To(Succeed())
+	Expect(finalOrphInputPins).To(Equal(0), "all 70 settled provider_orphan input pins must be drained across bounded deadline turns")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_orphan' AND owner_id=? AND pin_id LIKE '%:result:%'`, errChildOrphanID).Scan(&finalOrphResultPins)).To(Succeed())
+	Expect(finalOrphResultPins).To(Equal(1), "protected provider_orphan :result: pin must be retained")
+
+	var finalGenInputPins, finalGenOwnerPins, finalGenResultPins, finalOwnerSelGenPins int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, genLinkOnlyChildID).Scan(&finalGenInputPins)).To(Succeed())
+	Expect(finalGenInputPins).To(Equal(0), "all 70 generation-input: and 2 job-input: pins on scan_policy generation child must be drained across bounded deadline:settle:gen turns")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, genLinkOnlyChildID).Scan(&finalGenOwnerPins)).To(Succeed())
+	Expect(finalGenOwnerPins).To(Equal(0), "all owner_kind='job' pins on scan_policy generation child must be drained")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=? AND pin_id=?`, genLinkOnlySavedAttID, genLinkOnlySavedAttID+":result").Scan(&finalGenResultPins)).To(Succeed())
+	Expect(finalGenResultPins).To(Equal(1), "protected provider_attempt :result pin on scan_policy generation child must be retained")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, genOwnerSelChildID).Scan(&finalOwnerSelGenPins)).To(Succeed())
+	Expect(finalOwnerSelGenPins).To(Equal(1), "owner_selected generation-input: pin must remain untouched by scan stop cleanup")
+	var genChildState, genChildErr string
+	Expect(s.db.QueryRowContext(ctx, `SELECT state,error FROM jobs WHERE job_id=?`, genLinkOnlyChildID).Scan(&genChildState, &genChildErr)).To(Succeed())
+	Expect(genChildState).To(Equal("cancelled"))
+	Expect(genChildErr).To(Equal("authority_revoked"))
+
+	// Part 4 (Seam 1 - EE-T04-C1-R04-RETAINED-NOPIN-FAST-FALLTHROUGH):
+	// Small-pin typed last reconcile callback with >64 real terminal no-pin provider_orphans history records
+	// must NOT enter generic releaseProviderInputs / fast bulk settlement; it must pause the child with exact typed stop cause,
+	// re-enter the durable cleanup cursor (deadline:settle:maint -> deadline:orphans:release -> deadline:parent:pins),
+	// page the >64 no-pin orphan records across multiple bounded PollScanDeadlines turns, and finalize the parent scan!
+	noPinHistScanID := "00000000-0000-4000-8000-000000094360"
+	noPinHistChildID := "00000000-0000-4000-8000-000000094361"
+	noPinHistUnkAttID := "00000000-0000-4000-8000-000000094362"
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		ver1, _ := tx.Version(v1)
+		docID := ver1.DocumentID
+		obj1, _ := tx.Object(ver1.ManifestSHA)
+		wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     wpActiveProvID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "workflow",
+			"project_ids":      []string{projID},
+			"credential_scope": wpCredScope,
+		})
+		trig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-" + noPinHistScanID,
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: startedStr,
+			TriggeredAt:    startedStr,
+			Outcome:        "triggered",
+			JobID:          noPinHistScanID,
+		}
+		if err := tx.CreateJob(domain.Job{
+			ID:                noPinHistScanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		}); err != nil {
+			return err
+		}
+		if err := tx.CreateScanRun(domain.ScanRun{
+			JobID:                noPinHistScanID,
+			PrincipalID:          wpActiveProvID,
+			AuthKind:             "workflow",
+			CapturedScope:        wpCredScope,
+			ScheduleTrigger:      trig,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-" + noPinHistScanID,
+			EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 2, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "complete",
+			EnumerationComplete:  true,
+			CapturedAt:           startedStr,
+			UpdatedAt:            startedStr,
+			Report: domain.ScanReport{
+				JobID:           noPinHistScanID,
+				ScheduleTrigger: trig,
+				Stage:           "complete",
+			},
+		}, nil); err != nil {
+			return err
+		}
+		_, err := tx.ClaimJob(noPinHistScanID)
+		if err != nil {
+			return err
+		}
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='paused',cancel_requested=1,error='outcome_unknown' WHERE job_id=?`, noPinHistScanID)
+		if err := app.PutScanStopIntent(tx, noPinHistScanID, domain.ScanStopIntent{
+			Reason:          "authority_revoked",
+			OwnerGeneration: 2,
+			Phase:           "deadline:children",
+			ConfigRevision:  cfg.Revision,
+			TriggeredAt:     startedStr,
+		}); err != nil {
+			return err
+		}
+		// Seed only 2 parent pins (<= 64) and 0 child pins!
+		for pIdx := 1; pIdx <= 2; pIdx++ {
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("job-parent:%s:small-%03d:%s", noPinHistScanID, pIdx, sharedHash), "job", noPinHistScanID, sharedHash); err != nil {
+				return err
+			}
+		}
+		cScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:         "body",
+			PrincipalID:     wpActiveProvID,
+			AuthEpoch:       authSt.AuthEpoch,
+			CredentialScope: wpCredScope,
+			ProviderID:      "codex",
+			TargetSetID:     "ts-p3",
+			RequestSHA:      strings.Repeat("f", 64),
+			Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-nopin"}`, projID, docID, v1, noPinHistScanID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: "{}",
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:  noPinHistScanID,
+					ItemID:     "item-nopin",
+					UnitKind:   "page",
+					ProjectID:  projID,
+					DocumentID: docID,
+					VersionID:  v1,
+					SourceMode: "pinned",
+					Explanations: []domain.MaintenanceExplanation{{
+						Role:       "focal",
+						ProjectID:  projID,
+						DocumentID: docID,
+						VersionID:  v1,
+						ObjectHash: obj1.Hash,
+						Size:       obj1.Size,
+					}},
+				},
+			},
+		})
+		if err := tx.CreateJob(domain.Job{
+			ID:                noPinHistChildID,
+			Kind:              "maintenance",
+			ParentID:          noPinHistScanID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             cScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		}); err != nil {
+			return err
+		}
+		if err := wt.exec(`INSERT INTO maintenance_intents(job_id,scan_job_id,item_id,value) VALUES(?,?,?,?)`,
+			noPinHistChildID, noPinHistScanID, "item-nopin", jsonBytes(domain.MaintenanceIntent{JobID: noPinHistChildID, ScanJobID: noPinHistScanID, ItemID: "item-nopin", ProjectID: projID, DocumentID: docID, VersionID: v1, AdmissionReady: true})); err != nil {
+			return err
+		}
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='paused',cancel_requested=1,attempt_generation=1,error='outcome_unknown' WHERE job_id=?`, noPinHistChildID)
+		if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,may_have_dispatched,reason) VALUES(?,?,1,1,'outcome_unknown',?,?,'req-nopin-p3','sess-nopin-p3',1,'transport_unknown')`,
+			noPinHistUnkAttID, noPinHistChildID, lib.RuntimeGeneration, strings.Repeat("f", 64)); err != nil {
+			return err
+		}
+		// Seed 70 settled terminal no-pin provider_orphans history rows on noPinHistChildID!
+		for oIdx := 1; oIdx <= 70; oIdx++ {
+			oid := fmt.Sprintf("00000000-0000-4000-8000-0000000946%02d", oIdx)
+			oBytes, _ := json.Marshal(map[string]any{
+				"attempt_id":          oid,
+				"job_id":              noPinHistChildID,
+				"principal_id":        wpActiveProvID,
+				"request_sha256":      strings.Repeat("f", 64),
+				"state":               "failed",
+				"reason":              "provider_unavailable",
+				"may_have_dispatched": true,
+			})
+			if err := wt.exec(`INSERT INTO provider_orphans(attempt_id,request_sha256,state,value) VALUES(?,?,'failed',?)`,
+				oid, strings.Repeat("f", 64), oBytes); err != nil {
+				return err
+			}
+		}
+		jParent, err := tx.JobRow(noPinHistScanID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ResumeProviderJob(noPinHistScanID, jParent.AttemptGeneration, "reconcile_only")
+		return err
+	})).To(Succeed())
+
+	Expect(coord.Process(ctx, noPinHistChildID)).To(Succeed())
+	var noPinStageAfterCallback, noPinPathAfterCallback, noPinChildStateAfterCallback, noPinChildErrAfterCallback string
+	var noPinParentPinsAfterCallback int
+	Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path FROM scan_runs WHERE job_id=?`, noPinHistScanID).Scan(&noPinStageAfterCallback, &noPinPathAfterCallback)).To(Succeed())
+	Expect(noPinStageAfterCallback).To(Equal("inspect"), "small-pin typed last callback with >64 no-pin orphan history must re-enter durable cleanup cursor instead of fast bulk settlement")
+	Expect(noPinPathAfterCallback).To(Equal("deadline:settle:maint"))
+	Expect(s.db.QueryRowContext(ctx, `SELECT state,error FROM jobs WHERE job_id=?`, noPinHistChildID).Scan(&noPinChildStateAfterCallback, &noPinChildErrAfterCallback)).To(Succeed())
+	Expect(noPinChildStateAfterCallback).To(Equal("paused"))
+	Expect(noPinChildErrAfterCallback).To(Equal("authority_revoked"))
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, noPinHistScanID).Scan(&noPinParentPinsAfterCallback)).To(Succeed())
+	Expect(noPinParentPinsAfterCallback).To(Equal(2))
+
+	// Turn 1 of PollScanDeadlines settles noPinHistChildID to cancelled (preserving error="authority_revoked")
+	// and pages only <=64 of the 70 no-pin provider_orphans records in deadline:orphans:release!
+	Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+	var noPinStageTurn1, noPinPathTurn1, noPinRegionTurn1 string
+	Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path,enum_after_region FROM scan_runs WHERE job_id=?`, noPinHistScanID).Scan(&noPinStageTurn1, &noPinPathTurn1, &noPinRegionTurn1)).To(Succeed())
+	Expect(noPinStageTurn1).To(Equal("inspect"), "70 no-pin provider_orphans rows must require a second bounded PollScanDeadlines turn")
+	Expect(noPinPathTurn1).To(Equal("deadline:orphans:release"))
+	Expect(noPinRegionTurn1).NotTo(BeEmpty())
+	Expect(s.db.QueryRowContext(ctx, `SELECT state,error FROM jobs WHERE job_id=?`, noPinHistChildID).Scan(&noPinChildStateAfterCallback, &noPinChildErrAfterCallback)).To(Succeed())
+	Expect(noPinChildStateAfterCallback).To(Equal("cancelled"))
+	Expect(noPinChildErrAfterCallback).To(Equal("authority_revoked"))
+
+	// Turn 2 finishes deadline:orphans:release -> deadline:holds:cleanup -> deadline:parent:pins and finalizes noPinHistScanID!
+	for step := 0; step < 4; step++ {
+		var st string
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, noPinHistScanID).Scan(&st)).To(Succeed())
+		if st == "complete" {
+			break
+		}
+		Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+	}
+	var noPinFinalStage, noPinFinalParentState string
+	var noPinFinalParentPins int
+	Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, noPinHistScanID).Scan(&noPinFinalStage)).To(Succeed())
+	Expect(noPinFinalStage).To(Equal("complete"))
+	Expect(s.db.QueryRowContext(ctx, `SELECT state FROM jobs WHERE job_id=?`, noPinHistScanID).Scan(&noPinFinalParentState)).To(Succeed())
+	Expect(noPinFinalParentState).To(Equal("completed"), "authority_revoked stop cause yields completed parent scan even with CancelRequested=1")
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, noPinHistScanID).Scan(&noPinFinalParentPins)).To(Succeed())
+	Expect(noPinFinalParentPins).To(Equal(0))
+
+	// Part 5 (Seam 2 - EE-T04-C1-R04-TYPED-TERMINAL-RECOVERY-PINS):
+	// A completed child job on a stop-fenced scheduled scan that also has an earlier outcome_unknown attempt (reconciled via reconcile_only)
+	// must:
+	// 1) retain all execution input pins while the earlier attempt is still outcome_unknown,
+	// 2) wake the stop-fenced parent scan atomically from CompleteProviderReconciliation in both normal active status-only reconciliation
+	//    and the crash-recovery alias (where the attempt is already settled while provider_reconcile_intents is pending), and
+	// 3) release all execution input pins across bounded PollScanDeadlines slices without mutating the child's completed state/result/error or :result pin!
+	runTerminalChildReconcileCase := func(scanCaseID, childCaseID, unkAttCaseID, savedAttCaseID string, crashRecoveryAlias bool) {
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			wt := tx.(*writeTx)
+			authSt, _ := tx.AuthState()
+			lib, _ := tx.Library()
+			cfg, _ := tx.Configuration()
+			pScope, _ := tx.Scope(projID)
+			ver1, _ := tx.Version(v1)
+			docID := ver1.DocumentID
+			obj1, _ := tx.Object(ver1.ManifestSHA)
+			wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+			jScope, _ := json.Marshal(map[string]any{
+				"principal_id":     wpActiveProvID,
+				"auth_epoch":       authSt.AuthEpoch,
+				"auth_kind":        "workflow",
+				"project_ids":      []string{projID},
+				"credential_scope": wpCredScope,
+			})
+			trig := &domain.ScheduleTriggerReport{
+				OccurrenceID:   "occ-" + scanCaseID,
+				ScheduleKey:    "library",
+				ConfigRevision: cfg.Revision,
+				ScheduledDueAt: startedStr,
+				TriggeredAt:    startedStr,
+				Outcome:        "triggered",
+				JobID:          scanCaseID,
+			}
+			if err := tx.CreateJob(domain.Job{
+				ID:                scanCaseID,
+				Kind:              "scan",
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             jScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}); err != nil {
+				return err
+			}
+			if err := tx.CreateScanRun(domain.ScanRun{
+				JobID:                scanCaseID,
+				PrincipalID:          wpActiveProvID,
+				AuthKind:             "workflow",
+				CapturedScope:        wpCredScope,
+				ScheduleTrigger:      trig,
+				RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+				ScopeHash:            "hash-" + scanCaseID,
+				EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 2, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+				ConfigRevision:       cfg.Revision,
+				PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+				Stage:                "complete",
+				EnumerationComplete:  true,
+				CapturedAt:           startedStr,
+				UpdatedAt:            startedStr,
+				Report: domain.ScanReport{
+					JobID:           scanCaseID,
+					ScheduleTrigger: trig,
+					Stage:           "complete",
+				},
+			}, nil); err != nil {
+				return err
+			}
+			if _, err := tx.ClaimJob(scanCaseID); err != nil {
+				return err
+			}
+			_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='paused',cancel_requested=1,error='outcome_unknown' WHERE job_id=?`, scanCaseID)
+			if err := app.PutScanStopIntent(tx, scanCaseID, domain.ScanStopIntent{
+				Reason:          "authority_revoked",
+				OwnerGeneration: 2,
+				Phase:           "deadline:children",
+				ConfigRevision:  cfg.Revision,
+				TriggeredAt:     startedStr,
+			}); err != nil {
+				return err
+			}
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:         "body",
+				PrincipalID:     wpActiveProvID,
+				AuthEpoch:       authSt.AuthEpoch,
+				CredentialScope: wpCredScope,
+				ProviderID:      "codex",
+				TargetSetID:     "ts-p3-term",
+				RequestSHA:      strings.Repeat("a", 64),
+				Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-term"}`, projID, docID, v1, scanCaseID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: "{}",
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:  scanCaseID,
+						ItemID:     "item-term",
+						UnitKind:   "page",
+						ProjectID:  projID,
+						DocumentID: docID,
+						VersionID:  v1,
+						SourceMode: "pinned",
+						Explanations: []domain.MaintenanceExplanation{{
+							Role:       "focal",
+							ProjectID:  projID,
+							DocumentID: docID,
+							VersionID:  v1,
+							ObjectHash: obj1.Hash,
+							Size:       obj1.Size,
+						}},
+					},
+				},
+			})
+			if err := tx.CreateJob(domain.Job{
+				ID:                childCaseID,
+				Kind:              "maintenance",
+				ParentID:          scanCaseID,
+				State:             "queued",
+				AttemptGeneration: 2,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}); err != nil {
+				return err
+			}
+			if err := wt.exec(`INSERT INTO maintenance_intents(job_id,scan_job_id,item_id,value) VALUES(?,?,?,?)`,
+				childCaseID, scanCaseID, "item-term", jsonBytes(domain.MaintenanceIntent{JobID: childCaseID, ScanJobID: scanCaseID, ItemID: "item-term", ProjectID: projID, DocumentID: docID, VersionID: v1, AdmissionReady: true})); err != nil {
+				return err
+			}
+			_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='completed',attempt_generation=2,error='',result=? WHERE job_id=?`, []byte(`{"applied":true}`), childCaseID)
+			if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,may_have_dispatched,reason) VALUES(?,?,1,1,'outcome_unknown',?,?,'req-term-unk','sess-term-unk',1,'transport_unknown')`,
+				unkAttCaseID, childCaseID, lib.RuntimeGeneration, strings.Repeat("a", 64)); err != nil {
+				return err
+			}
+			if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,result_hash,may_have_dispatched,reason) VALUES(?,?,2,2,'result_saved',?,?,'req-term-ok','sess-term-ok',?,1,'')`,
+				savedAttCaseID, childCaseID, lib.RuntimeGeneration, strings.Repeat("a", 64), sharedHash); err != nil {
+				return err
+			}
+			// Seed 70 job_input pins, 1 provider_attempt input pin on attempt 1, and 1 protected :result pin on attempt 2!
+			for pIdx := 1; pIdx <= 70; pIdx++ {
+				if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+					fmt.Sprintf("job-input:%s:read-term-%03d:%s", childCaseID, pIdx, sharedHash), "job_input", childCaseID, sharedHash); err != nil {
+					return err
+				}
+			}
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				unkAttCaseID+":input:001", "provider_attempt", unkAttCaseID, sharedHash); err != nil {
+				return err
+			}
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				savedAttCaseID+":result", "provider_attempt", savedAttCaseID, sharedHash); err != nil {
+				return err
+			}
+
+			// While unkAttCaseID is still outcome_unknown, StepScanChildSettleAndReleasePins must protect and retain all pins!
+			nextSub, done, _, err := wt.StepScanChildSettleAndReleasePins(childCaseID, "", 64)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(done).To(BeTrue())
+			Expect(nextSub).To(BeEmpty())
+			var remJobInputPins int
+			Expect(wt.tx.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childCaseID).Scan(&remJobInputPins)).To(Succeed())
+			Expect(remJobInputPins).To(Equal(70), "completed child with unresolved prior attempt must retain all execution input pins before reconciliation")
+
+			jParent, err := tx.JobRow(scanCaseID)
+			if err != nil {
+				return err
+			}
+			if _, err := tx.ResumeProviderJob(scanCaseID, jParent.AttemptGeneration, "reconcile_only"); err != nil {
+				return err
+			}
+			if crashRecoveryAlias {
+				// Simulate the crash window where ObserveProviderAttempt already settled the attempt in an earlier tx
+				// while provider_reconcile_intents remained pending before restart/process recovery!
+				if err := wt.exec(`UPDATE provider_attempts SET state='cancelled',reason='cancel_confirmed' WHERE attempt_id=?`, unkAttCaseID); err != nil {
+					return err
+				}
+			}
+			return nil
+		})).To(Succeed())
+
+		recDriver.executeEntries = 0
+		recDriver.reconcileCalls = 0
+		Expect(coord.Process(ctx, childCaseID)).To(Succeed())
+		Expect(recDriver.executeEntries).To(Equal(0))
+		if crashRecoveryAlias {
+			Expect(recDriver.reconcileCalls).To(Equal(0), "crash-recovery alias with already-settled attempt must complete reconciliation directly without calling Driver.Reconcile")
+		} else {
+			Expect(recDriver.reconcileCalls).To(Equal(1))
+		}
+
+		// CompleteProviderReconciliation must have atomically woken the stop-fenced parent scan into deadline:settle:maint!
+		var termStageAfter, termPathAfter string
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path FROM scan_runs WHERE job_id=?`, scanCaseID).Scan(&termStageAfter, &termPathAfter)).To(Succeed())
+		Expect(termStageAfter).To(Equal("inspect"))
+		Expect(termPathAfter).To(Equal("deadline:settle:maint"))
+
+		for step := 0; step < 6; step++ {
+			var st string
+			Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, scanCaseID).Scan(&st)).To(Succeed())
+			if st == "complete" {
+				break
+			}
+			Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+		}
+
+		var remJobInputPins, remAttInputPins, remResultPins int
+		var childStateAfter, childErrAfter, childResAfter, parentStateAfter string
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childCaseID).Scan(&remJobInputPins)).To(Succeed())
+		Expect(remJobInputPins).To(Equal(0), "all 70 job_input pins on reconciled completed child must be drained across bounded deadline turns")
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=?`, unkAttCaseID).Scan(&remAttInputPins)).To(Succeed())
+		Expect(remAttInputPins).To(Equal(0), "provider_attempt input pin on reconciled attempt 1 must be drained")
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=? AND pin_id=?`, savedAttCaseID, savedAttCaseID+":result").Scan(&remResultPins)).To(Succeed())
+		Expect(remResultPins).To(Equal(1), "protected :result pin on completed child's winning attempt must be retained")
+		Expect(s.db.QueryRowContext(ctx, `SELECT state,error,coalesce(cast(result as text),'') FROM jobs WHERE job_id=?`, childCaseID).Scan(&childStateAfter, &childErrAfter, &childResAfter)).To(Succeed())
+		Expect(childStateAfter).To(Equal("completed"), "completed child state must not be overwritten during post-reconcile pin cleanup")
+		Expect(childErrAfter).To(BeEmpty())
+		Expect(childResAfter).To(Equal(`{"applied":true}`))
+		Expect(s.db.QueryRowContext(ctx, `SELECT state FROM jobs WHERE job_id=?`, scanCaseID).Scan(&parentStateAfter)).To(Succeed())
+		Expect(parentStateAfter).To(Equal("completed"))
+	}
+
+	runTerminalChildReconcileCase(
+		"00000000-0000-4000-8000-000000094370",
+		"00000000-0000-4000-8000-000000094371",
+		"00000000-0000-4000-8000-000000094372",
+		"00000000-0000-4000-8000-000000094373",
+		false,
+	)
+	runTerminalChildReconcileCase(
+		"00000000-0000-4000-8000-000000094380",
+		"00000000-0000-4000-8000-000000094381",
+		"00000000-0000-4000-8000-000000094382",
+		"00000000-0000-4000-8000-000000094383",
+		true,
+	)
+
+	// Part 5b (EE-T04-C1-R04-TYPED-INTERTURN-PIN-FINALIZATION / CO-T04-C8-01 / CO-T04-C8-02 / CO-T04-C9-01):
+	// Shared real-SQLite inter-turn child reconciliation fixture exercised across terminal and nonterminal child cases:
+	// 1) "none" (nonTerminalChild=false): non-cancelled authority_revoked scheduled scan (CancelRequested=false, Stage="inspect") visits and skips an already-completed
+	//    child in deadline:settle:maint while its earlier attempt 1 is still outcome_unknown, pauses at deadline:orphans:release, completes status-only
+	//    reconciliation (plus the AbandonProviderReconciliation terminal alias) during the inter-turn gap setting ChildCleanupPending=true, consumes
+	//    ChildCleanupPending at deadline:parent:pins to re-enter deadline:settle:maint (post_reconcile), drains >64 child job_input pins across bounded
+	//    turns, retains the legitimate unproved terminal orphan input pin and :result pin, drains parent pins, and finishes completed (authority_revoked).
+	// 2) "before_turn2" (nonTerminalChild=false): explicit owner CancelJob overlaps after inter-turn reconciliation and before Turn 2 (while ChildCleanupPending=true and cursor
+	//    is at deadline:orphans:release), incrementing AttemptGeneration (2 -> 3), preserving Reason="authority_revoked", ChildCleanupPending=true, and
+	//    the active cursor, then draining child/parent pins and finishing under ConfirmStop without re-triggering on the retained unproved orphan pin.
+	// 3) "during_post_reconcile" (nonTerminalChild=false): explicit owner CancelJob overlaps after Turn 3 while post_reconcile is active at the j|job-input: subcursor,
+	//    incrementing AttemptGeneration (2 -> 3), preserving Reason="authority_revoked", Cursor="post_reconcile", and the active j|job-input: subcursor,
+	//    then finishing cleanly in finite turns and remaining closed across an extra no-op PollScanDeadlines turn.
+	// 4) "nonterminal_late": paused/cancel-requested owned child with real older outcome_unknown attempt and >64 pins is skipped in Turn 1 before a separate
+	//    inter-turn status-only terminal settlement leaves the child paused (not terminal) via ConfirmStop; bounded worker turns must then transition the child
+	//    to cancelled (preserving Reason="authority_revoked") and drain all eligible child/attempt/parent pins while retaining the unproved terminal orphan input pin.
+	runInterTurnTerminalChildCase := func(interScanID, interChildID, interUnkAttID, interSavedAttID, interUnprovedOrphanID, cancelCutPoint string) {
+		nonTerminalChild := cancelCutPoint == "nonterminal_late"
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			wt := tx.(*writeTx)
+			authSt, _ := tx.AuthState()
+			lib, _ := tx.Library()
+			cfg, _ := tx.Configuration()
+			pScope, _ := tx.Scope(projID)
+			ver1, _ := tx.Version(v1)
+			docID := ver1.DocumentID
+			obj1, _ := tx.Object(ver1.ManifestSHA)
+			wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+			jScope, _ := json.Marshal(map[string]any{
+				"principal_id":     wpActiveProvID,
+				"auth_epoch":       authSt.AuthEpoch,
+				"auth_kind":        "workflow",
+				"project_ids":      []string{projID},
+				"credential_scope": wpCredScope,
+			})
+			trig := &domain.ScheduleTriggerReport{
+				OccurrenceID:   "occ-" + interScanID,
+				ScheduleKey:    "library",
+				ConfigRevision: cfg.Revision,
+				ScheduledDueAt: startedStr,
+				TriggeredAt:    startedStr,
+				Outcome:        "triggered",
+				JobID:          interScanID,
+			}
+			if err := tx.CreateJob(domain.Job{
+				ID:                interScanID,
+				Kind:              "scan",
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             jScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}); err != nil {
+				return err
+			}
+			if err := tx.CreateScanRun(domain.ScanRun{
+				JobID:                interScanID,
+				PrincipalID:          wpActiveProvID,
+				AuthKind:             "workflow",
+				CapturedScope:        wpCredScope,
+				ScheduleTrigger:      trig,
+				RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+				ScopeHash:            "hash-" + interScanID,
+				EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 2, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+				ConfigRevision:       cfg.Revision,
+				PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+				Stage:                "inspect",
+				EnumAfterPath:        "deadline:settle:maint",
+				EnumAfterRegion:      "",
+				EnumerationComplete:  true,
+				NextItemOrdinal:      1,
+				CapturedAt:           startedStr,
+				UpdatedAt:            startedStr,
+				Report: domain.ScanReport{
+					JobID:           interScanID,
+					ScheduleTrigger: trig,
+					Stage:           "inspect",
+				},
+			}, nil); err != nil {
+				return err
+			}
+			claimedInter, err := tx.ClaimJob(interScanID)
+			if err != nil {
+				return err
+			}
+			_, _ = wt.tx.ExecContext(ctx, `UPDATE scan_runs SET stage='inspect',enum_after_path='deadline:settle:maint',enum_after_region='',started_at=NULL WHERE job_id=?`, interScanID)
+			if err := app.PutScanStopIntent(tx, interScanID, domain.ScanStopIntent{
+				Reason:          "authority_revoked",
+				OwnerGeneration: claimedInter.AttemptGeneration,
+				Phase:           "deadline:settle:maint",
+				ConfigRevision:  cfg.Revision,
+				TriggeredAt:     startedStr,
+			}); err != nil {
+				return err
+			}
+			for pIdx := 1; pIdx <= 2; pIdx++ {
+				if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+					fmt.Sprintf("job-parent:%s:inter-%03d:%s", interScanID, pIdx, sharedHash), "job", interScanID, sharedHash); err != nil {
+					return err
+				}
+			}
+
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:         "body",
+				PrincipalID:     wpActiveProvID,
+				AuthEpoch:       authSt.AuthEpoch,
+				CredentialScope: wpCredScope,
+				ProviderID:      "codex",
+				TargetSetID:     "ts-p3-inter",
+				RequestSHA:      strings.Repeat("c", 64),
+				Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-inter-child"}`, projID, docID, v1, interScanID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: "{}",
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:  interScanID,
+						ItemID:     "item-inter-child",
+						UnitKind:   "page",
+						ProjectID:  projID,
+						DocumentID: docID,
+						VersionID:  v1,
+						SourceMode: "pinned",
+						Explanations: []domain.MaintenanceExplanation{{
+							Role:       "focal",
+							ProjectID:  projID,
+							DocumentID: docID,
+							VersionID:  v1,
+							ObjectHash: obj1.Hash,
+							Size:       obj1.Size,
+						}},
+					},
+				},
+			})
+			if err := tx.CreateJob(domain.Job{
+				ID:                interChildID,
+				Kind:              "maintenance",
+				ParentID:          interScanID,
+				State:             "queued",
+				AttemptGeneration: 2,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}); err != nil {
+				return err
+			}
+			if err := wt.exec(`INSERT INTO maintenance_intents(job_id,scan_job_id,item_id,value) VALUES(?,?,?,?)`,
+				interChildID, interScanID, "item-inter-child", jsonBytes(domain.MaintenanceIntent{JobID: interChildID, ScanJobID: interScanID, ItemID: "item-inter-child", ProjectID: projID, DocumentID: docID, VersionID: v1, AdmissionReady: true})); err != nil {
+				return err
+			}
+			if nonTerminalChild {
+				if err := wt.exec(`UPDATE jobs SET state='paused',cancel_requested=1,attempt_generation=2,error='outcome_unknown' WHERE job_id=?`, interChildID); err != nil {
+					return err
+				}
+			} else {
+				if err := wt.exec(`UPDATE jobs SET state='completed',attempt_generation=2,error='',result=? WHERE job_id=?`, []byte(`{"applied":true}`), interChildID); err != nil {
+					return err
+				}
+			}
+			if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,may_have_dispatched,reason) VALUES(?,?,1,1,'outcome_unknown',?,?,'req-inter-unk','sess-inter-unk',1,'transport_unknown')`,
+				interUnkAttID, interChildID, lib.RuntimeGeneration, strings.Repeat("c", 64)); err != nil {
+				return err
+			}
+			if !nonTerminalChild {
+				if err := wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,result_hash,may_have_dispatched,reason) VALUES(?,?,2,2,'result_saved',?,?,'req-inter-ok','sess-inter-ok',?,1,'')`,
+					interSavedAttID, interChildID, lib.RuntimeGeneration, strings.Repeat("c", 64), sharedHash); err != nil {
+					return err
+				}
+			}
+			for pIdx := 1; pIdx <= 70; pIdx++ {
+				if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+					fmt.Sprintf("job-input:%s:read-inter-%03d:%s", interChildID, pIdx, sharedHash), "job_input", interChildID, sharedHash); err != nil {
+					return err
+				}
+			}
+			if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				interUnkAttID+":input:001", "provider_attempt", interUnkAttID, sharedHash); err != nil {
+				return err
+			}
+			if !nonTerminalChild {
+				if err := wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+					interSavedAttID+":result", "provider_attempt", interSavedAttID, sharedHash); err != nil {
+					return err
+				}
+			}
+			unprovedOrphanBytes, _ := json.Marshal(map[string]any{
+				"attempt_id":          interUnprovedOrphanID,
+				"job_id":              interChildID,
+				"principal_id":        wpActiveProvID,
+				"request_sha256":      strings.Repeat("c", 64),
+				"state":               "failed",
+				"reason":              "provider_unavailable",
+				"may_have_dispatched": true,
+				"inputs": []map[string]any{{
+					"attempt_id":   interUnprovedOrphanID,
+					"read_id":      "read-unproved-001",
+					"content_hash": sharedHash,
+				}},
+			})
+			if err := wt.exec(`INSERT INTO provider_orphans(attempt_id,request_sha256,state,value) VALUES(?,?,'failed',?)`,
+				interUnprovedOrphanID, strings.Repeat("c", 64), unprovedOrphanBytes); err != nil {
+				return err
+			}
+			return wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				"provider-orphan:"+interUnprovedOrphanID+":read-unproved-001:"+sharedHash, "provider_orphan", interUnprovedOrphanID, sharedHash)
+		})).To(Succeed())
+
+		// Turn 1 visits interChildID in deadline:settle:maint, skips it while interUnkAttID is still outcome_unknown, and pauses at deadline:orphans:release.
+		Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+		var interStage1, interPath1, interRegion1, interParentState1 string
+		var interCancelReq1, interChildPins1, interAttPins1 int
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path,enum_after_region FROM scan_runs WHERE job_id=?`, interScanID).Scan(&interStage1, &interPath1, &interRegion1)).To(Succeed())
+		Expect(interStage1).To(Equal("inspect"))
+		Expect(interPath1).To(Equal("deadline:orphans:release"))
+		Expect(interRegion1).NotTo(BeEmpty())
+		Expect(s.db.QueryRowContext(ctx, `SELECT state,cancel_requested FROM jobs WHERE job_id=?`, interScanID).Scan(&interParentState1, &interCancelReq1)).To(Succeed())
+		Expect(interParentState1).To(Equal("running"))
+		Expect(interCancelReq1).To(Equal(0))
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, interChildID).Scan(&interChildPins1)).To(Succeed())
+		Expect(interChildPins1).To(Equal(70), "Turn 1 must skip child while earlier attempt is still outcome_unknown")
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=?`, interUnkAttID).Scan(&interAttPins1)).To(Succeed())
+		Expect(interAttPins1).To(Equal(1))
+
+		// Inter-turn gap: queue and complete status-only reconciliation on interChildID while interScanID is still in Stage="inspect".
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			_, err := tx.ResumeProviderJob(interChildID, 2, "reconcile_only")
+			return err
+		})).To(Succeed())
+		recDriver.executeEntries = 0
+		recDriver.reconcileCalls = 0
+		Expect(coord.Process(ctx, interChildID)).To(Succeed())
+		Expect(recDriver.executeEntries).To(Equal(0))
+		Expect(recDriver.reconcileCalls).To(Equal(1))
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path,enum_after_region FROM scan_runs WHERE job_id=?`, interScanID).Scan(&interStage1, &interPath1, &interRegion1)).To(Succeed())
+		Expect(interStage1).To(Equal("inspect"), "CompleteProviderReconciliation must leave running inspect parent's deadline:orphans:release cursor intact")
+		Expect(interPath1).To(Equal("deadline:orphans:release"))
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, interChildID).Scan(&interChildPins1)).To(Succeed())
+		Expect(interChildPins1).To(Equal(70), "CompleteProviderReconciliation must defer pin release on stop-fenced scheduled scan child")
+		if !nonTerminalChild {
+			Expect(s.Write(ctx, func(tx app.WriteTx) error {
+				si, ok, err := app.ScanStopIntent(tx, interScanID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(si.Reason).To(Equal("authority_revoked"))
+				Expect(si.ChildCleanupPending).To(BeTrue(), "CompleteProviderReconciliation on inspect parent must record ChildCleanupPending=true in the same tx")
+				if cancelCutPoint == "none" {
+					// Also verify the AbandonProviderReconciliation terminal alias on the already-settled attempt.
+					si.ChildCleanupPending = false
+					Expect(app.PutScanStopIntent(tx, interScanID, si)).To(Succeed())
+					wt := tx.(*writeTx)
+					lib, _ := tx.Library()
+					Expect(wt.queueProviderReconciliation(interChildID, interUnkAttID)).To(Succeed())
+					Expect(tx.ClaimProviderReconciliation(interChildID, interUnkAttID)).To(Succeed())
+					Expect(tx.AbandonProviderReconciliation(interChildID, interUnkAttID, lib.RuntimeGeneration, 2, "provider_accounting_unavailable")).To(Succeed())
+					siAfterAbandon, ok, err := app.ScanStopIntent(tx, interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(siAfterAbandon.ChildCleanupPending).To(BeTrue(), "AbandonProviderReconciliation on already-settled terminal attempt/child must also set ChildCleanupPending=true")
+				}
+				return nil
+			})).To(Succeed())
+
+			if cancelCutPoint == "before_turn2" {
+				respCancel, err := auth.CancelJob(ctx, ownerSess.Token, interScanID, "00000000-0000-4000-8000-0000000943a5")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(respCancel.Status).To(Equal(200))
+				Expect(s.Write(ctx, func(tx app.WriteTx) error {
+					si, ok, err := app.ScanStopIntent(tx, interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(si.Reason).To(Equal("authority_revoked"), "explicit owner CancelJob must preserve authority_revoked first cause")
+					Expect(si.ChildCleanupPending).To(BeTrue(), "explicit owner CancelJob must preserve pending ChildCleanupPending notice")
+					rCur, err := tx.ScanRun(interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(rCur.Stage).To(Equal("inspect"))
+					Expect(rCur.EnumAfterPath).To(Equal("deadline:orphans:release"))
+					Expect(rCur.EnumAfterRegion).To(Equal(interRegion1))
+					jCur, err := tx.JobRow(interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(jCur.CancelRequested).To(BeTrue())
+					Expect(jCur.AttemptGeneration).To(Equal(int64(3)), "explicit owner CancelJob must increment scan AttemptGeneration")
+					Expect(jCur.State).To(Equal("cancelling"))
+					return nil
+				})).To(Succeed())
+			}
+
+			// Turn 2 finishes remaining deadline:orphans:release, atomically consumes ChildCleanupPending, and re-enters deadline:settle:maint (post_reconcile).
+			Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+			var interStage2, interPath2, interRegion2 string
+			var interParentPins2 int
+			Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path,enum_after_region FROM scan_runs WHERE job_id=?`, interScanID).Scan(&interStage2, &interPath2, &interRegion2)).To(Succeed())
+			Expect(interStage2).To(Equal("inspect"), "Turn 2 must re-enter deadline:settle:maint when ChildCleanupPending is set after inter-turn reconciliation")
+			Expect(interPath2).To(Equal("deadline:settle:maint"))
+			Expect(interRegion2).To(BeEmpty())
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, interScanID).Scan(&interParentPins2)).To(Succeed())
+			Expect(interParentPins2).To(Equal(2), "parent job pins must not be drained before owed child execution pins are released")
+			Expect(s.Write(ctx, func(tx app.WriteTx) error {
+				si, ok, err := app.ScanStopIntent(tx, interScanID)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(ok).To(BeTrue())
+				Expect(si.Cursor).To(Equal("post_reconcile"))
+				Expect(si.ChildCleanupPending).To(BeFalse(), "Turn 2 reentry must atomically consume and clear ChildCleanupPending")
+				return nil
+			})).To(Succeed())
+
+			// Turn 3 drains <=64 child pins on interChildID and persists an active j|job-input: subcursor with a positive remaining job_input pin count.
+			Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+			var interStage3, interPath3, interRegion3 string
+			var interChildPins3, interAttPins3 int
+			Expect(s.db.QueryRowContext(ctx, `SELECT stage,enum_after_path,enum_after_region FROM scan_runs WHERE job_id=?`, interScanID).Scan(&interStage3, &interPath3, &interRegion3)).To(Succeed())
+			Expect(interStage3).To(Equal("inspect"))
+			Expect(interPath3).To(Equal("deadline:settle:maint"))
+			Expect(interRegion3).To(ContainSubstring("\x00" + interChildID + "\x00j|job-input:" + interChildID + ":"))
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, interChildID).Scan(&interChildPins3)).To(Succeed())
+			Expect(interChildPins3).To(BeNumerically(">", 0), "Turn 3 must leave positive remaining job_input pins beyond the 64-unit turn budget")
+			Expect(70 - interChildPins3).To(BeNumerically("<=", 64))
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=?`, interUnkAttID).Scan(&interAttPins3)).To(Succeed())
+			Expect(interAttPins3).To(Equal(0))
+
+			if cancelCutPoint == "during_post_reconcile" {
+				respCancel, err := auth.CancelJob(ctx, ownerSess.Token, interScanID, "00000000-0000-4000-8000-0000000943a6")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(respCancel.Status).To(Equal(200))
+				Expect(s.Write(ctx, func(tx app.WriteTx) error {
+					si, ok, err := app.ScanStopIntent(tx, interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(si.Reason).To(Equal("authority_revoked"))
+					Expect(si.Cursor).To(Equal("post_reconcile"), "explicit owner CancelJob must preserve post_reconcile cursor mode")
+					rCur, err := tx.ScanRun(interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(rCur.Stage).To(Equal("inspect"))
+					Expect(rCur.EnumAfterPath).To(Equal("deadline:settle:maint"))
+					Expect(rCur.EnumAfterRegion).To(Equal(interRegion3), "explicit owner CancelJob must preserve active j|job-input: subcursor")
+					jCur, err := tx.JobRow(interScanID)
+					Expect(err).NotTo(HaveOccurred())
+					Expect(jCur.CancelRequested).To(BeTrue())
+					Expect(jCur.AttemptGeneration).To(Equal(int64(3)), "explicit owner CancelJob must increment scan AttemptGeneration")
+					Expect(jCur.State).To(Equal("cancelling"))
+					return nil
+				})).To(Succeed())
+			}
+		}
+
+		// Remaining bounded turns: drains remaining child job_input pins, retains unproved orphan input pin without looping, drains parent job pins, clears scan_stop_intent, and completes interScanID!
+		for step := 0; step < 6; step++ {
+			var st string
+			Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, interScanID).Scan(&st)).To(Succeed())
+			if st == "complete" {
+				break
+			}
+			Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+		}
+		// One extra no-op poll after completion must leave the finished scan closed without reopening.
+		Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+
+		var interChildPinsFinal, interAttPinsFinal, interResultPinsFinal, interParentPinsFinal, interUnprovedOrphanPinsFinal, interCancelReqFinal int
+		var interChildStateFinal, interChildErrFinal, interChildResFinal, interParentStateFinal string
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, interChildID).Scan(&interChildPinsFinal)).To(Succeed())
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=?`, interUnkAttID).Scan(&interAttPinsFinal)).To(Succeed())
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_orphan' AND owner_id=?`, interUnprovedOrphanID).Scan(&interUnprovedOrphanPinsFinal)).To(Succeed())
+		Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job' AND owner_id=?`, interScanID).Scan(&interParentPinsFinal)).To(Succeed())
+		Expect(s.db.QueryRowContext(ctx, `SELECT state,error,coalesce(cast(result as text),'') FROM jobs WHERE job_id=?`, interChildID).Scan(&interChildStateFinal, &interChildErrFinal, &interChildResFinal)).To(Succeed())
+		Expect(s.db.QueryRowContext(ctx, `SELECT state,cancel_requested FROM jobs WHERE job_id=?`, interScanID).Scan(&interParentStateFinal, &interCancelReqFinal)).To(Succeed())
+		Expect(interParentStateFinal).To(Equal("completed"))
+		if nonTerminalChild {
+			Expect(interChildStateFinal).To(Equal("cancelled"), fmt.Sprintf("nonterminal child skipped under outcome_unknown must reach cancelled after post-reconcile cleanup (parent_state=%s child_state=%s child_err=%s child_pins=%d att_pins=%d)", interParentStateFinal, interChildStateFinal, interChildErrFinal, interChildPinsFinal, interAttPinsFinal))
+			Expect(interChildErrFinal).To(Equal("authority_revoked"))
+			Expect(interChildResFinal).To(BeEmpty())
+		} else {
+			Expect(interChildStateFinal).To(Equal("completed"))
+			Expect(interChildErrFinal).To(BeEmpty())
+			Expect(interChildResFinal).To(Equal(`{"applied":true}`))
+			Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='provider_attempt' AND owner_id=? AND pin_id=?`, interSavedAttID, interSavedAttID+":result").Scan(&interResultPinsFinal)).To(Succeed())
+			Expect(interResultPinsFinal).To(Equal(1), "protected :result pin on completed child's winning attempt must be retained")
+		}
+		Expect(interChildPinsFinal).To(Equal(0), "all 70 job_input pins on interChildID must be drained to 0")
+		Expect(interAttPinsFinal).To(Equal(0), "provider_attempt input pin on interUnkAttID must be drained to 0")
+		Expect(interUnprovedOrphanPinsFinal).To(Equal(1), "legitimate terminal-but-unproved retained orphan input pin must remain protected while cleanup finishes without looping")
+		Expect(interParentPinsFinal).To(Equal(0), "parent job pins on interScanID must be drained to 0")
+		if cancelCutPoint == "none" || nonTerminalChild {
+			Expect(interCancelReqFinal).To(Equal(0))
+		} else {
+			Expect(interCancelReqFinal).To(Equal(1))
+		}
+		Expect(s.Write(ctx, func(tx app.WriteTx) error {
+			_, hasStop, err := app.ScanStopIntent(tx, interScanID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(hasStop).To(BeFalse())
+			rInter, err := tx.ScanRun(interScanID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rInter.Stage).To(Equal("complete"))
+			Expect(rInter.Report.BudgetExhausted).To(BeFalse())
+			Expect(rInter.Report.Semantic.Reason).To(Equal("authority_revoked"))
+			if cancelCutPoint != "none" && !nonTerminalChild {
+				Expect(rInter.Report.PolicyAudit).NotTo(BeNil())
+				var sawJobCancelled, sawPostReconcileFinalize bool
+				for _, obs := range rInter.Report.PolicyAudit.Observations {
+					if obs.Trigger == "job_cancelled" {
+						sawJobCancelled = true
+					}
+					if obs.Trigger == "post_reconcile_finalize" {
+						sawPostReconcileFinalize = true
+					}
+				}
+				Expect(sawJobCancelled).To(BeTrue())
+				Expect(sawPostReconcileFinalize).To(BeTrue())
+			}
+			return nil
+		})).To(Succeed())
+	}
+
+	for _, tc := range []struct {
+		scanID, childID, unkAttID, savedAttID, unprovedOrphanID, cancelCutPoint string
+	}{
+		{"00000000-0000-4000-8000-000000094390", "00000000-0000-4000-8000-000000094391", "00000000-0000-4000-8000-000000094392", "00000000-0000-4000-8000-000000094393", "00000000-0000-4000-8000-000000094394", "none"},
+		{"00000000-0000-4000-8000-000000094395", "00000000-0000-4000-8000-000000094396", "00000000-0000-4000-8000-000000094397", "00000000-0000-4000-8000-000000094398", "00000000-0000-4000-8000-000000094399", "before_turn2"},
+		{"00000000-0000-4000-8000-0000000943a0", "00000000-0000-4000-8000-0000000943a1", "00000000-0000-4000-8000-0000000943a2", "00000000-0000-4000-8000-0000000943a3", "00000000-0000-4000-8000-0000000943a4", "during_post_reconcile"},
+		{"00000000-0000-4000-8000-0000000943b0", "00000000-0000-4000-8000-0000000943b1", "00000000-0000-4000-8000-0000000943b2", "", "00000000-0000-4000-8000-0000000943b4", "nonterminal_late"},
+	} {
+		runInterTurnTerminalChildCase(tc.scanID, tc.childID, tc.unkAttID, tc.savedAttID, tc.unprovedOrphanID, tc.cancelCutPoint)
+	}
+})
+
+var _ = It("TestScanUnfencedScheduledCancelAndFirstCausePreservation_T00904_P4 commits O(1) CancelJob on active unfenced scheduled scan with active provider child, serves replay and saved Operation receipt with zero full parent reads, preserves cancelled first cause when authority is revoked later, and keeps manual/queued cancel paths unchanged", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p4-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projID := mustUnfiledProject(s)
+
+	v1 := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='r1'><h2>Alpha</h2><p>Body</p></section>", nil, map[string]any{"page_path": "page.html", "id": "r1", "label": "Alpha"})
+	f.run(v1, "search")
+
+	clock := time.Now().UTC().Truncate(time.Second)
+	startedStr := clock.Format(time.RFC3339Nano)
+	wkr := scan.NewWorker(s, f.bytes)
+	wkr.Now = func() time.Time { return clock }
+
+	scanSchedCancelID := "00000000-0000-4000-8000-000000094401"
+	scanManualCancelID := "00000000-0000-4000-8000-000000094402"
+	wpSchedID := "wp-t04-p4-sched"
+	childPinnedID := "00000000-0000-4000-8000-000000094411"
+	attPrepID := "00000000-0000-4000-8000-000000094421"
+	sharedHash := fmt.Sprintf("%x", sha256.Sum256([]byte("p4 pinned content")))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg0, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg0.Value, &body)).To(Succeed())
+		maint, _ := body["maintenance"].(map[string]any)
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "propose",
+			"topic_assignment":      "propose",
+			"freshness_assessment":  "propose",
+		}
+		maint["content_generation"] = "propose"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		projects[projID] = map[string]any{
+			"source_mode_default":         "pinned",
+			"provider_id":                 "codex",
+			"provider_disclosure_enabled": true,
+			"post_work_scan_enabled":      true,
+		}
+		rawCfg, _ := json.Marshal(body)
+		cfg0.Value = rawCfg
+		Expect(tx.SetConfiguration(cfg0, cfg0.Revision)).To(Succeed())
+
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		ver1, _ := tx.Version(v1)
+		obj1, _ := tx.Object(ver1.ManifestSHA)
+		wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+
+		if err := tx.PutDurableObject(domain.Object{Hash: sharedHash, Size: int64(len("p4 pinned content")), State: "ready"}); err != nil {
+			return err
+		}
+		Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+			ID:        wpSchedID,
+			BindingID: "bind-" + wpSchedID,
+			Scope:     wpCredScope,
+			Active:    true,
+		})).To(Succeed())
+
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     wpSchedID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "workflow",
+			"project_ids":      []string{projID},
+			"credential_scope": wpCredScope,
+		})
+		trig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p4",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: startedStr,
+			TriggeredAt:    startedStr,
+			Outcome:        "triggered",
+			JobID:          scanSchedCancelID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanSchedCancelID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanSchedCancelID,
+			PrincipalID:          wpSchedID,
+			AuthKind:             "workflow",
+			CapturedScope:        wpCredScope,
+			ScheduleTrigger:      trig,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-t04-p4",
+			EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 1, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      71,
+			StartedAt:            &startedStr,
+			CapturedAt:           startedStr,
+			UpdatedAt:            startedStr,
+			Report: domain.ScanReport{
+				JobID:           scanSchedCancelID,
+				ScheduleTrigger: trig,
+				Stage:           "inspect",
+			},
+		}, nil)).To(Succeed())
+		_, err = tx.ClaimJob(scanSchedCancelID)
+		Expect(err).NotTo(HaveOccurred())
+
+		for idx := 1; idx <= 70; idx++ {
+			Expect(tx.PutJobItem(domain.JobItem{
+				JobID:      scanSchedCancelID,
+				ItemID:     fmt.Sprintf("item-p4-%03d", idx),
+				Ordinal:    idx,
+				UnitKind:   "page",
+				ProjectID:  projID,
+				DocumentID: ver1.DocumentID,
+				VersionID:  v1,
+				PagePath:   fmt.Sprintf("p%03d.html", idx),
+				Stage:      "inspect",
+				State:      "pending",
+				UpdatedAt:  startedStr,
+			})).To(Succeed())
+		}
+
+		cScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:         "body",
+			PrincipalID:     wpSchedID,
+			AuthEpoch:       authSt.AuthEpoch,
+			CredentialScope: wpCredScope,
+			ProviderID:      "codex",
+			RequestSHA:      strings.Repeat("d", 64),
+			Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-p4-001"}`, projID, ver1.DocumentID, v1, scanSchedCancelID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: "{}",
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:  scanSchedCancelID,
+					ItemID:     "item-p4-001",
+					UnitKind:   "page",
+					ProjectID:  projID,
+					DocumentID: ver1.DocumentID,
+					VersionID:  v1,
+					SourceMode: "pinned",
+					Explanations: []domain.MaintenanceExplanation{{
+						Role:       "focal",
+						ProjectID:  projID,
+						DocumentID: ver1.DocumentID,
+						VersionID:  v1,
+						ObjectHash: obj1.Hash,
+						Size:       obj1.Size,
+					}},
+				},
+			},
+		})
+		Expect(tx.CreateMaintenanceJob(domain.Job{
+			ID:                childPinnedID,
+			Kind:              "maintenance",
+			ParentID:          scanSchedCancelID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             cScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		}, domain.MaintenanceIntent{
+			JobID:          childPinnedID,
+			ScanJobID:      scanSchedCancelID,
+			ItemID:         "item-p4-001",
+			UnitKind:       "page",
+			ProjectID:      projID,
+			DocumentID:     ver1.DocumentID,
+			VersionID:      v1,
+			PagePath:       "p001.html",
+			SourceMode:     "pinned",
+			AdmissionReady: true,
+		})).To(Succeed())
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, childPinnedID)
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'prepared','',?,0,'')`,
+			attPrepID, childPinnedID, strings.Repeat("d", 64))).To(Succeed())
+		for pIdx := 1; pIdx <= 70; pIdx++ {
+			Expect(wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("job-input:%s:read-p4-%03d:%s", childPinnedID, pIdx, sharedHash), "job_input", childPinnedID, sharedHash)).To(Succeed())
+		}
+
+		// Also create an ordinary manual scan (ScheduleTrigger == nil) to verify manual cancellation keeps its existing non-stop-intent path.
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanManualCancelID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanManualCancelID,
+			PrincipalID:          wpSchedID,
+			AuthKind:             "workflow",
+			CapturedScope:        domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request"}, ProjectIDs: []string{projID}},
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-t04-p4-man",
+			EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 1, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      2,
+			StartedAt:            &startedStr,
+			CapturedAt:           startedStr,
+			UpdatedAt:            startedStr,
+		}, nil)).To(Succeed())
+		_, err = tx.ClaimJob(scanManualCancelID)
+		Expect(err).NotTo(HaveOccurred())
+		return nil
+	})).To(Succeed())
+
+	// 1. Cancel active unfenced scheduled scan via auth.Service.CancelJob, replay, and Operation readback:
+	// must commit O(1) scan_stop_intent (Reason="cancelled") with zero full parent/child tx.Job reads!
+	obsP4 := &firstMixedDeadlineWriteObservation{Store: s, jobID: scanSchedCancelID}
+	auth.Store = obsP4
+	opCancelP4 := "00000000-0000-4000-8000-000000094491"
+	respCancel, err := auth.CancelJob(ctx, ownerSess.Token, scanSchedCancelID, opCancelP4)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(respCancel.Status).To(Equal(200))
+	Expect(obsP4.fullParentJobReads).To(Equal(0))
+	Expect(obsP4.fullChildJobReads).To(Equal(0))
+
+	respReplay, err := auth.CancelJob(ctx, ownerSess.Token, scanSchedCancelID, opCancelP4)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(respReplay.Status).To(Equal(200))
+	Expect(string(respReplay.Body)).To(Equal(string(respCancel.Body)))
+	Expect(obsP4.fullParentJobReads).To(Equal(0))
+	Expect(obsP4.fullChildJobReads).To(Equal(0))
+
+	recOp, err := auth.Operation(ctx, ownerSess.Token, opCancelP4)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(recOp.Response).NotTo(BeNil())
+	Expect(string(recOp.Response.Body)).To(Equal(string(respCancel.Body)))
+	Expect(obsP4.fullParentJobReads).To(Equal(0))
+	Expect(obsP4.fullChildJobReads).To(Equal(0))
+
+	var pinCountAfterCancel int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childPinnedID).Scan(&pinCountAfterCancel)).To(Succeed())
+	Expect(pinCountAfterCancel).To(BeNumerically(">=", 70), "O(1) CancelJob cutoff must not synchronously drain child pins")
+
+	// 2. Test first-cause preservation in the reverse direction (cancelled -> authority_revoked):
+	// deactivate wpSchedID AFTER CancelJob committed scan_stop_intent(Reason="cancelled"), then step across restart via WorkJobs -> Process!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wp, err := tx.WorkflowPrincipal(wpSchedID)
+		if err != nil {
+			return err
+		}
+		wp.Active = false
+		return tx.PutWorkflowPrincipal(wp)
+	})).To(Succeed())
+
+	Expect(s.Close()).To(Succeed())
+	s = openStore(GinkgoT(), w, nil)
+	obsP4.Store = s
+	wkr.Store = obsP4
+	auth.Store = s
+
+	for step := 0; step < 6; step++ {
+		var st string
+		Expect(s.db.QueryRowContext(ctx, `SELECT stage FROM scan_runs WHERE job_id=?`, scanSchedCancelID).Scan(&st)).To(Succeed())
+		if st == "complete" {
+			break
+		}
+		var wJobs []domain.Job
+		Expect(obsP4.Write(ctx, func(tx app.WriteTx) error {
+			var e error
+			wJobs, e = tx.WorkJobs(64)
+			return e
+		})).To(Succeed())
+		var found bool
+		for _, wj := range wJobs {
+			if wj.ID == scanSchedCancelID {
+				found = true
+				Expect(wj.ProviderAttempts).To(BeNil(), "stop-fenced incomplete scan in WorkJobs must use narrow JobRow projection")
+			}
+		}
+		Expect(found).To(BeTrue())
+		Expect(wkr.Process(ctx, scanSchedCancelID)).To(Succeed())
+	}
+
+	Expect(obsP4.fullParentJobReads).To(Equal(0))
+	Expect(obsP4.fullChildJobReads).To(Equal(0))
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childPinnedID).Scan(&pinCountAfterCancel)).To(Succeed())
+	Expect(pinCountAfterCancel).To(Equal(0))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		_, hasStop, err := app.ScanStopIntent(tx, scanSchedCancelID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStop).To(BeFalse())
+		rDone, err := tx.ScanRun(scanSchedCancelID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rDone.Stage).To(Equal("complete"))
+		Expect(rDone.Report.BudgetExhausted).To(BeFalse())
+		Expect(rDone.Report.Semantic.Reason).To(Equal("cancelled"), "first effective stop cause cancelled must be preserved even when authority is lost later")
+		Expect(rDone.Report.Structural.Skipped).To(Equal(0))
+		Expect(rDone.Report.PolicyAudit).NotTo(BeNil())
+		var sawCancelled, sawLaterAuthRevoked bool
+		for _, obs := range rDone.Report.PolicyAudit.Observations {
+			if obs.Trigger == "job_cancelled" {
+				sawCancelled = true
+			}
+			if obs.Trigger == "authority_revoked" {
+				sawLaterAuthRevoked = true
+			}
+		}
+		Expect(sawCancelled).To(BeTrue())
+		Expect(sawLaterAuthRevoked).To(BeTrue(), "later authority loss during cancellation cleanup must be audited separately in PolicyAudit")
+		items, err := tx.JobItems(scanSchedCancelID, 0, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items).To(HaveLen(70))
+		for _, it := range items {
+			Expect(it.State).To(Equal("cancelled"))
+			Expect(it.Reason).To(Equal("cancelled"))
+		}
+		jDone, err := tx.JobRow(scanSchedCancelID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jDone.State).To(Equal("cancelled"))
+		return nil
+	})).To(Succeed())
+
+	// 3. Verify manual scan cancel uses ordinary non-stop-intent path.
+	_, err = auth.CancelJob(ctx, ownerSess.Token, scanManualCancelID, "00000000-0000-4000-8000-000000094492")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		_, hasStop, err := app.ScanStopIntent(tx, scanManualCancelID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStop).To(BeFalse())
+		return nil
+	})).To(Succeed())
+})
+
+var _ = It("TestScanUpdatedTrashedTargetAndOwnerDecisionSurvival_T00904_P5 rejects obsolete results on updated or trashed documents under restart and lease races without opening unauthorized saved bytes in Prepare, completes valid sibling work, and preserves rejected same-evidence suppression, pinned topics, and Review", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p5-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projID := mustUnfiledProject(s)
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg.Value, &body)).To(Succeed())
+		maint := body["maintenance"].(map[string]any)
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "auto",
+			"topic_assignment":      "auto",
+			"freshness_assessment":  "auto",
+		}
+		maint["content_generation"] = "draft"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		projects[projID] = map[string]any{
+			"source_mode_default":         "pinned",
+			"provider_id":                 "codex",
+			"provider_disclosure_enabled": true,
+			"post_work_scan_enabled":      true,
+		}
+		raw, _ := json.Marshal(body)
+		cfg.Value = raw
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	vA1 := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='ra'><h2>Doc A v1</h2><p>Initial distributed consensus protocol</p></section>", nil, map[string]any{"page_path": "page.html", "id": "ra", "label": "Doc A v1"})
+	vTrash := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='rt'><h2>Doc Trash</h2><p>Temporary design notes</p></section>", nil, map[string]any{"page_path": "page.html", "id": "rt", "label": "Doc Trash"})
+	vSibling := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='rs'><h2>Doc Sibling</h2><p>Stable replication state machine</p></section>", nil, map[string]any{"page_path": "page.html", "id": "rs", "label": "Doc Sibling"})
+	f.run(vA1, "search")
+	f.run(vTrash, "search")
+	f.run(vSibling, "search")
+
+	// Set owner version Review ("reviewed") on vA1 and vSibling; it must survive all scan/policy/lifecycle races (M04).
+	qSvc := query.New(s, auth, nil)
+	_, err := qSvc.ReviewPut(ctx, ownerSess.Token, "00000000-0000-4000-8000-000000094501", vA1, "", true, []byte(`{"action":"complete","state":"reviewed"}`))
+	Expect(err).NotTo(HaveOccurred())
+	_, err = qSvc.ReviewPut(ctx, ownerSess.Token, "00000000-0000-4000-8000-000000094502", vSibling, "", true, []byte(`{"action":"complete","state":"reviewed"}`))
+	Expect(err).NotTo(HaveOccurred())
+
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	scanID := "00000000-0000-4000-8000-000000094510"
+	childUpdatedID := "00000000-0000-4000-8000-000000094511"
+	childTrashedID := "00000000-0000-4000-8000-000000094512"
+	childSiblingID := "00000000-0000-4000-8000-000000094513"
+	attUpdatedID := "00000000-0000-4000-8000-000000094521"
+	attTrashedID := "00000000-0000-4000-8000-000000094522"
+	attSiblingID := "00000000-0000-4000-8000-000000094523"
+	savedResRaw := `{"relations":[],"topics":[{"topic":"consensus-protocol","rationale":"Grounded in initial distributed consensus protocol","uncertainty":"none"}],"content_gaps":[],"limitations":[]}`
+	savedResHash := fmt.Sprintf("%x", sha256.Sum256([]byte(savedResRaw)))
+	f.bytes.files[savedResHash] = savedResRaw
+
+	var docAID, docTrashID, docSiblingID string
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		verA1, _ := tx.Version(vA1)
+		verTrash, _ := tx.Version(vTrash)
+		verSib, _ := tx.Version(vSibling)
+		docAID, docTrashID, docSiblingID = verA1.DocumentID, verTrash.DocumentID, verSib.DocumentID
+
+		Expect(tx.PutDurableObject(domain.Object{Hash: savedResHash, Size: int64(len(savedResRaw)), State: "ready"})).To(Succeed())
+
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projID},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		effPol, _ := app.ResolveEffectiveScanPolicy(cfg, []string{projID}, "deep_semantic")
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		cvs := []domain.ScanCapturedVersion{
+			{JobID: scanID, VersionOrdinal: 1, ProjectID: projID, DocumentID: docAID, VersionID: vA1, ContentSetID: verA1.ContentSetID, ManifestSHA256: verA1.ManifestSHA, MetadataSHA256: verA1.MetadataHash, SourceBasis: "explanation_only", SelectedMode: "pinned", SelectionSource: "project_default", PageCount: 1, RegionCount: 1, UnitCount: 1, EnumState: "complete", MaterializedUnits: 1, CapturedAt: nowStr},
+			{JobID: scanID, VersionOrdinal: 2, ProjectID: projID, DocumentID: docTrashID, VersionID: vTrash, ContentSetID: verTrash.ContentSetID, ManifestSHA256: verTrash.ManifestSHA, MetadataSHA256: verTrash.MetadataHash, SourceBasis: "explanation_only", SelectedMode: "pinned", SelectionSource: "project_default", PageCount: 1, RegionCount: 1, UnitCount: 1, EnumState: "complete", MaterializedUnits: 1, CapturedAt: nowStr},
+			{JobID: scanID, VersionOrdinal: 3, ProjectID: projID, DocumentID: docSiblingID, VersionID: vSibling, ContentSetID: verSib.ContentSetID, ManifestSHA256: verSib.ManifestSHA, MetadataSHA256: verSib.MetadataHash, SourceBasis: "explanation_only", SelectedMode: "pinned", SelectionSource: "project_default", PageCount: 1, RegionCount: 1, UnitCount: 1, EnumState: "complete", MaterializedUnits: 1, CapturedAt: nowStr},
+		}
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-t04-p5",
+			EffectivePolicy:      effPol,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      4,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+		}, cvs)).To(Succeed())
+		_, err := tx.ClaimJob(scanID)
+		Expect(err).NotTo(HaveOccurred())
+
+		seedSavedChild := func(cid, attID, itemID, docID, verID, regID string, ord int) {
+			Expect(tx.PutJobItem(domain.JobItem{
+				JobID:      scanID,
+				ItemID:     itemID,
+				Ordinal:    ord,
+				UnitKind:   "region",
+				ProjectID:  projID,
+				DocumentID: docID,
+				VersionID:  verID,
+				PagePath:   "page.html",
+				RegionID:   regID,
+				Stage:      "inspect",
+				State:      "pending",
+				Detail:     []byte(`{"structural_ready":true}`),
+				UpdatedAt:  nowStr,
+			})).To(Succeed())
+			vRow, _ := tx.Version(verID)
+			mObj, _ := tx.Object(vRow.ManifestSHA)
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:     "body",
+				PrincipalID: authSt.OwnerID,
+				AuthEpoch:   authSt.AuthEpoch,
+				ProviderID:  "codex",
+				RequestSHA:  strings.Repeat(fmt.Sprintf("%d", ord), 64),
+				Target:      json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":%q}`, projID, docID, verID, scanID, itemID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: "{}",
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:  scanID,
+						ItemID:     itemID,
+						UnitKind:   "region",
+						ProjectID:  projID,
+						DocumentID: docID,
+						VersionID:  verID,
+						SourceMode: "pinned",
+						Explanations: []domain.MaintenanceExplanation{{
+							Role:       "focal",
+							ProjectID:  projID,
+							DocumentID: docID,
+							VersionID:  verID,
+							ObjectHash: mObj.Hash,
+							Size:       mObj.Size,
+						}},
+					},
+				},
+			})
+			Expect(tx.CreateMaintenanceJob(domain.Job{
+				ID:                cid,
+				Kind:              "maintenance",
+				ParentID:          scanID,
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}, domain.MaintenanceIntent{
+				JobID:          cid,
+				ScanJobID:      scanID,
+				ItemID:         itemID,
+				UnitKind:       "region",
+				ProjectID:      projID,
+				DocumentID:     docID,
+				VersionID:      verID,
+				PagePath:       "page.html",
+				RegionID:       regID,
+				SourceMode:     "pinned",
+				AdmissionReady: true,
+			})).To(Succeed())
+			_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, cid)
+			Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,result_hash,may_have_dispatched,reason) VALUES(?,?,1,1,'result_saved',?,?,'req-p5','sess-p5',?,1,'')`,
+				attID, cid, lib.RuntimeGeneration, strings.Repeat(fmt.Sprintf("%d", ord), 64), savedResHash)).To(Succeed())
+			Expect(tx.AcquirePin(domain.Pin{ID: attID + ":result", Kind: "provider_attempt", OwnerID: attID, Hash: savedResHash})).To(Succeed())
+		}
+
+		seedSavedChild(childUpdatedID, attUpdatedID, "item-p5-1", docAID, vA1, "ra", 1)
+		seedSavedChild(childTrashedID, attTrashedID, "item-p5-2", docTrashID, vTrash, "rt", 2)
+		seedSavedChild(childSiblingID, attSiblingID, "item-p5-3", docSiblingID, vSibling, "rs", 3)
+		return nil
+	})).To(Succeed())
+
+	// Publish a newer version vA2 on docAID (superseding vA1) and move docTrashID to Trash!
+	vA2 := f.publishVersion(nil, "<section id='ra'><h2>Doc A v2</h2><p>Updated consensus protocol</p></section>", vA1)
+	Expect(vA2).NotTo(Equal(vA1))
+	Expect(applyDocumentLifecycle(s, auth, f.bytes, ownerSess.Token, docTrashID, "trash").Lifecycle).To(Equal("trash"))
+
+	wkr := scan.NewWorker(s, f.bytes)
+	var prepareTrashedCalls, prepareUpdatedCalls atomic.Int32
+	coord := &work.ProviderCoordinator{
+		Store:  s,
+		Bytes:  providerContinuationFixtureBytes{providerFixtureBytes{s}},
+		Driver: newT00904BarrierDriver(),
+		Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
+			if a.JobID == childTrashedID {
+				prepareTrashedCalls.Add(1)
+			}
+			if a.JobID == childUpdatedID {
+				prepareUpdatedCalls.Add(1)
+			}
+			return wkr.PrepareMaintenance(ctx, a)
+		},
+		Apply: wkr.ApplyMaintenance,
+	}
+
+	// 1. Trashed target child: applyDocumentLifecycle requested cancellation and GuardProvider rejects before Prepare opens result bytes!
+	Expect(coord.Process(ctx, childTrashedID)).To(Succeed())
+	Expect(prepareTrashedCalls.Load()).To(Equal(int32(0)), "trashed target saved result must be rejected before Prepare opens result bytes")
+	jTrashChild, err := s.Job(ctx, childTrashedID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jTrashChild.State).To(Equal("cancelled"))
+
+	// 2. Updated target child (vA1 superseded by vA2 on a non-version-pinned scan): GuardProvider (AuthorizeMaintenance) rejects before Prepare opens result bytes,
+	// pauses child as authority_reconciliation_required without pausing parent scan as outcome_unknown, and preserves the saved attempt and :result pin!
+	Expect(coord.Process(ctx, childUpdatedID)).To(Succeed())
+	Expect(prepareUpdatedCalls.Load()).To(Equal(int32(0)), "superseded target saved result must be rejected before Prepare opens result bytes")
+	jUpdChild, err := s.Job(ctx, childUpdatedID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jUpdChild.State).To(Equal("paused"))
+	Expect(jUpdChild.Error).To(Equal("authority_reconciliation_required"))
+	jScanBeforeRestart, err := s.Job(ctx, scanID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jScanBeforeRestart.State).To(Equal("running"), "child-local superseded saved-result refusal must not pause parent scan as outcome_unknown")
+
+	// Perform same-profile Close/openStore restart and verify generation movement + zero stale findings on docAID or docTrashID, while sibling completes!
+	Expect(s.Close()).To(Succeed())
+	s = openStore(GinkgoT(), w, nil)
+	wkr.Store = s
+	coord.Store = s
+	coord.Bytes = providerContinuationFixtureBytes{providerFixtureBytes{s}}
+	auth.Store = s
+	qSvc.Store = s
+
+	// After restart, normalize interrupted childSiblingID (interrupted -> reconciling -> paused) and interrupted parent scanID (interrupted -> queued -> running),
+	// then resume childSiblingID with "continue" and process it to completion!
+	Expect(coord.Process(ctx, childSiblingID)).To(Succeed())
+	Expect(coord.Process(ctx, childSiblingID)).To(Succeed())
+	Expect(wkr.Process(ctx, scanID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		jSib, err := tx.Job(childSiblingID)
+		if err != nil {
+			return err
+		}
+		Expect(jSib.State).To(Equal("paused"))
+		_, err = tx.ResumeProviderJob(childSiblingID, jSib.AttemptGeneration, "continue")
+		return err
+	})).To(Succeed())
+	Expect(coord.Process(ctx, childSiblingID)).To(Succeed())
+	jSibDone, err := s.Job(ctx, childSiblingID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jSibDone.State).To(Equal("completed"))
+
+	// Step parent scan worker across all 3 items:
+	// - item-p5-1 (superseded vA1) settles as State="blocked", Reason="authority_revoked" and cancels childUpdatedID;
+	// - item-p5-2 (trashed vTrash) settles as State="skipped", Reason="document_trashed";
+	// - item-p5-3 (valid sibling vSibling) settles as State="completed", Reason="ok".
+	for step := 0; step < 5; step++ {
+		Expect(wkr.Process(ctx, scanID)).To(Succeed())
+	}
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		it1, err := tx.JobItem(scanID, "item-p5-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(it1.State).To(Equal("blocked"))
+		Expect(it1.Reason).To(Equal("authority_revoked"))
+		jUpdNow, err := tx.Job(childUpdatedID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jUpdNow.State).To(Equal("cancelled"))
+
+		it2, err := tx.JobItem(scanID, "item-p5-2")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(it2.State).To(Equal("skipped"))
+		Expect(it2.Reason).To(Equal("document_trashed"))
+
+		it3, err := tx.JobItem(scanID, "item-p5-3")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(it3.State).To(Equal("completed"))
+		return nil
+	})).To(Succeed())
+
+	// 4. Verify M04: rejected same-evidence suggestion stays suppressed across scan delivery, Trash is not revived, and owner Reviews survive!
+	scanSvc := scan.New(s, auth, f.bytes, nil)
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		docT, err := tx.Document(docTrashID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(docT.Lifecycle).To(Equal("trash"))
+
+		findingsA, err := tx.JobFindings(domain.FindingFilter{JobID: scanID}, "", "")
+		Expect(err).NotTo(HaveOccurred())
+		for _, fn := range findingsA {
+			if fn.DocumentID != nil {
+				Expect(*fn.DocumentID).NotTo(Equal(docAID), "obsolete vA1 result must not emit findings on updated docA")
+				Expect(*fn.DocumentID).NotTo(Equal(docTrashID), "trashed target must not emit findings")
+			}
+		}
+
+		// Seed a proposed finding on vSibling, reject it as owner, and verify a second delivery with identical evidence is suppressed as owner_decision_suppressed!
+		propRej, _ := json.Marshal(map[string]any{
+			"evidence_basis": "explanation_text",
+			"origin_unit":    map[string]any{"project_id": projID, "document_id": docSiblingID, "version_id": vSibling, "page_path": "page.html", "region_id": "rs"},
+			"action":         "assign_topic",
+			"topic":          "rejected-topic",
+			"version_id":     vSibling,
+			"page_path":      "page.html",
+			"region_id":      "rs",
+		})
+		page := "page.html"
+		reg := "rs"
+		fRej := domain.Finding{
+			ID:                     "fnd-p5-rej-1",
+			JobID:                  scanID,
+			Kind:                   "topic_assignment",
+			Origin:                 "ai",
+			ProjectID:              projID,
+			DocumentID:             &docSiblingID,
+			VersionID:              &vSibling,
+			PagePath:               &page,
+			RegionID:               &reg,
+			Evidence:               json.RawMessage(`[{"kind":"explanation_context","version_id":` + fmt.Sprintf("%q", vSibling) + `}]`),
+			EvidenceFingerprint:    strings.Repeat("8", 64),
+			Rationale:              "Initial topic rationale",
+			Uncertainty:            "none",
+			Proposal:               propRej,
+			Status:                 "proposed",
+			ApprovalRequired:       true,
+			Reason:                 "candidate_discovered",
+			CapturedConfigRevision: 1,
+			PermissionsRevision:    1,
+			AppliedRef:             json.RawMessage("null"),
+			Revision:               1,
+			CreatedAt:              nowStr,
+			UpdatedAt:              nowStr,
+		}
+		Expect(tx.PutFinding(fRej)).To(Succeed())
+		k, mat, err := scan.DecisionIdentity(tx, fRej)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tx.SaveFindingDecisionBasis(domain.FindingDecisionBasis{FindingID: fRej.ID, Key: k, Material: mat})).To(Succeed())
+		return nil
+	})).To(Succeed())
+
+	var fRejBefore domain.Finding
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var e error
+		fRejBefore, e = tx.Finding("fnd-p5-rej-1")
+		return e
+	})).To(Succeed())
+	rejResp, err := scanSvc.FindingAction(ctx, ownerSess.Token, "00000000-0000-4000-8000-000000094591", fRejBefore.ID, fRejBefore.ETag, "reject", []byte(`{"decision":"reject"}`))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(rejResp.Status).To(Equal(200))
+
+	// Confirm owner Reviews on vA1 and vSibling survived untouched, rejected same-evidence decision basis is persisted,
+	// and an explicit version-pinned scan on vA1 remains eligible despite vA2 being LatestVersionID!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		authSt, _ := tx.AuthState()
+		revA1, err := tx.Review(authSt.OwnerID, vA1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(revA1.State).To(Equal("reviewed"))
+		revSib, err := tx.Review(authSt.OwnerID, vSibling)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(revSib.State).To(Equal("reviewed"))
+		fRejAfter, err := tx.Finding("fnd-p5-rej-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fRejAfter.Status).To(Equal("rejected"))
+		k, _, err := scan.DecisionIdentity(tx, fRejAfter)
+		Expect(err).NotTo(HaveOccurred())
+		dec, ok, err := tx.FindingDecision(k)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(dec.Action).To(Equal("reject"))
+		return nil
+	})).To(Succeed())
+
+	// 5. Verify T04-R68-OWNER-TRASH-CANCEL-HANDOFF:
+	// When an ordinary manual owner scan has a mixed cross-project nomination batch child whose attempt is live in flight
+	// (state="running", runtime_generation=lib.RuntimeGeneration) and one project's document moves to Trash:
+	// - wkr.Process requests cancellation on the nomination child (transitioning child to paused/outcome_unknown with Unknown=1 while the live attempt drains),
+	// - the parent scan stays in state="running" (NOT paused as outcome_unknown) across both the initial cardFenced cancel turn and any subsequent paused-child observation while the live attempt is still running in the current runtime,
+	// - by contrast, a genuinely persisted state="outcome_unknown" attempt DOES pause the parent scan with error="outcome_unknown", and
+	// - once the live cancelled attempt settles as state="cancelled", reason="cancel_confirmed", the next wkr.Process invalidates nomination:p0:b0000 without replanning nomination:r1:p0:b0000 and advances to Stage-2 evaluation for the surviving document!
+	projBID := "00000000-0000-4000-8000-000000094570"
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		if err := tx.CreateProject(domain.Project{ID: projBID, Name: "Project B Live Cancel", PermissionsRevision: 1}); err != nil {
+			return err
+		}
+		cfgCur, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfgCur.Value, &body)).To(Succeed())
+		projects, _ := body["projects"].(map[string]any)
+		projects[projBID] = map[string]any{
+			"source_mode_default":         "pinned",
+			"provider_id":                 "codex",
+			"provider_disclosure_enabled": true,
+			"post_work_scan_enabled":      true,
+		}
+		rawCfg, _ := json.Marshal(body)
+		cfgCur.Value = rawCfg
+		return tx.SetConfiguration(cfgCur, cfgCur.Revision)
+	})).To(Succeed())
+
+	f.s = s
+	vALive := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='ra-live'><h2>Doc A Live</h2><p>Consensus anchor in project A</p></section>", nil, map[string]any{"page_path": "page.html", "id": "ra-live", "label": "Doc A Live"})
+	vBLive := publishInProjectWithSourcesAndEvidence(f, projBID, nil, "<section id='rb'><h2>Doc B Live</h2><p>Consensus sibling in project B</p></section>", nil, map[string]any{"page_path": "page.html", "id": "rb", "label": "Doc B Live"})
+	f.run(vALive, "search")
+	f.run(vBLive, "search")
+	var docALiveID, docBLiveID string
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		va, err := tx.Version(vALive)
+		if err != nil {
+			return err
+		}
+		vb, err := tx.Version(vBLive)
+		if err != nil {
+			return err
+		}
+		docALiveID = va.DocumentID
+		docBLiveID = vb.DocumentID
+		return nil
+	})).To(Succeed())
+
+	nomLiveScanID := "00000000-0000-4000-8000-000000094571"
+	nomLiveChildID := "00000000-0000-4000-8000-000000094572"
+	nomLiveAttID := "00000000-0000-4000-8000-000000094573"
+	wkr.Identity = codex.SemanticRequestSHA
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		pScopeA, _ := tx.Scope(projID)
+		pScopeB, _ := tx.Scope(projBID)
+		verALive, _ := tx.Version(vALive)
+		verB, _ := tx.Version(vBLive)
+		objALive, _ := tx.Object(verALive.ManifestSHA)
+		objB, _ := tx.Object(verB.ManifestSHA)
+
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projID, projBID},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		perms := map[string]int64{
+			projID:  pScopeA.Project.PermissionsRevision,
+			projBID: pScopeB.Project.PermissionsRevision,
+		}
+		effPolLive, err := app.ResolveEffectiveScanPolicy(cfg, []string{projID, projBID}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		if err := tx.CreateJob(domain.Job{
+			ID:                nomLiveScanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       perms,
+		}); err != nil {
+			return err
+		}
+		cvsLive := []domain.ScanCapturedVersion{
+			{JobID: nomLiveScanID, VersionOrdinal: 1, ProjectID: projID, DocumentID: docALiveID, VersionID: vALive, ContentSetID: verALive.ContentSetID, ManifestSHA256: verALive.ManifestSHA, MetadataSHA256: verALive.MetadataHash, SourceBasis: "explanation_only", SelectedMode: "pinned", SelectionSource: "project_default", PageCount: 1, RegionCount: 1, UnitCount: 1, EnumState: "complete", MaterializedUnits: 1, CapturedAt: nowStr},
+			{JobID: nomLiveScanID, VersionOrdinal: 2, ProjectID: projBID, DocumentID: docBLiveID, VersionID: vBLive, ContentSetID: verB.ContentSetID, ManifestSHA256: verB.ManifestSHA, MetadataSHA256: verB.MetadataHash, SourceBasis: "explanation_only", SelectedMode: "pinned", SelectionSource: "project_default", PageCount: 1, RegionCount: 1, UnitCount: 1, EnumState: "complete", MaterializedUnits: 1, CapturedAt: nowStr},
+		}
+		if err := tx.CreateScanRun(domain.ScanRun{
+			JobID:                nomLiveScanID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			CapturedScope:        domain.CredentialScope{Kind: "owner"},
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID, projBID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-" + nomLiveScanID,
+			EffectivePolicy:      effPolLive,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: perms,
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      3,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID: nomLiveScanID,
+				Stage: "inspect",
+			},
+		}, cvsLive); err != nil {
+			return err
+		}
+		claimedLiveScan, err := tx.ClaimJob(nomLiveScanID)
+		if err != nil {
+			return err
+		}
+		for _, it := range []domain.JobItem{
+			{
+				JobID:             nomLiveScanID,
+				ItemID:            "item-live-a",
+				Ordinal:           1,
+				UnitKind:          "region",
+				ProjectID:         projID,
+				DocumentID:        docALiveID,
+				VersionID:         vALive,
+				PagePath:          "page.html",
+				RegionID:          "ra-live",
+				Stage:             "inspect",
+				State:             "pending",
+				AttemptGeneration: claimedLiveScan.AttemptGeneration,
+				Detail:            []byte(`{"structural_ready":true}`),
+				UpdatedAt:         nowStr,
+			},
+			{
+				JobID:             nomLiveScanID,
+				ItemID:            "item-live-b",
+				Ordinal:           2,
+				UnitKind:          "region",
+				ProjectID:         projBID,
+				DocumentID:        docBLiveID,
+				VersionID:         vBLive,
+				PagePath:          "page.html",
+				RegionID:          "rb",
+				Stage:             "inspect",
+				State:             "pending",
+				AttemptGeneration: claimedLiveScan.AttemptGeneration,
+				Detail:            []byte(`{"structural_ready":true}`),
+				UpdatedAt:         nowStr,
+			},
+		} {
+			if err := tx.PutJobItem(it); err != nil {
+				return err
+			}
+		}
+
+		cards := []domain.MaintenanceNominationCard{
+			{UnitID: "u01", ItemID: "item-live-a", UnitKind: "region", ProjectID: projID, DocumentID: docALiveID, VersionID: vALive, PagePath: "page.html", RegionID: "ra-live", ObjectHash: objALive.Hash, ByteSize: objALive.Size, Title: "Doc A Live", BodyExcerpt: "Consensus anchor in project A", ExcerptCoverage: "full", TotalBodyBytes: 29},
+			{UnitID: "u02", ItemID: "item-live-b", UnitKind: "region", ProjectID: projBID, DocumentID: docBLiveID, VersionID: vBLive, PagePath: "page.html", RegionID: "rb", ObjectHash: objB.Hash, ByteSize: objB.Size, Title: "Doc B Live", BodyExcerpt: "Consensus sibling in project B", ExcerptCoverage: "full", TotalBodyBytes: 30},
+		}
+		projCards := make([]domain.MaintenanceProjectedCard, len(cards))
+		exps := make([]domain.MaintenanceExplanation, len(cards))
+		batchItems := make([]string, len(cards))
+		for i, c := range cards {
+			batchItems[i] = c.ItemID
+			projCards[i] = domain.MaintenanceProjectedCard{UnitID: c.UnitID, UnitKind: c.UnitKind, ProjectID: c.ProjectID, VersionID: c.VersionID, Title: c.Title, BodyExcerpt: c.BodyExcerpt, ExcerptCoverage: c.ExcerptCoverage, TotalBodyBytes: c.TotalBodyBytes}
+			var pPtr, rPtr *string
+			if c.PagePath != "" {
+				p := c.PagePath
+				pPtr = &p
+			}
+			if c.RegionID != "" {
+				r := c.RegionID
+				rPtr = &r
+			}
+			exps[i] = domain.MaintenanceExplanation{Role: "card", UnitID: c.UnitID, ItemID: c.ItemID, UnitKind: c.UnitKind, ProjectID: c.ProjectID, DocumentID: c.DocumentID, VersionID: c.VersionID, PagePath: pPtr, RegionID: rPtr, ObjectHash: c.ObjectHash, Size: c.ByteSize}
+		}
+		promptJSON, _ := json.Marshal(struct {
+			Consumer string                            `json:"consumer"`
+			Cards    []domain.MaintenanceProjectedCard `json:"cards"`
+		}{Consumer: "managed-maintenance-nomination", Cards: projCards})
+		cardsJSON, _ := json.Marshal(projCards)
+		cardsSum := sha256.Sum256(cardsJSON)
+		digest := "sha256:" + hex.EncodeToString(cardsSum[:])
+		reqSum := sha256.Sum256(promptJSON)
+		reqSHA := hex.EncodeToString(reqSum[:])
+		cScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:     "body",
+			PrincipalID: authSt.OwnerID,
+			AuthEpoch:   authSt.AuthEpoch,
+			ProviderID:  "codex",
+			RequestSHA:  reqSHA,
+			Target:      json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"scan_job_id":%q,"item_id":"nomination:p0:b0000"}`, projID, nomLiveScanID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: string(promptJSON),
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:         nomLiveScanID,
+					ItemID:            "nomination:p0:b0000",
+					Mode:              domain.MaintenanceModeSemanticNomination,
+					BatchID:           "nomination:p0:b0000",
+					BatchItemIDs:      batchItems,
+					CardPayloadDigest: digest,
+					ProjectID:         projID,
+					DocumentID:        docALiveID,
+					VersionID:         vALive,
+					SourceMode:        "pinned",
+					Explanations:      exps,
+				},
+			},
+		})
+		if err := tx.CreateMaintenanceJob(domain.Job{
+			ID:                nomLiveChildID,
+			Kind:              "maintenance",
+			ParentID:          nomLiveScanID,
+			State:             "queued",
+			AttemptGeneration: 2,
+			Scope:             cScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       perms,
+		}, domain.MaintenanceIntent{
+			JobID:               nomLiveChildID,
+			ScanJobID:           nomLiveScanID,
+			ItemID:              "nomination:p0:b0000",
+			Mode:                domain.MaintenanceModeSemanticNomination,
+			BatchID:             "nomination:p0:b0000",
+			BatchPass:           0,
+			TotalPlannedBatches: 1,
+			BatchItemIDs:        batchItems,
+			Cards:               cards,
+			CardPayloadDigest:   digest,
+			NominationState:     "pending",
+			ProjectID:           projID,
+			DocumentID:          docALiveID,
+			VersionID:           vALive,
+			SourceMode:          "pinned",
+			AdmissionReady:      true,
+		}); err != nil {
+			return err
+		}
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=2 WHERE job_id=?`, nomLiveChildID)
+		return wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,may_have_dispatched,reason) VALUES(?,?,2,2,'running',?,?, 'req-nom-live','sess-nom-live',1,'')`,
+			nomLiveAttID, nomLiveChildID, lib.RuntimeGeneration, reqSHA)
+	})).To(Succeed())
+
+	// Move docBLiveID to Trash while nomLiveChildID's attempt is still live ('running' in current RuntimeGeneration).
+	Expect(applyDocumentLifecycle(s, auth, f.bytes, ownerSess.Token, docBLiveID, "trash").Lifecycle).To(Equal("trash"))
+
+	// Turn 1: wkr.Process sees cardFenced on docBLiveID, requests child cancel (child transitions to paused/outcome_unknown, AttemptGeneration=3),
+	// and because attempt 2 is a live local running attempt awaiting cancel drain, parent nomLiveScanID stays in State="running"!
+	Expect(wkr.Process(ctx, nomLiveScanID)).To(Succeed())
+	jLiveChild1, err := s.Job(ctx, nomLiveChildID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jLiveChild1.CancelRequested).To(BeTrue())
+	Expect(jLiveChild1.AttemptGeneration).To(Equal(int64(3)))
+	Expect(jLiveChild1.State).To(Equal("paused"))
+	Expect(jLiveChild1.Error).To(Equal("outcome_unknown"))
+	jLiveScan1, err := s.Job(ctx, nomLiveScanID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jLiveScan1.State).To(Equal("running"), "parent scan must stay running while live local nomination cancel is draining")
+	Expect(jLiveScan1.Error).To(BeEmpty())
+
+	// Turn 2: A second wkr.Process while the child is paused and the live attempt is still running must also keep parent running.
+	Expect(wkr.Process(ctx, nomLiveScanID)).To(Succeed())
+	jLiveScan2, err := s.Job(ctx, nomLiveScanID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jLiveScan2.State).To(Equal("running"))
+
+	// Contrast: if the attempt is genuinely persisted as state='outcome_unknown', wkr.Process MUST pause the parent scan as outcome_unknown!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		return tx.(*writeTx).exec(`UPDATE provider_attempts SET state='outcome_unknown',reason='transport_unknown' WHERE attempt_id=?`, nomLiveAttID)
+	})).To(Succeed())
+	Expect(wkr.Process(ctx, nomLiveScanID)).To(Succeed())
+	jLiveScanUnk, err := s.Job(ctx, nomLiveScanID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jLiveScanUnk.State).To(Equal("paused"), "genuine persisted outcome_unknown on fenced nomination child must still pause parent scan")
+	Expect(jLiveScanUnk.Error).To(Equal("outcome_unknown"))
+
+	// Now simulate the live attempt completing its cancellation cleanly (state='cancelled', reason='cancel_confirmed')
+	// and unpause nomLiveScanID back to running: wkr.Process must invalidate nomination:p0:b0000 without replanning nomination:r1:p0:b0000
+	// and advance to Stage-2 evaluation for item-live-a!
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		wt := tx.(*writeTx)
+		if err := wt.exec(`UPDATE provider_attempts SET state='cancelled',reason='cancel_confirmed' WHERE attempt_id=?`, nomLiveAttID); err != nil {
+			return err
+		}
+		if err := wt.exec(`UPDATE jobs SET state='cancelled',error='' WHERE job_id=?`, nomLiveChildID); err != nil {
+			return err
+		}
+		return wt.exec(`UPDATE jobs SET state='running',error='' WHERE job_id=?`, nomLiveScanID)
+	})).To(Succeed())
+	Expect(wkr.Process(ctx, nomLiveScanID)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		mNom, err := tx.MaintenanceIntent(nomLiveChildID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mNom.NominationState).To(Equal("invalidated"))
+		Expect(mNom.NominationReason).To(Equal("batch_card_fenced"))
+
+		allIntents, err := tx.MaintenanceIntentsByScan(nomLiveScanID)
+		Expect(err).NotTo(HaveOccurred())
+		hasReplanned := false
+		hasStage2A := false
+		for _, m := range allIntents {
+			if strings.HasPrefix(m.BatchID, "nomination:r1:") {
+				hasReplanned = true
+			}
+			if m.ItemID == "item-live-a" && m.Mode != domain.MaintenanceModeSemanticNomination {
+				hasStage2A = true
+			}
+		}
+		Expect(hasReplanned).To(BeFalse(), "dispatched cancelled nomination batch must not replan nomination:r1:p0:b0000")
+		Expect(hasStage2A).To(BeTrue(), "surviving project A item must proceed to Stage-2 evaluation after fenced mixed nomination batch cancellation")
+		return nil
+	})).To(Succeed())
+})
+
+var _ = It("TestScanProtectedRestoreRecovery_T00904_P6 separates deterministic repair cancellation from semantic maintenance and scan_policy generation children across ProtectRestoredDatabase and ReviewRecovery", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, _ = pairOwner(GinkgoT(), auth, "scan-t00904-p6-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projID := mustUnfiledProject(s)
+
+	v1 := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='r1'><h2>Restore Target</h2><p>Body</p></section>", nil, map[string]any{"page_path": "page.html", "id": "r1", "label": "Restore Target"})
+	f.run(v1, "search")
+	f.run(v1, "references")
+
+	nowStr := time.Now().UTC().Format(time.RFC3339Nano)
+	scanID := "00000000-0000-4000-8000-000000094601"
+	var childRepairID string
+	childMaintID := "00000000-0000-4000-8000-000000094612"
+	childGenID := "00000000-0000-4000-8000-000000094613"
+	attMaintRunID := "00000000-0000-4000-8000-000000094622"
+	draftGenID := "00000000-0000-4000-8000-000000094633"
+	findingGenID := "fnd-t04-p6-gen"
+	pinHash := fmt.Sprintf("%x", sha256.Sum256([]byte("p6 pinned generation input")))
+
+	var oldRuntimeGen, oldAuthEpoch, oldStreamEpoch string
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg0, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg0.Value, &body)).To(Succeed())
+		maint, _ := body["maintenance"].(map[string]any)
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "propose",
+			"topic_assignment":      "propose",
+			"freshness_assessment":  "propose",
+		}
+		maint["content_generation"] = "propose"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		projects[projID] = map[string]any{
+			"source_mode_default":         "pinned",
+			"provider_id":                 "codex",
+			"provider_disclosure_enabled": true,
+			"post_work_scan_enabled":      true,
+		}
+		rawCfg, _ := json.Marshal(body)
+		cfg0.Value = rawCfg
+		Expect(tx.SetConfiguration(cfg0, cfg0.Revision)).To(Succeed())
+
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		lib, _ := tx.Library()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		ver1, _ := tx.Version(v1)
+		obj1, _ := tx.Object(ver1.ManifestSHA)
+		docID := ver1.DocumentID
+		oldRuntimeGen, oldAuthEpoch, oldStreamEpoch = lib.RuntimeGeneration, authSt.AuthEpoch, lib.StreamEpoch
+
+		Expect(tx.PutDurableObject(domain.Object{Hash: pinHash, Size: int64(len("p6 pinned generation input")), State: "ready"})).To(Succeed())
+
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     authSt.OwnerID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "owner",
+			"project_ids":      []string{projID},
+			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		})
+		trig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-t04-p6",
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: nowStr,
+			TriggeredAt:    nowStr,
+			Outcome:        "triggered",
+			JobID:          scanID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		effPol, err := app.ResolveEffectiveScanPolicy(cfg, []string{projID}, "deep_semantic")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanID,
+			PrincipalID:          authSt.OwnerID,
+			AuthKind:             "owner",
+			ScheduleTrigger:      trig,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-t04-p6",
+			EffectivePolicy:      effPol,
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      4,
+			StartedAt:            &nowStr,
+			CapturedAt:           nowStr,
+			UpdatedAt:            nowStr,
+			Report: domain.ScanReport{
+				JobID:           scanID,
+				ScheduleTrigger: trig,
+				Stage:           "inspect",
+			},
+		}, nil)).To(Succeed())
+		_, err = tx.ClaimJob(scanID)
+		Expect(err).NotTo(HaveOccurred())
+
+		// 1. Active deterministic derived_index reference repair child created via RebuildIndexes.
+		repairIDs, err := tx.RebuildIndexes(v1, "references")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(repairIDs).To(HaveLen(1))
+		childRepairID = repairIDs[0]
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET parent_id=?,state='running',attempt_generation=1 WHERE job_id=?`, scanID, childRepairID)
+		Expect(tx.PutJobItem(domain.JobItem{
+			JobID:       scanID,
+			ItemID:      "item-p6-repair",
+			Ordinal:     1,
+			UnitKind:    "index",
+			ProjectID:   projID,
+			DocumentID:  docID,
+			VersionID:   v1,
+			Stage:       "inspect",
+			State:       "running",
+			RepairJobID: childRepairID,
+			Detail:      []byte(`{"kind":"reference_index_validation"}`),
+			UpdatedAt:   nowStr,
+		})).To(Succeed())
+
+		// 2. Active semantic maintenance child with an in-flight running attempt created via CreateMaintenanceJob.
+		Expect(tx.PutJobItem(domain.JobItem{
+			JobID:      scanID,
+			ItemID:     "item-p6-maint",
+			Ordinal:    2,
+			UnitKind:   "region",
+			ProjectID:  projID,
+			DocumentID: docID,
+			VersionID:  v1,
+			PagePath:   "page.html",
+			RegionID:   "r1",
+			Stage:      "inspect",
+			State:      "pending",
+			Detail:     []byte(`{"structural_ready":true}`),
+			UpdatedAt:  nowStr,
+		})).To(Succeed())
+		mScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:         "body",
+			PrincipalID:     authSt.OwnerID,
+			AuthEpoch:       authSt.AuthEpoch,
+			CredentialScope: domain.CredentialScope{Kind: "owner"},
+			ProviderID:      "codex",
+			RequestSHA:      strings.Repeat("e", 64),
+			Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":"item-p6-maint"}`, projID, docID, v1, scanID)),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: "{}",
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID:  scanID,
+					ItemID:     "item-p6-maint",
+					UnitKind:   "region",
+					ProjectID:  projID,
+					DocumentID: docID,
+					VersionID:  v1,
+					SourceMode: "pinned",
+					Explanations: []domain.MaintenanceExplanation{{
+						Role:       "focal",
+						ProjectID:  projID,
+						DocumentID: docID,
+						VersionID:  v1,
+						ObjectHash: obj1.Hash,
+						Size:       obj1.Size,
+					}},
+				},
+			},
+		})
+		Expect(tx.CreateMaintenanceJob(domain.Job{
+			ID:                childMaintID,
+			Kind:              "maintenance",
+			ParentID:          scanID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             mScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		}, domain.MaintenanceIntent{
+			JobID:          childMaintID,
+			ScanJobID:      scanID,
+			ItemID:         "item-p6-maint",
+			UnitKind:       "region",
+			ProjectID:      projID,
+			DocumentID:     docID,
+			VersionID:      v1,
+			PagePath:       "page.html",
+			RegionID:       "r1",
+			SourceMode:     "pinned",
+			AdmissionReady: true,
+		})).To(Succeed())
+		_, _ = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id=?`, childMaintID)
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,provider_request_id,provider_session_id,may_have_dispatched,reason) VALUES(?,?,1,1,'running',?,?,'req-p6-m','sess-p6-m',1,'')`,
+			attMaintRunID, childMaintID, lib.RuntimeGeneration, strings.Repeat("e", 64))).To(Succeed())
+
+		// 3. Queued scan_policy generation child (finding_generations with admission_kind='scan_policy', 0 dispatched attempts, preparing draft, job_input pin).
+		gScope, _ := json.Marshal(domain.ProviderScope{
+			Purpose:     "body",
+			PrincipalID: authSt.OwnerID,
+			AuthEpoch:   authSt.AuthEpoch,
+			ProviderID:  "codex",
+			RequestSHA:  strings.Repeat("f", 64),
+			Target:      json.RawMessage(fmt.Sprintf(`{"action":"generation","project_id":%q,"document_id":%q}`, projID, docID)),
+		})
+		Expect(tx.CreateJob(domain.Job{
+			ID:                childGenID,
+			Kind:              "generation",
+			ParentID:          scanID,
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             gScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		propG, _ := json.Marshal(map[string]any{
+			"origin_unit": map[string]any{"project_id": projID, "document_id": docID, "version_id": v1, "unit_kind": "version"},
+			"theme":       "Restore safety content gap",
+		})
+		Expect(tx.PutFinding(domain.Finding{
+			ID:                     findingGenID,
+			JobID:                  scanID,
+			Kind:                   "new_version_proposal",
+			Origin:                 "ai",
+			ProjectID:              projID,
+			DocumentID:             &docID,
+			VersionID:              &v1,
+			Evidence:               json.RawMessage("[]"),
+			EvidenceFingerprint:    strings.Repeat("f", 64),
+			Rationale:              "Restore safety gap",
+			Uncertainty:            "none",
+			Proposal:               propG,
+			Status:                 "applied",
+			ApprovalRequired:       false,
+			Reason:                 "draft_admitted",
+			CapturedConfigRevision: cfg.Revision,
+			PermissionsRevision:    pScope.Project.PermissionsRevision,
+			AppliedRef:             jsonBytes(map[string]string{"draft_id": draftGenID, "job_id": childGenID}),
+			Revision:               2,
+			CreatedAt:              nowStr,
+			UpdatedAt:              nowStr,
+		})).To(Succeed())
+		Expect(tx.CreateDraft(domain.Draft{
+			ID:                  draftGenID,
+			ProjectID:           projID,
+			DocumentID:          &docID,
+			BaseVersionID:       &v1,
+			AllocatedDocumentID: docID,
+			ProposedVersionID:   "00000000-0000-4000-8000-000000094699",
+			JobID:               childGenID,
+			State:               "preparing",
+			Intent:              "draft",
+			CreatedAt:           nowStr,
+			Lineage: &domain.DraftLineage{
+				FindingID:       findingGenID,
+				FindingRevision: 1,
+				ScanJobID:       scanID,
+				AdmissionKind:   "scan_policy",
+				RootDraftID:     draftGenID,
+			},
+		})).To(Succeed())
+		Expect(tx.CreateGenerationIntent(domain.GenerationIntent{
+			JobID:               childGenID,
+			ProjectID:           projID,
+			DocumentID:          &docID,
+			BaseVersionID:       &v1,
+			AllocatedDocumentID: docID,
+			VersionID:           "00000000-0000-4000-8000-000000094699",
+			DraftID:             draftGenID,
+			Intent:              "draft",
+			RequestHash:         strings.Repeat("f", 64),
+		})).To(Succeed())
+		Expect(tx.CreateGenerationLink(domain.GenerationLink{
+			DraftLineage: domain.DraftLineage{
+				FindingID:       findingGenID,
+				FindingRevision: 1,
+				ScanJobID:       scanID,
+				AdmissionKind:   "scan_policy",
+				RootDraftID:     draftGenID,
+			},
+			JobID:     childGenID,
+			DraftID:   draftGenID,
+			CreatedAt: nowStr,
+		})).To(Succeed())
+		Expect(tx.AcquirePin(domain.Pin{
+			ID:      "job-input:" + childGenID + ":read-p6:" + pinHash,
+			Kind:    "job_input",
+			OwnerID: childGenID,
+			Hash:    pinHash,
+		})).To(Succeed())
+		return nil
+	})).To(Succeed())
+
+	// Perform real offline ProtectRestoredDatabase -> Prepare -> ReviewRecovery (X13).
+	copiedPath := filepath.Join(GinkgoT().TempDir(), "restored-t04-p6.sqlite")
+	Expect(s.SnapshotDatabase(ctx, copiedPath)).To(Succeed())
+	_, err := ProtectRestoredDatabase(ctx, copiedPath, w.Profile, "restore-t04-p6", json.RawMessage(`{}`), func(map[string]any) error { return nil })
+	Expect(err).NotTo(HaveOccurred())
+
+	restoredProfile := service.Profile{
+		ProfileID:    w.Profile.ProfileID,
+		LibraryID:    w.Profile.LibraryID,
+		DataDir:      filepath.Dir(filepath.Dir(copiedPath)),
+		StorageState: "ready",
+	}
+	Expect(os.MkdirAll(filepath.Join(restoredProfile.DataDir, "storage"), 0o700)).To(Succeed())
+	restoredStorePath := filepath.Join(restoredProfile.DataDir, "storage", "library.sqlite")
+	rawRestoredBytes, err := os.ReadFile(copiedPath)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(os.WriteFile(restoredStorePath, rawRestoredBytes, 0o600)).To(Succeed())
+
+	rs := New(nil)
+	_, closeRS, err := rs.Prepare(ctx, restoredProfile)
+	Expect(err).NotTo(HaveOccurred())
+	defer closeRS()
+
+	// While RecoveryHold is pending_review:
+	// - RuntimeGeneration, AuthEpoch, and StreamEpoch are rotated.
+	// - SchedulerStatus is paused with recovery_hold_pending_review.
+	// - WorkJobs withholds automatic scan and child execution.
+	Expect(rs.Write(ctx, func(tx app.WriteTx) error {
+		authSt, err := tx.AuthState()
+		Expect(err).NotTo(HaveOccurred())
+		lib, err := tx.Library()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(lib.RuntimeGeneration).NotTo(Equal(oldRuntimeGen))
+		Expect(authSt.AuthEpoch).NotTo(Equal(oldAuthEpoch))
+		Expect(lib.StreamEpoch).NotTo(Equal(oldStreamEpoch))
+
+		schedSt, err := tx.SchedulerStatus()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(schedSt.Paused).To(BeTrue())
+		Expect(schedSt.Reason).NotTo(BeNil())
+		Expect(*schedSt.Reason).To(Equal("recovery_hold_pending_review"))
+
+		wJobs, err := tx.WorkJobs(64)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wJobs).To(BeEmpty(), "unreviewed RecoveryHold must withhold all automatic work in WorkJobs")
+		return nil
+	})).To(Succeed())
+
+	// Execute owner ReviewRecovery:
+	// - deterministic repair child is cancelled (restored_repair_cancelled, B10) with blocked finding and RescanRecommended=true;
+	// - semantic maintenance child with in-flight attempt is paused with outcome_unknown;
+	// - scan_policy generation child is paused with restored_verification_required (never left queued!) while preserving its preparing draft, finding, and job_input pin;
+	// - parent scan is paused with outcome_unknown.
+	Expect(rs.Write(ctx, func(tx app.WriteTx) error {
+		return tx.ReviewRecovery("restore-t04-p6", []string{scanID})
+	})).To(Succeed())
+
+	Expect(rs.Write(ctx, func(tx app.WriteTx) error {
+		jRepair, err := tx.Job(childRepairID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jRepair.State).To(Equal("cancelled"))
+		Expect(jRepair.CancelRequested).To(BeTrue())
+
+		itRepair, err := tx.JobItem(scanID, "item-p6-repair")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(itRepair.State).To(Equal("blocked"))
+		Expect(itRepair.Reason).To(Equal("restored_repair_cancelled"))
+		Expect(itRepair.FindingID).NotTo(BeEmpty())
+		fRepair, err := tx.Finding(itRepair.FindingID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fRepair.Kind).To(Equal("backlink_index_repair"))
+		Expect(fRepair.Status).To(Equal("blocked"))
+		Expect(fRepair.Reason).To(Equal("restored_repair_cancelled"))
+		Expect(fRepair.ApprovalRequired).To(BeTrue())
+
+		jMaint, err := tx.Job(childMaintID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jMaint.State).To(Equal("paused"))
+		Expect(jMaint.Error).To(Equal("outcome_unknown"))
+		attsMaint, err := tx.ProviderAttempts(childMaintID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(attsMaint).To(HaveLen(1))
+		Expect(attsMaint[0].State).To(Equal("outcome_unknown"))
+
+		jGen, err := tx.Job(childGenID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jGen.State).To(Equal("paused"), "scan_policy generation child must be paused on ReviewRecovery and never auto-resumed")
+		Expect(jGen.Error).To(Equal("restored_verification_required"))
+
+		dGen, err := tx.Draft(draftGenID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dGen.State).To(Equal("preparing"))
+
+		fGen, err := tx.Finding(findingGenID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fGen.Status).To(Equal("applied"))
+
+		jScan, err := tx.Job(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jScan.State).To(Equal("paused"))
+		Expect(jScan.Error).To(Equal("outcome_unknown"))
+
+		rScan, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rScan.Report.RescanRecommended).To(BeTrue())
+		Expect(rScan.Report.IncompleteReferenceRepairs).To(ContainElement(v1))
+		return nil
+	})).To(Succeed())
+
+	var genPinCount int
+	Expect(rs.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childGenID).Scan(&genPinCount)).To(Succeed())
+	Expect(genPinCount).To(Equal(1), "preparing scan_policy generation child input pins must survive protected restore review")
+
+	// Status-only reconcile_only recovery on childMaintID settles the unknown attempt without calling Execute.
+	Expect(rs.Write(ctx, func(tx app.WriteTx) error {
+		jM, err := tx.Job(childMaintID)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ResumeProviderJob(childMaintID, jM.AttemptGeneration, "reconcile_only")
+		return err
+	})).To(Succeed())
+	recDriver := &p6RecordingDriver{}
+	coord := &work.ProviderCoordinator{Store: rs, Bytes: providerContinuationFixtureBytes{providerFixtureBytes{rs}}, Driver: recDriver}
+	Expect(coord.Process(ctx, childMaintID)).To(Succeed())
+	Expect(recDriver.executeEntries).To(Equal(0))
+	Expect(recDriver.reconcileCalls).To(Equal(1))
+})
+
+var _ = It("T00904_C10_RESTART_TYPED_CLOCK preserves nil fence clock and WorkJobs raw parent selection and child suppression across Store restart and PollScanDeadlines resume on a non-cancelled typed authority_revoked scheduled scan", Label("persistence"), func() {
+	s, auth, w, _ := authFixture(GinkgoT())
+	_, _ = pairOwner(GinkgoT(), auth, "scan-t00904-c10-restart-typed-clock-owner")
+	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
+	projID := mustUnfiledProject(s)
+
+	v1 := publishInProjectWithSourcesAndEvidence(f, projID, nil, "<section id='r1'><h2>Alpha</h2><p>Body</p></section>", nil, map[string]any{"page_path": "page.html", "id": "r1", "label": "Alpha"})
+	f.run(v1, "search")
+	f.run(v1, "references")
+
+	clock := time.Now().UTC().Truncate(time.Second)
+	startedStr := clock.Format(time.RFC3339Nano)
+	wkr := scan.NewWorker(s, f.bytes)
+	wkr.Now = func() time.Time { return clock }
+
+	scanID := "00000000-0000-4000-8000-000000094801"
+	wpID := "wp-t04-c10-restart-typed-clock"
+	childPinID := "00000000-0000-4000-8000-000000094802"
+	childQueuedID := "00000000-0000-4000-8000-000000094803"
+	attPinPrepID := "00000000-0000-4000-8000-000000094811"
+	attQueuedPrepID := "00000000-0000-4000-8000-000000094812"
+	sharedHash := fmt.Sprintf("%x", sha256.Sum256([]byte("c10 restart typed clock pinned content")))
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg0, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var body map[string]any
+		Expect(json.Unmarshal(cfg0.Value, &body)).To(Succeed())
+		maint, _ := body["maintenance"].(map[string]any)
+		maint["auto_apply"] = map[string]any{
+			"backlink_index_repair": "auto",
+			"related_explanation":   "propose",
+			"topic_assignment":      "propose",
+			"freshness_assessment":  "propose",
+		}
+		maint["content_generation"] = "propose"
+		projects, _ := body["projects"].(map[string]any)
+		if projects == nil {
+			projects = map[string]any{}
+			body["projects"] = projects
+		}
+		projects[projID] = map[string]any{
+			"source_mode_default":         "pinned",
+			"provider_id":                 "codex",
+			"provider_disclosure_enabled": true,
+			"post_work_scan_enabled":      true,
+		}
+		rawCfg, _ := json.Marshal(body)
+		cfg0.Value = rawCfg
+		Expect(tx.SetConfiguration(cfg0, cfg0.Revision)).To(Succeed())
+
+		wt := tx.(*writeTx)
+		authSt, _ := tx.AuthState()
+		cfg, _ := tx.Configuration()
+		pScope, _ := tx.Scope(projID)
+		ver1, _ := tx.Version(v1)
+		obj1, _ := tx.Object(ver1.ManifestSHA)
+
+		if err := tx.PutDurableObject(domain.Object{Hash: sharedHash, Size: int64(len("c10 restart typed clock pinned content")), State: "ready"}); err != nil {
+			return err
+		}
+		if err := tx.PutTargetSet(domain.TargetSet{ID: "ts-c10-clock", ProjectID: projID, RequestedSelection: []byte(`{"kind":"pinned"}`), TargetsJSON: []byte(`[]`), CapturedAt: startedStr}); err != nil {
+			return err
+		}
+		if err := tx.PutCapturedRead(domain.CapturedRead{ID: "read-c10-clock", TargetSetID: "ts-c10-clock", Basis: "project_source", SourceJSON: []byte(`{}`), LocationJSON: []byte(`{}`), BytesSHA: sharedHash, ConfigRevision: cfg.Revision, PermissionsRevision: pScope.Project.PermissionsRevision, CreatedAt: startedStr}); err != nil {
+			return err
+		}
+
+		wpCredScope := domain.CredentialScope{Kind: "workflow", Actions: []string{"scan.request", "version.read"}, ProjectIDs: []string{projID}, VersionIDs: []string{v1}}
+		Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+			ID:        wpID,
+			BindingID: "bind-" + wpID,
+			Scope:     wpCredScope,
+			Active:    true,
+		})).To(Succeed())
+
+		jScope, _ := json.Marshal(map[string]any{
+			"principal_id":     wpID,
+			"auth_epoch":       authSt.AuthEpoch,
+			"auth_kind":        "workflow",
+			"project_ids":      []string{projID},
+			"credential_scope": wpCredScope,
+		})
+		trig := &domain.ScheduleTriggerReport{
+			OccurrenceID:   "occ-" + scanID,
+			ScheduleKey:    "library",
+			ConfigRevision: cfg.Revision,
+			ScheduledDueAt: startedStr,
+			TriggeredAt:    startedStr,
+			Outcome:        "triggered",
+			JobID:          scanID,
+		}
+		Expect(tx.CreateJob(domain.Job{
+			ID:                scanID,
+			Kind:              "scan",
+			State:             "queued",
+			AttemptGeneration: 1,
+			Scope:             jScope,
+			ConfigRevision:    cfg.Revision,
+			Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+		})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:                scanID,
+			PrincipalID:          wpID,
+			AuthKind:             "workflow",
+			CapturedScope:        wpCredScope,
+			ScheduleTrigger:      trig,
+			RequestedScope:       domain.ScanRequestedScope{Scope: "selected_projects", ProjectIDs: []string{projID}, Depth: "deep_semantic"},
+			ScopeHash:            "hash-" + scanID,
+			EffectivePolicy:      domain.ScanPolicySnapshot{Depth: "deep_semantic", MaxConcurrentAIJobs: 2, MaxProviderAttemptsPerRun: 50, MaxRunSeconds: 600, AutoApply: domain.ScanAutoApplyPolicy{BacklinkIndexRepair: "auto", RelatedExplanation: "propose", TopicAssignment: "propose", FreshnessAssessment: "propose"}, ContentGeneration: "propose"},
+			ConfigRevision:       cfg.Revision,
+			PermissionsRevisions: map[string]int64{projID: pScope.Project.PermissionsRevision},
+			Stage:                "inspect",
+			EnumerationComplete:  true,
+			NextItemOrdinal:      3,
+			StartedAt:            &startedStr,
+			CapturedAt:           startedStr,
+			UpdatedAt:            startedStr,
+			Report: domain.ScanReport{
+				JobID:           scanID,
+				ScheduleTrigger: trig,
+				Stage:           "inspect",
+			},
+		}, nil)).To(Succeed())
+		_, err = tx.ClaimJob(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		for idx := 1; idx <= 2; idx++ {
+			Expect(tx.PutJobItem(domain.JobItem{
+				JobID:      scanID,
+				ItemID:     fmt.Sprintf("item-%03d", idx),
+				Ordinal:    idx,
+				UnitKind:   "page",
+				ProjectID:  projID,
+				DocumentID: ver1.DocumentID,
+				VersionID:  v1,
+				PagePath:   fmt.Sprintf("p%03d.html", idx),
+				Stage:      "inspect",
+				State:      "pending",
+				UpdatedAt:  startedStr,
+			})).To(Succeed())
+		}
+
+		admitChild := func(cid, itID, pagePath, reqChar string) {
+			cScope, _ := json.Marshal(domain.ProviderScope{
+				Purpose:         "body",
+				PrincipalID:     wpID,
+				AuthEpoch:       authSt.AuthEpoch,
+				CredentialScope: wpCredScope,
+				ProviderID:      "codex",
+				TargetSetID:     "ts-c10-clock",
+				RequestSHA:      strings.Repeat(reqChar, 64),
+				Target:          json.RawMessage(fmt.Sprintf(`{"action":"maintenance","project_id":%q,"document_id":%q,"version_id":%q,"scan_job_id":%q,"item_id":%q}`, projID, ver1.DocumentID, v1, scanID, itID)),
+				Invocation: &domain.ProviderInvocation{
+					Prompt: "{}",
+					Maintenance: &domain.MaintenanceInvocation{
+						ScanJobID:  scanID,
+						ItemID:     itID,
+						UnitKind:   "page",
+						ProjectID:  projID,
+						DocumentID: ver1.DocumentID,
+						VersionID:  v1,
+						SourceMode: "pinned",
+						Explanations: []domain.MaintenanceExplanation{{
+							Role:       "focal",
+							ProjectID:  projID,
+							DocumentID: ver1.DocumentID,
+							VersionID:  v1,
+							ObjectHash: obj1.Hash,
+							Size:       obj1.Size,
+						}},
+					},
+				},
+			})
+			Expect(tx.CreateMaintenanceJob(domain.Job{
+				ID:                cid,
+				Kind:              "maintenance",
+				ParentID:          scanID,
+				State:             "queued",
+				AttemptGeneration: 1,
+				Scope:             cScope,
+				ConfigRevision:    cfg.Revision,
+				Permissions:       map[string]int64{projID: pScope.Project.PermissionsRevision},
+			}, domain.MaintenanceIntent{
+				JobID:          cid,
+				ScanJobID:      scanID,
+				ItemID:         itID,
+				UnitKind:       "page",
+				ProjectID:      projID,
+				DocumentID:     ver1.DocumentID,
+				VersionID:      v1,
+				PagePath:       pagePath,
+				SourceMode:     "pinned",
+				AdmissionReady: true,
+			})).To(Succeed())
+		}
+
+		admitChild(childPinID, "item-001", "p001.html", "a")
+		admitChild(childQueuedID, "item-002", "p002.html", "b")
+		_, err = wt.tx.ExecContext(ctx, `UPDATE jobs SET state='running',attempt_generation=1 WHERE job_id IN (?,?)`, childPinID, childQueuedID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'prepared','',?,0,'')`,
+			attPinPrepID, childPinID, strings.Repeat("a", 64))).To(Succeed())
+		Expect(wt.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,may_have_dispatched,reason) VALUES(?,?,1,1,'prepared','',?,0,'')`,
+			attQueuedPrepID, childQueuedID, strings.Repeat("b", 64))).To(Succeed())
+		// Seed 150 job_input pins on childPinID so cleanup remains in deadline:settle:maint on childPinID
+		// across Turn 1 (pre-restart) AND Turn 2 (first post-restart PollScanDeadlines slice), leaving childQueuedID unreached.
+		for pIdx := 1; pIdx <= 150; pIdx++ {
+			Expect(wt.exec(`INSERT INTO object_pins(pin_id,owner_kind,owner_id,content_hash) VALUES(?,?,?,?)`,
+				fmt.Sprintf("job-input:%s:read-c10-clock-%03d:%s", childPinID, pIdx, sharedHash), "job_input", childPinID, sharedHash)).To(Succeed())
+		}
+
+		// Revoke workflow principal authority before elapsed budget exhaustion.
+		Expect(tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{
+			ID:        wpID,
+			BindingID: "bind-" + wpID,
+			Scope:     wpCredScope,
+			Active:    false,
+		})).To(Succeed())
+		return nil
+	})).To(Succeed())
+
+	// Turn 1 (pre-restart): PollScanDeadlines fences authority_revoked with CancelRequested=false, BudgetExhausted=false,
+	// StartedAt=nil, cancels childPinID and childQueuedID, and drains only the first bounded slice of childPinID's 150 pins.
+	clock = clock.Add(5 * time.Second)
+	Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		jBefore, err := tx.JobRow(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jBefore.State).To(Equal("running"))
+		Expect(jBefore.CancelRequested).To(BeFalse())
+
+		runBefore, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(runBefore.Stage).To(Equal("inspect"))
+		Expect(runBefore.EnumAfterPath).To(Equal("deadline:settle:maint"))
+		Expect(runBefore.EnumAfterRegion).NotTo(BeEmpty())
+		Expect(runBefore.StartedAt).To(BeNil(), "pre-restart authority_revoked stop fence must clear StartedAt")
+		Expect(runBefore.Report.BudgetExhausted).To(BeFalse())
+		Expect(runBefore.Report.Semantic.Reason).To(Equal("authority_revoked"))
+
+		stopBefore, hasStopBefore, err := app.ScanStopIntent(tx, scanID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(hasStopBefore).To(BeTrue())
+		Expect(stopBefore.Reason).To(Equal("authority_revoked"))
+
+		wJobsBefore, err := tx.WorkJobs(64)
+		Expect(err).NotTo(HaveOccurred())
+		var idsBefore []string
+		for _, wj := range wJobsBefore {
+			idsBefore = append(idsBefore, wj.ID)
+		}
+		Expect(idsBefore).To(Equal([]string{scanID}), "pre-restart WorkJobs must select only the stop-fenced parent scan and suppress unreached childQueuedID")
+		Expect(wJobsBefore[0].ProviderAttempts).To(BeNil(), "pre-restart WorkJobs must use raw JobRow selection (deadline_scan=1) for the stop-fenced parent scan")
+		return nil
+	})).To(Succeed())
+
+	var remPinsBeforeRestart int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childPinID).Scan(&remPinsBeforeRestart)).To(Succeed())
+	Expect(remPinsBeforeRestart).To(BeNumerically(">", 64), "enough pins must remain on childPinID to stay unfinished after restart and one PollScanDeadlines slice")
+
+	// Close and reopen the actual Store (recoverLocalJobs transitions running scanID and cancelling childQueuedID to interrupted).
+	Expect(s.Close()).To(Succeed())
+	s = openStore(GinkgoT(), w, nil)
+	wkr.Store = s
+
+	// Let the real Worker.PollScanDeadlines regain the lease (ReconcileJob -> ClaimJob) and run one bounded slice.
+	clock = clock.Add(5 * time.Second)
+	Expect(wkr.PollScanDeadlines(ctx)).To(Succeed())
+
+	var remPinsAfterRestartPoll int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM object_pins WHERE owner_kind='job_input' AND owner_id=?`, childPinID).Scan(&remPinsAfterRestartPoll)).To(Succeed())
+	Expect(remPinsAfterRestartPoll).To(BeNumerically(">", 0), "cleanup work must remain unfinished after one post-restart PollScanDeadlines slice")
+
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		jAfter, err := tx.JobRow(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		runAfter, err := tx.ScanRun(scanID)
+		Expect(err).NotTo(HaveOccurred())
+		stopAfter, hasStopAfter, err := app.ScanStopIntent(tx, scanID)
+		Expect(err).NotTo(HaveOccurred())
+		wJobsAfter, err := tx.WorkJobs(64)
+		Expect(err).NotTo(HaveOccurred())
+
+		var workJobIDs []string
+		parentRawAttemptsNil := false
+		for _, wj := range wJobsAfter {
+			workJobIDs = append(workJobIDs, wj.ID)
+			if wj.ID == scanID && wj.ProviderAttempts == nil {
+				parentRawAttemptsNil = true
+			}
+		}
+		clockStr := "<nil>"
+		if runAfter.StartedAt != nil {
+			clockStr = *runAfter.StartedAt
+		}
+		diagMsg := fmt.Sprintf("T00904_C10_RESTART_TYPED_CLOCK: stage=%s cursor=%s/%q clock=%s work_jobs=%v parent_raw_attempts_nil=%v reason=%s/%s remaining_pins=%d",
+			runAfter.Stage, runAfter.EnumAfterPath, runAfter.EnumAfterRegion, clockStr, workJobIDs, parentRawAttemptsNil, runAfter.Report.Semantic.Reason, stopAfter.Reason, remPinsAfterRestartPoll)
+
+		// 1. Actual first cause and non-cancelled / non-budget-exhausted state.
+		Expect(jAfter.CancelRequested).To(BeFalse(), diagMsg)
+		Expect(runAfter.Report.BudgetExhausted).To(BeFalse(), diagMsg)
+		Expect(hasStopAfter).To(BeTrue(), diagMsg)
+		Expect(stopAfter.Reason).To(Equal("authority_revoked"), diagMsg)
+		Expect(runAfter.Report.Semantic.Reason).To(Equal("authority_revoked"), diagMsg)
+
+		// 2. Nonterminal cleanup checkpoint.
+		Expect(runAfter.Stage).To(Equal("inspect"), diagMsg)
+		Expect(runAfter.EnumAfterPath).To(Equal("deadline:settle:maint"), diagMsg)
+		Expect(runAfter.EnumAfterRegion).NotTo(BeEmpty(), diagMsg)
+
+		// 3. Continuation-path observables: fence clock must stay nil while Stage is unfinished,
+		// and WorkJobs parent raw selection / child scheduling suppression must remain as before restart.
+		Expect(runAfter.StartedAt).To(BeNil(), diagMsg)
+		Expect(workJobIDs).To(Equal([]string{scanID}), diagMsg)
+		Expect(parentRawAttemptsNil).To(BeTrue(), diagMsg)
 		return nil
 	})).To(Succeed())
 })

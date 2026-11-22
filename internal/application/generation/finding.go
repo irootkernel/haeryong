@@ -142,12 +142,29 @@ func (s *Service) findingAdmission(tx app.WriteTx, actor domain.Session, input R
 		if e != nil {
 			return nil, e
 		}
-		current, e := scan.ResolveEffectivePolicy(cfg, run.RequestedScope.ProjectIDs, run.EffectivePolicy.Depth)
+		current, e := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, input.ProjectID)
 		if e != nil {
 			return nil, e
 		}
-		if scan.StricterContentGeneration(run.EffectivePolicy.ContentGeneration, current.ContentGeneration) != "draft" {
-			return nil, domain.ErrDenied
+		if current.ContentGeneration != "draft" {
+			return nil, &app.AutoDraftPolicyDeniedError{
+				FindingID:       f.ID,
+				FindingRevision: f.Revision,
+				ProjectID:       input.ProjectID,
+				ConfigRevision:  cfg.Revision,
+				EffectiveMode:   current.ContentGeneration,
+			}
+		}
+		if fenced, fErr := app.IsFindingAutoDraftFenced(tx, f); fErr != nil {
+			return nil, fErr
+		} else if fenced {
+			return nil, &app.AutoDraftPolicyDeniedError{
+				FindingID:       f.ID,
+				FindingRevision: f.Revision,
+				ProjectID:       input.ProjectID,
+				ConfigRevision:  cfg.Revision,
+				EffectiveMode:   current.ContentGeneration,
+			}
 		}
 	}
 	link := &domain.GenerationLink{DraftLineage: domain.DraftLineage{FindingID: f.ID, FindingRevision: f.Revision, ScanJobID: f.JobID, AdmissionKind: "owner_selected", RootDraftID: g.DraftID}, JobID: g.JobID, DraftID: g.DraftID, CreatedAt: g.CreatedAt, OwnerBasis: encode(b)}

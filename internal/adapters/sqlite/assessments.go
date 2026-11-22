@@ -293,6 +293,7 @@ func (t *writeTx) BindFreshnessCoverage(m *domain.MaintenanceIntent, target stri
 // proposed result. Applicable views independently count only published rows.
 func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 	priorReason := run.Report.Semantic.Reason
+	priorStatus := run.Report.Semantic.Status
 	intents, err := t.MaintenanceIntentsByScan(run.JobID)
 	if err != nil {
 		return err
@@ -372,7 +373,7 @@ func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 	if missing := counts.Eligible - counts.Assessed - counts.Skipped - counts.Unresolved; missing > 0 {
 		counts.Skipped += missing
 	}
-	counts.Complete = counts.Eligible > 0 && counts.Assessed == counts.Eligible && !run.Report.BudgetExhausted
+	counts.Complete = counts.Eligible > 0 && counts.Assessed == counts.Eligible && !run.Report.BudgetExhausted && priorReason != "authority_revoked" && priorReason != "cancelled"
 	if counts.Complete {
 		counts.Status = "aligned_within_scope"
 	} else {
@@ -414,7 +415,7 @@ func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 			explicitReason = "run_budget_exhausted"
 		} else {
 			switch priorReason {
-			case "structural_or_source_blocked", "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_unavailable", "provider_attempt_budget_exhausted", "run_budget_exhausted":
+			case "authority_revoked", "cancelled", "structural_or_source_blocked", "quota_exhausted", "provider_budget_exhausted", "usage_not_allowed", "provider_unavailable", "provider_attempt_budget_exhausted", "run_budget_exhausted":
 				explicitReason = priorReason
 			}
 			if explicitReason == "" && childStopReason != "" {
@@ -430,7 +431,11 @@ func (t *writeTx) refreshFreshnessCounts(run *domain.ScanRun) error {
 		if explicitReason != "" {
 			counts.Reason = explicitReason
 			if counts.Status != "outdated_against_target" {
-				counts.Status = "unable_to_verify"
+				if explicitReason == "cancelled" && !blocked && childStopReason == "" && priorStatus == "not_assessed" {
+					counts.Status = "not_assessed"
+				} else {
+					counts.Status = "unable_to_verify"
+				}
 			}
 		}
 	}

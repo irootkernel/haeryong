@@ -140,6 +140,41 @@ type ScanFindingSummary struct {
 	Undone   int `json:"undone"`
 }
 
+type ScanStopIntent struct {
+	Reason              string `json:"reason"`
+	OwnerGeneration     int64  `json:"owner_generation,omitempty"`
+	Phase               string `json:"phase,omitempty"`
+	Cursor              string `json:"cursor,omitempty"`
+	ChildCleanupPending bool   `json:"child_cleanup_pending,omitempty"`
+	ConfigRevision      int64  `json:"config_revision,omitempty"`
+	TriggeredAt         string `json:"triggered_at,omitempty"`
+}
+
+type ScanPolicyProjectModes struct {
+	AutoApply         ScanAutoApplyPolicy `json:"auto_apply"`
+	ContentGeneration string              `json:"content_generation"`
+}
+
+type ScanPolicyRevisionObservation struct {
+	ConfigRevision       int64                `json:"config_revision"`
+	PermissionsRevisions map[string]int64     `json:"permissions_revisions,omitempty"`
+	Trigger              string               `json:"trigger,omitempty"`
+	ProjectID            string               `json:"project_id,omitempty"`
+	AutoApply            *ScanAutoApplyPolicy `json:"auto_apply,omitempty"`
+	ContentGeneration    string               `json:"content_generation,omitempty"`
+}
+
+type ScanPolicyAudit struct {
+	CapturedConfigRevision            int64                             `json:"captured_config_revision"`
+	LastEvaluatedConfigRevision       int64                             `json:"last_evaluated_config_revision"`
+	CapturedPermissionsRevisions      map[string]int64                  `json:"captured_permissions_revisions,omitempty"`
+	LastEvaluatedPermissionsRevisions map[string]int64                  `json:"last_evaluated_permissions_revisions,omitempty"`
+	CapturedPolicy                    *ScanPolicySnapshot               `json:"captured_policy,omitempty"`
+	EffectivePolicy                   *ScanPolicySnapshot               `json:"effective_policy,omitempty"`
+	ProjectModes                      map[string]ScanPolicyProjectModes `json:"project_modes,omitempty"`
+	Observations                      []ScanPolicyRevisionObservation   `json:"observations,omitempty"`
+}
+
 type ScheduleUncheckedWindow struct {
 	ScheduleKey          string `json:"schedule_key,omitempty"`
 	FromAt               string `json:"from_at"`
@@ -236,6 +271,7 @@ type ScanReport struct {
 	PermissionsRevisions        map[string]int64        `json:"permissions_revisions,omitempty"`
 	RequestedScope              *ScanRequestedScope     `json:"requested_scope,omitempty"`
 	EffectivePolicy             *ScanPolicySnapshot     `json:"effective_policy,omitempty"`
+	PolicyAudit                 *ScanPolicyAudit        `json:"policy_audit,omitempty"`
 	SourceTargets               []ScanSourceTarget      `json:"source_targets,omitempty"`
 	IncompleteReferenceRepairs  []string                `json:"incomplete_reference_repairs,omitempty"`
 	RescanRecommended           bool                    `json:"rescan_recommended,omitempty"`

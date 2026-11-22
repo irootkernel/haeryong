@@ -389,11 +389,7 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 	if e != nil {
 		return false, e
 	}
-	current, e := ResolveEffectivePolicy(cfg, run.RequestedScope.ProjectIDs, run.EffectivePolicy.Depth)
-	if e != nil {
-		return false, e
-	}
-	if StricterAutoApplyMode(run.EffectivePolicy.AutoApply.FreshnessAssessment, current.AutoApply.FreshnessAssessment) == "disabled" {
+	if run.EffectivePolicy.AutoApply.FreshnessAssessment == "disabled" {
 		return false, markFreshnessUnattempted(tx, *run, "", "freshness_assessment_disabled")
 	}
 	allIntents, e := tx.MaintenanceIntentsByScan(j.ID)
@@ -423,6 +419,24 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 					reason = "source_target_unavailable"
 				}
 				if e = markFreshnessUnattempted(tx, *run, cv.VersionID, reason); e != nil {
+					return false, e
+				}
+				continue
+			}
+			cvPolicy, pErr := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, cv.ProjectID)
+			if pErr != nil {
+				return false, pErr
+			}
+			if cvPolicy.AutoApply.FreshnessAssessment == "disabled" {
+				for _, m := range allIntents {
+					if m.Mode == domain.MaintenanceModeFreshness && m.VersionID == cv.VersionID && m.JobID != "" {
+						if err := w.cancelSingleRepairChild(tx, m.JobID, "freshness_assessment_disabled", w.now().Format(time.RFC3339Nano)); err != nil {
+							return false, err
+						}
+					}
+				}
+				app.RecordScanPolicyAudit(tx, run, "freshness_policy_disabled", cv.ProjectID)
+				if e = markFreshnessUnattempted(tx, *run, cv.VersionID, "freshness_assessment_disabled"); e != nil {
 					return false, e
 				}
 				continue
@@ -493,6 +507,24 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 						if child.Error == "source_capture_pending" {
 							return true, nil
 						}
+						if child.CancelRequested && !j.CancelRequested {
+							if e = tx.SetFreshnessUnitReason(full.ID, unit, "authority_revoked"); e != nil {
+								return false, e
+							}
+							app.RecordScanPolicyAudit(tx, run, "freshness_authority_revoked", cv.ProjectID)
+							continue
+						}
+						if (child.ProviderAttempts == nil || child.ProviderAttempts.Unknown == 0) &&
+							(child.Error == "authority_reconciliation_required" || child.Error == "dispatch_not_authorized" || child.Error == "captured_input_unavailable" || child.Error == "captured_input_invalid") {
+							if e = w.cancelSingleRepairChild(tx, child.ID, "authority_revoked", w.now().Format(time.RFC3339Nano)); e != nil {
+								return false, e
+							}
+							if e = tx.SetFreshnessUnitReason(full.ID, unit, "authority_revoked"); e != nil {
+								return false, e
+							}
+							app.RecordScanPolicyAudit(tx, run, "freshness_authority_revoked", cv.ProjectID)
+							continue
+						}
 						if child.ProviderAttempts != nil && (child.ProviderAttempts.Unknown > 0 || child.ProviderAttempts.LatestState == "result_saved") {
 							return true, tx.PauseProviderJob(j.ID, child.Error)
 						}
@@ -536,7 +568,10 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 					}
 					break
 				}
-				limit := StricterPositiveInt(run.EffectivePolicy.MaxProviderAttemptsPerRun, current.MaxProviderAttemptsPerRun)
+				_, limit, _, bErr := app.EffectiveScanNumericBounds(tx, *run, cv.ProjectID)
+				if bErr != nil {
+					limit = cvPolicy.MaxProviderAttemptsPerRun
+				}
 				_, _, canAdmit, exhausted, e := app.ScanAttemptBudgetStatus(tx, j.ID, "", "", limit)
 				if e != nil {
 					return false, e
@@ -1063,13 +1098,19 @@ func (w *Worker) applyFreshness(tx app.WriteTx, a domain.ProviderAttempt, m doma
 	if err != nil {
 		return err
 	}
-	policy, err := ResolveEffectivePolicy(cfg, run.RequestedScope.ProjectIDs, run.EffectivePolicy.Depth)
+	policy, err := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, m.ProjectID)
 	if err != nil {
 		return err
 	}
-	mode := StricterAutoApplyMode(run.EffectivePolicy.AutoApply.FreshnessAssessment, policy.AutoApply.FreshnessAssessment)
+	mode := policy.AutoApply.FreshnessAssessment
 	if mode == "disabled" {
 		return domain.ErrDenied
+	}
+	if mode != run.EffectivePolicy.AutoApply.FreshnessAssessment {
+		app.RecordScanPolicyAudit(tx, &run, "freshness_apply_policy_evaluated", m.ProjectID)
+		if err := tx.UpdateScanRun(run); err != nil {
+			return err
+		}
 	}
 	set, err := tx.CoverageSetByID(m.CoverageSetID)
 	if err != nil {

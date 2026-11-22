@@ -477,6 +477,87 @@ func (t *writeTx) reviewRestoredScan(j domain.Job) error {
 			parentPauseError = childErr
 		}
 	}
+	gRows, err := t.tx.QueryContext(t.ctx, `SELECT fg.job_id, fg.draft_id, fg.finding_id FROM finding_generations fg WHERE fg.scan_job_id=? AND fg.admission_kind='scan_policy' ORDER BY fg.draft_id, fg.job_id`, j.ID)
+	if err != nil {
+		return err
+	}
+	type restoredGenChild struct {
+		jobID     string
+		draftID   string
+		findingID string
+	}
+	var gChildren []restoredGenChild
+	for gRows.Next() {
+		var rg restoredGenChild
+		if err := gRows.Scan(&rg.jobID, &rg.draftID, &rg.findingID); err != nil {
+			gRows.Close()
+			return err
+		}
+		gChildren = append(gChildren, rg)
+	}
+	err = gRows.Err()
+	gRows.Close()
+	if err != nil {
+		return err
+	}
+	for _, rg := range gChildren {
+		gc, err := t.Job(rg.jobID)
+		if errors.Is(err, domain.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		effects, err := t.providerJobEffects(rg.jobID)
+		if err != nil {
+			return err
+		}
+		unknown := gc.ProviderAttempts != nil && gc.ProviderAttempts.Unknown > 0
+		for _, a := range effects {
+			if a.State == "dispatching" || a.State == "running" || a.State == "outcome_unknown" {
+				unknown = true
+			}
+		}
+		if terminal(gc.State) {
+			if !unknown {
+				if err := t.exec(`DELETE FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?`, rg.jobID); err != nil {
+					return err
+				}
+			} else {
+				hasPausedMaintenance = true
+				parentPauseError = "outcome_unknown"
+			}
+			continue
+		}
+		hasPausedMaintenance = true
+		if unknown {
+			parentPauseError = "outcome_unknown"
+			if err := t.PauseProviderJob(rg.jobID, "outcome_unknown"); err != nil {
+				return err
+			}
+			continue
+		}
+		for _, a := range effects {
+			if a.State == "prepared" {
+				if err := t.ObserveProviderAttempt(a.ID, "cancelled", "", "", "cancel_before_dispatch"); err != nil {
+					return err
+				}
+			}
+		}
+		if err := t.exec(`DELETE FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?`, rg.jobID); err != nil {
+			return err
+		}
+		childErr := gc.Error
+		if childErr == "" || childErr == "source_capture_pending" {
+			childErr = "restored_verification_required"
+		}
+		if err := t.PauseProviderJob(rg.jobID, childErr); err != nil {
+			return err
+		}
+		if parentPauseError == "" {
+			parentPauseError = childErr
+		}
+	}
 	run.UpdatedAt = now
 	if err := t.UpdateScanRun(run); err != nil {
 		return err

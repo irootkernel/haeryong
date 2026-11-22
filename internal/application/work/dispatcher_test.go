@@ -129,6 +129,9 @@ type barrierStore struct {
 	jobs        map[string]domain.Job
 	attempts    map[string][]domain.ProviderAttempt
 	reconciles  map[string]string
+	resources   map[string]domain.Resource
+	resourceErr error
+	permRev     int64
 	commitFault error
 }
 
@@ -204,8 +207,39 @@ func (t *barrierTx) RecordProviderLookup(string, string, domain.ProviderLookup) 
 func (t *barrierTx) AuthState() (domain.AuthState, error) {
 	return domain.AuthState{OwnerID: "owner", LibraryID: "lib", AuthEpoch: "ep-1"}, nil
 }
+func (t *barrierTx) RecoveryHold() (*domain.RecoveryHold, error) { return nil, nil }
+func (t *barrierTx) ResourceRow(kind, id string) (domain.Resource, error) {
+	if t.s.resourceErr != nil {
+		return domain.Resource{}, t.s.resourceErr
+	}
+	if t.s.resources != nil {
+		if r, ok := t.s.resources[kind+":"+id]; ok {
+			return r, nil
+		}
+	}
+	return domain.Resource{}, domain.ErrNotFound
+}
+func (t *barrierTx) CheckProviderPolicy(domain.ProviderAttempt) error { return nil }
+func (t *barrierTx) MaintenanceIntent(jobID string) (domain.MaintenanceIntent, error) {
+	return domain.MaintenanceIntent{
+		JobID:          jobID,
+		ScanJobID:      t.s.run.JobID,
+		ItemID:         "item-" + jobID,
+		ProjectID:      "p1",
+		DocumentID:     "d1",
+		VersionID:      "v1",
+		AdmissionReady: true,
+	}, nil
+}
+func (t *barrierTx) Object(hash string) (domain.Object, error) {
+	return domain.Object{Hash: hash, Size: 4, State: "ready"}, nil
+}
 func (t *barrierTx) Scope(id string) (domain.ScopeState, error) {
-	return domain.ScopeState{Project: domain.Project{ID: id, Lifecycle: "active", PermissionsRevision: 1}}, nil
+	rev := t.s.permRev
+	if rev == 0 {
+		rev = 1
+	}
+	return domain.ScopeState{Project: domain.Project{ID: id, Lifecycle: "active", PermissionsRevision: rev}}, nil
 }
 func (t *barrierTx) Document(id string) (domain.Document, error) {
 	return domain.Document{ID: id, ProjectID: "p1", Lifecycle: "active", LatestVersionID: "v1"}, nil
@@ -685,4 +719,120 @@ var _ = It("T00903 EP01 C5 enforces Store.mu -> p.mu lock order, defers lowered 
 	stopDiagAfter := coord.StopProviders()
 	Expect(stopDiagAfter).To(HaveOccurred())
 	Expect(work.ProviderRestartDiagnostics(stopDiagAfter)).To(BeFalse())
+})
+
+var _ = It("T00904 R01 scheduled reconcile recovers settled output when new-send attempt budget is exhausted, switches to status-only on current revocation, and rolls back claim on retryable authoritative read failure", Label("unit"), func() {
+	makeScheduledMaintScope := func(jobID string) json.RawMessage {
+		raw, _ := json.Marshal(domain.ProviderScope{
+			Purpose:     "body",
+			PrincipalID: "owner",
+			AuthEpoch:   "ep-1",
+			ProviderID:  "codex",
+			RequestSHA:  strings.Repeat("a", 64),
+			Target:      json.RawMessage(`{"action":"maintenance","project_id":"p1","document_id":"d1","version_id":"v1"}`),
+			Invocation: &domain.ProviderInvocation{
+				Prompt: "{}",
+				Maintenance: &domain.MaintenanceInvocation{
+					ScanJobID: "scan-sched",
+					ItemID:    "item-" + jobID,
+					ProjectID: "p1",
+					Explanations: []domain.MaintenanceExplanation{
+						{ProjectID: "p1", DocumentID: "d1", VersionID: "v1", ObjectHash: strings.Repeat("c", 64), Size: 4},
+					},
+				},
+			},
+		})
+		return raw
+	}
+	st := &barrierStore{
+		cfg: domain.Configuration{
+			Revision: 1,
+			Value:    json.RawMessage(`{"maintenance":{"max_concurrent_ai_jobs":1,"max_provider_attempts_per_run":1,"max_run_seconds":1800,"auto_apply":{"related_explanation":"propose","topic_assignment":"propose","freshness_assessment":"propose"},"content_generation":"propose"},"projects":{"p1":{"provider_id":"codex"}}}`),
+		},
+		run: domain.ScanRun{
+			JobID:          "scan-sched",
+			PrincipalID:    "owner",
+			AuthKind:       "owner",
+			Stage:          "inspect",
+			RequestedScope: domain.ScanRequestedScope{ProjectIDs: []string{"p1"}},
+			ScheduleTrigger: &domain.ScheduleTriggerReport{
+				OccurrenceID: "occ-1",
+				ScheduleKey:  "library",
+				Outcome:      "triggered",
+				JobID:        "scan-sched",
+			},
+			EffectivePolicy: domain.ScanPolicySnapshot{
+				MaxConcurrentAIJobs:       1,
+				MaxProviderAttemptsPerRun: 1,
+				MaxRunSeconds:             1800,
+				AutoApply: domain.ScanAutoApplyPolicy{
+					RelatedExplanation:  "propose",
+					TopicAssignment:     "propose",
+					FreshnessAssessment: "propose",
+				},
+				ContentGeneration: "propose",
+			},
+			PermissionsRevisions: map[string]int64{"p1": 1},
+		},
+		jobs: map[string]domain.Job{
+			"scan-sched": {ID: "scan-sched", Kind: "scan", State: "paused", AttemptGeneration: 2},
+			"r_budget":   {ID: "r_budget", Kind: "maintenance", ParentID: "scan-sched", State: "reconciling", AttemptGeneration: 2, Scope: makeScheduledMaintScope("r_budget"), Permissions: map[string]int64{"p1": 1}},
+			"r_revoked":  {ID: "r_revoked", Kind: "maintenance", ParentID: "scan-sched", State: "reconciling", AttemptGeneration: 2, Scope: makeScheduledMaintScope("r_revoked"), Permissions: map[string]int64{"p1": 1}},
+			"r_readerr":  {ID: "r_readerr", Kind: "maintenance", ParentID: "scan-sched", State: "reconciling", AttemptGeneration: 2, Scope: makeScheduledMaintScope("r_readerr"), Permissions: map[string]int64{"p1": 1}},
+		},
+		attempts: map[string][]domain.ProviderAttempt{
+			"r_budget":  {{ID: "att-rb", JobID: "r_budget", Generation: 2, ApplyGeneration: 2, State: "outcome_unknown", Runtime: "rt-1", RequestSHA: strings.Repeat("a", 64), RequestID: "req-rb", SessionID: "sess-rb", MayHaveDispatched: true}},
+			"r_revoked": {{ID: "att-rr", JobID: "r_revoked", Generation: 2, ApplyGeneration: 2, State: "outcome_unknown", Runtime: "rt-1", RequestSHA: strings.Repeat("a", 64), RequestID: "req-rr", SessionID: "sess-rr", MayHaveDispatched: true}},
+			"r_readerr": {{ID: "att-re", JobID: "r_readerr", Generation: 2, ApplyGeneration: 2, State: "outcome_unknown", Runtime: "rt-1", RequestSHA: strings.Repeat("a", 64), RequestID: "req-re", SessionID: "sess-re", MayHaveDispatched: true}},
+		},
+		reconciles: map[string]string{
+			"r_budget":  "att-rb",
+			"r_revoked": "att-rr",
+			"r_readerr": "att-re",
+		},
+	}
+	drv := &barrierDriver{}
+	coord := &work.ProviderCoordinator{
+		Store:  st,
+		Driver: drv,
+		Bytes:  barrierBytes{},
+	}
+	ctx := context.Background()
+
+	// 1. Even with max_provider_attempts_per_run=1 already spent by the dispatched attempt,
+	// scheduled reconciliation passes outputAllowed == true (never blocked by new-send budget).
+	Expect(coord.Process(ctx, "r_budget")).To(Succeed())
+	outBudget, ok := drv.reconcileOutput.Load("r_budget")
+	Expect(ok).To(BeTrue())
+	Expect(outBudget).To(Equal(true))
+
+	// 2. When project permissions_revision advances (revoking current authority),
+	// scheduled reconciliation switches to status-only (outputAllowed == false).
+	st.mu.Lock()
+	st.permRev = 2
+	st.mu.Unlock()
+	Expect(coord.Process(ctx, "r_revoked")).To(Succeed())
+	outRevoked, ok := drv.reconcileOutput.Load("r_revoked")
+	Expect(ok).To(BeTrue())
+	Expect(outRevoked).To(Equal(false))
+
+	// 3. When an authoritative read fails transiently (resourceErr), Process returns the error
+	// without invoking Reconcile and without consuming the reconciliation intent, so a retry succeeds.
+	readBoom := errors.New("transient authoritative resource read failure")
+	st.mu.Lock()
+	st.permRev = 1
+	st.resourceErr = readBoom
+	st.mu.Unlock()
+	Expect(coord.Process(ctx, "r_readerr")).To(MatchError(readBoom))
+	_, calledOnErr := drv.reconcileOutput.Load("r_readerr")
+	Expect(calledOnErr).To(BeFalse())
+
+	st.mu.Lock()
+	st.resourceErr = nil
+	st.reconciles["r_readerr"] = "att-re"
+	st.mu.Unlock()
+	Expect(coord.Process(ctx, "r_readerr")).To(Succeed())
+	outRetry, ok := drv.reconcileOutput.Load("r_readerr")
+	Expect(ok).To(BeTrue())
+	Expect(outRetry).To(Equal(true))
 })

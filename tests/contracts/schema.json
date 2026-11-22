@@ -10325,6 +10325,9 @@
         "effective_policy": {
           "type": "object"
         },
+        "policy_audit": {
+          "$ref": "#/$defs/scan_policy_audit"
+        },
         "source_targets": {
           "type": "array",
           "items": {
@@ -12307,6 +12310,228 @@
         },
         "reason": {
           "type": "null"
+        }
+      }
+    },
+    "scan_auto_apply_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backlink_index_repair",
+        "related_explanation",
+        "topic_assignment",
+        "freshness_assessment"
+      ],
+      "properties": {
+        "backlink_index_repair": {
+          "enum": [
+            "disabled",
+            "propose",
+            "auto"
+          ]
+        },
+        "related_explanation": {
+          "enum": [
+            "disabled",
+            "propose",
+            "auto"
+          ]
+        },
+        "topic_assignment": {
+          "enum": [
+            "disabled",
+            "propose",
+            "auto"
+          ]
+        },
+        "freshness_assessment": {
+          "enum": [
+            "disabled",
+            "propose",
+            "auto"
+          ]
+        }
+      }
+    },
+    "scan_policy_snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scope",
+        "project_ids",
+        "depth",
+        "max_concurrent_ai_jobs",
+        "max_provider_attempts_per_run",
+        "max_run_seconds",
+        "auto_apply",
+        "content_generation"
+      ],
+      "properties": {
+        "schedule": {
+          "$ref": "#/$defs/schedule"
+        },
+        "schedule_overridden": {
+          "type": "boolean"
+        },
+        "scope": {
+          "enum": [
+            "selected_projects",
+            "all_allowed_projects"
+          ]
+        },
+        "project_ids": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/id"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "depth": {
+          "enum": [
+            "change_focused",
+            "full_scope",
+            "deep_semantic"
+          ]
+        },
+        "missed_runs": {
+          "enum": [
+            "coalesce_one"
+          ]
+        },
+        "max_concurrent_ai_jobs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_provider_attempts_per_run": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_run_seconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "auto_apply": {
+          "$ref": "#/$defs/scan_auto_apply_policy"
+        },
+        "content_generation": {
+          "enum": [
+            "disabled",
+            "propose",
+            "draft"
+          ]
+        }
+      }
+    },
+    "scan_policy_project_modes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "auto_apply",
+        "content_generation"
+      ],
+      "properties": {
+        "auto_apply": {
+          "$ref": "#/$defs/scan_auto_apply_policy"
+        },
+        "content_generation": {
+          "enum": [
+            "disabled",
+            "propose",
+            "draft"
+          ]
+        }
+      }
+    },
+    "scan_policy_revision_observation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "config_revision"
+      ],
+      "properties": {
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "permissions_revisions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "trigger": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project_id": {
+          "$ref": "#/$defs/id"
+        },
+        "auto_apply": {
+          "$ref": "#/$defs/scan_auto_apply_policy"
+        },
+        "content_generation": {
+          "enum": [
+            "disabled",
+            "propose",
+            "draft"
+          ]
+        }
+      }
+    },
+    "scan_policy_audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "captured_config_revision",
+        "last_evaluated_config_revision"
+      ],
+      "properties": {
+        "captured_config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "last_evaluated_config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "captured_permissions_revisions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "last_evaluated_permissions_revisions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "captured_policy": {
+          "$ref": "#/$defs/scan_policy_snapshot"
+        },
+        "effective_policy": {
+          "$ref": "#/$defs/scan_policy_snapshot"
+        },
+        "project_modes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/scan_policy_project_modes"
+          }
+        },
+        "observations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scan_policy_revision_observation"
+          }
         }
       }
     }

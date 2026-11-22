@@ -47,6 +47,20 @@ func projectHasProviderID(cfgJSON []byte, projectID, wantProvider string) bool {
 	return ok && p.ProviderID != nil && *p.ProviderID == wantProvider
 }
 
+func crossProjectCandidateAllowed(cfg domain.Configuration, run domain.ScanRun, focalProjectID, candProjectID string) bool {
+	if candProjectID == "" || candProjectID == focalProjectID {
+		return true
+	}
+	if focalProjectID != "" {
+		fPol, fErr := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, focalProjectID)
+		if fErr != nil || fPol.AutoApply.RelatedExplanation == "disabled" {
+			return false
+		}
+	}
+	cPol, cErr := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, candProjectID)
+	return cErr == nil && cPol.AutoApply.RelatedExplanation != "disabled"
+}
+
 // checkCandidateTargetFence enforces the 4-boundary target visibility and authority
 // fence (T-008-02-02) across shortlist selection, byte reads, child dispatch, and Apply.
 func (w *Worker) checkCandidateTargetFence(
@@ -76,6 +90,9 @@ func (w *Worker) checkCandidateTargetFence(
 		return domain.ScanCapturedVersion{}, domain.Document{}, domain.Version{}, false
 	}
 	if cv.DocumentID != "" && doc.ID != cv.DocumentID {
+		return domain.ScanCapturedVersion{}, domain.Document{}, domain.Version{}, false
+	}
+	if run.RequestedScope.VersionID == "" && doc.LatestVersionID != "" && doc.LatestVersionID != ver.ID {
 		return domain.ScanCapturedVersion{}, domain.Document{}, domain.Version{}, false
 	}
 	pScope, err := tx.Scope(doc.ProjectID)
@@ -766,6 +783,7 @@ func discriminativeOverlapWithStems(a, b, bStems map[string]bool, poolSize int, 
 // and bounding the shortlist to K <= 6.
 func (w *Worker) shortlistCandidates(
 	tx app.WriteTx,
+	cfg domain.Configuration,
 	run domain.ScanRun,
 	item domain.JobItem,
 	focal unitSignals,
@@ -883,6 +901,9 @@ func (w *Worker) shortlistCandidates(
 		fv, seen := checkedVers[u.VersionID]
 		if !seen {
 			cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, u.VersionID, "codex")
+			if ok && !crossProjectCandidateAllowed(cfg, run, item.ProjectID, doc.ProjectID) {
+				ok = false
+			}
 			fv = fencedVer{cv: cv, doc: doc, ok: ok}
 			checkedVers[u.VersionID] = fv
 			if !ok {
@@ -1299,6 +1320,27 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+type checkedMaintenanceSourceReader struct {
+	io.ReadSeeker
+	check func() error
+}
+
+func (c *checkedMaintenanceSourceReader) Read(p []byte) (int, error) {
+	if c.check != nil {
+		if err := c.check(); err != nil {
+			return 0, err
+		}
+	}
+	return c.ReadSeeker.Read(p)
+}
+
+func isPrepareSourceAuthorityRefusal(err error) bool {
+	return errors.Is(err, domain.ErrDenied) ||
+		errors.Is(err, domain.ErrPrecondition) ||
+		errors.Is(err, domain.ErrStaleWorker) ||
+		errors.Is(err, domain.ErrReconciliation)
 }
 
 type verifiedSourceFile struct {
@@ -2398,6 +2440,9 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			if err := tx.UpdateJobItem(curItem); err != nil {
 				return err
 			}
+			if fReason == "permission_changed" || fReason == "authority_revoked" {
+				app.RecordScanPolicyAudit(tx, &curRun, "item_"+fReason, curItem.ProjectID)
+			}
 			curRun.UpdatedAt = nowStr
 			return tx.UpdateScanRun(curRun)
 		}
@@ -2406,14 +2451,23 @@ func (w *Worker) stepUnitSemanticEvaluation(
 		if err != nil {
 			return err
 		}
-		curPolicy, err := ResolveEffectivePolicy(cfg, curRun.RequestedScope.ProjectIDs, curRun.EffectivePolicy.Depth)
+		curPolicy, err := app.ResolveCurrentScanPolicy(cfg, curRun.EffectivePolicy, curItem.ProjectID)
 		if err != nil {
 			return err
 		}
-		relMode := StricterAutoApplyMode(curRun.EffectivePolicy.AutoApply.RelatedExplanation, curPolicy.AutoApply.RelatedExplanation)
-		topicMode := StricterAutoApplyMode(curRun.EffectivePolicy.AutoApply.TopicAssignment, curPolicy.AutoApply.TopicAssignment)
-		contentMode := StricterContentGeneration(curRun.EffectivePolicy.ContentGeneration, curPolicy.ContentGeneration)
-		maxAttempts := StricterPositiveInt(curRun.EffectivePolicy.MaxProviderAttemptsPerRun, curPolicy.MaxProviderAttemptsPerRun)
+		relMode := curPolicy.AutoApply.RelatedExplanation
+		topicMode := curPolicy.AutoApply.TopicAssignment
+		contentMode := curPolicy.ContentGeneration
+		_, maxAttempts, _, nErr := app.EffectiveScanNumericBounds(tx, curRun, curItem.ProjectID)
+		if nErr != nil {
+			maxAttempts = curPolicy.MaxProviderAttemptsPerRun
+		}
+		if cfg.Revision != curRun.ConfigRevision ||
+			relMode != curRun.EffectivePolicy.AutoApply.RelatedExplanation ||
+			topicMode != curRun.EffectivePolicy.AutoApply.TopicAssignment ||
+			contentMode != curRun.EffectivePolicy.ContentGeneration {
+			app.RecordScanPolicyAudit(tx, &curRun, "semantic_unit_policy_evaluated", curItem.ProjectID)
+		}
 
 		baseDetail["structural_ready"] = true
 		completeWithDetail := func(semState, semReason string) error {
@@ -2544,6 +2598,34 @@ func (w *Worker) stepUnitSemanticEvaluation(
 					}
 					return completeWithDetail("skipped", "provider_unavailable")
 				}
+				if child.CancelRequested && !curJob.CancelRequested {
+					curItem.State = "blocked"
+					curItem.Reason = "authority_revoked"
+					curItem.Stage = "complete"
+					curItem.UpdatedAt = nowStr
+					if err := tx.UpdateJobItem(curItem); err != nil {
+						return err
+					}
+					app.RecordScanPolicyAudit(tx, &curRun, "child_authority_revoked", curItem.ProjectID)
+					curRun.UpdatedAt = nowStr
+					return tx.UpdateScanRun(curRun)
+				}
+				if (child.ProviderAttempts == nil || child.ProviderAttempts.Unknown == 0) &&
+					(child.Error == "authority_reconciliation_required" || child.Error == "dispatch_not_authorized" || child.Error == "captured_input_unavailable" || child.Error == "captured_input_invalid") {
+					if err := w.cancelSingleRepairChild(tx, child.ID, "authority_revoked", nowStr); err != nil {
+						return err
+					}
+					curItem.State = "blocked"
+					curItem.Reason = "authority_revoked"
+					curItem.Stage = "complete"
+					curItem.UpdatedAt = nowStr
+					if err := tx.UpdateJobItem(curItem); err != nil {
+						return err
+					}
+					app.RecordScanPolicyAudit(tx, &curRun, "child_authority_revoked", curItem.ProjectID)
+					curRun.UpdatedAt = nowStr
+					return tx.UpdateScanRun(curRun)
+				}
 				if child.ProviderAttempts != nil && (child.ProviderAttempts.Unknown > 0 || child.ProviderAttempts.LatestState == "result_saved") {
 					curItem.State = "pending"
 					curItem.Stage = "inspect"
@@ -2653,11 +2735,11 @@ func (w *Worker) stepUnitSemanticEvaluation(
 		if err != nil {
 			return err
 		}
-		shortlist, skippedCount, err := w.shortlistCandidates(tx, curRun, curItem, focalSig)
+		shortlist, skippedCount, err := w.shortlistCandidates(tx, cfg, curRun, curItem, focalSig)
 		if err != nil {
 			return err
 		}
-		shortlist = w.mergeNominatedShortlist(tx, curRun, curItem, shortlist, nomStatus)
+		shortlist = w.mergeNominatedShortlist(tx, cfg, curRun, curItem, shortlist, nomStatus)
 		shortlist = w.appendSiblingFallbackIfEmpty(tx, curRun, curItem, focalCV, focalDoc, shortlist)
 
 		var explanations []domain.MaintenanceExplanation
@@ -3512,14 +3594,78 @@ func (w *Worker) PrepareMaintenance(ctx context.Context, attempt domain.Provider
 	verifiedEvByUnit := map[string][]domain.FindingEvidence{}
 	verifiedEvByVersion := map[string][]domain.FindingEvidence{}
 
+	checkTaskAuthority := func(readID, expectedTS, expectedSHA string) error {
+		return w.Store.Write(ctx, func(tx app.WriteTx) error {
+			j, err := tx.Job(a.JobID)
+			if err != nil {
+				return err
+			}
+			curAtt, err := tx.ProviderAttempt(a.ID)
+			if err != nil {
+				return err
+			}
+			if j.State == "queued" {
+				if err := app.GuardProviderContinuation(tx, curAtt); err != nil {
+					return err
+				}
+			} else {
+				if err := app.GuardProvider(tx, curAtt); err != nil {
+					return err
+				}
+			}
+			var scope domain.ProviderScope
+			if json.Unmarshal(j.Scope, &scope) != nil {
+				return domain.ErrDenied
+			}
+			curIntent, err := tx.MaintenanceIntent(a.JobID)
+			if err != nil {
+				return err
+			}
+			tsID, _, _, bOK := domain.MaintenanceReadTarget(scope, curAtt.TargetSetID, curIntent.ProjectID, readID)
+			if !bOK || tsID != expectedTS {
+				return domain.ErrReconciliation
+			}
+			read, rErr := tx.CapturedRead(readID)
+			if rErr != nil || read.TargetSetID != expectedTS || read.BytesSHA != expectedSHA {
+				return domain.ErrReconciliation
+			}
+			return app.GuardSourceInput(tx, scope, readID)
+		})
+	}
+
 	for _, task := range readTasks {
+		if authErr := checkTaskAuthority(task.readID, task.tsID, task.sha); authErr != nil {
+			if isPrepareSourceAuthorityRefusal(authErr) {
+				return authErr
+			}
+			partialSourceVersions[task.verID] = true
+			for _, uk := range task.unitKeys {
+				partialSourceUnits[uk] = true
+			}
+			continue
+		}
 		var srcBytes []byte
 		rErr := w.Bytes.Read(ctx, task.obj, domain.Pin{Kind: "provider_attempt", OwnerID: a.ID}, func(r io.ReadSeeker) error {
 			var e error
-			srcBytes, e = io.ReadAll(r)
+			srcBytes, e = io.ReadAll(&checkedMaintenanceSourceReader{
+				ReadSeeker: r,
+				check: func() error {
+					return checkTaskAuthority(task.readID, task.tsID, task.sha)
+				},
+			})
 			return e
 		})
-		if rErr != nil || (task.obj.Size > 0 && int64(len(srcBytes)) != task.obj.Size) {
+		if rErr != nil {
+			if isPrepareSourceAuthorityRefusal(rErr) {
+				return rErr
+			}
+			partialSourceVersions[task.verID] = true
+			for _, uk := range task.unitKeys {
+				partialSourceUnits[uk] = true
+			}
+			continue
+		}
+		if task.obj.Size > 0 && int64(len(srcBytes)) != task.obj.Size {
 			partialSourceVersions[task.verID] = true
 			for _, uk := range task.unitKeys {
 				partialSourceUnits[uk] = true
@@ -4310,13 +4456,19 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 	if err != nil {
 		return err
 	}
-	curPolicy, err := ResolveEffectivePolicy(cfg, run.RequestedScope.ProjectIDs, run.EffectivePolicy.Depth)
+	curPolicy, err := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, curItem.ProjectID)
 	if err != nil {
 		return err
 	}
-	relMode := StricterAutoApplyMode(run.EffectivePolicy.AutoApply.RelatedExplanation, curPolicy.AutoApply.RelatedExplanation)
-	topicMode := StricterAutoApplyMode(run.EffectivePolicy.AutoApply.TopicAssignment, curPolicy.AutoApply.TopicAssignment)
-	contentMode := StricterContentGeneration(run.EffectivePolicy.ContentGeneration, curPolicy.ContentGeneration)
+	relMode := curPolicy.AutoApply.RelatedExplanation
+	topicMode := curPolicy.AutoApply.TopicAssignment
+	contentMode := curPolicy.ContentGeneration
+	if cfg.Revision != run.ConfigRevision ||
+		relMode != run.EffectivePolicy.AutoApply.RelatedExplanation ||
+		topicMode != run.EffectivePolicy.AutoApply.TopicAssignment ||
+		contentMode != run.EffectivePolicy.ContentGeneration {
+		app.RecordScanPolicyAudit(tx, &run, "apply_maintenance_policy_evaluated", curItem.ProjectID)
+	}
 
 	var scope domain.ProviderScope
 	_ = json.Unmarshal(j.Scope, &scope)
@@ -4433,6 +4585,11 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 			if err := saveDecisionFinding(tx, &existing, mode, cfg.Revision, nowStr); err != nil {
 				return err
 			}
+			if (kind == "new_version_proposal" || kind == "new_document_proposal") && contentMode != "draft" {
+				if err := app.FenceFindingAutoDraft(tx, existing.ID, "content_generation_policy_narrowed", cfg.Revision); err != nil {
+					return err
+				}
+			}
 			findingIDs = append(findingIDs, existing.ID)
 			return nil
 		}
@@ -4469,6 +4626,11 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 		}
 		if err := saveDecisionFinding(tx, &f, mode, cfg.Revision, nowStr); err != nil {
 			return err
+		}
+		if (kind == "new_version_proposal" || kind == "new_document_proposal") && contentMode != "draft" {
+			if err := app.FenceFindingAutoDraft(tx, f.ID, "content_generation_policy_narrowed", cfg.Revision); err != nil {
+				return err
+			}
 		}
 		findingIDs = append(findingIDs, f.ID)
 		return nil
@@ -4581,6 +4743,24 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 					RelationType:    origRelType,
 				})
 				continue
+			}
+			pairRelMode := relMode
+			if cand.ProjectID != "" && cand.ProjectID != curItem.ProjectID {
+				candPol, cPolErr := app.ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, cand.ProjectID)
+				if cPolErr != nil || candPol.AutoApply.RelatedExplanation == "disabled" {
+					filteredRelations++
+					proposalDecisions = append(proposalDecisions, domain.MaintenanceProposalDecision{
+						Category:        "relation",
+						Decision:        "rejected",
+						Reason:          "target_policy_disabled",
+						TargetVersionID: cand.VersionID,
+						TargetPagePath:  cand.PagePath,
+						TargetRegionID:  cand.RegionID,
+						RelationType:    origRelType,
+					})
+					continue
+				}
+				pairRelMode = app.StricterAutoApplyMode(relMode, candPol.AutoApply.RelatedExplanation)
 			}
 			relType := origRelType
 			if !allowedMaintenanceRelationTypes[relType] {
@@ -4761,7 +4941,9 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 				ts := focalCV.TargetSetID
 				tsPtr = &ts
 			}
-			if err := putFinding(
+			prevRelMode := relMode
+			relMode = pairRelMode
+			err := putFinding(
 				"related_explanation",
 				nullableStr(focalDoc.ID),
 				nullableStr(curItem.VersionID),
@@ -4773,7 +4955,9 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 				relRationale,
 				unc,
 				proposal,
-			); err != nil {
+			)
+			relMode = prevRelMode
+			if err != nil {
 				return err
 			}
 			proposalDecisions = append(proposalDecisions, domain.MaintenanceProposalDecision{

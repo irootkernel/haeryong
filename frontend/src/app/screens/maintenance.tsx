@@ -163,6 +163,14 @@ const SCAN_REASON_LABELS: Record<string, string> = {
   usage_not_allowed: "제공자 사용 허용 안 됨 (usage_not_allowed)",
   provider_unavailable: "제공자 사용 불가 (provider_unavailable)",
   structural_or_source_blocked: "구조 또는 소스 차단 (structural_or_source_blocked)",
+  authority_revoked: "권한 상실로 중단됨 (authority_revoked)",
+  cancelled: "취소됨 (cancelled)",
+  permission_changed: "권한/범위 변경으로 차단됨 (permission_changed)",
+  restored_repair_cancelled: "복원 후 결정적 수리 취소됨 (restored_repair_cancelled)",
+  restored_verification_required: "복원 후 외부 작업 확인 필요 (restored_verification_required)",
+  cancel_confirmed: "제공자 취소 확인됨 (cancel_confirmed)",
+  cancel_before_dispatch: "발송 전 취소됨 (cancel_before_dispatch)",
+  generation_admission_refused: "초안 생성 수락 거부됨 (generation_admission_refused)",
   auth_required: "제공자 인증 필요 — 일시 정지 (auth_required)",
   provider_rate_limited: "제공자 속도 제한 — 일시 정지 (provider_rate_limited)",
   outcome_unknown: "외부 AI 호출 결과 미확정 — 정산 확인 필요 (outcome_unknown)",
@@ -184,8 +192,10 @@ function JobReport({ job, controller, onChanged }: { job: JobView; controller: S
   const [resumeError, setResumeError] = useState<string | null>(null);
   const semantic = context ? object(context.report.semantic) : null;
   const effPolicy = context ? object(context.report.effective_policy) : null;
+  const policyAudit = context ? object(context.report.policy_audit) : null;
   const budgetExhausted = Boolean(context?.report.budget_exhausted);
   const semReason = typeof semantic?.reason === "string" ? semantic.reason : "";
+  const stopFencedReason = Boolean(job.cancel_requested) || semReason === "authority_revoked" || semReason === "cancelled";
   const unknownCount = job.provider_attempts?.unknown ?? 0;
   const isOwner = controller.state.session?.scope.kind === "owner";
   const canResume = isOwner && Boolean(controller.client.jobResume) && (job.state === "paused" || job.state === "interrupted" || unknownCount > 0);
@@ -217,16 +227,22 @@ function JobReport({ job, controller, onChanged }: { job: JobView; controller: S
           {unknownCount > 0 && <> · 미확정 외부 호출(unknown)=<code>{String(unknownCount)}</code> (정산 전까지 호출 예산에 포함)</>}
         </p>
       </div>
+      {policyAudit && <div data-testid="scan-policy-audit-summary">
+        <p>
+          정책 재평가 감사: captured_config_revision=<code>{String(policyAudit.captured_config_revision ?? "")}</code>
+          {" · "}last_evaluated_config_revision=<code>{String(policyAudit.last_evaluated_config_revision ?? "")}</code>
+        </p>
+      </div>}
       {canResume && <div className="form-row" data-testid="scan-job-resume-controls">
         <button type="button" data-testid="scan-job-resume-reconcile" disabled={resumeBusy} onClick={() => { void runResume("reconcile_only"); }}>정산 확인만 수행 (reconcile_only)</button>
-        {job.state === "paused" && !budgetExhausted && <button type="button" data-testid="scan-job-resume-continue" disabled={resumeBusy} onClick={() => { void runResume("continue"); }}>계속 진행 (continue)</button>}
-        {job.state === "paused" && !budgetExhausted && <button type="button" data-testid="scan-job-resume-retry" disabled={resumeBusy} onClick={() => { void runResume("retry"); }}>재시도 (retry)</button>}
+        {job.state === "paused" && !budgetExhausted && !stopFencedReason && <button type="button" data-testid="scan-job-resume-continue" disabled={resumeBusy} onClick={() => { void runResume("continue"); }}>계속 진행 (continue)</button>}
+        {job.state === "paused" && !budgetExhausted && !stopFencedReason && <button type="button" data-testid="scan-job-resume-retry" disabled={resumeBusy} onClick={() => { void runResume("retry"); }}>재시도 (retry)</button>}
       </div>}
       {resumeError && <p role="alert" data-testid="scan-job-resume-error">{resumeError}</p>}
       <ScheduleTriggerSection trigger={context.scheduleTrigger} coalescedTriggers={context.coalescedTriggers} />
-      <RecordFields value={context.report} fields={["stage", "enumeration_complete", ...(context.scheduleTrigger ? ["schedule_trigger"] : []), ...(context.coalescedTriggers.length > 0 ? ["coalesced_triggers"] : []), "captured", "structural", "semantic", "inspected_candidate_relations", "overlays", "drafts", "outdated_units", "findings", "provider_attempts", "config_revision", "permissions_revisions"]} />
+      <RecordFields value={context.report} fields={["stage", "enumeration_complete", ...(context.scheduleTrigger ? ["schedule_trigger"] : []), ...(context.coalescedTriggers.length > 0 ? ["coalesced_triggers"] : []), "captured", "structural", "semantic", "inspected_candidate_relations", "overlays", "drafts", "outdated_units", "findings", "provider_attempts", "config_revision", "permissions_revisions", ...(policyAudit ? ["policy_audit"] : [])]} />
       <p className="muted">구조 검사·후보 검사·의미 평가·게시된 평가는 별도입니다. 작업의 assessed/eligible 및 complete는 현재 적용된 버전 전체 정렬 판정이 아닙니다.</p>
-      <details><summary>요청 범위와 캡처된 유효 정책</summary><RecordFields value={context.report} fields={["requested_scope", "effective_policy"]} /></details>
+      <details><summary>요청 범위와 캡처된 유효 정책</summary><RecordFields value={context.report} fields={["requested_scope", "effective_policy", ...(policyAudit ? ["policy_audit"] : [])]} /></details>
       <details><summary>작업에 기록된 소스 선택·캡처</summary>
         <p className="muted">요청 모드와 소스 의도, 원래 입력 관측, 이후 인용 소스 검증은 별도 기록입니다. 작업의 source_targets를 개별 평가의 대상과 임의로 결합하지 않습니다.</p>
         {renderAssessmentText(context.targets)}

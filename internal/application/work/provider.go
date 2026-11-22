@@ -98,8 +98,10 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 					return e
 				}
 				if cur.CancelRequested {
-					_ = tx.ReleaseOwnerPins("job_input", cur.ID)
-					return tx.ConfirmStop(cur.ID, cur.AttemptGeneration)
+					if err := tx.ConfirmStop(cur.ID, cur.AttemptGeneration); err != nil {
+						return err
+					}
+					return settleParentScanAfterChild(tx, cur)
 				}
 				if cur.State == "paused" && cur.Error == "source_capture_pending" {
 					return tx.PauseMaintenanceCapture(id, "source_capture_unavailable", nil)
@@ -181,25 +183,6 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			if a.Runtime == "" {
 				outputAllowed = false
 			}
-			if outputAllowed {
-				parentScanID := ""
-				if j.Kind == "maintenance" {
-					parentScanID = j.ParentID
-				} else if j.Kind == "generation" {
-					if link, lErr := tx.GenerationLink(j.ID); lErr == nil && link.AdmissionKind == "scan_policy" {
-						parentScanID = link.ScanJobID
-					}
-				}
-				if parentScanID != "" {
-					if parentRun, rErr := tx.ScanRun(parentScanID); rErr == nil {
-						if parentRun.Report.BudgetExhausted {
-							outputAllowed = false
-						} else if _, _, expired, dErr := app.CheckScanRunDeadline(tx, parentRun, time.Now().UTC()); dErr == nil && expired {
-							outputAllowed = false
-						}
-					}
-				}
-			}
 			var scope domain.ProviderScope
 			if json.Unmarshal(j.Scope, &scope) != nil {
 				return domain.ErrInvalidTarget
@@ -217,6 +200,57 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 				}
 				outputAllowed = false
 			}
+			if outputAllowed {
+				parentScanID := ""
+				if j.Kind == "maintenance" {
+					parentScanID = j.ParentID
+				} else if j.Kind == "generation" {
+					link, lErr := tx.GenerationLink(j.ID)
+					if lErr != nil && !errors.Is(lErr, domain.ErrNotFound) {
+						return lErr
+					}
+					if lErr == nil && link.AdmissionKind == "scan_policy" {
+						parentScanID = link.ScanJobID
+					}
+				}
+				if parentScanID != "" {
+					parentRun, rErr := tx.ScanRun(parentScanID)
+					if rErr != nil && !errors.Is(rErr, domain.ErrNotFound) {
+						return rErr
+					}
+					if rErr == nil {
+						if parentRun.Report.BudgetExhausted {
+							outputAllowed = false
+						} else {
+							_, _, expired, dErr := app.CheckScanRunDeadline(tx, parentRun, time.Now().UTC())
+							if dErr != nil {
+								return dErr
+							}
+							if expired {
+								outputAllowed = false
+							}
+						}
+						if app.IsScheduledScanOrigin(parentRun) {
+							stopFenced, stopErr := app.IsScanStopFenced(tx, parentScanID)
+							if stopErr != nil {
+								return stopErr
+							}
+							if stopFenced {
+								outputAllowed = false
+							}
+							if outputAllowed {
+								allowed, authErr := app.AuthorizeScheduledReconcileOutput(tx, j, scope, a)
+								if authErr != nil {
+									return authErr
+								}
+								if !allowed {
+									outputAllowed = false
+								}
+							}
+						}
+					}
+				}
+			}
 			return nil
 		}
 		if j.CancelRequested {
@@ -229,6 +263,18 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 		if j.State == "running" {
 			for _, saved := range rows {
 				if saved.State == "result_saved" && saved.ApplyGeneration == j.AttemptGeneration {
+					if p.Prepare != nil {
+						if e = app.GuardProvider(tx, saved); e != nil {
+							if !ProviderAuthorityRefusal(e) || errors.Is(e, domain.ErrStaleWorker) {
+								return e
+							}
+							unschedulable = true
+							if err := tx.PauseProviderJob(id, "authority_reconciliation_required"); err != nil {
+								return err
+							}
+							return settleParentScanAfterChild(tx, j)
+						}
+					}
 					runningSaved = &saved
 					return nil
 				}
@@ -433,7 +479,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			})
 			if err == nil {
 				dispatched.Store(true)
-			} else if errors.Is(err, errCapacityDeferred) || errors.Is(err, app.ErrScanAttemptBudgetDeferred) || errors.Is(err, app.ErrScanAttemptBudgetSpent) {
+			} else if errors.Is(err, errCapacityDeferred) || errors.Is(err, app.ErrScanAttemptBudgetDeferred) || errors.Is(err, app.ErrScanAttemptBudgetSpent) || ProviderAuthorityRefusal(err) {
 				localBudgetRefusal.Store(&err)
 			}
 			return err

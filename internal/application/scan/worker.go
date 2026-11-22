@@ -144,7 +144,17 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 				return e
 			}
 			fencedInProgress := app.IsScanDeadlineFenced(run) && run.Stage != "complete"
-			if !fencedInProgress {
+			var stopFenced bool
+			if app.IsScheduledScanOrigin(run) {
+				var stopErr error
+				stopFenced, stopErr = app.IsScanStopFenced(tx, curJob.ID)
+				if stopErr != nil {
+					return stopErr
+				}
+			}
+			stopInProgress := stopFenced && run.Stage != "complete"
+			asyncCleanupInProgress := fencedInProgress || stopInProgress
+			if !asyncCleanupInProgress {
 				if curJob.CancelRequested || (curJob.State != "running" && curJob.State != "interrupted") || run.StartedAt == nil || *run.StartedAt == "" {
 					return nil
 				}
@@ -155,8 +165,20 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 			}
 			now := w.now()
 			elapsedMs, exhausted := w.currentElapsedAndBudget(tx, run, now)
-			if !exhausted && !fencedInProgress {
-				return nil
+			preElapsedAuthorityLost := false
+			if !exhausted && !asyncCleanupInProgress {
+				if app.IsScheduledScanOrigin(run) {
+					if aErr := w.checkGlobalRunAuthority(tx, curJob, run, now); aErr != nil {
+						if errors.Is(aErr, domain.ErrSearchRestricted) || errors.Is(aErr, domain.ErrDenied) {
+							preElapsedAuthorityLost = true
+						} else {
+							return aErr
+						}
+					}
+				}
+				if !preElapsedAuthorityLost {
+					return nil
+				}
 			}
 			if curJob.State == "interrupted" {
 				if e = tx.ReconcileJob(curJob.ID); e != nil {
@@ -166,7 +188,7 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 				if e != nil {
 					return e
 				}
-				if fencedInProgress && reconciled.CancelRequested && reconciled.State == "cancelling" {
+				if asyncCleanupInProgress && reconciled.CancelRequested && reconciled.State == "cancelling" {
 					if reconciled.AttemptGeneration != cand.AttemptGeneration {
 						return nil
 					}
@@ -187,13 +209,24 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 					return e
 				}
 				elapsedMs, exhausted = w.currentElapsedAndBudget(tx, run, now)
-				if !exhausted && !fencedInProgress {
+				if !exhausted && !asyncCleanupInProgress && !preElapsedAuthorityLost {
 					return nil
 				}
 			}
-			if !fencedInProgress {
+			if !asyncCleanupInProgress {
 				if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
 					if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+						qualifies, qErr := w.qualifiesForBoundedAuthorityRevoke(tx, run)
+						if qErr != nil {
+							return qErr
+						}
+						if qualifies {
+							if err := w.fenceRunStopIntent(tx, curJob, &run, "authority_revoked", elapsedMs, now); err != nil {
+								return err
+							}
+							needsCleanupSlice = true
+							return nil
+						}
 						authorityRevoked = true
 						return w.revokeRunAuthority(tx, curJob, run, "authority_revoked", now)
 					}
@@ -202,7 +235,7 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 				if err := w.fenceRunBudget(tx, &run, elapsedMs, now); err != nil {
 					return err
 				}
-			} else {
+			} else if fencedInProgress {
 				revokedReason, rErr := tx.ScanDeadlineRevokeReason(curJob.ID)
 				if rErr != nil {
 					return rErr
@@ -275,8 +308,18 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 			return domain.ErrTransition
 		}
 		preRun, preErr := tx.ScanRun(jobID)
+		var stopFenced bool
+		if preErr == nil && app.IsScheduledScanOrigin(preRun) {
+			var stopErr error
+			stopFenced, stopErr = app.IsScanStopFenced(tx, jobID)
+			if stopErr != nil {
+				return stopErr
+			}
+		}
 		fencedInProgress := preErr == nil && app.IsScanDeadlineFenced(preRun) && preRun.Stage != "complete"
-		if !fencedInProgress && j.CancelRequested {
+		stopInProgress := preErr == nil && stopFenced && preRun.Stage != "complete"
+		asyncCleanupInProgress := fencedInProgress || stopInProgress
+		if !asyncCleanupInProgress && j.CancelRequested {
 			return tx.ConfirmStop(jobID, j.AttemptGeneration)
 		}
 		if j.State == "paused" || j.State == "completed" || j.State == "failed" || j.State == "cancelled" {
@@ -290,7 +333,7 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 			if err != nil {
 				return err
 			}
-			if !fencedInProgress {
+			if !asyncCleanupInProgress {
 				if j.CancelRequested || j.State != "queued" {
 					return nil
 				}
@@ -300,7 +343,7 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		}
 		var hadStartedAt bool
 		if j.State == "queued" {
-			if preErr == nil && ((preRun.StartedAt != nil && *preRun.StartedAt != "") || fencedInProgress) {
+			if preErr == nil && ((preRun.StartedAt != nil && *preRun.StartedAt != "") || asyncCleanupInProgress) {
 				hadStartedAt = true
 			}
 			j, err = tx.ClaimJob(jobID)
@@ -310,10 +353,10 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		} else {
 			hadStartedAt = true
 		}
-		if !fencedInProgress && j.State != "running" {
+		if !asyncCleanupInProgress && j.State != "running" {
 			return nil
 		}
-		if fencedInProgress && j.State != "running" && !(j.State == "cancelling" && j.CancelRequested) {
+		if asyncCleanupInProgress && j.State != "running" && !(j.State == "cancelling" && j.CancelRequested) {
 			return nil
 		}
 		run, err = tx.ScanRun(jobID)
@@ -323,7 +366,9 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 
 		now := w.now()
 		fencedInProgress = app.IsScanDeadlineFenced(run) && run.Stage != "complete"
-		if !fencedInProgress && (!hadStartedAt || run.StartedAt == nil || *run.StartedAt == "") {
+		stopInProgress = stopFenced && run.Stage != "complete"
+		asyncCleanupInProgress = fencedInProgress || stopInProgress
+		if !asyncCleanupInProgress && (!hadStartedAt || run.StartedAt == nil || *run.StartedAt == "") {
 			nowStr := now.Format(time.RFC3339Nano)
 			run.StartedAt = &nowStr
 			run.UpdatedAt = nowStr
@@ -331,7 +376,7 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 				return err
 			}
 		}
-		if !fencedInProgress {
+		if !asyncCleanupInProgress {
 			if err := w.checkGlobalRunAuthority(tx, j, run, now); err != nil {
 				if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
 					authorityRevoked = true
@@ -339,7 +384,7 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 				}
 				return err
 			}
-		} else {
+		} else if fencedInProgress {
 			revokedReason, rErr := tx.ScanDeadlineRevokeReason(jobID)
 			if rErr != nil {
 				return rErr
@@ -355,6 +400,11 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 					}
 				}
 			}
+		}
+		if stopInProgress {
+			budgetExhausted = true
+			_, stepErr := w.stepExhaustRunBudgetBounded(tx, j, run, now)
+			return stepErr
 		}
 		elapsedMs, exhausted := w.currentElapsedAndBudget(tx, run, now)
 		if exhausted || fencedInProgress {
@@ -438,6 +488,72 @@ func containsScanAction(list []string, target string) bool {
 	return false
 }
 
+func (w *Worker) qualifiesForBoundedAuthorityRevoke(tx app.WriteTx, run domain.ScanRun) (bool, error) {
+	if !app.IsScheduledScanOrigin(run) {
+		return false, nil
+	}
+	stopFenced, stopErr := app.IsScanStopFenced(tx, run.JobID)
+	if stopErr != nil {
+		return false, stopErr
+	}
+	if stopFenced {
+		return true, nil
+	}
+	if app.IsScanDeadlineFenced(run) || run.Stage == "complete" {
+		return false, nil
+	}
+	return app.HasActiveOrUnresolvedScanProviderWork(tx, run.JobID)
+}
+
+func (w *Worker) fenceRunStopIntent(tx app.WriteTx, j domain.Job, run *domain.ScanRun, reason string, elapsedMs int64, now time.Time) error {
+	nowStr := now.Format(time.RFC3339Nano)
+	cfg, cErr := tx.Configuration()
+	if cErr != nil {
+		return cErr
+	}
+	cfgRev := cfg.Revision
+	existing, hasExisting, err := app.ScanStopIntent(tx, run.JobID)
+	if err != nil {
+		return err
+	}
+	if hasExisting && (existing.Reason == "authority_revoked" || existing.Reason == "cancelled") {
+		reason = existing.Reason
+	}
+	run.ElapsedMs = elapsedMs
+	run.StartedAt = nil
+	run.Report.Semantic.Complete = false
+	if reason == "authority_revoked" {
+		run.Report.Semantic.Reason = "authority_revoked"
+		run.Report.Semantic.Status = "unable_to_verify"
+	} else {
+		run.Report.Semantic.Reason = "cancelled"
+	}
+	if !hasExisting {
+		if run.EnumerationComplete {
+			run.EnumVersionOrdinal = 0
+		}
+		if !strings.HasPrefix(run.EnumAfterPath, "deadline:") {
+			run.EnumAfterPath = "deadline:children"
+			run.EnumAfterRegion = ""
+		}
+		if err := app.PutScanStopIntent(tx, run.JobID, domain.ScanStopIntent{
+			Reason:          reason,
+			OwnerGeneration: j.AttemptGeneration,
+			Phase:           run.EnumAfterPath,
+			Cursor:          run.EnumAfterRegion,
+			ConfigRevision:  cfgRev,
+			TriggeredAt:     nowStr,
+		}); err != nil {
+			return err
+		}
+	}
+	run.UpdatedAt = nowStr
+	if err := app.RecordScanPolicyAuditWithConfig(tx, cfg, run, reason); err != nil {
+		return err
+	}
+	return tx.UpdateScanRun(*run)
+}
+
 func (w *Worker) fenceRunBudget(tx app.WriteTx, run *domain.ScanRun, elapsedMs int64, now time.Time) error {
 	nowStr := now.Format(time.RFC3339Nano)
 	run.ElapsedMs = elapsedMs
@@ -483,9 +599,19 @@ func (w *Worker) stepExhaustRunBudgetSlice(ctx context.Context, jobID string, ex
 		if e != nil {
 			return e
 		}
+		var stopFenced bool
+		if app.IsScheduledScanOrigin(run) {
+			var stopErr error
+			stopFenced, stopErr = app.IsScanStopFenced(tx, jobID)
+			if stopErr != nil {
+				return stopErr
+			}
+		}
 		fencedInProgress := app.IsScanDeadlineFenced(run) && run.Stage != "complete"
+		stopInProgress := stopFenced && run.Stage != "complete"
+		asyncCleanupInProgress := fencedInProgress || stopInProgress
 		now := w.now()
-		if !fencedInProgress {
+		if !asyncCleanupInProgress {
 			if curJob.CancelRequested {
 				done = true
 				return tx.ConfirmStop(jobID, curJob.AttemptGeneration)
@@ -504,18 +630,20 @@ func (w *Worker) stepExhaustRunBudgetSlice(ctx context.Context, jobID string, ex
 			if curJob.AttemptGeneration != expectedGen || (curJob.State != "running" && !(curJob.State == "cancelling" && curJob.CancelRequested)) {
 				return domain.ErrStaleWorker
 			}
-			revokedReason, rErr := tx.ScanDeadlineRevokeReason(jobID)
-			if rErr != nil {
-				return rErr
-			}
-			if revokedReason == "" && !curJob.CancelRequested {
-				if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
-					if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
-						if sErr := tx.SetScanDeadlineRevokeReason(jobID, "authority_revoked"); sErr != nil {
-							return sErr
+			if fencedInProgress {
+				revokedReason, rErr := tx.ScanDeadlineRevokeReason(jobID)
+				if rErr != nil {
+					return rErr
+				}
+				if revokedReason == "" && !curJob.CancelRequested {
+					if err := w.checkGlobalRunAuthority(tx, curJob, run, now); err != nil {
+						if errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied) {
+							if sErr := tx.SetScanDeadlineRevokeReason(jobID, "authority_revoked"); sErr != nil {
+								return sErr
+							}
+						} else {
+							return err
 						}
-					} else {
-						return err
 					}
 				}
 			}
@@ -535,10 +663,33 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 	if rErr != nil {
 		return false, rErr
 	}
+	var stopIntent domain.ScanStopIntent
+	var hasStopIntent bool
+	if app.IsScheduledScanOrigin(run) {
+		var stopErr error
+		stopIntent, hasStopIntent, stopErr = app.ScanStopIntent(tx, j.ID)
+		if stopErr != nil {
+			return false, stopErr
+		}
+	}
+	isTypedStop := !app.IsScanDeadlineFenced(run) && hasStopIntent
 	itemState := "skipped"
 	itemReason := "run_budget_exhausted"
 	findingReason := "run_budget_exhausted"
-	if revokedReason != "" {
+	freshnessReason := "run_budget_exhausted"
+	if isTypedStop {
+		if stopIntent.Reason == "authority_revoked" {
+			itemState = "blocked"
+			itemReason = "authority_revoked"
+			findingReason = "authority_revoked"
+			freshnessReason = "authority_revoked"
+		} else {
+			itemState = "cancelled"
+			itemReason = "cancelled"
+			findingReason = "cancelled"
+			freshnessReason = "cancelled"
+		}
+	} else if revokedReason != "" {
 		itemState = "blocked"
 		itemReason = revokedReason
 		findingReason = revokedReason
@@ -839,6 +990,13 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 			return false, tx.UpdateScanRun(run)
 		}
 	}
+	noteBlockedTypedChildSkip := func() error {
+		if !isTypedStop || stopIntent.ChildCleanupPending {
+			return nil
+		}
+		stopIntent.ChildCleanupPending = true
+		return app.PutScanStopIntent(tx, j.ID, stopIntent)
+	}
 	if run.EnumAfterPath == "deadline:settle:maint" {
 		var afterItemID, activeChildID, subCursor string
 		var afterRowID int64
@@ -859,6 +1017,9 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 				return false, bErr
 			}
 			if blocked {
+				if err := noteBlockedTypedChildSkip(); err != nil {
+					return false, err
+				}
 				run.EnumAfterRegion = afterItemID + "\x00" + strconv.FormatInt(afterRowID, 10)
 				budget--
 				return true, nil
@@ -953,6 +1114,9 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 				return false, bErr
 			}
 			if blocked {
+				if err := noteBlockedTypedChildSkip(); err != nil {
+					return false, err
+				}
 				run.EnumAfterRegion = afterDraftID
 				budget--
 				return true, nil
@@ -1066,8 +1230,13 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 			run.UpdatedAt = nowStr
 			return false, tx.UpdateScanRun(run)
 		}
-		run.EnumAfterPath = "deadline:items"
-		run.EnumAfterRegion = "0"
+		if isTypedStop && stopIntent.Cursor == "post_reconcile" {
+			run.EnumAfterPath = "deadline:parent:pins"
+			run.EnumAfterRegion = ""
+		} else {
+			run.EnumAfterPath = "deadline:items"
+			run.EnumAfterRegion = "0"
+		}
 	}
 
 	// Phase 2: Truly paginated keyset settlement of pre-existing job_items.
@@ -1171,35 +1340,89 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 		run.EnumAfterRegion = ""
 	}
 
-	// Phase 3: Bounded unit materialization when enumeration was not complete.
-	if !run.EnumerationComplete {
+	if run.EnumAfterPath != "deadline:parent:pins" {
+		// Phase 3: Bounded unit materialization when enumeration was not complete.
+		if !run.EnumerationComplete {
+			if budget <= 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			used, enumDone, err := w.materializeRemainingUnitsBounded(tx, &run, itemState, itemReason, false, nowStr, budget)
+			if err != nil {
+				return false, err
+			}
+			budget -= used
+			if !enumDone || budget <= 0 {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+		}
+
+		// Phase 4: Bounded cursor-tracked freshness unattempted marking.
 		if budget <= 0 {
 			run.UpdatedAt = nowStr
 			return false, tx.UpdateScanRun(run)
 		}
-		used, enumDone, err := w.materializeRemainingUnitsBounded(tx, &run, itemState, itemReason, false, nowStr, budget)
+		usedFresh, freshDone, err := markFreshnessUnattemptedBounded(tx, &run, freshnessReason, budget)
 		if err != nil {
 			return false, err
 		}
-		budget -= used
-		if !enumDone || budget <= 0 {
+		budget -= usedFresh
+		if !freshDone {
 			run.UpdatedAt = nowStr
 			return false, tx.UpdateScanRun(run)
 		}
+		if isTypedStop {
+			run.EnumAfterPath = "deadline:parent:pins"
+			run.EnumAfterRegion = ""
+		}
 	}
 
-	// Phase 4: Bounded cursor-tracked freshness unattempted marking.
-	if budget <= 0 {
-		run.UpdatedAt = nowStr
-		return false, tx.UpdateScanRun(run)
-	}
-	_, freshDone, err := markFreshnessUnattemptedBounded(tx, &run, "run_budget_exhausted", budget)
-	if err != nil {
-		return false, err
-	}
-	if !freshDone {
-		run.UpdatedAt = nowStr
-		return false, tx.UpdateScanRun(run)
+	verifiedTypedCleanupDone := false
+	if run.EnumAfterPath == "deadline:parent:pins" {
+		hasUnresolved, err := app.HasUnresolvedScanProviderWork(tx, j.ID)
+		if err != nil {
+			return false, err
+		}
+		if !hasUnresolved {
+			if isTypedStop {
+				latestIntent, hasLatest, sErr := app.ScanStopIntent(tx, j.ID)
+				if sErr != nil {
+					return false, sErr
+				}
+				if hasLatest {
+					stopIntent = latestIntent
+				}
+			}
+			if isTypedStop && stopIntent.ChildCleanupPending {
+				stopIntent.Phase = "deadline:settle:maint"
+				stopIntent.Cursor = "post_reconcile"
+				stopIntent.ChildCleanupPending = false
+				if err := app.PutScanStopIntent(tx, j.ID, stopIntent); err != nil {
+					return false, err
+				}
+				if err := tx.SyncScanDeadlinePinMarker(j.ID, "deadline:settle:maint", ""); err != nil {
+					return false, err
+				}
+				run.EnumAfterPath = "deadline:settle:maint"
+				run.EnumAfterRegion = ""
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			nextPin, pinsDone, pinsUsed, err := app.StepScanReleaseParentPins(tx, j.ID, run.EnumAfterRegion, budget)
+			if err != nil {
+				return false, err
+			}
+			budget -= pinsUsed
+			run.EnumAfterRegion = nextPin
+			if !pinsDone {
+				run.UpdatedAt = nowStr
+				return false, tx.UpdateScanRun(run)
+			}
+			verifiedTypedCleanupDone = isTypedStop
+		}
+		run.EnumAfterPath = ""
+		run.EnumAfterRegion = ""
 	}
 
 	if err := tx.ClearScanDeadlineRevokeReason(j.ID); err != nil {
@@ -1207,15 +1430,60 @@ func (w *Worker) stepExhaustRunBudgetBounded(tx app.WriteTx, j domain.Job, run d
 	}
 	run.StartedAt = nil
 	run.Stage = "complete"
-	run.Report.BudgetExhausted = true
-	run.Report.Semantic.Complete = false
-	run.Report.Semantic.Reason = "run_budget_exhausted"
+	if isTypedStop {
+		run.Report.Semantic.Complete = false
+		if stopIntent.Reason == "authority_revoked" {
+			run.Report.Semantic.Reason = "authority_revoked"
+			run.Report.Semantic.Status = "unable_to_verify"
+		} else {
+			run.Report.Semantic.Reason = "cancelled"
+			if err := w.checkGlobalRunAuthority(tx, j, run, now); err != nil && (errors.Is(err, domain.ErrSearchRestricted) || errors.Is(err, domain.ErrDenied)) {
+				if aErr := app.RecordRequiredScanPolicyAudit(tx, &run, "authority_revoked"); aErr != nil {
+					return false, aErr
+				}
+			}
+		}
+		auditTrigger := "stop_complete"
+		if stopIntent.Cursor == "post_reconcile" {
+			auditTrigger = "post_reconcile_finalize"
+		}
+		if aErr := app.RecordRequiredScanPolicyAudit(tx, &run, auditTrigger); aErr != nil {
+			return false, aErr
+		}
+	} else {
+		run.Report.BudgetExhausted = true
+		run.Report.Semantic.Complete = false
+		run.Report.Semantic.Reason = "run_budget_exhausted"
+	}
 	run.UpdatedAt = nowStr
 	if err := tx.UpdateScanRun(run); err != nil {
 		return false, err
 	}
 	if j.CancelRequested {
+		if verifiedTypedCleanupDone {
+			stopIntent.Phase = "deadline:cleanup:verified"
+			if err := app.PutScanStopIntent(tx, j.ID, stopIntent); err != nil {
+				return false, err
+			}
+		}
 		return true, tx.ConfirmStop(j.ID, j.AttemptGeneration)
+	}
+	if isTypedStop {
+		curRow, err := tx.JobRow(j.ID)
+		if err != nil {
+			return false, err
+		}
+		hasUnresolved, err := app.HasUnresolvedScanProviderWork(tx, j.ID)
+		if err != nil {
+			return false, err
+		}
+		if hasUnresolved {
+			return true, tx.PauseProviderJob(j.ID, "outcome_unknown")
+		}
+		if err := app.ClearScanStopIntent(tx, j.ID); err != nil {
+			return false, err
+		}
+		return true, tx.FinishJob(j.ID, curRow.AttemptGeneration, "", nil)
 	}
 	curJob, err := tx.Job(j.ID)
 	if err != nil {
@@ -1240,6 +1508,20 @@ func (w *Worker) exhaustRunBudget(tx app.WriteTx, j domain.Job, run domain.ScanR
 }
 
 func (w *Worker) revokeRunAuthority(tx app.WriteTx, j domain.Job, run domain.ScanRun, reason string, now time.Time) error {
+	qualifies, qErr := w.qualifiesForBoundedAuthorityRevoke(tx, run)
+	if qErr != nil {
+		return qErr
+	}
+	if qualifies {
+		elapsedMs := app.FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, now)
+		if !app.HasScanStopIntent(tx, run.JobID) || run.StartedAt != nil {
+			if err := w.fenceRunStopIntent(tx, j, &run, reason, elapsedMs, now); err != nil {
+				return err
+			}
+		}
+		_, err := w.stepExhaustRunBudgetBounded(tx, j, run, now)
+		return err
+	}
 	nowStr := now.Format(time.RFC3339Nano)
 	if err := w.cancelActiveRepairChildren(tx, j.ID, reason, nowStr); err != nil {
 		return err

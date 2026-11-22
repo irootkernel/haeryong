@@ -152,11 +152,16 @@ func (w *Worker) stepInspectAndRepair(ctx context.Context, j domain.Job) error {
 					f.Reason = reason
 					f.Revision++
 					f.UpdatedAt = nowStr
-					_ = tx.PutFinding(f)
+					if err := tx.PutFinding(f); err != nil {
+						return err
+					}
 				}
 			}
 			if err := tx.UpdateJobItem(item); err != nil {
 				return err
+			}
+			if reason == "permission_changed" || reason == "authority_revoked" {
+				app.RecordScanPolicyAudit(tx, &run, "item_"+reason, item.ProjectID)
 			}
 			run.UpdatedAt = nowStr
 			return tx.UpdateScanRun(run)
@@ -1199,7 +1204,9 @@ func (w *Worker) observeOrStepRepairChild(ctx context.Context, j domain.Job, run
 			// Policy narrowed while child was queued/running/completed: cancel if non-terminal and do not auto-apply!
 			settled = true
 			if !childTerminal {
-				_ = w.cancelSingleRepairChild(tx, child.ID, "policy_narrowed", nowStr)
+				if err := w.cancelSingleRepairChild(tx, child.ID, "policy_narrowed", nowStr); err != nil {
+					return err
+				}
 			}
 			val := referenceValidationResult{
 				State:   "inconsistent",
@@ -1236,7 +1243,9 @@ func (w *Worker) observeOrStepRepairChild(ctx context.Context, j domain.Job, run
 			// If child was paused because referenceAuthority detected a restriction, cancel child and mark item blocked.
 			if child.State == "paused" {
 				settled = true
-				_ = w.cancelSingleRepairChild(tx, child.ID, "repair_restricted", nowStr)
+				if err := w.cancelSingleRepairChild(tx, child.ID, "repair_restricted", nowStr); err != nil {
+					return err
+				}
 				val := referenceValidationResult{State: "inconsistent", Reasons: []string{"repair_restricted"}}
 				fp := ComputeEvidenceFingerprint("backlink_index_repair", curItem.VersionID, val)
 				f, err := w.upsertBacklinkFinding(tx, curRun, curItem, val, fp, "blocked", true, "repair_restricted", nil, nil, nil, nowStr)

@@ -833,10 +833,19 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 				return err
 			}
 			var returned domain.Job
-			if json.Unmarshal(response.Body, &returned) == nil && domain.ProviderJob(returned.Kind) {
-				response.Body, _ = json.Marshal(redactProviderInvocation(returned))
-				if response.Headers != nil && response.Headers["ETag"] != "" {
-					response.Headers["ETag"] = JobETag(redactProviderInvocation(returned))
+			if json.Unmarshal(response.Body, &returned) == nil {
+				if domain.ProviderJob(returned.Kind) {
+					projected := redactProviderInvocation(returned)
+					response.Body, _ = json.Marshal(projected)
+					if response.Headers != nil && response.Headers["ETag"] != "" {
+						response.Headers["ETag"] = JobETag(projected)
+					}
+				} else if returned.Kind == "scan" && !a.Bootstrap && record.Scope.Kind != "owner" {
+					projected := projectScanJobForActor(record, returned)
+					response.Body, _ = json.Marshal(projected)
+					if response.Headers != nil && response.Headers["ETag"] != "" {
+						response.Headers["ETag"] = JobETag(projected)
+					}
 				}
 			}
 		}
@@ -1271,8 +1280,32 @@ func jobForRequestVisibility(tx app.WriteTx, r domain.Request, jobID string) (do
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return domain.Job{}, err
 		}
-		if err == nil && app.IsScanDeadlineFenced(run) && run.Stage != "complete" {
-			return tx.JobRow(jobID)
+		if err == nil && run.Stage != "complete" {
+			if app.IsScanDeadlineFenced(run) {
+				return tx.JobRow(jobID)
+			}
+			if app.IsScheduledScanOrigin(run) {
+				stopFenced, stopErr := app.IsScanStopFenced(tx, jobID)
+				if stopErr != nil {
+					return domain.Job{}, stopErr
+				}
+				if stopFenced {
+					return tx.JobRow(jobID)
+				}
+				jRow, jErr := tx.JobRow(jobID)
+				if jErr != nil {
+					return domain.Job{}, jErr
+				}
+				if jRow.State == "running" || jRow.State == "interrupted" || jRow.State == "cancelling" {
+					hasWork, wErr := app.HasActiveOrUnresolvedScanProviderWork(tx, jobID)
+					if wErr != nil {
+						return domain.Job{}, wErr
+					}
+					if hasWork {
+						return jRow, nil
+					}
+				}
+			}
 		}
 	}
 	return tx.Job(jobID)

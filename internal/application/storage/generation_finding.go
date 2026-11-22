@@ -10,7 +10,7 @@ import (
 // GuardGenerationLink retains the exact finding's authority during detached
 // work. Owner choices are narrow semantic-key generations, not a global epoch.
 func GuardGenerationLink(tx WriteTx, g domain.GenerationIntent, scope domain.ProviderScope) error {
-	return guardGenerationLink(tx, g, scope, false)
+	return guardGenerationLinkWithState(tx, g, scope, false, false)
 }
 
 // GuardGenerationContinuation is only the exact next queued saved-result
@@ -23,10 +23,14 @@ func GuardGenerationContinuation(tx WriteTx, g domain.GenerationIntent, scope do
 	if a.JobID != g.JobID || j.State != "queued" || j.CancelRequested || a.State != "result_saved" || a.ApplyGeneration != j.AttemptGeneration+1 {
 		return domain.ErrStaleWorker
 	}
-	return guardGenerationLink(tx, g, scope, true)
+	return guardGenerationLinkWithState(tx, g, scope, true, false)
 }
 
 func guardGenerationLink(tx WriteTx, g domain.GenerationIntent, scope domain.ProviderScope, queuedContinuation bool) error {
+	return guardGenerationLinkWithState(tx, g, scope, queuedContinuation, false)
+}
+
+func guardGenerationLinkWithState(tx WriteTx, g domain.GenerationIntent, scope domain.ProviderScope, queuedContinuation, reconciling bool) error {
 	if err := GuardGenerationLinkAuthority(tx, g, scope); err != nil {
 		return err
 	}
@@ -38,7 +42,7 @@ func guardGenerationLink(tx WriteTx, g domain.GenerationIntent, scope domain.Pro
 		return err
 	}
 	if l.AdmissionKind == "scan_policy" {
-		return guardScanGeneration(tx, l, scope, "", false, queuedContinuation)
+		return guardScanGeneration(tx, l, scope, "", false, queuedContinuation, reconciling)
 	}
 	return nil
 }
@@ -63,6 +67,13 @@ func GuardGenerationLinkAuthority(tx WriteTx, g domain.GenerationIntent, scope d
 	}
 	if f.JobID != l.ScanJobID || f.Status != "applied" {
 		return domain.ErrDenied
+	}
+	if l.AdmissionKind == "scan_policy" {
+		if fenced, fErr := IsFindingAutoDraftFenced(tx, f); fErr != nil {
+			return fErr
+		} else if fenced {
+			return domain.ErrDenied
+		}
 	}
 	parent, err := tx.Job(l.ScanJobID)
 	if err != nil {
@@ -150,10 +161,10 @@ func GuardGenerationPublication(tx WriteTx, d domain.Draft) error {
 // Automatic limits apply only to scan-owned children. Ordinary owner generation
 // has no inherited automatic run clock or newly imposed product attempt quota.
 func GuardScanGeneration(tx WriteTx, link domain.GenerationLink, scope domain.ProviderScope, excludeAttempt string, admission bool) error {
-	return guardScanGeneration(tx, link, scope, excludeAttempt, admission, false)
+	return guardScanGeneration(tx, link, scope, excludeAttempt, admission, false, false)
 }
 
-func guardScanGeneration(tx WriteTx, link domain.GenerationLink, scope domain.ProviderScope, excludeAttempt string, admission, queuedContinuation bool) error {
+func guardScanGeneration(tx WriteTx, link domain.GenerationLink, scope domain.ProviderScope, excludeAttempt string, admission, queuedContinuation, reconciling bool) error {
 	run, err := tx.ScanRun(link.ScanJobID)
 	if err != nil {
 		return err
@@ -162,7 +173,11 @@ func guardScanGeneration(tx WriteTx, link domain.GenerationLink, scope domain.Pr
 	if err != nil {
 		return err
 	}
-	if (parent.State != "running" && !(queuedContinuation && parent.State == "queued")) || parent.CancelRequested {
+	if reconciling {
+		if parent.CancelRequested || (parent.State != "running" && parent.State != "queued" && parent.State != "interrupted" && parent.State != "paused" && parent.State != "reconciling") {
+			return domain.ErrStaleWorker
+		}
+	} else if (parent.State != "running" && !(queuedContinuation && parent.State == "queued")) || parent.CancelRequested {
 		return domain.ErrStaleWorker
 	}
 	if scope.PrincipalID != run.PrincipalID {
@@ -192,36 +207,62 @@ func guardScanGeneration(tx WriteTx, link domain.GenerationLink, scope domain.Pr
 		} `json:"projects"`
 	}
 	if json.Unmarshal(cfg.Value, &policy) != nil {
+		if reconciling {
+			return domain.ErrContentIntegrity
+		}
 		return domain.ErrDenied
 	}
 	extraProjects := make([]string, 0, len(link.Permissions))
 	for pid := range link.Permissions {
 		extraProjects = append(extraProjects, pid)
 	}
-	capturedProjects, err := CapturedScanProjectIDs(tx, run)
-	if err != nil {
-		return err
-	}
-	capturedProjects = append(capturedProjects, extraProjects...)
-	if policy.Maintenance.ContentGeneration != "draft" {
-		return domain.ErrDenied
+	var capturedProjects []string
+	if IsScheduledScanOrigin(run) {
+		capturedProjects, err = CapturedScanProjectIDs(tx, run, extraProjects...)
+		if err != nil {
+			return err
+		}
+	} else {
+		capturedProjects, err = CapturedScanProjectIDs(tx, run)
+		if err != nil {
+			return err
+		}
+		if len(extraProjects) > 0 {
+			seen := make(map[string]bool, len(capturedProjects)+len(extraProjects))
+			for _, p := range capturedProjects {
+				seen[p] = true
+			}
+			for _, p := range extraProjects {
+				if p != "" && !seen[p] {
+					seen[p] = true
+					capturedProjects = append(capturedProjects, p)
+				}
+			}
+		}
 	}
 	for _, id := range capturedProjects {
-		if p, ok := policy.Projects[id]; ok && p.Maintenance != nil {
-			if p.Maintenance.ContentGeneration != nil && *p.Maintenance.ContentGeneration != "draft" {
-				return domain.ErrDenied
-			}
+		pPol, pErr := ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, id)
+		if pErr != nil || pPol.ContentGeneration != "draft" {
+			return domain.ErrDenied
 		}
 	}
 	concurrency, maxAttempts, maxSeconds, err := EffectiveScanNumericBounds(tx, run, extraProjects...)
 	if err != nil {
 		return err
 	}
+	var stopFenced bool
+	if IsScheduledScanOrigin(run) {
+		var stopErr error
+		stopFenced, stopErr = IsScanStopFenced(tx, run.JobID)
+		if stopErr != nil {
+			return stopErr
+		}
+	}
 	elapsed := FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, time.Now().UTC())
-	if IsScanRunSecondsExhausted(elapsed, maxSeconds) || IsScanDeadlineFenced(run) {
+	if IsScanRunSecondsExhausted(elapsed, maxSeconds) || IsScanDeadlineFenced(run) || stopFenced {
 		return domain.ErrDenied
 	}
-	if !admission && excludeAttempt == "" {
+	if reconciling || (!admission && excludeAttempt == "") {
 		return nil
 	}
 	if maxAttempts > 0 && !admission {

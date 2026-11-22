@@ -538,17 +538,350 @@ func terminalProviderJob(state string) bool {
 	return state == "completed" || state == "failed" || state == "cancelled"
 }
 
-func (p *ProviderCoordinator) PollProvider(context.Context) error {
+type automaticPhaseSnapshot struct {
+	jobID     string
+	scanJobID string
+	lane      providerLane
+}
+
+func checkActiveAutomaticChildAuthority(tx app.WriteTx, cfg domain.Configuration, authSt domain.AuthState, parentRun domain.ScanRun, jRow domain.Job, activeAtt domain.ProviderAttempt) (revoked bool, err error) {
+	var scope domain.ProviderScope
+	if json.Unmarshal(jRow.Scope, &scope) != nil || scope.PrincipalID == "" {
+		return true, nil
+	}
+	if scope.AuthEpoch != authSt.AuthEpoch || scope.TargetSetID != activeAtt.TargetSetID || scope.RequestSHA != activeAtt.RequestSHA {
+		return true, nil
+	}
+	if scope.PrincipalID != authSt.OwnerID {
+		wp, wpErr := tx.WorkflowPrincipal(scope.PrincipalID)
+		if errors.Is(wpErr, domain.ErrNotFound) {
+			return true, nil
+		}
+		if wpErr != nil {
+			return false, wpErr
+		}
+		if !wp.Active {
+			return true, nil
+		}
+	}
+	for pid, rev := range jRow.Permissions {
+		pScope, sErr := tx.Scope(pid)
+		if errors.Is(sErr, domain.ErrNotFound) || errors.Is(sErr, domain.ErrDenied) {
+			return true, nil
+		}
+		if sErr != nil {
+			return false, sErr
+		}
+		if pScope.Project.PermissionsRevision != rev {
+			return true, nil
+		}
+		if runRev, ok := parentRun.PermissionsRevisions[pid]; ok && runRev != pScope.Project.PermissionsRevision {
+			return true, nil
+		}
+	}
+	if pErr := tx.CheckProviderPolicy(activeAtt); pErr != nil {
+		if ProviderAuthorityRefusal(pErr) || errors.Is(pErr, domain.ErrNotFound) {
+			return true, nil
+		}
+		return false, pErr
+	}
+	if tErr := app.AuthorizeTarget(tx, scope.Target); tErr != nil {
+		if ProviderAuthorityRefusal(tErr) || errors.Is(tErr, domain.ErrNotFound) {
+			return true, nil
+		}
+		return false, tErr
+	}
+	switch jRow.Kind {
+	case "maintenance":
+		if scope.Invocation == nil || scope.Invocation.Maintenance == nil {
+			return true, nil
+		}
+		m, mErr := tx.MaintenanceIntent(jRow.ID)
+		if errors.Is(mErr, domain.ErrNotFound) {
+			return true, nil
+		}
+		if mErr != nil {
+			return false, mErr
+		}
+		if m.Purged {
+			return true, nil
+		}
+		var cfgProjects struct {
+			Projects map[string]struct {
+				ProviderID *string `json:"provider_id"`
+			} `json:"projects"`
+		}
+		if json.Unmarshal(cfg.Value, &cfgProjects) != nil {
+			return true, nil
+		}
+		extraProjects := []string{scope.Invocation.Maintenance.ProjectID}
+		for _, exp := range scope.Invocation.Maintenance.Explanations {
+			if exp.ProjectID != "" {
+				extraProjects = append(extraProjects, exp.ProjectID)
+			}
+			pCfg, ok := cfgProjects.Projects[exp.ProjectID]
+			if !ok || pCfg.ProviderID == nil || *pCfg.ProviderID != scope.ProviderID {
+				return true, nil
+			}
+			doc, dErr := tx.Document(exp.DocumentID)
+			if errors.Is(dErr, domain.ErrNotFound) {
+				return true, nil
+			}
+			if dErr != nil {
+				return false, dErr
+			}
+			if doc.ProjectID != exp.ProjectID || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" {
+				return true, nil
+			}
+			if _, vErr := tx.PublishedVersion(exp.VersionID); errors.Is(vErr, domain.ErrNotFound) {
+				return true, nil
+			} else if vErr != nil {
+				return false, vErr
+			}
+		}
+		capturedProjects, cErr := app.CapturedScanProjectIDs(tx, parentRun, extraProjects...)
+		if cErr != nil {
+			return false, cErr
+		}
+		if m.Mode == domain.MaintenanceModeFreshness {
+			if parentRun.EffectivePolicy.AutoApply.FreshnessAssessment == "disabled" {
+				return true, nil
+			}
+			for _, pid := range capturedProjects {
+				pPol, pErr := app.ResolveCurrentScanPolicy(cfg, parentRun.EffectivePolicy, pid)
+				if pErr != nil || pPol.AutoApply.FreshnessAssessment == "disabled" {
+					return true, nil
+				}
+			}
+		} else if m.Mode == domain.MaintenanceModeSemanticNomination {
+			cardProjects := map[string]bool{}
+			for _, card := range m.Cards {
+				if card.ProjectID != "" {
+					cardProjects[card.ProjectID] = true
+				}
+			}
+			if len(cardProjects) == 0 {
+				for _, pid := range capturedProjects {
+					cardProjects[pid] = true
+				}
+			}
+			crossProj := len(cardProjects) > 1
+			for pid := range cardProjects {
+				pPol, pErr := app.ResolveCurrentScanPolicy(cfg, parentRun.EffectivePolicy, pid)
+				if pErr != nil {
+					return true, nil
+				}
+				if pPol.AutoApply.RelatedExplanation == "disabled" &&
+					pPol.AutoApply.TopicAssignment == "disabled" &&
+					pPol.ContentGeneration == "disabled" {
+					return true, nil
+				}
+				if crossProj && pPol.AutoApply.RelatedExplanation == "disabled" {
+					return true, nil
+				}
+			}
+		} else if m.Mode == "" {
+			focalPID := scope.Invocation.Maintenance.ProjectID
+			if focalPID != "" {
+				focalPol, fErr := app.ResolveCurrentScanPolicy(cfg, parentRun.EffectivePolicy, focalPID)
+				if fErr != nil {
+					return true, nil
+				}
+				if focalPol.AutoApply.RelatedExplanation == "disabled" &&
+					focalPol.AutoApply.TopicAssignment == "disabled" &&
+					focalPol.ContentGeneration == "disabled" {
+					return true, nil
+				}
+				for _, exp := range scope.Invocation.Maintenance.Explanations {
+					if exp.ProjectID != "" && exp.ProjectID != focalPID {
+						candPol, cErr := app.ResolveCurrentScanPolicy(cfg, parentRun.EffectivePolicy, exp.ProjectID)
+						if cErr != nil || focalPol.AutoApply.RelatedExplanation == "disabled" || candPol.AutoApply.RelatedExplanation == "disabled" {
+							return true, nil
+						}
+					}
+				}
+			}
+		}
+		boundReads := map[string]bool{}
+		for _, rid := range m.SourceReadIDs {
+			if rid != "" {
+				boundReads[rid] = true
+			}
+		}
+		for _, rb := range m.ReadBindings {
+			if rb.ReadID != "" {
+				boundReads[rb.ReadID] = true
+			}
+		}
+		for _, rb := range scope.Invocation.Maintenance.ReadBindings {
+			if rb.ReadID != "" {
+				boundReads[rb.ReadID] = true
+			}
+		}
+		if len(boundReads) > 0 {
+			for _, rid := range scope.ReadIDs {
+				if rid != "" {
+					boundReads[rid] = true
+				}
+			}
+		}
+		for rid := range boundReads {
+			if gErr := app.GuardSourceInput(tx, scope, rid); gErr != nil {
+				if ProviderAuthorityRefusal(gErr) || errors.Is(gErr, domain.ErrNotFound) {
+					return true, nil
+				}
+				return false, gErr
+			}
+		}
+	case "generation":
+		if aErr := app.AuthorizeGeneration(tx, scope); aErr != nil {
+			if ProviderAuthorityRefusal(aErr) || errors.Is(aErr, domain.ErrNotFound) {
+				return true, nil
+			}
+			return false, aErr
+		}
+		g, gErr := tx.GenerationIntent(jRow.ID)
+		if errors.Is(gErr, domain.ErrNotFound) {
+			return true, nil
+		}
+		if gErr != nil {
+			return false, gErr
+		}
+		if lErr := app.GuardGenerationLink(tx, g, scope); lErr != nil {
+			if ProviderAuthorityRefusal(lErr) || errors.Is(lErr, domain.ErrNotFound) {
+				return true, nil
+			}
+			return false, lErr
+		}
+	}
+	return false, nil
+}
+
+func (p *ProviderCoordinator) observeActiveAutomaticAuthority(ctx context.Context, snaps []automaticPhaseSnapshot) error {
+	if len(snaps) == 0 || p.Store == nil {
+		return nil
+	}
+	return p.Store.Write(ctx, func(tx app.WriteTx) error {
+		lib, err := tx.Library()
+		if err != nil {
+			return err
+		}
+		authSt, err := tx.AuthState()
+		if err != nil {
+			return err
+		}
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		for _, snap := range snaps {
+			if snap.lane != laneAutomatic || snap.scanJobID == "" || snap.jobID == "" {
+				continue
+			}
+			parentRun, rErr := tx.ScanRun(snap.scanJobID)
+			if errors.Is(rErr, domain.ErrNotFound) {
+				continue
+			}
+			if rErr != nil {
+				return rErr
+			}
+			if !app.IsScheduledScanOrigin(parentRun) {
+				continue
+			}
+			stopFenced, stopErr := app.IsScanStopFenced(tx, snap.scanJobID)
+			if stopErr != nil {
+				return stopErr
+			}
+			jRow, jErr := tx.JobRow(snap.jobID)
+			if errors.Is(jErr, domain.ErrNotFound) {
+				continue
+			}
+			if jErr != nil {
+				return jErr
+			}
+			if terminalProviderJob(jRow.State) || jRow.CancelRequested {
+				continue
+			}
+			activeAtt, foundAtt, aErr := app.ProviderAttemptByGeneration(tx, jRow.ID, jRow.AttemptGeneration)
+			if aErr != nil {
+				return aErr
+			}
+			if !foundAtt {
+				continue
+			}
+			if activeAtt.JobID != jRow.ID || activeAtt.Generation != jRow.AttemptGeneration || activeAtt.Runtime != lib.RuntimeGeneration {
+				continue
+			}
+			if activeAtt.State != "prepared" && activeAtt.State != "dispatching" && activeAtt.State != "running" {
+				continue
+			}
+			revoked := stopFenced || app.IsScanDeadlineFenced(parentRun)
+			if !revoked {
+				var cErr error
+				revoked, cErr = checkActiveAutomaticChildAuthority(tx, cfg, authSt, parentRun, jRow, activeAtt)
+				if cErr != nil {
+					return cErr
+				}
+			}
+			if !revoked {
+				continue
+			}
+			var focalPID string
+			var childScope domain.ProviderScope
+			if json.Unmarshal(jRow.Scope, &childScope) == nil {
+				if childScope.Invocation != nil && childScope.Invocation.Maintenance != nil && childScope.Invocation.Maintenance.ProjectID != "" {
+					focalPID = childScope.Invocation.Maintenance.ProjectID
+				} else if pid, tErr := app.TargetProject(tx, childScope.Target); tErr == nil {
+					focalPID = pid
+				}
+			}
+			var auditErr error
+			if focalPID != "" {
+				auditErr = app.RecordScanPolicyAuditWithConfig(tx, cfg, &parentRun, "active_provider_authority_cutoff", focalPID)
+			} else {
+				auditErr = app.RecordScanPolicyAuditWithConfig(tx, cfg, &parentRun, "active_provider_authority_cutoff")
+			}
+			if auditErr != nil {
+				return auditErr
+			}
+			if pErr := app.PersistScanPolicyAudit(tx, parentRun); pErr != nil {
+				return pErr
+			}
+			if _, cErr := tx.RequestScanChildCancel(jRow.ID); cErr != nil {
+				return cErr
+			}
+		}
+		return nil
+	})
+}
+
+func (p *ProviderCoordinator) PollProvider(ctx context.Context) error {
 	p.mu.Lock()
 	phases := make([]*providerPhase, 0, len(p.order))
+	autoSnaps := make([]automaticPhaseSnapshot, 0, len(p.order))
 	for _, id := range p.order {
 		if ph := p.active[id]; ph != nil && !ph.collected {
 			phases = append(phases, ph)
+			if ph.lane == laneAutomatic && ph.scanJobID != "" {
+				autoSnaps = append(autoSnaps, automaticPhaseSnapshot{
+					jobID:     ph.jobID,
+					scanJobID: ph.scanJobID,
+					lane:      ph.lane,
+				})
+			}
 		}
 	}
 	p.mu.Unlock()
 
 	var firstErr error
+	if len(autoSnaps) > 0 && ctx.Err() == nil {
+		if err := p.observeActiveAutomaticAuthority(ctx, autoSnaps); err != nil {
+			if ctx.Err() == nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+				firstErr = err
+			}
+		}
+	}
+
 	for _, phase := range phases {
 		phase.collectMu.Lock()
 		if phase.collected {

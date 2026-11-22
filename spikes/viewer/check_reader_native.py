@@ -720,20 +720,32 @@ try:
         controlled_runner.set_control(default_phase='release')
         attempt_cap_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
         wait_state(attempt_cap_job_id,{'completed'})
-        set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1})
+        set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1800,'content_generation':'draft','auto_apply':{'backlink_index_repair':'auto','related_explanation':'propose','topic_assignment':'auto','freshness_assessment':'propose'}})
+        entered_before_narrow=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
+        controlled_runner.set_control(default_phase='hold',output='topic_and_gap')
+        policy_narrow_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+        narrow_entered=wait_for(lambda: sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')>entered_before_narrow or None,15)
+        assert narrow_entered,'timed out waiting for in-flight child attempt before policy narrowing'
+        set_maint({'content_generation':'propose','auto_apply':{'backlink_index_repair':'auto','related_explanation':'propose','topic_assignment':'propose','freshness_assessment':'propose'}})
+        controlled_runner.set_control(default_phase='release',output='topic_and_gap')
+        wait_state(policy_narrow_job_id,{'completed'})
+        set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1800})
+        entered_before_unk=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
         controlled_runner.set_control(default_phase='hold_unknown',reconcile_state='cancelled')
         unk_job_id=product.data('POST','/api/v1/scans',client=owner,body={'project_id':second_project,'document_id':second_doc,'version_id':second_ver,'depth':'deep_semantic'},headers={'Idempotency-Key':h.operation()})['job_id']
+        unk_entered=wait_for(lambda: sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')>entered_before_unk or None,15)
+        assert unk_entered,'timed out waiting for in-flight child attempt before tightening max_run_seconds'
+        set_maint({'max_provider_attempts_per_run':10,'max_run_seconds':1})
         wait_state(unk_job_id,{'paused'})
         durable_unknown=wait_for(lambda: (
             product.data('GET','/api/v1/jobs/'+unk_job_id,client=owner).get('provider_attempts') or {}
         ).get('latest_state')=='outcome_unknown' and any(e.get('phase')=='outcome_unknown' for e in controlled_runner.peer_events()) or None,10)
         assert durable_unknown, 'paused parent preceded durable outcome_unknown; no control file transition until witnessed'
         proof['durable_unknown_before_phase_switch']=True
-        controlled_runner.set_control(default_phase='release',reconcile_state='cancelled')
         exec_entries_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='execute_entry')
         entered_before_ui=sum(1 for e in controlled_runner.peer_events() if e['phase']=='entered')
         probe=work/'probe-maintenance-budget.js'
-        probe_cfg={'document':document,'version':version,'auth_job_id':auth_job_id,'quota_job_id':quota_job_id,'attempt_cap_job_id':attempt_cap_job_id,'unk_job_id':unk_job_id}
+        probe_cfg={'document':document,'version':version,'auth_job_id':auth_job_id,'quota_job_id':quota_job_id,'attempt_cap_job_id':attempt_cap_job_id,'unk_job_id':unk_job_id,'policy_narrow_job_id':policy_narrow_job_id}
         probe.write_text("""
         window.__pageError=null;window.onerror=(m)=>{window.__pageError=String(m)};
         window.__progress=[];window.__done=false;
@@ -818,6 +830,15 @@ try:
             if(revCompBtn)revCompBtn.click();
             const rev2Ok=await wait(()=>document.querySelector('#review-state')?.textContent?.startsWith('검토 완료')?true:null,20000);
             log("review.completed-during-incomplete-scans",!!rev2Ok,{});
+
+            await nav('/maintenance/jobs/'+CFG.policy_narrow_job_id);
+            const narrowReady=await wait(()=>{
+              const audit=document.querySelector('[data-testid="scan-policy-audit-summary"]')?.textContent||'';
+              const screen=document.querySelector('.maintenance-screen')?.textContent||'';
+              const createBtn=Array.from(document.querySelectorAll('button')).find(b=>b.textContent?.trim()==='초안 만들기');
+              return audit.includes('captured_config_revision=')&&audit.includes('last_evaluated_config_revision=')&&screen.includes('topic_assignment · 제안')&&screen.includes('new_version_proposal · 제안')&&createBtn&&!createBtn.disabled?true:null;
+            },25000);
+            log("maintenance.policy-narrowed-audit-and-pending-proposals",!!narrowReady,{});
           }catch(error){
             log("probe.exception",false,{error:String(error)});
           }

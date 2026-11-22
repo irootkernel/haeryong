@@ -1272,7 +1272,7 @@ def test_maintenance_T00903_budget_quota_and_daemon_reconcile(
         assert rev_b["value"]["state"] == "reviewed"
 
         # --- Case E4: Real Runner SIGKILL Restart & Public reconcile_only Without Execute ---
-        commit_maint_config({"max_provider_attempts_per_run": 10, "max_run_seconds": 2})
+        commit_maint_config({"max_provider_attempts_per_run": 10, "max_run_seconds": 1800})
         runner.set_control(default_phase="hold_unknown", reconcile_state="outcome_unknown")
         events_before_e4 = len(runner.peer_events())
         kill_scan = _call(
@@ -1291,6 +1291,7 @@ def test_maintenance_T00903_budget_quota_and_daemon_reconcile(
                 break
             time.sleep(0.02)
         assert active_child_id is not None
+        commit_maint_config({"max_provider_attempts_per_run": 10, "max_run_seconds": 2})
 
         # (a) Assert the sent child is still actively running and parent report is unexhausted immediately before SIGKILL.
         child_before_kill = _call(app, owner, save, "t0903-e4-child-before-kill", "GET", f"/api/v1/jobs/{active_child_id}")
@@ -1368,4 +1369,418 @@ def test_maintenance_T00903_budget_quota_and_daemon_reconcile(
         drain = runner.stop(kill=False)
         assert drain["native_model_calls"] == 0 and drain["active"] == 0
     finally:
+        runner.close()
+
+
+def test_maintenance_T00904_restrictions_during_running_jobs(
+        binaries, public_receipts, tmp_path):
+    from tests.contracts import contract as c
+
+    save = public_receipts
+    runner = Task09ControlledRunner(binaries / "haeryong", tmp_path / "t0904-controlled")
+    restored_app = None
+    try:
+        runner.set_control(default_phase="release", output="topic_and_gap")
+        info = runner.start(mode="fresh")
+        app, owner = runner.product, runner.owner
+        project_a = info["project_id"]
+        doc_a = info["document_id"]
+        ver_a = info["version_id"]
+        project_b = info["second_project_id"]
+        doc_b = info["second_document_id"]
+        ver_b = info["second_version_id"]
+
+        def commit_library_maint(changes):
+            rev = app.data("GET", "/api/v1/configuration", client=owner)["config_revision"]
+            plan = _call(
+                app, owner, save, "t0904-lib-cfg-plan", "POST", "/api/v1/configuration/plans",
+                body={"scope": {"kind": "library"}, "expected_config_revision": rev, "changes": {"maintenance": changes}},
+                headers={"Idempotency-Key": operation()},
+            )
+            return _call(
+                app, owner, save, "t0904-lib-cfg-commit", "POST",
+                f"/api/v1/configuration/plans/{plan['plan_id']}/commit",
+                body={"expected_config_revision": rev, "confirmed": True},
+                headers={"Idempotency-Key": plan["plan_id"]},
+            )
+
+        def commit_project_maint(proj_id, maint_changes):
+            rev = app.data("GET", "/api/v1/configuration", client=owner)["config_revision"]
+            plan = _call(
+                app, owner, save, "t0904-proj-cfg-plan", "POST", "/api/v1/configuration/plans",
+                body={
+                    "scope": {"kind": "project", "project_id": proj_id},
+                    "expected_config_revision": rev,
+                    "changes": {"maintenance": maint_changes},
+                },
+                headers={"Idempotency-Key": operation()},
+            )
+            return _call(
+                app, owner, save, "t0904-proj-cfg-commit", "POST",
+                f"/api/v1/configuration/plans/{plan['plan_id']}/commit",
+                body={"expected_config_revision": rev, "confirmed": True},
+                headers={"Idempotency-Key": plan["plan_id"]},
+            )
+
+        def wait_job(job_id, states, timeout=35):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                j = app.data("GET", f"/api/v1/jobs/{job_id}", client=owner)
+                if j["state"] in states:
+                    return j
+                time.sleep(0.05)
+            raise AssertionError(f"job {job_id} did not reach {states}")
+
+        def collect_findings(job_id, label):
+            rows, cursor, page_idx = [], None, 0
+            while True:
+                route = f"/api/v1/jobs/{job_id}/findings" + (f"?{urlencode({'cursor': cursor})}" if cursor else "")
+                page = _call(app, owner, save, f"{label}-{page_idx}", "GET", route)
+                c.validate("finding_page", page)
+                rows.extend(page["items"])
+                cursor = page["next_cursor"]
+                page_idx += 1
+                if cursor is None:
+                    break
+            return rows
+
+        # --- Case E1: Scheduled Multi-Project Scan In-Flight Policy Narrowing (auto->propose, draft->propose), Re-Expansion Fence, Explicit Owner Admission & Contract Schema Validation ---
+        proj_c = _call(
+            app, owner, save, "t0904-e1-register-proj-c", "POST", "/api/v1/projects",
+            expected=201,
+            body={"name": "Task 09-04 Third Project"},
+            headers={"Idempotency-Key": operation()},
+        )["project_id"]
+
+        entered_before_e1 = sum(1 for e in runner.peer_events() if e["phase"] == "entered")
+        runner.set_control(default_phase="hold", output="topic_and_gap")
+        commit_library_maint({
+            "schedule": {"mode": "interval", "interval_seconds": 60, "timezone": "UTC"},
+            "scope": "selected_projects",
+            "project_ids": [project_a, project_b],
+            "depth": "deep_semantic",
+            "missed_runs": "coalesce_one",
+            "max_concurrent_ai_jobs": 1,
+            "max_provider_attempts_per_run": 16,
+            "max_run_seconds": 1800,
+            "auto_apply": {
+                "backlink_index_repair": "auto",
+                "related_explanation": "propose",
+                "topic_assignment": "auto",
+                "freshness_assessment": "propose",
+            },
+            "content_generation": "draft",
+        })
+        scan_e1_id = None
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            cur_st = app.data("GET", "/api/v1/status", client=owner)["scheduler"]
+            for s_entry in cur_st.get("schedules", []):
+                if s_entry.get("schedule_key") == "library" and s_entry.get("last_job_id"):
+                    scan_e1_id = s_entry["last_job_id"]
+                    break
+            if scan_e1_id:
+                break
+            time.sleep(0.2)
+        assert scan_e1_id is not None, "scheduler did not trigger E1 scheduled scan job within window"
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if sum(1 for e in runner.peer_events() if e["phase"] == "entered") > entered_before_e1:
+                break
+            time.sleep(0.05)
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "entered") > entered_before_e1
+
+        # Disable future schedule ticks while E1's scheduled scan is active, narrow Project A to topic_assignment=propose and content_generation=propose
+        # while keeping Project B at auto/draft, and add project_c to library maintenance.project_ids (captured roster must stay [project_a, project_b]).
+        commit_library_maint({
+            "schedule": {"mode": "manual", "interval_seconds": None, "cron": None, "timezone": "UTC"},
+            "project_ids": [project_a, project_b, proj_c],
+        })
+        commit_project_maint(project_a, {
+            "auto_apply": {"topic_assignment": "propose"},
+            "content_generation": "propose",
+        })
+
+        runner.set_control(default_phase="release", output="topic_and_gap")
+        done_e1 = wait_job(scan_e1_id, {"completed", "failed", "paused"}, timeout=45)
+        assert done_e1["state"] == "completed"
+
+        # Validate wire shapes against tests/contracts/schema.json!
+        c.validate("scan_report", done_e1["result"])
+        rep_e1 = _call(app, owner, save, "t0904-e1-maint-report", "GET", f"/api/v1/jobs/{scan_e1_id}/maintenance-report")
+        c.validate("maintenance_report", rep_e1)
+        assert set(done_e1["result"]["requested_scope"]["project_ids"]) == {project_a, project_b}
+        audit_e1 = done_e1["result"].get("policy_audit")
+        assert audit_e1 is not None
+        assert audit_e1["captured_config_revision"] < audit_e1["last_evaluated_config_revision"]
+        assert audit_e1["project_modes"][project_a]["content_generation"] == "propose"
+        assert audit_e1["project_modes"][project_a]["auto_apply"]["topic_assignment"] == "propose"
+        assert audit_e1["project_modes"][project_b]["content_generation"] == "draft"
+        assert audit_e1["project_modes"][project_b]["auto_apply"]["topic_assignment"] == "auto"
+        assert len(audit_e1.get("observations", [])) >= 1
+
+        findings_e1 = collect_findings(scan_e1_id, "t0904-e1-findings")
+        f_a_topics = [f for f in findings_e1 if f["project_id"] == project_a and f["kind"] == "topic_assignment"]
+        f_a_gaps = [f for f in findings_e1 if f["project_id"] == project_a and f["kind"] == "new_version_proposal"]
+        f_b_topics = [f for f in findings_e1 if f["project_id"] == project_b and f["kind"] == "topic_assignment"]
+        f_b_gaps = [f for f in findings_e1 if f["project_id"] == project_b and f["kind"] == "new_version_proposal"]
+        assert f_a_topics and all(f["status"] == "proposed" for f in f_a_topics)
+        assert f_a_gaps and all(f["status"] == "proposed" for f in f_a_gaps)
+        assert f_b_topics and all(f["status"] == "applied" for f in f_b_topics)
+        assert f_b_gaps and any(f["status"] == "applied" for f in f_b_gaps)
+
+        drafts_e1_before = _call(app, owner, save, "t0904-e1-drafts-before-reexpand", "GET", f"/api/v1/drafts?scan_job_id={scan_e1_id}")["items"]
+        assert any(d["project_id"] == project_b and d["generation_link"]["admission_kind"] == "scan_policy" for d in drafts_e1_before)
+        assert not any(d["project_id"] == project_a for d in drafts_e1_before)
+
+        # Re-expand Project A back to topic_assignment=auto and content_generation=draft:
+        # previously evaluated pending proposals on Project A must stay proposed (fenced against automatic admission),
+        # while explicit owner draft creation on f_a_gaps[0] succeeds!
+        commit_project_maint(project_a, {
+            "auto_apply": {"topic_assignment": "auto"},
+            "content_generation": "draft",
+        })
+        findings_after_reexpand = collect_findings(scan_e1_id, "t0904-e1-findings-after-reexpand")
+        f_a_gap0 = next(f for f in findings_after_reexpand if f["finding_id"] == f_a_gaps[0]["finding_id"])
+        assert f_a_gap0["status"] == "proposed" and f_a_gap0["revision"] == 1
+        owner_gen = _call(
+            app, owner, save, "t0904-e1-owner-admit-draft", "POST", "/api/v1/generations",
+            expected=202,
+            body={
+                "project_id": project_a,
+                "document_id": doc_a,
+                "base_version_id": ver_a,
+                "intent": "draft",
+                "prompt": "Explicit owner draft creation on fenced pending proposal.",
+                "source_selection": {"selections": []},
+                "finding_id": f_a_gap0["finding_id"],
+                "expected_finding_revision": f_a_gap0["revision"],
+            },
+            headers={"Idempotency-Key": operation()},
+        )
+        wait_job(owner_gen["job_id"], {"completed", "failed", "paused"}, timeout=30)
+        drafts_e1_after = _call(app, owner, save, "t0904-e1-drafts-after-owner", "GET", f"/api/v1/drafts?scan_job_id={scan_e1_id}")["items"]
+        assert any(d["project_id"] == project_a and d["generation_link"]["admission_kind"] == "owner_selected" for d in drafts_e1_after)
+
+        # --- Case E2: Owner Review & Rejected Same-Evidence Suppression (M04) + Target Document Trash & Process Restart (T-009-04-03 / M05) ---
+        rev_a_put = _call(
+            app, owner, save, "t0904-e2-review-a", "PUT", f"/api/v1/versions/{ver_a}/review",
+            body={"action": "complete", "state": "reviewed"},
+            headers={"Idempotency-Key": operation(), "If-None-Match": "*"},
+        )
+        assert rev_a_put["value"]["state"] == "reviewed"
+
+        f_a_top0 = next(f for f in findings_after_reexpand if f["finding_id"] == f_a_topics[0]["finding_id"])
+        rej_res = _call(
+            app, owner, save, "t0904-e2-reject-topic", "POST", f"/api/v1/findings/{f_a_top0['finding_id']}/decisions",
+            body={"decision": "reject"},
+            headers={"Idempotency-Key": operation(), "If-Match": f_a_top0["etag"]},
+        )
+        assert rej_res["finding"]["status"] == "rejected"
+        assert rej_res["finding"]["owner_decision"]["action"] == "reject"
+
+        # Start a new scan on [project_a, project_b] while holding provider execution, then move doc_b to Trash in-flight!
+        commit_project_maint(project_a, {
+            "auto_apply": {"topic_assignment": "auto"},
+            "content_generation": "propose",
+        })
+        commit_project_maint(project_b, {
+            "auto_apply": {"topic_assignment": "auto"},
+            "content_generation": "propose",
+        })
+        entered_before_e2 = sum(1 for e in runner.peer_events() if e["phase"] == "entered")
+        runner.set_control(default_phase="hold", output="topic_and_gap")
+        scan_e2 = _call(
+            app, owner, save, "t0904-e2-start-scan", "POST", "/api/v1/scans",
+            expected=202,
+            body={"scope": "selected_projects", "project_ids": [project_a, project_b], "depth": "deep_semantic"},
+            headers={"Idempotency-Key": operation()},
+        )
+        scan_e2_id = scan_e2["job_id"]
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if sum(1 for e in runner.peer_events() if e["phase"] == "entered") > entered_before_e2:
+                break
+            time.sleep(0.05)
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "entered") > entered_before_e2
+
+        # Move doc_b to Trash while scan_e2 is actively running, then release and wait for scan_e2 to complete!
+        _transition(app, owner, doc_b, "trash")
+        runner.set_control(default_phase="release", output="topic_and_gap")
+        done_e2 = wait_job(scan_e2_id, {"completed", "failed", "paused"}, timeout=40)
+        assert done_e2["state"] == "completed"
+
+        # Verify doc_b stayed in Trash (not revived!), no active overlays were applied on trashed doc_b,
+        # the rejected same-evidence topic on ver_a stayed suppressed (not auto-applied!), and owner Review on ver_a survived!
+        _call(app, owner, save, "t0904-e2-doc-b-hidden", "GET", f"/api/v1/documents/{doc_b}", expected=404)
+        trash_list = _call(app, owner, save, "t0904-e2-trash-list", "GET", "/api/v1/trash")
+        assert any(r["document_id"] == doc_b for r in trash_list["items"])
+        findings_e2 = collect_findings(scan_e2_id, "t0904-e2-findings")
+        assert not any(f.get("document_id") == doc_b for f in findings_e2), "trashed target must be excluded from visible scan findings"
+        f_a_topics_e2 = [f for f in findings_e2 if f["project_id"] == project_a and f["kind"] == "topic_assignment"]
+        rejected_key = (
+            f_a_top0["version_id"],
+            f_a_top0["page_path"],
+            f_a_top0["region_id"],
+            f_a_top0["evidence_fingerprint"],
+        )
+        rejected_e2 = [
+            f for f in f_a_topics_e2
+            if (f["version_id"], f["page_path"], f["region_id"], f["evidence_fingerprint"]) == rejected_key
+        ]
+        unrejected_e2 = [
+            f for f in f_a_topics_e2
+            if (f["version_id"], f["page_path"], f["region_id"], f["evidence_fingerprint"]) != rejected_key
+        ]
+        assert len(rejected_e2) == 1
+        assert rejected_e2[0]["status"] == "rejected"
+        assert rejected_e2[0]["reason"] == "owner_decision_suppressed"
+        assert rejected_e2[0]["owner_decision"] == {"action": "reject", "revision": 1}
+        assert unrejected_e2 and all(f["status"] == "applied" for f in unrejected_e2)
+        rev_a_check = _call(app, owner, save, "t0904-e2-review-a-check", "GET", f"/api/v1/versions/{ver_a}/review")
+        assert rev_a_check["value"]["state"] == "reviewed"
+
+        # --- Case E3: Active Unfenced Scheduled Scan Cancellation, Replay, Restart & Status-Only Reconciliation (SC-T04-HANDOFF) ---
+        entered_before_e3 = sum(1 for e in runner.peer_events() if e["phase"] == "entered")
+        runner.set_control(default_phase="hold_unknown", output="topic_and_gap", reconcile_state="cancelled")
+        commit_library_maint({
+            "schedule": {"mode": "interval", "interval_seconds": 60, "timezone": "UTC"},
+            "scope": "selected_projects",
+            "project_ids": [project_a],
+            "depth": "deep_semantic",
+            "max_concurrent_ai_jobs": 1,
+            "max_provider_attempts_per_run": 10,
+            "max_run_seconds": 1800,
+        })
+        sched_e3_id = None
+        deadline = time.monotonic() + 75
+        while time.monotonic() < deadline:
+            cur_st = app.data("GET", "/api/v1/status", client=owner)["scheduler"]
+            for s_entry in cur_st.get("schedules", []):
+                if s_entry.get("schedule_key") == "library" and s_entry.get("last_job_id"):
+                    cand_id = s_entry["last_job_id"]
+                    if cand_id not in {scan_e1_id, scan_e2_id}:
+                        sched_e3_id = cand_id
+                        break
+            if sched_e3_id:
+                break
+            time.sleep(0.2)
+        assert sched_e3_id is not None
+        commit_library_maint({"schedule": {"mode": "manual", "interval_seconds": None, "cron": None, "timezone": "UTC"}})
+
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if sum(1 for e in runner.peer_events() if e["phase"] == "entered") > entered_before_e3:
+                break
+            time.sleep(0.05)
+        assert sum(1 for e in runner.peer_events() if e["phase"] == "entered") > entered_before_e3
+
+        op_cancel_e3 = operation()
+        cancel_resp = _call(
+            app, owner, save, "t0904-e3-cancel", "POST", f"/api/v1/jobs/{sched_e3_id}/cancel",
+            body={},
+            headers={"Idempotency-Key": op_cancel_e3},
+        )
+        replay_resp = _call(
+            app, owner, save, "t0904-e3-cancel-replay", "POST", f"/api/v1/jobs/{sched_e3_id}/cancel",
+            body={},
+            headers={"Idempotency-Key": op_cancel_e3},
+        )
+        assert replay_resp["job_id"] == cancel_resp["job_id"]
+        op_readback = _call(app, owner, save, "t0904-e3-cancel-op", "GET", f"/api/v1/operations/{op_cancel_e3}")
+        assert op_readback["operation_id"] == op_cancel_e3
+
+        paused_e3 = wait_job(sched_e3_id, {"paused"}, timeout=25)
+        assert paused_e3["state"] == "paused" and paused_e3["error"] == "outcome_unknown"
+        assert paused_e3["result"].get("budget_exhausted", False) is False
+        assert paused_e3["result"]["semantic"]["reason"] == "cancelled"
+
+        # Restart daemon while stop-fenced scheduled scan is paused on outcome_unknown, then settle via reconcile_only!
+        runner.stop(kill=False)
+        runner.start(mode="restart")
+        app, owner = runner.product, runner.owner
+        wait_job(sched_e3_id, {"paused"}, timeout=25)
+        paused_after_restart = _call(app, owner, save, "t0904-e3-after-restart", "GET", f"/api/v1/jobs/{sched_e3_id}")
+        assert paused_after_restart["state"] == "paused" and paused_after_restart["error"] == "outcome_unknown"
+        _call(
+            app, owner, save, "t0904-e3-reconcile-only", "POST", f"/api/v1/jobs/{sched_e3_id}/resume",
+            body={"decision": "reconcile_only", "expected_attempt_generation": paused_after_restart["attempt_generation"]},
+            headers={"Idempotency-Key": operation(), "If-Match": paused_after_restart["etag"]},
+        )
+        done_e3 = wait_job(sched_e3_id, {"cancelled", "completed", "failed"}, timeout=25)
+        assert done_e3["state"] == "cancelled"
+        assert done_e3["result"].get("budget_exhausted", False) is False
+        assert done_e3["result"]["semantic"]["reason"] == "cancelled"
+        c.validate("scan_report", done_e3["result"])
+
+        # --- Case E4: Host-Local Backup, Protected Offline Restore & Recovery Review (X13) ---
+        from .test_copies import copy_cli
+
+        before_caps = _call(app, owner, save, "t0904-e4-caps-before", "GET", "/api/v1/capabilities")
+        backup_dest = tmp_path / "t0904-backups"
+        backup_op = operation()
+        backup_args = ["backup", "create", "--destination", str(backup_dest), "--operation-id", backup_op]
+        backup_accepted = copy_cli(app, owner, backup_args)["data"]["result"]
+        backup_job = wait_job(backup_accepted["job_id"], {"completed", "failed"}, timeout=60)
+        assert backup_job["state"] == "completed"
+        assert copy_cli(app, owner, backup_args)["data"]["result"] == backup_accepted
+        backup_set_dir = backup_dest / backup_accepted["set_id"]
+        assert backup_set_dir.is_dir()
+        assert app.cli(["backup", "verify", "--input", str(backup_set_dir)])["data"]["valid"]
+
+        drain = runner.stop(kill=False)
+        assert drain["native_model_calls"] == 0 and drain["active"] == 0
+
+        r_plan = app.cli(["restore", "plan", "--input", str(backup_set_dir)])["data"]
+        r_result = app.cli(["restore", "apply", r_plan["plan_id"], "--confirm"])["data"]
+        assert app.cli(["restore", "apply", r_plan["plan_id"], "--confirm"])["data"] == r_result
+        assert r_result["library_id"] == before_caps["library_id"]
+
+        runner.start(mode="restart")
+        app = runner.product
+        assert app.request("GET", "/api/v1/capabilities", client=owner)[0] == 401
+        fresh = app.owner("restored owner session")
+
+        after_caps = _call(app, fresh, save, "t0904-e4-caps-after-restore", "GET", "/api/v1/capabilities")
+        assert after_caps["runtime_generation"] != before_caps["runtime_generation"]
+        assert after_caps["stream_epoch"] != before_caps["stream_epoch"]
+        rev_after_restore = _call(app, fresh, save, "t0904-e4-review-after-restore", "GET", f"/api/v1/versions/{ver_a}/review")
+        assert rev_after_restore["value"]["state"] == "reviewed"
+
+        st_held = _call(app, fresh, save, "t0904-e4-status-held", "GET", "/api/v1/status")
+        assert st_held["scheduler"]["paused"] is True
+        assert st_held["scheduler"]["reason"] == "recovery_hold_pending_review"
+
+        configuration = _call(app, fresh, save, "t0904-e4-config-held", "GET", "/api/v1/configuration")
+        choices = tmp_path / "t0904-review.json"
+        choices.write_text(
+            json.dumps({
+                "configuration": configuration["configuration"],
+                "expected_config_revision": configuration["config_revision"],
+                "resume_cleanup_job_ids": [],
+            }),
+            encoding="utf-8",
+        )
+        runner.stop(kill=False)
+        preview = copy_cli(app, fresh, ["restore", "review"])["data"]
+        save("t0904-e4-restore-review-preview", preview)
+        assert preview["state"] == "pending_review"
+        reviewed = copy_cli(app, fresh, ["restore", "review", "--choices", str(choices), "--confirm"])["data"]
+        save("t0904-e4-restore-review-confirmed", reviewed)
+        assert reviewed["state"] == "reviewed"
+
+        runner.start(mode="restart")
+        app = runner.product
+        caps_reviewed = _call(app, fresh, save, "t0904-e4-caps-after-review", "GET", "/api/v1/capabilities")
+        assert caps_reviewed["runtime_generation"] == after_caps["runtime_generation"]
+        st_reviewed = _call(app, fresh, save, "t0904-e4-status-reviewed", "GET", "/api/v1/status")
+        assert st_reviewed["scheduler"]["paused"] is False
+        assert st_reviewed["scheduler"]["reason"] is None
+        rev_restored = _call(app, fresh, save, "t0904-e4-review-restored", "GET", f"/api/v1/versions/{ver_a}/review")
+        assert rev_restored["value"]["state"] == "reviewed"
+        final_drain = runner.stop(kill=False)
+        assert final_drain["native_model_calls"] == 0 and final_drain["active"] == 0
+    finally:
+        if restored_app is not None:
+            restored_app.close()
         runner.close()

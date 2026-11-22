@@ -71,6 +71,22 @@ async page => {
     await page.waitForFunction(()=>document.querySelector('#review-state')?.textContent?.startsWith('검토 완료'));
     const rev2=await fetchJSON('/api/v1/versions/'+input.version+'/review');
     if(rev2.value?.state!=='reviewed')throw Error('review completion during incomplete scan state did not persist');
+
+    // 7. TASK-009-04: Inspect in-flight policy-narrowed scan job (auto->propose, draft->propose):
+    // verify policy_audit summary and pending proposed findings with actionable owner controls.
+    if(input.policy_narrow_job_id){
+      await page.goto(input.origin+'/maintenance/jobs/'+input.policy_narrow_job_id);
+      await page.getByTestId('scan-policy-audit-summary').waitFor({timeout:20000});
+      const auditText=await page.getByTestId('scan-policy-audit-summary').innerText();
+      if(!auditText.includes('captured_config_revision=')||!auditText.includes('last_evaluated_config_revision='))throw Error('missing policy_audit summary text: '+auditText);
+      await page.locator('.maintenance-finding').first().waitFor({timeout:20000});
+      const findingsText=await page.locator('.maintenance-screen').innerText();
+      if(!findingsText.includes('topic_assignment · 제안')||!findingsText.includes('new_version_proposal · 제안'))throw Error('expected proposed topic_assignment and new_version_proposal findings after policy narrowing: '+findingsText);
+      const createDraftBtn=page.getByRole('button',{name:'초안 만들기',exact:true}).first();
+      await createDraftBtn.waitFor();
+      if(await createDraftBtn.isDisabled())throw Error('expected owner create-draft button to remain actionable on narrowed pending proposal');
+    }
+
     const unexpectedErrors=errors.filter(e=>!(e.kind==='console_error'&&e.message?.includes('404 (Not Found)')&&e.url?.includes('/metadata?kind=supplied')));
     if(unexpectedErrors.length)throw Error('unexpected console/page errors: '+JSON.stringify(unexpectedErrors));
     return {
@@ -82,6 +98,7 @@ async page => {
       quotaExhaustedJobId:input.quota_job_id,
       attemptCapJobId:input.attempt_cap_job_id,
       reconciledDeadlineJobId:input.unk_job_id,
+      policyNarrowedJobId:input.policy_narrow_job_id||null,
       reviewDuringPaused:rev1.value.state,
       reviewDuringIncomplete:rev2.value.state,
       unexpectedErrors:0,

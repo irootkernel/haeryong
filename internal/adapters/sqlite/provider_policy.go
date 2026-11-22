@@ -108,9 +108,48 @@ func (t *writeTx) AuthorizeProviderRetry(jobID string, predecessors []string) er
 	return t.providerUpdated(jobID)
 }
 
+func (t *writeTx) isStopFencedScheduledScanChild(jobID string) (bool, string, domain.ScanStopIntent, error) {
+	if jobID == "" {
+		return false, "", domain.ScanStopIntent{}, nil
+	}
+	jRow, err := jobRow(t.ctx, t.tx, jobID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return false, "", domain.ScanStopIntent{}, nil
+	}
+	if err != nil {
+		return false, "", domain.ScanStopIntent{}, err
+	}
+	if !domain.ProviderJob(jRow.Kind) {
+		return false, "", domain.ScanStopIntent{}, nil
+	}
+	scanParentID, pErr := t.scanParentJobID(jRow)
+	if pErr != nil || scanParentID == "" {
+		return false, "", domain.ScanStopIntent{}, pErr
+	}
+	pRun, rErr := t.ScanRun(scanParentID)
+	if rErr != nil && !errors.Is(rErr, domain.ErrNotFound) {
+		return false, "", domain.ScanStopIntent{}, rErr
+	}
+	if rErr != nil || !app.IsScheduledScanOrigin(pRun) {
+		return false, "", domain.ScanStopIntent{}, nil
+	}
+	stopIntent, stopFenced, sErr := app.ScanStopIntent(t, scanParentID)
+	if sErr != nil || !stopFenced {
+		return false, "", domain.ScanStopIntent{}, sErr
+	}
+	return true, scanParentID, stopIntent, nil
+}
+
 // Inputs retain their historical exact hashes after collection. Only execution
 // pins are released, and only after all of this terminal job's effects settle.
 func (t *writeTx) releaseProviderInputs(jobID string) error {
+	isTypedChild, _, _, sErr := t.isStopFencedScheduledScanChild(jobID)
+	if sErr != nil {
+		return sErr
+	}
+	if isTypedChild {
+		return nil
+	}
 	if e := t.exec(`DELETE FROM object_pins WHERE owner_kind='provider_attempt'
  AND pin_id IN (
  SELECT a.attempt_id||':'||i.read_id FROM provider_attempts a JOIN provider_inputs i ON i.attempt_id=a.attempt_id WHERE a.job_id=?
@@ -266,7 +305,56 @@ func (t *writeTx) CompleteProviderReconciliation(jobID, id string) error {
 	if e = t.finishProviderStatusCarrier(jobID); e != nil {
 		return e
 	}
-	return t.providerUpdated(jobID)
+	if e = t.providerUpdated(jobID); e != nil {
+		return e
+	}
+	return t.wakeTypedStoppedParentAfterTerminalReconcile(jobID)
+}
+
+func (t *writeTx) wakeTypedStoppedParentAfterTerminalReconcile(jobID string) error {
+	jRow, err := jobRow(t.ctx, t.tx, jobID)
+	if err != nil {
+		return err
+	}
+	if !terminal(jRow.State) && !(jRow.State == "paused" && jRow.CancelRequested) {
+		return nil
+	}
+	isTypedChild, scanParentID, stopIntent, sErr := t.isStopFencedScheduledScanChild(jobID)
+	if sErr != nil || !isTypedChild || scanParentID == "" {
+		return sErr
+	}
+	parentRow, err := jobRow(t.ctx, t.tx, scanParentID)
+	if err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	if parentRow.Kind != "scan" {
+		return nil
+	}
+	pRun, rErr := t.ScanRun(scanParentID)
+	if rErr != nil {
+		if errors.Is(rErr, domain.ErrNotFound) {
+			return nil
+		}
+		return rErr
+	}
+	if pRun.Stage != "complete" {
+		if !terminal(jRow.State) {
+			return nil
+		}
+		childUnresolved, uErr := t.childHasUnresolvedProviderWork(jobID)
+		if uErr != nil || childUnresolved {
+			return uErr
+		}
+		if !stopIntent.ChildCleanupPending {
+			stopIntent.ChildCleanupPending = true
+			return app.PutScanStopIntent(t, scanParentID, stopIntent)
+		}
+		return nil
+	}
+	return t.FinalizeStoppedScanAfterReconcile(parentRow.ID, parentRow.AttemptGeneration)
 }
 
 // A carrier completes only its admitted operational status work. It never
@@ -601,11 +689,24 @@ func (t *writeTx) AbandonProviderReconciliation(jobID, id, runtime string, gener
 			return e
 		}
 	}
+	attemptSettled := a.State != "prepared" && a.State != "dispatching" && a.State != "running" && a.State != "outcome_unknown"
 	if !terminal(j.State) {
 		if j.CancelRequested {
-			return t.ConfirmStop(jobID, j.AttemptGeneration)
+			if e = t.ConfirmStop(jobID, j.AttemptGeneration); e != nil {
+				return e
+			}
+			if attemptSettled {
+				return t.wakeTypedStoppedParentAfterTerminalReconcile(jobID)
+			}
+			return nil
 		}
 		return t.PauseProviderJob(jobID, reason)
 	}
-	return t.providerUpdated(jobID)
+	if e = t.providerUpdated(jobID); e != nil {
+		return e
+	}
+	if attemptSettled {
+		return t.wakeTypedStoppedParentAfterTerminalReconcile(jobID)
+	}
+	return nil
 }

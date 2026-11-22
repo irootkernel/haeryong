@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -124,7 +125,7 @@ func guardProviderAuthority(tx WriteTx, j domain.Job, a domain.ProviderAttempt) 
 		if !g.AdmissionReady {
 			return domain.ErrReconciliation
 		}
-		if e = guardGenerationLink(tx, g, scope, j.State == "queued"); e != nil {
+		if e = guardGenerationLinkWithState(tx, g, scope, j.State == "queued", j.State == "reconciling"); e != nil {
 			return e
 		}
 		d, e := tx.Draft(g.DraftID)
@@ -278,6 +279,134 @@ func ProviderSavedObjects(tx WriteTx, a domain.ProviderAttempt) ([]domain.Object
 // the current executing reconciliation intent. It grants no dispatch authority.
 func GuardProviderReconciliation(tx WriteTx, j domain.Job, a domain.ProviderAttempt) error {
 	return guardProviderAuthority(tx, j, a)
+}
+
+func isScheduledReconcileAuthorityDenial(err error) bool {
+	return errors.Is(err, domain.ErrDenied) ||
+		errors.Is(err, domain.ErrNotFound) ||
+		errors.Is(err, domain.ErrPrecondition) ||
+		errors.Is(err, domain.ErrStaleWorker) ||
+		errors.Is(err, domain.ErrSearchRestricted) ||
+		errors.Is(err, domain.ErrInvalidTarget)
+}
+
+// AuthorizeScheduledReconcileOutput evaluates whether a scheduled scan child's
+// outcome_unknown attempt is still authorized to persist recovered output bytes
+// during initial reconciliation. It distinguishes authoritative policy/target/source
+// denial (allowed=false, err=nil -> status-only settlement) from storage or
+// integrity failures (err!=nil -> roll back the reconciliation claim without
+// consuming the intent), and never evaluates new-send attempt budgets.
+func AuthorizeScheduledReconcileOutput(tx WriteTx, j domain.Job, scope domain.ProviderScope, a domain.ProviderAttempt) (bool, error) {
+	h, e := tx.RecoveryHold()
+	if e != nil {
+		return false, e
+	}
+	if h != nil && h.State != "reviewed" {
+		return false, domain.ErrReconciliation
+	}
+	if scope.TargetSetID != a.TargetSetID || scope.RequestSHA != a.RequestSHA {
+		return false, nil
+	}
+	cfg, e := tx.Configuration()
+	if e != nil {
+		return false, e
+	}
+	var rawCfg map[string]any
+	if err := json.Unmarshal(cfg.Value, &rawCfg); err != nil {
+		return false, fmt.Errorf("%w: invalid configuration json: %v", domain.ErrContentIntegrity, err)
+	}
+	if _, e := tx.AuthState(); e != nil {
+		return false, e
+	}
+	if a.TargetSetID != "" {
+		target, e := tx.TargetSetByID(a.TargetSetID)
+		if e != nil {
+			if errors.Is(e, domain.ErrNotFound) {
+				return false, nil
+			}
+			return false, e
+		}
+		project, e := TargetProject(tx, scope.Target)
+		if e != nil {
+			if isScheduledReconcileAuthorityDenial(e) {
+				return false, nil
+			}
+			return false, e
+		}
+		if project == "" || target.ProjectID != project {
+			return false, nil
+		}
+		if _, ok := j.Permissions[project]; !ok {
+			return false, nil
+		}
+	}
+	for id, rev := range j.Permissions {
+		p, e := tx.Scope(id)
+		if e != nil {
+			if errors.Is(e, domain.ErrNotFound) || errors.Is(e, domain.ErrDenied) {
+				return false, nil
+			}
+			return false, e
+		}
+		if p.Project.PermissionsRevision != rev {
+			return false, nil
+		}
+	}
+	if e := tx.CheckProviderPolicy(a); e != nil {
+		if isScheduledReconcileAuthorityDenial(e) {
+			return false, nil
+		}
+		return false, e
+	}
+	switch j.Kind {
+	case "maintenance":
+		m, e := tx.MaintenanceIntent(j.ID)
+		if e != nil {
+			return false, e
+		}
+		if m.Purged || !m.AdmissionReady {
+			return false, nil
+		}
+		if e := AuthorizeMaintenance(tx, j, scope, a.ID, "reconciling"); e != nil {
+			if isScheduledReconcileAuthorityDenial(e) {
+				return false, nil
+			}
+			return false, e
+		}
+	case "generation":
+		g, e := tx.GenerationIntent(j.ID)
+		if e != nil {
+			return false, e
+		}
+		if !g.AdmissionReady {
+			return false, nil
+		}
+		if e := AuthorizeGeneration(tx, scope); e != nil {
+			if isScheduledReconcileAuthorityDenial(e) {
+				return false, nil
+			}
+			return false, e
+		}
+		if e := guardGenerationLinkWithState(tx, g, scope, false, true); e != nil {
+			if isScheduledReconcileAuthorityDenial(e) {
+				return false, nil
+			}
+			return false, e
+		}
+		for _, rid := range scope.ReadIDs {
+			rid = strings.TrimSpace(rid)
+			if rid == "" {
+				continue
+			}
+			if e := GuardSourceInput(tx, scope, rid); e != nil {
+				if isScheduledReconcileAuthorityDenial(e) {
+					return false, nil
+				}
+				return false, e
+			}
+		}
+	}
+	return true, nil
 }
 
 func generationScopeAllows(scope domain.CredentialScope, project string) bool {
@@ -517,7 +646,11 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 			}
 		}
 	} else if m.Mode == domain.MaintenanceModeFreshness {
-		if parent.CancelRequested || (parent.State != "running" && parent.State != "queued" && attemptState != "reconciling") {
+		if attemptState == "reconciling" {
+			if parent.State != "running" && parent.State != "queued" && parent.State != "interrupted" && parent.State != "paused" && parent.State != "reconciling" && parent.State != "cancelling" {
+				return domain.ErrStaleWorker
+			}
+		} else if parent.CancelRequested || (parent.State != "running" && parent.State != "queued") {
 			return domain.ErrStaleWorker
 		}
 		if m.CoverageSetID == "" || m.CoverageSetID != scope.Invocation.Maintenance.CoverageSetID {
@@ -564,6 +697,9 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 		} `json:"projects"`
 	}
 	if json.Unmarshal(cfg.Value, &cfgParsed) != nil {
+		if attemptState == "reconciling" {
+			return domain.ErrContentIntegrity
+		}
 		return domain.ErrDenied
 	}
 	extraProjects := []string{scope.Invocation.Maintenance.ProjectID}
@@ -572,24 +708,67 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 			extraProjects = append(extraProjects, exp.ProjectID)
 		}
 	}
-	capturedProjects, e := CapturedScanProjectIDs(tx, run)
+	capturedProjects, e := CapturedScanProjectIDs(tx, run, extraProjects...)
 	if e != nil {
 		return e
 	}
-	capturedProjects = append(capturedProjects, extraProjects...)
+	scheduledOrigin := IsScheduledScanOrigin(run)
 	if m.Mode == domain.MaintenanceModeFreshness {
 		if run.EffectivePolicy.AutoApply.FreshnessAssessment == "disabled" {
 			return domain.ErrDenied
 		}
 		for _, pid := range capturedProjects {
-			mode := cfgParsed.Maintenance.AutoApply["freshness_assessment"]
-			if p, ok := cfgParsed.Projects[pid]; ok && p.Maintenance != nil {
-				if v := p.Maintenance.AutoApply["freshness_assessment"]; v != "" {
-					mode = v
-				}
-			}
-			if mode == "disabled" {
+			pPol, pErr := ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, pid)
+			if pErr != nil || pPol.AutoApply.FreshnessAssessment == "disabled" {
 				return domain.ErrDenied
+			}
+		}
+	} else if m.Mode == domain.MaintenanceModeSemanticNomination && (attemptState != "reconciling" || scheduledOrigin) {
+		cardProjects := map[string]bool{}
+		for _, card := range m.Cards {
+			if pid := strings.TrimSpace(card.ProjectID); pid != "" {
+				cardProjects[pid] = true
+			}
+		}
+		if len(cardProjects) == 0 {
+			for _, pid := range capturedProjects {
+				cardProjects[pid] = true
+			}
+		}
+		crossProjectBatch := len(cardProjects) > 1
+		for pid := range cardProjects {
+			pPol, pErr := ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, pid)
+			if pErr != nil {
+				return domain.ErrDenied
+			}
+			if pPol.AutoApply.RelatedExplanation == "disabled" &&
+				pPol.AutoApply.TopicAssignment == "disabled" &&
+				pPol.ContentGeneration == "disabled" {
+				return domain.ErrDenied
+			}
+			if crossProjectBatch && pPol.AutoApply.RelatedExplanation == "disabled" {
+				return domain.ErrDenied
+			}
+		}
+	} else if m.Mode == "" && (attemptState != "reconciling" || scheduledOrigin) {
+		focalPID := strings.TrimSpace(scope.Invocation.Maintenance.ProjectID)
+		if focalPID != "" {
+			focalPol, fErr := ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, focalPID)
+			if fErr != nil {
+				return domain.ErrDenied
+			}
+			if focalPol.AutoApply.RelatedExplanation == "disabled" &&
+				focalPol.AutoApply.TopicAssignment == "disabled" &&
+				focalPol.ContentGeneration == "disabled" {
+				return domain.ErrDenied
+			}
+			for _, exp := range scope.Invocation.Maintenance.Explanations {
+				if exp.ProjectID != "" && exp.ProjectID != focalPID {
+					candPol, cErr := ResolveCurrentScanPolicy(cfg, run.EffectivePolicy, exp.ProjectID)
+					if cErr != nil || focalPol.AutoApply.RelatedExplanation == "disabled" || candPol.AutoApply.RelatedExplanation == "disabled" {
+						return domain.ErrDenied
+					}
+				}
 			}
 		}
 	}
@@ -597,10 +776,48 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 	if e != nil {
 		return e
 	}
-	if attemptState != "reconciling" {
+	if attemptState != "reconciling" || scheduledOrigin {
+		var stopFenced bool
+		if scheduledOrigin {
+			var stopErr error
+			stopFenced, stopErr = IsScanStopFenced(tx, run.JobID)
+			if stopErr != nil {
+				return stopErr
+			}
+		}
 		elapsed := FoldScanElapsedMs(run.ElapsedMs, run.StartedAt, time.Now().UTC())
-		if IsScanRunSecondsExhausted(elapsed, maxRunSeconds) || IsScanDeadlineFenced(run) {
+		if IsScanRunSecondsExhausted(elapsed, maxRunSeconds) || IsScanDeadlineFenced(run) || stopFenced {
 			return domain.ErrDenied
+		}
+		if m.AdmissionReady || attemptID != "" || attemptState != "" {
+			boundSourceReads := map[string]bool{}
+			for _, rid := range m.SourceReadIDs {
+				if rid = strings.TrimSpace(rid); rid != "" {
+					boundSourceReads[rid] = true
+				}
+			}
+			for _, rb := range m.ReadBindings {
+				if rid := strings.TrimSpace(rb.ReadID); rid != "" {
+					boundSourceReads[rid] = true
+				}
+			}
+			for _, rb := range scope.Invocation.Maintenance.ReadBindings {
+				if rid := strings.TrimSpace(rb.ReadID); rid != "" {
+					boundSourceReads[rid] = true
+				}
+			}
+			if len(boundSourceReads) > 0 {
+				for _, rid := range scope.ReadIDs {
+					if rid = strings.TrimSpace(rid); rid != "" {
+						boundSourceReads[rid] = true
+					}
+				}
+			}
+			for rid := range boundSourceReads {
+				if e := GuardSourceInput(tx, scope, rid); e != nil {
+					return e
+				}
+			}
 		}
 	}
 	if (attemptState == "" || attemptState == "prepared") && maxAttempts > 0 {
@@ -675,6 +892,9 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 			return e
 		}
 		if ver.DocumentID != exp.DocumentID {
+			return domain.ErrDenied
+		}
+		if (attemptState != "reconciling" || scheduledOrigin) && run.RequestedScope.VersionID == "" && doc.LatestVersionID != "" && doc.LatestVersionID != ver.ID && (i == 0 || m.Mode == domain.MaintenanceModeSemanticNomination) {
 			return domain.ErrDenied
 		}
 		obj, e := tx.Object(exp.ObjectHash)

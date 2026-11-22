@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -29,6 +30,103 @@ type plannedNominationBatch struct {
 	BatchID string
 	Pass    int
 	Items   []domain.JobItem
+}
+
+func nominationChildDefinitelyUnsent(tx app.WriteTx, jobID string) (bool, error) {
+	if strings.TrimSpace(jobID) == "" {
+		return false, nil
+	}
+	cj, err := tx.Job(jobID)
+	if err != nil {
+		return false, err
+	}
+	if cj.ProviderAttempts != nil && (cj.ProviderAttempts.Unknown > 0 || cj.ProviderAttempts.ReconciliationPending > 0) {
+		return false, nil
+	}
+	atts, err := tx.ProviderAttempts(jobID)
+	if err != nil {
+		return false, err
+	}
+	if cj.ProviderAttempts == nil || cj.ProviderAttempts.Count != len(atts) {
+		return false, nil
+	}
+	if cj.ProviderAttempts.LatestState != "" && cj.ProviderAttempts.LatestState != "prepared" && cj.ProviderAttempts.LatestState != "cancelled" {
+		return false, nil
+	}
+	for _, a := range atts {
+		if a.MayHaveDispatched {
+			return false, nil
+		}
+		if a.State != "prepared" && !(a.State == "cancelled" && a.Reason == "cancel_before_dispatch") {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func nominationChildAwaitingLiveLocalCancel(tx app.WriteTx, child domain.Job) bool {
+	if child.State == "completed" || child.State == "failed" || child.State == "cancelled" {
+		return false
+	}
+	if !child.CancelRequested || child.AttemptGeneration <= 1 {
+		return false
+	}
+	if child.ProviderAttempts == nil ||
+		child.ProviderAttempts.Unknown != 1 ||
+		child.ProviderAttempts.ReconciliationPending > 0 ||
+		child.ProviderAttempts.LatestState == "result_saved" {
+		return false
+	}
+	lib, err := tx.Library()
+	if err != nil || lib.RuntimeGeneration == "" {
+		return false
+	}
+	att, ok, err := app.ProviderAttemptByGeneration(tx, child.ID, child.AttemptGeneration-1)
+	if err != nil || !ok {
+		return false
+	}
+	return (att.State == "dispatching" || att.State == "running") && att.Runtime == lib.RuntimeGeneration
+}
+
+func batchReplanGen(batchID string) int {
+	if strings.HasPrefix(batchID, "nomination:r") {
+		rest := batchID[len("nomination:r"):]
+		if idx := strings.IndexByte(rest, ':'); idx > 0 {
+			if n, err := strconv.Atoi(rest[:idx]); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+func plannedBatchCoveredByExisting(b plannedNominationBatch, existing map[string]domain.MaintenanceIntent) bool {
+	if len(b.Items) == 0 {
+		return true
+	}
+	for _, m := range existing {
+		if m.Purged || m.NominationState == "invalidated" || m.NominationState == "skipped" {
+			continue
+		}
+		if m.BatchPass != b.Pass || len(m.BatchItemIDs) == 0 {
+			continue
+		}
+		covered := make(map[string]bool, len(m.BatchItemIDs))
+		for _, id := range m.BatchItemIDs {
+			covered[id] = true
+		}
+		allInM := true
+		for _, it := range b.Items {
+			if !covered[it.ItemID] {
+				allInM = false
+				break
+			}
+		}
+		if allInM {
+			return true
+		}
+	}
+	return false
 }
 
 type aggregatedUnitNomination struct {
@@ -826,6 +924,7 @@ func (w *Worker) collectEligibleSemanticItems(
 	var eligible []domain.JobItem
 	byID := make(map[string]domain.JobItem, len(allItems))
 	allStructuralReady := true
+	cfgObj := domain.Configuration{Value: cfgJSON}
 	for _, it := range allItems {
 		if (it.State == "pending" || it.State == "running") && !isStructuralReadyItem(it) {
 			allStructuralReady = false
@@ -845,6 +944,15 @@ func (w *Worker) collectEligibleSemanticItems(
 		if !projectHasProviderID(cfgJSON, it.ProjectID, "codex") {
 			continue
 		}
+		pPol, pErr := app.ResolveCurrentScanPolicy(cfgObj, run.EffectivePolicy, it.ProjectID)
+		if pErr != nil {
+			continue
+		}
+		if pPol.AutoApply.RelatedExplanation == "disabled" &&
+			pPol.AutoApply.TopicAssignment == "disabled" &&
+			pPol.ContentGeneration == "disabled" {
+			continue
+		}
 		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, it.VersionID, "codex")
 		if !ok {
 			continue
@@ -858,6 +966,58 @@ func (w *Worker) collectEligibleSemanticItems(
 		}
 	}
 	return eligible, byID, allStructuralReady, nil
+}
+
+func planScopedNominationBatches(eligible []domain.JobItem, run domain.ScanRun, cfgJSON []byte, replanGen int) []plannedNominationBatch {
+	if len(eligible) < 2 {
+		return nil
+	}
+	cfgObj := domain.Configuration{Value: cfgJSON}
+	distinctProjects := map[string]bool{}
+	for _, it := range eligible {
+		if it.ProjectID != "" {
+			distinctProjects[it.ProjectID] = true
+		}
+	}
+	var rawPlanned []plannedNominationBatch
+	if len(distinctProjects) <= 1 {
+		rawPlanned = PlanNominationBatches(eligible)
+	} else {
+		var crossEligible []domain.JobItem
+		sameProjectOnly := map[string][]domain.JobItem{}
+		var sameProjectOrder []string
+		for _, it := range eligible {
+			pPol, pErr := app.ResolveCurrentScanPolicy(cfgObj, run.EffectivePolicy, it.ProjectID)
+			if pErr == nil && pPol.AutoApply.RelatedExplanation != "disabled" {
+				crossEligible = append(crossEligible, it)
+			} else {
+				if _, seen := sameProjectOnly[it.ProjectID]; !seen {
+					sameProjectOrder = append(sameProjectOrder, it.ProjectID)
+				}
+				sameProjectOnly[it.ProjectID] = append(sameProjectOnly[it.ProjectID], it)
+			}
+		}
+		if len(crossEligible) >= 2 {
+			rawPlanned = append(rawPlanned, PlanNominationBatches(crossEligible)...)
+		}
+		sort.Strings(sameProjectOrder)
+		for _, pid := range sameProjectOrder {
+			pItems := sameProjectOnly[pid]
+			if len(pItems) >= 2 {
+				pBatches := PlanNominationBatches(pItems)
+				for i := range pBatches {
+					pBatches[i].BatchID = fmt.Sprintf("nomination:proj:%s:%s", pid, strings.TrimPrefix(pBatches[i].BatchID, "nomination:"))
+				}
+				rawPlanned = append(rawPlanned, pBatches...)
+			}
+		}
+	}
+	if replanGen > 0 {
+		for i := range rawPlanned {
+			rawPlanned[i].BatchID = fmt.Sprintf("nomination:r%d:%s", replanGen, strings.TrimPrefix(rawPlanned[i].BatchID, "nomination:"))
+		}
+	}
+	return rawPlanned
 }
 
 func (w *Worker) stepGlobalNominationPrephase(
@@ -906,8 +1066,44 @@ func (w *Worker) stepGlobalNominationPrephase(
 	sort.Strings(existingBatchOrder)
 
 	var planned []plannedNominationBatch
+	preDispatchInvalidated := 0
+	isPreDispatchInvalidated := map[string]bool{}
+	handledByDispatchedOrCompleted := map[string]bool{}
+	for bid, m := range nomIntentsByBatch {
+		if m.Purged || m.NominationState == "invalidated" || m.NominationState == "skipped" {
+			if m.JobID != "" {
+				if unsent, uErr := nominationChildDefinitelyUnsent(tx, m.JobID); uErr == nil && unsent {
+					preDispatchInvalidated++
+					isPreDispatchInvalidated[bid] = true
+					continue
+				}
+			}
+			for _, itemID := range m.BatchItemIDs {
+				handledByDispatchedOrCompleted[itemID] = true
+			}
+		}
+	}
+	for bid, m := range nomIntentsByBatch {
+		if isPreDispatchInvalidated[bid] {
+			continue
+		}
+		if batchReplanGen(bid) < preDispatchInvalidated {
+			for _, itemID := range m.BatchItemIDs {
+				handledByDispatchedOrCompleted[itemID] = true
+			}
+		}
+	}
 	if len(byID) == len(eligible) {
-		planned = PlanNominationBatches(eligible)
+		var remainingEligible []domain.JobItem
+		for _, it := range eligible {
+			if it.State == "completed" || handledByDispatchedOrCompleted[it.ItemID] {
+				continue
+			}
+			remainingEligible = append(remainingEligible, it)
+		}
+		if len(remainingEligible) >= 2 {
+			planned = planScopedNominationBatches(remainingEligible, *run, cfgJSON, preDispatchInvalidated)
+		}
 	}
 	if len(nomIntentsByBatch) == 0 && len(planned) == 0 {
 		status.Settled = true
@@ -916,46 +1112,59 @@ func (w *Worker) stepGlobalNominationPrephase(
 	}
 
 	// Build ordered batch descriptors: preserve any already-created batch IDs first,
-	// plus any remaining planned batches in deterministic order.
+	// plus any remaining planned batches in deterministic order that are not already
+	// covered by an active or completed same-pass batch.
 	plannedByID := map[string]plannedNominationBatch{}
 	var orderedBatchIDs []string
 	seenBatchID := map[string]bool{}
-	for _, b := range planned {
-		plannedByID[b.BatchID] = b
-		if !seenBatchID[b.BatchID] {
-			seenBatchID[b.BatchID] = true
-			orderedBatchIDs = append(orderedBatchIDs, b.BatchID)
-		}
-	}
 	for _, bid := range existingBatchOrder {
 		if !seenBatchID[bid] {
 			seenBatchID[bid] = true
 			orderedBatchIDs = append(orderedBatchIDs, bid)
 		}
 	}
-	sort.Strings(orderedBatchIDs)
-	// If existing batches recorded a smaller TotalPlannedBatches (e.g., single_batch=1)
-	// or if a prior batch already stopped on budget/invalidation, cap orderedBatchIDs.
-	for _, m := range nomIntentsByBatch {
-		if m.TotalPlannedBatches > 0 && len(orderedBatchIDs) > m.TotalPlannedBatches && len(existingBatchOrder) <= m.TotalPlannedBatches {
-			orderedBatchIDs = orderedBatchIDs[:m.TotalPlannedBatches]
-			break
+	for _, b := range planned {
+		if seenBatchID[b.BatchID] {
+			plannedByID[b.BatchID] = b
+			continue
+		}
+		if plannedBatchCoveredByExisting(b, nomIntentsByBatch) {
+			continue
+		}
+		plannedByID[b.BatchID] = b
+		seenBatchID[b.BatchID] = true
+		orderedBatchIDs = append(orderedBatchIDs, b.BatchID)
+	}
+	// If existing active/completed batches recorded a smaller TotalPlannedBatches (e.g., single_batch=1)
+	// without pre-dispatch replanning, cap orderedBatchIDs while preserving existingBatchOrder at the front.
+	if preDispatchInvalidated == 0 {
+		for _, m := range nomIntentsByBatch {
+			if m.TotalPlannedBatches > 0 && len(orderedBatchIDs) > m.TotalPlannedBatches && len(existingBatchOrder) <= m.TotalPlannedBatches {
+				orderedBatchIDs = orderedBatchIDs[:m.TotalPlannedBatches]
+				break
+			}
 		}
 	}
-	totalPlanned := len(orderedBatchIDs)
+	totalPlanned := len(orderedBatchIDs) - preDispatchInvalidated
+	if totalPlanned < 0 {
+		totalPlanned = 0
+	}
 	status.TotalPlanned = totalPlanned
 
 	partialLifecycle := false
 	partialBudget := false
+	cfgObj := domain.Configuration{Value: cfgJSON}
 
 	for _, bid := range orderedBatchIDs {
 		if intent, exists := nomIntentsByBatch[bid]; exists {
-			if intent.TotalPlannedBatches > totalPlanned {
+			if !isPreDispatchInvalidated[bid] && intent.TotalPlannedBatches > totalPlanned {
 				totalPlanned = intent.TotalPlannedBatches
 				status.TotalPlanned = totalPlanned
 			}
 			if intent.Purged || intent.NominationState == "invalidated" || intent.NominationState == "skipped" {
-				partialLifecycle = true
+				if !isPreDispatchInvalidated[bid] || len(planned) == 0 {
+					partialLifecycle = true
+				}
 				continue
 			}
 
@@ -965,8 +1174,15 @@ func (w *Worker) stepGlobalNominationPrephase(
 			}
 			childTerminal := child.State == "completed" || child.State == "failed" || child.State == "cancelled"
 
-			// Check if any covered card in this batch is now fenced.
+			// Check if any covered card in this batch is now fenced or policy-denied.
 			cardFenced := false
+			batchProjects := map[string]bool{}
+			for _, card := range intent.Cards {
+				if card.ProjectID != "" {
+					batchProjects[card.ProjectID] = true
+				}
+			}
+			crossProjBatch := len(batchProjects) > 1
 			for _, card := range intent.Cards {
 				it, itErr := tx.JobItem(j.ID, card.ItemID)
 				if itErr != nil {
@@ -978,6 +1194,13 @@ func (w *Worker) stepGlobalNominationPrephase(
 					break
 				}
 				if _, _, _, ok := w.checkCandidateTargetFence(tx, *run, card.VersionID, "codex"); !ok {
+					cardFenced = true
+					break
+				}
+				pPol, pErr := app.ResolveCurrentScanPolicy(cfgObj, run.EffectivePolicy, card.ProjectID)
+				if pErr != nil ||
+					(pPol.AutoApply.RelatedExplanation == "disabled" && pPol.AutoApply.TopicAssignment == "disabled" && pPol.ContentGeneration == "disabled") ||
+					(crossProjBatch && pPol.AutoApply.RelatedExplanation == "disabled") {
 					cardFenced = true
 					break
 				}
@@ -996,6 +1219,9 @@ func (w *Worker) stepGlobalNominationPrephase(
 					childTerminal = child.State == "completed" || child.State == "failed" || child.State == "cancelled"
 				}
 				if child.ProviderAttempts != nil && (child.ProviderAttempts.Unknown > 0 || child.ProviderAttempts.LatestState == "result_saved") && !childTerminal {
+					if nominationChildAwaitingLiveLocalCancel(tx, child) {
+						return status, nil
+					}
 					reason := child.Error
 					if reason == "" {
 						reason = "outcome_unknown"
@@ -1013,6 +1239,13 @@ func (w *Worker) stepGlobalNominationPrephase(
 				intent.PreparedOutputJSON = nil
 				if err := tx.UpdateMaintenanceIntent(intent); err != nil {
 					return status, err
+				}
+				app.RecordScanPolicyAudit(tx, run, "nomination_batch_invalidated")
+				if err := tx.UpdateScanRun(*run); err != nil {
+					return status, err
+				}
+				if unsent, uErr := nominationChildDefinitelyUnsent(tx, child.ID); uErr == nil && unsent {
+					return status, nil
 				}
 				continue
 			}
@@ -1062,6 +1295,24 @@ func (w *Worker) stepGlobalNominationPrephase(
 						return status, err
 					}
 					return status, nil
+				}
+				if child.Error == "authority_reconciliation_required" || child.Error == "dispatch_not_authorized" {
+					if unsent, uErr := nominationChildDefinitelyUnsent(tx, child.ID); uErr == nil && unsent {
+						if err := w.cancelSingleRepairChild(tx, child.ID, child.Error, nowStr); err != nil {
+							return status, err
+						}
+						intent.NominationState = "invalidated"
+						intent.NominationReason = child.Error
+						intent.PreparedOutputJSON = nil
+						if err := tx.UpdateMaintenanceIntent(intent); err != nil {
+							return status, err
+						}
+						app.RecordScanPolicyAudit(tx, run, "nomination_batch_invalidated")
+						if err := tx.UpdateScanRun(*run); err != nil {
+							return status, err
+						}
+						return status, nil
+					}
 				}
 				switch child.Error {
 				case "outcome_unknown", "saved_result_requires_continuation", "reconciliation_required", "authority_reconciliation_required", "preparation_failed", "captured_input_unavailable", "captured_input_invalid", "auth_required", "provider_rate_limited":
@@ -1118,6 +1369,9 @@ func (w *Worker) stepGlobalNominationPrephase(
 					if err := tx.UpdateMaintenanceIntent(intent); err != nil {
 						return status, err
 					}
+					if unsent, uErr := nominationChildDefinitelyUnsent(tx, child.ID); uErr == nil && unsent {
+						return status, nil
+					}
 					partialLifecycle = true
 					continue
 				}
@@ -1150,6 +1404,9 @@ func (w *Worker) stepGlobalNominationPrephase(
 					}
 					partialBudget = true
 					break
+				}
+				if unsent, uErr := nominationChildDefinitelyUnsent(tx, child.ID); uErr == nil && unsent {
+					return status, nil
 				}
 				partialLifecycle = true
 				continue
@@ -1316,7 +1573,8 @@ func (w *Worker) stepGlobalNominationPrephase(
 		return status, nil
 	}
 
-	if len(existingBatchOrder) < totalPlanned && !partialBudget && !partialLifecycle {
+	activeExistingCount := len(existingBatchOrder) - preDispatchInvalidated
+	if activeExistingCount < totalPlanned && !partialBudget && !partialLifecycle {
 		if run.Report.BudgetExhausted {
 			partialBudget = true
 		} else {
@@ -1339,6 +1597,7 @@ func (w *Worker) stepGlobalNominationPrephase(
 
 func (w *Worker) mergeNominatedShortlist(
 	tx app.WriteTx,
+	cfg domain.Configuration,
 	run domain.ScanRun,
 	focalItem domain.JobItem,
 	baseShortlist domain.CandidateShortlist,
@@ -1415,7 +1674,7 @@ func (w *Worker) mergeNominatedShortlist(
 			continue
 		}
 		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, candItem.VersionID, "codex")
-		if !ok {
+		if !ok || !crossProjectCandidateAllowed(cfg, run, focalItem.ProjectID, doc.ProjectID) {
 			continue
 		}
 		rankBoost := float64(maxShortlistCandidates-idx) * 0.1
