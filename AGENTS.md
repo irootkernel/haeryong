@@ -778,3 +778,39 @@ a fresh backend common rerun. This member is accepted under delegated authority
 and its local completion commit and native handoff follow (neither is asserted
 as already performed); `TASK-009-06`, Stage C, Master overall Epic acceptance,
 and release/physical work keep their original ownership.
+
+The preceding paragraph retains the historical `TASK-009-05` checkpoint
+(`TASK-009-05` is committed at `891a718c7625012543e9b4df5c0084286cc722ac`).
+`TASK-009-06` is complete (`status: "done"`) under Coordinator delegated member
+acceptance on base `891a718c7625012543e9b4df5c0084286cc722ac` at SQLite schema
+revision 29 and frontend inputs digest `658999809b84` (accepted exact C2 target
+`sha256:143a62cdaa4b1b6491203108fa2119fb68afda3f79b61b5081046f8567e05400`, zero
+production non-test edits and `1,449` non-record behavior/input rows
+byte-identical to C1 Common target
+`sha256:fded0ba25ba63fdb5a31e76d7218ed2f73ba8e37917479dc7f0f92bd513c8ac5`),
+adding the assembled 4-phase Stage C unattended operation and genuinely
+older-backup recovery E2E (`tests/e2e/test_stage_c_unattended.py`), controlled
+launcher retention/authoring/external-origin + durable pre-`ack` `sent` wiring
+(`cmd/haeryong/controlled_ui_launcher_test.go`), real offline-daemon Chrome
+Notes proof (`internal/adapters/http/auth/browser/check_reader.py
+--offline-notes-only`), and the Stage C operation/recovery report and `EPIC-009`
+handoff index. [Unattended operation evidence](docs/testing/unattended-operation.md)
+preserves the historical prerequisite pre-Common `exit 2`, `r1`–`r6`
+failed/interrupted runs, Chrome socket `EINVAL` diagnostic, and original first
+`TE` `TE-R1-01` finding (with optional `TE-R1-02` plan-drift disclosure)
+alongside the passing C1 5-stage Canonical Common (`9,549,458` ms = `2h 39m
+09.458s`, exit `0`, `1,668` Go = `232` unit + `103` integration + `1,333`
+persistence including `freshness_test.go:906-1045`, and `379` Python = `135`
+unit + `126` integration + `118/118` E2E including `#110` no-provider coverage
+and `#118` Stage C E2E), the separate off-product scratch-only HTTP `200`
+freshness coverage probe, serial offline Chrome/Wails Pair B + Chrome
+`--offline-notes-only` + carried Pair A Settings (`unknown_impact: false`),
+same-author affected `TE` closure (`pass`), strict current independent C2
+composition (`ready`), and `5/5` original Task Goal `achieved` (controlled host,
+browser/Wails, zero live product-provider calls, zero physical-device execution,
+and zero new public endpoints). This post-acceptance record-only factual overlay
+receives Coordinator affected `docs-integrity` without repeating Canonical
+Common; `TASK-009-06`'s local completion commit and native handoff follow
+(neither is asserted as already performed), and `EPIC-009` remains `in_progress`
+pending Stage C whole-Epic integration/audit, Master overall `EPIC-009`
+acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.

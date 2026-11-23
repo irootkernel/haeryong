@@ -158,4 +158,31 @@ local completion commit and native handoff follow (neither is asserted as
 already performed); `TASK-009-06`, Stage C, Master's overall Epic acceptance,
 and release/physical work keep their original ownership.
 
+The preceding sentences retain the historical `TASK-009-05` checkpoint (`TASK-009-05`
+is committed at `891a718c7625012543e9b4df5c0084286cc722ac`). [TASK-009-06](EPIC-009/TASK-009-06.md)
+is `done` under Coordinator delegated member acceptance on base
+`891a718c7625012543e9b4df5c0084286cc722ac` at SQLite schema revision 29 and
+frontend inputs digest `658999809b84` (accepted exact C2 target
+`sha256:143a62cdaa4b1b6491203108fa2119fb68afda3f79b61b5081046f8567e05400`, zero
+production non-test edits and `1,449` non-record behavior/input rows
+byte-identical to C1 Common target `sha256:fded0ba25ba63fdb5a31e76d7218ed2f73ba8e37917479dc7f0f92bd513c8ac5`).
+[Unattended operation evidence](../testing/unattended-operation.md) records the
+passing C1 5-stage Canonical Common (`9,549,458` ms, exit `0`, `1,668` Go =
+`232` unit + `103` integration + `1,333` persistence including `freshness_test.go:906-1045`,
+and `379` Python = `135` unit + `126` integration + `118/118` E2E including `#110`
+no-provider coverage and `#118` Stage C E2E), the separate off-product scratch-only
+HTTP `200` version-coverage probe, serial offline Chrome/Wails Pair B + Chrome
+`--offline-notes-only` + carried Pair A Settings (`unknown_impact: false`),
+preserved historical prerequisite pre-Common `exit 2`, `r1`–`r6` failed/interrupted
+runs, Chrome socket `EINVAL` diagnostic, original first `TE` `TE-R1-01` finding
+(with `TE-R1-02` plan-drift disclosure) and same-author affected `TE` closure,
+strict current independent C2 composition (`ready`), and `5/5` original Task Goal
+`achieved` (controlled host, browser/Wails, zero live product-provider calls,
+zero physical-device execution, zero new public endpoints). This post-acceptance
+factual record overlay receives Coordinator affected `docs-integrity` without
+repeating Canonical Common; `TASK-009-06`'s local completion commit and native
+handoff follow without claiming either already performed, and `EPIC-009` remains
+`in_progress` pending Stage C whole-Epic integration/audit, Master overall
+acceptance, closeout/dossier retirement, and `EPIC-010` release work.
+
 The [execution protocol](../execution-protocol.md) owns the shared definition of done and evidence semantics. Each task contains its unique checks; acceptance IDs indicate contribution until the complete owning-stage scenario passes.

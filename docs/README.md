@@ -711,3 +711,27 @@ is accepted under delegated authority and its local completion commit and
 native handoff follow (neither is asserted as already performed);
 `TASK-009-06`, Stage C, Master overall Epic acceptance, and release/physical
 work keep their original ownership.
+
+## Unattended operation and Stage C handoff (TASK-009-06 — pre-acceptance candidate)
+
+The preceding paragraph retains the historical `TASK-009-05` checkpoint
+(`TASK-009-05` is committed at `891a718c7625012543e9b4df5c0084286cc722ac`).
+[TASK-009-06](tasks/EPIC-009/TASK-009-06.md) remains `status: "planned"`
+(assertions unchecked) and [EPIC-009](epics/EPIC-009.md) remains
+`status: "in_progress"` at this pre-acceptance candidate stage (zero production
+non-test Go/frontend/desktop changes at SQLite schema revision 29 and frontend
+inputs digest `658999809b84`).
+[Unattended operation evidence](testing/unattended-operation.md) contains both
+the Stage C operation/recovery report and the `EPIC-009` handoff gate index
+(`Decision: not_run`), recording the passing focused tagged launcher selfcheck,
+assembled 4-phase Stage C E2E `r7` (with preserved `r1`–`r6` history and
+scoped `provider_not_configured` proof-reason adjustment), serial offline Pair B
+Chrome and Native Wails controlled maintenance-budget/Reader/Review proofs
+(with preserved Chrome socket-length diagnostic), real offline-daemon Chrome
+Notes (`--offline-notes-only`), and full-inventory Pair A Settings preservation
+(`unknown_impact=false`), with zero live product-provider calls and zero
+physical-device execution. Coordinator Canonical Common, independent
+product-result and original-Goal assessment, delegated member acceptance,
+whole-Epic audit, Master overall `EPIC-009` acceptance, and
+[EPIC-009 dossier](todo/TODO-EPIC-009-execution.md) retirement remain
+downstream.

@@ -126,3 +126,12 @@ schema revision 29 confirmation/run/audit storage, guarded backup retirement
 custody, clock-anomaly pause/reconciliation, and `/settings/retention`
 observability (retaining `status: "planned"` pending Coordinator Canonical
 Common and review); see [retention execution evidence](retention-execution.md).
+
+`TASK-009-06` candidate delivery adds assembled Stage C unattended operation
+and genuinely older-backup recovery evidence across `M06`, `M07`, `M09`, `M11`,
+`M12`, `M13`, `M20` and `X06`, `X10`, `X12`, `X13`, `X14` (4-phase real-daemon
+E2E, controlled Chrome/Wails budget/Reader/Review, real offline-daemon Chrome
+Notes, and full-inventory Pair A Settings preservation, while retaining
+`TASK-009-06` `status: "planned"` and `EPIC-009` `status: "in_progress"`
+pending Coordinator Canonical Common and review); see
+[unattended operation evidence](unattended-operation.md).

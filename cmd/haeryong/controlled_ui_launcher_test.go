@@ -47,6 +47,7 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/recovery"
+	"haeryong.local/haeryong/internal/application/retention"
 	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/service"
 	appsource "haeryong.local/haeryong/internal/application/source"
@@ -324,6 +325,7 @@ func (p *controlledPeer) Execute(ctx context.Context, a domain.ProviderAttempt, 
 		return work.ProviderOutcome{LocalClosed: true}, err
 	}
 	p.sent.Add(1)
+	p.event(a, "sent")
 	p.active.Add(1)
 	defer p.active.Add(-1)
 	defer p.returned.Add(1)
@@ -1302,12 +1304,21 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 
 	a := &controlledApplication{root: root}
 	a.store = foundation.New(nil)
+	realClock := retention.NewRealClock()
+	a.store.SetClock(realClock)
 	a.auth = appauth.New(a.store)
 	a.peer = &controlledPeer{root: root, archives: archives, store: a.store}
 
 	imports := importer.New(a.store, a.auth, a.store, staging.New())
 	cfgCore := configuration.New(a.store, a.auth, configpath.Resolver{})
 	cfgCore.Backup = a.store.BackupStatus
+	retentionCore := retention.New(a.store, a.auth, a.store, a.store, realClock)
+	cfgCore.RetentionStatus = retentionCore.Status
+	cfgCore.RetentionEligibility = retentionCore.Eligibility
+	cfgCore.RetentionAudit = retentionCore.Audit
+	cfgCore.RetentionReconcileClock = func(ctx context.Context, token, key string, rev int64, confirmed bool) (domain.Response, error) {
+		return retentionCore.ReconcileClock(ctx, token, key, retention.ReconcileClockRequest{ExpectedConfigRevision: rev, Confirmed: confirmed})
+	}
 	cfgCore.GenerationAvailable = true
 	cfgCore.QuestionsAvailable = true
 	cfgCore.ProviderTransportAvailable = true
@@ -1338,7 +1349,8 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	sourceCore.Lifetime = runCtx
 
-	endpoint := &localcontrol.HTTP{Auth: a.auth, Copies: copyCore, BeforeDrain: cancelRun, Product: func(url string) (http.Handler, error) {
+	authoringCore := &importer.Authoring{Core: imports, Profile: profile}
+	endpoint := &localcontrol.HTTP{Authoring: authoringCore, Auth: a.auth, Copies: copyCore, BeforeDrain: cancelRun, Product: func(url string) (http.Handler, error) {
 		origin = url
 		cfgCore.RuntimeEndpoint = url
 		cfgCore.ListenerOverride = true
@@ -1358,7 +1370,8 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
-		reader := httpv1.New(queries, renderer, func() (string, string) { return origin, "" })
+		externalOrigin := configuredExternalOrigin(cfg.Value)
+		reader := httpv1.New(queries, renderer, func() (string, string) { return origin, externalOrigin })
 		return productHandler(a.auth, url, cfg.Value, productRoutes{
 			httpsource.New(sourceCore),
 			httpscans.New(scanCore),
@@ -1395,13 +1408,14 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 		},
 	}
 	dispatch := work.Dispatcher{
-		Store:    a.store,
-		Imports:  imports,
-		Provider: coordinator,
-		Copies:   copyCore,
-		Purge:    &work.Purger{Store: a.store, Bytes: a.store},
-		Derived:  work.NewMaintenance(a.store, a.store),
-		Scans:    scanWorker,
+		Store:     a.store,
+		Imports:   imports,
+		Provider:  coordinator,
+		Copies:    copyCore,
+		Purge:     &work.Purger{Store: a.store, Bytes: a.store, Now: realClock.WallNow},
+		Retention: retentionCore,
+		Derived:   work.NewMaintenance(a.store, a.store),
+		Scans:     scanWorker,
 	}
 	runner := service.Runner{
 		Selection:       selection,

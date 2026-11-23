@@ -11,6 +11,7 @@ parser.add_argument('--provider-binary',type=pathlib.Path,help='Explicit already
 parser.add_argument('--backup-only',action='store_true',help='Bounded TASK-005-05 Settings keyboard and hasTouch tap status proof')
 parser.add_argument('--lifecycle-only',action='store_true',help='Bounded TASK-005-03/04 lifecycle/purge proof; no external CDN')
 parser.add_argument('--notes-only',action='store_true',help='Bounded TASK-005-02 Notes/Revisit proof; no external CDN')
+parser.add_argument('--offline-notes-only',action='store_true',help='Bounded TASK-009-06 real offline-daemon disconnected/unsaved Notes proof; zero model calls')
 parser.add_argument('--review-only',action='store_true',help='Bounded TASK-005-01 Review/Home/Versions proof; no external CDN')
 parser.add_argument('--maintenance-budget-controlled',action='store_true',help='Bounded TASK-009-03 controlled maintenance budget, unknown quota, and Reader/Review usability proof')
 parser.add_argument('--screenshot',type=pathlib.Path,help='Optional private rendered Reader screenshot')
@@ -23,11 +24,11 @@ base=args.scratch_root.resolve(strict=True) if args.scratch_root else (volume/'t
 os.umask(0o077);work=pathlib.Path(tempfile.mkdtemp(prefix='h3r-',dir=base)).resolve()
 env=os.environ|{'TMPDIR':str(work),'HAERYONG_TEST_STATE_DIR':str(work/'app-state'),'PYTHONDONTWRITEBYTECODE':'1'}
 os.environ['HAERYONG_TEST_STATE_DIR']=env['HAERYONG_TEST_STATE_DIR']
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
 spec=importlib.util.spec_from_file_location('h',REPO/'tests/e2e/harness.py');h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 cli=str(args.browser_cli.resolve(strict=True))
 session=work.name;product=None;controlled_runner=None;opened=False
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
 proof={'scope':__doc__,'runtime':str(work),'complete':False,'cases':[],'driver_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
 def fingerprints():
  paths=sorted([p for folder in ['cmd','internal'] for p in (REPO/folder).rglob('*.go') if not p.name.endswith('_test.go')]+[REPO/'go.mod',REPO/'go.sum']+[p for p in (REPO/'internal/webassets/dist').rglob('*') if p.is_file()])
@@ -132,7 +133,7 @@ try:
   source=work/'source';(source/'nested').mkdir(parents=True)
   first="""<!doctype html><meta charset=utf-8><title>Reader first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><a id=next href="nested/둘째.html?scenario=2#part">next</a><a id=popup target=_blank href="nested/둘째.html?popup=1#part">popup</a><div style="height:2600px"></div><h2 id=part>끝</h2><script type=module>import {value} from './module.js';window.moduleValue=value;import('https://esm.sh/preact@10.27.2').then(({h,render})=>{render(h('strong',{},'External Preact rendered'),document.querySelector('#framework'));window.cdnFramework='pass';}).catch(()=>window.cdnFramework='unavailable');new Worker('./worker.js').onmessage=e=>window.workerValue=e.data;</script>"""
   second="""<!doctype html><meta charset=utf-8><title>Reader second</title><h1>둘째 페이지</h1><a href='../first.html'>first</a><div style='height:2600px'></div><h2 id=part>둘째 끝</h2>"""
-  if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.lifecycle_only or args.backup_only:
+  if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only:
    first="<h1 id='review-fixture'>Review fixture</h1><h2 id='retry'>Page-local note anchor</h2><p>Labelled synthetic AI minor-change assessment, no Review authority.</p><a id='next' href='nested/둘째.html'>next</a><div style='height:2600px'></div>"
    second="<h1 id='second-review-page'>Second Review page</h1>"
   (source/'first.html').write_text(first);(source/'nested/둘째.html').write_text(second)
@@ -158,6 +159,70 @@ try:
   route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'first.html','page_query':'scenario=1','page_fragment':''})
  if args.maintenance_budget_controlled:
   pass
+ elif args.offline_notes_only:
+  draft_text='Offline daemon unsaved draft 🌊'
+  prep=js("""async page=>{
+   const input=INPUT;
+   const errors=[]; page.on('pageerror',e=>errors.push(e.message));
+   await page.goto(input.route);
+   await page.frameLocator('iframe').locator('#review-fixture').waitFor();
+   await page.waitForFunction(()=>document.querySelector('.service-state[data-state="verified"]'),undefined,{timeout:15000});
+   await page.locator('#reader-context-toggle').click();
+   await page.locator('#reader-notes-tab').click();
+   await page.locator('#note-new').waitFor();
+   await page.locator('#note-new').click();
+   await page.locator('#note-body').fill(input.draft);
+   const saveBtn=page.locator('#note-save');
+   if(await saveBtn.isDisabled())throw Error('note-save disabled while connected');
+   const stored=await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>k.startsWith('haeryong.notes.v1:'));return k?JSON.parse(localStorage.getItem(k)):null;});
+   if(!stored||stored.draft?.text!==input.draft)throw Error('local draft missing before daemon stop');
+   if(errors.length)throw Error('pageerror before stop: '+errors.join(';'));
+   return {connected_verified:true,save_enabled_connected:true,local_draft_saved:true};
+  }""".replace('INPUT',json.dumps({'route':route,'draft':draft_text})))
+  product.stop()
+  degraded=js("""async page=>{
+   const input=INPUT;
+   const posts=[];
+   page.on('request',req=>{if(req.method()==='POST'&&req.url().includes('/annotations'))posts.push(req.url());});
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+   await page.waitForFunction(()=>document.querySelector('.service-state[data-state="degraded"]'),undefined,{timeout:15000});
+   const stateText=(await page.locator('.service-state[data-state="degraded"]').innerText()).trim();
+   const bodyVal=await page.locator('#note-body').inputValue();
+   const saveDisabled=await page.locator('#note-save').isDisabled();
+   const editorStatus=(await page.locator('.annotation-editor [role="status"]').innerText()).trim();
+   const stored=await page.evaluate(()=>{const k=Object.keys(localStorage).find(k=>k.startsWith('haeryong.notes.v1:'));return k?JSON.parse(localStorage.getItem(k)):null;});
+   const noteEntryCount=await page.locator('.note-entry').count();
+   if(bodyVal!==input.draft)throw Error('draft text lost while offline: '+bodyVal);
+   if(!saveDisabled)throw Error('note-save remained enabled while daemon offline');
+   if(!editorStatus.includes('저장하지 않은 초안'))throw Error('missing unsaved status while offline: '+editorStatus);
+   if(!stored||stored.draft?.text!==input.draft||stored.pending!==null)throw Error('local storage draft/pending corrupted while offline');
+   if(noteEntryCount!==0||posts.length!==0)throw Error('unexpected saved entry or POST while offline');
+   return {degraded_state_text:stateText,draft_preserved_offline:true,save_disabled_offline:true,unsaved_status:editorStatus,pending_is_null:true,note_entries_offline:noteEntryCount,annotation_posts_offline:posts.length};
+  }""".replace('INPUT',json.dumps({'draft':draft_text})))
+  product.start()
+  reconnected=js("""async page=>{
+   const input=INPUT;
+   const posts=[];
+   page.on('request',req=>{if(req.method()==='POST'&&req.url().includes('/annotations'))posts.push(req.url());});
+   await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+   await page.waitForFunction(()=>document.querySelector('.service-state[data-state="verified"]'),undefined,{timeout:15000});
+   let reopenedSheet=false;
+   if(await page.locator('#note-body').count()===0){
+    const toggle=page.locator('#reader-context-toggle');
+    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+    await page.locator('#reader-notes-tab').click();
+    await page.locator('#note-body').waitFor({timeout:10000});
+    reopenedSheet=true;
+   }
+   const bodyVal=await page.locator('#note-body').inputValue();
+   const saveEnabled=!(await page.locator('#note-save').isDisabled());
+   const serverNotes=await page.evaluate(async ver=>{const r=await fetch('/api/v1/versions/'+ver+'/annotations',{headers:{Authorization:'Bearer '+localStorage.getItem('haeryong.owner-session.v1')}});if(!r.ok)throw Error('notes read failed '+r.status);return (await r.json()).data.items;},input.version);
+   if(bodyVal!==input.draft)throw Error('draft text lost after reconnect');
+   if(!saveEnabled)throw Error('note-save did not re-enable after reconnect');
+   if(serverNotes.length!==0||posts.length!==0)throw Error('server notes not empty or spurious POST after reconnect');
+   return {reconnected_verified:true,reopened_sheet_after_remount:reopenedSheet,draft_preserved_reconnected:true,save_reenabled:true,server_notes_count:serverNotes.length,annotation_posts_reconnected:posts.length};
+  }""".replace('INPUT',json.dumps({'draft':draft_text,'version':version})))
+  proof['cases'].append({'kind':'TASK-009-06 real offline-daemon Chrome Notes disconnected/unsaved proof (zero model calls, real daemon stop/restart)','prep':prep,'degraded':degraded,'reconnected':reconnected})
  elif args.ai_disconnected_only:
   code=pathlib.Path(__file__).with_name('check_ai_disconnected.js').read_text()
   proof['ai_disconnected_driver_sha256']=hashlib.sha256(code.encode()).hexdigest()

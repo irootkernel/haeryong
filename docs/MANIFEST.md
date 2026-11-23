@@ -4,11 +4,11 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 222 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 223 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `README.md` | 67698 | `033d000a6ff2dbc71461f0e3b52ace0182b0fa8e2215be1d7c59d9089ef0b7c8` |
+| `README.md` | 69244 | `6a20cdb4b7cf83e1a0ab8256442b368c0e8b6d3e40fc891a2ad24de73456b184` |
 | `REVIEW-GUIDE.md` | 10105 | `8035dd9c431b7e6abc7adde3b2ae7824df2a97df3ef7b3ca7ce020e3cb0094ad` |
 | `adr/ADR-001.md` | 3239 | `02f3818c7843969ca3aa081fb252983d92f886904383d84d331a49eca57f9987` |
 | `adr/ADR-002.md` | 2987 | `2128dae47cc03f55000633c89bc4e4d06419c91a414230a45fd7e45e8bac759b` |
@@ -57,7 +57,7 @@ This inventory covers 222 other files: all Markdown documents and Python documen
 | `epics/EPIC-006.md` | 4541 | `6b48f6b291854700330526587eb375c5048a92b1b9a777738eb096fb4a6450a7` |
 | `epics/EPIC-007.md` | 11214 | `a9d77b555053b8adfa6905a387c76583ba367caf424a879048a31c50a58f1605` |
 | `epics/EPIC-008.md` | 6230 | `8ed1dfc53878220614e4f0d34b5a0f4655ec2488f878d1e66f3d5bd47fde00bd` |
-| `epics/EPIC-009.md` | 3220 | `5a4e685fc679b9085f749e75e0f751fb58f28842a307ffff2d8107e7173d0945` |
+| `epics/EPIC-009.md` | 4448 | `2ecbb472bcfb44c98441784c6b0b49908510450a00c0f845dd0ca584d8b211db` |
 | `epics/EPIC-010.md` | 3230 | `8b0d9599b8d6aae84e0095f529e949076cab977e0ab4b599c7f970d7fdad56ff` |
 | `epics/EPIC-011.md` | 26308 | `e7bf9c9dd29e08027197fa87ed71140b341c3cec318f08b38cdcc63d819e88bc` |
 | `epics/README.md` | 3782 | `084e41372099443529c1020436f6e84f7b1c6fe22bfd9c117d713eaabae65df5` |
@@ -72,7 +72,7 @@ This inventory covers 222 other files: all Markdown documents and Python documen
 | `operations/security.md` | 15836 | `7b36ccdc725ea499e2044ef1fa4bbd1c0de7fa9624e23a0770b952b59284710e` |
 | `references.md` | 12625 | `d410369697b93fcf53c70ce4c0b797671c7e783e4f10eb96309e121fb809a705` |
 | `requirements.md` | 19252 | `838da141f48eef7d7d6fbdcf4706fcc3735b5a4918762a46e5c436c24c248689` |
-| `roadmap.md` | 25119 | `fd51be07262841bd5a33d6a3f6014284bb16a5ba5a5730b7fa477e58c2c847bd` |
+| `roadmap.md` | 27480 | `f238a69ede84314d5580ffc87c67554fdf15925d547107927bc276f69697f886` |
 | `source-map.md` | 9900 | `4448ffb707363c7a221730b1e4dee9b58cf3946f51af38f232d8d39af39480fa` |
 | `sources/haeryong-concept-proposal-v4.md` | 85010 | `8f26fea2833cd3cc3312c1afadea74e042d1d895b079bfa1bdff9cc02cf563e5` |
 | `tasks/EPIC-001/TASK-001-01.md` | 10659 | `1e3d041efe651f83db9c31441fb0316e141ac6da7f6eb03d8bd5e17e22be0647` |
@@ -129,7 +129,7 @@ This inventory covers 222 other files: all Markdown documents and Python documen
 | `tasks/EPIC-009/TASK-009-03.md` | 12714 | `e2d051d88235587ad1b1919834da64046969c63e30b671da457d9e187bdfadea` |
 | `tasks/EPIC-009/TASK-009-04.md` | 18224 | `0a4b0ef15971b77b4ec7b9be8494783d78cb08dc38b14154e2eaece403674110` |
 | `tasks/EPIC-009/TASK-009-05.md` | 2784 | `08e2707b7b88199665be450c5ecedeb23dba8490d20eefdb1676f3b9af0c9cb0` |
-| `tasks/EPIC-009/TASK-009-06.md` | 2081 | `d9fbc4d5b87c8c42fbae5a2e69b4d1fdb635a6a3dda7877ae17b18af703a8d69` |
+| `tasks/EPIC-009/TASK-009-06.md` | 3608 | `709a256bcb7f646fe9fc59278652d2c8331fa41324f711a3e3251d18f00a7d28` |
 | `tasks/EPIC-010/TASK-010-01.md` | 1758 | `7a50e7c7308a64fd938c3d1cd7ef55d56ce33a0326c84221c72104380b19f930` |
 | `tasks/EPIC-010/TASK-010-02.md` | 2840 | `1ecd54a30094be228c98b3243dd1212916dc1c3d60cf4cd31e5c5001386ada82` |
 | `tasks/EPIC-010/TASK-010-03.md` | 3042 | `a39c653e62cbb8a5699859c6b56b3bf1645440ec1f6259330314a770257257a0` |
@@ -141,12 +141,12 @@ This inventory covers 222 other files: all Markdown documents and Python documen
 | `tasks/EPIC-011/TASK-011-03.md` | 4135 | `68f504f769965cc51471ba6e434d18d6c34dfcd5ae8d7591eeb03ed88bcae349` |
 | `tasks/EPIC-011/TASK-011-04.md` | 6540 | `75d7a28fd2f07837664836b762813cb80e530307e8e8862317c461e10366ca09` |
 | `tasks/EPIC-011/TASK-011-05.md` | 6050 | `b0004a5d6dc44aa811af5eabade5d1f2756a0f3289e7ea860a88fb71bbae605b` |
-| `tasks/README.md` | 16797 | `aae913e4e35665b6090b50851e8aed2e2a33a8d3d3aac94f44445aaffa60ed76` |
+| `tasks/README.md` | 18888 | `802c1ed3eac8de9d62b1ffa57ad0b593e168f2db41a87c2c41f802e46678ab91` |
 | `templates/change-request.md` | 1021 | `d58815b0ffe13948bc908e60e3d2322400bd5e1cc32c8882e0989c8d56f7009e` |
 | `templates/decision-record.md` | 747 | `85220715762f1c175eb9797fc06a7bce5135ad46f05f5d6fa9bd16e37a33db9b` |
 | `templates/epic-gate.md` | 2139 | `9d7d8d8cd44cc29c4922645fed996bdc9b9794bb48a61eea706955ccec804e7b` |
 | `templates/task-evidence.md` | 2936 | `ed7a55607ee1f203c41d7667d28c80c5be756635a955ecbdd23fd095e5d39d83` |
-| `testing/acceptance-catalog.md` | 38813 | `28260352ab52ac8f2f4035a693400862e0ee28e2f7c41989667cda183c5129a8` |
+| `testing/acceptance-catalog.md` | 41227 | `93035447117f9f176c26741e7383105d576e75a8818441adef103c6847122a3c` |
 | `testing/ai-workflows.md` | 43487 | `3419cf4b0ce56b1a71d7375c0b534e7e747bd3b65e083a98d87b7082dd5eabb1` |
 | `testing/anchored-notes.md` | 17759 | `c78829ee11ba08280f25fb7cef6c04facfff130517095e325798909e38fab7e5` |
 | `testing/atomic-import.md` | 16640 | `8e964102b5bdb05cf1705261edb4c60572a3c9c844d5c5088f4f1170ebfb6cee` |
@@ -155,7 +155,7 @@ This inventory covers 222 other files: all Markdown documents and Python documen
 | `testing/backlinks.md` | 10935 | `5e9484b08bfb330ab86a54de8239328c3650e4d5e89030907db081381ee5b91b` |
 | `testing/backup-recovery.md` | 25172 | `f148942d3426179840c27c1abf62784ab8b7e58e28404d7ed28887bcb8a08408` |
 | `testing/bundle-validation.md` | 9654 | `4788e2b5d3791b1a36b0f0c3b82a1e9538c1efaa38339129c1678355eca1af2f` |
-| `testing/contract-cases.md` | 21284 | `20f6205fce1df3d89e5ba819b624c663235486f96a32a27a4f2d3ad1f2dc9470` |
+| `testing/contract-cases.md` | 22042 | `3f18fbc0e5ca57c5879c01ab43e4f80848e47f983c575f34f69fd2742d56b106` |
 | `testing/contract-freeze.md` | 20707 | `8de4e1701a044078341ca7285cc54481a2f3218cb0bed7017b6ae601c608385b` |
 | `testing/contract-ui-actions.md` | 14017 | `c51b2a4e509b4e86a353c7f827f45383fbc93e0390e32d10e12a0b13e36db6c2` |
 | `testing/deep-links-versions.md` | 13059 | `8e9509635acd14ea565e9997f9df426df7c3c77d2bb1a8f67b97dfca1efe8b54` |
@@ -217,13 +217,14 @@ This inventory covers 222 other files: all Markdown documents and Python documen
 | `testing/test-strategy.md` | 16531 | `2b2f7ccb86ad82ca17c6c8637da38e24a173d4fde8c34cca4b42ea62d33567ec` |
 | `testing/test_validate_docs.py` | 10079 | `71545f4312114de9686203fc22a1ab726b68e0306224c0fff84ca6f0d91b81c5` |
 | `testing/text-region-search.md` | 29952 | `98a53fa54162bd334cba0c8c8c3d84f62fac355da89a9920a4753aa35032f4b3` |
-| `testing/traceability.md` | 38948 | `7f9a0ed643331a9d7e1e5b05e71d41dda11d762d7b6b52164730bc1ed0876f35` |
+| `testing/traceability.md` | 39520 | `4630a1ccb6c29c23fcee3bc8397c7afaea8a3a15d8c75aafb27326272412ec25` |
 | `testing/two-project-knowledge.md` | 17946 | `109882de0998851065c2fe05dba3f39f66f3ff1b62cf496238c97f0ed605f153` |
+| `testing/unattended-operation.md` | 36153 | `7d2cf0ff13ee8a22f0c093eda30ec7e6b24ada1039213ae05da508037fe4609e` |
 | `testing/validate_docs.py` | 18746 | `5a7a2a73a94ac704ae4c2be587005bdac4597fb8bfc39bdedca79b260fa5e93d` |
 | `testing/version-review.md` | 12053 | `5e2a6ae30d5bdfa5aa8597141409c097abfbfbb64886fd0799ddda1853cdf381` |
 | `testing/viewer-spike.md` | 47123 | `6186a96aac963a91b3acbbb93fb4ac5aa5502740afe510a84f964a9ba3c37ef3` |
 | `todo/README.md` | 1194 | `37a5b4228b74c2e98f769d0ef29a1aae003e7a396a2df8d4ba19bb02a92f8d45` |
-| `todo/TODO-EPIC-009-execution.md` | 26362 | `48834840a6520ec0756bcd7b7c3950b1bcb9f3b08764b3fd011cf26a23a0264d` |
+| `todo/TODO-EPIC-009-execution.md` | 26846 | `1f4760a57c2f568ea3421d5d626f73fed48459dad542837ab0dba1039ec46850` |
 | `ui/README.md` | 5532 | `d65dbcbe217e46508e5dd31d5656c582595818d52d3841971352a7b09df8d53e` |
 | `ui/design-system.md` | 9411 | `eead55180979178479d626ac469dc4ca9511d94d50e7643c1d199ace608d135d` |
 | `ui/flows.md` | 22758 | `dcb6c32911419255d0957b7a9fe9dbe230b1596d5ac4caaade31d982b10bf4e8` |

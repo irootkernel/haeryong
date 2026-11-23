@@ -47,3 +47,7 @@ C09, M04, M05, M06, M07, M09, M11, M12, M13, M20. See [traceability](../testing/
 ## Handoff
 
 Stage C operation/recovery evidence and complete effective policy/defaults ready for final distribution regression. Use the [Epic gate template](../templates/epic-gate.md) as an index to actual artifacts and identify the exact next task.
+
+## Member progress checkpoint
+
+All six ordered member Tasks (`TASK-009-01` through `TASK-009-06`) now hold delegated member acceptance (`status: "done"`): `TASK-009-01` through `TASK-009-05` are committed through `891a718c7625012543e9b4df5c0084286cc722ac`, and [TASK-009-06](../tasks/EPIC-009/TASK-009-06.md) is accepted on exact C2 target `sha256:143a62cdaa4b1b6491203108fa2119fb68afda3f79b61b5081046f8567e05400` (`1,449` non-record behavior/input rows byte-identical to C1 Common target `sha256:fded0ba2…`, passing 5-stage Canonical Common in `9,549,458` ms with `1,668` Go and `379` Python tests including `118/118` E2E, strict current composition `ready`, and `5/5` original Task Goal `achieved`, with controlled host, browser/Wails, zero live provider, zero physical-device, and zero new endpoint qualifications; see [unattended operation evidence](../testing/unattended-operation.md)). `TASK-009-06`'s local completion commit and native handoff follow without being asserted as already performed. `EPIC-009` remains `in_progress`; Stage C whole-Epic integration/audit, Master overall `EPIC-009` acceptance, closeout and temporary dossier retirement, and `EPIC-010` release/physical work remain separate and downstream.
