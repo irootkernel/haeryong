@@ -936,3 +936,24 @@ Append-only migration 26 adds nullable `document_versions.document_purpose` and 
 ## Durable schedules and occurrences (TASK-009-02, schema revision 28)
 
 Append-only migration 28 (`scheduleMigration` in `internal/adapters/sqlite/scan_schema.go`) advances `SchemaRevision` from 27 to 28 by adding `maintenance_schedules` (`schedule_key` primary key for `'library'` and `'project:<id>'`, `scope_kind`, `project_id`, `mode`, `interval_seconds`, `cron_expr`, `timezone`, `coalesce_policy`, `spec_hash`, `config_revision`, `effective_policy_json`, `basis_at`, `next_due_at`, `last_checked_at`, `last_triggered_at`, `last_occurrence_id`, `last_job_id`, `last_outcome`, `last_coalesced_count`, `unchecked_from_at`, `first_missed_due_at`, `unchecked_to_at`, `missed_due_count`, `unchecked_reason`, `updated_at`), `schedule_occurrences` (`occurrence_id` primary key, `schedule_key`, `config_revision`, `scheduled_due_at`, `triggered_at`, `outcome` in `('triggered','coalesced_active','skipped_empty_scope','skipped_no_targets','skipped_no_match_within_horizon','paused_recovery_hold','failed_admission')`, `reason`, `job_id`, `operation_id`, `coalesced_missed_count`, `missed_due_count`, `unchecked_from_at`, `first_missed_due_at`, `unchecked_to_at`, `unchecked_reason`, `trigger_json`, with `UNIQUE(schedule_key, scheduled_due_at, config_revision)`), and index `schedule_occurrences_by_time(triggered_at DESC, occurrence_id DESC)`. Startup validates exact table/index DDL. Coherent backups copy both tables; `ProtectRestoredDatabase` resets root and project schedule configurations and `maintenance_schedules` rows to `manual` (`unchecked_reason='restored_paused'`) under `RecoveryHold`. See [scheduled configuration and scheduler evidence](testing/scheduled-configuration.md).
+
+
+## Retention execution and audit records (TASK-009-05, schema revision 29)
+
+Append-only migration 29 (`retentionMigration` in
+`internal/adapters/sqlite/retention_schema.go`) advances `SchemaRevision` from
+28 to 29 by adding nullable `jobs.finished_at` and `events.created_at` plus
+four retention tables validated at startup (`validateRetentionDeclarations`):
+`retention_policy_confirmations` (`config_revision` PK referencing
+`config_revisions`, `plan_id` referencing `configuration_plans`,
+`owner_principal_id` referencing `auth_owner`, `confirmed_at`),
+`retention_state` (singleton clock/evaluation state including
+`last_observed_wall_at` and `clock_anomaly_*`), `retention_runs` (`job_id` PK
+referencing `jobs`, `active_slot` with unique partial index
+`retention_runs_single_active`, `cursor_json`, `summary_json`), and
+`retention_audit` (newest-first indexed audit log per category/job).
+Migration 28→29 backfills `retention_policy_confirmations` only from decoded
+authentic owner `operation_receipts` matching `configuration_plans` and
+`config_revisions.actor == auth_owner.principal_id`; legacy `NULL` timestamps
+are never backfilled. See
+[retention execution evidence](testing/retention-execution.md).

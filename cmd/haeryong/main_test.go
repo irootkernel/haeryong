@@ -26,7 +26,12 @@ var testBinary string
 
 func cli(t GinkgoTInterface, expected int, args ...string) []byte {
 	GinkgoHelper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	return cliTimeout(t, 10*time.Second, expected, args...)
+}
+
+func cliTimeout(t GinkgoTInterface, timeout time.Duration, expected int, args ...string) []byte {
+	GinkgoHelper()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, testBinary, args...)
 	var stderr bytes.Buffer

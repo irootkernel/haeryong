@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"haeryong.local/haeryong/internal/adapters/sqlite"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
@@ -275,9 +276,31 @@ func admitRestoreInput(ctx context.Context, p service.Profile, plan RestorePlan,
 		}
 	}
 
-	release, e := copyUseContext(ctx, plan.PrivateInput, false)
-	if e != nil {
-		return nil, nil, e
+	// Bind Tier 1 parent-namespace read lock and Tier 2 directory lock strictly,
+	// failing closed on lock errors and verifying via descriptor-anchored verifyBackupAt.
+	cleanInput := filepath.Clean(plan.PrivateInput)
+	parent := filepath.Dir(cleanInput)
+	name := filepath.Base(cleanInput)
+	if parent == "" || parent == cleanInput || name == "" || name == "." || name == ".." {
+		return nil, nil, domain.ErrInvalidTarget
+	}
+	parentFD, _, releaseParent, pErr := acquireParentNamespaceLock(ctx, parent, false, false)
+	if pErr != nil {
+		return nil, nil, pErr
+	}
+	dirFD, dID, _, dErr := openDirAt(parentFD, name)
+	if dErr != nil {
+		releaseParent()
+		return nil, nil, dErr
+	}
+	if fErr := flockFD(ctx, dirFD, false, false); fErr != nil {
+		_ = unix.Close(dirFD)
+		releaseParent()
+		return nil, nil, fErr
+	}
+	release := func() {
+		unlockAndClose(dirFD)
+		releaseParent()
 	}
 	admission := &restoreAdmission{}
 	check := func() error {
@@ -299,14 +322,16 @@ func admitRestoreInput(ctx context.Context, p service.Profile, plan RestorePlan,
 		if state != plan.StateSHA {
 			return domain.ErrPrecondition
 		}
-		admission.manifest, e = VerifyBackup(ctx, plan.PrivateInput)
+		admission.manifest, e = verifyBackupAtWithDBCheck(ctx, parentFD, name, dirFD, dID, func(tmpDBPath string) error {
+			return sqlite.CheckRestoreOperationBindings(ctx, tmpDBPath, plan.ID, keys)
+		})
 		if e != nil {
 			return e
 		}
 		if admission.manifest.SnapshotSHA != plan.InputSHA || admission.manifest.LibraryID != plan.LibraryID {
 			return domain.ErrConflict
 		}
-		return sqlite.CheckRestoreOperationBindings(ctx, filepath.Join(plan.PrivateInput, "database.sqlite"), plan.ID, keys)
+		return nil
 	}
 	if e = check(); e != nil {
 		release()

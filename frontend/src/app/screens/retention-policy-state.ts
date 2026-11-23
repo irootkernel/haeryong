@@ -1,4 +1,89 @@
-import type { ConfigurationPlanView, ConfigurationView } from "../../client/types.ts";
+import type {
+  ConfigurationPlanView,
+  ConfigurationView,
+  ProtectedTreeClassSummary,
+  RetentionCategoryEligibility,
+  RetentionEligibilityReport,
+  RetentionStatusSummary,
+} from "../../client/types.ts";
+
+export const PROTECTED_TREE_CLASS_ORDER = [
+  "open_or_conflicted_authoring_roots",
+  "unresolved_install_journals",
+  "retained_displaced_trees",
+  "restore_prior_trees",
+] as const;
+
+export const PROTECTED_TREE_LABELS: Record<string, string> = {
+  open_or_conflicted_authoring_roots: "진행 중·충돌 작성 루트 (open_or_conflicted_authoring_roots)",
+  unresolved_install_journals: "미해결 설치 저널 (unresolved_install_journals)",
+  retained_displaced_trees: "대체 보존 작성 트리 (retained_displaced_trees)",
+  restore_prior_trees: "복원 이전 트리 (restore_prior_trees)",
+};
+
+export interface RetentionExecutionOverview {
+  modeLabel: string;
+  paused: boolean;
+  pauseReason: string | null;
+  clockPaused: boolean;
+  clockReason: string | null;
+  clockFromAt: string | null;
+  clockToAt: string | null;
+  clockDetectedAt: string | null;
+  clockReconciledAt: string | null;
+  activeJobId: string | null;
+  activeJobState: string | null;
+  activeJobPauseReason: string | null;
+  lastRunJobId: string | null;
+  lastEvaluatedAt: string | null;
+  committedRetirementsPending: number;
+  retirementUnavailableCount: number;
+  protectedTreesCount: number;
+  categories: RetentionCategoryEligibility[];
+  protectedTreeClasses: ProtectedTreeClassSummary[];
+}
+
+export function retentionExecutionOverview(report: RetentionEligibilityReport | null): RetentionExecutionOverview | null {
+  if (!report) return null;
+  const st: RetentionStatusSummary = report.status;
+  const modeLabel = !st.auto_purge_enabled
+    ? "자동 영구 삭제 비활성화됨"
+    : !st.owner_confirmed
+      ? `소유자 확인 필요 (${st.confirmation_reason ?? "unconfirmed"})`
+      : st.clock?.paused
+        ? "시계 이상으로 일시 중지됨 (소유자 확인 필요)"
+        : st.paused
+          ? `일시 중지됨 (${st.pause_reason ?? "paused"})`
+          : "명시적 승인 하에 활성";
+  const byClass = new Map<string, ProtectedTreeClassSummary>();
+  for (const c of report.protected_trees?.classes ?? []) {
+    byClass.set(c.class, c);
+  }
+  const protectedTreeClasses: ProtectedTreeClassSummary[] = PROTECTED_TREE_CLASS_ORDER.map(
+    (cls) => byClass.get(cls) ?? { class: cls, policy: "indefinite_protected", count: 0, items: [] },
+  );
+  return {
+    modeLabel,
+    paused: Boolean(st.paused),
+    pauseReason: st.pause_reason ?? null,
+    clockPaused: Boolean(st.clock?.paused),
+    clockReason: st.clock?.reason ?? null,
+    clockFromAt: st.clock?.from_at ?? null,
+    clockToAt: st.clock?.to_at ?? null,
+    clockDetectedAt: st.clock?.detected_at ?? null,
+    clockReconciledAt: st.clock?.reconciled_at ?? null,
+    activeJobId: st.active_job_id ?? null,
+    activeJobState: st.active_job_state ?? null,
+    activeJobPauseReason: st.active_job_pause_reason ?? null,
+    lastRunJobId: st.last_run_job_id ?? null,
+    lastEvaluatedAt: st.last_evaluated_at ?? null,
+    committedRetirementsPending: st.committed_retirements_pending ?? 0,
+    retirementUnavailableCount: st.retirement_unavailable_count ?? 0,
+    protectedTreesCount: report.protected_trees?.total_count ?? st.protected_trees_count ?? 0,
+    categories: report.categories ?? [],
+    protectedTreeClasses,
+  };
+}
 
 export const RETENTION_CATEGORIES = ["trash", "backups", "completed_job_detail", "diagnostic_data"] as const;
 export type RetentionCategory = (typeof RETENTION_CATEGORIES)[number];

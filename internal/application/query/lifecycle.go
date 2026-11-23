@@ -20,9 +20,9 @@ var ErrLifecycleNotReady = errors.New("FEATURE_NOT_READY")
 
 func (s *Service) lifecycleNow() time.Time {
 	if s.LifecycleNow != nil {
-		return s.LifecycleNow().UTC()
+		return s.LifecycleNow().UTC().Round(0)
 	}
-	return time.Now().UTC()
+	return time.Now().UTC().Round(0)
 }
 func LifecycleNext(current, previous, operation string) (string, error) {
 	switch operation {

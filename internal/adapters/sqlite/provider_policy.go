@@ -433,7 +433,7 @@ func (t *writeTx) finishProviderStatusCarrier(jobID string) error {
 	if e = t.SetJobResult(jobID, jsonBytes(map[string]any{"kind": "provider_reconciliation", "state": "completed", "resolved_count": len(facts)})); e != nil {
 		return e
 	}
-	return t.exec(`UPDATE jobs SET state='completed',error='',revision=revision+1 WHERE job_id=?`, jobID)
+	return t.exec(`UPDATE jobs SET state='completed',error='',finished_at=?,revision=revision+1 WHERE job_id=?`, t.nowStamp(), jobID)
 }
 
 // AuthorizeProviderReconciliation is trusted owner admission for a finite set of

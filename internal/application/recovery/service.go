@@ -233,6 +233,12 @@ func (s *Service) Submit(ctx context.Context, token, operation string, r domain.
 		if bound.MetadataDestination != "" && (bound.MetadataDestination == bound.Destination || strings.HasPrefix(bound.MetadataDestination, bound.Destination+string(filepath.Separator)) || strings.HasPrefix(bound.Destination, bound.MetadataDestination+string(filepath.Separator))) {
 			return nil, domain.ErrInvalidTarget
 		}
+		// Advisory no-flock overlap check (safe inside Store.Write normalization).
+		if checker, ok := s.Bytes.(interface{ CheckCopyTargetOverlapPassive(...string) error }); ok {
+			if e := checker.CheckCopyTargetOverlapPassive(bound.Destination, bound.MetadataDestination); e != nil {
+				return nil, e
+			}
+		}
 		return json.Marshal(bound)
 	}, func(tx app.WriteTx, receipt domain.Receipt) (domain.Response, error) {
 		var bound domain.CopyRequest
@@ -256,6 +262,22 @@ func (s *Service) Submit(ctx context.Context, token, operation string, r domain.
 			restoredAbandon := r.Action == "backup.abandon" && (set.Kind == "backup" || set.Kind == "export") && set.Stage == "restored_paused"
 			if set.OwnerID != record.PrincipalID || set.LibraryID != lib.ID || set.Runtime != lib.RuntimeGeneration && !restoredAbandon {
 				return domain.Response{}, domain.ErrReconciliation
+			}
+			// EE execution readback: ID-only create/resume/abandon resolves its
+			// persisted destinations from CopySet for the advisory no-flock check.
+			if checker, ok := s.Bytes.(interface{ CheckCopyTargetOverlapPassive(...string) error }); ok {
+				switch r.Action {
+				case "export.create", "backup.resume":
+					if e := checker.CheckCopyTargetOverlapPassive(set.Destination, set.Request.MetadataDestination); e != nil {
+						return domain.Response{}, e
+					}
+				case "backup.abandon":
+					if set.Directory != "" {
+						if e := checker.CheckCopyTargetOverlapPassive(filepath.Dir(set.Directory)); e != nil {
+							return domain.Response{}, e
+						}
+					}
+				}
 			}
 		}
 		switch r.Action {

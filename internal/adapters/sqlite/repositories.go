@@ -121,7 +121,7 @@ func (t *writeTx) MutateResource(r domain.Resource, expected int64, kind string)
 	return r, t.appendEvent(r.Kind, r.ID, kind, r.Revision, nil)
 }
 func (t *writeTx) appendEvent(resourceKind, id, kind string, revision int64, body []byte) error {
-	return t.exec("INSERT INTO events(stream_epoch,resource_kind,resource_id,kind,revision,body) SELECT stream_epoch,?,?,?,?,? FROM libraries WHERE singleton=1", resourceKind, id, kind, revision, body)
+	return t.exec("INSERT INTO events(stream_epoch,resource_kind,resource_id,kind,revision,body,created_at) SELECT stream_epoch,?,?,?,?,?,? FROM libraries WHERE singleton=1", resourceKind, id, kind, revision, body, t.nowStamp())
 }
 func batch(limit int) int {
 	if limit < 1 || limit > 256 {

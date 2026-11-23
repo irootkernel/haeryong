@@ -1149,3 +1149,31 @@ migration):
    - Moving a target document to `Trash` or publishing a newer version rejects obsolete application before `Prepare` opens unauthorized saved bytes, prevents late overlay/freshness/draft writes from reviving or mutating the trashed/superseded target, completes valid sibling work, and preserves rejected same-evidence suppression (`owner_decision_suppressed`), pinned topics, and version-specific personal Review (`M04`, `M05`).
    - `PutScanStopIntent`, `ScanStopIntent`, and `ClearScanStopIntent` persist durable stop-fence custody (`resource_revisions` `scan_stop_intent`) with bidirectional first-cause preservation (`authority_revoked` vs `cancelled`) when global run authority is lost before the elapsed deadline fence or when `POST /api/v1/jobs/{id}/cancel` intersects an active unfenced multi-slice scan in originating scheduled scope (`IsScheduledScanOrigin(run)` verifying the scan's originating `ScheduleTrigger` / `Report.ScheduleTrigger` has non-empty `occurrence_id` and `schedule_key`, requires `outcome == "triggered"` when `outcome` is present, and matches `run.JobID` when both job IDs are present; a later `CoalescedTriggers` entry never changes manual origin), driving bounded `<= 64`-unit child cancellation and pin release (`stepExhaustRunBudgetBounded`) with `Report.BudgetExhausted == false` while preserving extant manual cancellation paths. During bounded typed-stop cleanup, skipping a pin-hold-blocked or unresolved child—or settling a child to terminal while parent `Stage != "complete"`—records `ChildCleanupPending = true` on `scan_stop_intent`; upon reaching `deadline:parent:pins` after `HasUnresolvedScanProviderWork` clears, a set `ChildCleanupPending` flag (or owed child/parent pin inventory observed in `FinalizeStoppedScanAfterReconcile` or `ConfirmStop`) re-enters the bounded `<= 64`-unit cleanup cursor from `deadline:settle:maint` (`Cursor = "post_reconcile"`, `ChildCleanupPending = false`) across `PollScanDeadlines` turns before parent pin release and terminal settlement (`deadline:cleanup:verified` on `CancelRequested` -> `ConfirmStop`, or `ClearScanStopIntent` on finish). Across real `Store` close/reopen while typed stop custody remains active, `ClaimJob` preserves `started_at = NULL` whenever `resource_revisions` holds a `scan_stop_intent` row for `scan_runs.job_id` (matching `WorkJobs` and `ScanDeadlineCandidates`), keeping raw parent cleanup selection and unreached child suppression intact without altering normal active scan clock initialization or elapsed-budget semantics.
    - Protected offline restore (`X13`) rotates `runtime_generation`, `auth_epoch`, and `stream_epoch`, cancels deterministic `derived_index` (`references`) repairs as `restored_repair_cancelled` (`B10`), and holds semantic/freshness `maintenance` and scan-owned `scan_policy` `generation` children (`finding_generations.scan_job_id`) under `restore_job_hold` (`restored_verification_required` / `outcome_unknown`) until offline `haeryong restore review --choices <file> --confirm`. See [running-job restriction evidence](../testing/running-job-restrictions.md).
+
+
+## Dedicated retention lifecycle sweeps and diagnostic event trimming (TASK-009-05)
+
+`TASK-009-05` adds daemon-owned retention lifecycle sweeps (`kind = "lifecycle"`,
+`retention_runs` with single-active slot `active_slot = 1`) executed by
+`retention.Coordinator` through `work.Dispatcher` independently of AI
+maintenance and provider lanes:
+
+- **Terminal job and event timestamps:** Revision 29 populates nullable
+  `jobs.finished_at` on every terminal job transition and `events.created_at`
+  on new events using the store's injected UTC wall clock. Legacy `NULL` rows
+  are conservatively preserved (`missing_timestamp`).
+- **Completed sweep detail and zero-gap event trim:** `completed_job_detail`
+  trims only producer-owned transient `stage_cursor` and `batch_trace` keys
+  inside `retention_runs.cursor_json` of settled terminal sweeps while
+  preserving unknown/preexisting keys and all active/held/pinned jobs.
+  `diagnostic_data` trims only a contiguous zero-gap prefix of eligible
+  non-null `events` per `stream_epoch` (older SSE cursors receive the existing
+  `trimmed_cursor` resync frame) and eligible `retention_audit` rows while
+  retaining the newest audit row per category.
+- **Clock pause and restore non-revival:** Forward wall-clock anomalies pause
+  the active sweep (`active_slot = 1` retained and visible in `/api/v1/status`
+  even if `auto_purge_enabled` is later disabled) until explicit owner
+  `reconcile-clock`. Restored sweeps paused by `ProtectRestoredDatabase` cannot
+  be revived via `ReviewRecovery` and are disposed to `cancelled` with audit
+  `skipped`/`restored_non_revival`. See
+  [retention execution evidence](../testing/retention-execution.md).

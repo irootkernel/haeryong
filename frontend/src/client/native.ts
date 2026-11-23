@@ -9,6 +9,7 @@ import type { ProviderStatus, LifecyclePlanRequest,LifecycleCommitRequest,Lifecy
   VersionReferencesRequest, ResolveReferenceRequest, ReferencePage, ReferenceView,
   SearchRequest, SearchPage,
   ConfigurationView, ConfigurationPlanRequest, ConfigurationPlanView, ConfigurationCommitRequest, ConfigurationCommitView,
+  RetentionEligibilityReport, RetentionAuditEntry, RetentionAuditFilter, RetentionClockReconcileRequest, RetentionClockReconcileResult,
   ProjectSourceView, EvidenceVerificationRequest, EvidenceVerificationResult, SourceObservationRequest, SourceObservationResult,
   AssessmentFilter,
   AssessmentsView,
@@ -74,6 +75,9 @@ import type { ContextBinding } from "./context-types.ts";
 export type ConfigurationViewCall = {};
 export type ConfigurationPlanCall = { request: ConfigurationPlanRequest; operation_id: string };
 export type ConfigurationPlanCommitCall = { plan_id: string; request: ConfigurationCommitRequest; operation_id: string };
+export type RetentionEligibilityCall = {};
+export type RetentionAuditCall = { category?: string; job_id?: string; cursor?: string; limit?: number };
+export type RetentionReconcileClockCall = { expected_config_revision: number; confirmed: boolean; operation_id: string };
 export type ProjectRegisterCall = { name: string; operation_id: string };
 export type ProjectSourcesCall = { project_id: string; cursor?: string };
 export type VerifySourceEvidenceCall = { version_id: string; evidence_id: string; request: EvidenceVerificationRequest; operation_id: string };
@@ -190,6 +194,9 @@ export interface NativePort {
   call(operation: "configurationView", payload: ConfigurationViewCall): Promise<ConfigurationView>;
   call(operation: "configurationPlan", payload: ConfigurationPlanCall): Promise<DecisionResult>;
   call(operation: "configurationPlanCommit", payload: ConfigurationPlanCommitCall): Promise<DecisionResult>;
+  call(operation: "retentionEligibility", payload: RetentionEligibilityCall): Promise<RetentionEligibilityReport>;
+  call(operation: "retentionAudit", payload: RetentionAuditCall): Promise<ListPage<RetentionAuditEntry>>;
+  call(operation: "retentionReconcileClock", payload: RetentionReconcileClockCall): Promise<DecisionResult>;
   call(operation: "projectRegister", payload: ProjectRegisterCall): Promise<DecisionResult>;
   call(operation: "projectSources", payload: ProjectSourcesCall): Promise<ListPage<ProjectSourceView>>;
   call(operation: "verifySourceEvidence", payload: VerifySourceEvidenceCall): Promise<DecisionResult>;
@@ -281,6 +288,9 @@ export const NATIVE_OPERATIONS = [
   "configurationView",
   "configurationPlan",
   "configurationPlanCommit",
+  "retentionEligibility",
+  "retentionAudit",
+  "retentionReconcileClock",
   "projectRegister",
   "projectSources",
   "verifySourceEvidence",
@@ -357,7 +367,7 @@ export const NATIVE_PASSIVE_READ_OPERATIONS = new Set<string>([
   "providerStatus", "serviceStatus", "listProjects", "search", "listDocuments",
   "documentDetail", "documentVersions", "versionDetail", "versionBacklinks",
   "validateVersionIndexes", "versionReferences", "resolveReference", "versionFiles",
-  "versionSuppliedMetadata", "configurationView", "retainedSourceReads", "projectSources",
+  "versionSuppliedMetadata", "configurationView", "retentionEligibility", "retentionAudit", "retainedSourceReads", "projectSources",
   "versionEvidence", "evidenceVerifications", "versionAssessments", "assessmentCoverage",
   "renderBootstrap", "lifecyclePlanGet", "trashList",
   "annotationList", "annotationGet", "annotationHistory", "annotationBodyStream", "annotationContextStream",
@@ -708,6 +718,29 @@ export class NativeHaeryongClient implements HaeryongClient, CredentialAware {
   configurationPlanCommit(planId: string, request: ConfigurationCommitRequest, operationId: string): Promise<ConfigurationCommitView> {
     const era = this.#era;
     return sourceWrite<ConfigurationCommitView>(operationId, () => this.#fresh(this.#port.call("configurationPlanCommit", { plan_id: planId, request, operation_id: operationId }), era), (id) => { if (era !== this.#era) throw new StaleResponseError(); return this.operation(id); });
+  }
+  retentionEligibility(): Promise<RetentionEligibilityReport> {
+    return this.#fresh(this.#port.call("retentionEligibility", {}), this.#era);
+  }
+  retentionAudit(filter: RetentionAuditFilter = {}): Promise<ListPage<RetentionAuditEntry>> {
+    return this.#fresh(this.#port.call("retentionAudit", {
+      ...(filter.category !== undefined ? { category: filter.category } : {}),
+      ...(filter.job_id !== undefined ? { job_id: filter.job_id } : {}),
+      ...(filter.cursor !== undefined ? { cursor: filter.cursor } : {}),
+      ...(filter.limit !== undefined ? { limit: filter.limit } : {}),
+    }), this.#era);
+  }
+  retentionReconcileClock(request: RetentionClockReconcileRequest, operationId: string): Promise<RetentionClockReconcileResult> {
+    const era = this.#era;
+    return sourceWrite<RetentionClockReconcileResult>(
+      operationId,
+      () => this.#fresh(this.#port.call("retentionReconcileClock", {
+        expected_config_revision: request.expected_config_revision,
+        confirmed: request.confirmed,
+        operation_id: operationId,
+      }), era),
+      (id) => { if (era !== this.#era) throw new StaleResponseError(); return this.operation(id); },
+    );
   }
   projectRegister(name: string, operationId: string): Promise<ProjectView> {
     const era = this.#era;

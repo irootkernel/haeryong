@@ -76,19 +76,33 @@ func (t *writeTx) PurgeImpact(document string) ([]domain.LifecycleItem, error) {
 }
 
 func (t *writeTx) StartPurge(p domain.LifecyclePlan, r domain.LifecycleResult) error {
+	_, err := t.startPurgeIntent(p, r, t.nowStamp())
+	return err
+}
+
+func (t *writeTx) startPurgeIntent(p domain.LifecyclePlan, r domain.LifecycleResult, stamp string) (domain.PurgeIntent, error) {
 	lib, err := t.Library()
 	if err != nil {
-		return err
+		return domain.PurgeIntent{}, err
 	}
-	stamp := time.Now().UTC().Format(time.RFC3339Nano)
-	i := domain.PurgeIntent{JobID: r.JobID, PlanID: p.ID, DocumentID: p.DocumentID, OwnerID: p.OwnerID, Runtime: lib.RuntimeGeneration, LibraryID: lib.ID, Revision: r.Revision, DeletedAt: stamp}
-	if err = t.CreateJob(domain.Job{ID: r.JobID, Kind: "lifecycle", Scope: jsonBytes(map[string]any{"purge_plan_id": p.ID, "owner_id": p.OwnerID}), ConfigRevision: p.ConfigRevision}); err != nil {
-		return err
+	i := domain.PurgeIntent{JobID: r.JobID, PlanID: p.ID, DocumentID: p.DocumentID, OwnerID: p.OwnerID, Runtime: lib.RuntimeGeneration, LibraryID: lib.ID, Revision: r.Revision, DeletedAt: stamp, Origin: p.Origin, RetentionRunID: p.RetentionRunID, ConfigRevision: p.ConfigRevision}
+	scope := map[string]any{"purge_plan_id": p.ID, "owner_id": p.OwnerID}
+	if p.Origin != "" {
+		scope["origin"] = p.Origin
+	}
+	if p.RetentionRunID != "" {
+		scope["retention_run_id"] = p.RetentionRunID
+	}
+	if err = t.CreateJob(domain.Job{ID: r.JobID, Kind: "lifecycle", ParentID: p.RetentionRunID, Scope: jsonBytes(scope), ConfigRevision: p.ConfigRevision}); err != nil {
+		return domain.PurgeIntent{}, err
 	}
 	if err = t.exec(`INSERT INTO purge_intents VALUES(?,?,?,?)`, r.JobID, p.ID, p.DocumentID, jsonBytes(i)); err != nil {
-		return err
+		return domain.PurgeIntent{}, err
 	}
-	return t.exec(`INSERT INTO purged_versions SELECT version_id,document_id,? FROM document_versions WHERE document_id=?`, stamp, p.DocumentID)
+	if err = t.exec(`INSERT INTO purged_versions SELECT version_id,document_id,? FROM document_versions WHERE document_id=?`, stamp, p.DocumentID); err != nil {
+		return domain.PurgeIntent{}, err
+	}
+	return i, nil
 }
 func (t *writeTx) PurgeIntent(id string) (domain.PurgeIntent, error) {
 	var i domain.PurgeIntent

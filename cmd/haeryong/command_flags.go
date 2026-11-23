@@ -119,6 +119,14 @@ func validateCommandFlags(opt options) error {
 		if verb == "list" {
 			add("project cursor limit")
 		}
+	case "retention":
+		switch verb {
+		case "status", "eligibility":
+		case "audit":
+			add("category job cursor limit")
+		case "reconcile-clock":
+			add("expected-config-revision confirm confirmed operation-id")
+		}
 	case "revisit":
 		add("document")
 		if verb == "set" {

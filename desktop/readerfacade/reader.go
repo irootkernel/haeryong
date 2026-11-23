@@ -600,7 +600,7 @@ func passiveAllowedOperation(operation string) bool {
 		"providerStatus", "serviceStatus", "listProjects", "search", "listDocuments",
 		"documentDetail", "documentVersions", "versionDetail", "versionBacklinks",
 		"validateVersionIndexes", "versionReferences", "resolveReference", "versionFiles",
-		"versionSuppliedMetadata", "configurationView", "retainedSourceReads", "projectSources",
+		"versionSuppliedMetadata", "configurationView", "retentionEligibility", "retentionAudit", "retainedSourceReads", "projectSources",
 		"versionEvidence", "evidenceVerifications", "versionAssessments", "assessmentCoverage",
 		"renderBootstrap", "lifecyclePlanGet", "trashList",
 		"annotationList", "annotationGet", "annotationHistory", "annotationBodyStream", "annotationContextStream",
@@ -1085,6 +1085,52 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 			return nil, werr
 		}
 		return decision(s.request("POST", "/api/v1/configuration/plans/"+url.PathEscape(in.PlanID)+"/commit", nil, map[string]string{"Idempotency-Key": in.OperationID}, in.Request, auth))
+	case "retentionEligibility":
+		var in struct{}
+		if werr := decodeReferencePayload(payload, &in); werr != nil {
+			return nil, werr
+		}
+		return plain(s.request("GET", "/api/v1/retention/eligibility", nil, nil, nil, auth))
+	case "retentionAudit":
+		var in struct {
+			Category *string `json:"category"`
+			JobID    *string `json:"job_id"`
+			Cursor   *string `json:"cursor"`
+			Limit    *int    `json:"limit"`
+		}
+		if werr := decodeReferencePayload(payload, &in); werr != nil {
+			return nil, werr
+		}
+		params := url.Values{}
+		if in.Category != nil {
+			params.Set("category", *in.Category)
+		}
+		if in.JobID != nil {
+			params.Set("job_id", *in.JobID)
+		}
+		if in.Cursor != nil {
+			params.Set("cursor", *in.Cursor)
+		}
+		if in.Limit != nil {
+			params.Set("limit", strconv.Itoa(*in.Limit))
+		}
+		return plain(s.request("GET", "/api/v1/retention/audit", params, nil, nil, auth))
+	case "retentionReconcileClock":
+		var in struct {
+			ExpectedConfigRevision int64  `json:"expected_config_revision"`
+			Confirmed              bool   `json:"confirmed"`
+			OperationID            string `json:"operation_id"`
+		}
+		if werr := decodeReferencePayload(payload, &in, "expected_config_revision", "confirmed", "operation_id"); werr != nil {
+			return nil, werr
+		}
+		if strings.TrimSpace(in.OperationID) == "" {
+			return nil, &wireError{Status: 400, Code: "NATIVE_PAYLOAD_INVALID", Retryable: false}
+		}
+		return decision(s.request("POST", "/api/v1/retention/reconcile-clock", nil, map[string]string{"Idempotency-Key": in.OperationID}, jsonBody(map[string]any{
+			"expected_config_revision": in.ExpectedConfigRevision,
+			"confirmed":                in.Confirmed,
+		}), auth))
 	case "projectRegister":
 		var in struct {
 			Name        string `json:"name"`

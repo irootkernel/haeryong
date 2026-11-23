@@ -6284,7 +6284,7 @@ var _ = It("T00902-P1 upgrades SchemaRevision 27 to 28, validates schedule DDL, 
 	Expect(upState.Ready).To(BeTrue())
 	upHealth, err := upgraded.Health(ctx)
 	Expect(err).NotTo(HaveOccurred())
-	Expect(upHealth.Library.SchemaRevision).To(Equal(28))
+	Expect(upHealth.Library.SchemaRevision).To(Equal(SchemaRevision))
 	Expect(upgraded.validateTables(ctx, SchemaRevision)).To(Succeed())
 
 	// Tampering with schedule_occurrences_by_time index is refused by validateTables.

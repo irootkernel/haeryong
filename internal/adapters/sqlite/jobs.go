@@ -260,9 +260,15 @@ func (t *writeTx) CancelJob(id string) (domain.Job, error) {
 	if err != nil {
 		return j, err
 	}
+	isRetentionRun := false
 	if j.Kind == "lifecycle" {
 		if _, err := t.PurgeIntent(id); err == nil {
 			return j, domain.ErrTransition
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return j, err
+		}
+		if _, err := t.RetentionRun(id); err == nil {
+			isRetentionRun = true
 		} else if !errors.Is(err, domain.ErrNotFound) {
 			return j, err
 		}
@@ -287,7 +293,12 @@ func (t *writeTx) CancelJob(id string) (domain.Job, error) {
 	if terminal(j.State) || j.CancelRequested {
 		return j, nil
 	}
-	wasQueued := j.State == "queued" || ((j.Kind == "scan" || j.Kind == "derived_index") && j.State == "paused")
+	wasQueued := j.State == "queued" || ((j.Kind == "scan" || j.Kind == "derived_index" || isRetentionRun) && j.State == "paused")
+	if isRetentionRun {
+		if err := t.exec(`DELETE FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?`, id); err != nil {
+			return j, err
+		}
+	}
 	if j.Kind == "scan" {
 		if err := t.exec(`DELETE FROM resource_revisions WHERE resource_kind='restore_job_hold' AND resource_id=?`, id); err != nil {
 			return j, err
@@ -328,7 +339,15 @@ func (t *writeTx) ConfirmStop(id string, generation int64) error {
 	if err != nil {
 		return err
 	}
-	if jRow.AttemptGeneration != generation || !jRow.CancelRequested || (jRow.State != "cancelling" && jRow.State != "interrupted" && jRow.State != "cancelled" && !(domain.ProviderJob(jRow.Kind) && (jRow.State == "paused" || jRow.State == "reconciling")) && !((jRow.Kind == "scan" || jRow.Kind == "derived_index") && jRow.State == "paused")) {
+	isRetentionRun := false
+	if jRow.Kind == "lifecycle" {
+		if _, rErr := t.RetentionRun(id); rErr == nil {
+			isRetentionRun = true
+		} else if !errors.Is(rErr, domain.ErrNotFound) {
+			return rErr
+		}
+	}
+	if jRow.AttemptGeneration != generation || !jRow.CancelRequested || (jRow.State != "cancelling" && jRow.State != "interrupted" && jRow.State != "cancelled" && !(domain.ProviderJob(jRow.Kind) && (jRow.State == "paused" || jRow.State == "reconciling")) && !((jRow.Kind == "scan" || jRow.Kind == "derived_index" || isRetentionRun) && jRow.State == "paused")) {
 		return domain.ErrStaleWorker
 	}
 	if jRow.Kind == "scan" {
@@ -391,7 +410,7 @@ func (t *writeTx) ConfirmStop(id string, generation int64) error {
 					targetState = "completed"
 				}
 				if jRow.State != targetState {
-					if err := t.exec("UPDATE jobs SET state=?,error='',revision=revision+1 WHERE job_id=?", targetState, id); err != nil {
+					if err := t.exec("UPDATE jobs SET state=?,error='',finished_at=?,revision=revision+1 WHERE job_id=?", targetState, t.nowStamp(), id); err != nil {
 						return err
 					}
 					if err := t.jobUpdated(id); err != nil {
@@ -415,7 +434,7 @@ func (t *writeTx) ConfirmStop(id string, generation int64) error {
 				return err
 			}
 			if j.State != "cancelled" {
-				if err := t.exec("UPDATE jobs SET state='cancelled',error='',revision=revision+1 WHERE job_id=?", id); err != nil {
+				if err := t.exec("UPDATE jobs SET state='cancelled',error='',finished_at=?,revision=revision+1 WHERE job_id=?", t.nowStamp(), id); err != nil {
 					return err
 				}
 				if err := t.jobUpdated(id); err != nil {
@@ -488,10 +507,20 @@ func (t *writeTx) ConfirmStop(id string, generation int64) error {
 		}
 	}
 	if j.State != "cancelled" {
-		if err := t.exec("UPDATE jobs SET state='cancelled',revision=revision+1 WHERE job_id=?", id); err != nil {
+		now := t.nowStamp()
+		if err := t.exec("UPDATE jobs SET state='cancelled',finished_at=?,revision=revision+1 WHERE job_id=?", now, id); err != nil {
 			return err
 		}
+		if isRetentionRun {
+			if err := t.finalizeRetentionRunSlot(id, now); err != nil {
+				return err
+			}
+		}
 		if err := t.jobUpdated(id); err != nil {
+			return err
+		}
+	} else if isRetentionRun {
+		if err := t.finalizeRetentionRunSlot(id, t.nowStamp()); err != nil {
 			return err
 		}
 	}
@@ -556,8 +585,14 @@ func (t *writeTx) FinishJob(id string, generation int64, failure string, apply f
 	}
 	if failure != "" {
 		j.Error = failure
-		if err := t.exec("UPDATE jobs SET state='failed',error=?,revision=revision+1 WHERE job_id=?", failure, id); err != nil {
+		now := t.nowStamp()
+		if err := t.exec("UPDATE jobs SET state='failed',error=?,finished_at=?,revision=revision+1 WHERE job_id=?", failure, now, id); err != nil {
 			return err
+		}
+		if j.Kind == "lifecycle" {
+			if err := t.finalizeRetentionRunSlot(id, now); err != nil {
+				return err
+			}
 		}
 		if j.UploadID != "" {
 			if err := t.exec("UPDATE uploads SET state='open',error=? WHERE upload_id=? AND state='sealing' AND seal_job_id=?", failure, j.UploadID, id); err != nil {
@@ -584,8 +619,14 @@ func (t *writeTx) FinishJob(id string, generation int64, failure string, apply f
 			return err
 		}
 	}
-	if err := t.exec("UPDATE jobs SET state='completed',revision=revision+1 WHERE job_id=?", id); err != nil {
+	now := t.nowStamp()
+	if err := t.exec("UPDATE jobs SET state='completed',finished_at=?,revision=revision+1 WHERE job_id=?", now, id); err != nil {
 		return err
+	}
+	if j.Kind == "lifecycle" {
+		if err := t.finalizeRetentionRunSlot(id, now); err != nil {
+			return err
+		}
 	}
 	if domain.ProviderJob(j.Kind) {
 		if err := t.releaseProviderInputs(id); err != nil {
@@ -863,7 +904,7 @@ func (s *Store) recoverLocalJobs(ctx context.Context) error {
 		return err
 	}
 	defer tx.Rollback()
-	t := &writeTx{tx: tx, ctx: ctx}
+	t := &writeTx{tx: tx, ctx: ctx, clock: s.clock}
 	if err := t.exec(`UPDATE provider_reconcile_intents SET state='pending',runtime_generation='' WHERE state='executing'`); err != nil {
 		return err
 	}
@@ -876,7 +917,7 @@ func (s *Store) recoverLocalJobs(ctx context.Context) error {
 	if err := t.exec(`UPDATE job_items SET state='pending' WHERE state='running'`); err != nil {
 		return err
 	}
-	if err := t.exec("INSERT INTO events(stream_epoch,resource_kind,resource_id,kind,revision,body) SELECT libraries.stream_epoch,'job',jobs.job_id,'job.updated',jobs.revision+1,NULL FROM jobs CROSS JOIN libraries WHERE libraries.singleton=1 AND (" + needs + ")"); err != nil {
+	if err := t.exec("INSERT INTO events(stream_epoch,resource_kind,resource_id,kind,revision,body,created_at) SELECT libraries.stream_epoch,'job',jobs.job_id,'job.updated',jobs.revision+1,NULL,? FROM jobs CROSS JOIN libraries WHERE libraries.singleton=1 AND ("+needs+")", t.nowStamp()); err != nil {
 		return err
 	}
 	if err := t.exec("UPDATE jobs SET state='interrupted',attempt_generation=attempt_generation+1,revision=revision+1 WHERE " + needs); err != nil {

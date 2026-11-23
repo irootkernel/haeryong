@@ -435,11 +435,17 @@ func (s *Store) finishExport(ctx context.Context, set domain.CopySet, job domain
 	}
 	metadataStage := ""
 	if set.Request.MetadataDestination != "" {
-		metadataStage = filepath.Join(filepath.Dir(set.Request.MetadataDestination), "."+set.ID+".metadata")
-		if e = os.RemoveAll(metadataStage); e != nil {
-			return e
+		releaseMetaGuard, guardErr := s.AcquireCopyTargetGuard(ctx, set.Destination, set.Request.MetadataDestination)
+		if guardErr != nil {
+			return guardErr
 		}
-		if e = s.copyExportDirectory(ctx, metadata, metadataStage); e != nil {
+		metadataStage = filepath.Join(filepath.Dir(set.Request.MetadataDestination), "."+set.ID+".metadata")
+		e = os.RemoveAll(metadataStage)
+		if e == nil {
+			e = s.copyExportDirectory(ctx, metadata, metadataStage)
+		}
+		releaseMetaGuard()
+		if e != nil {
 			return e
 		}
 	}
@@ -492,6 +498,13 @@ func (s *Store) finishExport(ctx context.Context, set domain.CopySet, job domain
 }
 
 func (s *Store) publishExport(ctx context.Context, set domain.CopySet, job domain.Job, publish, metadataStage string) error {
+	// Acquire Tier 1 -> Tier 2 locks strictly BEFORE entering Store.Write.
+	releasePubGuard, guardErr := s.AcquireCopyTargetGuard(ctx, set.Destination, set.Request.MetadataDestination)
+	if guardErr != nil {
+		return guardErr
+	}
+	defer releasePubGuard()
+
 	sidecarOwned := false
 	if metadataStage != "" {
 		if _, e := os.Lstat(set.Request.MetadataDestination); e == nil {

@@ -12534,6 +12534,325 @@
           }
         }
       }
+    },
+    "retention_clock_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "paused"
+      ],
+      "properties": {
+        "paused": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "from_at": {
+          "type": "string"
+        },
+        "to_at": {
+          "type": "string"
+        },
+        "detected_at": {
+          "type": "string"
+        },
+        "reconciled_at": {
+          "type": "string"
+        },
+        "last_observed_wall_at": {
+          "type": "string"
+        }
+      }
+    },
+    "status_retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "available",
+        "auto_purge_enabled",
+        "owner_confirmed",
+        "config_revision",
+        "paused",
+        "clock",
+        "active_job_id",
+        "active_job_state",
+        "last_run_job_id",
+        "last_evaluated_at",
+        "committed_retirements_pending",
+        "retirement_unavailable_count",
+        "protected_trees_count",
+        "categories"
+      ],
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "auto_purge_enabled": {
+          "type": "boolean"
+        },
+        "owner_confirmed": {
+          "type": "boolean"
+        },
+        "confirmation_reason": {
+          "type": "string"
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "pause_reason": {
+          "type": "string"
+        },
+        "clock": {
+          "$ref": "#/$defs/retention_clock_status"
+        },
+        "active_job_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "active_job_state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "active_job_pause_reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_run_job_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_evaluated_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "committed_retirements_pending": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retirement_unavailable_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "protected_trees_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "categories": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "retention_reconcile_clock_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "expected_config_revision",
+        "confirmed"
+      ],
+      "properties": {
+        "expected_config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "confirmed": {
+          "enum": [
+            true
+          ]
+        }
+      }
+    },
+    "retention_reconcile_clock_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reconciled",
+        "was_paused",
+        "config_revision",
+        "reconciled_at",
+        "reconciled_by",
+        "clock_paused",
+        "disposed_runs",
+        "operation_id"
+      ],
+      "properties": {
+        "reconciled": {
+          "enum": [
+            true
+          ]
+        },
+        "was_paused": {
+          "type": "boolean"
+        },
+        "config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "reconciled_at": {
+          "$ref": "#/$defs/time"
+        },
+        "reconciled_by": {
+          "type": "string",
+          "minLength": 1
+        },
+        "clock_paused": {
+          "enum": [
+            false
+          ]
+        },
+        "disposed_runs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "operation_id": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "retention_audit_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "audit_id",
+        "job_id",
+        "run_config_revision",
+        "category",
+        "target_kind",
+        "target_id",
+        "outcome",
+        "reason",
+        "detail",
+        "created_at"
+      ],
+      "properties": {
+        "audit_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "job_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "run_config_revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "category": {
+          "enum": [
+            "trash",
+            "backups",
+            "completed_job_detail",
+            "diagnostic_data",
+            "authoring_tree",
+            "recovery_tree",
+            "clock"
+          ]
+        },
+        "target_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "target_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "outcome": {
+          "enum": [
+            "purged",
+            "expired",
+            "trimmed",
+            "protected",
+            "skipped",
+            "paused",
+            "failed"
+          ]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "object"
+        },
+        "created_at": {
+          "$ref": "#/$defs/time"
+        }
+      }
+    },
+    "retention_audit_page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "next_cursor"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/retention_audit_entry"
+          }
+        },
+        "next_cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
     }
   },
   "error_http": {

@@ -240,3 +240,21 @@ receipt-only; same-runtime explicit recovery reuses the exact saved request.
 Confirmed refusal remains history before the owner acknowledges it and prepares
 a new action. Keyboard/touch controls retain the target/base and refusal details
 on narrow layouts; closing a local screen does not cancel an admitted job.
+
+
+## Retention execution and clock-anomaly reconciliation flow (TASK-009-05)
+
+1. The owner configures retention durations and `auto_purge_enabled` through
+   the existing revision-bound preview and confirmation commit flow on
+   `/settings/retention` (or `haeryong configuration plan/commit`).
+2. `GET /api/v1/retention/eligibility` and `GET /api/v1/retention/audit`
+   refresh via active loads and passive SSE invalidation without extending
+   session idle state.
+3. If the daemon detects a forward wall-clock anomaly exceeding tolerance, it
+   pauses automatic retention and any active sweep (`clock_anomaly_paused`).
+   The owner inspects the alert on `/settings/retention` (or
+   `haeryong retention status`), explicitly checks confirmation, and invokes
+   `POST /api/v1/retention/reconcile-clock` (with `Idempotency-Key` and
+   `expected_config_revision`) to cancel paused sweeps and re-baseline the
+   clock before subsequent sweeps run. See
+   [retention execution evidence](../testing/retention-execution.md).

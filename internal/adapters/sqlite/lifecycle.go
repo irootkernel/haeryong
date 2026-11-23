@@ -101,8 +101,16 @@ func (t *writeTx) LifecycleItems(id string) ([]domain.LifecycleItem, error) {
 }
 func (t *writeTx) CommitLifecycle(p domain.LifecyclePlan, r domain.LifecycleResult, actor string) error {
 	if r.Changed {
-		if err := t.exec(`UPDATE documents SET lifecycle=?,previous_lifecycle=?,trashed_at=?,revision=revision+1,trash_generation=trash_generation+? WHERE document_id=? AND revision=?`, r.Lifecycle, r.PreviousLifecycle, r.TrashedAt, r.Lifecycle == "trash", p.DocumentID, p.ExpectedRevision); err != nil {
+		res, err := t.tx.ExecContext(t.ctx, `UPDATE documents SET lifecycle=?,previous_lifecycle=?,trashed_at=?,revision=revision+1,trash_generation=trash_generation+? WHERE document_id=? AND revision=?`, r.Lifecycle, r.PreviousLifecycle, r.TrashedAt, r.Lifecycle == "trash", p.DocumentID, p.ExpectedRevision)
+		if err != nil {
 			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected != 1 {
+			return domain.ErrConflict
 		}
 		if r.Lifecycle == "purged" {
 			if err := t.exec(`UPDATE documents SET title='',latest_version_id=NULL,trash_generation=trash_generation+1 WHERE document_id=?`, p.DocumentID); err != nil {
@@ -111,30 +119,7 @@ func (t *writeTx) CommitLifecycle(p domain.LifecyclePlan, r domain.LifecycleResu
 		}
 		if r.Lifecycle == "trash" || r.Lifecycle == "purged" {
 			// Fence accepted publication and deterministic work before releasing the writer gate.
-			rows, err := t.tx.QueryContext(t.ctx, sourceJobDependencies+`SELECT job_id FROM derived_work WHERE version_id IN (SELECT version_id FROM document_versions WHERE document_id=?) UNION SELECT job_id FROM import_intents WHERE json_extract(value,'$.DocumentID')=? UNION SELECT job_id FROM jobs WHERE kind IN ('generation','question','maintenance') AND (json_extract(scope,'$.target.document_id')=? OR json_extract(scope,'$.target.version_id') IN (SELECT version_id FROM document_versions WHERE document_id=?)) UNION SELECT job_id FROM source_job_contexts WHERE version_id IN(SELECT version_id FROM document_versions WHERE document_id=?) UNION SELECT job_id FROM scan_runs WHERE json_extract(requested_scope,'$.document_id')=? OR json_extract(requested_scope,'$.version_id') IN (SELECT version_id FROM document_versions WHERE document_id=?)`, p.DocumentID, p.DocumentID, p.DocumentID, p.DocumentID, p.DocumentID, p.DocumentID, p.DocumentID)
-			if err != nil {
-				return err
-			}
-			ids := []string{}
-			for rows.Next() {
-				var id string
-				if err = rows.Scan(&id); err != nil {
-					rows.Close()
-					return err
-				}
-				ids = append(ids, id)
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return err
-			}
-			for _, id := range ids {
-				if _, err = t.CancelJob(id); err != nil {
-					return err
-				}
-			}
-			if err := t.fenceScanDocument(p.DocumentID, r.Lifecycle); err != nil {
+			if err := t.cancelDocumentWork(p.DocumentID, r.Lifecycle); err != nil {
 				return err
 			}
 		}
@@ -161,6 +146,33 @@ func (t *writeTx) TrashDocuments(project, after string, limit int) ([]domain.Tra
 		out = append(out, d)
 	}
 	return out, rows.Err()
+}
+
+func (t *writeTx) cancelDocumentWork(documentID, lifecycle string) error {
+	rows, err := t.tx.QueryContext(t.ctx, sourceJobDependencies+`SELECT job_id FROM derived_work WHERE version_id IN (SELECT version_id FROM document_versions WHERE document_id=?) UNION SELECT job_id FROM import_intents WHERE json_extract(value,'$.DocumentID')=? UNION SELECT job_id FROM jobs WHERE kind IN ('generation','question','maintenance') AND (json_extract(scope,'$.target.document_id')=? OR json_extract(scope,'$.target.version_id') IN (SELECT version_id FROM document_versions WHERE document_id=?)) UNION SELECT job_id FROM source_job_contexts WHERE version_id IN(SELECT version_id FROM document_versions WHERE document_id=?) UNION SELECT job_id FROM scan_runs WHERE json_extract(requested_scope,'$.document_id')=? OR json_extract(requested_scope,'$.version_id') IN (SELECT version_id FROM document_versions WHERE document_id=?)`, documentID, documentID, documentID, documentID, documentID, documentID, documentID)
+	if err != nil {
+		return err
+	}
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if _, err = t.CancelJob(id); err != nil {
+			return err
+		}
+	}
+	return t.fenceScanDocument(documentID, lifecycle)
 }
 
 func (t *writeTx) fenceScanDocument(documentID, lifecycle string) error {

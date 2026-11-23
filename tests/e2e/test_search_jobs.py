@@ -58,7 +58,24 @@ def test_search_jobs_public_progress_restart_and_original_bytes(product, owner, 
     resumed = product.data("GET", "/api/v1/jobs/" + running["job_id"], client=owner)
     assert resumed["attempt_generation"] > running["attempt_generation"]
     assert int(resumed["result"]["pages_done"]) >= int(running["result"]["pages_done"])
-    final = product.job(owner, running["job_id"], timeout=90)
+    completed = None
+    resume_deadline = time.monotonic() + 90
+    while time.monotonic() < resume_deadline:
+        probe = product.data("GET", "/api/v1/jobs/" + running["job_id"], client=owner)
+        state = probe["state"]
+        if state == "completed":
+            completed = probe
+            break
+        if state in {"failed", "cancelled"}:
+            raise AssertionError(f"resumed search job ended {state}: {probe}")
+        assert state in {"interrupted", "queued", "running"}, (
+            f"unexpected resumed search job state {state}: {probe}"
+        )
+        time.sleep(0.05)
+    assert completed is not None, f"timed out waiting for resumed search job {running['job_id']} to complete"
+    assert completed["job_id"] == running["job_id"]
+    assert completed["state"] == "completed"
+    final = completed["result"]
     assert_progress(final, version)
     assert final["pages_done"] == final["pages_total"] == "80"
     assert final["files_done"] == final["files_total"] == "81"

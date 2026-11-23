@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,6 +29,7 @@ var _ = It("GCLI05 draft CLI retains whole replacement, exact validators and phy
 	var patches atomic.Int32
 	daemon := startGenerationCLIApplication(t, s, false, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer GinkgoRecover()
 			if r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/api/v1/drafts/") {
 				patches.Add(1)
 			}
@@ -36,7 +38,7 @@ var _ = It("GCLI05 draft CLI retains whole replacement, exact validators and phy
 				// then close the actual client TCP connection before writing its response.
 				captured := httptest.NewRecorder()
 				next.ServeHTTP(captured, r)
-				Expect(captured.Code).To(Equal(200))
+				Expect(captured.Code).To(Equal(200), "first draft replace PATCH failed: status=%d body=%s ctxErr=%v", captured.Code, strings.TrimSpace(captured.Body.String()), r.Context().Err())
 				conn, _, e := w.(http.Hijacker).Hijack()
 				Expect(e).NotTo(HaveOccurred())
 				Expect(conn.Close()).To(Succeed())
@@ -79,7 +81,7 @@ var _ = It("GCLI05 draft CLI retains whole replacement, exact validators and phy
 	Expect(os.WriteFile(filepath.Join(tree, "attachment.bin"), []byte{0, 255, 1, 3}, 0600)).To(Succeed())
 	Expect(os.Symlink("nested/next.html", filepath.Join(tree, "alias.html"))).To(Succeed())
 	key, _ := service.NewID()
-	cli(t, 0, append([]string{"drafts", "replace", id, "--input", tree, "--operation-id", key}, flags...)...)
+	cliTimeout(t, 25*time.Second, 0, append([]string{"drafts", "replace", id, "--input", tree, "--operation-id", key}, flags...)...)
 	Expect(dropped.Load()).To(BeTrue())
 	var after importer.DraftView
 	_, e = api.JSON(ctx, "GET", "/api/v1/drafts/"+id, "", nil, &after)

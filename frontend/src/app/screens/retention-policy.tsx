@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { ShellController } from "../../client/controller.ts";
-import type { ConfigurationPlanView, ConfigurationView } from "../../client/types.ts";
+import type { PendingClockReconcile, ShellController } from "../../client/controller.ts";
+import type {
+  ConfigurationPlanView,
+  ConfigurationView,
+  RetentionAuditEntry,
+  RetentionClockReconcileResult,
+  RetentionEligibilityReport,
+} from "../../client/types.ts";
 import { ApiError, StaleResponseError } from "../../client/types.ts";
 import { PendingSourceWriteError, reconcileSourceWrite } from "../../client/source-operations.ts";
 import { resolveWriteIntent } from "../../client/source-write-intents.ts";
@@ -8,7 +14,9 @@ import type { ConfigurationIntent } from "../../client/source-write-intents.ts";
 import { navigate } from "../router.tsx";
 import { useReviewInvalidation } from "./review-refresh.ts";
 import {
+  PROTECTED_TREE_LABELS,
   RETENTION_CATEGORIES,
+  retentionExecutionOverview,
   retentionPolicyChanges,
   retentionPolicyDraft,
   retentionPolicyDraftFromPlan,
@@ -23,8 +31,23 @@ const CATEGORY_LABELS: Record<RetentionCategory, string> = {
   diagnostic_data: "진단 데이터 보관 기간 (diagnostic_data)",
 };
 
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 export function RetentionPolicySettings({ controller }: { controller: ShellController }) {
   const [view, setView] = useState<ConfigurationView | null>(null);
+  const [eligibility, setEligibility] = useState<RetentionEligibilityReport | null>(null);
+  const [eligibilityError, setEligibilityError] = useState<string | null>(null);
+  const [eligibilityStale, setEligibilityStale] = useState(false);
+  const [auditEntries, setAuditEntries] = useState<RetentionAuditEntry[] | null>(null);
+  const [auditError, setAuditError] = useState<string | null>(null);
+  const [auditStale, setAuditStale] = useState(false);
+  const [clockConfirm, setClockConfirm] = useState(false);
+  const [clockBusy, setClockBusy] = useState(false);
+  const [clockMessage, setClockMessage] = useState<string | null>(null);
+  const [clockError, setClockError] = useState<string | null>(null);
+  const [pendingClock, setPendingClock] = useState<PendingClockReconcile | null>(() => controller.pendingClockReconcile());
   const [draft, setDraft] = useState<RetentionPolicyDraft | null>(null);
   const [dirty, setDirty] = useState(false);
   const [plan, setPlan] = useState<ConfigurationPlanView | null>(null);
@@ -34,6 +57,7 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
   const [pending, setPending] = useState(false);
 
   const generation = useRef(0);
+  const clockGeneration = useRef(0);
   const mounted = useRef(true);
   const key = "retention:library";
   const intents = controller.sourceWriteIntents();
@@ -47,36 +71,70 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     setIssue(null);
     try {
       controller.requireVerifiedDispatch(auth);
-      const v = await controller.client.configurationView();
+      const [viewRes, eligRes, auditRes] = await Promise.allSettled([
+        controller.client.configurationView(),
+        controller.client.retentionEligibility
+          ? controller.client.retentionEligibility()
+          : Promise.reject(new Error("retentionEligibility unavailable")),
+        controller.client.retentionAudit
+          ? controller.client.retentionAudit({ limit: 20 })
+          : Promise.reject(new Error("retentionAudit unavailable")),
+      ]);
       controller.requireVerifiedDispatch(auth);
       if (!mounted.current || own !== generation.current) return;
-      const existingIntent = !resetDraft ? intents.configurations.get(key) : undefined;
-      setView(v);
-      if (existingIntent) {
-        setPending(true);
-        setPlan(null);
-        setConfirmed(false);
-        if (existingIntent.draft) {
-          setDraft(structuredClone(existingIntent.draft as RetentionPolicyDraft));
-          setDirty(true);
-        } else if (existingIntent.plan) {
-          setDraft(retentionPolicyDraftFromPlan(v, existingIntent.plan));
-          setDirty(true);
-        } else if (draft === null) {
-          setDraft(retentionPolicyDraft(v));
-        }
+
+      if (viewRes.status === "rejected") {
+        setIssue(errorText(viewRes.reason));
       } else {
-        setPlan(null);
-        setConfirmed(false);
-        if (resetDraft || draft === null || !dirty) {
-          setDraft(retentionPolicyDraft(v));
-          if (resetDraft) setDirty(false);
+        const v = viewRes.value;
+        const existingIntent = !resetDraft ? intents.configurations.get(key) : undefined;
+        setView(v);
+        if (existingIntent) {
+          setPending(true);
+          setPlan(null);
+          setConfirmed(false);
+          if (existingIntent.draft) {
+            setDraft(structuredClone(existingIntent.draft as RetentionPolicyDraft));
+            setDirty(true);
+          } else if (existingIntent.plan) {
+            setDraft(retentionPolicyDraftFromPlan(v, existingIntent.plan));
+            setDirty(true);
+          } else if (draft === null) {
+            setDraft(retentionPolicyDraft(v));
+          }
+        } else {
+          setPlan(null);
+          setConfirmed(false);
+          if (resetDraft || draft === null || !dirty) {
+            setDraft(retentionPolicyDraft(v));
+            if (resetDraft) setDirty(false);
+          }
+          setPending(false);
         }
-        setPending(false);
       }
+
+      if (eligRes.status === "fulfilled") {
+        setEligibility(eligRes.value);
+        setEligibilityError(null);
+        setEligibilityStale(false);
+      } else {
+        setEligibilityError(`보관 실행 현황을 불러오지 못했습니다: ${errorText(eligRes.reason)}`);
+        setEligibilityStale((prev) => prev || eligibility !== null);
+      }
+
+      if (auditRes.status === "fulfilled") {
+        setAuditEntries(auditRes.value.items ?? []);
+        setAuditError(null);
+        setAuditStale(false);
+      } else {
+        setAuditError(`보관 감사 기록을 불러오지 못했습니다: ${errorText(auditRes.reason)}`);
+        setAuditStale((prev) => prev || auditEntries !== null);
+      }
+
+      setPendingClock(controller.pendingClockReconcile());
     } catch (e) {
       if (mounted.current && own === generation.current) {
-        setIssue(e instanceof Error ? e.message : String(e));
+        setIssue(errorText(e));
       }
     } finally {
       if (mounted.current && own === generation.current) setBusy(false);
@@ -89,7 +147,18 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     const off = controller.subscribe(() => {
       if (controller.state.phase !== "verified") {
         generation.current++;
+        clockGeneration.current++;
         setView(null);
+        setEligibility(null);
+        setEligibilityError(null);
+        setEligibilityStale(false);
+        setAuditEntries(null);
+        setAuditError(null);
+        setAuditStale(false);
+        setClockConfirm(false);
+        setClockBusy(false);
+        setClockError(null);
+        setPendingClock(null);
         setPlan(null);
         setConfirmed(false);
         setBusy(false);
@@ -98,6 +167,7 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     return () => {
       mounted.current = false;
       generation.current++;
+      clockGeneration.current++;
       off();
     };
   }, [controller]);
@@ -106,29 +176,59 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     controller,
     verified,
     async (ev) => {
-      if (busy || intents.configurations.has(key)) return;
+      if (busy || clockBusy || intents.configurations.has(key)) return;
       const auth = controller.captureDispatchAuthority();
       const readGen = ev?.readGeneration ?? controller.readGeneration;
       const own = ++generation.current;
       try {
-        const v = await controller.passiveClient.configurationView();
+        const [viewRes, eligRes, auditRes] = await Promise.allSettled([
+          controller.passiveClient.configurationView(),
+          controller.passiveClient.retentionEligibility
+            ? controller.passiveClient.retentionEligibility()
+            : Promise.reject(new Error("retentionEligibility unavailable")),
+          controller.passiveClient.retentionAudit
+            ? controller.passiveClient.retentionAudit({ limit: 20 })
+            : Promise.reject(new Error("retentionAudit unavailable")),
+        ]);
         if (!mounted.current || !controller.isCurrentReadAuthority(auth, readGen)) return;
         if (own !== generation.current) {
           if (ev?.resync) throw new StaleResponseError();
           return;
         }
-        setView(v);
-        if (!dirty && !plan) {
-          setDraft(retentionPolicyDraft(v));
+        if (viewRes.status === "fulfilled") {
+          const v = viewRes.value;
+          setView(v);
+          if (!dirty && !plan) {
+            setDraft(retentionPolicyDraft(v));
+          }
+        } else {
+          setIssue(errorText(viewRes.reason));
+          if (ev?.resync) throw viewRes.reason;
+        }
+        if (eligRes.status === "fulfilled") {
+          setEligibility(eligRes.value);
+          setEligibilityError(null);
+          setEligibilityStale(false);
+        } else {
+          setEligibilityError(`보관 실행 현황 갱신에 실패했습니다: ${errorText(eligRes.reason)}`);
+          setEligibilityStale(true);
+        }
+        if (auditRes.status === "fulfilled") {
+          setAuditEntries(auditRes.value.items ?? []);
+          setAuditError(null);
+          setAuditStale(false);
+        } else {
+          setAuditError(`보관 감사 기록 갱신에 실패했습니다: ${errorText(auditRes.reason)}`);
+          setAuditStale(true);
         }
       } catch (e) {
         if (mounted.current && own === generation.current && controller.isCurrentReadAuthority(auth, readGen)) {
-          setIssue(e instanceof Error ? e.message : String(e));
+          setIssue(errorText(e));
         }
         if (ev?.resync) throw e;
       }
     },
-    () => busy,
+    () => busy || clockBusy,
   );
 
   function edit(next: RetentionPolicyDraft) {
@@ -153,7 +253,7 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
       e instanceof ApiError && (e.status === 409 || e.status === 412)
         ? "구성이 변경되었습니다. 로컬 입력은 유지됩니다. 현재 구성을 읽고 새 미리보기를 만드세요. "
         : "";
-    setIssue(prefix + (e instanceof Error ? e.message : String(e)));
+    setIssue(prefix + errorText(e));
   }
 
   async function preview() {
@@ -162,7 +262,7 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     try {
       changes = retentionPolicyChanges(draft);
     } catch (e) {
-      setIssue(e instanceof Error ? e.message : String(e));
+      setIssue(errorText(e));
       return;
     }
     const own = ++generation.current;
@@ -282,6 +382,111 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     }
   }
 
+  function applyReconcileResult(res: RetentionClockReconcileResult) {
+    controller.setPendingClockReconcile(null);
+    setPendingClock(null);
+    setClockConfirm(false);
+    setClockError(null);
+    setClockMessage(
+      `시계 이상 확인 완료 (정리된 일시 중지 작업: ${res.disposed_runs}건, 리비전 ${res.config_revision})`,
+    );
+  }
+
+  async function reconcileClock() {
+    if (
+      !view ||
+      !clockConfirm ||
+      clockBusy ||
+      busy ||
+      !verified ||
+      pendingClock !== null ||
+      overview?.pauseReason === "recovery_hold_pending_review" ||
+      !controller.client.retentionReconcileClock
+    ) {
+      return;
+    }
+    const clockOwn = ++clockGeneration.current;
+    const auth = controller.captureDispatchAuthority();
+    const record: PendingClockReconcile = {
+      operationId: crypto.randomUUID(),
+      expectedConfigRevision: view.config_revision,
+      anomalyDetectedAt: overview?.clockDetectedAt ?? "",
+      anomalyReason: overview?.clockReason ?? "",
+    };
+    setClockBusy(true);
+    setClockError(null);
+    setClockMessage(null);
+    let needsReload = false;
+    try {
+      controller.requireVerifiedDispatch(auth);
+      const res = await controller.client.retentionReconcileClock(
+        { expected_config_revision: record.expectedConfigRevision, confirmed: true },
+        record.operationId,
+      );
+      controller.requireVerifiedDispatch(auth);
+      if (mounted.current && clockOwn === clockGeneration.current) {
+        applyReconcileResult(res);
+        needsReload = true;
+      }
+    } catch (e) {
+      if (mounted.current && clockOwn === clockGeneration.current) {
+        if (e instanceof PendingSourceWriteError || e instanceof StaleResponseError) {
+          controller.setPendingClockReconcile(record);
+          setPendingClock(record);
+          setClockError("시계 이상 확인 요청의 응답을 확인하지 못했습니다. 새 요청을 보내지 말고 동일 요청 결과를 확인하세요.");
+        } else {
+          setClockError(errorText(e));
+        }
+      }
+    } finally {
+      if (mounted.current && clockOwn === clockGeneration.current) {
+        setClockBusy(false);
+      }
+    }
+    if (needsReload && mounted.current && clockOwn === clockGeneration.current) {
+      await load(false);
+    }
+  }
+
+  async function recoverClockReconcile() {
+    const record = controller.pendingClockReconcile() ?? pendingClock;
+    if (!record || clockBusy || busy || !verified) return;
+    const clockOwn = ++clockGeneration.current;
+    const auth = controller.captureDispatchAuthority();
+    setClockBusy(true);
+    setClockError(null);
+    let needsReload = false;
+    try {
+      controller.requireVerifiedDispatch(auth);
+      const recovered = (await reconcileSourceWrite(record.operationId, (id) =>
+        controller.client.operation(id),
+      )) as RetentionClockReconcileResult;
+      controller.requireVerifiedDispatch(auth);
+      if (mounted.current && clockOwn === clockGeneration.current) {
+        applyReconcileResult(recovered);
+        needsReload = true;
+      }
+    } catch (e) {
+      if (mounted.current && clockOwn === clockGeneration.current) {
+        if (e instanceof PendingSourceWriteError || e instanceof StaleResponseError) {
+          setClockError("이전 시계 이상 확인 요청이 아직 확정되지 않았습니다. 잠시 후 동일 요청 결과를 다시 확인하세요.");
+        } else {
+          controller.setPendingClockReconcile(null);
+          setPendingClock(null);
+          setClockConfirm(false);
+          setClockError(`이전 시계 이상 확인 요청이 실패했습니다: ${errorText(e)}`);
+        }
+      }
+    } finally {
+      if (mounted.current && clockOwn === clockGeneration.current) {
+        setClockBusy(false);
+      }
+    }
+    if (needsReload && mounted.current && clockOwn === clockGeneration.current) {
+      await load(false);
+    }
+  }
+
   let summary = null;
   if (view && draft) {
     try {
@@ -290,6 +495,13 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
       summary = null;
     }
   }
+  const overview = retentionExecutionOverview(eligibility);
+  const recoveryHoldActive = overview?.pauseReason === "recovery_hold_pending_review";
+  const pendingClockAnomalyMismatch =
+    pendingClock !== null &&
+    Boolean(overview?.clockDetectedAt) &&
+    Boolean(pendingClock.anomalyDetectedAt) &&
+    overview?.clockDetectedAt !== pendingClock.anomalyDetectedAt;
 
   return (
     <section className="panel" aria-label="보관 및 자동 삭제 정책" data-retention-policy>
@@ -312,7 +524,7 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
         <button
           type="button"
           data-testid="retention-reload-button"
-          disabled={busy || !verified || pending}
+          disabled={busy || clockBusy || !verified || pending}
           onClick={() => void load()}
         >
           현재 구성 다시 읽기 (입력 유지)
@@ -420,6 +632,189 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
             동일 요청 결과 확인
           </button>
         </div>
+      )}
+
+      {(overview || eligibilityError || auditError || clockMessage || clockError || pendingClock) && (
+        <section aria-label="보관 실행 현황" data-testid="retention-execution-panel">
+          <h2>보관 실행 현황 및 보호 트리</h2>
+
+          {eligibilityError && (
+            <div role="alert" data-testid="retention-eligibility-error">
+              <p>
+                {eligibilityError}
+                {eligibilityStale ? " (아래 표시된 값은 이전 확인 스냅샷입니다.)" : ""}
+              </p>
+            </div>
+          )}
+
+          {overview && (
+            <>
+              <dl data-testid="retention-status-summary">
+                <dt>실행 상태</dt>
+                <dd data-testid="retention-execution-mode">{overview.modeLabel}</dd>
+                <dt>활성 작업</dt>
+                <dd data-testid="retention-active-job">
+                  {overview.activeJobId
+                    ? `${overview.activeJobId} (${overview.activeJobState ?? "unknown"}${overview.activeJobPauseReason ? ` · ${overview.activeJobPauseReason}` : ""})`
+                    : "없음"}
+                </dd>
+                <dt>마지막 평가 시각</dt>
+                <dd data-testid="retention-last-evaluated">{overview.lastEvaluatedAt ?? "아직 평가되지 않음"}</dd>
+                <dt>진행 중인 백업 정리 / 확인 필요</dt>
+                <dd data-testid="retention-backup-retirement-counts">
+                  진행 중 {overview.committedRetirementsPending}건 · 확인 필요 {overview.retirementUnavailableCount}건
+                </dd>
+                <dt>무기한 보호 트리 (indefinite_protected)</dt>
+                <dd data-testid="retention-protected-trees-count">{overview.protectedTreesCount}개</dd>
+              </dl>
+
+              {overview.clockPaused && (
+                <div role="alert" data-testid="retention-clock-anomaly-panel">
+                  <h3>시계 이상 감지로 자동 영구 삭제 일시 중지됨</h3>
+                  <p data-testid="retention-clock-anomaly-reason">
+                    사유: {overview.clockReason ?? "clock_anomaly"} ({overview.clockFromAt ?? "?"} → {overview.clockToAt ?? "?"})
+                  </p>
+                  {recoveryHoldActive && (
+                    <p data-testid="retention-clock-recovery-hold-note">
+                      복원 검토 보류(<code>recovery_hold_pending_review</code>)가 활성 상태이므로 복원 검토 완료 전에는 시계 재개를 확정할 수 없습니다.
+                    </p>
+                  )}
+                  <label className="choice">
+                    <input
+                      type="checkbox"
+                      data-testid="retention-clock-reconcile-confirm"
+                      checked={clockConfirm}
+                      disabled={clockBusy || busy || !verified || recoveryHoldActive || pendingClock !== null}
+                      onChange={(e) => setClockConfirm(e.target.checked)}
+                    />
+                    <span>호스트 시계를 확인했으며 일시 중지된 보관 작업을 종료하고 시계 기준을 재설정합니다</span>
+                  </label>
+                  <div className="form-row">
+                    <button
+                      type="button"
+                      data-testid="retention-clock-reconcile-button"
+                      disabled={!clockConfirm || clockBusy || busy || !verified || recoveryHoldActive || pendingClock !== null}
+                      onClick={() => void reconcileClock()}
+                    >
+                      시계 이상 확인 및 재개 준비
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {pendingClock && (
+                <div role="status" data-testid="retention-clock-pending-panel">
+                  <p>
+                    이전 시계 이상 확인 요청(<code>{pendingClock.operationId}</code>)의 결과를 확인해야 합니다.
+                    {pendingClockAnomalyMismatch
+                      ? " 현재 감지된 시계 이상 시각이 이전 요청과 다르므로 결과 확인 후 새 이상을 별도로 검토하세요."
+                      : ""}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="retention-clock-recover-button"
+                    disabled={clockBusy || busy || !verified}
+                    onClick={() => void recoverClockReconcile()}
+                  >
+                    동일 시계 확인 요청 결과 확인
+                  </button>
+                </div>
+              )}
+
+              {clockError && (
+                <p role="alert" data-testid="retention-clock-reconcile-error">
+                  {clockError}
+                </p>
+              )}
+
+              {clockMessage && (
+                <p role="status" data-testid="retention-clock-reconcile-status">
+                  {clockMessage}
+                </p>
+              )}
+
+              <div data-testid="retention-eligibility-panel">
+                <h3>범주별 만료 및 보호 현황</h3>
+                <p className="hint">
+                  <code>backups</code> 만료 대상 수는 디스크 수탁·폴백 검증 전 연령·상태 후보이며, 최신 검증 백업 1개는 폴백으로 예약됩니다.
+                </p>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>범주</th>
+                      <th>설정 기간</th>
+                      <th>승인 여부</th>
+                      <th>만료 대상</th>
+                      <th>보호됨</th>
+                      <th>미도래/제외</th>
+                      <th>확인 필요</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {overview.categories.map((cat) => (
+                      <tr key={cat.category} data-testid={`retention-eligibility-row-${cat.category}`}>
+                        <td><code>{cat.category}</code></td>
+                        <td>{cat.configured_duration}</td>
+                        <td>{cat.authorized ? "승인됨" : `차단 (${cat.blocked_reason ?? "disabled"})`}</td>
+                        <td>{cat.eligible_count}</td>
+                        <td>{cat.protected_count}</td>
+                        <td>{cat.ineligible_count}</td>
+                        <td>{cat.reconciliation_count}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {eligibility && eligibility.unavailable_retirements.length > 0 && (
+                <div data-testid="retention-unavailable-retirements">
+                  <h3>수동 확인이 필요한 백업 세트</h3>
+                  <ul>
+                    {eligibility.unavailable_retirements.map((item) => (
+                      <li key={item.set_id}>
+                        <code>{item.set_id}</code> · {item.stage} · {item.disposition} ({item.reason})
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div data-testid="retention-protected-trees">
+                <h3>무기한 보호 트리 (자동 삭제 제외)</h3>
+                <ul>
+                  {overview.protectedTreeClasses.map((cls) => (
+                    <li key={cls.class} data-testid={`retention-protected-class-${cls.class}`}>
+                      {PROTECTED_TREE_LABELS[cls.class] ?? cls.class}: <strong>{cls.count}</strong>개 (<code>{cls.policy}</code>)
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>
+          )}
+
+          <div data-testid="retention-audit-panel">
+            <h3>최근 보관 감사 기록</h3>
+            {auditError && (
+              <p role="alert" data-testid="retention-audit-error">
+                {auditError}
+                {auditStale ? " (아래 목록은 이전 확인 스냅샷입니다.)" : ""}
+              </p>
+            )}
+            {auditEntries === null ? (
+              !auditError && <p data-testid="retention-audit-loading">보관 감사 기록을 불러오는 중입니다.</p>
+            ) : auditEntries.length === 0 ? (
+              <p data-testid="retention-audit-empty">아직 기록된 보관 실행 감사 내역이 없습니다.</p>
+            ) : (
+              <ul>
+                {auditEntries.map((entry) => (
+                  <li key={entry.audit_id} data-testid="retention-audit-item">
+                    <code>{entry.created_at}</code> · <code>{entry.category}</code> · {entry.target_kind} <code>{entry.target_id}</code> · <strong>{entry.outcome}</strong> ({entry.reason}) [rev {entry.run_config_revision}]
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </section>
       )}
 
       <nav aria-label="다른 설정" className="form-row">

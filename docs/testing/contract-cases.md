@@ -32,3 +32,11 @@ The initial implementation/proof owner is mandatory at the owning feature. Early
 Use [fixtures](fixtures.md) for deterministic data and focused host-boundary examples and [knowledge quality](knowledge-quality.md) for real-source claim support, reader tasks and semantic maintenance. A syntactically valid citation is not semantic proof. Keep bounded partial contributions visible and use only not_run/pass/fail/blocked for evidence status; needs-rework is a fail reason, not another status; required host/session, data-integrity and exact-source failures cannot be averaged into a passing quality score. Allowed networking and unselected platforms are not failures under this baseline.
 
 Record initial proof and every relevant release regression with exact source/toolchain/html_js_v1/device and actual expected/observed results in [task evidence](../templates/task-evidence.md). The owning Tasks and linked experiment records carry current results; this catalog does not independently pass a gate.
+
+
+`TASK-009-05` repeats `X10`, `X13`, and `X14` for explicitly enabled retention
+execution at SQLite schema revision 29 (guarded backup retirement custody,
+last-verified fallback preservation, cross-profile export overlap guards,
+restored sweep non-revival, and four `indefinite_protected` authoring/recovery
+tree classes); see [retention execution evidence](retention-execution.md) for
+executed candidate scope and unexecuted Coordinator gates.

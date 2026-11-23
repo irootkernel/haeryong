@@ -1417,3 +1417,39 @@ Current `POST /imports` accepts optional `document.purpose` through its existing
 ## Running-job policy audit and stop-fenced resume controls (TASK-009-04)
 
 `GET /api/v1/jobs/{id}` (`result` for `job.kind = "scan"`) and `GET /api/v1/jobs/{id}/maintenance-report` (`run_snapshot`) project optional `policy_audit` (`scan_policy_audit`) when a running scan evaluates a changed `config_revision`, `permissions_revisions`, or narrowed action-category policy (`ResolveCurrentScanPolicy(captured, current)`). When a scan job is stop-fenced (`cancel_requested = true` or `result.semantic.reason` in `"authority_revoked"` | `"cancelled"`), `POST /api/v1/jobs/{id}/resume` and the shared `/maintenance/jobs/{id}` controls permit only `decision = "reconcile_only"` to settle uncertain external attempts (`outcome_unknown`) without new provider dispatch. See [running-job restriction evidence](../testing/running-job-restrictions.md).
+
+
+## Retention execution, eligibility, audit and clock reconciliation (TASK-009-05)
+
+Owner-authenticated HTTP endpoints expose retention execution state and explicit
+clock reconciliation while denying workflow/non-owner credentials (`403` / `404`):
+
+- `GET`/`HEAD /api/v1/status` adds the `retention` object reporting
+  `available`, `auto_purge_enabled`, `owner_confirmed`, `confirmation_reason`,
+  `config_revision`, `paused`, `pause_reason`, `clock`, `active_job_id`,
+  `active_job_state`, `active_job_pause_reason`, `last_run_job_id`,
+  `last_evaluated_at`, `committed_retirements_pending`,
+  `retirement_unavailable_count`, `protected_trees_count`, and `categories`.
+- `GET`/`HEAD /api/v1/retention/eligibility` (owner-only, `Haeryong-Passive-Read: 1`
+  supported, rejecting any query parameters with `400 INVALID_REQUEST`) returns
+  the current retention status, per-category counts/blockers for `trash`,
+  `backups` (age-and-state candidacy prior to disk custody/fallback
+  verification, reserving the newest owned verified backup as
+  `last_verified_backup`), `completed_job_detail`, and `diagnostic_data`
+  (counting both contiguous `events` prefixes and eligible `retention_audit`
+  rows under the shared `classifyRetentionAuditRow` rules), pathless
+  `protected_trees` (`policy: "indefinite_protected"` across all four
+  authoring/recovery tree classes), and any `unavailable_retirements` requiring
+  manual owner inspection.
+- `GET`/`HEAD /api/v1/retention/audit` (owner-only, `Haeryong-Passive-Read: 1`
+  supported) accepts only optional `category`, `job_id`, `cursor`, and `limit`
+  (`1..256`), returning newest-first `{items, next_cursor}` audit records with
+  exact `run_config_revision`.
+- `POST /api/v1/retention/reconcile-clock` requires a non-empty
+  `Idempotency-Key` header (`428 PRECONDITION_REQUIRED` when absent) and closed
+  JSON body `{"expected_config_revision": N, "confirmed": true}`, clearing
+  `clock_anomaly_paused`, disposing clock-paused sweeps to `cancelled`,
+  returning the closed `retention_reconcile_clock_result` payload
+  (`{reconciled, was_paused, config_revision, reconciled_at, reconciled_by, clock_paused, disposed_runs, operation_id}`),
+  and replaying identically through `operation_receipts`. See
+  [retention execution evidence](../testing/retention-execution.md).

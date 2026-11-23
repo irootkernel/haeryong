@@ -5,6 +5,7 @@ package work
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -19,13 +20,14 @@ type Maintenance interface {
 	Sweep(context.Context) (bool, error)
 }
 type Dispatcher struct {
-	Store    app.Store
-	Imports  Processor
-	Derived  Maintenance
-	Purge    *Purger
-	Copies   Processor
-	Provider Processor
-	Scans    Processor
+	Store     app.Store
+	Imports   Processor
+	Derived   Maintenance
+	Purge     *Purger
+	Retention Processor
+	Copies    Processor
+	Provider  Processor
+	Scans     Processor
 }
 
 func (d Dispatcher) Run(ctx context.Context) (result error) {
@@ -55,6 +57,19 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 	})
 	if schedulePhases != nil {
 		defer func() { result = errors.Join(result, schedulePhases.StopSchedules()) }()
+	}
+	retentionPhases, _ := d.Retention.(interface {
+		PollRetention(context.Context) error
+		PollCommittedRetirements(context.Context) error
+		StopRetention() error
+	})
+	retentionScheduler, _ := d.Retention.(interface {
+		ScheduleRetention(context.Context, string) error
+		ScheduleCommittedRetirements(context.Context) error
+		ScheduleRetentionPoll(context.Context) error
+	})
+	if retentionPhases != nil {
+		defer func() { result = errors.Join(result, retentionPhases.StopRetention()) }()
 	}
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
@@ -92,6 +107,21 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 				return err
 			}
 		}
+		if retentionPhases != nil {
+			if retentionScheduler != nil {
+				if err := retentionScheduler.ScheduleCommittedRetirements(ctx); err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+					return err
+				}
+			} else if err := retentionPhases.PollCommittedRetirements(ctx); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return err
+			}
+		}
 		if !swept && d.Derived != nil {
 			var err error
 			swept, err = d.Derived.Sweep(ctx)
@@ -122,8 +152,19 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 				}
 			} else if (j.Kind == "backup" || j.Kind == "export") && d.Copies != nil {
 				_ = d.Copies.Process(ctx, j.ID)
-			} else if j.Kind == "lifecycle" && d.Purge != nil {
-				_ = d.Purge.Process(ctx, j.ID)
+			} else if j.Kind == "lifecycle" {
+				var lScope struct {
+					LifecycleKind string `json:"lifecycle_kind"`
+				}
+				if json.Unmarshal(j.Scope, &lScope) == nil && lScope.LifecycleKind == "retention_sweep" {
+					if retentionScheduler != nil {
+						_ = retentionScheduler.ScheduleRetention(ctx, j.ID)
+					} else if d.Retention != nil {
+						_ = d.Retention.Process(ctx, j.ID)
+					}
+				} else if d.Purge != nil {
+					_ = d.Purge.Process(ctx, j.ID)
+				}
 			} else if j.Kind == "derived_index" {
 				if d.Derived != nil {
 					_ = d.Derived.Process(ctx, j.ID)
@@ -134,6 +175,23 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 				}
 			} else {
 				_ = d.Imports.Process(ctx, j.ID)
+			}
+		}
+		// Schedule retention admission polling AFTER dispatching any already-queued
+		// retention_sweep job so polling never starves ScheduleRetention on activeTurn.
+		if retentionPhases != nil {
+			if retentionScheduler != nil {
+				if err := retentionScheduler.ScheduleRetentionPoll(ctx); err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
+					return err
+				}
+			} else if err := retentionPhases.PollRetention(ctx); err != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return err
 			}
 		}
 		select {

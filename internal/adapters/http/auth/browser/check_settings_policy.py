@@ -177,6 +177,10 @@ try:
     rev_seeded = seed_commit["config_revision"]
 
     product.stop()
+    # Seed one real restore-prior protected tree directory so live retention eligibility reports non-zero protected trees.
+    prior_tree = product.data_dir / ".restore-browser-seed.prior"
+    prior_tree.mkdir(mode=0o700, exist_ok=True)
+    (prior_tree / "marker").write_text("protected restore prior marker\n", encoding="utf-8")
     db_path = product.data_dir / "storage" / "library.sqlite"
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -188,13 +192,114 @@ try:
              WHERE schedule_key = 'library'
             """
         )
+        # Controlled-seeded genuine backend-held retention clock pause, paused retention run,
+        # retirement_unavailable copy_set, and audit row so Chrome reads real daemon state with zero GET mocks.
+        lib_row = conn.execute("SELECT library_id, runtime_generation FROM libraries WHERE singleton = 1").fetchone()
+        owner_row = conn.execute("SELECT principal_id FROM auth_owner LIMIT 1").fetchone()
+        assert lib_row is not None and owner_row is not None
+        lib_id, rt_gen = lib_row[0], lib_row[1]
+        owner_id = owner_row[0]
+        paused_ret_job_id = "00000000-0000-4000-8000-000000000905"
+        unavail_set_id = "00000000-0000-4000-8000-00000000b001"
+        unavail_job_id = "00000000-0000-4000-8000-00000000b002"
+        conn.execute(
+            """
+            INSERT INTO retention_state(
+                singleton,last_observed_wall_at,clock_anomaly_paused,clock_anomaly_reason,
+                clock_anomaly_from_at,clock_anomaly_to_at,clock_anomaly_detected_at,
+                clock_reconciled_at,clock_reconciled_by,last_evaluated_at,last_run_job_id,
+                last_config_revision,updated_at
+            )
+            VALUES(1,'',1,'suspected_forward_clock_jump','2026-11-20T10:00:00Z','2026-11-20T12:00:00Z','2026-11-20T12:00:00Z','','','',?,?,'2026-11-20T12:00:00Z')
+            ON CONFLICT(singleton) DO UPDATE SET
+                clock_anomaly_paused = excluded.clock_anomaly_paused,
+                clock_anomaly_reason = excluded.clock_anomaly_reason,
+                clock_anomaly_from_at = excluded.clock_anomaly_from_at,
+                clock_anomaly_to_at = excluded.clock_anomaly_to_at,
+                clock_anomaly_detected_at = excluded.clock_anomaly_detected_at,
+                last_run_job_id = excluded.last_run_job_id,
+                last_config_revision = excluded.last_config_revision,
+                updated_at = excluded.updated_at
+            """,
+            (paused_ret_job_id, rev_seeded),
+        )
+        paused_ret_scope = json.dumps(
+            {
+                "lifecycle_kind": "retention_sweep",
+                "owner_id": owner_id,
+                "trigger_kind": "scheduled",
+                "config_revision": rev_seeded,
+            }
+        ).encode("utf-8")
+        conn.execute(
+            """
+            INSERT INTO jobs(job_id,kind,state,parent_id,upload_id,scope,config_revision,permissions_revisions,attempt_generation,cancel_requested,error,result,revision)
+            VALUES(?,'lifecycle','paused',NULL,NULL,?,?,?,1,0,'clock_anomaly_paused',?,1)
+            """,
+            (paused_ret_job_id, paused_ret_scope, rev_seeded, b'{}', b'{}'),
+        )
+        conn.execute(
+            """
+            INSERT INTO retention_runs(job_id,runtime_generation,config_revision,owner_id,trigger_kind,stage,active_slot,pause_reason,cursor_json,summary_json,started_at,updated_at,finished_at)
+            VALUES(?,?,?,?,'scheduled','trash',1,'clock_anomaly_paused',?,?,'2026-11-20T11:55:00Z','2026-11-20T12:00:00Z',NULL)
+            """,
+            (paused_ret_job_id, rt_gen, rev_seeded, owner_id, b'{}', b'{}'),
+        )
+        unavail_job_scope = json.dumps(
+            {
+                "principal_id": owner_id,
+                "copy_set_id": unavail_set_id,
+            }
+        ).encode("utf-8")
+        conn.execute(
+            """
+            INSERT INTO jobs(job_id,kind,state,parent_id,upload_id,scope,config_revision,permissions_revisions,attempt_generation,cancel_requested,error,result,revision,finished_at)
+            VALUES(?,'backup','completed',NULL,NULL,?,?,?,1,0,'',?,1,'2026-11-20T11:01:00Z')
+            """,
+            (unavail_job_id, unavail_job_scope, rev_seeded, b'{}', b'{}'),
+        )
+        unavail_val = json.dumps(
+            {
+                "ID": unavail_set_id,
+                "Kind": "backup",
+                "Stage": "retirement_unavailable",
+                "JobID": unavail_job_id,
+                "LibraryID": lib_id,
+                "OwnerID": owner_id,
+                "Runtime": rt_gen,
+                "CreatedAt": "2026-11-20T11:00:00Z",
+                "CompletedAt": "2026-11-20T11:01:00Z",
+                "retirement_last_error": "target_identity_mismatch",
+            }
+        ).encode("utf-8")
+        conn.execute(
+            "INSERT INTO copy_sets(set_id,kind,stage,job_id,value) VALUES(?,'backup','retirement_unavailable',?,?)",
+            (unavail_set_id, unavail_job_id, unavail_val),
+        )
+        conn.execute(
+            """
+            INSERT INTO retention_audit(audit_id,job_id,run_config_revision,category,target_kind,target_id,outcome,reason,detail_json,created_at)
+            VALUES('00000000-0000-4000-8000-00000000a001',?,?, 'clock','retention_state','clock','paused','suspected_forward_clock_jump',?,'2026-11-20T12:00:00Z')
+            """,
+            (paused_ret_job_id, rev_seeded, b'{}'),
+        )
         conn.commit()
+    conn.close()
     product.start()
 
     scheduled_job_id = None
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
-        st = product.data("GET", "/api/v1/status", client=owner)["scheduler"]
+        st_code, st_body, _ = product.request("GET", "/api/v1/status", client=owner)
+        if st_code != 200:
+            diag = {
+                "status": (st_code, st_body),
+                "config": product.request("GET", "/api/v1/configuration", client=owner)[:2],
+                "eligibility": product.request("GET", "/api/v1/retention/eligibility", client=owner)[:2],
+                "audit": product.request("GET", "/api/v1/retention/audit", client=owner)[:2],
+            }
+            raise AssertionError(f"GET /api/v1/status failed: {diag}")
+        st = st_body["data"]["scheduler"]
         if st.get("recent_coalesced"):
             scheduled_job_id = st["recent_coalesced"][0]["job_id"]
             job = product.data("GET", f"/api/v1/jobs/{scheduled_job_id}", client=owner)
@@ -248,6 +353,10 @@ try:
             observed = json.loads(json.dumps(observed).replace(owner["token"], "[redacted]"))
         proof.update(observed)
     assert fingerprints() == before, "inputs changed during observations"
+    post_ret_status = product.data("GET", "/api/v1/status", client=owner).get("retention") or {}
+    assert post_ret_status.get("clock", {}).get("paused") is False, (
+        f"Real backend retention clock pause was not reconciled: {post_ret_status}"
+    )
     proof["inputs_unchanged"] = True
     proof["input_sha256"] = hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()
     proof["binary_sha256"] = hashlib.sha256((work / "haeryong").read_bytes()).hexdigest()
@@ -256,7 +365,7 @@ try:
         and all(c.get("ok") for c in proof["cases"])
         and proof.get("failed_stage") is None
         and proof.get("error") is None
-        and len(proof.get("expected_negatives", [])) == 5
+        and len(proof.get("expected_negatives", [])) == 7
         and len(proof.get("unexpected_http", [])) == 0
         and len(proof.get("unexpected_errors", [])) == 0
     )

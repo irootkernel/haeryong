@@ -50,7 +50,7 @@ func (t *writeTx) CopyBackupStatus() (domain.BackupStatus, error) {
 				}
 				if stamp.After(complete) {
 					complete = stamp
-					out.LastComplete = &domain.BackupComplete{ID: set.ID, CompletedAt: set.CompletedAt, VerifiedAt: set.VerifiedAt, Age: max(0, int64(time.Since(stamp).Seconds()))}
+					out.LastComplete = &domain.BackupComplete{ID: set.ID, CompletedAt: set.CompletedAt, VerifiedAt: set.VerifiedAt, Age: max(0, int64(t.wallNow().Sub(stamp).Seconds()))}
 					out.Available = true
 					out.Reason = ""
 					if _, e = os.Stat(set.Directory); e != nil {

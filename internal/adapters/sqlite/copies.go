@@ -2,11 +2,13 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -57,6 +59,114 @@ func (t *writeTx) PutCopySet(v domain.CopySet) error {
 	}
 	return nil
 }
+func (t *writeTx) SetCopySetRetirement(v domain.CopySet, expectedStage string) error {
+	res, err := t.tx.ExecContext(t.ctx, `UPDATE copy_sets SET stage=?,value=? WHERE set_id=? AND stage=?`, v.Stage, jsonBytes(v), v.ID, expectedStage)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+const (
+	canonicalUTCNanoLayout                   = "2006-01-02T15:04:05.000000000Z"
+	dueCommittedBackupRetirementsEmptyNowSQL = `SELECT value FROM copy_sets WHERE kind='backup' AND stage IN ('expiring','retiring_custody') AND json_extract(value,'$.Runtime')=? AND json_extract(value,'$.LibraryID')=? AND json_extract(value,'$.OwnerID')=? AND ` + committedRetirementRetryKeyExpr + `<'~' ORDER BY ` + committedRetirementRetryKeyExpr + ` ASC, set_id ASC LIMIT ?`
+	dueCommittedBackupRetirementsSQL         = `SELECT value FROM copy_sets WHERE kind='backup' AND stage IN ('expiring','retiring_custody') AND json_extract(value,'$.Runtime')=? AND json_extract(value,'$.LibraryID')=? AND json_extract(value,'$.OwnerID')=? AND ` + committedRetirementRetryKeyExpr + `<=? ORDER BY ` + committedRetirementRetryKeyExpr + ` ASC, set_id ASC LIMIT ?`
+)
+
+// parseCanonicalUTCRetryAt accepts canonical UTC RFC3339 / RFC3339Nano
+// timestamps (YYYY-MM-DDTHH:MM:SSZ or YYYY-MM-DDTHH:MM:SS.<1..9 digits>Z)
+// matching committedRetirementRetryKeyExpr, rejecting non-UTC offsets,
+// non-canonical forms, and invalid calendar dates.
+func parseCanonicalUTCRetryAt(raw string) (time.Time, bool) {
+	if len(raw) < 20 || len(raw) > 30 || raw[len(raw)-1] != 'Z' || raw[10] != 'T' {
+		return time.Time{}, false
+	}
+	if len(raw) > 20 {
+		if raw[19] != '.' || len(raw) < 22 {
+			return time.Time{}, false
+		}
+		for i := 20; i < len(raw)-1; i++ {
+			if raw[i] < '0' || raw[i] > '9' {
+				return time.Time{}, false
+			}
+		}
+	}
+	ts, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return ts.UTC().Round(0), true
+}
+
+func (t *writeTx) DueCommittedBackupRetirements(now string, limit int) ([]domain.CopySet, error) {
+	hold, err := t.RecoveryHold()
+	if err != nil {
+		return nil, err
+	}
+	if hold != nil && hold.State != "reviewed" {
+		return nil, nil
+	}
+	lib, err := t.Library()
+	if err != nil {
+		return nil, err
+	}
+	auth, err := t.AuthState()
+	if err != nil {
+		return nil, err
+	}
+	var (
+		rows    *sql.Rows
+		nowTime time.Time
+	)
+	if now == "" {
+		rows, err = t.tx.QueryContext(t.ctx, dueCommittedBackupRetirementsEmptyNowSQL, lib.RuntimeGeneration, lib.ID, auth.OwnerID, batch(limit))
+	} else {
+		var ok bool
+		nowTime, ok = parseCanonicalUTCRetryAt(now)
+		if !ok {
+			return nil, errors.New("invalid retention retry timestamp")
+		}
+		nowKey := nowTime.Format(canonicalUTCNanoLayout)
+		rows, err = t.tx.QueryContext(t.ctx, dueCommittedBackupRetirementsSQL, lib.RuntimeGeneration, lib.ID, auth.OwnerID, nowKey, batch(limit))
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []domain.CopySet{}
+	for rows.Next() {
+		var raw []byte
+		var v domain.CopySet
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, err
+		}
+		if v.Runtime != lib.RuntimeGeneration || v.LibraryID != lib.ID || v.OwnerID != auth.OwnerID {
+			continue
+		}
+		if v.RetirementNextRetryAt != "" {
+			retryAt, ok := parseCanonicalUTCRetryAt(v.RetirementNextRetryAt)
+			if !ok {
+				continue
+			}
+			if now != "" && retryAt.After(nowTime) {
+				continue
+			}
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (t *writeTx) CopySets(kind, after string, limit int) ([]domain.CopySet, error) {
 	rows, e := t.tx.QueryContext(t.ctx, `SELECT value FROM copy_sets WHERE (?='' OR kind=?) AND set_id>? ORDER BY set_id LIMIT ?`, kind, kind, after, batch(limit))
 	if e != nil {

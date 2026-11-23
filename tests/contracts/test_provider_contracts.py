@@ -444,3 +444,79 @@ def test_scan_request_accepted_report_and_findings_page_shapes():
     ):
         with pytest.raises(c.ContractError):
             c.validate("finding_view", bad)
+
+
+def test_task0905_retention_status_reconcile_and_audit_contracts():
+    u1 = "11111111-1111-4111-8111-111111111111"
+    status_ret = {
+        "available": True,
+        "auto_purge_enabled": False,
+        "owner_confirmed": True,
+        "confirmation_reason": "auto_purge_disabled",
+        "config_revision": 2,
+        "paused": False,
+        "clock": {
+            "paused": False,
+            "last_observed_wall_at": "2026-11-23T00:00:00Z",
+        },
+        "active_job_id": None,
+        "active_job_state": None,
+        "last_run_job_id": None,
+        "last_evaluated_at": "2026-11-23T00:00:00Z",
+        "committed_retirements_pending": 0,
+        "retirement_unavailable_count": 0,
+        "protected_trees_count": 0,
+        "categories": {
+            "trash": "30d",
+            "backups": "90d",
+            "completed_job_detail": "90d",
+            "diagnostic_data": "30d",
+        },
+    }
+    c.validate("status_retention", status_ret)
+    c.validate("retention_reconcile_clock_request", {"expected_config_revision": 2, "confirmed": True})
+    for bad in (
+        {"expected_config_revision": 2, "confirmed": False},
+        {"expected_config_revision": 0, "confirmed": True},
+        {"expected_config_revision": 2, "confirmed": True, "force": True},
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate("retention_reconcile_clock_request", bad)
+
+    reconcile_result = {
+        "reconciled": True,
+        "was_paused": True,
+        "config_revision": 2,
+        "reconciled_at": "2026-11-23T00:00:00Z",
+        "reconciled_by": u1,
+        "clock_paused": False,
+        "disposed_runs": 1,
+        "operation_id": u1,
+    }
+    c.validate("retention_reconcile_clock_result", reconcile_result)
+    for bad in (
+        {k: v for k, v in reconcile_result.items() if k != "disposed_runs"},
+        {**reconcile_result, "disposed_runs": -1},
+        {**reconcile_result, "clock_paused": True},
+        {**reconcile_result, "clock_reconciled": "2026-11-23T00:00:00Z"},
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate("retention_reconcile_clock_result", bad)
+
+    entry = {
+        "audit_id": "aud-1",
+        "job_id": u1,
+        "run_config_revision": 2,
+        "category": "backups",
+        "target_kind": "backup_set",
+        "target_id": u1,
+        "outcome": "protected",
+        "reason": "last_verified_backup",
+        "detail": {},
+        "created_at": "2026-11-23T00:00:00Z",
+    }
+    c.validate("retention_audit_page", {"items": [entry], "next_cursor": None})
+    with pytest.raises(c.ContractError):
+        c.validate("retention_audit_entry", {**entry, "outcome": "deleted"})
+    with pytest.raises(c.ContractError):
+        c.validate("status_retention", {**status_ret, "host_path": "/private"})

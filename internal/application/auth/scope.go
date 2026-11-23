@@ -487,7 +487,7 @@ func authorizeScope(tx app.WriteTx, record domain.Session, r domain.Request) err
 			if e != nil {
 				return e
 			}
-			if j.Kind == "derived_index" {
+			if j.Kind == "derived_index" || j.Kind == "lifecycle" {
 				return domain.ErrNotFound
 			}
 			if j.Kind == "scan" {

@@ -119,3 +119,10 @@ The supplemental catalog's first-proof diagnostics describe scoped responsibilit
 Every requirement needs an implementation owner and reviewed evidence of its stated outcome. Do not sum task checkboxes or substitute a fixture for a required real provider/browser/WebView result. Source/semantic scope and sample limitations remain visible under [knowledge quality](knowledge-quality.md).
 
 Update task metadata, contracts, fixtures, examples and this matrix in the same planning change. Evidence may link the same CI/PR artifact once; the [execution protocol](../execution-protocol.md) defines shared completion and reviewer responsibilities.
+
+
+`TASK-009-05` candidate delivery adds explicitly enabled retention execution,
+schema revision 29 confirmation/run/audit storage, guarded backup retirement
+custody, clock-anomaly pause/reconciliation, and `/settings/retention`
+observability (retaining `status: "planned"` pending Coordinator Canonical
+Common and review); see [retention execution evidence](retention-execution.md).

@@ -43,3 +43,14 @@ Reader participation and timing/reuse observations are explicit evaluation recor
 Scheduled maintenance (`TASK-009-02`) never fabricates continuous checking across periods when the service was stopped, held for recovery review, or not polling. Each due evaluation records truthful unchecked windows in `schedule_occurrences` and `GET /api/v1/status` (`scheduler.unchecked_windows`) with explicit `reason` and lower bound `from_at`: `service_stopped` on startup reconciliation after daemon stop across `>= 1` due boundary (`from_at` = persisted 60s `last_checked_at` heartbeat lower bound); `recovery_hold` while an unreviewed `RecoveryHold` is active; `unobserved_poll_gap` when the in-memory inter-tick gap `nowUTC.Sub(prevPoll.UTC())` exceeds `5s` across `>= 1` due boundary (`from_at = prevPoll.UTC()`, reporting the observed lack of polling checks honestly without asserting unverified OS-monotonic suspend behavior; a forward wall-clock adjustment across a due boundary also records `unobserved_poll_gap`); and `scheduler_delayed` when polling continued within `5s` but evaluation was delayed past `5s` or across `>= 2` boundaries. Ordinary on-time single ticks (`elapsedSteps == 1`, `tickGap <= 5s`, `overdueLag <= 5s`) record no unchecked window (`unchecked_window: null`).
 
 Per-run AI budget enforcement and uncertain-outcome accounting (`TASK-009-03`) keep `provider_attempts` and `automatic_attempts` in `GET /api/v1/jobs/{id}` and `GET /api/v1/jobs/{id}/maintenance-report` strictly bound to attempts that crossed the one-use `beforeSend` fence (`may_have_dispatched = 1`) plus unresolved/dispatched restore orphans, while retaining undispatched `prepared` and pre-send failure rows (`may_have_dispatched = 0`) in the attempt audit ledger. Unknown subscription usage remains `usage: null` (`snapshot_basis.metric_known.usage: false`, `ordinary_usage_allowed: null`), and budget/allowance stops (`provider_attempt_budget_exhausted`, `run_budget_exhausted`, `quota_exhausted`, `provider_budget_exhausted`, `usage_not_allowed`) report `semantic.complete: false` with their exact reason while keeping Library, Reader, and personal Review fully operational. See [scan AI budget evidence](../testing/scan-ai-budgets.md).
+
+
+Retention execution observability (`TASK-009-05`) exposes live execution mode,
+clock-anomaly pause state (`from_at`, `to_at`, `detected_at`), occupied active
+sweep slot (retained in `/api/v1/status` even if `auto_purge_enabled` is
+subsequently disabled), pending same-runtime backup retirements,
+`retirement_unavailable` sets requiring owner reconciliation, pathless
+`indefinite_protected` tree counts across all four authoring/recovery classes,
+and per-decision `retention_audit` rows carrying exact `run_config_revision`
+without leaking host paths or private payload bytes. See
+[retention execution evidence](../testing/retention-execution.md).

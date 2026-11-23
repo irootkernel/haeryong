@@ -23,6 +23,7 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/referencecodec"
+	"haeryong.local/haeryong/internal/application/retention"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
@@ -196,36 +197,38 @@ var _ = It("CR1 G7 actual dispatcher advances real queued work throughout long p
 		f := newFixture(GinkgoT())
 		core := recovery.New(f.store, f.auth, f.store)
 		destination := filepath.Join(GinkgoT().TempDir(), "copy")
+		var retCoord *retention.Coordinator
+		var accepted domain.CopyResult
 		if phase == "retention_verify" {
+			destination = privateQueryBackupDir(GinkgoT())
 			old := createBackup(f, destination)
 			Expect(copyTurns(f, old.JobID, 300).State).To(Equal("completed"))
-			cfg, e := f.store.Configuration(ctx)
-			Expect(e).NotTo(HaveOccurred())
-			value, e := config.Decode(strings.NewReader(string(cfg.Value)), "json")
-			Expect(e).NotTo(HaveOccurred())
-			value["retention"].(map[string]any)["backups"] = "1s"
-			value["retention"].(map[string]any)["auto_purge_enabled"] = true
-			raw, _ := json.Marshal(value)
+			fallback := createBackup(f, destination)
+			Expect(copyTurns(f, fallback.JobID, 300).State).To(Equal("completed"))
+			accepted = fallback
 			Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 				set, e := tx.CopySet(old.ID)
 				if e != nil {
 					return e
 				}
 				set.CompletedAt = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)
-				if e = tx.PutCopySet(set); e != nil {
-					return e
-				}
-				return tx.SetConfiguration(domain.Configuration{Value: raw, Actor: "retention-clock-fixture"}, cfg.Revision)
+				return tx.PutCopySet(set)
 			})).To(Succeed())
+			confirmQueryRetentionPolicy(f, map[string]any{
+				"auto_purge_enabled": true,
+				"backups":            "30m",
+			})
+			retCoord = retention.New(f.store, f.auth, f.store, f.store, retention.NewRealClock())
+			retCoord.PollInterval = 10 * time.Millisecond
+		} else {
+			request := domain.CopyRequest{Action: "backup.create", Destination: destination}
+			if strings.HasPrefix(phase, "export_") {
+				request = domain.CopyRequest{Action: "export.create", VersionID: f.version, Format: "zip", Destination: destination, Records: []string{"notes"}}
+			}
+			r, e := core.Submit(ctx, f.token, key(GinkgoT()), request)
+			Expect(e).NotTo(HaveOccurred())
+			Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
 		}
-		request := domain.CopyRequest{Action: "backup.create", Destination: destination}
-		if strings.HasPrefix(phase, "export_") {
-			request = domain.CopyRequest{Action: "export.create", VersionID: f.version, Format: "zip", Destination: destination, Records: []string{"notes"}}
-		}
-		r, e := core.Submit(ctx, f.token, key(GinkgoT()), request)
-		Expect(e).NotTo(HaveOccurred())
-		var accepted domain.CopyResult
-		Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
 		entered, release := make(chan struct{}), make(chan struct{})
 		var held, unblock sync.Once
 		f.store.CopyFault = func(at string) error {
@@ -237,7 +240,11 @@ var _ = It("CR1 G7 actual dispatcher advances real queued work throughout long p
 		runCtx, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
 		go func() {
-			done <- (work.Dispatcher{Store: f.store, Copies: core, Imports: f.core}).Run(runCtx)
+			disp := work.Dispatcher{Store: f.store, Copies: core, Imports: f.core}
+			if retCoord != nil {
+				disp.Retention = retCoord
+			}
+			done <- disp.Run(runCtx)
 			close(done)
 		}()
 		cleanup := func() { cancel(); unblock.Do(func() { close(release) }); Expect(<-done).To(Succeed()) }
@@ -268,6 +275,10 @@ var _ = It("CR1 G7 actual dispatcher advances real queued work throughout long p
 		}
 		unblock.Do(func() { close(release) })
 		Expect(<-done).To(Succeed())
+		if phase == "retention_verify" {
+			_, e = foundation.VerifyBackup(ctx, filepath.Join(destination, accepted.ID))
+			Expect(e).NotTo(HaveOccurred())
+		}
 	}
 })
 

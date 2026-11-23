@@ -640,3 +640,20 @@ This does not add content draft publication or a force option. See
 ## Document purpose metadata (TASK-011-01)
 
 `import --metadata PATH` accepts optional `document.purpose`; `generate --request-file PATH` and linked draft retry retain optional `document_purpose`. Existing `documents show ID --version ID` returns the version's optional purpose and producing-time project-name snapshot. Draft show/history return the same candidate properties. Names are captured by the service, not supplied by a CLI flag or local path. Legacy omitted values remain readable; purpose discovery uses the additive commands below. See [metadata proof and limits](../testing/document-purpose.md).
+
+## Retention execution commands (TASK-009-05)
+
+Owner-authenticated CLI subcommands inspect retention status, eligibility, and
+audit history and perform explicit receipt-backed clock reconciliation:
+
+```text
+haeryong retention status
+haeryong retention eligibility
+haeryong retention audit [--category CATEGORY] [--job JOB_ID] [--cursor CURSOR] [--limit N]
+haeryong retention reconcile-clock --expected-config-revision N --confirm [--operation-id K]
+```
+
+`reconcile-clock` requires both `--expected-config-revision` and explicit
+`--confirm` and persists durable operation-key recovery through the same
+`POST /api/v1/retention/reconcile-clock` endpoint as HTTP and native clients.
+See [retention execution evidence](../testing/retention-execution.md).

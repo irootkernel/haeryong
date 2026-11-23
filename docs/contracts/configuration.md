@@ -200,9 +200,12 @@ The exclusive owner-authenticated `restore review` path supplies the exact hold 
 and choices through the existing validator/plan/commit; configuration and hold release
 commit atomically. Only listed same-intent purge jobs are reconciled under current guards;
 other old jobs remain held. Reviewing settings does not implement future ingress,
-scheduler or provider workflows. retention.backups is enforced opportunistically after
-successful complete backup creation; indefinite keeps all, and whole-set deletion checks
-active verify/restore ownership and a current verified fallback.
+scheduler or provider workflows. At `TASK-005-05`, `retention.backups` was
+originally enforced opportunistically after successful complete backup creation
+(indefinite kept all, and whole-set deletion checked active verify/restore
+ownership and a current verified fallback); `TASK-009-05` subsequently removed
+opportunistic backup pruning from `ProcessCopy` so all backup retirement runs
+exclusively through the dedicated daemon-owned retention lifecycle coordinator.
 
 ## Source defaults owner flow (TASK-006-02 implementation)
 
@@ -354,9 +357,12 @@ existing SQLite schema revision (no schema migration):
   `duration_reduced`, `purge_enablement_changed` and informational nullable
   `last_verified_backup_at` excluded from commit staleness) and require explicit
   confirmation when reducing a duration or enabling `auto_purge_enabled`.
-  Opportunistic backup pruning (`retainBackups`) checks both `retention.backups`
-  and `retention.auto_purge_enabled`, never deleting completed backup sets while
-  `auto_purge_enabled` is `false`. Retention settings remain independent of
+  Historically at `TASK-009-01`, opportunistic backup pruning (`retainBackups`)
+  checked both `retention.backups` and `retention.auto_purge_enabled`, never
+  deleting completed backup sets while `auto_purge_enabled` was `false`;
+  `TASK-009-05` removed opportunistic backup pruning from `ProcessCopy`,
+  executing backup expiration exclusively through the dedicated daemon-owned
+  retention coordinator. Retention settings remain independent of
   `network.remote_enabled`, and package/supplied metadata cannot modify
   configuration. See [scheduled configuration evidence](../testing/scheduled-configuration.md).
 
@@ -391,3 +397,35 @@ without changing the configuration schema or SQLite schema revision 28:
   scan with `semantic.complete = false` and the specific stop reason preserved,
   with zero API-key, account, or billing fallback. See
   [scan AI budget evidence](../testing/scan-ai-budgets.md).
+
+
+## Confirmed retention execution binding (TASK-009-05)
+
+`TASK-009-05` binds ordinary owner configuration commits at SQLite schema
+revision 29 to durable retention authorization without adding a second
+authority tier:
+
+- `configuration.Service.Commit` atomically records
+  `retention_policy_confirmations(config_revision, plan_id, owner_principal_id, confirmed_at)`
+  in the same writer transaction as `SetConfiguration` and `CompleteOperation`.
+  When `retention.auto_purge_enabled` transitions `false -> true`, it
+  re-baselines `retention_state.last_observed_wall_at` to the current UTC wall
+  clock so prior idle time does not cause a false-positive clock-jump pause.
+- Automatic retention executes only when `RecoveryHold` is absent or reviewed,
+  the latest `config_revisions.actor` matches `auth_owner.principal_id`, a
+  matching `retention_policy_confirmations` row exists, and
+  `retention.auto_purge_enabled` is `true`. Unconfirmed or out-of-band revisions
+  fail closed (`owner_confirmation_required`).
+- Every destructive retention step rechecks live confirmed configuration,
+  active sweep generation/cancellation, and wall/monotonic clock continuity
+  inside its own writer transaction so disabling `auto_purge_enabled`,
+  switching a category to `indefinite`, or lengthening a duration mid-run takes
+  effect immediately (`category_indefinite` / `duration_lengthened_ineligible`).
+  In-memory `(prevWall, prevMono)` baselines advance only after a normal
+  non-anomaly transaction commits (never on anomaly detection, rollback, or
+  receipt replay). Because Go's monotonic clock on host OSes can exclude host
+  suspend/sleep duration, a host suspend/resume longer than the `15m` forward
+  tolerance can conservatively appear as a forward wall-clock jump and pause
+  automatic retention (`clock_anomaly_paused = 1`) until the owner explicitly
+  verifies the host clock and confirms `POST /api/v1/retention/reconcile-clock`.
+  See [retention execution evidence](../testing/retention-execution.md).

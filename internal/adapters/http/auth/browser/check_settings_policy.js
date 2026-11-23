@@ -4,16 +4,42 @@ async page => {
     if (typeof raw !== "string" || !raw.startsWith(c.base)) return "";
     return raw.slice(c.base.length).split(/[?#]/)[0] || "/";
   };
+  const requestClassifier = req => {
+    const headers = req.headers();
+    const passiveRead = headers["haeryong-passive-read"] === "1";
+    let framePathname = "";
+    try {
+      framePathname = pathFromUrl(req.frame()?.url() || "");
+    } catch {
+      framePathname = "";
+    }
+    return {
+      frame_pathname: framePathname,
+      passive_read: passiveRead,
+      read_class: passiveRead ? "passive" : "active",
+    };
+  };
   const cases = [];
   const errors = [];
   const expectedConsoleNegatives = [];
   const httpLog = [];
+  const configGetLog = [];
   const expectedNegatives = [];
   const unexpectedHttp = [];
   let currentStage = "init";
   let expectedNegative = null;
   let failedStage = null;
   let failureError = null;
+
+  const matchesExpectedNegative = (spec, stage, method, reqPath, status) => {
+    if (!spec || stage !== spec.stage) return false;
+    if (method && spec.method !== method) return false;
+    if (status !== undefined && spec.status !== status) return false;
+    if (Array.isArray(spec.paths)) {
+      return spec.paths.includes(reqPath);
+    }
+    return spec.path === reqPath;
+  };
 
   page.on("pageerror", e => {
     errors.push({ stage: currentStage, kind: "pageerror", text: String(e) });
@@ -24,10 +50,15 @@ async page => {
     if (
       expectedNegative &&
       currentStage === expectedNegative.stage &&
-      (locPath === expectedNegative.path || (!locPath && m.text().includes("Failed to load resource"))) &&
+      (matchesExpectedNegative(expectedNegative, currentStage, null, locPath, undefined) ||
+        (!locPath && m.text().includes("Failed to load resource"))) &&
       m.text().includes(String(expectedNegative.status))
     ) {
-      expectedConsoleNegatives.push({ stage: currentStage, path: locPath || expectedNegative.path, text: m.text() });
+      expectedConsoleNegatives.push({
+        stage: currentStage,
+        path: locPath || expectedNegative.path || (expectedNegative.paths || []).join(","),
+        text: m.text(),
+      });
       return;
     }
     errors.push({ stage: currentStage, kind: "console", path: locPath, text: m.text() });
@@ -35,20 +66,16 @@ async page => {
   page.on("response", res => {
     const reqPath = pathFromUrl(res.url());
     if (!reqPath || res.status() < 400) return;
+    const req = res.request();
     const entry = {
       stage: currentStage,
-      method: res.request().method(),
+      method: req.method(),
       path: reqPath,
       status: res.status(),
+      ...requestClassifier(req),
     };
     httpLog.push(entry);
-    if (
-      expectedNegative &&
-      expectedNegative.stage === entry.stage &&
-      expectedNegative.method === entry.method &&
-      expectedNegative.path === entry.path &&
-      expectedNegative.status === entry.status
-    ) {
+    if (matchesExpectedNegative(expectedNegative, entry.stage, entry.method, entry.path, entry.status)) {
       expectedNegatives.push(entry);
     } else {
       unexpectedHttp.push(entry);
@@ -64,23 +91,48 @@ async page => {
     // Seed remembered owner session in localStorage and exercise S07 initial load failure + Retry on /settings/maintenance
     currentStage = "maintenance.s07-load-failure";
     await page.evaluate(token => localStorage.setItem("haeryong.owner-session.v1", token), c.token);
+    let configFaultTargetPath = "/settings/maintenance";
     let failNextConfigGet = true;
     const configFaultHandler = async route => {
-      if (route.request().method() === "GET" && failNextConfigGet) {
-        failNextConfigGet = false;
-        await route.fulfill({
-          status: 503,
-          contentType: "application/json",
-          body: JSON.stringify({
-            error: {
-              code: "SERVICE_UNAVAILABLE",
-              message: "simulated initial configuration read failure",
-              retryable: true,
-              details: {},
-            },
-          }),
-        });
-        return;
+      const req = route.request();
+      if (req.method() === "GET") {
+        const cls = requestClassifier(req);
+        const shouldInject =
+          failNextConfigGet &&
+          !cls.passive_read &&
+          cls.frame_pathname === configFaultTargetPath;
+        if (
+          currentStage === "maintenance.s07-load-failure" ||
+          currentStage === "maintenance.s07-retry" ||
+          currentStage === "retention.s07-load-failure" ||
+          currentStage === "retention.s07-retry"
+        ) {
+          configGetLog.push({
+            stage: currentStage,
+            method: "GET",
+            path: pathFromUrl(req.url()),
+            ...cls,
+            expected_pathname: configFaultTargetPath,
+            fault_armed: failNextConfigGet,
+            injected_503: shouldInject,
+          });
+        }
+        if (shouldInject) {
+          failNextConfigGet = false;
+          await route.fulfill({
+            status: 503,
+            contentType: "application/json",
+            body: JSON.stringify({
+              error: {
+                code: "SERVICE_UNAVAILABLE",
+                message: "simulated initial configuration read failure",
+                retryable: true,
+                details: {},
+              },
+            }),
+          });
+          return;
+        }
       }
       await route.continue();
     };
@@ -973,6 +1025,7 @@ async page => {
 
     // 6. Navigate to /settings/retention via cross-settings link with S07 initial load failure + Retry
     currentStage = "retention.s07-load-failure";
+    configFaultTargetPath = "/settings/retention";
     failNextConfigGet = true;
     expectedNegative = {
       stage: "retention.s07-load-failure",
@@ -994,7 +1047,20 @@ async page => {
       expectedNegative = null;
     }
     const retFieldsetOnFail = await page.locator('[data-testid="retention-editor-fieldset"]').count();
-    record("retention.s07-initial-read-failure-hides-controls", retFieldsetOnFail === 0, { retFieldsetOnFail });
+    const retActive503 = expectedNegatives.some(
+      e =>
+        e.stage === "retention.s07-load-failure" &&
+        e.method === "GET" &&
+        e.path === "/api/v1/configuration" &&
+        e.status === 503 &&
+        e.read_class === "active" &&
+        e.frame_pathname === "/settings/retention"
+    );
+    record("retention.s07-initial-read-failure-hides-controls", retFieldsetOnFail === 0 && retActive503, {
+      retFieldsetOnFail,
+      retActive503,
+      retentionConfigGets: configGetLog.filter(e => e.stage === "retention.s07-load-failure"),
+    });
 
     currentStage = "retention.s07-retry";
     await page.locator('[data-testid="retention-reload-button"]').click();
@@ -1051,6 +1117,29 @@ async page => {
       revBeforeRet,
       revAfterRet,
     });
+
+    // 8b. T00905: Verify live retention execution panel, 4-category eligibility table, 4 protected tree classes, and audit panel
+    currentStage = "retention.t00905-execution-and-protected-trees";
+    await page.locator('[data-testid="retention-execution-panel"]').waitFor({ timeout: 15000 });
+    const execModeText = await page.locator('[data-testid="retention-execution-mode"]').innerText();
+    const eligPanelText = await page.locator('[data-testid="retention-eligibility-panel"]').innerText();
+    const treesPanelText = await page.locator('[data-testid="retention-protected-trees"]').innerText();
+    const auditPanelVisible = (await page.locator('[data-testid="retention-audit-panel"]').count()) === 1;
+    record(
+      "retention.t00905-execution-eligibility-and-protected-trees",
+      execModeText.includes("자동 영구 삭제 비활성화됨") &&
+        eligPanelText.includes("trash") &&
+        eligPanelText.includes("backups") &&
+        eligPanelText.includes("completed_job_detail") &&
+        eligPanelText.includes("diagnostic_data") &&
+        treesPanelText.includes("open_or_conflicted_authoring_roots") &&
+        treesPanelText.includes("unresolved_install_journals") &&
+        treesPanelText.includes("retained_displaced_trees") &&
+        treesPanelText.includes("restore_prior_trees") &&
+        treesPanelText.includes("indefinite_protected") &&
+        auditPanelVisible,
+      { execModeText, eligPanelText, treesPanelText, auditPanelVisible }
+    );
 
     // 9. 412 stale revision preserves local draft input
     currentStage = "retention.stale";
@@ -1324,6 +1413,183 @@ async page => {
     } finally {
       await page.unroute(`**/api/v1/configuration/plans/${commitPlanId}/commit`, retUncertainCommitHandler);
       await page.unroute("**/api/v1/operations/*", retUncertainOpHandler);
+    }
+
+    // 10d. TASK-009-05 C2 (R4/R5): Fault-injected eligibility/audit read error surfacing (no silent swallow,
+    //      verified config editor stays usable), plus controlled clock-anomaly pause, unavailable retirement,
+    //      real non-zero protected trees, audit items, and uncertain reconcile-clock receipt recovery with real disposed_runs.
+    currentStage = "retention.t00905-read-errors";
+    let failEligOnce = true;
+    let failAuditOnce = true;
+    const retReadErrHandler = async route => {
+      const reqPath = pathFromUrl(route.request().url());
+      if (route.request().method() === "GET" && reqPath === "/api/v1/retention/eligibility" && failEligOnce) {
+        failEligOnce = false;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "SERVICE_UNAVAILABLE", message: "simulated eligibility read failure", retryable: true, details: {} },
+          }),
+        });
+        return;
+      }
+      if (route.request().method() === "GET" && reqPath === "/api/v1/retention/audit" && failAuditOnce) {
+        failAuditOnce = false;
+        await route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({
+            error: { code: "SERVICE_UNAVAILABLE", message: "simulated audit read failure", retryable: true, details: {} },
+          }),
+        });
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/v1/retention/**", retReadErrHandler);
+    expectedNegative = {
+      stage: "retention.t00905-read-errors",
+      method: "GET",
+      paths: ["/api/v1/retention/eligibility", "/api/v1/retention/audit"],
+      status: 503,
+    };
+    try {
+      await page.locator('[data-testid="retention-reload-button"]').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="retention-eligibility-error"]') !== null &&
+          document.querySelector('[data-testid="retention-audit-error"]') !== null,
+        null,
+        { timeout: 15000 }
+      );
+      const eligErrText = await page.locator('[data-testid="retention-eligibility-error"]').innerText();
+      const auditErrText = await page.locator('[data-testid="retention-audit-error"]').innerText();
+      const editorUsableOnReadErr = await page.locator('[data-testid="retention-input-trash"]').isEnabled();
+      record(
+        "retention.t00905-eligibility-and-audit-errors-surfaced-without-blocking-editor",
+        eligErrText.includes("불러오지 못했습니다") &&
+          auditErrText.includes("불러오지 못했습니다") &&
+          editorUsableOnReadErr,
+        { eligErrText, auditErrText, editorUsableOnReadErr }
+      );
+    } finally {
+      expectedNegative = null;
+      await page.unroute("**/api/v1/retention/**", retReadErrHandler);
+    }
+
+    currentStage = "retention.t00905-clock-reconcile-and-recovery";
+    // Zero HTTP GET mocking: reload from the real daemon and verify real backend-held clock anomaly,
+    // real paused retention run, real retirement_unavailable copy_set, real protected tree, and real audit row.
+    // Inject ONLY transport failure on the first POST /api/v1/retention/reconcile-clock response and first op poll.
+    let clockPostCount = 0;
+    let clockCapturedOpId = null;
+    let clockFirstOpPoll = true;
+    const clockOpPolls = [];
+    const clockTransportFaultHandler = async route => {
+      const req = route.request();
+      const reqPath = pathFromUrl(req.url());
+      if (req.method() === "POST" && reqPath === "/api/v1/retention/reconcile-clock") {
+        clockPostCount++;
+        if (clockPostCount === 1) {
+          clockCapturedOpId = req.headers()["idempotency-key"] || null;
+          await route.fetch();
+          await route.fulfill({ status: 200, contentType: "application/json", body: "{" });
+          return;
+        }
+      }
+      await route.continue();
+    };
+    const clockOpHandler = async route => {
+      const url = route.request().url();
+      const opId = url.split("/api/v1/operations/")[1]?.split(/[?#]/)[0] || "";
+      clockOpPolls.push(opId);
+      if (clockFirstOpPoll && opId === clockCapturedOpId) {
+        clockFirstOpPoll = false;
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ data: { operation_id: opId, state: "uncertain_network_drop" } }),
+        });
+        return;
+      }
+      await route.continue();
+    };
+    await page.route("**/api/v1/retention/reconcile-clock", clockTransportFaultHandler);
+    await page.route("**/api/v1/operations/*", clockOpHandler);
+    try {
+      await page.locator('[data-testid="retention-reload-button"]').click();
+      await page.locator('[data-testid="retention-clock-anomaly-panel"]').waitFor({ timeout: 15000 });
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="retention-eligibility-error"]') === null &&
+          document.querySelector('[data-testid="retention-audit-error"]') === null,
+        null,
+        { timeout: 15000 }
+      );
+      const clockReasonText = await page.locator('[data-testid="retention-clock-anomaly-reason"]').innerText();
+      const unavailText = await page.locator('[data-testid="retention-unavailable-retirements"]').innerText();
+      const restorePriorTreeText = await page.locator('[data-testid="retention-protected-class-restore_prior_trees"]').innerText();
+      const auditItemCount = await page.locator('[data-testid="retention-audit-item"]').count();
+      const confirmUnchecked = !(await page.locator('[data-testid="retention-clock-reconcile-confirm"]').isChecked());
+      const reconcileDisabledInitially = await page.locator('[data-testid="retention-clock-reconcile-button"]').isDisabled();
+      record(
+        "retention.t00905-real-backend-clock-pause-unavailable-protected-trees-and-audit",
+        clockReasonText.includes("suspected_forward_clock_jump") &&
+          unavailText.includes("target_identity_mismatch") &&
+          unavailText.includes("reconciliation_required") &&
+          restorePriorTreeText.includes("1개") &&
+          auditItemCount >= 1 &&
+          confirmUnchecked &&
+          reconcileDisabledInitially,
+        { clockReasonText, unavailText, restorePriorTreeText, auditItemCount, confirmUnchecked, reconcileDisabledInitially }
+      );
+
+      // Check confirm -> submit reconcile-clock -> uncertain network drop -> pending panel persists across SPA remount
+      await page.locator('[data-testid="retention-clock-reconcile-confirm"]').check();
+      await page.locator('[data-testid="retention-clock-reconcile-button"]').click();
+      await page.locator('[data-testid="retention-clock-pending-panel"]').waitFor({ timeout: 15000 });
+
+      await page.locator('a[href="/settings/ai"]').click();
+      await page.waitForFunction(() => location.pathname === "/settings/ai", null, { timeout: 15000 });
+      await page.locator('a[href="/settings/retention"]').click();
+      await page.waitForFunction(
+        () =>
+          location.pathname === "/settings/retention" &&
+          document.querySelector('[data-testid="retention-clock-pending-panel"]') !== null,
+        null,
+        { timeout: 15000 }
+      );
+
+      // Recover via original receipt without repeating POST -> real daemon disposed 1 paused retention_run
+      await page.locator('[data-testid="retention-clock-recover-button"]').click();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="retention-clock-pending-panel"]') === null &&
+          document.querySelector('[data-testid="retention-clock-reconcile-status"]') !== null &&
+          document.querySelector('[data-testid="retention-clock-anomaly-panel"]') === null,
+        null,
+        { timeout: 15000 }
+      );
+      const clockStatusText = await page.locator('[data-testid="retention-clock-reconcile-status"]').innerText();
+      const auditPanelAfterText = await page.locator('[data-testid="retention-audit-panel"]').innerText();
+      const pausePanelGone = (await page.locator('[data-testid="retention-clock-anomaly-panel"]').count()) === 0;
+      const reloadNotStuckBusy = !(await page.locator('[data-testid="retention-reload-button"]').isDisabled());
+      record(
+        "retention.t00905-clock-reconcile-receipt-recovery-renders-real-disposed-runs",
+        clockPostCount === 1 &&
+          Boolean(clockCapturedOpId) &&
+          clockOpPolls.filter(id => id === clockCapturedOpId).length >= 2 &&
+          clockStatusText.includes("정리된 일시 중지 작업: 1건") &&
+          !clockStatusText.includes("undefined") &&
+          auditPanelAfterText.includes("clock_reconciled") &&
+          pausePanelGone &&
+          reloadNotStuckBusy,
+        { clockPostCount, clockCapturedOpId, clockOpPolls, clockStatusText, auditPanelAfterText, pausePanelGone, reloadNotStuckBusy }
+      );
+    } finally {
+      await page.unroute("**/api/v1/retention/reconcile-clock", clockTransportFaultHandler);
+      await page.unroute("**/api/v1/operations/*", clockOpHandler);
     }
 
     // 9. TASK-009-02 (EEP-T02-01): Real manual scan vs real post-restart coalesced scheduled scan on /maintenance & /maintenance/jobs/<id>,
@@ -1823,6 +2089,7 @@ async page => {
     error: failureError,
     page_url: page.url(),
     http_log: httpLog,
+    config_get_log: configGetLog,
     expected_negatives: expectedNegatives,
     unexpected_http: unexpectedHttp,
     expected_console_negatives: expectedConsoleNegatives,

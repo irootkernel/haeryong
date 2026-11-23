@@ -273,7 +273,7 @@ func (t *writeTx) ClearSearchData(version, page string, limit int) (bool, error)
 // DeleteDerivedVersion is the typed, resumable pre-deletion hook. Fence all
 // active generations before clearing FTS-triggered chunks; keep job history.
 func (t *writeTx) DeleteDerivedVersion(version string, limit int) (bool, error) {
-	if err := t.exec(`UPDATE jobs SET state='cancelled',cancel_requested=1,attempt_generation=attempt_generation+1,revision=revision+1 WHERE job_id IN (SELECT job_id FROM derived_work WHERE version_id=?) AND state NOT IN ('completed','failed','cancelled')`, version); err != nil {
+	if err := t.exec(`UPDATE jobs SET state='cancelled',cancel_requested=1,finished_at=coalesce(finished_at,?),attempt_generation=attempt_generation+1,revision=revision+1 WHERE job_id IN (SELECT job_id FROM derived_work WHERE version_id=?) AND state NOT IN ('completed','failed','cancelled')`, t.nowStamp(), version); err != nil {
 		return false, err
 	}
 	if err := t.exec(`UPDATE search_indexes SET state='pending',revision=revision+1 WHERE version_id=? AND state!='pending'`, version); err != nil {

@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { ConfigurationPlanView, ConfigurationView } from "../../client/types.ts";
+import type { ConfigurationPlanView, ConfigurationView, RetentionEligibilityReport } from "../../client/types.ts";
 import {
+  PROTECTED_TREE_CLASS_ORDER,
   retentionDurationSeconds,
+  retentionExecutionOverview,
   retentionPolicyChanges,
   retentionPolicyDraft,
   retentionPolicyDraftFromPlan,
@@ -111,4 +113,74 @@ test("T00901 retention changes keep duration and auto_purge_enabled separate and
     diagnostic_data: "7d",
     auto_purge_enabled: true,
   });
+});
+
+test("T00905 retention execution overview exposes clock pause, active slot, and all four protected tree classes", () => {
+  const report: RetentionEligibilityReport = {
+    status: {
+      available: true,
+      auto_purge_enabled: true,
+      owner_confirmed: true,
+      config_revision: 7,
+      paused: true,
+      pause_reason: "clock_anomaly",
+      clock: {
+        paused: true,
+        reason: "wall_clock_backward",
+        from_at: "2026-11-23T05:00:00Z",
+        to_at: "2026-11-23T01:00:00Z",
+      },
+      active_job_id: "job-ret-1",
+      active_job_state: "paused",
+      active_job_pause_reason: "clock_anomaly",
+      last_run_job_id: "job-ret-0",
+      last_evaluated_at: "2026-11-23T05:00:00Z",
+      committed_retirements_pending: 1,
+      retirement_unavailable_count: 2,
+      protected_trees_count: 3,
+      categories: { trash: "7d", backups: "30d", completed_job_detail: "30d", diagnostic_data: "14d" },
+    },
+    categories: [
+      {
+        category: "trash",
+        configured_duration: "7d",
+        finite: true,
+        authorized: false,
+        blocked_reason: "clock_anomaly_paused",
+        eligible_count: 2,
+        protected_count: 1,
+        ineligible_count: 0,
+        reconciliation_count: 0,
+      },
+    ],
+    protected_trees: {
+      policy: "indefinite_protected",
+      total_count: 3,
+      classes: [
+        { class: "open_or_conflicted_authoring_roots", policy: "indefinite_protected", count: 2, items: [] },
+        { class: "restore_prior_trees", policy: "indefinite_protected", count: 1, items: [] },
+      ],
+    },
+    unavailable_retirements: [
+      { set_id: "set-1", stage: "retirement_unavailable", disposition: "reconciliation_required", reason: "pre_custody_target_missing" },
+    ],
+  };
+
+  const overview = retentionExecutionOverview(report);
+  assert.ok(overview);
+  assert.equal(overview.clockPaused, true);
+  assert.equal(overview.clockReason, "wall_clock_backward");
+  assert.equal(overview.activeJobId, "job-ret-1");
+  assert.equal(overview.activeJobPauseReason, "clock_anomaly");
+  assert.equal(overview.committedRetirementsPending, 1);
+  assert.equal(overview.retirementUnavailableCount, 2);
+  assert.equal(overview.protectedTreesCount, 3);
+  assert.deepEqual(
+    overview.protectedTreeClasses.map((c) => c.class),
+    [...PROTECTED_TREE_CLASS_ORDER],
+  );
+  assert.deepEqual(
+    overview.protectedTreeClasses.map((c) => c.count),
+    [2, 0, 0, 1],
+  );
 });

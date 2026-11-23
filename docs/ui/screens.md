@@ -476,3 +476,41 @@ edits and genuine explicit schedule resets without creating unchecked+disabled
 traps or unrequested `schedule: null` resets), and use explicit `type="button"`
 controls so pressing Enter in an input never auto-commits an unconfirmed plan.
 See [scheduled configuration evidence](../testing/scheduled-configuration.md).
+
+
+## Retention execution status and clock reconciliation (`/settings/retention`, TASK-009-05)
+
+`/settings/retention` (`frontend/src/app/screens/retention-policy.tsx`) extends
+the `TASK-009-01` policy editor with live retention observability over both
+browser HTTP and closed native Wails operations (`retentionEligibility`,
+`retentionAudit` passive-allowed, and `retentionReconcileClock`):
+
+- **Execution summary:** Displays live mode (`auto_purge_enabled`,
+  `owner_confirmed`, `paused`/`pause_reason`), active sweep slot
+  (`active_job_id`, `active_job_state`, `active_job_pause_reason`), last
+  evaluation timestamp, pending same-runtime backup retirements,
+  `retirement_unavailable` counts, and total protected trees.
+- **Per-category eligibility table & honest read errors:** Shows `trash`,
+  `backups` (with an explicit note that counts represent age-and-state
+  candidacy prior to disk custody/fallback verification and that the newest
+  verified backup is reserved as fallback), `completed_job_detail`, and
+  `diagnostic_data` with configured duration, authorization/block reason,
+  eligible, protected, ineligible, and reconciliation counts, plus any
+  `unavailable_retirements` sets. Failures reading `/api/v1/retention/eligibility`
+  or `/api/v1/retention/audit` surface explicit error alerts
+  (`retention-eligibility-error`, `retention-audit-error`) without silently
+  fabricating an empty audit list or blocking the verified configuration editor.
+- **Protected trees (`indefinite_protected`):** Lists all four classes
+  (`open_or_conflicted_authoring_roots`, `unresolved_install_journals`,
+  `retained_displaced_trees`, `restore_prior_trees`) with explicit
+  `indefinite_protected` labels.
+- **Clock-anomaly pause banner & receipt-first reconciliation:** When
+  `clock.paused` is `true`, renders an alert with `reason`, `from_at -> to_at`,
+  an explicit unchecked-by-default confirmation checkbox (disabled when
+  `recovery_hold_pending_review` is active), and a non-default `type="button"`
+  reconciliation action (`POST /api/v1/retention/reconcile-clock` with
+  `Idempotency-Key`) rendering exact `disposed_runs`. Uncertain responses
+  persist a principal/library-scoped `PendingClockReconcile` record across SPA
+  remounts and recover via `GET /api/v1/operations/{id}` with zero duplicate
+  `POST`, alongside the recent audit entry list. See
+  [retention execution evidence](../testing/retention-execution.md).

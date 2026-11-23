@@ -21,6 +21,16 @@ type CopyRequest struct {
 	Cursor              string   `json:"cursor,omitempty"`
 }
 
+// CopyRetirementIdentity records authenticated physical directory identity
+// persisted at the logical complete -> expiring stage boundary.
+type CopyRetirementIdentity struct {
+	RetiringPath string `json:"retiring_path,omitempty"`
+	DirDev       uint64 `json:"dir_dev,omitempty"`
+	DirIno       uint64 `json:"dir_ino,omitempty"`
+	ParentDev    uint64 `json:"parent_dev,omitempty"`
+	ParentIno    uint64 `json:"parent_ino,omitempty"`
+}
+
 // CopySet is private coordinator state. Host paths never enter job/status DTOs.
 type CopySet struct {
 	ID, JobID, OwnerID, LibraryID, Runtime               string
@@ -40,6 +50,14 @@ type CopySet struct {
 	// Exact retained source rows selected from the immutable export snapshot.
 	// This is private copy ownership, never an expansion of payload selection.
 	RetainedReadIDs []string
+	// Durable backup retirement custody & bounded continuation state (TASK-009-05).
+	Retirement               *CopyRetirementIdentity `json:"retirement,omitempty"`
+	CustodyUnlinkStarted     bool                    `json:"custody_unlink_started,omitempty"`
+	RetirementAttempts       int                     `json:"retirement_attempts,omitempty"`
+	RetirementNextRetryAt    string                  `json:"retirement_next_retry_at,omitempty"`
+	RetirementLastError      string                  `json:"retirement_last_error,omitempty"`
+	RetirementConfigRevision int64                   `json:"retirement_config_revision,omitempty"`
+	RetirementRunJobID       string                  `json:"retirement_run_job_id,omitempty"`
 }
 
 type CopyVersion struct {

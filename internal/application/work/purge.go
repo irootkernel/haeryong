@@ -22,9 +22,9 @@ type Purger struct {
 
 func (p *Purger) now() time.Time {
 	if p.Now != nil {
-		return p.Now().UTC()
+		return p.Now().UTC().Round(0)
 	}
-	return time.Now().UTC()
+	return time.Now().UTC().Round(0)
 }
 func (p *Purger) Process(ctx context.Context, id string) error {
 	var j domain.Job

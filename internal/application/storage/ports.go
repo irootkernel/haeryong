@@ -4,6 +4,8 @@ package storage
 import (
 	"context"
 	"encoding/json"
+	"time"
+
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -38,6 +40,7 @@ type WriteTx interface {
 	GenerationTx
 	QuestionTx
 	CopyTx
+	RetentionTx
 	PurgeImpact(string) ([]domain.LifecycleItem, error)
 	StartPurge(domain.LifecyclePlan, domain.LifecycleResult) error
 	PurgeIntent(string) (domain.PurgeIntent, error)
@@ -230,6 +233,36 @@ type WriteTx interface {
 	// AppendEvent appends one transactional-outbox event inside the caller's
 	// transaction (the sqlite adapter's appendEvent).
 	AppendEvent(resourceKind, id, kind string, revision int64, body []byte) error
+}
+
+// RetentionTx owns durable confirmation, clock/sweep state, guarded timed trash
+// admission, disposable sweep-cursor trimming, diagnostic prefix trimming, and
+// audit/eligibility queries (TASK-009-05).
+type RetentionTx interface {
+	WallNow() time.Time
+	RecordRetentionConfirmation(domain.RetentionConfirmation) error
+	RetentionConfirmation(configRevision int64, ownerID string) (domain.RetentionConfirmation, bool, error)
+	ConfirmedRetentionPolicy() (domain.ConfirmedRetentionEvaluation, error)
+	RetentionState() (domain.RetentionState, error)
+	SaveRetentionState(domain.RetentionState) error
+	CreateRetentionRun(domain.Job, domain.RetentionRun) error
+	RetentionRun(jobID string) (domain.RetentionRun, error)
+	ActiveRetentionRun() (domain.RetentionRun, domain.Job, bool, error)
+	UpdateRetentionRun(domain.RetentionRun) error
+	UpdateRetentionRunCursor(jobID string, cursor []byte) error
+	FinishRetentionRun(jobID string, generation int64, failure string, summary []byte) error
+	PauseRetentionRun(jobID string, generation int64, pauseReason string) error
+	DisposeClockPausedRetentionRuns(reason string) (int, error)
+	AppendRetentionAudit(domain.RetentionAuditEntry) error
+	RetentionAudit(category, jobID, afterCreatedAt, afterID string, limit int) ([]domain.RetentionAuditEntry, error)
+	TrashPurgeBlocked(documentID string) (bool, string, error)
+	StartTimedTrashPurge(documentID string, expectedRevision int64, runJobID string, runGeneration int64, configRevision int64, initialCutoff, wallNow time.Time) (domain.PurgeIntent, bool, string, error)
+	TrimCompletedRetentionRunDetail(cutoff, wallNow time.Time, limit int) ([]string, error)
+	TrimDiagnosticEventsPrefix(cutoff, wallNow time.Time, limit int) (int64, int64, error)
+	TrimRetentionAudit(cutoff, wallNow time.Time, limit int) (int64, error)
+	CountRetentionEligibility(wallNow time.Time, policy domain.RetentionPolicy) (domain.RetentionEligibilityCounts, error)
+	ProbeRetentionDueWork(wallNow time.Time, policy domain.RetentionPolicy, cursor domain.RetentionDueProbeCursor, pageLimit int) (domain.RetentionDueProbeResult, error)
+	AuthoringWorksForProtectedTrees() ([]domain.ProtectedTreeDBRow, error)
 }
 
 // AssessmentTx keeps fixed membership and immutable published contributions

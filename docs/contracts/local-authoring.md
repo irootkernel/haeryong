@@ -203,3 +203,15 @@ mutable open/conflicted roots and retained install trees, which are excluded
 from existing top-level abandoned provider-spool cleanup. EPIC-009 owns their
 future explicit guarded retention policy; this delivery adds no generic root
 deletion or scheduling engine.
+
+
+## Protected authoring and recovery trees under retention (TASK-009-05)
+
+Automatic retention execution (`TASK-009-05`) classifies local authoring and
+recovery trees under four explicit `indefinite_protected` classes—
+`open_or_conflicted_authoring_roots`, `unresolved_install_journals`,
+`retained_displaced_trees`, and `restore_prior_trees`—observed outside
+`Store.mu` and reported pathlessly in `GET /api/v1/retention/eligibility` and
+`GET /api/v1/status`. Retention sweeps never delete or truncate these trees;
+reclamation remains explicit owner authoring or recovery cleanup. See
+[retention execution evidence](../testing/retention-execution.md).

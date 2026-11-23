@@ -1360,6 +1360,20 @@ func visibleJob(tx app.WriteTx, j domain.Job) error {
 	if j.Kind == "lifecycle" {
 		i, err := tx.PurgeIntent(j.ID)
 		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				run, rErr := tx.RetentionRun(j.ID)
+				if rErr != nil {
+					return rErr
+				}
+				owner, aErr := tx.AuthState()
+				if aErr != nil {
+					return aErr
+				}
+				if run.OwnerID != owner.OwnerID {
+					return domain.ErrNotFound
+				}
+				return nil
+			}
 			return err
 		}
 		d, err := tx.Document(i.DocumentID)

@@ -25,7 +25,7 @@ func isProductCommand(opt options) bool {
 		return true
 	}
 	switch opt.command[0] {
-	case "overlays", "related", "topics", "scan", "findings", "providers", "lifecycle", "trash", "revisit", "review", "backlinks", "indexes", "references", "search", "import", "package", "uploads", "documents", "files", "operations", "jobs", "config", "projects", "events", "sources", "evidence", "assessments":
+	case "overlays", "related", "topics", "scan", "findings", "providers", "lifecycle", "trash", "retention", "revisit", "review", "backlinks", "indexes", "references", "search", "import", "package", "uploads", "documents", "files", "operations", "jobs", "config", "projects", "events", "sources", "evidence", "assessments":
 		return true
 	case "doctor", "status":
 		if opt.flags["credential"] != "" || opt.flags["client-dir"] != "" {
@@ -150,6 +150,8 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 		return scanCLI(ctx, api, state, opt, emit)
 	case "lifecycle", "trash":
 		return lifecycleCLI(ctx, api, state, opt, emit)
+	case "retention":
+		return retentionCLI(ctx, api, state, opt, emit)
 	case "revisit":
 		return revisitCLI(ctx, api, state, opt, emit)
 	case "review":

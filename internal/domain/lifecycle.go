@@ -45,6 +45,8 @@ type LifecyclePlan struct {
 	PermissionsRevision int64            `json:"-"`
 	Digest              string           `json:"-"`
 	Backup              *PurgeBackup     `json:"backup,omitempty"`
+	Origin              string           `json:"origin,omitempty"`
+	RetentionRunID      string           `json:"retention_run_id,omitempty"`
 }
 type LifecyclePage struct {
 	LifecyclePlan
@@ -84,6 +86,9 @@ type PurgeIntent struct {
 	MetadataRemoved   bool     `json:"metadata_removed"`
 	ReceiptPrincipal  string   `json:"receipt_principal,omitempty"`
 	ReceiptID         string   `json:"receipt_id,omitempty"`
+	Origin            string   `json:"origin,omitempty"`
+	RetentionRunID    string   `json:"retention_run_id,omitempty"`
+	ConfigRevision    int64    `json:"config_revision,omitempty"`
 }
 type PurgeBackup struct {
 	SetID          *string        `json:"set_id"`

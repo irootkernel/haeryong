@@ -1784,3 +1784,415 @@ def test_maintenance_T00904_restrictions_during_running_jobs(
         if restored_app is not None:
             restored_app.close()
         runner.close()
+
+
+def test_maintenance_T00905_public_retention_status_eligibility_audit_cli_and_guards(
+        maintenance_product, public_receipts, tmp_path):
+    """TASK-009-05 public HTTP & CLI retention contract proof.
+
+    Verifies owner-only GET/HEAD status/eligibility/audit, workflow-token 403
+    denial and Haeryong-Passive-Read: 1 non-touch on /api/v1/retention/*,
+    mandatory Idempotency-Key (HTTP 428) and canonical response contract on
+    POST /api/v1/retention/reconcile-clock, closed query rejection, CLI
+    retention subcommands, finite-disabled zero-sweep guard, positive timed
+    Trash purge, positive two-backup retirement on an ownership-enforcing local
+    directory while preserving the sole verified fallback backup, real produced
+    completed_job_detail and diagnostic_data trimming with retained receipts,
+    idle enabled zero-sweep boundedness, protected-tree indefinite_protected
+    reporting, and protected post-restore hold truth.
+    """
+    from pathlib import Path
+    import shutil
+    import tempfile
+    from tests.contracts import contract as c
+    from .test_copies import copy_cli
+
+    app, save = maintenance_product, public_receipts
+    owner = app.owner("T00905 retention owner")
+    caps = _call(app, owner, save, "t0905-caps", "GET", "/api/v1/capabilities")
+    project = caps["unfiled_project_id"]
+
+    # Choose an ownership-enforcing local scratch directory for positive backup
+    # custody checks even when pytest tmp_path sits on a noowners external volume.
+    priv_root = None
+    if Path("/private/tmp").is_dir():
+        priv_root = Path(tempfile.mkdtemp(prefix="haeryong-t05-e2e-priv-", dir="/private/tmp"))
+        priv_root.chmod(0o700)
+        backup_dest = priv_root / "t0905-backups"
+    else:
+        backup_dest = tmp_path / "t0905-backups"
+    backup_dest.mkdir(mode=0o700, exist_ok=True)
+
+    try:
+        # 1. Status exposes retention section + HEAD supported on status/eligibility/audit
+        st = _call(app, owner, save, "t0905-status-initial", "GET", "/api/v1/status")
+        assert "retention" in st
+        c.validate("status_retention", st["retention"])
+        assert st["retention"]["available"] is True
+        assert st["retention"]["auto_purge_enabled"] is False
+        assert st["retention"]["paused"] is False
+        for route in ("/api/v1/status", "/api/v1/retention/eligibility", "/api/v1/retention/audit"):
+            head_status, _, _ = app.request("HEAD", route, client=owner)
+            assert head_status == 200, f"HEAD {route} returned {head_status}"
+
+        # Unauthenticated calls return 401 on all /api/v1/retention/* endpoints
+        for method, route in (
+            ("GET", "/api/v1/retention/eligibility"),
+            ("GET", "/api/v1/retention/audit"),
+            ("POST", "/api/v1/retention/reconcile-clock"),
+        ):
+            assert app.request(method, route)[0] == 401
+
+        # Workflow-token denial (HTTP 403) on all /api/v1/retention/* routes via public auth grant CLI
+        wf_input = tmp_path / "t0905-workflow-grant.json"
+        wf_input.write_text(
+            json.dumps({
+                "workflow": "generation",
+                "project_id": project,
+                "provider_id": "codex",
+                "source_selection": {},
+            }),
+            encoding="utf-8",
+        )
+        wf_created = copy_cli(
+            app,
+            owner,
+            ["auth", "grant", "create", "--input", str(wf_input), "--operation-id", operation()],
+        )["data"]
+        wf_cred = json.loads(Path(wf_created["credential_path"]).read_text(encoding="utf-8"))
+        wf_client = {"token": wf_cred["token"]}
+        assert app.request("GET", "/api/v1/retention/eligibility", client=wf_client)[0] == 403
+        assert app.request("GET", "/api/v1/retention/audit", client=wf_client)[0] == 403
+        assert app.request(
+            "POST",
+            "/api/v1/retention/reconcile-clock",
+            client=wf_client,
+            headers={"Idempotency-Key": operation()},
+            body={"expected_config_revision": 1, "confirmed": True},
+        )[0] == 403
+
+        # Haeryong-Passive-Read: 1 on retention GET endpoints does not touch session last_seen_at
+        sess_before = _call(app, owner, save, "t0905-session-before-passive", "GET", "/api/v1/session")
+        time.sleep(1.1)
+        p_elig_st, _, _ = app.request(
+            "GET", "/api/v1/retention/eligibility", client=owner, headers={"Haeryong-Passive-Read": "1"}
+        )
+        p_audit_st, _, _ = app.request(
+            "GET", "/api/v1/retention/audit", client=owner, headers={"Haeryong-Passive-Read": "1"}
+        )
+        assert p_elig_st == 200 and p_audit_st == 200
+        sess_after_passive = _call(
+            app, owner, save, "t0905-session-after-passive", "GET", "/api/v1/session",
+            headers={"Haeryong-Passive-Read": "1"},
+        )
+        assert sess_after_passive["last_seen_at"] == sess_before["last_seen_at"]
+
+        # Closed query rejection on eligibility and audit
+        assert app.request("GET", "/api/v1/retention/eligibility?extra=1", client=owner)[0] == 400
+        assert app.request("GET", "/api/v1/retention/audit?unknown=1", client=owner)[0] == 400
+        assert app.request("GET", "/api/v1/retention/audit?limit=0", client=owner)[0] == 400
+
+        # 2. Eligibility exposes all 4 categories + all 4 protected tree classes as indefinite_protected
+        elig = _call(app, owner, save, "t0905-eligibility-initial", "GET", "/api/v1/retention/eligibility")
+        cat_names = [row["category"] for row in elig["categories"]]
+        assert cat_names == ["trash", "backups", "completed_job_detail", "diagnostic_data"]
+        assert all(row["authorized"] is False for row in elig["categories"])
+        assert elig["protected_trees"]["policy"] == "indefinite_protected"
+        tree_classes = [cls["class"] for cls in elig["protected_trees"]["classes"]]
+        assert tree_classes == [
+            "open_or_conflicted_authoring_roots",
+            "unresolved_install_journals",
+            "retained_displaced_trees",
+            "restore_prior_trees",
+        ]
+
+        # 3. Audit endpoint validates schema and CLI retention status/eligibility/audit work
+        audit = _call(app, owner, save, "t0905-audit-initial", "GET", "/api/v1/retention/audit?limit=10")
+        c.validate("retention_audit_page", audit)
+
+        cli_status = app.cli(["retention", "status"], client=owner)["data"]
+        assert cli_status["available"] is True and cli_status["auto_purge_enabled"] is False
+        cli_elig = app.cli(["retention", "eligibility"], client=owner)["data"]
+        assert [row["category"] for row in cli_elig["categories"]] == cat_names
+        cli_audit = app.cli(["retention", "audit", "--limit", "10"], client=owner)["data"]
+        c.validate("retention_audit_page", cli_audit)
+
+        # 4. POST /api/v1/retention/reconcile-clock requires Idempotency-Key (HTTP 428) and exact revision + confirmed:true
+        cfg = _call(app, owner, save, "t0905-config-initial", "GET", "/api/v1/configuration")
+        rev = cfg["config_revision"]
+        no_key_status, _, _ = app.request(
+            "POST",
+            "/api/v1/retention/reconcile-clock",
+            client=owner,
+            body={"expected_config_revision": rev, "confirmed": True},
+        )
+        assert no_key_status == 428
+
+        unconfirmed_status, _, _ = app.request(
+            "POST",
+            "/api/v1/retention/reconcile-clock",
+            client=owner,
+            headers={"Idempotency-Key": operation()},
+            body={"expected_config_revision": rev, "confirmed": False},
+        )
+        assert unconfirmed_status == 400
+
+        stale_status, _, _ = app.request(
+            "POST",
+            "/api/v1/retention/reconcile-clock",
+            client=owner,
+            headers={"Idempotency-Key": operation()},
+            body={"expected_config_revision": rev + 99, "confirmed": True},
+        )
+        assert stale_status == 412
+
+        reconcile_key = operation()
+        rec1 = _call(
+            app, owner, save, "t0905-reconcile-1", "POST", "/api/v1/retention/reconcile-clock",
+            headers={"Idempotency-Key": reconcile_key},
+            body={"expected_config_revision": rev, "confirmed": True},
+        )
+        c.validate("retention_reconcile_clock_result", rec1)
+        rec2 = _call(
+            app, owner, save, "t0905-reconcile-replay", "POST", "/api/v1/retention/reconcile-clock",
+            headers={"Idempotency-Key": reconcile_key},
+            body={"expected_config_revision": rev, "confirmed": True},
+        )
+        assert rec1 == rec2 and rec1["reconciled"] is True and isinstance(rec1["disposed_runs"], int)
+
+        def commit_retention_changes(expected_rev, retention_changes, label):
+            pl = _call(
+                app, owner, save, f"{label}-plan", "POST", "/api/v1/configuration/plans",
+                headers={"Idempotency-Key": operation()},
+                body={
+                    "scope": {"kind": "library"},
+                    "expected_config_revision": expected_rev,
+                    "changes": {"retention": retention_changes},
+                },
+            )
+            cm = _call(
+                app, owner, save, f"{label}-commit", "POST", f"/api/v1/configuration/plans/{pl['plan_id']}/commit",
+                headers={"Idempotency-Key": pl["plan_id"]},
+                body={"expected_config_revision": expected_rev, "confirmed": True},
+            )
+            assert cm["config_revision"] == expected_rev + 1
+            return cm["config_revision"]
+
+        def create_verified_backup():
+            accepted = copy_cli(
+                app, owner, ["backup", "create", "--destination", str(backup_dest), "--operation-id", operation()]
+            )["data"]["result"]
+            deadline = time.monotonic() + 60
+            bj = None
+            while time.monotonic() < deadline:
+                bj = app.data("GET", f"/api/v1/jobs/{accepted['job_id']}", client=owner)
+                if bj["state"] == "completed":
+                    break
+                time.sleep(0.05)
+            assert bj and bj["state"] == "completed"
+            bdir = backup_dest / accepted["set_id"]
+            assert bdir.is_dir()
+            return accepted, bdir
+
+        # 5. Finite durations with auto_purge_enabled: false -> elapsed poll MUST run 0 sweeps and mutate nothing
+        rev = commit_retention_changes(
+            rev,
+            {
+                "auto_purge_enabled": False,
+                "trash": "1s",
+                "backups": "1s",
+                "completed_job_detail": "1s",
+                "diagnostic_data": "1s",
+            },
+            "t0905-finite-disabled",
+        )
+        doc_dir = tmp_path / "t0905-doc"
+        doc_dir.mkdir(mode=0o700)
+        (doc_dir / "index.html").write_bytes(b"<!doctype html><html><body><p>T00905 Retention Doc</p></body></html>")
+        _, _, imported = app.import_tree(owner, doc_dir, extra=("--project", project, "--new-document"))
+        doc_id = imported["document_id"]
+
+        b1_accepted, b1_dir = create_verified_backup()
+        _transition(app, owner, doc_id, "trash")
+
+        # Wait past 1s finite window while auto_purge_enabled is still False
+        time.sleep(2.2)
+        st_disabled = _call(app, owner, save, "t0905-status-disabled-elapsed", "GET", "/api/v1/status")["retention"]
+        assert st_disabled["auto_purge_enabled"] is False
+        assert st_disabled.get("last_run_job_id") is None
+        trash_disabled = _call(app, owner, save, "t0905-trash-disabled", "GET", "/api/v1/trash")
+        assert any(item["document_id"] == doc_id for item in trash_disabled["items"])
+        assert b1_dir.is_dir()
+
+        # 6. Create second verified backup (b2) so b1 is retireable while b2 is preserved as last_verified_backup,
+        # then explicitly enable auto_purge_enabled: true.
+        b2_accepted, b2_dir = create_verified_backup()
+        time.sleep(1.2)
+        events_before = _call(app, owner, save, "t0905-events-before", "GET", "/api/v1/events?transport=poll")
+        early_event_seq = int(events_before["head"])
+        assert early_event_seq > 0, f"expected initial events before diagnostic trimming: {events_before}"
+        early_event_cursor = f"{events_before['stream_epoch']}:{early_event_seq}"
+
+        rev = commit_retention_changes(
+            rev,
+            {
+                "auto_purge_enabled": True,
+                "trash": "1s",
+                "backups": "1s",
+                "completed_job_detail": "1s",
+                "diagnostic_data": "1s",
+            },
+            "t0905-enable",
+        )
+
+        # Wait for daemon-owned retention sweep to purge trashed doc AND retire exactly one due backup
+        # (iterated by bounded set_id pagination) while preserving the surviving verified fallback backup!
+        purged = False
+        retired_pair = None
+        survivor_pair = None
+        deadline = time.monotonic() + 35
+        while time.monotonic() < deadline:
+            if not purged:
+                trash_now = app.data("GET", "/api/v1/trash", client=owner)
+                if not any(item["document_id"] == doc_id for item in trash_now["items"]):
+                    purged = True
+            if retired_pair is None:
+                b1_exists = b1_dir.exists()
+                b2_exists = b2_dir.exists()
+                if (not b1_exists) and b2_exists:
+                    retired_pair, survivor_pair = (b1_accepted, b1_dir), (b2_accepted, b2_dir)
+                elif (not b2_exists) and b1_exists:
+                    retired_pair, survivor_pair = (b2_accepted, b2_dir), (b1_accepted, b1_dir)
+                elif (not b1_exists) and (not b2_exists):
+                    raise AssertionError("Both backups were deleted; last_verified_backup fallback violated")
+            if purged and retired_pair is not None:
+                break
+            time.sleep(0.2)
+        assert purged, "Daemon-owned retention sweep did not purge expired trashed document"
+        assert retired_pair is not None and survivor_pair is not None, (
+            "Daemon-owned retention sweep did not retire exactly one eligible backup while keeping its fallback"
+        )
+        retired_accepted, retired_dir = retired_pair
+        survivor_accepted, survivor_dir = survivor_pair
+        assert not retired_dir.exists()
+
+        # Sole surviving backup MUST stay intact and verifiable (last_verified_backup protection)!
+        assert survivor_dir.is_dir()
+        assert app.cli(["backup", "verify", "--input", str(survivor_dir)])["data"]["valid"]
+
+        # Wait for real produced completed_job_detail and diagnostic_data trimming on subsequent sweep!
+        detail_trimmed = False
+        diag_trimmed = False
+        audit_after = None
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            audit_after = app.data("GET", "/api/v1/retention/audit?limit=100", client=owner)
+            items = audit_after["items"]
+            detail_trimmed = any(e["category"] == "completed_job_detail" and e["outcome"] == "trimmed" for e in items)
+            diag_trimmed = any(e["category"] == "diagnostic_data" and e["outcome"] == "trimmed" for e in items)
+            if detail_trimmed and diag_trimmed:
+                break
+            time.sleep(0.3)
+        save("t0905-audit-after", audit_after)
+        c.validate("retention_audit_page", audit_after)
+        assert detail_trimmed, "Real produced completed_job_detail trim audit entry missing"
+        assert diag_trimmed, "Real produced diagnostic_data trim audit entry missing"
+
+        # Verify original operation receipt and original backup terminal job survive trimming intact!
+        rec_receipt = _call(app, owner, save, "t0905-receipt-survived", "GET", f"/api/v1/operations/{reconcile_key}")
+        assert rec_receipt["operation_id"] == reconcile_key
+        survivor_job = _call(app, owner, save, "t0905-survivor-job-survived", "GET", f"/api/v1/jobs/{survivor_accepted['job_id']}")
+        assert survivor_job["state"] == "completed"
+        events_after = _call(app, owner, save, "t0905-events-after-trim", "GET", "/api/v1/events?transport=poll")
+        assert int(events_after["head"]) > early_event_seq
+        # Verify trimmed cursor continuity via poll with the trimmed early cursor!
+        trimmed_poll = _call(
+            app, owner, save, "t0905-events-trimmed-cursor", "GET",
+            "/api/v1/events?transport=poll",
+            headers={"Last-Event-ID": early_event_cursor},
+        )
+        assert trimmed_poll.get("items") == []
+        resync_obj = trimmed_poll.get("resync")
+        assert isinstance(resync_obj, dict)
+        assert resync_obj["type"] == "resync.required"
+        assert resync_obj["reason"] == "trimmed_cursor"
+        assert resync_obj["stream_epoch"] == events_after["stream_epoch"]
+        assert resync_obj["resume_cursor"] == f"{resync_obj['stream_epoch']}:{resync_obj['head']}"
+
+        # Verify audit log recorded timed trash purge, retired backup expiry, and survivor last_verified_backup protection
+        trash_purged_audits = [
+            e for e in audit_after["items"]
+            if e["category"] == "trash" and e["target_id"] == doc_id and e["outcome"] == "purged"
+        ]
+        assert trash_purged_audits
+        assert any(
+            e["category"] == "backups" and e["target_id"] == retired_accepted["set_id"] and e["outcome"] == "expired"
+            for e in audit_after["items"]
+        )
+        assert any(
+            e["category"] == "backups" and e["target_id"] == survivor_accepted["set_id"] and e["outcome"] == "protected" and e["reason"] == "last_verified_backup"
+            for e in audit_after["items"]
+        )
+
+        # P4 / TE-T05-C1-E5: direct workflow job.read visibility on the actual daemon-owned lifecycle sweep job
+        sweep_job_id = trash_purged_audits[0].get("job_id")
+        assert isinstance(sweep_job_id, str) and sweep_job_id
+        assert "job.read" in wf_created["scope"]["actions"]
+        owner_sweep_job = _call(app, owner, save, "t0905-owner-sweep-job", "GET", f"/api/v1/jobs/{sweep_job_id}")
+        assert owner_sweep_job["job_id"] == sweep_job_id
+        assert owner_sweep_job["kind"] == "lifecycle"
+        wf_job_status, wf_job_body, _ = app.request("GET", f"/api/v1/jobs/{sweep_job_id}", client=wf_client)
+        assert wf_job_status == 404
+        assert wf_job_body["error"]["code"] == "NOT_FOUND"
+        wf_list_status, wf_list_body, _ = app.request("GET", "/api/v1/jobs", client=wf_client)
+        assert wf_list_status == 200
+        wf_list_items = wf_list_body["data"]["items"]
+        assert isinstance(wf_list_items, list)
+        assert sweep_job_id not in [row["job_id"] for row in wf_list_items]
+
+        # 7. Idle enabled finite zero-sweep boundedness: lengthen detail/diagnostic to 30d while keeping trash/backups 1s
+        rev = commit_retention_changes(
+            rev,
+            {
+                "auto_purge_enabled": True,
+                "trash": "1s",
+                "backups": "1s",
+                "completed_job_detail": "30d",
+                "diagnostic_data": "30d",
+            },
+            "t0905-idle-window",
+        )
+        # Wait briefly for any in-flight sweep to settle, then snapshot last_run_job_id and verify 0 idle sweeps over 2.5s
+        time.sleep(1.2)
+        st_idle_before = _call(app, owner, save, "t0905-idle-before", "GET", "/api/v1/status")["retention"]
+        time.sleep(2.5)
+        st_idle_after = _call(app, owner, save, "t0905-idle-after", "GET", "/api/v1/status")["retention"]
+        assert st_idle_after.get("last_run_job_id") == st_idle_before.get("last_run_job_id"), (
+            f"Idle enabled finite policy admitted spurious sweep: {st_idle_before} -> {st_idle_after}"
+        )
+
+        # CLI retention reconcile-clock also works cleanly (durable CLI wraps reply in {"operation_id", "result"})
+        cli_rec = app.cli(
+            ["retention", "reconcile-clock", "--expected-config-revision", str(rev), "--confirm"], client=owner
+        )["data"]
+        c.validate("retention_reconcile_clock_result", cli_rec["result"])
+        assert cli_rec["result"]["reconciled"] is True
+
+        # 8. Protected post-restore truth: restore surviving verified backup offline -> restart -> retention paused under hold
+        app.stop()
+        r_plan = app.cli(["restore", "plan", "--input", str(survivor_dir)])["data"]
+        app.cli(["restore", "apply", r_plan["plan_id"], "--confirm"])
+        app.start()
+        restored_owner = app.owner("T00905 post-restore owner")
+        st_restored = _call(app, restored_owner, save, "t0905-status-restored", "GET", "/api/v1/status")["retention"]
+        c.validate("status_retention", st_restored)
+        assert st_restored["auto_purge_enabled"] is False
+        assert st_restored["paused"] is True
+        assert st_restored["pause_reason"] == "recovery_hold_pending_review"
+        elig_restored = _call(
+            app, restored_owner, save, "t0905-eligibility-restored", "GET", "/api/v1/retention/eligibility"
+        )
+        assert all(row["authorized"] is False for row in elig_restored["categories"])
+    finally:
+        if priv_root is not None:
+            shutil.rmtree(priv_root, ignore_errors=True)

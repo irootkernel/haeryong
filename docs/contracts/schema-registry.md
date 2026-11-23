@@ -1609,3 +1609,15 @@ See [HTTP decisions](http-api.md#owner-finding-decisions-task-008-05).
 - `scan_policy_project_modes`: closed `{auto_apply: scan_auto_apply_policy, content_generation: "draft" | "propose" | "disabled"}`.
 - `scan_policy_revision_observation`: closed `{config_revision: integer >= 1, permissions_revisions?: map<uuid, integer >= 1>, trigger?: string (minLength: 1), project_id?: uuid, auto_apply?: scan_auto_apply_policy, content_generation?: "draft" | "propose" | "disabled"}`.
 - `scan_policy_audit`: closed `{captured_config_revision: integer >= 1, last_evaluated_config_revision: integer >= 1, captured_permissions_revisions?: map<uuid, integer >= 1>, last_evaluated_permissions_revisions?: map<uuid, integer >= 1>, captured_policy?: scan_policy_snapshot, effective_policy?: scan_policy_snapshot, project_modes?: map<uuid, scan_policy_project_modes>, observations?: scan_policy_revision_observation[]}` (writer-bounded to a 32-entry ring buffer preserving cutoff triggers; `tests/contracts/schema.json` does not enforce `maxItems`). `captured_policy` is populated only when the admission snapshot is complete and omitted when a legacy/synthetic captured snapshot is incomplete (never fabricated with invented defaults). See [running-job restriction evidence](../testing/running-job-restrictions.md).
+
+
+## Retention execution schemas (TASK-009-05)
+
+`tests/contracts/schema.json` adds strict `$defs` shapes verified in
+`tests/contracts/test_provider_contracts.py`: `retention_clock_status`,
+`status_retention` (`GET /api/v1/status` `retention` section),
+`retention_reconcile_clock_request`, `retention_reconcile_clock_result`
+(`{reconciled, was_paused, config_revision, reconciled_at, reconciled_by, clock_paused, disposed_runs, operation_id}`),
+`retention_audit_entry`, and `retention_audit_page`. Every shape closes
+`additionalProperties: false` and keeps host paths out of public DTOs. See
+[retention execution evidence](../testing/retention-execution.md).

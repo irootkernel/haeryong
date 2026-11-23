@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
 	"haeryong.local/haeryong/internal/adapters/sqlite"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -250,7 +251,13 @@ func (s *Store) ProcessCopy(ctx context.Context, id string) (result error) {
 		if e = s.copyFault("capture_barrier"); e != nil {
 			return e
 		}
-		if e = os.MkdirAll(filepath.Join(set.Directory, "objects"), 0700); e != nil {
+		releaseStageGuard, guardErr := s.AcquireCopyTargetGuard(ctx, set.Destination, set.Request.MetadataDestination)
+		if guardErr != nil {
+			return guardErr
+		}
+		e = os.MkdirAll(filepath.Join(set.Directory, "objects"), 0700)
+		releaseStageGuard()
+		if e != nil {
 			return e
 		}
 		if _, e = os.Stat(set.Snapshot); errors.Is(e, os.ErrNotExist) {
@@ -363,12 +370,22 @@ func (s *Store) ProcessCopy(ctx context.Context, id string) (result error) {
 			return e
 		}
 		defer source.Close()
+		// EE execution readback: enforce authoritative outside-SQLite overlap guard
+		// across resumed actual writes into the staging directory.
+		releaseWriteGuard, guardErr := s.AcquireCopyTargetGuard(ctx, set.Destination, set.Request.MetadataDestination)
+		if guardErr != nil {
+			return guardErr
+		}
 		output := filepath.Join(set.Directory, "objects", o.Hash)
 		f, e := os.OpenFile(output, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
 		if e != nil {
+			releaseWriteGuard()
 			return e
 		}
-		defer f.Close()
+		defer func() {
+			f.Close()
+			releaseWriteGuard()
+		}()
 		if set.Offset > 0 {
 			a, b := sha256.New(), sha256.New()
 			n, err := io.CopyN(a, contextCopyReader{ctx, source}, set.Offset)
@@ -445,7 +462,6 @@ func (s *Store) ProcessCopy(ctx context.Context, id string) (result error) {
 	if e = s.completeBackup(ctx, set, job, manifest, true); e != nil {
 		return e
 	}
-	s.retainBackups(ctx, set.ID)
 	return nil
 }
 
@@ -453,6 +469,12 @@ func (s *Store) completeBackup(ctx context.Context, set domain.CopySet, job doma
 	if manifest.SetID != set.ID || manifest.LibraryID != set.LibraryID || manifest.OriginProfileID != s.CopyProfile().ProfileID {
 		return domain.ErrContentIntegrity
 	}
+	// Acquire Tier 1 destination parent LOCK_EX strictly BEFORE entering Store.Write.
+	_, _, releaseParent, err := acquireParentNamespaceLock(ctx, set.Destination, true, false)
+	if err != nil {
+		return err
+	}
+	defer releaseParent()
 	return s.Write(ctx, func(tx app.WriteTx) error {
 		if e := app.GuardCopy(tx, set, job.ID, job.AttemptGeneration); e != nil {
 			return e
@@ -492,7 +514,7 @@ func (s *Store) completeBackup(ctx context.Context, set domain.CopySet, job doma
 			set.Directory = filepath.Join(set.Destination, set.ID)
 			set.Snapshot = filepath.Join(set.Directory, "database.sqlite")
 			set.Stage = "complete"
-			set.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			set.CompletedAt = tx.WallNow().Format(time.RFC3339Nano)
 			set.VerifiedAt = set.CompletedAt
 			set.SnapshotSHA = manifest.SnapshotSHA
 			set.InventorySHA = manifest.InventorySHA
@@ -578,12 +600,27 @@ func (s *Store) finalizeBackup(ctx context.Context, set domain.CopySet) (backupM
 }
 
 func VerifyBackup(ctx context.Context, path string) (backupManifest, error) {
-	release, e := copyUseContext(ctx, path, false)
-	if e != nil {
-		return backupManifest{}, e
+	clean := filepath.Clean(path)
+	parent := filepath.Dir(clean)
+	name := filepath.Base(clean)
+	if parent == "" || parent == clean || name == "" || name == "." || name == ".." {
+		return backupManifest{}, domain.ErrInvalidTarget
 	}
-	defer release()
-	return verifyBackup(ctx, path)
+	parentFD, _, releaseParent, err := acquireParentNamespaceLock(ctx, parent, false, false)
+	if err != nil {
+		return backupManifest{}, err
+	}
+	defer releaseParent()
+	dirFD, dID, _, err := openDirAt(parentFD, name)
+	if err != nil {
+		return backupManifest{}, err
+	}
+	if err := flockFD(ctx, dirFD, false, false); err != nil {
+		_ = unix.Close(dirFD)
+		return backupManifest{}, err
+	}
+	defer unlockAndClose(dirFD)
+	return verifyBackupAt(ctx, parentFD, name, dirFD, dID)
 }
 func verifyBackup(ctx context.Context, path string) (backupManifest, error) {
 	actualObjects, e := validateBackupTree(ctx, path)

@@ -40,6 +40,10 @@ type Service struct {
 	RestoreCleanupJobs         []string
 	Backup                     func(context.Context) (domain.BackupStatus, error)
 	SyncSchedules              func(context.Context) error
+	RetentionStatus            func(context.Context) (domain.RetentionStatusSummary, error)
+	RetentionEligibility       func(context.Context) (domain.RetentionEligibilityReport, error)
+	RetentionAudit             func(context.Context, string, string, string, int) (domain.RetentionAuditPage, error)
+	RetentionReconcileClock    func(context.Context, string, string, int64, bool) (domain.Response, error)
 }
 
 func New(store app.Store, a *auth.Service, paths Paths) *Service {
@@ -125,6 +129,22 @@ func (s *Service) owner(ctx context.Context, tx app.WriteTx, token string) (doma
 	return r, nil
 }
 func (s *Service) Read(ctx context.Context, token string) (View, error) {
+	if auth.IsPassiveRead(ctx) {
+		actor, e := s.Auth.AuthenticatePassive(ctx, token)
+		if e != nil {
+			return View{}, e
+		}
+		if actor.Scope.Kind != "owner" {
+			return View{}, domain.ErrDenied
+		}
+		c, e := s.Store.Configuration(ctx)
+		if e != nil {
+			return View{}, e
+		}
+		out := View{ConfigRevision: c.Revision, Value: c.Value}
+		out.ETag = tag(encoded(out))
+		return out, nil
+	}
 	var out View
 	e := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		if _, e := s.owner(ctx, tx, token); e != nil {
@@ -665,6 +685,30 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 			}
 			if e = tx.SetConfiguration(domain.Configuration{Value: plan.Effective, Actor: actor.PrincipalID}, current.Revision); e != nil {
 				return e
+			}
+			nowStamp := tx.WallNow().Format(time.RFC3339Nano)
+			if e = tx.RecordRetentionConfirmation(domain.RetentionConfirmation{
+				ConfigRevision:   current.Revision + 1,
+				PlanID:           id,
+				OwnerPrincipalID: actor.PrincipalID,
+				ConfirmedAt:      nowStamp,
+			}); e != nil {
+				return e
+			}
+			oldRet, _ := old["retention"].(map[string]any)
+			nextRet, _ := next["retention"].(map[string]any)
+			oldAuto, _ := oldRet["auto_purge_enabled"].(bool)
+			nextAuto, _ := nextRet["auto_purge_enabled"].(bool)
+			if !oldAuto && nextAuto {
+				if st, sErr := tx.RetentionState(); sErr == nil {
+					st.LastObservedWallAt = nowStamp
+					st.UpdatedAt = nowStamp
+					if e = tx.SaveRetentionState(st); e != nil {
+						return e
+					}
+				} else {
+					return sErr
+				}
 			}
 			if hold != nil && hold.State != "reviewed" {
 				if e = tx.ReviewRecovery(hold.ID, s.RestoreCleanupJobs); e != nil {

@@ -27,6 +27,7 @@ import (
 	"haeryong.local/haeryong/internal/application/auth"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/recovery"
+	"haeryong.local/haeryong/internal/application/retention"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
@@ -532,16 +533,57 @@ func compareCopyTables(snapshot, restored string) {
 	}
 }
 
+func privateQueryBackupDir(t GinkgoTInterface) string {
+	GinkgoHelper()
+	if st, err := os.Stat("/private/tmp"); err == nil && st.IsDir() {
+		root, err := os.MkdirTemp("/private/tmp", "haeryong-query-ret-*")
+		if err == nil {
+			Expect(os.Chmod(root, 0o700)).To(Succeed())
+			DeferCleanup(func() { _ = os.RemoveAll(root) })
+			dest := filepath.Join(root, "backups")
+			Expect(os.MkdirAll(dest, 0o700)).To(Succeed())
+			Expect(os.Chmod(dest, 0o700)).To(Succeed())
+			return dest
+		}
+	}
+	dest := filepath.Join(t.TempDir(), "backups")
+	Expect(os.MkdirAll(dest, 0o700)).To(Succeed())
+	Expect(os.Chmod(dest, 0o700)).To(Succeed())
+	return dest
+}
+
+func confirmQueryRetentionPolicy(f *fixture, retChanges map[string]any) {
+	GinkgoHelper()
+	cfgSvc := config.New(f.store, f.auth, nil)
+	cur, err := f.store.Configuration(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	pr, err := cfgSvc.Plan(ctx, f.token, key(GinkgoT()), config.PlanRequest{
+		Scope:            config.Scope{Kind: "library"},
+		ExpectedRevision: cur.Revision,
+		Changes:          map[string]any{"retention": retChanges},
+	})
+	Expect(err).NotTo(HaveOccurred())
+	var plan struct {
+		PlanID string `json:"plan_id"`
+	}
+	Expect(json.Unmarshal(pr.Body, &plan)).To(Succeed())
+	_, err = cfgSvc.Commit(ctx, f.token, plan.PlanID, plan.PlanID, config.CommitRequest{
+		ExpectedRevision: cur.Revision,
+		Confirmed:        true,
+	})
+	Expect(err).NotTo(HaveOccurred())
+}
+
 var _ = It("Copies whole-set retention honors actual verify use and indefinite default before expiring an older set", Label("persistence"), func() {
 	f := newFixture(GinkgoT())
-	destination := filepath.Join(GinkgoT().TempDir(), "backups")
+	destination := privateQueryBackupDir(GinkgoT())
 	first := createBackup(f, destination)
 	Expect(copyTurns(f, first.JobID, 300).State).To(Equal("completed"))
 	cfg, e := f.store.Configuration(ctx)
 	Expect(e).NotTo(HaveOccurred())
 	value, e := config.Decode(strings.NewReader(string(cfg.Value)), "json")
 	Expect(e).NotTo(HaveOccurred())
-	value["retention"].(map[string]any)["backups"] = "1s"
+	value["retention"].(map[string]any)["backups"] = "30m"
 	value["retention"].(map[string]any)["auto_purge_enabled"] = true
 	Expect(config.Validate(value)).To(Succeed())
 	raw, _ := json.Marshal(value)
@@ -556,18 +598,46 @@ var _ = It("Copies whole-set retention honors actual verify use and indefinite d
 		}
 		return tx.SetConfiguration(domain.Configuration{Value: raw, Actor: "test-owned-retention-clock-fixture"}, cfg.Revision)
 	})).To(Succeed())
+
+	// Backup completion no longer deletes opportunistically, and raw unconfirmed policy does not authorize expiry.
+	second := createBackup(f, destination)
+	Expect(copyTurns(f, second.JobID, 300).State).To(Equal("completed"))
 	path := filepath.Join(destination, first.ID)
+	_, e = os.Stat(path)
+	Expect(e).NotTo(HaveOccurred())
+
+	coord := retention.New(f.store, f.auth, f.store, f.store, retention.NewRealClock())
+	coord.PollInterval = 0
+	unconfirmedJob, e := coord.AdmitSweep(ctx, "scheduled")
+	Expect(e).NotTo(HaveOccurred())
+	Expect(unconfirmedJob).To(BeEmpty(), "raw unconfirmed retention policy must not admit automatic sweeps")
+
+	// Hold actual LOCK_SH on the older set, then confirm policy via ordinary owner Plan/Commit.
 	held, e := os.Open(path)
 	Expect(e).NotTo(HaveOccurred())
 	defer held.Close()
 	Expect(syscall.Flock(int(held.Fd()), syscall.LOCK_SH)).To(Succeed())
-	second := createBackup(f, destination)
-	Expect(copyTurns(f, second.JobID, 300).State).To(Equal("completed"))
+	confirmQueryRetentionPolicy(f, map[string]any{
+		"auto_purge_enabled": true,
+		"backups":            "30m",
+	})
+
+	// Real confirmed retention sweep must refuse deleting the held older set.
+	heldJob, e := coord.AdmitSweep(ctx, "manual")
+	Expect(e).NotTo(HaveOccurred())
+	Expect(heldJob).NotTo(BeEmpty())
+	Expect(coord.Process(ctx, heldJob)).To(Succeed())
 	_, e = os.Stat(path)
 	Expect(e).NotTo(HaveOccurred())
+
+	// Release LOCK_SH, ensure an independently verified fallback exists, and run real confirmed sweep to expire first.
 	Expect(syscall.Flock(int(held.Fd()), syscall.LOCK_UN)).To(Succeed())
 	third := createBackup(f, destination)
 	Expect(copyTurns(f, third.JobID, 300).State).To(Equal("completed"))
+	expireJob, e := coord.AdmitSweep(ctx, "manual")
+	Expect(e).NotTo(HaveOccurred())
+	Expect(expireJob).NotTo(BeEmpty())
+	Expect(coord.Process(ctx, expireJob)).To(Succeed())
 	_, e = os.Stat(path)
 	Expect(os.IsNotExist(e)).To(BeTrue())
 	_, e = foundation.VerifyBackup(ctx, filepath.Join(destination, third.ID))

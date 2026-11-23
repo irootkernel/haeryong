@@ -26,7 +26,7 @@ import (
 	driverSQLite "modernc.org/sqlite"
 )
 
-const SchemaRevision = 28
+const SchemaRevision = 29
 
 type Boundary string
 
@@ -48,6 +48,29 @@ type Store struct {
 	profile          service.Profile
 	fault            Fault
 	searchGeneration searchGenerations
+	clock            domain.Clock
+}
+
+func (s *Store) SetClock(c domain.Clock) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock = c
+}
+
+func (s *Store) Clock() domain.Clock {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.clock
+}
+
+func (s *Store) WallNow() time.Time {
+	s.mu.Lock()
+	c := s.clock
+	s.mu.Unlock()
+	if c != nil {
+		return c.WallNow().UTC().Round(0)
+	}
+	return time.Now().UTC().Round(0)
 }
 
 // The same single-connection gate serves legacy short reads and transactions.
@@ -337,6 +360,11 @@ func (s *Store) migrate(ctx context.Context, p service.Profile) error {
 				return err
 			}
 		}
+		if i == 28 {
+			if err := backfillLegacyRetentionConfirmations(ctx, tx); err != nil {
+				return err
+			}
+		}
 
 		if _, err := tx.ExecContext(ctx, "INSERT INTO schema_migrations VALUES(?,?,?)", i+1, digest([]byte(migrations[i])), time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
 			return err
@@ -506,6 +534,7 @@ type writeTx struct {
 	ctx              context.Context
 	publication      bool
 	searchGeneration *searchGenerations
+	clock            domain.Clock
 }
 
 func (s *Store) Write(ctx context.Context, fn func(app.WriteTx) error) error {
@@ -522,7 +551,7 @@ func (s *Store) Write(ctx context.Context, fn func(app.WriteTx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	writer := &writeTx{tx: tx, ctx: ctx, searchGeneration: &s.searchGeneration}
+	writer := &writeTx{tx: tx, ctx: ctx, searchGeneration: &s.searchGeneration, clock: s.clock}
 	if err := fn(writer); err != nil {
 		return err
 	}
@@ -702,7 +731,12 @@ func (s *Store) validateTables(ctx context.Context, revision int) error {
 		}
 	}
 	if revision >= 28 {
-		return s.validateScheduleDeclarations(ctx)
+		if err := s.validateScheduleDeclarations(ctx); err != nil {
+			return err
+		}
+	}
+	if revision >= 29 {
+		return s.validateRetentionDeclarations(ctx)
 	}
 	return nil
 }

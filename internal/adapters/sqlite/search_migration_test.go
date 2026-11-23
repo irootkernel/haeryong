@@ -134,7 +134,7 @@ func searchPriorRows(db *sql.DB) map[string]string {
 	assertEmptyProviderMigrationTables(db)
 	GinkgoHelper()
 	assertSearchTwoProjects(db)
-	names, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_%' AND name NOT IN ('derived_work','page_anchors','reference_materializations','authored_references','authored_edges','review_states','review_events','annotations','annotation_history','revisit_flags','lifecycle_plans','lifecycle_plan_items','purge_intents','purged_versions','purge_candidates','copy_sets','copy_versions','recovery_holds','provider_transport','provider_attempts','provider_inputs','provider_retry_authorizations','provider_linked_retry_authorizations','provider_orphans','provider_reconcile_intents','source_captures','source_capture_reads','job_inputs','generation_intents','drafts','draft_history','workflow_selections','questions','answers','scan_runs','scan_captured_versions','job_items','findings','maintenance_intents','assessment_trigger_resolutions','overlay_relations','topics','topic_assignments','management_effect_history','finding_effects','management_decisions','management_decision_history','finding_decision_bases','management_link_states','finding_generations','authoring_works','authoring_operations','authoring_staging','local_draft_intents','maintenance_schedules','schedule_occurrences') ORDER BY name`)
+	names, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_%' AND name NOT IN ('derived_work','page_anchors','reference_materializations','authored_references','authored_edges','review_states','review_events','annotations','annotation_history','revisit_flags','lifecycle_plans','lifecycle_plan_items','purge_intents','purged_versions','purge_candidates','copy_sets','copy_versions','recovery_holds','provider_transport','provider_attempts','provider_inputs','provider_retry_authorizations','provider_linked_retry_authorizations','provider_orphans','provider_reconcile_intents','source_captures','source_capture_reads','job_inputs','generation_intents','drafts','draft_history','workflow_selections','questions','answers','scan_runs','scan_captured_versions','job_items','findings','maintenance_intents','assessment_trigger_resolutions','overlay_relations','topics','topic_assignments','management_effect_history','finding_effects','management_decisions','management_decision_history','finding_decision_bases','management_link_states','finding_generations','authoring_works','authoring_operations','authoring_staging','local_draft_intents','maintenance_schedules','schedule_occurrences','retention_policy_confirmations','retention_state','retention_runs','retention_audit') ORDER BY name`)
 	Expect(err).NotTo(HaveOccurred())
 	var tables []string
 	for names.Next() {
@@ -157,6 +157,12 @@ func searchPriorRows(db *sql.DB) map[string]string {
 		}
 		if name == "document_versions" {
 			columns = "version_id,document_id,sequence,base_version_id,content_set_id,title_snapshot,default_page,viewer_profile,source_basis,metadata,payload_sha256,manifest_sha256,supplied_metadata_hash"
+		}
+		if name == "jobs" {
+			columns = "job_id,kind,state,attempt_generation,cancel_requested,parent_id,upload_id,error,scope,config_revision,permissions_revisions,deadline,revision,result"
+		}
+		if name == "events" {
+			columns = "sequence,stream_epoch,resource_kind,resource_id,kind,revision,body"
 		}
 		rows, err := db.Query(`SELECT ` + columns + ` FROM "` + name + `"` + where + ` ORDER BY rowid`)
 		Expect(err).NotTo(HaveOccurred())
@@ -288,7 +294,10 @@ var _ = Describe("SC10 schema8 recovery and postings", Label("persistence"), fun
 			var nonDefaultLifecycle int
 			Expect(ready.db.QueryRow(`SELECT count(*) FROM documents WHERE previous_lifecycle IS NOT NULL OR trashed_at IS NOT NULL OR trash_generation<>0`).Scan(&nonDefaultLifecycle)).To(Succeed())
 			Expect(nonDefaultLifecycle).To(BeZero(), "revision 12 adds only the declared empty/default lifecycle state")
-			for _, table := range []string{"annotation_history", "annotations", "revisit_flags", "review_states", "review_events", "lifecycle_plans", "lifecycle_plan_items", "purge_candidates", "purge_intents", "purged_versions", "provider_transport", "provider_attempts", "provider_inputs", "provider_retry_authorizations", "provider_linked_retry_authorizations", "provider_orphans", "provider_reconcile_intents", "source_captures", "source_capture_reads", "job_inputs", "authoring_works", "authoring_operations", "authoring_staging", "local_draft_intents"} {
+			var nonNullRetentionTimestamps int
+			Expect(ready.db.QueryRow(`SELECT (SELECT count(*) FROM jobs WHERE finished_at IS NOT NULL)+(SELECT count(*) FROM events WHERE created_at IS NOT NULL)`).Scan(&nonNullRetentionTimestamps)).To(Succeed())
+			Expect(nonNullRetentionTimestamps).To(BeZero(), "revision 29 adds only NULL timestamps to historical jobs and events")
+			for _, table := range []string{"annotation_history", "annotations", "revisit_flags", "review_states", "review_events", "lifecycle_plans", "lifecycle_plan_items", "purge_candidates", "purge_intents", "purged_versions", "provider_transport", "provider_attempts", "provider_inputs", "provider_retry_authorizations", "provider_linked_retry_authorizations", "provider_orphans", "provider_reconcile_intents", "source_captures", "source_capture_reads", "job_inputs", "authoring_works", "authoring_operations", "authoring_staging", "local_draft_intents", "retention_policy_confirmations", "retention_state", "retention_runs", "retention_audit"} {
 				Expect(ready.db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&count)).To(Succeed())
 				Expect(count).To(BeZero(), "additive migrations create empty personal and lifecycle plan tables")
 			}

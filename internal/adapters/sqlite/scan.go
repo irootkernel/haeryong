@@ -2143,11 +2143,11 @@ func (t *writeTx) StepScanChildSettleAndReleasePins(jobID, subCursor string, lim
 			if childErrReason == "" {
 				childErrReason = "cancelled"
 			}
-			if err := t.exec(`UPDATE jobs SET state='cancelled',error=?,revision=revision+1 WHERE job_id=?`, childErrReason, jobID); err != nil {
+			if err := t.exec(`UPDATE jobs SET state='cancelled',error=?,finished_at=coalesce(finished_at,?),revision=revision+1 WHERE job_id=?`, childErrReason, t.nowStamp(), jobID); err != nil {
 				return "", false, 0, err
 			}
 		} else {
-			if err := t.exec(`UPDATE jobs SET state='cancelled',revision=revision+1 WHERE job_id=?`, jobID); err != nil {
+			if err := t.exec(`UPDATE jobs SET state='cancelled',finished_at=coalesce(finished_at,?),revision=revision+1 WHERE job_id=?`, t.nowStamp(), jobID); err != nil {
 				return "", false, 0, err
 			}
 		}
@@ -3817,7 +3817,7 @@ func (t *writeTx) FinalizeExhaustedScanAfterReconcile(scanJobID string, expected
 		if err := t.ReleaseOwnerPins("job", cid); err != nil {
 			return err
 		}
-		if err := t.exec(`UPDATE jobs SET state='cancelled',error='run_budget_exhausted',revision=revision+1 WHERE job_id=?`, cid); err != nil {
+		if err := t.exec(`UPDATE jobs SET state='cancelled',error='run_budget_exhausted',finished_at=coalesce(finished_at,?),revision=revision+1 WHERE job_id=?`, t.nowStamp(), cid); err != nil {
 			return err
 		}
 		if err := t.jobUpdated(cid); err != nil {
@@ -3837,7 +3837,7 @@ func (t *writeTx) FinalizeExhaustedScanAfterReconcile(scanJobID string, expected
 	if err := t.ReleaseOwnerPins("job", scanJobID); err != nil {
 		return err
 	}
-	if err := t.exec(`UPDATE jobs SET state='completed',error='',revision=revision+1 WHERE job_id=?`, scanJobID); err != nil {
+	if err := t.exec(`UPDATE jobs SET state='completed',error='',finished_at=coalesce(finished_at,?),revision=revision+1 WHERE job_id=?`, t.nowStamp(), scanJobID); err != nil {
 		return err
 	}
 	return t.jobUpdated(scanJobID)

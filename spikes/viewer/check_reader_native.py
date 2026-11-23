@@ -1198,6 +1198,12 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
           await wait(()=>!byTestId('retention-preview-panel'),'retention committed');
           const finalView=await read();
           record('settings.retention-persisted',finalView.configuration.retention.backups==='14d'&&finalView.configuration.retention.auto_purge_enabled===false);
+          await wait(()=>byTestId('retention-execution-panel')&&byTestId('retention-protected-trees')&&byTestId('retention-audit-panel'),'retention execution panel');
+          const nativeTreesText=byTestId('retention-protected-trees').textContent||'';
+          const nativeEligText=byTestId('retention-eligibility-panel').textContent||'';
+          record('settings.retention-execution-and-protected-trees',
+            nativeEligText.includes('trash')&&nativeEligText.includes('backups')&&nativeEligText.includes('completed_job_detail')&&nativeEligText.includes('diagnostic_data')&&
+            nativeTreesText.includes('open_or_conflicted_authoring_roots')&&nativeTreesText.includes('unresolved_install_journals')&&nativeTreesText.includes('retained_displaced_trees')&&nativeTreesText.includes('restore_prior_trees')&&nativeTreesText.includes('indefinite_protected'));
 
           // 4) Navigate to /maintenance -> /maintenance/jobs/<manual_job_id> and verify manual scan has empty schedule_trigger
           document.querySelector('a[href="/maintenance"]').click();
@@ -1245,9 +1251,33 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         #    and seed a paused-coalesced incomplete-coverage job in SQLite, then restart daemon so startup reconciliation
         #    admits a real coalesced scheduled scan run; launch native Settings/Maintenance probe to verify both!
         product.stop()
+        # Seed one real restore-prior protected tree plus real SQLite clock-anomaly pause & audit row
+        # so the post-restart native Wails probe exercises real retentionEligibility, retentionAudit,
+        # and retentionReconcileClock through the live daemon with zero mocks.
+        native_prior_tree=product.data_dir/'.restore-native-seed.prior'
+        native_prior_tree.mkdir(mode=0o700,exist_ok=True)
+        (native_prior_tree/'marker').write_text('native protected restore prior\n',encoding='utf-8')
         paused_job_id='99999999-9999-4999-8999-999999999991'
         db_path=product.data_dir/'storage'/'library.sqlite'
         with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                """
+                UPDATE retention_state
+                   SET clock_anomaly_paused = 1,
+                       clock_anomaly_reason = 'suspected_forward_clock_jump_across_restart',
+                       clock_anomaly_from_at = '2026-11-20T10:00:00Z',
+                       clock_anomaly_to_at = '2026-11-20T12:00:00Z',
+                       clock_anomaly_detected_at = '2026-11-20T12:00:00Z',
+                       updated_at = '2026-11-20T12:00:00Z'
+                 WHERE singleton = 1
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO retention_audit(audit_id,job_id,run_config_revision,category,target_kind,target_id,outcome,reason,detail_json,created_at)
+                VALUES('00000000-0000-4000-8000-00000000a905',NULL,1,'clock','retention_state','clock','paused','suspected_forward_clock_jump_across_restart','{}','2026-11-20T12:00:00Z')
+                """
+            )
             cur_sched=conn.execute(
                 """
                 UPDATE maintenance_schedules
@@ -1417,8 +1447,20 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
           record('settings.restart.project-follows-updated-library-schedule',byTestId('project-effective-schedule').textContent.includes('서재 기본 일정 상속')&&byTestId('project-effective-schedule').textContent.includes('2700초'));
 
           document.querySelector('a[href="/settings/retention"]').click();
-          await wait(()=>byTestId('retention-input-backups'),'retention screen after daemon restart');
+          await wait(()=>byTestId('retention-input-backups')&&byTestId('retention-clock-anomaly-panel')&&byTestId('retention-audit-item'),'retention screen and clock anomaly after daemon restart');
           record('settings.restart.retention-persisted-after-daemon-restart',byTestId('retention-input-backups').value==='14d'&&byTestId('retention-auto-purge-checkbox').checked===false);
+          const nativePriorText=byTestId('retention-protected-class-restore_prior_trees')?byTestId('retention-protected-class-restore_prior_trees').textContent:'';
+          record('settings.restart.retention-clock-pause-audit-and-protected-tree',
+            byTestId('retention-clock-anomaly-reason').textContent.includes('suspected_forward_clock_jump_across_restart')&&
+            byTestId('retention-clock-reconcile-button').disabled===true&&
+            nativePriorText.includes('1개')&&
+            document.querySelectorAll('[data-testid="retention-audit-item"]').length>=1);
+          byTestId('retention-clock-reconcile-confirm').click();await settle();
+          await wait(()=>!byTestId('retention-clock-reconcile-button').disabled,'native reconcile button enabled');
+          byTestId('retention-clock-reconcile-button').click();
+          await wait(()=>byTestId('retention-clock-reconcile-status')&&!byTestId('retention-clock-anomaly-panel'),'native clock reconcile completed');
+          const nativeClockStatus=byTestId('retention-clock-reconcile-status').textContent||'';
+          record('settings.restart.retention-clock-reconcile-real-disposed-runs',nativeClockStatus.includes('정리된 일시 중지 작업: 0건')&&!nativeClockStatus.includes('undefined')&&!byTestId('retention-reload-button').disabled);
 
           // Navigate to /maintenance -> /maintenance/jobs/<scheduled_job_id> to verify post-restart coalesced scheduled scan report from controlled-seeded due advance
           document.querySelector('a[href="/maintenance"]').click();
@@ -1451,6 +1493,8 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         restart_observations=json.loads((state/f'native-call-observations-{app_restart.pid}.json').read_text())
         restart_operations={row['operation'] for row in restart_observations}
         assert {'configurationView','configurationPlan','configurationPlanCommit'}<=restart_operations,'actual policy settings restart facade calls missing'
+        post_reconcile_ret=product.data('GET','/api/v1/status',client=owner).get('retention') or {}
+        assert post_reconcile_ret.get('clock',{}).get('paused') is False,'native retentionReconcileClock did not clear backend clock pause'
         proof['cases'].append({'kind':'TASK-009-01/02 native Maintenance & Retention policy configuration and controlled-seeded post-restart schedule/coalesced/paused presentation (not natural elapsed wall-clock stop timing)','input_method':'trusted-host DOM value/events/click; browser owns OS keyboard/touch proof','schedule_seed_mode':'controlled_sqlite_seeded_due_advance_and_inserted_paused_coalesced_records','probe_rows':[r['name'] for r in rows],'restart_probe_rows':[r['name'] for r in restart_rows],'operations':sorted(operations|restart_operations),'daemon_restarted':True})
         if STAGES=={'settings'}:
             proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone Policy settings campaign'} for s in sorted(ALL_STAGES)]

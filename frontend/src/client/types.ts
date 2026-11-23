@@ -295,6 +295,107 @@ export interface RetentionPlanImpact {
   purge_enablement_changed: boolean;
   last_verified_backup_at: string | null;
 }
+export interface RetentionClockStatus {
+  paused: boolean;
+  reason?: string;
+  from_at?: string;
+  to_at?: string;
+  detected_at?: string;
+  reconciled_at?: string;
+  last_observed_wall_at?: string;
+}
+export interface RetentionStatusSummary {
+  available: boolean;
+  auto_purge_enabled: boolean;
+  owner_confirmed: boolean;
+  confirmation_reason?: string;
+  config_revision: number;
+  paused: boolean;
+  pause_reason?: string;
+  clock: RetentionClockStatus;
+  active_job_id: string | null;
+  active_job_state: string | null;
+  active_job_pause_reason?: string | null;
+  last_run_job_id: string | null;
+  last_evaluated_at: string | null;
+  committed_retirements_pending: number;
+  retirement_unavailable_count: number;
+  protected_trees_count: number;
+  categories: Record<string, string>;
+}
+export interface RetentionCategoryEligibility {
+  category: string;
+  configured_duration: string;
+  finite: boolean;
+  authorized: boolean;
+  blocked_reason?: string;
+  eligible_count: number;
+  protected_count: number;
+  ineligible_count: number;
+  reconciliation_count: number;
+  reasons?: Record<string, number>;
+}
+export interface ProtectedTreeItem {
+  id: string;
+  class: string;
+  reason: string;
+}
+export interface ProtectedTreeClassSummary {
+  class: string;
+  policy: string;
+  count: number;
+  items: ProtectedTreeItem[];
+}
+export interface ProtectedTreesSummary {
+  policy: string;
+  total_count: number;
+  classes: ProtectedTreeClassSummary[];
+}
+export interface BackupRetirementSummary {
+  set_id: string;
+  stage: string;
+  disposition: string;
+  reason: string;
+  completed_at?: string;
+}
+export interface RetentionEligibilityReport {
+  status: RetentionStatusSummary;
+  categories: RetentionCategoryEligibility[];
+  protected_trees: ProtectedTreesSummary;
+  unavailable_retirements: BackupRetirementSummary[];
+}
+export interface RetentionAuditEntry {
+  audit_id: string;
+  job_id: string | null;
+  run_config_revision: number;
+  category: string;
+  target_kind: string;
+  target_id: string;
+  outcome: string;
+  reason: string;
+  detail: Record<string, unknown>;
+  created_at: string;
+}
+export interface RetentionAuditFilter {
+  category?: string;
+  job_id?: string;
+  cursor?: string;
+  limit?: number;
+}
+export interface RetentionClockReconcileRequest {
+  expected_config_revision: number;
+  confirmed: boolean;
+}
+export interface RetentionClockReconcileResult {
+  reconciled: boolean;
+  was_paused: boolean;
+  config_revision: number;
+  reconciled_at: string;
+  reconciled_by: string;
+  clock_paused: boolean;
+  disposed_runs: number;
+  operation_id: string;
+}
 export interface ConfigurationPlanImpact {
   controlled_restart_required?: boolean;
   requires_confirmation?: boolean;
@@ -1193,6 +1294,9 @@ export interface HaeryongClient {
   configurationView(): Promise<ConfigurationView>;
   configurationPlan(request: ConfigurationPlanRequest, operationId: string): Promise<ConfigurationPlanView>;
   configurationPlanCommit(planId: string, request: ConfigurationCommitRequest, operationId: string): Promise<ConfigurationCommitView>;
+  retentionEligibility?(): Promise<RetentionEligibilityReport>;
+  retentionAudit?(filter?: RetentionAuditFilter): Promise<ListPage<RetentionAuditEntry>>;
+  retentionReconcileClock?(request: RetentionClockReconcileRequest, operationId: string): Promise<RetentionClockReconcileResult>;
   projectRegister(name: string, operationId: string): Promise<ProjectView>;
   projectSources(projectId: string, cursor?: string): Promise<ListPage<ProjectSourceView>>;
   verifySourceEvidence(versionId: string, evidenceId: string, request: EvidenceVerificationRequest, operationId: string): Promise<EvidenceVerificationResult>;

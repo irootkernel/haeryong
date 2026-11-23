@@ -678,3 +678,36 @@ acceptance remain future.
 ## Running-job restrictions and policy revision audit (TASK-009-04)
 
 The preceding paragraph retains its historical `TASK-009-03` checkpoint (`TASK-009-03` is committed at `cd2e3b31bb9ea6428d65490c2da9369f75be0d18`). [TASK-009-04](tasks/EPIC-009/TASK-009-04.md) is accepted (`status: "done"`) under Coordinator delegated member authority on base `cd2e3b31bb9ea6428d65490c2da9369f75be0d18` at SQLite schema revision 28 (zero DDL migration; accepted bounded D2 `sha256:a172991598a7873b7866df2ef3b656424eab9f75dee731569ed466ea58c54bc1` over tested C11 `sha256:eff77aab57ccb7fc704f73d8256ad408f0df3eade8397932a923832f8521effe`), enforcing live action-time policy, source-permission, target-lifecycle, and stop-fence restrictions during running scheduled and manual scans: `GuardProvider` source/disclosure/lifecycle/base-version rechecks and pre-`Prepare` saved-continuation refusal (`authority_reconciliation_required` on the child job with separate child-item `permission_changed` observation, preserving the saved attempt and `:result` pins without pausing the parent scan as `outcome_unknown`), `ResolveCurrentScanPolicy` stricter-mode evaluation and `RecordScanPolicyAudit` (`ScanReport.PolicyAudit` with optional truthful `captured_policy`, `last_evaluated_config_revision`, `last_evaluated_permissions_revisions`, action-time `project_modes`, and bounded `observations`), `F-009-04-TP-04` cross-project vs same-project nomination guards, `FenceFindingAutoDraft` (`scan_finding_auto_draft_fence`) re-expansion fencing alongside eligible sibling `scan_policy` drafts and explicit owner `owner_selected` draft creation (`M12`), in-flight target document update/Trash races preserving rejected same-evidence suppression (`owner_decision_suppressed`), pinned topics, and Review (`M04`, `M05`), unfenced authority-loss and scheduled-scope explicit-cancel handoff via `PutScanStopIntent` (`scan_stop_intent`) with bidirectional first-cause preservation (`authority_revoked` vs `cancelled`), `ChildCleanupPending` bounded cleanup cursor re-entry, `ClaimJob` `started_at = NULL` clock preservation across real `Store` restart (`CO-T04-C10-RESTART-TYPED-CLOCK`), and `BudgetExhausted == false` across bounded `<= 64`-unit cleanup slices (`SC-T04-CAPTURED-CURRENT`, `SC-T04-HANDOFF`), and protected offline restore separating `restored_repair_cancelled` (`B10`) from `restored_verification_required` / `outcome_unknown` on `maintenance` and `scan_policy` `generation` children (`X13`), together with strict `tests/contracts/schema.json` `$defs.scan_policy_audit` definitions and shared `/maintenance/jobs/{id}` UI (`internal/webassets/dist` inputs digest `afba180c7579`). [Running-job restriction evidence](testing/running-job-restrictions.md) preserves the historical C1 common failure, C1/C2 reviews, C10 historical common pass (`sha256:2a7e94e...`, scoped to C10 only), and pre-C11 isolated `T00904_C10_RESTART_TYPED_CLOCK` failures alongside the passing C11 evidence (`1,428` matched input rows post-run): full canonical `make test KEEP_GOING=1` (`5` stages / `15` commands exit `0` in `8,981,179` ms, `1,645` selected Go `It` cases + `6` suite hooks and `376` Python cases including `T00904` `E1–E4` in `143.094s`), focused `14/14` SQLite persistence `-race`, and C11 controlled Native Wails (`18.955s`, `16/16` probe rows) and Headless Chrome (`16.745s`, clean teardown, zero live product-provider calls and no physical-device execution). Independent original Task Goal evaluation satisfied `6/6` criteria (`achieved`), strict current independent composition (`17` report references / `180` exact original closures) and Coordinator product review passed, and Coordinator accepted exact bounded `TASK-009-04` under Master's retained `EPIC-009` delegation. This post-acceptance factual overlay receives separate affected documentation checks without claiming a fresh backend common rerun. Verified local `TASK-009-04` completion commit and native handoff precede `TASK-009-05` (neither is asserted as executed yet); `TASK-009-05`, `TASK-009-06`, Stage C, and Master's overall Epic acceptance remain future work.
+
+
+## Retention execution (TASK-009-05)
+
+The preceding paragraph retains the historical `TASK-009-04` checkpoint
+(`TASK-009-04` is committed at `fc584790e668b3f7c69b24fa3e92df9e8f459426`).
+[TASK-009-05](tasks/EPIC-009/TASK-009-05.md) is accepted (`status: "done"`)
+under Coordinator delegated member authority on base
+`fc584790e668b3f7c69b24fa3e92df9e8f459426` at SQLite schema revision 29
+(accepted exact C7 target
+`sha256:21a1bf18f36ea1a8024c59fc2eff7d33e06cfecdf2adac9c83df6336b96d7a54`),
+delivering explicitly enabled retention execution (positive owner confirmation
+binding, dedicated daemon-owned lifecycle sweeps separate from AI with bounded
+due-work detection and off-writer `mode=ro` Trash blocker checks, real/fake
+clock safeguards and explicit receipt-backed owner clock reconciliation,
+guarded descriptor-anchored backup retirement with exact post-verify deciding
+revision attribution and cross-profile export overlap guards, four
+`indefinite_protected` authoring/recovery tree classes, and
+HTTP/CLI/desktop/`/settings/retention` surfaces).
+[Retention execution evidence](testing/retention-execution.md) preserves all
+C1–C6 negatives and diagnostics alongside the passing exact C7 5-stage
+Canonical Common (`9,756,800` ms, exit `0`, `1,668` Go specs and `378` Python
+tests including `117/117` E2E with retention E1 `#87` owner/scoped workflow
+`job.read` visibility and fixed restarted search `#115`), applicable C5 serial
+controlled Chrome (`44` cases) and offline Wails (`15+10`) receipts (zero live
+product-provider calls and zero physical-device execution), strict current
+independent composition, and independent original `6/6` Task Goal `achieved`.
+This post-acceptance factual record overlay receives separate affected
+documentation checks without claiming a fresh backend common rerun. This member
+is accepted under delegated authority and its local completion commit and
+native handoff follow (neither is asserted as already performed);
+`TASK-009-06`, Stage C, Master overall Epic acceptance, and release/physical
+work keep their original ownership.

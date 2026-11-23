@@ -396,7 +396,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		value, err := h.core.CancelJob(r.Context(), token, parts[1], r.Header.Get("Idempotency-Key"))
 		durable(w, r, value, err)
-	case path == "status" && r.Method == http.MethodGet:
+	case path == "status" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		if route, ok := h.protected.(interface{ Handles(*http.Request) bool }); ok && route.Handles(r) {
 			h.private(w, r, token, func() { h.protected.ServeHTTP(w, r) })
 			return

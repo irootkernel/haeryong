@@ -161,8 +161,17 @@ export interface InvalidationEvent {
   resyncReason?: string;
 }
 
+/** Minimal token-free clock-reconciliation recovery record scoped to [libraryId, principalId]. */
+export interface PendingClockReconcile {
+  operationId: string;
+  expectedConfigRevision: number;
+  anomalyDetectedAt: string;
+  anomalyReason: string;
+}
+
 export class ShellController {
   readonly #sourceWrites = new Map<string, SourceWriteIntents>();
+  readonly #clockReconciles = new Map<string, PendingClockReconcile>();
   readonly #policyRecovery = new Map<string, PendingPolicyRecovery>();
   #activePolicyCommitKey = "";
   #unauthenticatedPolicyNotice: string | null = null;
@@ -335,6 +344,25 @@ export class ShellController {
     let intents = this.#sourceWrites.get(key);
     if (!intents) { intents = new SourceWriteIntents(); this.#sourceWrites.set(key, intents); }
     return intents;
+  }
+
+  pendingClockReconcile(): PendingClockReconcile | null {
+    const libraryId = this.#state.capabilities?.library_id;
+    const principalId = this.#state.session?.principal_id;
+    if (!libraryId || !principalId || this.#state.session?.library_id !== libraryId) return null;
+    return this.#clockReconciles.get(JSON.stringify([libraryId, principalId])) ?? null;
+  }
+
+  setPendingClockReconcile(record: PendingClockReconcile | null): void {
+    const libraryId = this.#state.capabilities?.library_id;
+    const principalId = this.#state.session?.principal_id;
+    if (!libraryId || !principalId || this.#state.session?.library_id !== libraryId) return;
+    const key = JSON.stringify([libraryId, principalId]);
+    if (record === null) {
+      this.#clockReconciles.delete(key);
+    } else {
+      this.#clockReconciles.set(key, record);
+    }
   }
 
   /**

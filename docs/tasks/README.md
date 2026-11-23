@@ -136,4 +136,26 @@ Verified local `TASK-009-04` completion commit and native handoff precede
 `TASK-009-05` (neither is asserted as executed yet); `TASK-009-05`, `TASK-009-06`,
 Stage C, and Master's overall Epic acceptance remain future.
 
+The preceding sentences retain the historical `TASK-009-04` checkpoint (`TASK-009-04`
+is committed at `fc584790e668b3f7c69b24fa3e92df9e8f459426`). [TASK-009-05](EPIC-009/TASK-009-05.md)
+is `done` under Coordinator delegated member acceptance on base
+`fc584790e668b3f7c69b24fa3e92df9e8f459426` at SQLite schema revision 29
+(accepted exact C7 target
+`sha256:21a1bf18f36ea1a8024c59fc2eff7d33e06cfecdf2adac9c83df6336b96d7a54`).
+[Retention execution evidence](../testing/retention-execution.md) records the
+passing exact C7 5-stage Canonical Common (`9,756,800` ms, exit `0`, `1,668` Go
+specs = `232` unit + `103` integration + `1,333` persistence, and `378` Python
+tests = `135` unit + `126` integration + `117/117` E2E including retention E1
+`#87` with owner/scoped workflow `job.read` visibility and fixed restarted
+search `#115`), applicable C5 serial controlled Chrome (`44` cases) and offline
+native Wails (`15+10`) receipts (zero live product-provider calls and zero
+physical-device execution), preserved historical C1–C6 negatives and
+diagnostics, strict current independent composition, and independent original
+`6/6` Task Goal `achieved`. This post-acceptance factual record overlay
+receives separate affected documentation checks without claiming a fresh
+backend common rerun. This member is accepted under delegated authority and its
+local completion commit and native handoff follow (neither is asserted as
+already performed); `TASK-009-06`, Stage C, Master's overall Epic acceptance,
+and release/physical work keep their original ownership.
+
 The [execution protocol](../execution-protocol.md) owns the shared definition of done and evidence semantics. Each task contains its unique checks; acceptance IDs indicate contribution until the complete owning-stage scenario passes.

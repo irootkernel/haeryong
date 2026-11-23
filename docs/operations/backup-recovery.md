@@ -388,3 +388,64 @@ and resumable pin-safe deletion behavior for the new record family.
 When a backup was captured with private exposure enabled, protected restore (`ProtectRestoredDatabase` in `internal/adapters/sqlite/copy_restore.go`) disables remote access, clears `network.external_base_url`, and normalizes `network.allowed_origins` to the preserved listener's `http://127.0.0.1:<port>` endpoint. Strict configuration validation remains in force.
 
 The recovery hold preserves the backup's `OriginalConfiguration` and the destination's pre-restore `CurrentConfiguration` for owner review. The normalized effective configuration is stored separately. Renderer mappings remain configured as inactive intent; the owner must explicitly review recovery and re-enable private exposure. Permanent origin ownership is preserved. See [the selected private-web record](../testing/stage-a-gate.md).
+
+
+## Guarded backup retirement and cross-profile overlap custody (TASK-009-05)
+
+`TASK-009-05` removes opportunistic backup cleanup from `ProcessCopy` and
+executes explicit retention backup expiry exclusively through
+`foundation.Store.ExpireBackupSet` and same-runtime continuation
+`ContinueBackupRetirement`:
+
+- **Layer A destination custody:** Refuses symlinks, non-private/group-writable
+  destinations or non-sticky group/world-writable ancestors, non-local
+  filesystems, extended security ACLs, and Darwin volumes mounted with
+  `MNT_IGNORE_OWNERSHIP` (`destination_namespace_uncontrolled`).
+- **Lock order & descriptor-anchored verification:** Acquires Tier 1 parent
+  namespace locks in ascending `(dev, ino)` order, then Tier 2 directory locks,
+  before any `Store.Write`. `VerifyBackup`, `admitRestoreInput`, and backup
+  retirement (`ExpireBackupSet` / `ContinueBackupRetirement`) all fail closed
+  on namespace lock errors and verify backup directories strictly via
+  descriptor-anchored `openat`/`O_NOFOLLOW` (`verifyBackupAt` /
+  `verifyBackupAtWithDBCheck`, with zero pathname traversal), binding every
+  target and fallback to its exact current owned row (`set_id`, `library_id`,
+  `profile_id`, `snapshot_sha256`, `inventory_sha256`, `object_count`).
+  Owned backups are traversed via bounded 64-row set-ID pagination with
+  per-item policy/clock fencing, while fallback discovery checks owned complete
+  backups newest-first and always preserves at least one verified intact
+  fallback (`last_verified_backup`); Step 3 re-samples wall/monotonic clock
+  continuity inside `Store.Write` before committing `complete -> expiring` and
+  atomically attributes post-verify guarded refusals and unauthorized halts to
+  the deciding confirmed configuration revision and resampled wall time.
+  Because Go's monotonic clock can exclude host suspend/sleep time, a suspend/
+  resume longer than `15m` conservatively pauses automatic retirement as a
+  forward clock jump until explicit owner clock reconciliation.
+- **Custody & continuation:** Moves verified expired backups via atomic
+  no-replace rename (`RENAME_EXCL` / `RENAME_NOREPLACE`) into
+  `.<setID>.expiring`, fsyncs the parent, commits `retiring_custody`, removes
+  children via anchored `openat`/`unlinkat`, persists `CustodyUnlinkStarted`
+  before removing the empty custody directory, and reconciles terminal
+  `expired` vs `retirement_unavailable` without ever deleting a replacement
+  inode or claiming `expired` on pre-custody or pre-unlink disappearance.
+  `DueCommittedBackupRetirements` seeks the partial expression index
+  `copy_sets_committed_retirement_due` (scoped to `kind='backup'` and
+  `stage IN ('expiring','retiring_custody')`) by exact
+  `(Runtime, LibraryID, OwnerID, <fixed-width nanosecond UTC retry key>, set_id)`
+  using a deterministic calendar-checked canonical UTC projection (mapping
+  unsupported/malformed/invalid-calendar nonblank timestamps to `'~'` excluded
+  before `LIMIT`, preventing SQLite's `'now'` sentinel) and orders
+  deterministically by chronological retry timestamp and `set_id` before
+  `LIMIT`, paired with parsed `time.Time` validation in Go (preserving
+  empty-`now` chronological ordering, blank/missing immediate due, exact
+  equality, `RecoveryHold` gating, and fail-closed rejection of unsupported
+  nonblank timestamps before filesystem work).
+- **Cross-profile export overlap guards:** `CheckCopyTargetOverlapPassive`
+  uses nonblocking `O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC` + `fstat`
+  `S_IFREG` checks for advisory no-flock pre-checks during admission (preventing
+  FIFO stalls inside `Store.Write`), and outside-SQLite
+  `AcquireCopyTargetGuard` blocks overlapping export payloads, sidecars,
+  resumed writes, and publication while allowing nonoverlapping sibling exports
+  to wait cleanly on Tier 1 `LOCK_SH`. `AbandonCopy` acquires Tier 1 `LOCK_EX`
+  directly on the parent namespace and removes verified non-symlink incomplete
+  directories strictly via `removeDirChildrenAnchored` + `unlinkat`. See
+  [retention execution evidence](../testing/retention-execution.md).

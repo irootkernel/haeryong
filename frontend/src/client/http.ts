@@ -6,6 +6,7 @@ import type { ProviderStatus, LifecyclePlanRequest,LifecycleCommitRequest,Lifecy
   VersionReferencesRequest, ResolveReferenceRequest, ReferencePage, ReferenceView,
   SearchRequest, SearchPage,
   ConfigurationView, ConfigurationPlanRequest, ConfigurationPlanView, ConfigurationCommitRequest, ConfigurationCommitView,
+  RetentionEligibilityReport, RetentionAuditEntry, RetentionAuditFilter, RetentionClockReconcileRequest, RetentionClockReconcileResult,
   ProjectSourceView, EvidenceVerificationRequest, EvidenceVerificationResult, SourceObservationRequest, SourceObservationResult,
   AssessmentFilter,
   AssessmentsView,
@@ -278,6 +279,20 @@ export class HttpHaeryongClient implements HaeryongClient {
   }
   configurationPlanCommit(planId: string, request: ConfigurationCommitRequest, operationId: string): Promise<ConfigurationCommitView> {
     return this.#sourceWrite(`/api/v1/configuration/plans/${encodeURIComponent(planId)}/commit`, request, operationId);
+  }
+  retentionEligibility(): Promise<RetentionEligibilityReport> {
+    return this.#request("GET", "/api/v1/retention/eligibility");
+  }
+  retentionAudit(filter: RetentionAuditFilter = {}): Promise<ListPage<RetentionAuditEntry>> {
+    return this.#request("GET", this.#collection("/api/v1/retention/audit", {
+      category: filter.category,
+      job_id: filter.job_id,
+      cursor: filter.cursor,
+      limit: filter.limit === undefined ? undefined : String(filter.limit),
+    }));
+  }
+  retentionReconcileClock(request: RetentionClockReconcileRequest, operationId: string): Promise<RetentionClockReconcileResult> {
+    return this.#sourceWrite("/api/v1/retention/reconcile-clock", request, operationId);
   }
   projectRegister(name: string, operationId: string): Promise<ProjectView> { return this.#sourceWrite("/api/v1/projects", { name }, operationId); }
   projectSources(projectId: string, cursor?: string): Promise<ListPage<ProjectSourceView>> {

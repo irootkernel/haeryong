@@ -130,7 +130,14 @@ func ProtectRestoredDatabase(ctx context.Context, path string, p service.Profile
 			return lib, e
 		}
 	}
-	if e = t.exec(`UPDATE copy_sets SET stage='restored_paused',value=json_set(value,'$.Stage','restored_paused','$.Capturing',json('false')) WHERE stage NOT IN ('complete','abandoned')`); e != nil {
+	if e = t.exec(`UPDATE copy_sets SET stage='restored_paused',value=json_set(value,'$.Stage','restored_paused','$.Capturing',json('false')) WHERE stage NOT IN ('complete','abandoned','expired','retirement_unavailable')`); e != nil {
+		return lib, e
+	}
+	restoreNow := t.nowStamp()
+	if e = t.exec(`UPDATE retention_runs SET active_slot=NULL,pause_reason='restored_paused',updated_at=? WHERE job_id IN (SELECT job_id FROM jobs WHERE kind='lifecycle' AND state='paused')`, restoreNow); e != nil {
+		return lib, e
+	}
+	if e = t.exec(`INSERT INTO retention_state(singleton,last_observed_wall_at,clock_anomaly_paused,clock_anomaly_reason,clock_anomaly_from_at,clock_anomaly_to_at,clock_anomaly_detected_at,updated_at) VALUES(1,'',0,'','','','',?) ON CONFLICT(singleton) DO UPDATE SET last_observed_wall_at='',clock_anomaly_paused=0,clock_anomaly_reason='',clock_anomaly_from_at='',clock_anomaly_to_at='',clock_anomaly_detected_at='',updated_at=excluded.updated_at`, restoreNow); e != nil {
 		return lib, e
 	}
 	// Use the existing typed configuration mutation rather than inventing a
@@ -211,6 +218,11 @@ func (t *writeTx) ReviewRecovery(id string, jobs []string) error {
 		case "lifecycle":
 			intent, e := t.PurgeIntent(id)
 			if e != nil {
+				if errors.Is(e, domain.ErrNotFound) {
+					if _, rErr := t.RetentionRun(id); rErr == nil {
+						return domain.ErrTransition
+					}
+				}
 				return e
 			}
 			lib, e := t.Library()
@@ -234,6 +246,9 @@ func (t *writeTx) ReviewRecovery(id string, jobs []string) error {
 		default:
 			return domain.ErrTransition
 		}
+	}
+	if e = t.disposeRestoredRetentionRuns(t.nowStamp()); e != nil {
+		return e
 	}
 	return t.exec(`UPDATE recovery_holds SET value=? WHERE singleton=1`, jsonBytes(hold))
 }
