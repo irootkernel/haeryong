@@ -1,0 +1,1175 @@
+{
+  "capability_definitions": {
+    "aquarium.squad.current-composition/v2": {
+      "criterion_counts": [
+        "composition-unmet",
+        "composition-unverified"
+      ],
+      "fields": {
+        "composition-basis": {
+          "allowed_media_types": [
+            "application/json"
+          ],
+          "required": true,
+          "type": "artifact"
+        },
+        "composition-current": {
+          "accepted_outcomes": [
+            "pass",
+            "fail",
+            "inconclusive"
+          ],
+          "operation_digest": "sha256:ee61f218a109ecac00f3c7cb75d81ad5e4ab215db59a17f65521813181d6a9b0",
+          "operation_id": "aquarium-squad-composition-current",
+          "required": true,
+          "type": "check_result"
+        },
+        "composition-evidence": {
+          "choices": [
+            "established",
+            "unavailable"
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        "composition-goal-outcome": {
+          "choices": [
+            "achieved",
+            "not-achieved"
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        "composition-scope": {
+          "choices": [
+            "task-plan",
+            "epic-plan",
+            "task-result",
+            "integration",
+            "epic-closeout",
+            "correction-group"
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        "composition-unmet": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "composition-unverified": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "current-blockers": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "pending-judgment": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "pending-local": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "pending-low": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        }
+      },
+      "guarantee": "current-composition",
+      "kind": "action",
+      "relationships": [
+        "Original independent coverage remains required; current verified closures are not new TE/EE verdicts.",
+        "Only real Squad consumes this operation; old final-Evaluator gates remain unchanged."
+      ]
+    },
+    "aquarium.squad.plan-composition/v2": {
+      "criterion_counts": [
+        "composition-unmet",
+        "composition-unverified"
+      ],
+      "fields": {
+        "composition-basis": {
+          "allowed_media_types": [
+            "application/json"
+          ],
+          "required": true,
+          "type": "artifact"
+        },
+        "composition-current": {
+          "accepted_outcomes": [
+            "pass",
+            "fail",
+            "inconclusive"
+          ],
+          "operation_digest": "sha256:ee61f218a109ecac00f3c7cb75d81ad5e4ab215db59a17f65521813181d6a9b0",
+          "operation_id": "aquarium-squad-composition-current",
+          "required": true,
+          "type": "check_result"
+        },
+        "composition-evidence": {
+          "choices": [
+            "established",
+            "unavailable"
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        "composition-goal-outcome": {
+          "choices": [
+            "achieved",
+            "not-achieved"
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        "composition-scope": {
+          "choices": [
+            "task-plan",
+            "epic-plan",
+            "task-result",
+            "integration",
+            "epic-closeout",
+            "correction-group"
+          ],
+          "required": true,
+          "type": "choice"
+        },
+        "composition-unmet": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "composition-unverified": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "current-blockers": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "pending-judgment": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "pending-local": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        },
+        "pending-low": {
+          "minimum": 0,
+          "required": false,
+          "required_when": [
+            {
+              "equals": "established",
+              "item": "composition-evidence"
+            }
+          ],
+          "type": "integer"
+        }
+      },
+      "guarantee": "plan-composition",
+      "kind": "action",
+      "relationships": [
+        "Original independent coverage remains required; current verified closures are not new TE/EE verdicts.",
+        "Only real Squad consumes this operation; old final-Evaluator gates remain unchanged."
+      ]
+    }
+  },
+  "closeout": [
+    {
+      "kind": "accepted",
+      "node": "closeout",
+      "requires": [
+        "record-acceptance",
+        "current-composition",
+        "verify-closeout-records"
+      ]
+    },
+    {
+      "kind": "stopped",
+      "node": "stopped-closeout",
+      "requires": []
+    },
+    {
+      "kind": "stopped",
+      "node": "not-achieved-closeout",
+      "requires": []
+    }
+  ],
+  "compatibility": "aquarium.adaptive/v2",
+  "entrypoints": [
+    "epic-squad"
+  ],
+  "family": "validation",
+  "goal_assessments": [
+    {
+      "node": "assess-goal",
+      "outcomes": {
+        "achieved": "achieved",
+        "closeout-ready": "achieved",
+        "group-ready": "not_achieved",
+        "not-achieved": "not_achieved",
+        "stopped": "not_achieved",
+        "superseded": "superseded"
+      }
+    },
+    {
+      "node": "stopped-outcome",
+      "outcomes": {
+        "invalid-not-stopped": "achieved",
+        "not-achieved": "not_achieved",
+        "stopped": "not_achieved",
+        "superseded": "superseded"
+      }
+    }
+  ],
+  "nodes": {
+    "affected-correction": {
+      "capabilities": [],
+      "effects": [
+        "work"
+      ],
+      "kind": "action",
+      "role": "executor"
+    },
+    "approve-closeout": {
+      "capabilities": [
+        {
+          "fields": {},
+          "signature": "aquarium.goal.approval/v2"
+        }
+      ],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "assess-affected": {
+      "capabilities": [
+        {
+          "fields": {},
+          "signature": "aquarium.goal.phase-assessment/v2"
+        }
+      ],
+      "effects": [],
+      "kind": "action",
+      "role": "evaluator"
+    },
+    "assess-goal": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "assess-integration": {
+      "capabilities": [
+        {
+          "fields": {},
+          "signature": "aquarium.goal.phase-assessment/v2"
+        }
+      ],
+      "effects": [],
+      "kind": "action",
+      "role": "evaluator"
+    },
+    "baseline": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "check-current-criteria": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "check-current-pending": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "classify-corrections": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "closeout": {
+      "capabilities": [
+        {
+          "fields": {},
+          "signature": "aquarium.goal.closeout/v2"
+        }
+      ],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "closeout-records-decision": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "confirm-stop": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "current-composition": {
+      "capabilities": [
+        {
+          "fields": {},
+          "signature": "aquarium.squad.current-composition/v2"
+        }
+      ],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "current-composition-evidence": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "decide-corrections": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "delegated-closeout": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "deliver-work": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-check-direct": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-check-gate": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "epic-check-interpret": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-check-plan": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-check-route": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "epic-check-support": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-ui-basis": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-ui-gate": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "epic-ui-review": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "epic-ui-route": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "group-commit": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "integration-complete": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "local-correction": {
+      "capabilities": [],
+      "effects": [
+        "work"
+      ],
+      "kind": "action",
+      "role": "executor"
+    },
+    "not-achieved-closeout": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "prepare-final-closeout": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "rc-lineage-decision": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "record-acceptance": {
+      "capabilities": [
+        {
+          "fields": {},
+          "signature": "aquarium.goal.acceptance/v2"
+        }
+      ],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "record-stop": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "recover-evidence": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "restore-closeout-basis": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "restored-lineage-decision": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "resume-integration": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "select-validation-scope": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "stopped-closeout": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "stopped-outcome": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "val-affected-correction-gate": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "val-affected-correction-verify": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "val-local-correction-gate": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "val-local-correction-verify": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "verify-closeout-records": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "coordinator"
+    },
+    "verify-rc-lineage": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "verify-restored-lineage": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "prepare-closeout-records": {
+      "capabilities": [],
+      "effects": [
+        "work"
+      ],
+      "kind": "action",
+      "role": "executor"
+    },
+    "verify-closeout-prep": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "action",
+      "role": "executor"
+    },
+    "closeout-prep-gate": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    },
+    "closeout-invariance-gate": {
+      "capabilities": [],
+      "effects": [],
+      "kind": "decision",
+      "role": "coordinator"
+    }
+  },
+  "obligations": {
+    "assess-integration": {
+      "applicability": "Every currently due original part, with first coverage preserved and affected delta scope explicit.",
+      "assessor": "current-composition",
+      "decision": "assess-goal",
+      "effects": [
+        "covered-work"
+      ],
+      "evidence": [
+        {
+          "item": "composition-basis",
+          "node": "current-composition"
+        }
+      ],
+      "producers": [
+        {
+          "item": "evaluator-assessment",
+          "node": "assess-integration"
+        },
+        {
+          "item": "integration-basis",
+          "node": "restore-closeout-basis"
+        }
+      ],
+      "source": "Original Epic/Task sources and Squad collaboration contract"
+    },
+    "deliver-work": {
+      "applicability": "Every currently due original part, with first coverage preserved and affected delta scope explicit.",
+      "assessor": "current-composition",
+      "decision": "assess-goal",
+      "effects": [
+        "covered-work"
+      ],
+      "evidence": [
+        {
+          "item": "composition-basis",
+          "node": "current-composition"
+        }
+      ],
+      "producers": [
+        {
+          "item": "executor-handoff",
+          "node": "deliver-work"
+        },
+        {
+          "item": "integration-basis",
+          "node": "restore-closeout-basis"
+        }
+      ],
+      "source": "Original Epic/Task sources and Squad collaboration contract"
+    }
+  },
+  "origins": [],
+  "parameters": {},
+  "procedure": {
+    "digest": "sha256:9e875391000d996727478ffad33aa67f6ee91295aa97360e9b4d4408f03e3d1c",
+    "id": "haeryong-epic010-validation",
+    "source_sha256": "sha256:3cd7004d20942ec16dac448f23484405bd9154d645bce1e2a4dd8f4ffc0c04fe",
+    "version": "1"
+  },
+  "schema": "aquarium.procedure-binding/v2",
+  "semantic_contracts": {
+    "sha256:09aedbab6df67968e5b690bbfdfba7ad1f3c1dd6e28b036bdd5363a26e106fe8": {
+      "basis": "EPIC-010 Squad validation action epic-check-interpret; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "epic-verification-report"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "epic-verification-report"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:0a42ad57d2c674653211f160fec2a3cd91266212421eef7372bbae664e964034": {
+      "basis": "Squad collaboration contract, stopped-outcome exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:13f858d8dfde27bfe2dac15bbbb66176fb52897b1eb303e4c90d4a8119abbb90": {
+      "basis": "EPIC-010 Squad validation decision closeout-invariance-gate; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:1d5d5f7750fe871ca7bda1e355a974bbaf3b9d4c66b3773ee361271bb907ba26": {
+      "basis": "Squad collaboration contract, check-current-criteria exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:1faf090452f2beaf9631f35ee62377f394f23c19b89ab8b77833d3597c6bf43b": {
+      "basis": "EPIC-010 Squad validation decision epic-ui-gate; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:2134e9c1710cbb2810bdb3a4c2917c890e57e95c0f81164d030581ad7dc9658b": {
+      "basis": "Squad collaboration contract, select-validation-scope exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:30ad3e9df94de066222ebb817318bb6a1e10c63600b195ee45c111faa949d58e": {
+      "basis": "Squad collaboration contract, current-composition exact native operation; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "composition-basis"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "composition-basis"
+      ],
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:33100c60b2fae280955738a1ab0f2f26b42dea059ef57c0bfebb8c44545e8878": {
+      "basis": "EPIC-010 Squad validation action val-correction-verify; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "val-correction-report"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "val-correction-report"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:40df8febb4a23809ebb71611520c1c7bdcaf68da729a8bb8f9cbf189942c930b": {
+      "basis": "EPIC-010 Squad validation audit-only bundle assembly with zero product mutation and 0 live calls; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "executor-handoff",
+        "work-summary"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "executor-handoff"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:43282f9e0c2940d3a8da040d0b70f63a1032bd5ff4d3e38aba05ab5e66aadb34": {
+      "basis": "Squad collaboration contract, approve-closeout exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:4f55ac68e9cc9af5995f6f372308aa68a41efe46d1c1d4e20e017dab21078abd": {
+      "basis": "EPIC-010 Squad validation affected-correction (docs/closeout records only, product-code-untouched=yes, 0 live calls); suitability establishes this declaration before use.",
+      "delivery_items": [
+        "executor-handoff",
+        "correction-summary"
+      ],
+      "effect": "work",
+      "relay_outputs": [
+        "executor-handoff"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:53fbd842fc1d1a27b07b95b869935e0815b576fd4b6b1a6011bc37f708094a3b": {
+      "basis": "Squad collaboration contract, current-composition-evidence exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:542a8171888040962e6c4bdca8e67056fc661cde01b587f36805994b5cbe86f6": {
+      "basis": "Squad collaboration contract, recover-evidence exact native operation; suitability establishes this declaration before use.",
+      "effect": "evidence",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:57f6cce2f9d75aa366d7c2f43c8ff227d3727afa98bbd9e317d17abcc0c8d230": {
+      "basis": "Squad collaboration contract, record-acceptance exact native operation; suitability establishes this declaration before use.",
+      "effect": "evidence",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:5b17a1a50b5df29c658a8ea462ad6fc86963ca7dea2b46cfe2ef62e3fc758647": {
+      "basis": "EPIC-010 Squad validation action epic-check-support; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "check-evidence"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "check-evidence"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:61a0953f602d9004410231c5cd74bd7bc20b3481d0c3639d733ab6d25b165037": {
+      "basis": "EPIC-010 Squad validation local-correction (docs/closeout records only, product-code-untouched=yes, 0 live calls); suitability establishes this declaration before use.",
+      "delivery_items": [
+        "executor-handoff",
+        "correction-summary"
+      ],
+      "effect": "work",
+      "relay_outputs": [
+        "executor-handoff"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:641e885422fba67efd3c550a723660147a819ce1d50820fab427226b46dc0bc6": {
+      "basis": "EPIC-010 Squad validation action epic-ui-basis; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "ui-basis"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "ui-basis"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:6d6ee768ba5d149cca9e34b24c0de41fdf38d80a9a14facb2d80df0d8bdef45f": {
+      "basis": "EPIC-010 Squad validation decision closeout-prep-gate; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:732a31761a3b62796268a149f6af5e830e6b035ebfbb400c8451a374ad767997": {
+      "basis": "EPIC-010 Squad validation decision confirm-stop; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:7b967c5a2cd9a5594dbe0aec02882b71cf5a70eeaeb48f418279f55aa8697984": {
+      "basis": "EPIC-010 Squad validation decision closeout-records-decision; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:7e99c41602461bcf979457f8c3fe53607ea4d035319c8230a3c75b1eb923b1d2": {
+      "basis": "Squad collaboration contract, prepare-final-closeout exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:80e18d1903eca769d164075c4691c378f9b34d7249531875884aa162c8e00fac": {
+      "basis": "Squad collaboration contract, check-current-pending exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:82e4225c1a51cf8563f510647bb9dc3cf21d6a0b797209bbe8674d01df0fd225": {
+      "basis": "Squad collaboration contract, record-stop exact native operation; suitability establishes this declaration before use.",
+      "effect": "evidence",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:83083613fb6e01c42e04361f0c88efdafada9ffabf62d8a9ad70df18694a4b93": {
+      "basis": "Squad collaboration contract, decide-corrections exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:881178c747cb691b32c71b8db51939642d758aabb965c54d9383c1d098cb8901": {
+      "basis": "EPIC-010 Squad validation decision epic-ui-route; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:8835b6b3e46d28bb4f1edf96f9e3329c839d91171e2ec0833ad2d14bb37c4f51": {
+      "basis": "EPIC-010 Squad validation executor action prepare-closeout-records staging record-only closeout updates under TO-author Writer lock; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "executor-handoff"
+      ],
+      "effect": "work",
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:89524a83208930ea27148d00bddbfda8596b80ac30c4d73bcff976596e922230": {
+      "basis": "EPIC-010 Squad validation action verify-closeout-records; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "closeout-record-proof"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "closeout-record-proof"
+      ],
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:9b5cf4ae7f936f9f4c28fea5d2056f2c60fbdb794c29148dcb1d8381f491e716": {
+      "basis": "EPIC-010 Squad validation decision rc-lineage-decision; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:9f082f0812c6143079765e9d547a6afbf810e0e5e8a12cb8abe8cc7d5c7175d2": {
+      "basis": "Squad collaboration contract, resume-integration exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:a16e1695186b7cab33fa901741fa0fabd8499143769eb88d08cf31af43da7a4b": {
+      "basis": "Squad collaboration contract, assess-affected exact native operation; suitability establishes this declaration before use.",
+      "effect": "assessment",
+      "roles": [
+        "evaluator"
+      ]
+    },
+    "sha256:b352124ef5f46a1245b775b989e8b50ae0b059a73ed5f29b24a5050d6eac19c8": {
+      "basis": "EPIC-010 Squad validation action epic-ui-review; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "ui-review"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "ui-review"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:b8eeced93587f006f99d74ae576f31b043efa05c69e6d3b4644da9b03e49fbf5": {
+      "basis": "EPIC-010 Squad validation executor action verify-closeout-prep verifying staged closeout docs, RC invariance and 0-live; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "closeout-prep-verification-report"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "closeout-prep-verification-report"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:b9aef930690eb36e37a37ec83f55fdbe56c1820f5bc9e5e91b68b23f3c697e68": {
+      "basis": "EPIC-010 Squad validation decision val-local-correction-gate; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:c9f431a3191dbcbc4d719eaa7a45f752c686e594c0d00add4089c64d1c80858d": {
+      "basis": "Squad collaboration contract, group-commit exact native operation; suitability establishes this declaration before use.",
+      "effect": "evidence",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:ce62a56acbc5ae734c154fd7e9dcea77415ff7dd8ba4c7c8779f7a05e7f8f642": {
+      "basis": "EPIC-010 Squad validation decision restored-lineage-decision; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:d1534c99c7a9517a596e90274e4f482b02ebfe7e79b7c31ee554f49edae41323": {
+      "basis": "EPIC-010 Squad validation action epic-check-plan; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "epic-verification-plan"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "epic-verification-plan"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:d52ae62183f54fc988413aae988bb993b99754642c54d453fda688af7b8aec3c": {
+      "basis": "Squad collaboration contract, assess-goal exact native operation; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:d73323e1f780fccba75bff96b6c77757522cc17023dd8eb115e988efff4a862c": {
+      "basis": "Squad collaboration contract, closeout exact native operation; suitability establishes this declaration before use.",
+      "effect": "finalization",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:e1e74c903183b797a01acf579805d30c352a70dc0c75fe1a278b83f597e4584a": {
+      "basis": "Squad collaboration contract, assess-integration exact native operation; suitability establishes this declaration before use.",
+      "effect": "assessment",
+      "roles": [
+        "evaluator"
+      ]
+    },
+    "sha256:e59fcb35c6868bcb6afbdd1411a2fbf949f4a02e929d968fdb08462d10657154": {
+      "basis": "EPIC-010 Squad validation action epic-check-direct; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "check-evidence"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "check-evidence"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:e5a3d072e6079415cbdfdd369ab437a876b6d1bc3f664585456b88ed41dd5625": {
+      "basis": "Squad collaboration contract, classify-corrections exact native operation; suitability establishes this declaration before use.",
+      "effect": "evidence",
+      "relay_outputs": [
+        "correction-basis"
+      ],
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:e7f43c5bee52080a2a12476e814c9ab8cd9d1535a672305e94f8811c1c8fe5cb": {
+      "basis": "EPIC-010 Squad validation decision val-affected-correction-gate; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:ed74a2b4d427f108791e397d34c786d367d41aee3b6f781978d4fca7e8b77d9f": {
+      "basis": "Squad collaboration contract, stopped-closeout exact native operation; suitability establishes this declaration before use.",
+      "effect": "finalization",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:edaab0306d05e333a740053234ce9a0a1b8dd435b7051cf945ab82c5008ce46f": {
+      "basis": "EPIC-010 Squad validation action restore-closeout-basis; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "integration-basis"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "integration-basis"
+      ],
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:ee0f06c53204f08ccab2c69116f2d1a772a4f07d6ec005061b61301d8eb0570f": {
+      "basis": "Squad collaboration contract, baseline exact native operation; suitability establishes this declaration before use.",
+      "discriminators": {
+        "workflow-owner": "workflow_owner"
+      },
+      "effect": "evidence",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:ef2060fbe327fad3b1cde062eeac87dfe046250267af31702db6eff60f951f95": {
+      "basis": "EPIC-010 Squad validation decision epic-check-route; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:f0b7f47fc8f34c6205b4e5e624dde72c4d88af265c3bccd6a8ff6f53feaacccc": {
+      "basis": "EPIC-010 Squad validation action verify-rc-lineage; suitability establishes this declaration before use.",
+      "delivery_items": [
+        "rc-lineage-report"
+      ],
+      "effect": "evidence",
+      "relay_outputs": [
+        "rc-lineage-report"
+      ],
+      "roles": [
+        "executor"
+      ]
+    },
+    "sha256:f12191eb3b058dae1a1949fb21e53d8d252d74193e32fac115073faf512f656d": {
+      "basis": "Squad collaboration contract, integration-complete exact native operation; suitability establishes this declaration before use.",
+      "effect": "evidence",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:f4ce7049b6f64879796d456d8859e6c8355d23f823cedde074c620167d8d84b6": {
+      "basis": "EPIC-010 Squad validation decision epic-check-gate; suitability establishes this declaration before use.",
+      "effect": "control",
+      "roles": [
+        "coordinator"
+      ]
+    },
+    "sha256:f5e94722d898b61469594897ff0b261309bf8cb68cd626853de3e37fc907dbd7": {
+      "basis": "Squad collaboration contract, not-achieved-closeout exact native operation; suitability establishes this declaration before use.",
+      "effect": "finalization",
+      "roles": [
+        "coordinator"
+      ]
+    }
+  }
+}

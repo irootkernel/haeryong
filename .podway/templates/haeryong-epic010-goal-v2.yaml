@@ -2,7 +2,7 @@ schema: podway.procedure/v2
 id: haeryong-epic010-goal
 version: "1"
 name: Haeryong EPIC-010 Squad Task Goal
-purpose: "Role-aware Podway Procedure v2 for EPIC-010 member Tasks under Codex epic-squad: separates read-only investigation, team staffing, dual TE/EE plan gates, sole Writer lock, digest-bound verification routing, conditional rendered UI review, frozen delivery, independent panel assessment, current composition and post-commit proof."
+purpose: "Role-aware Podway Procedure v2 for EPIC-010 member Tasks and pre-validation remediation under Codex epic-squad: enforces Codex pin preflight, single target.squad.risk staffing, dual TE/EE plan gates, sole Writer lock, Task-scoped cumulative live-call caps across delivery/verification/UI/corrections, mandatory Task qualification runs with digest-bound Canonical Common reuse, forced rendered UI review for UI Tasks, cleanup/UAT gates and post-commit proof."
 goal_tracking: true
 node_definitions:
   baseline:
@@ -10,8 +10,8 @@ node_definitions:
     title: Record original Squad work and authority
     intent: Record original Squad work and authority
     instructions:
-      - Record the exact EPIC-010 Task ID, risk tier, read-only host Codex 0.164.0 SHA-256 preflight result, context brief, authority reference and selected review route.
-      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow; never code or run technical debugging as Coordinator.
+      - Record the exact EPIC-010 Task ID (or pre-validation-remediation), read-only host Codex 0.164.0 SHA-256 preflight result, context brief (binding target.squad.risk), authority reference and selected review route.
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow; never edit code or perform technical debugging as Coordinator.
     items:
       - id: context-brief
         type: artifact
@@ -57,7 +57,7 @@ node_definitions:
           - text/markdown
       - id: task-id
         type: choice
-        prompt: EPIC-010 member Task ID
+        prompt: EPIC-010 member Task ID or pre-validation remediation scope
         required: true
         choices:
           - TASK-010-01
@@ -66,16 +66,10 @@ node_definitions:
           - TASK-010-04
           - TASK-010-05
           - TASK-010-06
-      - id: task-risk
-        type: choice
-        prompt: Assessed first-panel risk tier (standard=TE+1 TO, elevated=TE+2 TOs)
-        required: true
-        choices:
-          - standard
-          - elevated
+          - pre-validation-remediation
       - id: preflight-codex-pin
         type: choice
-        prompt: Read-only host Codex 0.164.0 darwin/arm64 SHA-256 preflight status
+        prompt: Read-only host Codex 0.164.0 darwin/arm64 SHA-256 preflight status (verified-match required for TASK-010-01 and TASK-010-05)
         required: true
         choices:
           - verified-match
@@ -488,8 +482,8 @@ node_definitions:
     title: Implement bounded Task scope and emit candidate state
     intent: Execute only the approved Writer scope, update affected tests/docs and return an exact candidate or typed no-candidate.
     instructions:
-      - Implement only the approved Task plan under the single Coordinator Writer lock. Never weaken invariants, add arbitrary content/size/count/depth caps, include test/automation/live build tags in RC binaries or execute unauthorized live provider calls.
-      - Return exact candidate-state (candidate or no-candidate), truthful code-changed flag (yes if any Go/TS/desktop/script/test-runner input changed, invalidating RC Canonical Common equivalence) and exact live-provider-calls-used count.
+      - Implement only the approved Task plan under the single Coordinator Writer lock. Never weaken invariants, add arbitrary content/size/count/depth caps, include test/automation/live build tags in RC binaries or execute live provider calls during deliver-work.
+      - Return exact candidate-state (candidate or no-candidate), truthful code-changed flag (yes if any Go/TS/webassets/desktop/SKILL.md/packaging/script/test-runner input changed, invalidating RC Canonical Common equivalence) and exact live-provider-calls-used (MUST be 0 for ALL Tasks including TASK-010-05; live Codex smoke is strictly isolated to TASK-010-05 ui-review after installed launchd haeryong providers status).
       - If implementation cannot produce a candidate, record candidate-state=no-candidate with complete original failure facts; never fabricate a frozen candidate.
     items:
       - id: executor-handoff
@@ -521,7 +515,7 @@ node_definitions:
           - "no"
       - id: live-provider-calls-used
         type: integer
-        prompt: Actual live Codex provider calls executed during this Task (0 for TASK-010-01..04, <=2 for TASK-010-05)
+        prompt: Live Codex provider calls executed during deliver-work (must be 0 for ALL Tasks including TASK-010-05)
         required: true
         minimum: 0
   assess-candidate:
@@ -667,10 +661,11 @@ node_definitions:
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
   local-correction:
     type: action
-    title: Perform only local-correction
+    title: Perform only local-correction and emit updated candidate state
     intent: Perform only local-correction
     instructions:
-      - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+      - Execute only the classified correction under the single Coordinator Writer lock without weakening invariants or adding arbitrary caps. Do NOT execute live Codex calls inside correction (live-provider-calls-used must be 0; any code-changed=yes fix loops back through full verification-basis -> verify -> ui-review -> freeze-delivery -> delivery-gate).
+      - Record candidate-state, truthful code-changed (yes if any Go/TS/webassets/desktop/SKILL.md/packaging/script/test-runner file changed), and live-provider-calls-used=0.
     items:
       - id: executor-handoff
         type: artifact
@@ -685,12 +680,32 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: candidate-state
+        type: choice
+        prompt: Actual candidate state after correction
+        required: true
+        choices:
+          - candidate
+          - no-candidate
+      - id: code-changed
+        type: choice
+        prompt: Whether this correction changed any Go, frontend, desktop, packaging or test-runner code
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex provider calls executed during this correction (must be 0 for ALL Tasks)
+        required: true
+        minimum: 0
   affected-correction:
     type: action
-    title: Perform only affected-correction
+    title: Perform only affected-correction and emit updated candidate state
     intent: Perform only affected-correction
     instructions:
-      - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+      - Execute only the classified correction under the single Coordinator Writer lock without weakening invariants or adding arbitrary caps. Do NOT execute live Codex calls inside correction (live-provider-calls-used must be 0; any code-changed=yes fix loops back through full verification-basis -> verify -> ui-review -> freeze-delivery -> delivery-gate).
+      - Record candidate-state, truthful code-changed (yes if any Go/TS/webassets/desktop/SKILL.md/packaging/script/test-runner file changed), and live-provider-calls-used=0.
     items:
       - id: executor-handoff
         type: artifact
@@ -705,6 +720,25 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: candidate-state
+        type: choice
+        prompt: Actual candidate state after correction
+        required: true
+        choices:
+          - candidate
+          - no-candidate
+      - id: code-changed
+        type: choice
+        prompt: Whether this correction changed any Go, frontend, desktop, packaging or test-runner code
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex provider calls executed during this correction (must be 0 for ALL Tasks)
+        required: true
+        minimum: 0
   assess-affected:
     type: action
     title: Assess only due affected judgments
@@ -1073,11 +1107,11 @@ node_definitions:
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
   closeout:
     type: action
-    title: Commit through required tooling and verify native finalization
-    intent: Commit through required tooling and verify native finalization
+    title: Confirm verified commit and complete native finalization
+    intent: Finalize native session using the already-verified commit from verify-postcommit without re-invoking task-commit.
     instructions:
-      - The Coordinator alone invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Preserve original reports, current composition, lifecycle/record/release-note decisions and post-hook identity. Recover a successful commit without replay; complete native finalization separately. No push or installation is implied.
-      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+      - "Do NOT invoke task-commit again: the single scoped commit under aquarium:epic-squad and its post-hook byte/trailer proof already completed and passed in verify-postcommit-user or verify-postcommit-delegated."
+      - Confirm the verified commit SHA, exact post-hook bytes, consumed grant identity and clean scratch state, preserve complete role results, configuration, public handles and pending operations, separate rejected/stopped records from accepted work, and finish pending native finalization only. No push or installation is implied.
     items:
       - id: closeout-summary
         type: text
@@ -1100,6 +1134,17 @@ node_definitions:
         choices:
           - stopped
           - not-stopped
+      - id: stop-cause
+        type: choice
+        prompt: Concrete cause of the stop boundary (only recoverable-coordination may continue)
+        required: true
+        choices:
+          - recoverable-coordination
+          - pin-mismatch
+          - live-cap-breach
+          - code-or-lineage-defect
+          - postcommit-defect
+          - user-stop-or-authority
       - id: stop-summary
         type: text
         prompt: stop summary
@@ -1123,7 +1168,28 @@ node_definitions:
             equals: stopped
       - id: continue
         label: continue
-        criteria: No stopped boundary exists; recover current work first.
+        criteria: No hard stop boundary exists (stop-boundary=not-stopped and stop-cause=recoverable-coordination); preserve cumulative live-call counts and recover current work.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: not-stopped
+          - evidence:
+              node: record-stop
+              item: stop-cause
+            equals: recoverable-coordination
+      - id: re-record
+        label: Re-record inconsistent stop boundary/cause
+        criteria: stop-boundary=not-stopped conflicts with a hard stop-cause (stop-cause != recoverable-coordination); return to record-stop to record the true stop state.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: not-stopped
+          - evidence:
+              node: record-stop
+              item: stop-cause
+            not_equals: recoverable-coordination
     reason:
       required: true
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
@@ -1317,10 +1383,10 @@ node_definitions:
   task-investigate:
     type: action
     title: Investigate Task requirements and exact codebase state
-    intent: Read-only inspection of canonical Task assertions, 2026-11-24 release baseline, predecessor outcomes and exact impacted files/platforms before planning.
+    intent: Read-only inspection of canonical Task assertions, 2026-11-24 release baseline, predecessor outcomes and impacted files/platforms before planning.
     instructions:
       - Read the canonical Task file, EPIC-010, 2026-11-24 decisions amendment, verification profile and exact affected source/test/doc files without modifying repository files.
-      - Record exact starting HEAD, impacted contracts, adopted gaps (DF-04/DF-06 for TASK-010-01), unverified platform exclusions (1-A) and open factual risks.
+      - Record exact starting HEAD, impacted contracts, adopted gaps (DF-06 and DF-04 reproduce-first for TASK-010-01), unverified platform exclusions (1-A) and open factual risks.
     items:
       - id: investigation-report
         type: artifact
@@ -1337,15 +1403,15 @@ node_definitions:
         multiline: true
   task-team:
     type: action
-    title: Lock Squad role roster and specialist duties
-    intent: Assign distinct non-authoring TE, independent TO reviewers, continuous EE and factual-only SO while enforcing Coordinator non-coding boundaries.
+    title: Lock Squad role roster aligned with target.squad.risk
+    intent: Assign distinct non-authoring TE, independent TO reviewers matching target.squad.risk, continuous EE and factual-only SO while enforcing Coordinator boundaries.
     instructions:
-      - "Assign distinct instances per role: Task Operator author, Task Evaluator, 1 or 2 complementary non-author TO reviewers matching baseline task-risk, continuous Epic Evaluator and optional Support Operator for heavy mechanical checks."
-      - Confirm authors cannot review their own output, Support Operator holds zero verdict or write authority, and live provider call caps (0 for TASK-010-01..04, <=2 for TASK-010-05) are bound in the assignment.
+      - Bind panel sizing directly to target.squad.risk (standard=TE+1 TO, elevated=TE+2 TOs) and assign distinct instances for TO author, TE, independent TO reviewers, continuous EE and optional Support Operator.
+      - Confirm authors cannot evaluate their own output, Support Operator holds zero verdict or write authority, and cumulative live provider caps (0 for offline Tasks, <=2 after zero-model haeryong providers status for TASK-010-05) are bound in the assignment.
     items:
       - id: team-roster
         type: artifact
-        prompt: Squad role roster, specialist duties and live-call budget binding
+        prompt: Squad role roster mirroring target.squad.risk, specialist duties and live-call budget binding
         required: true
         allowed_media_types:
           - application/json
@@ -1359,12 +1425,12 @@ node_definitions:
   task-team-decision:
     type: decision
     title: Confirm preflight and Squad staffing readiness
-    objective: Block planning when host Codex pin mismatches or required independent roles are unavailable.
+    objective: Advance immediately when host Codex pin matched, check offline exemption for non-01/05 Tasks, or stop on mismatch/missing roles.
     prompt: Are preflight checks and independent Squad role staffing ready for Task planning?
     options:
-      - id: ready
-        label: Ready for Task planning
-        criteria: Host Codex pin preflight did not mismatch and independent Squad roles are staffed.
+      - id: ready-pin-verified
+        label: Ready with verified host Codex pin
+        criteria: Independent roles are staffed and host Codex 0.164.0 SHA-256 preflight matched.
         guards:
           - evidence:
               node: task-team
@@ -1373,20 +1439,56 @@ node_definitions:
           - evidence:
               node: baseline
               item: preflight-codex-pin
-            not_equals: mismatch-escalate
+            equals: verified-match
+      - id: check-offline-exempt
+        label: Check offline Task pin exemption
+        criteria: Staffing is ready and preflight-codex-pin=not-applicable-offline; verify task-id is neither TASK-010-01 nor TASK-010-05.
+        guards:
+          - evidence:
+              node: task-team
+              item: staffing-ready
+            equals: ready
+          - evidence:
+              node: baseline
+              item: preflight-codex-pin
+            equals: not-applicable-offline
       - id: blocked
         label: Stop for Master direction
         criteria: Codex pin mismatch or unavailable role/authority prevents safe planning.
     reason:
       required: true
-      prompt: Cite preflight status, staffed roles and any blocker requiring Master escalation.
+      prompt: Cite task-id, preflight status, staffed roles mirroring target.squad.risk and any blocker.
+  task-pin-offline-gate:
+    type: decision
+    title: Verify offline Codex-pin exemption excludes TASK-010-01 and TASK-010-05
+    objective: Mechanically forbid TASK-010-01 and TASK-010-05 from bypassing host Codex 0.164.0 SHA-256 verification.
+    prompt: Is this Task eligible for not-applicable-offline Codex pin status?
+    options:
+      - id: offline-ok
+        label: Eligible offline Task
+        criteria: Task is neither TASK-010-01 nor TASK-010-05.
+        guards:
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-01
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-05
+      - id: blocked
+        label: Stop — host Codex pin preflight required
+        criteria: TASK-010-01 and TASK-010-05 require verified-match before planning.
+    reason:
+      required: true
+      prompt: Cite task-id and preflight-codex-pin.
   task-writer:
     type: action
     title: Lock single bounded Writer grant
     intent: Reserve one settled Task Operator Writer after both Task and Epic plan compositions pass.
     instructions:
       - Verify both task-plan-basis and epic-plan-basis passed with zero unmet/unverified criteria or pending blockers.
-      - Confirm no other unsettled Writer or descendant exists in the worktree, preserve unrelated work, and bind the single Writer instance to the approved Task scope and live-call cap.
+      - Confirm no other unsettled Writer or descendant exists in the worktree, preserve unrelated work, and bind the single Writer instance to the approved Task scope and cumulative live-call cap.
     items:
       - id: writer-binding
         type: artifact
@@ -1421,69 +1523,15 @@ node_definitions:
     reason:
       required: true
       prompt: Cite Writer reservation, worktree fence and remaining authority.
-  verification-basis:
-    type: action
-    title: Establish verification route and equivalence reuse basis
-    intent: Mechanically separate digest-bound Canonical Common reuse from mandatory fresh checks and catch live-budget or no-candidate stops.
-    instructions:
-      - If deliver-work returned candidate-state=no-candidate, pass through failure facts, set check-state=not-designed-not-run and verification-route=blocked without designing or running checks.
-      - "Verify live-budget-compliance: 0 live calls for TASK-010-01..04 and <=2 live calls after zero-model provider status for TASK-010-05; any excess is violated."
-      - If code-changed=yes, Canonical Common reuse is invalidated-by-code-change and verification-route must be direct or support (never reuse). Even when code-changed=no and Canonical Common matches the frozen RC digest, Task-specific qualification suites (TASK-010-02..06) remain due via direct or support.
-    items:
-      - id: verification-plan
-        type: artifact
-        prompt: Due checks matrix, candidate-tree digest comparison and reuse basis
-        required: true
-        allowed_media_types:
-          - application/json
-      - id: candidate-state
-        type: choice
-        prompt: Confirmed candidate state
-        required: true
-        choices:
-          - candidate
-          - no-candidate
-      - id: verification-route
-        type: choice
-        prompt: Proposed verification execution route
-        required: true
-        choices:
-          - reuse
-          - direct
-          - support
-          - blocked
-      - id: check-state
-        type: choice
-        prompt: Diagnostic check-execution state
-        required: true
-        choices:
-          - applicable-results
-          - executed
-          - not-designed-not-run
-      - id: canonical-common-reuse
-        type: choice
-        prompt: Canonical Common (make test KEEP_GOING=1) exact-digest reuse status
-        required: true
-        choices:
-          - applicable
-          - due
-          - invalidated-by-code-change
-      - id: live-budget-compliance
-        type: choice
-        prompt: Compliance with offline/capped live Codex provider call policy
-        required: true
-        choices:
-          - compliant
-          - violated
   candidate-gate:
     type: decision
-    title: Verify emitted candidate presence and live-call hard cap
-    objective: Stop immediately on no-candidate or >2 live provider calls before verification routing.
-    prompt: Did deliver-work emit a concrete candidate within the hard live-provider call cap?
+    title: Verify emitted candidate presence and strict zero live calls
+    objective: Advance only when Writer emitted a concrete candidate with zero live Codex calls across all Tasks.
+    prompt: Did deliver-work emit candidate-state=candidate with live-provider-calls-used == 0?
     options:
-      - id: candidate
-        label: Candidate emitted within live cap
-        criteria: Writer emitted candidate-state=candidate and live-provider-calls-used <= 2.
+      - id: candidate-offline
+        label: Candidate emitted with 0 live calls
+        criteria: Writer emitted candidate-state=candidate with live-provider-calls-used == 0.
         guards:
           - evidence:
               node: deliver-work
@@ -1492,22 +1540,95 @@ node_definitions:
           - evidence:
               node: deliver-work
               item: live-provider-calls-used
-            at_most: 2
+            equals: 0
       - id: blocked
-        label: Stop on no-candidate or live-cap overflow
-        criteria: Writer emitted no-candidate or exceeded the hard live-provider call cap; preserve failure facts without running checks.
+        label: Stop on no-candidate or unauthorized deliver-work live call
+        criteria: Writer emitted no-candidate or executed live calls during deliver-work (forbidden for all Tasks).
     reason:
       required: true
-      prompt: Cite candidate-state, exact live-provider-calls-used and any failure facts.
-  verification-route:
+      prompt: Cite task-id, candidate-state and live-provider-calls-used.
+  verification-basis:
+    type: action
+    title: Plan due Task qualification checks and Canonical Common reuse
+    intent: Separate exact-digest Canonical Common reuse from mandatory Task-specific qualification suites without ever skipping Task suites.
+    instructions:
+      - Inspect deliver-work code-changed, the latest correction handoff (if re-entered via code-changed rework), git diff against the verified RC Canonical Common baseline, and docs/testing/epic-harmony-verification-profile.md.
+      - Record code-changed-since-delivery=yes if ANY correction or rework modified Go/frontend/webassets/desktop/SKILL.md/packaging/test-runner code after initial deliver-work (even when deliver-work.code-changed was originally no); record no ONLY when neither deliver-work nor any subsequent correction modified code.
+      - Record rc-common-digest-match=yes ONLY when the current candidate working tree matches the verified RC Canonical Common digest identically; otherwise set rc-common-digest-match=no and canonical-common-reuse to due or invalidated-by-code-change. Even when applicable, ALWAYS run mandatory Task suites via direct or support.
+    items:
+      - id: verification-plan
+        type: artifact
+        prompt: Due Task qualification commands, candidate-tree digest comparison and Canonical Common reuse basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: verification-route
+        type: choice
+        prompt: Execution route for due Task checks (direct=TO, support=SO, blocked=stop)
+        required: true
+        choices:
+          - direct
+          - support
+          - blocked
+      - id: canonical-common-reuse
+        type: choice
+        prompt: Canonical Common (make test KEEP_GOING=1) exact-digest reuse status
+        required: true
+        choices:
+          - applicable
+          - due
+          - invalidated-by-code-change
+      - id: rc-common-digest-match
+        type: choice
+        prompt: Whether the current candidate tree digest matches the verified RC Canonical Common digest identically
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: code-changed-since-delivery
+        type: choice
+        prompt: Whether any post-delivery correction/rework modified Go/frontend/webassets/desktop/SKILL.md/packaging/test-runner code
+        required: true
+        choices:
+          - "yes"
+          - "no"
+  common-reuse-gate:
     type: decision
-    title: Select verification execution route
-    objective: Enforce exact-digest reuse boundaries, candidate presence and live-call budget compliance.
-    prompt: Which verification route does the current attributed basis support?
+    title: Validate Canonical Common reuse eligibility
+    objective: Allow fresh Canonical Common directly, or verify code-changed=no before allowing Canonical Common reuse.
+    prompt: Does the planned Canonical Common handling match the code-changed boundary?
     options:
-      - id: reuse
-        label: Reuse verified exact-digest results
-        criteria: No code changed, live budget is compliant and all due checks are covered by verified exact-digest receipts.
+      - id: fresh-common
+        label: Run fresh Canonical Common
+        criteria: canonical-common-reuse is due or invalidated-by-code-change.
+        guards:
+          - evidence:
+              node: verification-basis
+              item: canonical-common-reuse
+            not_equals: applicable
+      - id: check-reuse-valid
+        label: Verify exact-digest reuse requires code-changed=no
+        criteria: canonical-common-reuse=applicable; verify deliver-work.code-changed == no before proceeding.
+        guards:
+          - evidence:
+              node: verification-basis
+              item: canonical-common-reuse
+            equals: applicable
+      - id: blocked
+        label: Stop with unresolved reuse basis
+        criteria: Reuse basis or check prerequisites are unavailable.
+    reason:
+      required: true
+      prompt: Cite code-changed and canonical-common-reuse.
+  common-reuse-check:
+    type: decision
+    title: Confirm zero code change (initial and rework) and exact RC Common digest match
+    objective: Mechanically block Canonical Common reuse whenever deliver-work OR a post-delivery correction modified code, or when tree digest diverges from RC Common.
+    prompt: Are deliver-work.code-changed=no, code-changed-since-delivery=no AND rc-common-digest-match=yes?
+    options:
+      - id: code-unchanged
+        label: Verified code-changed=no and RC Common digest match
+        criteria: deliver-work.code-changed=no, verification-basis.code-changed-since-delivery=no and verification-basis.rc-common-digest-match=yes.
         guards:
           - evidence:
               node: deliver-work
@@ -1515,60 +1636,53 @@ node_definitions:
             equals: "no"
           - evidence:
               node: verification-basis
-              item: verification-route
-            equals: reuse
+              item: code-changed-since-delivery
+            equals: "no"
           - evidence:
               node: verification-basis
-              item: canonical-common-reuse
-            equals: applicable
-          - evidence:
-              node: verification-basis
-              item: live-budget-compliance
-            equals: compliant
+              item: rc-common-digest-match
+            equals: "yes"
+      - id: blocked
+        label: Stop — code change or digest drift invalidated Canonical Common reuse
+        criteria: deliver-work.code-changed == yes or rc-common-digest-match == no forbids Canonical Common reuse.
+    reason:
+      required: true
+      prompt: Cite deliver-work.code-changed, rc-common-digest-match and exact RC digest.
+  verification-route:
+    type: decision
+    title: Select Task verification execution route
+    objective: Always execute due Task-specific qualification suites via TO (direct) or SO (support) with zero full-skip bypass.
+    prompt: Which verification execution route (direct TO vs support SO) does the plan select?
+    options:
       - id: direct
-        label: Execute bounded checks via Task Operator
-        criteria: Candidate exists, live budget is compliant and Task Operator executes bounded due checks directly.
+        label: Execute via Task Operator
+        criteria: Task Operator executes due checks directly.
         guards:
-          - evidence:
-              node: verification-basis
-              item: candidate-state
-            equals: candidate
           - evidence:
               node: verification-basis
               item: verification-route
             equals: direct
-          - evidence:
-              node: verification-basis
-              item: live-budget-compliance
-            equals: compliant
       - id: support
         label: Execute heavy mechanical checks via Support Operator
-        criteria: Candidate exists, live budget is compliant and Support Operator runs prescribed heavy suites/harnesses while TO retains semantic interpretation.
+        criteria: Support Operator runs prescribed heavy checks while TO retains semantic interpretation.
         guards:
-          - evidence:
-              node: verification-basis
-              item: candidate-state
-            equals: candidate
           - evidence:
               node: verification-basis
               item: verification-route
             equals: support
-          - evidence:
-              node: verification-basis
-              item: live-budget-compliance
-            equals: compliant
       - id: blocked
-        label: Stop with unverified or non-candidate facts
-        criteria: Always-available non-success stop for no-candidate, live-budget violation, contradictory routing values or missing check authority.
+        label: Stop with unverified check scope
+        criteria: Always-available non-success stop for missing check authority or prerequisites.
     reason:
       required: true
-      prompt: Cite candidate state, code-changed status, exact digest match and due command scope.
+      prompt: Cite verification-route and due Task command scope.
   verify-direct:
     type: action
     title: Run bounded due checks via Task Operator
-    intent: Execute only authorized due commands and retain complete exit codes, logs, artifacts and omissions.
+    intent: Execute only authorized due commands and retain exit codes, logs, cumulative live calls and cleanup facts.
     instructions:
       - Run the exact bounded commands from verification-plan against the frozen candidate using private physical paths under /Volumes/RootKernel/tmp.
+      - If TASK-010-05 executes live Codex smoke calls here, run zero-model haeryong providers status first and never exceed 2 cumulative live calls across the entire Task; all other Tasks must keep cumulative-live-calls=0.
       - Preserve raw pass/fail/inconclusive outputs, environment tool versions and scratch cleanup facts without hiding failures.
     items:
       - id: check-evidence
@@ -1584,13 +1698,26 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex provider calls executed across the Task so far
+        required: true
+        minimum: 0
+      - id: providers-status-first
+        type: choice
+        prompt: Whether zero-model haeryong providers status preceded any live Codex call
+        required: true
+        choices:
+          - verified-before-live
+          - not-applicable-zero-live
+          - violated
   verify-support:
     type: action
     title: Run heavy mechanical checks via Support Operator
     intent: Collect factual outputs for long-running or load-sensitive suites (make test KEEP_GOING=1, packaging, benchmarks) without semantic verdicts.
     instructions:
       - Execute only prescribed non-mutating check commands (serialized per verification profile shared_test_resources) and retain raw exit status, full logs, hardware/tool observations and cleanup status.
-      - "Support Operator supplies factual observations only: zero verdict, finding closure, Writer or Git mutation authority."
+      - "Support Operator supplies factual observations only: zero verdict, finding closure, Writer or Git mutation authority. Keep cumulative-live-calls accurate (0 for offline Tasks; <=2 after haeryong providers status for TASK-010-05)."
     items:
       - id: check-evidence
         type: artifact
@@ -1605,35 +1732,77 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex provider calls executed across the Task so far
+        required: true
+        minimum: 0
+      - id: providers-status-first
+        type: choice
+        prompt: Whether zero-model haeryong providers status preceded any live Codex call
+        required: true
+        choices:
+          - verified-before-live
+          - not-applicable-zero-live
+          - violated
   verification-interpret:
     type: action
     title: Interpret raw verification receipts against Task assertions
-    intent: Map actual observed results to every Task assertion, supplemental case and release-baseline invariant.
+    intent: Map actual observed results to every Task assertion, supplemental case, cumulative live-call cap and release-baseline invariant.
     instructions:
-      - Map raw direct/SO outputs or exact-digest reused receipts against every Task assertion (T-010-xx-01..03), supplemental case and 2026-11-24 release baseline requirement.
-      - Raw exit 0 alone never establishes semantic pass. Explicitly preserve failed, inconclusive, not_run or outside-target platform limits (physical mobile, Linux, AMD64) without relabelling them as pass.
+      - Read raw exit codes, stdout/stderr, saved receipts and test artifacts from direct or support verification. Verify zero hidden failures, zero silent skips and zero unauthorized build tags.
+      - Record all-due-checks-observed honestly and confirm live-provider-calls-used == 0 for ALL Tasks (including TASK-010-05; TASK-010-05 verify-* runs docs/command parity and zero-model haeryong providers status only, reserving the 1..2 live Codex smoke calls strictly for TASK-010-05 ui-review).
     items:
       - id: verification-report
         type: artifact
-        prompt: Assertion-linked verification report with tested baseline, target digest and applicability limits
+        prompt: Independent interpretation of due verification checks and observed failures
         required: true
         allowed_media_types:
           - application/json
       - id: all-due-checks-observed
         type: choice
-        prompt: Observed verification completion state
+        prompt: Whether all due Task and Canonical Common checks passed with observed receipts
         required: true
         choices:
           - pass
           - fail
           - incomplete
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex provider calls executed during verification (must be 0 for ALL Tasks)
+        required: true
+        minimum: 0
+  verification-gate:
+    type: decision
+    title: Enforce verification pass and strict zero live calls
+    objective: Advance only when all due verification checks passed with zero live Codex calls across all Tasks.
+    prompt: Did all due verification checks pass with live-provider-calls-used == 0?
+    options:
+      - id: passed-offline
+        label: Passed verification offline (0 live calls)
+        criteria: all-due-checks-observed=pass and live-provider-calls-used=0.
+        guards:
+          - evidence:
+              node: verification-interpret
+              item: all-due-checks-observed
+            equals: pass
+          - evidence:
+              node: verification-interpret
+              item: live-provider-calls-used
+            equals: 0
+      - id: blocked
+        label: Stop on failed verification or unauthorized live call
+        criteria: Verification failed/incomplete or executed live calls before TASK-010-05 ui-review.
+    reason:
+      required: true
+      prompt: Cite all-due-checks-observed and live-provider-calls-used.
   ui-basis:
     type: action
     title: Establish conditional rendered UI review basis
     intent: Identify due rendered Wails .app, Chrome or Tailscale interaction slices and prevent headless substitution.
     instructions:
-      - Inspect original Task criteria and affected user-visible flows. TASK-010-01 (DF-06 Reader 404 and Wails .app smoke), TASK-010-03 (Wails/primary browser/Tailscale html_js_v1 isolation), TASK-010-04 (F12/F14 responsiveness/fallback) and TASK-010-05 (installed walkthrough) require real rendered observation (ui-route=review).
-      - Select not-applicable or reuse only with a concrete factual basis (e.g. pure storage/migration TASK-010-02 or record-only TASK-010-06 with verified zero UI impact). Never treat build-only or headless unit tests as rendered UI proof.
+      - Inspect original Task criteria, git diff and affected user-visible flows. TASK-010-01 (DF-06 Reader 404 and Wails .app smoke), TASK-010-03 (Wails/primary browser/Tailscale html_js_v1 isolation), TASK-010-04 (F12/F14 responsiveness/fallback) and TASK-010-05 (installed walkthrough + 1..2 live Codex smoke) MUST select ui-route=review.
+      - Record ui-surface-touched=yes whenever any frontend, Reader, Wails desktop, browser route, renderer mapping or user-visible workflow changed; only TASK-010-02, TASK-010-06 or pre-validation-remediation with ui-surface-touched=no may select not-applicable or reuse with a concrete factual basis. Never treat build-only or headless unit tests as rendered UI proof.
     items:
       - id: ui-basis
         type: artifact
@@ -1650,23 +1819,30 @@ node_definitions:
           - reuse
           - not-applicable
           - blocked
+      - id: ui-surface-touched
+        type: choice
+        prompt: Whether any frontend, Reader, Wails desktop, browser route or user-visible UI flow was touched
+        required: true
+        choices:
+          - "yes"
+          - "no"
   ui-route:
     type: decision
     title: Select conditional UI observation route
-    objective: Force independent rendered observation whenever UI slices are due.
+    objective: Route due UI slices to rendered observation, check exemption only for non-UI Tasks, or stop on blocked coverage.
     prompt: Which UI route does the current attributed UI basis support?
     options:
       - id: review
         label: Observe due rendered slices
-        criteria: Rendered observation on Wails .app, Chrome or Tailscale HTTPS is due and independent non-author TO plus authorized runtime are available.
+        criteria: Rendered observation is due and qualified independent non-author TO plus runtime are available.
         guards:
           - evidence:
               node: ui-basis
               item: ui-route
             equals: review
-      - id: deliver-with-basis
-        label: Deliver with verified reuse or no-UI basis
-        criteria: Current basis proves exact prior observation applies or gives a concrete reason no UI interaction is affected.
+      - id: check-exempt
+        label: Verify UI exemption eligibility
+        criteria: ui-route is reuse or not-applicable AND ui-surface-touched=no; verify task-id exemption at ui-exempt-gate.
         guards:
           - evidence:
               node: ui-basis
@@ -1676,24 +1852,56 @@ node_definitions:
               node: ui-basis
               item: ui-route
             not_equals: blocked
+          - evidence:
+              node: ui-basis
+              item: ui-surface-touched
+            equals: "no"
       - id: blocked
         label: Stop with unverified UI coverage
         criteria: Required rendered runtime, observation or independent reviewer is unavailable.
-        guards:
-          - evidence:
-              node: ui-basis
-              item: ui-route
-            equals: blocked
     reason:
       required: true
-      prompt: Cite affected UI slices, target runtime and reviewer independence.
+      prompt: Cite task-id, affected UI slices, target runtime and reviewer independence.
+  ui-exempt-gate:
+    type: decision
+    title: Confirm Task is exempt from mandatory rendered UI review
+    objective: Mechanically block TASK-010-01, 03, 04 and 05 from bypassing ui-review.
+    prompt: Is this Task outside the four UI-mandatory Tasks (TASK-010-01, 03, 04, 05)?
+    options:
+      - id: exempt-ok
+        label: UI-exempt Task (TASK-010-02, 06 or non-UI remediation)
+        criteria: task-id is none of TASK-010-01, TASK-010-03, TASK-010-04 or TASK-010-05.
+        guards:
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-01
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-03
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-04
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-05
+      - id: blocked
+        label: Stop — rendered UI review mandatory for this Task
+        criteria: TASK-010-01, 03, 04 and 05 must execute ui-review.
+    reason:
+      required: true
+      prompt: Cite task-id and ui-basis reason.
   ui-review:
     type: action
     title: Record independent rendered UI observations
-    intent: Collect actual rendered observations on the packaged macOS ARM64 Wails .app, Chrome or Tailscale HTTPS target.
+    intent: Collect actual rendered observations on packaged macOS ARM64 Wails .app, Chrome or Tailscale HTTPS with explicit pass/fail outcome and cumulative live-call count.
     instructions:
-      - Inspect only the due rendered interactions from ui-basis on the exact authorized target. Observe navigation, error/recovery states, host boundary enforcement, usability and accessibility.
-      - Support Operator may gather screenshots/logs; the qualified independent non-author Task Operator records actual observed outcomes, tested macOS/WebKit/Chrome/Tailscale versions and any failures without hiding gaps.
+      - Inspect only the due rendered interactions from ui-basis on the exact authorized packaged macOS ARM64 Wails .app, primary Chrome and Tailscale HTTPS target. Observe navigation, error/recovery states, host boundary enforcement, usability and accessibility.
+      - "This is the SOLE stage authorized for live Codex smoke in TASK-010-05: for TASK-010-05, run zero-model haeryong providers status on the actually installed launchd release service FIRST (providers-status-first=verified-before-live), then execute 1..2 live Codex smoke calls (one cited Ask and one owned-skill generation/revision or single-unit scan; cumulative-live-calls must be 1 or 2 across the entire Task, never 0 and never >2), and record owner-uat-mode (master-hands-on or fallback-unmeasured). For all other Tasks, cumulative-live-calls MUST be 0 and providers-status-first=not-applicable-zero-live."
+      - Record live-smoke-candidate-current=yes ONLY when the TASK-010-05 live Codex smoke ran against the CURRENT post-fix candidate build (never reuse pre-rework live smoke after a code change; if the 2-call cap is already exhausted on an older build, set live-smoke-candidate-current=no to stop and escalate to Master). For non-TASK-010-05 Tasks, record not-applicable-zero-live.
     items:
       - id: ui-review
         type: artifact
@@ -1701,13 +1909,130 @@ node_definitions:
         required: true
         allowed_media_types:
           - application/json
+      - id: ui-outcome
+        type: choice
+        prompt: Observed rendered UI verification outcome
+        required: true
+        choices:
+          - pass
+          - fail
+          - incomplete
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex provider calls across the Task through UI review/walkthrough
+        required: true
+        minimum: 0
+      - id: providers-status-first
+        type: choice
+        prompt: Zero-model haeryong providers status ordering status
+        required: true
+        choices:
+          - verified-before-live
+          - not-applicable-zero-live
+          - violated
+      - id: owner-uat-mode
+        type: choice
+        prompt: TASK-010-05 owner UAT disposition (not-applicable for other Tasks)
+        required: true
+        choices:
+          - not-applicable
+          - master-hands-on
+          - fallback-unmeasured
+      - id: live-smoke-candidate-current
+        type: choice
+        prompt: Whether TASK-010-05 live Codex smoke was executed against the current candidate build (not-applicable-zero-live for non-TASK-010-05)
+        required: true
+        choices:
+          - "yes"
+          - "no"
+          - not-applicable-zero-live
+  ui-outcome-gate:
+    type: decision
+    title: Enforce rendered UI pass and route TASK-010-05 through mandatory live-smoke gate
+    objective: Advance non-TASK-010-05 zero-live passing UI reviews, force TASK-010-05 into ui-live-gate (preventing 0-call silent skip), or stop on failure.
+    prompt: Did rendered UI observation pass offline (non-TASK-010-05) or enter TASK-010-05 live-smoke verification?
+    options:
+      - id: passed-offline
+        label: Passed rendered UI offline (non-TASK-010-05, 0 live calls)
+        criteria: task-id != TASK-010-05, ui-outcome=pass, cumulative-live-calls=0 and providers-status-first=not-applicable-zero-live.
+        guards:
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-05
+          - evidence:
+              node: ui-review
+              item: ui-outcome
+            equals: pass
+          - evidence:
+              node: ui-review
+              item: cumulative-live-calls
+            equals: 0
+          - evidence:
+              node: ui-review
+              item: providers-status-first
+            equals: not-applicable-zero-live
+      - id: check-task05-live
+        label: Verify TASK-010-05 mandatory 1..2 live Codex smoke
+        criteria: task-id == TASK-010-05, ui-outcome=pass and live-smoke-candidate-current=yes; verify 1 <= cumulative-live-calls <= 2 and providers-status-first == verified-before-live.
+        guards:
+          - evidence:
+              node: baseline
+              item: task-id
+            equals: TASK-010-05
+          - evidence:
+              node: ui-review
+              item: ui-outcome
+            equals: pass
+          - evidence:
+              node: ui-review
+              item: live-smoke-candidate-current
+            equals: "yes"
+      - id: blocked
+        label: Stop on failed rendered UI observation or live-call policy violation
+        criteria: UI observation failed/incomplete or non-TASK-010-05 attempted live calls.
+    reason:
+      required: true
+      prompt: Cite task-id, ui-outcome, cumulative-live-calls and providers-status-first.
+  ui-live-gate:
+    type: decision
+    title: Enforce TASK-010-05 mandatory 1..2 live smoke after providers status
+    objective: Mechanically require TASK-010-05 to execute at least 1 and at most 2 cumulative live Codex calls strictly after zero-model haeryong providers status.
+    prompt: Did TASK-010-05 execute 1..2 cumulative live Codex calls strictly after haeryong providers status?
+    options:
+      - id: task05-live-ok
+        label: TASK-010-05 verified 1..2 live smoke after providers status
+        criteria: task-id == TASK-010-05, 1 <= cumulative-live-calls <= 2 and providers-status-first == verified-before-live.
+        guards:
+          - evidence:
+              node: baseline
+              item: task-id
+            equals: TASK-010-05
+          - evidence:
+              node: ui-review
+              item: cumulative-live-calls
+            at_least: 1
+          - evidence:
+              node: ui-review
+              item: cumulative-live-calls
+            at_most: 2
+          - evidence:
+              node: ui-review
+              item: providers-status-first
+            equals: verified-before-live
+      - id: blocked
+        label: Stop on missing live smoke, >2 cap breach or skipped providers status
+        criteria: TASK-010-05 had 0 live calls (omits knowledge-quality live smoke), exceeded 2 calls or skipped haeryong providers status.
+    reason:
+      required: true
+      prompt: Cite task-id, cumulative-live-calls and providers-status-first.
   freeze-delivery:
     type: action
-    title: Freeze exact candidate and verify cleanup before panel
-    intent: Assemble immutable candidate digest, complete verification/UI/doc evidence and verify disposable scratch cleanup.
+    title: Freeze exact candidate and verify cleanup and UAT disposition
+    intent: Assemble immutable candidate digest, complete verification/UI/doc evidence, verify scratch cleanup and record TASK-010-05 UAT disposition.
     instructions:
       - Freeze the candidate worktree hash, attach unmodified verification-report, ui-basis/ui-review and validate_docs.py receipts, and confirm zero secrets or private source leaked into tracked paths.
-      - Verify all disposable test/scratch outputs (including /Volumes/RootKernel/tmp task directories and package haeryong-tests-* dirs) are cleaned or explicitly handed off before independent panel assessment.
+      - Verify all disposable test/scratch outputs (including /Volumes/RootKernel/tmp task directories and package haeryong-tests-* dirs) are cleaned or explicitly handed off. For TASK-010-05 record owner-uat-mode explicitly as master-hands-on or fallback-unmeasured (never not-applicable).
     items:
       - id: delivery-bundle
         type: artifact
@@ -1723,12 +2048,171 @@ node_definitions:
           - clean
           - retained-handoff
           - dirty
+      - id: owner-uat-mode
+        type: choice
+        prompt: Owner UAT record mode (must be master-hands-on or fallback-unmeasured for TASK-010-05)
+        required: true
+        choices:
+          - not-applicable
+          - master-hands-on
+          - fallback-unmeasured
+  delivery-gate:
+    type: decision
+    title: Verify clean scratch state before panel assessment
+    objective: Block dirty scratch residue and route TASK-010-05 through explicit UAT disposition verification.
+    prompt: Is the frozen delivery bundle clean and ready for panel admission?
+    options:
+      - id: ready-non-task05
+        label: Ready for panel (non-TASK-010-05)
+        criteria: cleanup-verified != dirty on a Task other than TASK-010-05.
+        guards:
+          - evidence:
+              node: freeze-delivery
+              item: cleanup-verified
+            not_equals: dirty
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: TASK-010-05
+      - id: check-task05-uat
+        label: Check TASK-010-05 explicit UAT mode
+        criteria: TASK-010-05 cleanup is verified; confirm owner-uat-mode is master-hands-on or fallback-unmeasured.
+        guards:
+          - evidence:
+              node: freeze-delivery
+              item: cleanup-verified
+            not_equals: dirty
+          - evidence:
+              node: baseline
+              item: task-id
+            equals: TASK-010-05
+      - id: blocked
+        label: Stop on dirty scratch residue
+        criteria: Dirty scratch residue prevents advancing to independent panel assessment.
+    reason:
+      required: true
+      prompt: Cite candidate digest, cleanup-verified and owner-uat-mode.
+  delivery-task05-uat-gate:
+    type: decision
+    title: Confirm TASK-010-05 owner UAT mode is explicitly recorded
+    objective: Mechanically require master-hands-on or fallback-unmeasured (never omitted/not-applicable) for TASK-010-05.
+    prompt: Was TASK-010-05 owner-uat-mode recorded as master-hands-on or fallback-unmeasured?
+    options:
+      - id: uat-recorded
+        label: Explicit UAT mode recorded
+        criteria: owner-uat-mode is master-hands-on or fallback-unmeasured.
+        guards:
+          - evidence:
+              node: freeze-delivery
+              item: owner-uat-mode
+            not_equals: not-applicable
+      - id: blocked
+        label: Stop — missing TASK-010-05 UAT disposition
+        criteria: TASK-010-05 cannot omit owner UAT disposition.
+    reason:
+      required: true
+      prompt: Cite owner-uat-mode and UAT worksheet reference.
+  correction-verify:
+    type: action
+    title: Verify post-correction checks, code-changed parity and zero live calls
+    intent: Forward the correction handoff, verify affected checks and zero live calls, and route code-changed=yes fixes back through full verification/UI/freeze gates.
+    instructions:
+      - If the correction emitted candidate-state=no-candidate, record checks-passed=no and stop without closing findings.
+      - Forward the correction's exact executor-handoff artifact, inspect git diff to verify truthful code-changed (yes if any Go/TS/webassets/desktop/SKILL.md/packaging/script/test-runner file changed), confirm live-provider-calls-used == 0, and run due affected checks. Any code-changed=yes correction will be routed back to verification-basis for fresh Canonical Common, Task suites, UI review and freeze-delivery.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: Forwarded correction executor handoff artifact with candidate digest and changed files
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-verification-report
+        type: artifact
+        prompt: Post-correction affected checks, code-changed diff audit and cleanup receipts
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: checks-passed
+        type: choice
+        prompt: Whether post-correction checks and cleanup passed
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: code-changed
+        type: choice
+        prompt: Verified whether the correction modified any Go/frontend/webassets/desktop/SKILL.md/packaging/test-runner code
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex provider calls executed during correction or correction-verify (must be 0 for ALL Tasks)
+        required: true
+        minimum: 0
+  local-correction-gate:
+    type: decision
+    title: Enforce local correction check pass and strict zero live calls
+    objective: Verify checks-passed=yes and 0 live calls on both local-correction and local-correction-verify before routing by code-changed parity.
+    prompt: Did local correction pass checks with 0 live calls?
+    options:
+      - id: checks-ok
+        label: Passed local correction checks (0 live calls)
+        criteria: checks-passed=yes and live-provider-calls-used=0 on both local-correction and local-correction-verify.
+        guards:
+          - evidence:
+              node: local-correction
+              item: live-provider-calls-used
+            equals: 0
+          - evidence:
+              node: local-correction-verify
+              item: checks-passed
+            equals: "yes"
+          - evidence:
+              node: local-correction-verify
+              item: live-provider-calls-used
+            equals: 0
+      - id: blocked
+        label: Stop on failed local correction or unauthorized live call
+        criteria: Correction failed checks, emitted no-candidate or executed live calls.
+    reason:
+      required: true
+      prompt: Cite checks-passed and live-provider-calls-used on local-correction and local-correction-verify.
+  affected-correction-gate:
+    type: decision
+    title: Enforce affected correction check pass and strict zero live calls
+    objective: Verify checks-passed=yes and 0 live calls on both affected-correction and affected-correction-verify before routing by code-changed parity.
+    prompt: Did affected correction pass checks with 0 live calls?
+    options:
+      - id: checks-ok
+        label: Passed affected correction checks (0 live calls)
+        criteria: checks-passed=yes and live-provider-calls-used=0 on both affected-correction and affected-correction-verify.
+        guards:
+          - evidence:
+              node: affected-correction
+              item: live-provider-calls-used
+            equals: 0
+          - evidence:
+              node: affected-correction-verify
+              item: checks-passed
+            equals: "yes"
+          - evidence:
+              node: affected-correction-verify
+              item: live-provider-calls-used
+            equals: 0
+      - id: blocked
+        label: Stop on failed affected correction or unauthorized live call
+        criteria: Correction failed checks, emitted no-candidate or executed live calls.
+    reason:
+      required: true
+      prompt: Cite checks-passed and live-provider-calls-used on affected-correction and affected-correction-verify.
   verify-postcommit:
     type: action
     title: Commit via task-commit and verify post-hook bytes and cleanup
     intent: Execute authorized local commit once, verify trailers and post-hook bytes, and confirm zero leftover scratch residue before native closeout.
     instructions:
-      - Coordinator alone stages owned files and invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Verify all three Aquarium trailers with git interpret-trailers --parse and inspect actual committed bytes after hooks.
+      - Coordinator alone stages owned files matching the exact accepted composition and invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Verify all three Aquarium trailers with git interpret-trailers --parse and inspect actual committed bytes after hooks.
       - Recover an already-created commit by verification without replaying or automatically amending. Confirm disposable scratch directories and temporary test files are clean before selecting postcommit-state=clean.
     items:
       - id: postcommit-proof
@@ -1748,59 +2232,171 @@ node_definitions:
   postcommit-user-decision:
     type: decision
     title: Verify post-commit proof before user-accepted closeout
-    objective: Prevent claiming Task completion before commit SHA, hooks, trailers and cleanup are verified.
+    objective: Prevent claiming Task completion before commit SHA, hooks, trailers and cleanup are verified; stop on any defect rather than reusing a consumed grant.
     prompt: Did post-commit verification confirm exact committed bytes, trailers and clean residue?
     options:
       - id: clean
-        label: Verified clean commit
+        label: Verified clean user-accepted commit
         criteria: Committed SHA, trailers, post-hook bytes and scratch cleanup are verified.
         guards:
           - evidence:
               node: verify-postcommit-user
               item: postcommit-state
             equals: clean
-      - id: affected
-        label: Reopen affected correction
-        criteria: Post-hook mutation or cleanup defect invalidated accepted bytes; reopen affected obligations without silent amend.
-        guards:
-          - evidence:
-              node: verify-postcommit-user
-              item: postcommit-state
-            equals: hook-or-cleanup-defect
       - id: blocked
-        label: Stop preserving commit state
-        criteria: Commit authority or recovery boundary is unresolved.
+        label: Stop for Master direction (post-commit defect or unresolved recovery)
+        criteria: Post-hook mutation, cleanup defect or unresolved recovery occurred after grant consumption; stop without silent amend or consumed-grant replay.
     reason:
       required: true
       prompt: Cite commit SHA, trailer parse output, post-hook diff and cleanup check.
   postcommit-delegated-decision:
     type: decision
     title: Verify post-commit proof before delegated closeout
-    objective: Prevent claiming member Task completion before commit SHA, hooks, trailers and cleanup are verified.
+    objective: Prevent claiming Task completion before commit SHA, hooks, trailers and cleanup are verified; stop on any defect rather than reusing a consumed grant.
     prompt: Did post-commit verification confirm exact committed bytes, trailers and clean residue?
     options:
       - id: clean
-        label: Verified clean member commit
+        label: Verified clean delegated commit
         criteria: Committed SHA, trailers, post-hook bytes and scratch cleanup are verified.
         guards:
           - evidence:
               node: verify-postcommit-delegated
               item: postcommit-state
             equals: clean
-      - id: affected
-        label: Reopen affected correction
-        criteria: Post-hook mutation or cleanup defect invalidated accepted bytes; reopen affected obligations without silent amend.
-        guards:
-          - evidence:
-              node: verify-postcommit-delegated
-              item: postcommit-state
-            equals: hook-or-cleanup-defect
       - id: blocked
-        label: Stop preserving commit state
-        criteria: Commit authority or recovery boundary is unresolved.
+        label: Stop for Master direction (post-commit defect or unresolved recovery)
+        criteria: Post-hook mutation, cleanup defect or unresolved recovery occurred after grant consumption; stop without silent amend or consumed-grant replay.
     reason:
       required: true
       prompt: Cite commit SHA, trailer parse output, post-hook diff and cleanup check.
+  local-correction-code-gate:
+    type: decision
+    title: Route local correction by code-changed parity
+    objective: Advance docs/records-only local corrections directly, force code-changed=yes fixes back through verification-basis -> verify -> ui -> freeze -> delivery, or stop on mismatch.
+    prompt: Did local correction leave code untouched or modify code requiring full re-verification?
+    options:
+      - id: passed-no-code
+        label: Non-code local correction (advance to current-composition)
+        criteria: local-correction.code-changed=no and local-correction-verify.code-changed=no.
+        guards:
+          - evidence:
+              node: local-correction
+              item: code-changed
+            equals: "no"
+          - evidence:
+              node: local-correction-verify
+              item: code-changed
+            equals: "no"
+      - id: reverify-code-change
+        label: Code changed — re-run full verification, UI and freeze-delivery
+        criteria: local-correction-verify.code-changed=yes; loop back to verification-basis for fresh Canonical Common, Task suites, UI review and freeze-delivery.
+        guards:
+          - evidence:
+              node: local-correction-verify
+              item: code-changed
+            equals: "yes"
+      - id: blocked
+        label: Stop on conflicting code-changed declarations
+        criteria: local-correction.code-changed=yes disagreed with local-correction-verify.code-changed=no.
+    reason:
+      required: true
+      prompt: Cite local-correction.code-changed and local-correction-verify.code-changed.
+  affected-correction-code-gate:
+    type: decision
+    title: Route affected correction by code-changed parity
+    objective: Advance docs/records-only affected corrections directly, force code-changed=yes fixes back through verification-basis -> verify -> ui -> freeze -> delivery, or stop on mismatch.
+    prompt: Did affected correction leave code untouched or modify code requiring full re-verification?
+    options:
+      - id: passed-no-code
+        label: Non-code affected correction (advance to assess-affected)
+        criteria: affected-correction.code-changed=no and affected-correction-verify.code-changed=no.
+        guards:
+          - evidence:
+              node: affected-correction
+              item: code-changed
+            equals: "no"
+          - evidence:
+              node: affected-correction-verify
+              item: code-changed
+            equals: "no"
+      - id: reverify-code-change
+        label: Code changed — re-run full verification, UI and freeze-delivery
+        criteria: affected-correction-verify.code-changed=yes; loop back to verification-basis for fresh Canonical Common, Task suites, UI review and freeze-delivery.
+        guards:
+          - evidence:
+              node: affected-correction-verify
+              item: code-changed
+            equals: "yes"
+      - id: blocked
+        label: Stop on conflicting code-changed declarations
+        criteria: affected-correction.code-changed=yes disagreed with affected-correction-verify.code-changed=no.
+    reason:
+      required: true
+      prompt: Cite affected-correction.code-changed and affected-correction-verify.code-changed.
+  grant-parity-gate:
+    type: decision
+    title: Enforce goal-kind to grant-kind parity (member vs remediation)
+    objective: Mechanically enforce member-task <-> member grant and route pre-validation-remediation to correction-grant verification before approve-closeout.
+    prompt: Does record-acceptance.grant-kind match baseline.goal-kind?
+    options:
+      - id: member-grant-ok
+        label: member-task matched with member grant
+        criteria: baseline.goal-kind == member-task, baseline.task-id != pre-validation-remediation and record-acceptance.grant-kind == member.
+        guards:
+          - evidence:
+              node: baseline
+              item: goal-kind
+            equals: member-task
+          - evidence:
+              node: baseline
+              item: task-id
+            not_equals: pre-validation-remediation
+          - evidence:
+              node: record-acceptance
+              item: grant-kind
+            equals: member
+      - id: check-remediation-grant
+        label: Verify pre-validation-remediation uses correction grant
+        criteria: baseline.goal-kind == pre-validation-remediation; verify grant-kind == correction.
+        guards:
+          - evidence:
+              node: baseline
+              item: goal-kind
+            equals: pre-validation-remediation
+      - id: blocked
+        label: Stop on goal-kind / grant-kind mismatch
+        criteria: Grant kind does not match goal-kind (e.g. member-task with correction/conditional-closeout or epic-closeout in Goal).
+    reason:
+      required: true
+      prompt: Cite baseline.goal-kind and record-acceptance.grant-kind.
+  grant-remediation-gate:
+    type: decision
+    title: Confirm pre-validation-remediation uses correction grant
+    objective: Reject member or conditional-closeout grants when baseline.goal-kind == pre-validation-remediation.
+    prompt: Does pre-validation-remediation carry an unconsumed correction grant?
+    options:
+      - id: remediation-grant-ok
+        label: pre-validation-remediation matched with correction grant
+        criteria: baseline.goal-kind == pre-validation-remediation, baseline.task-id == pre-validation-remediation and record-acceptance.grant-kind == correction.
+        guards:
+          - evidence:
+              node: baseline
+              item: goal-kind
+            equals: pre-validation-remediation
+          - evidence:
+              node: baseline
+              item: task-id
+            equals: pre-validation-remediation
+          - evidence:
+              node: record-acceptance
+              item: grant-kind
+            equals: correction
+      - id: blocked
+        label: Stop on invalid remediation grant kind
+        criteria: pre-validation-remediation requires grant-kind == correction.
+    reason:
+      required: true
+      prompt: Cite baseline.goal-kind and record-acceptance.grant-kind.
 graph:
   entry: baseline
   nodes:
@@ -1820,7 +2416,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
       next: task-team
     - id: task-team
@@ -1836,7 +2431,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: task-investigate
           required: true
@@ -1851,7 +2445,6 @@ graph:
           required: true
           items:
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: task-team
           required: true
@@ -1859,7 +2452,25 @@ graph:
             - team-roster
             - staffing-ready
       routes:
-        ready:
+        ready-pin-verified:
+          to: prepare-plan
+          effect: advance
+        check-offline-exempt:
+          to: task-pin-offline-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: task-pin-offline-gate
+      use: task-pin-offline-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - preflight-codex-pin
+      routes:
+        offline-ok:
           to: prepare-plan
           effect: advance
         blocked:
@@ -1878,7 +2489,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: task-investigate
           required: true
@@ -1898,7 +2508,6 @@ graph:
           required: true
           items:
             - task-id
-            - task-risk
             - context-brief
         - node: prepare-plan
           required: true
@@ -2132,7 +2741,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: task-team
           required: true
@@ -2200,7 +2808,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: prepare-plan
           required: true
@@ -2250,7 +2857,7 @@ graph:
             - candidate-state
             - live-provider-calls-used
       routes:
-        candidate:
+        candidate-offline:
           to: verification-basis
           effect: advance
         blocked:
@@ -2278,29 +2885,54 @@ graph:
             - candidate-state
             - code-changed
             - live-provider-calls-used
-      next: verification-route
-    - id: verification-route
-      use: verification-route
+      next: common-reuse-gate
+    - id: common-reuse-gate
+      use: common-reuse-gate
+      evidence_from:
+        - node: verification-basis
+          required: true
+          items:
+            - canonical-common-reuse
+            - verification-plan
+      routes:
+        fresh-common:
+          to: verification-route
+          effect: advance
+        check-reuse-valid:
+          to: common-reuse-check
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: common-reuse-check
+      use: common-reuse-check
       evidence_from:
         - node: deliver-work
           required: true
           items:
-            - candidate-state
             - code-changed
-            - live-provider-calls-used
+        - node: verification-basis
+          required: true
+          items:
+            - canonical-common-reuse
+            - rc-common-digest-match
+            - code-changed-since-delivery
+      routes:
+        code-unchanged:
+          to: verification-route
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: verification-route
+      use: verification-route
+      evidence_from:
         - node: verification-basis
           required: true
           items:
             - verification-plan
-            - candidate-state
             - verification-route
-            - check-state
-            - canonical-common-reuse
-            - live-budget-compliance
       routes:
-        reuse:
-          to: verification-interpret
-          effect: advance
         direct:
           to: verify-direct
           effect: advance
@@ -2330,6 +2962,7 @@ graph:
           required: true
           items:
             - verification-plan
+            - canonical-common-reuse
       next: verification-interpret
     - id: verify-support
       use: verify-support
@@ -2351,6 +2984,7 @@ graph:
           required: true
           items:
             - verification-plan
+            - canonical-common-reuse
       next: verification-interpret
     - id: verification-interpret
       use: verification-interpret
@@ -2382,12 +3016,32 @@ graph:
           items:
             - check-evidence
             - raw-exit-summary
+            - cumulative-live-calls
+            - providers-status-first
         - node: verify-support
           required: false
           items:
             - check-evidence
             - raw-exit-summary
-      next: ui-basis
+            - cumulative-live-calls
+            - providers-status-first
+      next: verification-gate
+    - id: verification-gate
+      use: verification-gate
+      evidence_from:
+        - node: verification-interpret
+          required: true
+          items:
+            - verification-report
+            - all-due-checks-observed
+            - live-provider-calls-used
+      routes:
+        passed-offline:
+          to: ui-basis
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
     - id: ui-basis
       use: ui-basis
       evidence_from:
@@ -2413,6 +3067,7 @@ graph:
           items:
             - verification-report
             - all-due-checks-observed
+            - live-provider-calls-used
       next: ui-route
     - id: ui-route
       use: ui-route
@@ -2422,11 +3077,30 @@ graph:
           items:
             - ui-basis
             - ui-route
+            - ui-surface-touched
       routes:
         review:
           to: ui-review
           effect: advance
-        deliver-with-basis:
+        check-exempt:
+          to: ui-exempt-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: ui-exempt-gate
+      use: ui-exempt-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: ui-basis
+          required: true
+          items:
+            - ui-basis
+      routes:
+        exempt-ok:
           to: freeze-delivery
           effect: advance
         blocked:
@@ -2443,11 +3117,61 @@ graph:
           required: true
           items:
             - executor-handoff
+        - node: verification-interpret
+          required: true
+          items:
+            - verification-report
+            - live-provider-calls-used
         - node: ui-basis
           required: true
           items:
             - ui-basis
-      next: freeze-delivery
+      next: ui-outcome-gate
+    - id: ui-outcome-gate
+      use: ui-outcome-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: ui-review
+          required: true
+          items:
+            - ui-review
+            - ui-outcome
+            - cumulative-live-calls
+            - providers-status-first
+            - owner-uat-mode
+            - live-smoke-candidate-current
+      routes:
+        passed-offline:
+          to: freeze-delivery
+          effect: advance
+        check-task05-live:
+          to: ui-live-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: ui-live-gate
+      use: ui-live-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: ui-review
+          required: true
+          items:
+            - cumulative-live-calls
+            - providers-status-first
+      routes:
+        task05-live-ok:
+          to: freeze-delivery
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
     - id: freeze-delivery
       use: freeze-delivery
       evidence_from:
@@ -2469,6 +3193,7 @@ graph:
           items:
             - verification-report
             - all-due-checks-observed
+            - live-provider-calls-used
         - node: ui-basis
           required: true
           items:
@@ -2478,7 +3203,47 @@ graph:
           required: false
           items:
             - ui-review
-      next: assess-candidate
+            - ui-outcome
+            - cumulative-live-calls
+            - owner-uat-mode
+      next: delivery-gate
+    - id: delivery-gate
+      use: delivery-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: freeze-delivery
+          required: true
+          items:
+            - delivery-bundle
+            - cleanup-verified
+            - owner-uat-mode
+      routes:
+        ready-non-task05:
+          to: assess-candidate
+          effect: advance
+        check-task05-uat:
+          to: delivery-task05-uat-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: delivery-task05-uat-gate
+      use: delivery-task05-uat-gate
+      evidence_from:
+        - node: freeze-delivery
+          required: true
+          items:
+            - owner-uat-mode
+      routes:
+        uat-recorded:
+          to: assess-candidate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
     - id: assess-candidate
       use: assess-candidate
       evidence_from:
@@ -2486,7 +3251,6 @@ graph:
           required: true
           items:
             - task-id
-            - task-risk
             - context-brief
         - node: prepare-plan
           required: true
@@ -2515,11 +3279,14 @@ graph:
           required: false
           items:
             - ui-review
+            - ui-outcome
+            - owner-uat-mode
         - node: freeze-delivery
           required: true
           items:
             - delivery-bundle
             - cleanup-verified
+            - owner-uat-mode
       next: classify-corrections
     - id: classify-corrections
       use: classify-corrections
@@ -2542,6 +3309,7 @@ graph:
           items:
             - delivery-bundle
             - cleanup-verified
+            - owner-uat-mode
         - node: assess-candidate
           required: true
           items:
@@ -2645,7 +3413,70 @@ graph:
             - current-blockers
             - pending-judgment
             - composition-evidence
-      next: current-composition
+      next: local-correction-verify
+    - id: local-correction-verify
+      use: correction-verify
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-summary
+        - node: local-correction
+          required: true
+          items:
+            - executor-handoff
+            - correction-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+      next: local-correction-gate
+    - id: local-correction-gate
+      use: local-correction-gate
+      evidence_from:
+        - node: local-correction
+          required: true
+          items:
+            - live-provider-calls-used
+        - node: local-correction-verify
+          required: true
+          items:
+            - correction-verification-report
+            - checks-passed
+            - live-provider-calls-used
+      routes:
+        checks-ok:
+          to: local-correction-code-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: local-correction-code-gate
+      use: local-correction-code-gate
+      evidence_from:
+        - node: local-correction
+          required: true
+          items:
+            - code-changed
+        - node: local-correction-verify
+          required: true
+          items:
+            - executor-handoff
+            - code-changed
+      routes:
+        passed-no-code:
+          to: current-composition
+          effect: advance
+        reverify-code-change:
+          to: verification-basis
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
     - id: affected-correction
       use: affected-correction
       evidence_from:
@@ -2683,7 +3514,70 @@ graph:
             - current-blockers
             - pending-judgment
             - composition-evidence
-      next: assess-affected
+      next: affected-correction-verify
+    - id: affected-correction-verify
+      use: correction-verify
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-summary
+        - node: affected-correction
+          required: true
+          items:
+            - executor-handoff
+            - correction-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+      next: affected-correction-gate
+    - id: affected-correction-gate
+      use: affected-correction-gate
+      evidence_from:
+        - node: affected-correction
+          required: true
+          items:
+            - live-provider-calls-used
+        - node: affected-correction-verify
+          required: true
+          items:
+            - correction-verification-report
+            - checks-passed
+            - live-provider-calls-used
+      routes:
+        checks-ok:
+          to: affected-correction-code-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: affected-correction-code-gate
+      use: affected-correction-code-gate
+      evidence_from:
+        - node: affected-correction
+          required: true
+          items:
+            - code-changed
+        - node: affected-correction-verify
+          required: true
+          items:
+            - executor-handoff
+            - code-changed
+      routes:
+        passed-no-code:
+          to: assess-affected
+          effect: advance
+        reverify-code-change:
+          to: verification-basis
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
     - id: assess-affected
       use: assess-affected
       evidence_from:
@@ -2692,6 +3586,16 @@ graph:
           items:
             - executor-handoff
             - correction-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: affected-correction-verify
+          required: true
+          items:
+            - executor-handoff
+            - correction-verification-report
+            - checks-passed
+            - code-changed
         - node: classify-corrections
           required: true
           items:
@@ -2757,16 +3661,21 @@ graph:
             - current-blockers
             - pending-judgment
             - composition-evidence
-        - node: local-correction
+        - node: local-correction-verify
           required: false
           items:
             - executor-handoff
-            - correction-summary
+            - correction-verification-report
+            - checks-passed
+            - code-changed
         - node: affected-correction
           required: false
           items:
             - executor-handoff
             - correction-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
         - node: assess-affected
           required: false
           items:
@@ -2889,7 +3798,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: current-composition
           required: true
@@ -2905,7 +3813,50 @@ graph:
             - current-blockers
             - pending-judgment
             - composition-evidence
-      next: approve-closeout
+      next: grant-parity-gate
+    - id: grant-parity-gate
+      use: grant-parity-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - goal-kind
+            - task-id
+        - node: record-acceptance
+          required: true
+          items:
+            - grant-kind
+            - grant-reference
+      routes:
+        member-grant-ok:
+          to: approve-closeout
+          effect: advance
+        check-remediation-grant:
+          to: grant-remediation-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: grant-remediation-gate
+      use: grant-remediation-gate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - goal-kind
+            - task-id
+        - node: record-acceptance
+          required: true
+          items:
+            - grant-kind
+            - grant-reference
+      routes:
+        remediation-grant-ok:
+          to: approve-closeout
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
     - id: approve-closeout
       use: approve-closeout
       evidence_from:
@@ -2919,7 +3870,6 @@ graph:
             - authority-reference
             - plan-handoff-artifact
             - task-id
-            - task-risk
             - preflight-codex-pin
         - node: record-acceptance
           required: true
@@ -2993,9 +3943,6 @@ graph:
         clean:
           to: closeout
           effect: advance
-        affected:
-          to: classify-corrections
-          effect: rework
         blocked:
           to: record-stop
           effect: advance
@@ -3038,9 +3985,6 @@ graph:
         clean:
           to: delegated-closeout
           effect: advance
-        affected:
-          to: classify-corrections
-          effect: rework
         blocked:
           to: record-stop
           effect: advance
@@ -3118,6 +4062,7 @@ graph:
           required: true
           items:
             - stop-boundary
+            - stop-cause
             - stop-summary
       routes:
         stopped:
@@ -3125,6 +4070,9 @@ graph:
           effect: advance
         continue:
           to: baseline
+          effect: rework
+        re-record:
+          to: record-stop
           effect: rework
     - id: stopped-outcome
       use: stopped-outcome

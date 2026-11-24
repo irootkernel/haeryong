@@ -2,7 +2,7 @@ schema: podway.procedure/v2
 id: haeryong-epic010-validation
 version: "1"
 name: Haeryong EPIC-010 Squad Validation and Release Closeout
-purpose: "Role-aware Podway Procedure v2 for EPIC-010 assembled release validation and closeout under Codex epic-squad: verifies RC lineage and X05 boundaries, splits assembled check routing and rendered UI observation, enforces EE + >=2 fresh non-authoring TO integration review, audit-scoped correction groups, single Master release acceptance and post-acceptance closeout record verification."
+purpose: "Role-aware Podway Procedure v2 for EPIC-010 assembled release validation and closeout under Codex epic-squad: runs audit-only integration delivery before RC lineage/X05/0-live-call verification, guards check/UI outcomes and restored/correction lineage, applies closeout record updates BEFORE EE assessment and Master acceptance, and restricts post-acceptance verification strictly to commit execution and post-hook proof."
 goal_tracking: true
 node_definitions:
   baseline:
@@ -57,24 +57,30 @@ node_definitions:
           - text/markdown
   deliver-work:
     type: action
-    title: Deliver the authorized work or assembled Epic audit
-    intent: Deliver the authorized work or assembled Epic audit
+    title: Assemble six-Task release audit bundle (audit-only, zero product mutation)
+    intent: Assemble all six committed Task receipts, RC artifacts and candidate HEAD for assembled verification without modifying product code.
     instructions:
-      - Only the Coordinator grants the settled Writer assignment. Deliver current artifacts and due checks; retain original findings and exact candidate. Validation independently audits the assembled Epic and cannot infer integration from member passes.
+      - Assemble the read-only six-Task evidence bundle, final HEAD SHA, RC artifact inventory and release checklist map. Do not mutate product code or RC binaries here; any product defect requires settling Validation and reopening a pre-validation-remediation Goal.
+      - "Keep Validation strictly offline: zero live Codex provider calls (live-provider-calls-used=0)."
     items:
       - id: executor-handoff
         type: artifact
-        prompt: executor handoff
+        prompt: Assembled six-Task audit bundle and HEAD/RC inventory
         required: true
         allowed_media_types:
           - application/json
       - id: work-summary
         type: text
-        prompt: work summary
+        prompt: Factual assembled audit bundle summary
         required: true
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex calls executed in Validation (must be 0)
+        required: true
+        minimum: 0
   assess-integration:
     type: action
     title: Collect independent current integration coverage
@@ -175,6 +181,10 @@ node_definitions:
               node: classify-corrections
               item: correction-route
             equals: ready
+          - evidence:
+              node: restore-closeout-basis
+              item: closeout-phase
+            not_equals: epic-closeout
       - id: local
         label: local
         criteria: Every current obligation admits finite direct verification without new independent judgment.
@@ -183,6 +193,10 @@ node_definitions:
               node: classify-corrections
               item: correction-route
             equals: local
+          - evidence:
+              node: restore-closeout-basis
+              item: closeout-phase
+            not_equals: epic-closeout
       - id: affected
         label: affected
         criteria: At least one required affected behavioral or contract judgment remains.
@@ -191,6 +205,10 @@ node_definitions:
               node: classify-corrections
               item: correction-route
             equals: affected
+          - evidence:
+              node: restore-closeout-basis
+              item: closeout-phase
+            not_equals: epic-closeout
       - id: plan
         label: plan
         criteria: Changed premises invalidate one or both plan scopes.
@@ -207,6 +225,10 @@ node_definitions:
               node: classify-corrections
               item: correction-route
             equals: evidence
+          - evidence:
+              node: restore-closeout-basis
+              item: closeout-phase
+            not_equals: epic-closeout
       - id: blocked
         label: blocked
         criteria: Required effect, capability or authority is unavailable.
@@ -223,15 +245,23 @@ node_definitions:
               node: classify-corrections
               item: correction-route
             equals: closeout
+          - evidence:
+              node: restore-closeout-basis
+              item: closeout-phase
+            equals: epic-closeout
+      - id: reclassify
+        label: Reclassify phase-inconsistent route
+        criteria: correction-route conflicts with restore-closeout-basis.closeout-phase (e.g. ready/local/affected/evidence during epic-closeout, or closeout outside epic-closeout); return to classify-corrections to record a phase-consistent route.
     reason:
       required: true
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
   local-correction:
     type: action
-    title: Perform only local-correction
+    title: Perform non-product local correction (docs/records only)
     intent: Perform only local-correction
     instructions:
       - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+      - Validation corrections may touch audit/documentation/closeout records ONLY (product-code-untouched=yes). Any Go, frontend, desktop, packaging or RC binary defect must settle Validation via record-stop and reopen a pre-validation-remediation Task Goal + RC re-packaging.
     items:
       - id: executor-handoff
         type: artifact
@@ -246,12 +276,25 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: product-code-untouched
+        type: choice
+        prompt: Whether all RC-built, embedded and packaged paths (Go, frontend/, internal/webassets/, desktop/, skills/use-haeryong/SKILL.md, packaging, Makefile, go.mod/go.sum) remained untouched
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
   affected-correction:
     type: action
-    title: Perform only affected-correction
+    title: Perform non-product affected seam/closeout correction (docs/records only)
     intent: Perform only affected-correction
     instructions:
       - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+      - Validation corrections may touch audit/documentation/closeout records ONLY (product-code-untouched=yes). Any Go, frontend, desktop, packaging or RC binary defect must settle Validation via record-stop and reopen a pre-validation-remediation Task Goal + RC re-packaging.
     items:
       - id: executor-handoff
         type: artifact
@@ -266,6 +309,18 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: product-code-untouched
+        type: choice
+        prompt: Whether all RC-built, embedded and packaged paths (Go, frontend/, internal/webassets/, desktop/, skills/use-haeryong/SKILL.md, packaging, Makefile, go.mod/go.sum) remained untouched
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
   assess-affected:
     type: action
     title: Assess only due affected judgments
@@ -561,6 +616,10 @@ node_definitions:
               node: current-composition
               item: composition-scope
             equals: epic-closeout
+          - evidence:
+              node: restore-closeout-basis
+              item: closeout-phase
+            equals: epic-closeout
     reason:
       required: true
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
@@ -704,11 +763,11 @@ node_definitions:
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
   closeout:
     type: action
-    title: Commit through required tooling and verify native finalization
-    intent: Commit through required tooling and verify native finalization
+    title: Confirm verified closeout commit and complete native finalization
+    intent: Finalize native release closeout using the already-verified commit from verify-closeout-records without re-invoking task-commit.
     instructions:
-      - The Coordinator alone invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Preserve original reports, current composition, lifecycle/record/release-note decisions and post-hook identity. Recover a successful commit without replay; complete native finalization separately. No push or installation is implied.
-      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+      - "Do NOT invoke task-commit again: the single conditional-closeout commit under aquarium:epic-squad and its exact accepted-byte/post-hook/trailer verification already completed and passed in verify-closeout-records."
+      - Confirm the verified commit SHA, exact post-hook bytes, consumed conditional-closeout grant and clean scratch state, preserve complete role results, configuration, public handles and pending operations, separate rejected/stopped records from accepted work, and finish pending native finalization only. No push or public publication is implied.
     items:
       - id: closeout-summary
         type: text
@@ -731,6 +790,17 @@ node_definitions:
         choices:
           - stopped
           - not-stopped
+      - id: stop-cause
+        type: choice
+        prompt: Concrete cause of the stop boundary (only recoverable-coordination may continue)
+        required: true
+        choices:
+          - recoverable-coordination
+          - pin-mismatch
+          - live-cap-breach
+          - code-or-lineage-defect
+          - postcommit-defect
+          - user-stop-or-authority
       - id: stop-summary
         type: text
         prompt: stop summary
@@ -754,7 +824,28 @@ node_definitions:
             equals: stopped
       - id: continue
         label: continue
-        criteria: No stopped boundary exists; recover current work first.
+        criteria: No hard stop boundary exists (stop-boundary=not-stopped and stop-cause=recoverable-coordination); recover current work first.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: not-stopped
+          - evidence:
+              node: record-stop
+              item: stop-cause
+            equals: recoverable-coordination
+      - id: re-record
+        label: Re-record inconsistent stop boundary/cause
+        criteria: stop-boundary=not-stopped conflicts with a hard stop-cause (stop-cause != recoverable-coordination); return to record-stop to record the true stop state.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: not-stopped
+          - evidence:
+              node: record-stop
+              item: stop-cause
+            not_equals: recoverable-coordination
     reason:
       required: true
       prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
@@ -914,7 +1005,9 @@ node_definitions:
     title: Restore current integration for record-only closeout
     intent: Verify applicable original integration evidence without a new panel.
     instructions:
-      - Read the actual executed or restored complete integration composition, EE/two-TO reports, closures, due checks and Coordinator product review. Preserve negative history and verify current applicability. Supply integration-basis to classification and current composition. Final closeout obtains actual exact-candidate affected-EE review before user acceptance. A true Task reopen first settles Validation and restores its Task-owned sequence.
+      - "READ-ONLY Coordinator action (make ZERO file edits here): read the actual executed or restored complete integration composition, EE/two-TO reports, closures, due checks and Coordinator product review. Preserve negative history and verify current applicability."
+      - Supply integration-basis to classification and current composition. Final epic-closeout record edits are executed ONLY under the sole TO-author Writer lock in prepare-closeout-records (via decide-corrections.closeout), verified by non-author TO in verify-closeout-prep + closeout-prep-gate + closeout-invariance-gate, and evaluated by EE in assess-affected BEFORE Master record-acceptance. A true Task reopen or product code defect settles Validation first.
+      - "Record closeout-phase truthfully: integration (initial assembled integration), correction-group (audit-only records/docs remediation), or epic-closeout (final release closeout after integration-complete or restored epic-closeout work unit). Setting closeout-phase=epic-closeout mechanically forces decide-corrections through closeout -> prepare-closeout-records -> verify-closeout-prep -> closeout-prep-gate -> closeout-invariance-gate -> assess-affected (EE)."
     items:
       - id: integration-basis
         type: artifact
@@ -922,6 +1015,14 @@ node_definitions:
         required: true
         allowed_media_types:
           - application/json
+      - id: closeout-phase
+        type: choice
+        prompt: Active Validation phase governing correction vs final closeout routing
+        required: true
+        choices:
+          - integration
+          - correction-group
+          - epic-closeout
   prepare-final-closeout:
     type: decision
     title: Prepare actual user closeout
@@ -939,11 +1040,12 @@ node_definitions:
       prompt: Cite original integration, current candidate, record-only delta and actual acceptance state.
   verify-rc-lineage:
     type: action
-    title: Verify six-Task RC lineage, build tags and X05 coverage
-    intent: Confirm all six EPIC-010 Tasks are committed, RC artifacts match final HEAD and X05 non-delivered boundaries are explicitly verified.
+    title: Verify six-Task RC lineage, product invariance, build tags, X05 and zero live calls
+    intent: Confirm all six EPIC-010 Tasks are committed, RC artifacts match the RC source commit (with only records-only commits allowed afterward), zero forbidden tags/live calls exist, X05 boundaries are verified, and whether product/embedded-RC paths changed since prior integration.
     instructions:
-      - Verify committed SHAs for TASK-010-01 through TASK-010-06. If TASK-010-02..05 modified any Go, frontend, desktop or packaging input, verify RC re-packaging produced updated SHA256SUMS, SBOM, compatibility manifest and replacement Canonical Common on final HEAD.
-      - Confirm final RC binaries exclude haeryong_test_state, haeryong_native_automation, haeryong_provider_live and haeryong_provider_replay build tags, and confirm explicit X05 refusal receipts exist for unmapped remote renderer, encrypted export, scheduled backup, decisions export and non-Darwin service install.
+      - Verify committed SHAs for TASK-010-01 through TASK-010-06 and identify the exact RC source commit packaged into SHA256SUMS, SBOM and compatibility manifest. Any later commit on HEAD must be a Validation records-only commit with zero diff across any path compiled into, embedded in, or packaged into the RC artifacts (including Go packages, frontend/, internal/webassets/, desktop/, skills/use-haeryong/SKILL.md, packaging/installer scripts, Makefile, go.mod/go.sum); if any RC-built/embedded path changed after packaging, set rc-state=repackaging-due.
+      - Confirm final RC binaries exclude haeryong_test_state, haeryong_native_automation, haeryong_provider_live and haeryong_provider_replay build tags, confirm explicit X05 refusal receipts exist, and confirm live-provider-calls-used == 0.
+      - Record product-changed-since-integration=yes if any RC-built/embedded path or RC artifact digest changed relative to the retained prior integration assessment (e.g. after pre-validation-remediation); record no only when the RC source commit and artifact digests match the retained integration assessment identically (or during initial integration).
     items:
       - id: rc-lineage-report
         type: artifact
@@ -959,33 +1061,77 @@ node_definitions:
           - coherent
           - repackaging-due
           - blocked
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Cumulative live Codex calls executed in Validation (must be 0)
+        required: true
+        minimum: 0
+      - id: product-changed-since-integration
+        type: choice
+        prompt: Whether any RC-built/embedded path or RC artifact digest changed since the retained integration assessment
+        required: true
+        choices:
+          - "yes"
+          - "no"
   rc-lineage-decision:
     type: decision
-    title: Confirm coherent RC lineage before assembled checks
-    objective: Block release validation when final RC binaries lag behind code fixes or carry forbidden tags.
-    prompt: Is the six-Task RC artifact lineage coherent with final HEAD?
+    title: Confirm coherent RC lineage and 0 live calls before checks
+    objective: Block release validation when final RC binaries lag behind code fixes, carry forbidden tags or invoked live provider calls.
+    prompt: Is six-Task RC artifact lineage coherent with final HEAD and zero live calls?
     options:
       - id: coherent
-        label: Coherent RC lineage
-        criteria: All six Tasks committed, final RC matches HEAD and forbidden tags are absent.
+        label: Coherent RC lineage (0 live calls)
+        criteria: All six Tasks committed, final RC matches HEAD, forbidden tags absent and live calls == 0.
         guards:
           - evidence:
               node: verify-rc-lineage
               item: rc-state
             equals: coherent
+          - evidence:
+              node: verify-rc-lineage
+              item: live-provider-calls-used
+            equals: 0
       - id: blocked
-        label: Stop for RC re-packaging or Task reopen
-        criteria: RC re-packaging is due or prerequisite Task commit/evidence is missing.
+        label: Stop for RC re-packaging, Task reopen or live-call violation
+        criteria: RC re-packaging is due, prerequisite Task commit/evidence is missing or live calls > 0.
     reason:
       required: true
-      prompt: Cite Task SHAs, RC artifact SHA256SUMS and any lineage gap.
+      prompt: Cite Task SHAs, RC artifact SHA256SUMS, live call count and any lineage gap.
+  restored-lineage-decision:
+    type: decision
+    title: Confirm coherent RC lineage and zero product drift on restored Validation scope
+    objective: Prevent restored closeout or correction-group flows from skipping assembled integration checks after pre-validation-remediation product changes or violating 0-live-call rules.
+    prompt: Does the restored Validation scope match coherent RC lineage with product-changed-since-integration == no and 0 live calls?
+    options:
+      - id: coherent
+        label: Coherent restored RC lineage with zero product drift (0 live calls)
+        criteria: rc-state=coherent, product-changed-since-integration=no and live-provider-calls-used=0.
+        guards:
+          - evidence:
+              node: verify-restored-lineage
+              item: rc-state
+            equals: coherent
+          - evidence:
+              node: verify-restored-lineage
+              item: product-changed-since-integration
+            equals: "no"
+          - evidence:
+              node: verify-restored-lineage
+              item: live-provider-calls-used
+            equals: 0
+      - id: blocked
+        label: Stop — product changed since integration (open fresh integration Validation) or lineage/live defect
+        criteria: product-changed-since-integration=yes requires a fresh integration-scope Validation session, or RC lineage/live check failed.
+    reason:
+      required: true
+      prompt: Cite RC source commit, SHA256SUMS match, product-changed-since-integration and live-provider-calls-used.
   epic-check-plan:
     type: action
     title: Plan due assembled Epic verification checks
-    intent: Identify still-due cross-Task checks versus applicable Task receipts without redundant full reruns.
+    intent: Identify still-due cross-Task checks versus exact-digest applicable Task receipts without redundant full reruns.
     instructions:
       - Map all six Task receipts, cross-Task seams, docs/testing/validate_docs.py, test_validate_docs.py and acceptance/traceability parity.
-      - Reuse exact-digest Task receipts where inputs and environment match; mark any missing cross-Task check or docs integrity check as due via direct or support.
+      - Set exact-digest-covered=yes ONLY when every cross-Task and docs integrity obligation is already proven on exact HEAD; otherwise route direct or support.
     items:
       - id: epic-verification-plan
         type: artifact
@@ -1002,23 +1148,34 @@ node_definitions:
           - direct
           - support
           - blocked
+      - id: exact-digest-covered
+        type: choice
+        prompt: Whether exact HEAD digest already has verified cross-Task and docs coverage
+        required: true
+        choices:
+          - "yes"
+          - "no"
   epic-check-route:
     type: decision
     title: Select assembled verification route
-    objective: Route due assembled checks to TO or SO while preserving exact reuse rules.
+    objective: Route due assembled checks to TO or SO and require exact-digest coverage before permitting reuse.
     prompt: Which assembled verification route does the current plan support?
     options:
       - id: reuse
-        label: Reuse applicable Task receipts
-        criteria: All required cross-Task coverage is original, exact-digest and applicable.
+        label: Reuse verified exact-digest Task receipts
+        criteria: exact-digest-covered=yes and all required cross-Task coverage is original and applicable on HEAD.
         guards:
           - evidence:
               node: epic-check-plan
               item: verification-route
             equals: reuse
+          - evidence:
+              node: epic-check-plan
+              item: exact-digest-covered
+            equals: "yes"
       - id: direct
         label: Execute bounded checks via Task Operator
-        criteria: Task Operator executes due cross-Task checks directly.
+        criteria: Task Operator executes due cross-Task checks directly (0 live calls).
         guards:
           - evidence:
               node: epic-check-plan
@@ -1026,7 +1183,7 @@ node_definitions:
             equals: direct
       - id: support
         label: Execute heavy mechanical checks via Support Operator
-        criteria: Support Operator executes heavy mechanical checks while TO retains interpretation.
+        criteria: Support Operator executes heavy mechanical checks while TO retains interpretation (0 live calls).
         guards:
           - evidence:
               node: epic-check-plan
@@ -1037,18 +1194,18 @@ node_definitions:
         criteria: Required check authority or runtime prerequisite is unavailable.
     reason:
       required: true
-      prompt: Cite due cross-Task seams, reused digests and authority.
+      prompt: Cite due cross-Task seams, exact-digest-covered status and authority.
   epic-check-direct:
     type: action
     title: Run due assembled checks via Task Operator
-    intent: Execute only authorized due commands and retain complete exit codes, logs, artifacts and omissions.
+    intent: Execute only authorized offline assembled checks from epic-verification-plan and retain raw exit codes, logs and cleanup.
     instructions:
-      - Run the exact bounded commands from verification-plan against the frozen candidate using private physical paths under /Volumes/RootKernel/tmp.
+      - Run the exact bounded commands from epic-verification-plan against HEAD using private physical paths under /Volumes/RootKernel/tmp. Keep Validation strictly offline (cumulative-live-calls=0).
       - Preserve raw pass/fail/inconclusive outputs, environment tool versions and scratch cleanup facts without hiding failures.
     items:
       - id: check-evidence
         type: artifact
-        prompt: Raw check execution receipts, exit codes and log references
+        prompt: Raw check receipts and log references
         required: true
         allowed_media_types:
           - application/json
@@ -1059,17 +1216,22 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
   epic-check-support:
     type: action
     title: Run heavy assembled checks via Support Operator
-    intent: Collect factual outputs for long-running or load-sensitive suites (make test KEEP_GOING=1, packaging, benchmarks) without semantic verdicts.
+    intent: Collect factual outputs for heavy assembled checks from epic-verification-plan without semantic verdicts or live calls.
     instructions:
-      - Execute only prescribed non-mutating check commands (serialized per verification profile shared_test_resources) and retain raw exit status, full logs, hardware/tool observations and cleanup status.
+      - Execute only prescribed non-mutating check commands from epic-verification-plan (serialized per verification profile) with cumulative-live-calls=0.
       - "Support Operator supplies factual observations only: zero verdict, finding closure, Writer or Git mutation authority."
     items:
       - id: check-evidence
         type: artifact
-        prompt: Support Operator raw execution receipts, exit codes and log references
+        prompt: Support Operator raw receipts and log references
         required: true
         allowed_media_types:
           - application/json
@@ -1080,13 +1242,18 @@ node_definitions:
         min_length: 1
         max_length: 4000
         multiline: true
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
   epic-check-interpret:
     type: action
     title: Interpret assembled cross-Task verification results
-    intent: Verify end-to-end release-gate readiness, honest 1-A platform limits and zero secret leakage.
+    intent: Verify end-to-end release-gate readiness, honest 1-A platform limits, zero live calls and zero secret leakage.
     instructions:
       - Compose all six Task receipts with assembled checks against EPIC-010, acceptance-catalog.md, traceability.md and release-checklist.md.
-      - Confirm physical mobile, Linux and AMD64 runtimes remain explicitly marked unverified/outside target, never relabelled as pass.
+      - Confirm physical mobile, Linux and AMD64 runtimes remain explicitly marked not_applicable/unverified per the 2026-11-24 amendment, and confirm cumulative-live-calls=0 in Validation.
     items:
       - id: epic-verification-report
         type: artifact
@@ -1094,13 +1261,50 @@ node_definitions:
         required: true
         allowed_media_types:
           - application/json
+      - id: all-due-checks-observed
+        type: choice
+        prompt: Observed assembled verification state
+        required: true
+        choices:
+          - pass
+          - fail
+          - incomplete
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
+  epic-check-gate:
+    type: decision
+    title: Enforce assembled check pass and 0 live calls
+    objective: Block advancing failed/incomplete assembled checks or unauthorized live provider calls.
+    prompt: Did assembled verification pass with zero live provider calls?
+    options:
+      - id: passed
+        label: Passed offline (0 live calls)
+        criteria: all-due-checks-observed=pass and cumulative-live-calls=0.
+        guards:
+          - evidence:
+              node: epic-check-interpret
+              item: all-due-checks-observed
+            equals: pass
+          - evidence:
+              node: epic-check-interpret
+              item: cumulative-live-calls
+            equals: 0
+      - id: blocked
+        label: Stop on failed assembled check or live call
+        criteria: Always-available non-success stop preserving assembled check failures.
+    reason:
+      required: true
+      prompt: Cite epic-verification-report, all-due-checks-observed and cumulative-live-calls.
   epic-ui-basis:
     type: action
     title: Establish assembled Epic UI review basis
     intent: Identify due rendered Wails .app, Chrome or Tailscale interaction slices and prevent headless substitution.
     instructions:
-      - Inspect original Task criteria and affected user-visible flows. TASK-010-01 (DF-06 Reader 404 and Wails .app smoke), TASK-010-03 (Wails/primary browser/Tailscale html_js_v1 isolation), TASK-010-04 (F12/F14 responsiveness/fallback) and TASK-010-05 (installed walkthrough) require real rendered observation (ui-route=review).
-      - Select not-applicable or reuse only with a concrete factual basis (e.g. pure storage/migration TASK-010-02 or record-only TASK-010-06 with verified zero UI impact). Never treat build-only or headless unit tests as rendered UI proof.
+      - Inspect cross-Task UI journeys across packaged Wails .app, Chrome and Tailscale HTTPS. Reuse original Task UI observations when exact candidate/RC bytes match; select review for any missing or invalidated cross-Task UI slice.
+      - Never treat build-only or headless unit tests as rendered UI proof.
     items:
       - id: ui-basis
         type: artifact
@@ -1120,20 +1324,20 @@ node_definitions:
   epic-ui-route:
     type: decision
     title: Select assembled Epic UI route
-    objective: Force independent rendered observation whenever UI slices are due.
-    prompt: Which UI route does the current attributed UI basis support?
+    objective: Force independent rendered observation whenever assembled UI slices are due.
+    prompt: Which assembled UI route does the current basis support?
     options:
       - id: review
-        label: Observe due rendered slices
-        criteria: Rendered observation on Wails .app, Chrome or Tailscale HTTPS is due and independent non-author TO plus authorized runtime are available.
+        label: Review due cross-Task rendered slices
+        criteria: Cross-Task rendered observation is due and independent non-author TO plus authorized runtime are available.
         guards:
           - evidence:
               node: epic-ui-basis
               item: ui-route
             equals: review
       - id: deliver-with-basis
-        label: Deliver with verified reuse or no-UI basis
-        criteria: Current basis proves exact prior observation applies or gives a concrete reason no UI interaction is affected.
+        label: Deliver with verified Task UI reuse or no-UI basis
+        criteria: Current basis verifies exact prior rendered Task observations apply with zero unverified cross-Task UI delta.
         guards:
           - evidence:
               node: epic-ui-basis
@@ -1144,80 +1348,310 @@ node_definitions:
               item: ui-route
             not_equals: blocked
       - id: blocked
-        label: Stop with unverified UI coverage
-        criteria: Required rendered runtime, observation or independent reviewer is unavailable.
-        guards:
-          - evidence:
-              node: epic-ui-basis
-              item: ui-route
-            equals: blocked
+        label: Stop with unverified assembled UI coverage
+        criteria: Required rendered runtime or independent reviewer is unavailable.
     reason:
       required: true
-      prompt: Cite affected UI slices, target runtime and reviewer independence.
+      prompt: Cite assembled UI slices, prior Task UI receipts and reviewer independence.
   epic-ui-review:
     type: action
     title: Record assembled Epic rendered UI observations
-    intent: Collect actual rendered observations on the packaged macOS ARM64 Wails .app, Chrome or Tailscale HTTPS target.
+    intent: Collect independent rendered observations for due cross-Task journeys on packaged macOS ARM64 targets with zero live calls.
     instructions:
-      - Inspect only the due rendered interactions from ui-basis on the exact authorized target. Observe navigation, error/recovery states, host boundary enforcement, usability and accessibility.
-      - Support Operator may gather screenshots/logs; the qualified independent non-author Task Operator records actual observed outcomes, tested macOS/WebKit/Chrome/Tailscale versions and any failures without hiding gaps.
+      - Inspect only due cross-Task rendered slices from epic-ui-basis on the packaged RC targets with cumulative-live-calls=0.
+      - Qualified independent non-author TO records actual pass/fail/incomplete outcome, tested OS/WebKit/Chrome/Tailscale versions and open gaps.
     items:
       - id: ui-review
         type: artifact
-        prompt: Independent rendered UI observations, tested versions and open gaps
+        prompt: Assembled rendered UI observations and tested versions
         required: true
         allowed_media_types:
           - application/json
+      - id: ui-outcome
+        type: choice
+        prompt: Observed assembled UI outcome
+        required: true
+        choices:
+          - pass
+          - fail
+          - incomplete
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
+  epic-ui-gate:
+    type: decision
+    title: Enforce assembled rendered UI pass and 0 live calls
+    objective: Prevent advancing failed assembled UI review or unauthorized live calls.
+    prompt: Did assembled rendered UI observation pass with zero live calls?
+    options:
+      - id: passed
+        label: Passed assembled UI (0 live calls)
+        criteria: ui-outcome=pass and cumulative-live-calls=0.
+        guards:
+          - evidence:
+              node: epic-ui-review
+              item: ui-outcome
+            equals: pass
+          - evidence:
+              node: epic-ui-review
+              item: cumulative-live-calls
+            equals: 0
+      - id: blocked
+        label: Stop on failed assembled UI or live call
+        criteria: Always-available non-success stop preserving UI failures.
+    reason:
+      required: true
+      prompt: Cite ui-outcome and cumulative-live-calls.
+  val-correction-verify:
+    type: action
+    title: Verify Validation correction checks, RC invariance and 0 live calls
+    intent: Verify affected docs/record checks, RC binary invariance, cleanup and zero live calls before composition or EE affected assessment.
+    instructions:
+      - Verify product-code-untouched=yes (HEAD/RC artifacts remain invariant), run affected docs/integrity checks (validate_docs.py, test_validate_docs.py, traceability parity), verify clean scratch state and confirm cumulative-live-calls=0.
+    items:
+      - id: val-correction-report
+        type: artifact
+        prompt: Post-correction Validation check receipts and RC invariance check
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: checks-passed
+        type: choice
+        prompt: Whether all due Validation correction checks and cleanup passed
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: product-code-untouched
+        type: choice
+        prompt: Whether all RC-built, embedded and packaged paths (Go, frontend/, internal/webassets/, desktop/, skills/use-haeryong/SKILL.md, packaging, Makefile, go.mod/go.sum) remained untouched
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: cumulative-live-calls
+        type: integer
+        prompt: Cumulative live Codex calls in Validation (must be 0)
+        required: true
+        minimum: 0
+  val-local-correction-gate:
+    type: decision
+    title: Enforce Validation correction checks and RC invariance (local)
+    objective: Block advancing failed correction checks, unauthorized product code edits inside Validation or live calls.
+    prompt: Did Validation correction checks pass with product code untouched and 0 live calls?
+    options:
+      - id: passed
+        label: Verified non-product correction (0 live calls)
+        criteria: checks-passed=yes, product-code-untouched=yes and cumulative-live-calls=0.
+        guards:
+          - evidence:
+              node: val-local-correction-verify
+              item: checks-passed
+            equals: "yes"
+          - evidence:
+              node: val-local-correction-verify
+              item: product-code-untouched
+            equals: "yes"
+          - evidence:
+              node: val-local-correction-verify
+              item: cumulative-live-calls
+            equals: 0
+      - id: blocked
+        label: Stop for Task reopen / RC re-packaging or check failure
+        criteria: Product code changed (requires Task reopen + RC re-packaging), checks failed or live calls > 0.
+    reason:
+      required: true
+      prompt: Cite val-correction-report, product-code-untouched and cumulative-live-calls.
+  val-affected-correction-gate:
+    type: decision
+    title: Enforce Validation correction checks and RC invariance (affected)
+    objective: Block advancing failed correction checks, unauthorized product code edits inside Validation or live calls.
+    prompt: Did Validation correction checks pass with product code untouched and 0 live calls?
+    options:
+      - id: passed
+        label: Verified non-product correction (0 live calls)
+        criteria: checks-passed=yes, product-code-untouched=yes and cumulative-live-calls=0.
+        guards:
+          - evidence:
+              node: val-affected-correction-verify
+              item: checks-passed
+            equals: "yes"
+          - evidence:
+              node: val-affected-correction-verify
+              item: product-code-untouched
+            equals: "yes"
+          - evidence:
+              node: val-affected-correction-verify
+              item: cumulative-live-calls
+            equals: 0
+      - id: blocked
+        label: Stop for Task reopen / RC re-packaging or check failure
+        criteria: Product code changed (requires Task reopen + RC re-packaging), checks failed or live calls > 0.
+    reason:
+      required: true
+      prompt: Cite val-correction-report, product-code-untouched and cumulative-live-calls.
   verify-closeout-records:
     type: action
-    title: Apply and verify release closeout records and post-commit proof
-    intent: Verify promoted EPIC-010 Canonical Outcomes, roadmap/acceptance/traceability closure, dossier retirement, MANIFEST parity and post-hook closeout commit.
+    title: Commit accepted closeout records and verify post-hook proof
+    intent: Commit the ALREADY-ACCEPTED closeout records via task-commit without further edits and verify trailers, post-hook bytes and cleanup.
     instructions:
-      - "After Master overall release acceptance, apply only the approved closeout record updates: promote durable outcomes to EPIC-010.md#canonical-outcomes, replace Detailed SOT, update roadmap.md/acceptance-catalog.md/traceability.md, retire docs/todo/TODO-EPIC-010-execution.md and its docs/todo/README.md entry, and regenerate docs/MANIFEST.md."
-      - Run python3 -B docs/testing/validate_docs.py and test_validate_docs.py, verify zero private data/secrets, execute the conditional closeout commit via task-commit, verify trailers via git interpret-trailers --parse, verify post-hook bytes and confirm scratch cleanup before selecting records-state=verified.
+      - Confirm staged closeout records match the EXACT EE-assessed and Master-accepted bytes from record-acceptance (make ZERO new document mutations after acceptance).
+      - Invoke task-commit once under the unconsumed conditional-closeout grant as aquarium:epic-squad, verify all three Aquarium trailers with git interpret-trailers --parse, verify actual committed bytes after hooks match the accepted composition, and confirm clean scratch state. Recover an already-created commit without replay or silent amend.
     items:
       - id: closeout-record-proof
         type: artifact
-        prompt: Docs validation, dossier retirement, closeout commit SHA, trailer parse and cleanup proof
+        prompt: Committed closeout SHA, exact accepted-byte match, trailer parse and cleanup proof
         required: true
         allowed_media_types:
           - application/json
       - id: records-state
         type: choice
-        prompt: Closeout records and post-commit verification status
+        prompt: Post-commit closeout byte and cleanup verification status
         required: true
         choices:
           - verified
-          - record-or-commit-defect
+          - postcommit-or-byte-defect
           - blocked
   closeout-records-decision:
     type: decision
-    title: Confirm verified closeout records before Epic completion
-    objective: Block final closeout until promoted records, MANIFEST, docs tests and post-hook commit bytes are verified.
-    prompt: Are all promoted release records, docs checks and post-hook commit bytes verified?
+    title: Confirm verified closeout commit before Epic completion
+    objective: Block final closeout until accepted-byte match, commit SHA, trailers and cleanup are verified; stop on any defect without reusing a consumed grant.
+    prompt: Did post-commit closeout verification confirm exact accepted bytes, trailers and clean residue?
     options:
       - id: verified
-        label: Verified final closeout
-        criteria: Promoted records, dossier retirement, validate_docs.py, commit SHA, trailers and cleanup all pass.
+        label: Verified final closeout commit
+        criteria: Committed SHA matches exact accepted bytes with valid trailers and clean scratch residue.
         guards:
           - evidence:
               node: verify-closeout-records
               item: records-state
             equals: verified
-      - id: defect
-        label: Reopen closeout correction
-        criteria: Record drift, docs failure or post-hook discrepancy requires bounded correction.
-        guards:
-          - evidence:
-              node: verify-closeout-records
-              item: records-state
-            equals: record-or-commit-defect
       - id: blocked
-        label: Stop preserving closeout state
-        criteria: Closeout authority or commit recovery boundary is unresolved.
+        label: Stop for Master direction (post-commit defect or unresolved recovery)
+        criteria: Post-hook byte drift, cleanup defect or unresolved recovery occurred after grant consumption; stop without silent amend or consumed-grant replay.
     reason:
       required: true
-      prompt: Cite validate_docs.py output, retired dossier path, closeout commit SHA and cleanup proof.
+      prompt: Cite closeout commit SHA, exact accepted-byte match, trailer parse output and cleanup proof.
+  prepare-closeout-records:
+    type: action
+    title: Stage record-only final closeout updates under sole TO Writer lock
+    intent: Apply final EPIC-010 closeout record edits under TO-author Writer lock before non-author verification, EE assessment and Master acceptance.
+    instructions:
+      - "Hold the sole TO-author Writer lock and apply ONLY record-only EPIC-010 closeout document updates (or confirm already-staged exact closeout records on rework): promote durable outcomes to docs/epics/EPIC-010.md#canonical-outcomes, replace Detailed SOT, update docs/roadmap.md, docs/testing/acceptance-catalog.md and docs/testing/traceability.md, retire docs/todo/TODO-EPIC-010-execution.md and its docs/todo/README.md entry, and regenerate docs/MANIFEST.md."
+      - NEVER modify any path compiled into, embedded in, or packaged into the RC artifacts (including Go packages, frontend/, internal/webassets/, desktop/, skills/use-haeryong/SKILL.md, packaging/installer scripts, Makefile, go.mod/go.sum) (product-code-untouched MUST be yes) and execute ZERO live Codex calls (live-provider-calls-used MUST be 0). Do NOT run git commit here; Master must accept the exact staged bytes first.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: TO-author staged closeout records handoff with exact staged diff and file digests
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: closeout-prep-summary
+        type: text
+        prompt: Summary of staged record-only closeout updates
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: product-code-untouched
+        type: choice
+        prompt: Whether all RC-built, embedded and packaged paths remained untouched
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex provider calls executed during closeout record preparation (must be 0)
+        required: true
+        minimum: 0
+  verify-closeout-prep:
+    type: action
+    title: Independently verify staged closeout records before EE and Master acceptance
+    intent: Run docs validation, regression tests, RC-path invariance audit and zero-live-call verification on staged closeout records before EE evaluation.
+    instructions:
+      - Non-author TO runs python3 -B docs/testing/validate_docs.py and pytest docs/testing/test_validate_docs.py on the exact staged closeout records, confirms zero private data/secrets/tokens, and confirms git diff touches ZERO paths in any path compiled into, embedded in, or packaged into the RC artifacts (including Go packages, frontend/, internal/webassets/, desktop/, skills/use-haeryong/SKILL.md, packaging/installer scripts, Makefile, go.mod/go.sum).
+      - Record closeout-docs-verified=yes ONLY when both commands pass with zero issues and MANIFEST/links/statuses are coherent, product-code-untouched=yes, and live-provider-calls-used=0.
+    items:
+      - id: closeout-prep-verification-report
+        type: artifact
+        prompt: Actual validate_docs.py, test_validate_docs.py, diff invariance and redaction receipts
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: closeout-docs-verified
+        type: choice
+        prompt: Whether validate_docs.py, test_validate_docs.py and redaction checks passed on staged closeout records
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: product-code-untouched
+        type: choice
+        prompt: Verified whether all RC-built, embedded and packaged paths remained untouched
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Live Codex provider calls executed during closeout record verification (must be 0)
+        required: true
+        minimum: 0
+  closeout-prep-gate:
+    type: decision
+    title: Enforce closeout docs validation and zero live calls
+    objective: Mechanically verify docs validation passed and 0 live calls occurred during closeout record preparation before checking RC-path invariance.
+    prompt: Did staged closeout records pass docs validation with 0 live calls?
+    options:
+      - id: docs-ok
+        label: Verified closeout docs (0 live calls)
+        criteria: closeout-docs-verified=yes and live-provider-calls-used=0 on both prepare and verify.
+        guards:
+          - evidence:
+              node: prepare-closeout-records
+              item: live-provider-calls-used
+            equals: 0
+          - evidence:
+              node: verify-closeout-prep
+              item: closeout-docs-verified
+            equals: "yes"
+          - evidence:
+              node: verify-closeout-prep
+              item: live-provider-calls-used
+            equals: 0
+      - id: blocked
+        label: Stop on failed closeout docs check or live call
+        criteria: Staged closeout records failed validate_docs/tests or executed live calls.
+    reason:
+      required: true
+      prompt: Cite closeout-docs-verified and live-provider-calls-used.
+  closeout-invariance-gate:
+    type: decision
+    title: Enforce RC-path invariance on staged closeout records before EE assess-affected
+    objective: Mechanically block EE assessment if closeout record staging touched any RC-built, embedded or packaged path.
+    prompt: Did both prepare-closeout-records and verify-closeout-prep confirm all RC paths untouched?
+    options:
+      - id: invariance-ok
+        label: Verified record-only closeout invariance (advance to EE assess-affected)
+        criteria: product-code-untouched=yes on both prepare-closeout-records and verify-closeout-prep.
+        guards:
+          - evidence:
+              node: prepare-closeout-records
+              item: product-code-untouched
+            equals: "yes"
+          - evidence:
+              node: verify-closeout-prep
+              item: product-code-untouched
+            equals: "yes"
+      - id: blocked
+        label: Stop — RC-built/embedded path modified during closeout prep
+        criteria: Any RC-built/embedded path change requires Task reopen and RC re-packaging.
+    reason:
+      required: true
+      prompt: Cite product-code-untouched from prepare-closeout-records and verify-closeout-prep.
 graph:
   entry: baseline
   nodes:
@@ -1235,11 +1669,24 @@ graph:
             - authority-reference
       routes:
         integration:
-          to: verify-rc-lineage
+          to: deliver-work
           effect: advance
         restored:
-          to: restore-closeout-basis
+          to: verify-restored-lineage
           effect: advance
+    - id: deliver-work
+      use: deliver-work
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+      next: verify-rc-lineage
     - id: verify-rc-lineage
       use: verify-rc-lineage
       evidence_from:
@@ -1252,6 +1699,12 @@ graph:
             - review-route
             - authority-reference
             - plan-handoff-artifact
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - live-provider-calls-used
       next: rc-lineage-decision
     - id: rc-lineage-decision
       use: rc-lineage-decision
@@ -1261,9 +1714,40 @@ graph:
           items:
             - rc-lineage-report
             - rc-state
+            - live-provider-calls-used
       routes:
         coherent:
           to: epic-check-plan
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: verify-restored-lineage
+      use: verify-rc-lineage
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+      next: restored-lineage-decision
+    - id: restored-lineage-decision
+      use: restored-lineage-decision
+      evidence_from:
+        - node: verify-restored-lineage
+          required: true
+          items:
+            - rc-lineage-report
+            - rc-state
+            - product-changed-since-integration
+            - live-provider-calls-used
+      routes:
+        coherent:
+          to: restore-closeout-basis
           effect: advance
         blocked:
           to: record-stop
@@ -1276,6 +1760,12 @@ graph:
           items:
             - context-brief
             - authority-reference
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - live-provider-calls-used
         - node: verify-rc-lineage
           required: true
           items:
@@ -1289,6 +1779,7 @@ graph:
           items:
             - epic-verification-plan
             - verification-route
+            - exact-digest-covered
       routes:
         reuse:
           to: epic-check-interpret
@@ -1337,17 +1828,36 @@ graph:
           required: true
           items:
             - epic-verification-plan
+            - exact-digest-covered
         - node: epic-check-direct
           required: false
           items:
             - check-evidence
             - raw-exit-summary
+            - cumulative-live-calls
         - node: epic-check-support
           required: false
           items:
             - check-evidence
             - raw-exit-summary
-      next: epic-ui-basis
+            - cumulative-live-calls
+      next: epic-check-gate
+    - id: epic-check-gate
+      use: epic-check-gate
+      evidence_from:
+        - node: epic-check-interpret
+          required: true
+          items:
+            - epic-verification-report
+            - all-due-checks-observed
+            - cumulative-live-calls
+      routes:
+        passed:
+          to: epic-ui-basis
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
     - id: epic-ui-basis
       use: epic-ui-basis
       evidence_from:
@@ -1359,6 +1869,7 @@ graph:
           required: true
           items:
             - epic-verification-report
+            - all-due-checks-observed
       next: epic-ui-route
     - id: epic-ui-route
       use: epic-ui-route
@@ -1373,7 +1884,7 @@ graph:
           to: epic-ui-review
           effect: advance
         deliver-with-basis:
-          to: deliver-work
+          to: assess-integration
           effect: advance
         blocked:
           to: record-stop
@@ -1389,19 +1900,32 @@ graph:
           required: true
           items:
             - ui-basis
-      next: deliver-work
-    - id: deliver-work
-      use: deliver-work
+      next: epic-ui-gate
+    - id: epic-ui-gate
+      use: epic-ui-gate
       evidence_from:
-        - node: baseline
+        - node: epic-ui-review
           required: true
           items:
-            - context-brief
-            - validation-scope
-            - workflow-owner
-            - review-route
-            - authority-reference
-            - plan-handoff-artifact
+            - ui-review
+            - ui-outcome
+            - cumulative-live-calls
+      routes:
+        passed:
+          to: assess-integration
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: assess-integration
+      use: assess-integration
+      evidence_from:
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - live-provider-calls-used
         - node: verify-rc-lineage
           required: true
           items:
@@ -1410,6 +1934,7 @@ graph:
           required: true
           items:
             - epic-verification-report
+            - all-due-checks-observed
         - node: epic-ui-basis
           required: true
           items:
@@ -1419,26 +1944,22 @@ graph:
           required: false
           items:
             - ui-review
-      next: assess-integration
-    - id: assess-integration
-      use: assess-integration
-      evidence_from:
-        - node: deliver-work
-          required: false
-          items:
-            - executor-handoff
-            - work-summary
-        - node: verify-rc-lineage
-          required: false
-          items:
-            - rc-lineage-report
-        - node: epic-check-interpret
-          required: false
-          items:
-            - epic-verification-report
+            - ui-outcome
       next: restore-closeout-basis
     - id: restore-closeout-basis
       use: restore-closeout-basis
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - authority-reference
+        - node: verify-restored-lineage
+          required: false
+          items:
+            - rc-lineage-report
+            - rc-state
       next: classify-corrections
     - id: classify-corrections
       use: classify-corrections
@@ -1448,6 +1969,7 @@ graph:
           items:
             - executor-handoff
             - work-summary
+            - live-provider-calls-used
         - node: assess-integration
           required: false
           items:
@@ -1464,9 +1986,10 @@ graph:
             - validation-scope
             - authority-reference
         - node: restore-closeout-basis
-          required: false
+          required: true
           items:
             - integration-basis
+            - closeout-phase
       next: decide-corrections
     - id: decide-corrections
       use: decide-corrections
@@ -1477,6 +2000,10 @@ graph:
             - correction-basis
             - correction-route
             - correction-summary
+        - node: restore-closeout-basis
+          required: true
+          items:
+            - closeout-phase
       routes:
         ready:
           to: current-composition
@@ -1497,8 +2024,11 @@ graph:
           to: record-stop
           effect: advance
         closeout:
-          to: assess-affected
+          to: prepare-closeout-records
           effect: advance
+        reclassify:
+          to: classify-corrections
+          effect: rework
     - id: local-correction
       use: local-correction
       evidence_from:
@@ -1508,7 +2038,40 @@ graph:
             - correction-basis
             - correction-route
             - correction-summary
-      next: current-composition
+      next: val-local-correction-verify
+    - id: val-local-correction-verify
+      use: val-correction-verify
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-summary
+        - node: local-correction
+          required: true
+          items:
+            - executor-handoff
+            - correction-summary
+            - product-code-untouched
+            - cumulative-live-calls
+      next: val-local-correction-gate
+    - id: val-local-correction-gate
+      use: val-local-correction-gate
+      evidence_from:
+        - node: val-local-correction-verify
+          required: true
+          items:
+            - val-correction-report
+            - checks-passed
+            - product-code-untouched
+            - cumulative-live-calls
+      routes:
+        passed:
+          to: current-composition
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
     - id: affected-correction
       use: affected-correction
       evidence_from:
@@ -1518,15 +2081,49 @@ graph:
             - correction-basis
             - correction-route
             - correction-summary
-      next: assess-affected
-    - id: assess-affected
-      use: assess-affected
+      next: val-affected-correction-verify
+    - id: val-affected-correction-verify
+      use: val-correction-verify
       evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-summary
         - node: affected-correction
-          required: false
+          required: true
           items:
             - executor-handoff
             - correction-summary
+            - product-code-untouched
+            - cumulative-live-calls
+      next: val-affected-correction-gate
+    - id: val-affected-correction-gate
+      use: val-affected-correction-gate
+      evidence_from:
+        - node: val-affected-correction-verify
+          required: true
+          items:
+            - val-correction-report
+            - checks-passed
+            - product-code-untouched
+            - cumulative-live-calls
+      routes:
+        passed:
+          to: assess-affected
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: prepare-closeout-records
+      use: prepare-closeout-records
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - authority-reference
         - node: classify-corrections
           required: true
           items:
@@ -1537,6 +2134,100 @@ graph:
           required: false
           items:
             - integration-basis
+      next: verify-closeout-prep
+    - id: verify-closeout-prep
+      use: verify-closeout-prep
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-summary
+        - node: prepare-closeout-records
+          required: true
+          items:
+            - executor-handoff
+            - closeout-prep-summary
+            - product-code-untouched
+            - live-provider-calls-used
+      next: closeout-prep-gate
+    - id: closeout-prep-gate
+      use: closeout-prep-gate
+      evidence_from:
+        - node: prepare-closeout-records
+          required: true
+          items:
+            - live-provider-calls-used
+        - node: verify-closeout-prep
+          required: true
+          items:
+            - closeout-prep-verification-report
+            - closeout-docs-verified
+            - live-provider-calls-used
+      routes:
+        docs-ok:
+          to: closeout-invariance-gate
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: closeout-invariance-gate
+      use: closeout-invariance-gate
+      evidence_from:
+        - node: prepare-closeout-records
+          required: true
+          items:
+            - product-code-untouched
+        - node: verify-closeout-prep
+          required: true
+          items:
+            - product-code-untouched
+      routes:
+        invariance-ok:
+          to: assess-affected
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: assess-affected
+      use: assess-affected
+      evidence_from:
+        - node: affected-correction
+          required: false
+          items:
+            - executor-handoff
+            - correction-summary
+            - product-code-untouched
+            - cumulative-live-calls
+        - node: val-affected-correction-verify
+          required: false
+          items:
+            - val-correction-report
+            - checks-passed
+            - product-code-untouched
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+        - node: restore-closeout-basis
+          required: false
+          items:
+            - integration-basis
+        - node: prepare-closeout-records
+          required: false
+          items:
+            - executor-handoff
+            - closeout-prep-summary
+            - product-code-untouched
+            - live-provider-calls-used
+        - node: verify-closeout-prep
+          required: false
+          items:
+            - closeout-prep-verification-report
+            - closeout-docs-verified
+            - product-code-untouched
       next: current-composition
     - id: recover-evidence
       use: recover-evidence
@@ -1556,6 +2247,7 @@ graph:
           items:
             - executor-handoff
             - work-summary
+            - live-provider-calls-used
         - node: assess-integration
           required: false
           items:
@@ -1565,16 +2257,19 @@ graph:
             - evaluator-unverified-criteria
             - evaluator-applicability
             - evaluator-checkpoint-result
-        - node: local-correction
+        - node: val-local-correction-verify
           required: false
           items:
-            - executor-handoff
-            - correction-summary
+            - val-correction-report
+            - checks-passed
+            - product-code-untouched
         - node: affected-correction
           required: false
           items:
             - executor-handoff
             - correction-summary
+            - product-code-untouched
+            - cumulative-live-calls
         - node: assess-affected
           required: false
           items:
@@ -1681,6 +2376,10 @@ graph:
             - current-blockers
             - pending-judgment
             - composition-evidence
+        - node: restore-closeout-basis
+          required: true
+          items:
+            - closeout-phase
       routes:
         achieved:
           to: integration-complete
@@ -1837,9 +2536,6 @@ graph:
         verified:
           to: closeout
           effect: advance
-        defect:
-          to: classify-corrections
-          effect: rework
         blocked:
           to: record-stop
           effect: advance
@@ -1931,7 +2627,7 @@ graph:
             - closeout-summary
       routes:
         continue:
-          to: current-composition
+          to: restore-closeout-basis
           effect: rework
         stop:
           to: record-stop
@@ -1946,6 +2642,7 @@ graph:
           required: true
           items:
             - stop-boundary
+            - stop-cause
             - stop-summary
       routes:
         stopped:
@@ -1953,6 +2650,9 @@ graph:
           effect: advance
         continue:
           to: baseline
+          effect: rework
+        re-record:
+          to: record-stop
           effect: rework
     - id: stopped-outcome
       use: stopped-outcome
