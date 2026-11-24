@@ -1,0 +1,3159 @@
+schema: podway.procedure/v2
+id: haeryong-epic010-goal
+version: "1"
+name: Haeryong EPIC-010 Squad Task Goal
+purpose: "Role-aware Podway Procedure v2 for EPIC-010 member Tasks under Codex epic-squad: separates read-only investigation, team staffing, dual TE/EE plan gates, sole Writer lock, digest-bound verification routing, conditional rendered UI review, frozen delivery, independent panel assessment, current composition and post-commit proof."
+goal_tracking: true
+node_definitions:
+  baseline:
+    type: action
+    title: Record original Squad work and authority
+    intent: Record original Squad work and authority
+    instructions:
+      - Record the exact EPIC-010 Task ID, risk tier, read-only host Codex 0.164.0 SHA-256 preflight result, context brief, authority reference and selected review route.
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow; never code or run technical debugging as Coordinator.
+    items:
+      - id: context-brief
+        type: artifact
+        prompt: context brief
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: goal-kind
+        type: choice
+        prompt: goal kind
+        required: true
+        choices:
+          - member-task
+          - pre-validation-remediation
+      - id: workflow-owner
+        type: choice
+        prompt: workflow owner
+        required: true
+        choices:
+          - epic-squad
+      - id: review-route
+        type: choice
+        prompt: review route
+        required: true
+        choices:
+          - not-required
+          - mulgae
+          - herdr
+          - subagent-review
+          - waived
+      - id: authority-reference
+        type: text
+        prompt: authority reference
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: plan-handoff-artifact
+        type: artifact
+        prompt: plan handoff artifact
+        required: false
+        allowed_media_types:
+          - text/markdown
+      - id: task-id
+        type: choice
+        prompt: EPIC-010 member Task ID
+        required: true
+        choices:
+          - TASK-010-01
+          - TASK-010-02
+          - TASK-010-03
+          - TASK-010-04
+          - TASK-010-05
+          - TASK-010-06
+      - id: task-risk
+        type: choice
+        prompt: Assessed first-panel risk tier (standard=TE+1 TO, elevated=TE+2 TOs)
+        required: true
+        choices:
+          - standard
+          - elevated
+      - id: preflight-codex-pin
+        type: choice
+        prompt: Read-only host Codex 0.164.0 darwin/arm64 SHA-256 preflight status
+        required: true
+        choices:
+          - verified-match
+          - not-applicable-offline
+          - mismatch-escalate
+  prepare-plan:
+    type: action
+    title: Produce the bounded Task plan
+    intent: Produce the bounded Task plan
+    instructions:
+      - Produce only the Task plan, original requirements, dependency handoffs, risk, necessary support work and checks. No implementation authority before both plan scopes and Coordinator Writer assignment.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: executor handoff
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: plan-summary
+        type: text
+        prompt: plan summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  assess-task-plan:
+    type: action
+    title: Collect independent Task plan first assessments
+    intent: Collect independent Task plan first assessments
+    instructions:
+      - For first coverage, directly assign TE plus one independent TO for standard risk, or TE plus two complementary TOs for elevated risk. On an actual native plan re-entry, use the current correction classification and original assessment references for only the due affected judgments. Preserve all first reports, original owners and negative results; original coverage is never replaced.
+    items:
+      - id: evaluator-assessment
+        type: artifact
+        prompt: evaluator assessment
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: evaluator-verdict
+        type: choice
+        prompt: evaluator verdict
+        required: true
+        choices:
+          - pass
+          - rework
+          - evidence-needed
+      - id: evaluator-unmet-criteria
+        type: integer
+        prompt: evaluator unmet criteria
+        required: true
+        minimum: 0
+      - id: evaluator-unverified-criteria
+        type: integer
+        prompt: evaluator unverified criteria
+        required: true
+        minimum: 0
+      - id: evaluator-applicability
+        type: check_result
+        prompt: evaluator applicability
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-evaluator-applicability
+        operation_digest: sha256:30875a32b0d497c2026cee789403bf23d8aa9d4ee4883760086fb8fdd06e53c8
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: evaluator-checkpoint-result
+        type: check_result
+        prompt: evaluator checkpoint result
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-phase-checkpoint
+        operation_digest: sha256:c203fbcc30155d059c21daa3bb51af8f91e723b417fefcdb94ae1aca89938c09
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  task-plan-basis:
+    type: action
+    title: Record current task-plan evidence composition
+    intent: Record current task-plan evidence composition
+    instructions:
+      - Use adaptive current-composition consumption with target.squad.compositions for this exact placement. Preserve all actual TE, independent Task Operator and EE source reports and original verdicts; a summary is not a substitute.
+      - Reconcile original criteria, direct checks, finite authorized closures, outstanding judgments and current target. Record fail/inconclusive or nonzero counts truthfully. Eligible local closure does not request a fresh TE/EE pass.
+      - Record a composition_error with its original code, message, target and basis as unavailable/inconclusive. Leave unestablished criterion and pending counts absent; never convert an error into a composition or guessed zeros. Recover the original reports/checks, then re-record under fresh native fences.
+    items:
+      - id: composition-basis
+        type: artifact
+        prompt: composition basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: composition-evidence
+        type: choice
+        prompt: Current composition evidence availability
+        required: true
+        choices:
+          - established
+          - unavailable
+      - id: composition-current
+        type: check_result
+        prompt: composition current
+        help: Verify original Task/Epic criteria and all due independent first assessment scopes from actual readable reports, exact reviewed target, preserved original verdicts, permitted finite delta, current direct checks and closure owners. Reject missing, stale, unreadable or unknown evidence and unresolved mandatory judgments. This is Coordinator current-composition verification, never a new Evaluator verdict. Re-record applicable originals after native invalidation under fresh fences. No authority is granted.
+        required: true
+        operation_id: aquarium-squad-composition-current
+        operation_digest: sha256:ee61f218a109ecac00f3c7cb75d81ad5e4ab215db59a17f65521813181d6a9b0
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: composition-scope
+        type: choice
+        prompt: composition scope
+        required: true
+        choices:
+          - task-plan
+          - epic-plan
+          - task-result
+          - integration
+          - epic-closeout
+          - correction-group
+      - id: composition-goal-outcome
+        type: choice
+        prompt: composition goal outcome
+        required: true
+        choices:
+          - achieved
+          - not-achieved
+      - id: composition-unmet
+        type: integer
+        prompt: composition unmet
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: composition-unverified
+        type: integer
+        prompt: composition unverified
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-local
+        type: integer
+        prompt: pending local
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-low
+        type: integer
+        prompt: pending low
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: current-blockers
+        type: integer
+        prompt: current blockers
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-judgment
+        type: integer
+        prompt: pending judgment
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+  decide-task-plan:
+    type: decision
+    title: Decide task-plan readiness
+    objective: Decide task-plan readiness
+    prompt: Decide task-plan readiness?
+    options:
+      - id: ready
+        label: ready
+        criteria: Both due original coverage and current verified composition are satisfied.
+        guards:
+          - evidence:
+              node: task-plan-basis
+              item: composition-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: task-plan-basis
+              item: composition-scope
+            equals: task-plan
+          - evidence:
+              node: task-plan-basis
+              item: composition-unmet
+            equals: 0
+          - evidence:
+              node: task-plan-basis
+              item: composition-unverified
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Restore only affected work/assessment under existing authority.
+      - id: evidence-needed
+        label: evidence needed
+        criteria: Recover missing evidence from the same operation or perform due checks.
+      - id: blocked
+        label: blocked
+        criteria: A mandatory obligation or required authority remains unavailable.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  assess-epic-plan:
+    type: action
+    title: Assess scoped Epic direction and handoffs
+    intent: Assess scoped Epic direction and handoffs
+    instructions:
+      - The continuous EE first assesses the ready exact Task plan, original Epic direction, verified prior outputs and downstream handoffs. First scoped plan coverage is always due. On actual native plan re-entry, request only classified affected judgment from the original assessor or its supported replacement and due reviewers; preserve original reports. Future Task implementation is not due here.
+    items:
+      - id: evaluator-assessment
+        type: artifact
+        prompt: evaluator assessment
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: evaluator-verdict
+        type: choice
+        prompt: evaluator verdict
+        required: true
+        choices:
+          - pass
+          - rework
+          - evidence-needed
+      - id: evaluator-unmet-criteria
+        type: integer
+        prompt: evaluator unmet criteria
+        required: true
+        minimum: 0
+      - id: evaluator-unverified-criteria
+        type: integer
+        prompt: evaluator unverified criteria
+        required: true
+        minimum: 0
+      - id: evaluator-applicability
+        type: check_result
+        prompt: evaluator applicability
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-evaluator-applicability
+        operation_digest: sha256:30875a32b0d497c2026cee789403bf23d8aa9d4ee4883760086fb8fdd06e53c8
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: evaluator-checkpoint-result
+        type: check_result
+        prompt: evaluator checkpoint result
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-phase-checkpoint
+        operation_digest: sha256:c203fbcc30155d059c21daa3bb51af8f91e723b417fefcdb94ae1aca89938c09
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  epic-plan-basis:
+    type: action
+    title: Record current epic-plan evidence composition
+    intent: Record current epic-plan evidence composition
+    instructions:
+      - Use adaptive current-composition consumption with target.squad.compositions for this exact placement. Preserve all actual TE, independent Task Operator and EE source reports and original verdicts; a summary is not a substitute.
+      - Reconcile original criteria, direct checks, finite authorized closures, outstanding judgments and current target. Record fail/inconclusive or nonzero counts truthfully. Eligible local closure does not request a fresh TE/EE pass.
+      - Record a composition_error with its original code, message, target and basis as unavailable/inconclusive. Leave unestablished criterion and pending counts absent; never convert an error into a composition or guessed zeros. Recover the original reports/checks, then re-record under fresh native fences.
+    items:
+      - id: composition-basis
+        type: artifact
+        prompt: composition basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: composition-evidence
+        type: choice
+        prompt: Current composition evidence availability
+        required: true
+        choices:
+          - established
+          - unavailable
+      - id: composition-current
+        type: check_result
+        prompt: composition current
+        help: Verify original Task/Epic criteria and all due independent first assessment scopes from actual readable reports, exact reviewed target, preserved original verdicts, permitted finite delta, current direct checks and closure owners. Reject missing, stale, unreadable or unknown evidence and unresolved mandatory judgments. This is Coordinator current-composition verification, never a new Evaluator verdict. Re-record applicable originals after native invalidation under fresh fences. No authority is granted.
+        required: true
+        operation_id: aquarium-squad-composition-current
+        operation_digest: sha256:ee61f218a109ecac00f3c7cb75d81ad5e4ab215db59a17f65521813181d6a9b0
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: composition-scope
+        type: choice
+        prompt: composition scope
+        required: true
+        choices:
+          - task-plan
+          - epic-plan
+          - task-result
+          - integration
+          - epic-closeout
+          - correction-group
+      - id: composition-goal-outcome
+        type: choice
+        prompt: composition goal outcome
+        required: true
+        choices:
+          - achieved
+          - not-achieved
+      - id: composition-unmet
+        type: integer
+        prompt: composition unmet
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: composition-unverified
+        type: integer
+        prompt: composition unverified
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-local
+        type: integer
+        prompt: pending local
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-low
+        type: integer
+        prompt: pending low
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: current-blockers
+        type: integer
+        prompt: current blockers
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-judgment
+        type: integer
+        prompt: pending judgment
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+  decide-epic-plan:
+    type: decision
+    title: Decide epic-plan readiness
+    objective: Decide epic-plan readiness
+    prompt: Decide epic-plan readiness?
+    options:
+      - id: ready
+        label: ready
+        criteria: Both due original coverage and current verified composition are satisfied.
+        guards:
+          - evidence:
+              node: epic-plan-basis
+              item: composition-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: epic-plan-basis
+              item: composition-scope
+            equals: epic-plan
+          - evidence:
+              node: epic-plan-basis
+              item: composition-unmet
+            equals: 0
+          - evidence:
+              node: epic-plan-basis
+              item: composition-unverified
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Restore only affected work/assessment under existing authority.
+      - id: evidence-needed
+        label: evidence needed
+        criteria: Recover missing evidence from the same operation or perform due checks.
+      - id: blocked
+        label: blocked
+        criteria: A mandatory obligation or required authority remains unavailable.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  deliver-work:
+    type: action
+    title: Implement bounded Task scope and emit candidate state
+    intent: Execute only the approved Writer scope, update affected tests/docs and return an exact candidate or typed no-candidate.
+    instructions:
+      - Implement only the approved Task plan under the single Coordinator Writer lock. Never weaken invariants, add arbitrary content/size/count/depth caps, include test/automation/live build tags in RC binaries or execute unauthorized live provider calls.
+      - Return exact candidate-state (candidate or no-candidate), truthful code-changed flag (yes if any Go/TS/desktop/script/test-runner input changed, invalidating RC Canonical Common equivalence) and exact live-provider-calls-used count.
+      - If implementation cannot produce a candidate, record candidate-state=no-candidate with complete original failure facts; never fabricate a frozen candidate.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: Executor implementation handoff with candidate digest, changed files and cleanup inventory
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: work-summary
+        type: text
+        prompt: Factual implementation summary or no-candidate failure facts
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: candidate-state
+        type: choice
+        prompt: Actual candidate state emitted by Writer
+        required: true
+        choices:
+          - candidate
+          - no-candidate
+      - id: code-changed
+        type: choice
+        prompt: Whether any Go, frontend, desktop, packaging or test-runner code changed
+        required: true
+        choices:
+          - "yes"
+          - "no"
+      - id: live-provider-calls-used
+        type: integer
+        prompt: Actual live Codex provider calls executed during this Task (0 for TASK-010-01..04, <=2 for TASK-010-05)
+        required: true
+        minimum: 0
+  assess-candidate:
+    type: action
+    title: Collect independent current task-result coverage
+    intent: Collect independent current task-result coverage
+    instructions:
+      - Collect the actual TE and risk-based first Task panel plus the scoped EE Task contribution. Preserve each original report and meaningful disagreement. Coordinator product review and nonconflicting due checks join the same frozen candidate.
+    items:
+      - id: evaluator-assessment
+        type: artifact
+        prompt: evaluator assessment
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: evaluator-verdict
+        type: choice
+        prompt: evaluator verdict
+        required: true
+        choices:
+          - pass
+          - rework
+          - evidence-needed
+      - id: evaluator-unmet-criteria
+        type: integer
+        prompt: evaluator unmet criteria
+        required: true
+        minimum: 0
+      - id: evaluator-unverified-criteria
+        type: integer
+        prompt: evaluator unverified criteria
+        required: true
+        minimum: 0
+      - id: evaluator-applicability
+        type: check_result
+        prompt: evaluator applicability
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-evaluator-applicability
+        operation_digest: sha256:30875a32b0d497c2026cee789403bf23d8aa9d4ee4883760086fb8fdd06e53c8
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: evaluator-checkpoint-result
+        type: check_result
+        prompt: evaluator checkpoint result
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-phase-checkpoint
+        operation_digest: sha256:c203fbcc30155d059c21daa3bb51af8f91e723b417fefcdb94ae1aca89938c09
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  classify-corrections:
+    type: action
+    title: Classify the complete current issue set
+    intent: Classify the complete current issue set
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: correction-basis
+        type: artifact
+        prompt: correction basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-route
+        type: choice
+        prompt: correction route
+        required: true
+        choices:
+          - ready
+          - local
+          - affected
+          - plan
+          - evidence
+          - blocked
+      - id: correction-summary
+        type: text
+        prompt: correction summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  decide-corrections:
+    type: decision
+    title: Select the affected correction route
+    objective: Select the affected correction route
+    prompt: Select the affected correction route?
+    options:
+      - id: ready
+        label: ready
+        criteria: No current correction or missing judgment remains.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: ready
+      - id: local
+        label: local
+        criteria: Every current obligation admits finite direct verification without new independent judgment.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: local
+      - id: affected
+        label: affected
+        criteria: At least one required affected behavioral or contract judgment remains.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: affected
+      - id: plan
+        label: plan
+        criteria: Changed premises invalidate one or both plan scopes.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: plan
+      - id: evidence
+        label: evidence
+        criteria: Missing execution or original evidence needs same-operation recovery.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: evidence
+      - id: blocked
+        label: blocked
+        criteria: Required effect, capability or authority is unavailable.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: blocked
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  local-correction:
+    type: action
+    title: Perform only local-correction
+    intent: Perform only local-correction
+    instructions:
+      - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: executor handoff
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-summary
+        type: text
+        prompt: correction summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  affected-correction:
+    type: action
+    title: Perform only affected-correction
+    intent: Perform only affected-correction
+    instructions:
+      - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: executor handoff
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-summary
+        type: text
+        prompt: correction summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  assess-affected:
+    type: action
+    title: Assess only due affected judgments
+    intent: Assess only due affected judgments
+    instructions:
+      - Request only due affected judgments from the classified primary, correction reviewers and unresolved original assessors or supported replacements. Preserve applicable first reports and the exact cumulative delta; do not relabel an affected assessment as a whole-candidate pass.
+    items:
+      - id: evaluator-assessment
+        type: artifact
+        prompt: evaluator assessment
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: evaluator-verdict
+        type: choice
+        prompt: evaluator verdict
+        required: true
+        choices:
+          - pass
+          - rework
+          - evidence-needed
+      - id: evaluator-unmet-criteria
+        type: integer
+        prompt: evaluator unmet criteria
+        required: true
+        minimum: 0
+      - id: evaluator-unverified-criteria
+        type: integer
+        prompt: evaluator unverified criteria
+        required: true
+        minimum: 0
+      - id: evaluator-applicability
+        type: check_result
+        prompt: evaluator applicability
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-evaluator-applicability
+        operation_digest: sha256:30875a32b0d497c2026cee789403bf23d8aa9d4ee4883760086fb8fdd06e53c8
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: evaluator-checkpoint-result
+        type: check_result
+        prompt: evaluator checkpoint result
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-phase-checkpoint
+        operation_digest: sha256:c203fbcc30155d059c21daa3bb51af8f91e723b417fefcdb94ae1aca89938c09
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  recover-evidence:
+    type: action
+    title: Recover the same original operation evidence
+    intent: Recover the same original operation evidence
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: recovered-evidence
+        type: artifact
+        prompt: recovered evidence
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: recovery-summary
+        type: text
+        prompt: recovery summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  current-composition:
+    type: action
+    title: Record current task-result evidence composition
+    intent: Record current task-result evidence composition
+    instructions:
+      - Use adaptive current-composition consumption with target.squad.compositions for this exact placement. Preserve all actual TE, independent Task Operator and EE source reports and original verdicts; a summary is not a substitute.
+      - Reconcile original criteria, direct checks, finite authorized closures, outstanding judgments and current target. Record fail/inconclusive or nonzero counts truthfully. Eligible local closure does not request a fresh TE/EE pass.
+      - Record a composition_error with its original code, message, target and basis as unavailable/inconclusive. Leave unestablished criterion and pending counts absent; never convert an error into a composition or guessed zeros. Recover the original reports/checks, then re-record under fresh native fences.
+    items:
+      - id: composition-basis
+        type: artifact
+        prompt: composition basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: composition-evidence
+        type: choice
+        prompt: Current composition evidence availability
+        required: true
+        choices:
+          - established
+          - unavailable
+      - id: composition-current
+        type: check_result
+        prompt: composition current
+        help: Verify original Task/Epic criteria and all due independent first assessment scopes from actual readable reports, exact reviewed target, preserved original verdicts, permitted finite delta, current direct checks and closure owners. Reject missing, stale, unreadable or unknown evidence and unresolved mandatory judgments. This is Coordinator current-composition verification, never a new Evaluator verdict. Re-record applicable originals after native invalidation under fresh fences. No authority is granted.
+        required: true
+        operation_id: aquarium-squad-composition-current
+        operation_digest: sha256:ee61f218a109ecac00f3c7cb75d81ad5e4ab215db59a17f65521813181d6a9b0
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: composition-scope
+        type: choice
+        prompt: composition scope
+        required: true
+        choices:
+          - task-plan
+          - epic-plan
+          - task-result
+          - integration
+          - epic-closeout
+          - correction-group
+      - id: composition-goal-outcome
+        type: choice
+        prompt: composition goal outcome
+        required: true
+        choices:
+          - achieved
+          - not-achieved
+      - id: composition-unmet
+        type: integer
+        prompt: composition unmet
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: composition-unverified
+        type: integer
+        prompt: composition unverified
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-local
+        type: integer
+        prompt: pending local
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-low
+        type: integer
+        prompt: pending low
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: current-blockers
+        type: integer
+        prompt: current blockers
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-judgment
+        type: integer
+        prompt: pending judgment
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+  check-current-criteria:
+    type: decision
+    title: Check current composition obligations
+    objective: Check current composition obligations
+    prompt: Check current composition obligations?
+    options:
+      - id: current
+        label: current
+        criteria: All due original obligations are settled.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-unmet
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: composition-unverified
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: current-blockers
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Retain and resolve the exact current obligations.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  check-current-pending:
+    type: decision
+    title: Check current composition obligations
+    objective: Check current composition obligations
+    prompt: Check current composition obligations?
+    options:
+      - id: current
+        label: current
+        criteria: All due original obligations are settled.
+        guards:
+          - evidence:
+              node: current-composition
+              item: pending-local
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: pending-low
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: pending-judgment
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Retain and resolve the exact current obligations.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  assess-goal:
+    type: decision
+    title: Assess original Squad work-unit outcome
+    objective: Assess original Squad work-unit outcome
+    prompt: Assess original Squad work-unit outcome?
+    options:
+      - id: achieved
+        label: achieved
+        criteria: Every original current obligation is covered by actual first reports and permitted verified deltas.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-goal-outcome
+            equals: achieved
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: task-result
+      - id: not-achieved
+        label: not achieved
+        criteria: Required current work or independent judgment remains.
+      - id: stopped
+        label: stopped
+        criteria: Stop with original gaps and pending effects visible.
+      - id: superseded
+        label: superseded
+        criteria: The separately reconciled goal is superseded.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+    assessment:
+      target: session_goal
+      outcomes:
+        achieved: achieved
+        not-achieved: not_achieved
+        stopped: not_achieved
+        superseded: superseded
+  record-acceptance:
+    type: action
+    title: Record exact candidate acceptance and distinct grant
+    intent: Record exact candidate acceptance and distinct grant
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: acceptance-source
+        type: choice
+        prompt: acceptance source
+        required: true
+        choices:
+          - user
+          - epic-delegation
+      - id: acceptance-authority
+        type: text
+        prompt: acceptance authority
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: accepted-target
+        type: text
+        prompt: accepted target
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: grant-kind
+        type: choice
+        prompt: grant kind
+        required: true
+        choices:
+          - member
+          - correction
+          - conditional-closeout
+      - id: grant-reference
+        type: text
+        prompt: grant reference
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: grant-current
+        type: check_result
+        prompt: grant current
+        help: Verify actual exact accepted candidate, original authority and distinct unconsumed member/correction/conditional-closeout grant. Final closeout needs actual user acceptance. This check grants no effects.
+        required: true
+        operation_id: aquarium-squad-grant-current
+        operation_digest: sha256:70ca0fe7d53bd6b851ff7702535cd0b14911c535f7fab8ff6ef78b4452d5853a
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  approve-closeout:
+    type: decision
+    title: Accept exact scoped Squad result
+    objective: Accept exact scoped Squad result
+    prompt: Accept exact scoped Squad result?
+    options:
+      - id: approved
+        label: approved
+        criteria: Actual user accepts this exact candidate and applicable grant.
+        guards:
+          - evidence:
+              node: record-acceptance
+              item: acceptance-source
+            equals: user
+          - evidence:
+              node: record-acceptance
+              item: grant-current
+            field: outcome
+            equals: pass
+      - id: delegated
+        label: delegated
+        criteria: Coordinator accepts exact member/correction or continuing internal validation under the envelope.
+        guards:
+          - evidence:
+              node: record-acceptance
+              item: acceptance-source
+            equals: epic-delegation
+          - evidence:
+              node: record-acceptance
+              item: grant-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: baseline
+              item: workflow-owner
+            equals: epic-squad
+      - id: changes-requested
+        label: changes requested
+        criteria: Renew only affected work and evidence; never reuse exact acceptance after target change.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  closeout:
+    type: action
+    title: Commit through required tooling and verify native finalization
+    intent: Commit through required tooling and verify native finalization
+    instructions:
+      - The Coordinator alone invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Preserve original reports, current composition, lifecycle/record/release-note decisions and post-hook identity. Recover a successful commit without replay; complete native finalization separately. No push or installation is implied.
+      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  record-stop:
+    type: action
+    title: Record actual stopped boundary
+    intent: Record actual stopped boundary
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: stop-boundary
+        type: choice
+        prompt: stop boundary
+        required: true
+        choices:
+          - stopped
+          - not-stopped
+      - id: stop-summary
+        type: text
+        prompt: stop summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  confirm-stop:
+    type: decision
+    title: Confirm the actual stopped boundary
+    objective: Confirm the actual stopped boundary
+    prompt: Confirm the actual stopped boundary?
+    options:
+      - id: stopped
+        label: stopped
+        criteria: The explicit current stop preserves incomplete obligations.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: stopped
+      - id: continue
+        label: continue
+        criteria: No stopped boundary exists; recover current work first.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  stopped-outcome:
+    type: decision
+    title: Record stopped original outcome
+    objective: Record stopped original outcome
+    prompt: Record stopped original outcome?
+    options:
+      - id: invalid-not-stopped
+        label: invalid not stopped
+        criteria: Structurally required achieved outcome is unavailable after confirmed stopped boundary.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: not-stopped
+      - id: stopped
+        label: stopped
+        criteria: Preserve actual stopped original outcome and pending effects.
+      - id: not-achieved
+        label: not achieved
+        criteria: Preserve actual not-achieved original outcome and pending effects.
+      - id: superseded
+        label: superseded
+        criteria: Preserve actual superseded original outcome and pending effects.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+    assessment:
+      target: session_goal
+      outcomes:
+        invalid-not-stopped: achieved
+        stopped: not_achieved
+        not-achieved: not_achieved
+        superseded: superseded
+  not-achieved-closeout:
+    type: action
+    title: Report unachieved or superseded work
+    intent: Report unachieved or superseded work
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  stopped-closeout:
+    type: action
+    title: Report the stopped boundary
+    intent: Report the stopped boundary
+    instructions:
+      - Retain exact original criteria, actual reports, unknown guarantees, pending operations and authority. Stopping neither accepts work nor grants commit or restart.
+      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  decide-task-plan-current-1:
+    type: decision
+    title: Check remaining current readiness facts
+    objective: Check remaining current readiness facts
+    prompt: Check remaining current readiness facts?
+    options:
+      - id: current
+        label: current
+        criteria: Remaining original readiness facts are established.
+        guards:
+          - evidence:
+              node: task-plan-basis
+              item: pending-local
+            equals: 0
+          - evidence:
+              node: task-plan-basis
+              item: pending-low
+            equals: 0
+          - evidence:
+              node: task-plan-basis
+              item: current-blockers
+            equals: 0
+          - evidence:
+              node: task-plan-basis
+              item: pending-judgment
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Return only affected obligations.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  decide-epic-plan-current-1:
+    type: decision
+    title: Check remaining current readiness facts
+    objective: Check remaining current readiness facts
+    prompt: Check remaining current readiness facts?
+    options:
+      - id: current
+        label: current
+        criteria: Remaining original readiness facts are established.
+        guards:
+          - evidence:
+              node: epic-plan-basis
+              item: pending-local
+            equals: 0
+          - evidence:
+              node: epic-plan-basis
+              item: pending-low
+            equals: 0
+          - evidence:
+              node: epic-plan-basis
+              item: current-blockers
+            equals: 0
+          - evidence:
+              node: epic-plan-basis
+              item: pending-judgment
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Return only affected obligations.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  task-plan-basis-evidence:
+    type: decision
+    title: Check current evidence availability
+    objective: Keep missing evidence distinct from feature counts.
+    prompt: Is the original composition established?
+    options:
+      - id: established
+        label: Established
+        criteria: The strict consumer returned an actual composition with complete current counts.
+        guards:
+          - evidence:
+              node: task-plan-basis
+              item: composition-evidence
+            equals: established
+      - id: unavailable
+        label: Recover evidence
+        criteria: The strict consumer failed; preserve its original error and recover only the missing guarantee.
+    reason:
+      required: true
+      prompt: Cite the actual result, missing guarantee and current recovery owner.
+  epic-plan-basis-evidence:
+    type: decision
+    title: Check current evidence availability
+    objective: Keep missing evidence distinct from feature counts.
+    prompt: Is the original composition established?
+    options:
+      - id: established
+        label: Established
+        criteria: The strict consumer returned an actual composition with complete current counts.
+        guards:
+          - evidence:
+              node: epic-plan-basis
+              item: composition-evidence
+            equals: established
+      - id: unavailable
+        label: Recover evidence
+        criteria: The strict consumer failed; preserve its original error and recover only the missing guarantee.
+    reason:
+      required: true
+      prompt: Cite the actual result, missing guarantee and current recovery owner.
+  current-composition-evidence:
+    type: decision
+    title: Check current evidence availability
+    objective: Keep missing evidence distinct from feature counts.
+    prompt: Is the original composition established?
+    options:
+      - id: established
+        label: Established
+        criteria: The strict consumer returned an actual composition with complete current counts.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-evidence
+            equals: established
+      - id: unavailable
+        label: Recover evidence
+        criteria: The strict consumer failed; preserve its original error and recover only the missing guarantee.
+    reason:
+      required: true
+      prompt: Cite the actual result, missing guarantee and current recovery owner.
+  task-investigate:
+    type: action
+    title: Investigate Task requirements and exact codebase state
+    intent: Read-only inspection of canonical Task assertions, 2026-11-24 release baseline, predecessor outcomes and exact impacted files/platforms before planning.
+    instructions:
+      - Read the canonical Task file, EPIC-010, 2026-11-24 decisions amendment, verification profile and exact affected source/test/doc files without modifying repository files.
+      - Record exact starting HEAD, impacted contracts, adopted gaps (DF-04/DF-06 for TASK-010-01), unverified platform exclusions (1-A) and open factual risks.
+    items:
+      - id: investigation-report
+        type: artifact
+        prompt: Read-only investigation report with impacted files, assertions and risks
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: impact-summary
+        type: text
+        prompt: Concise factual impact summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  task-team:
+    type: action
+    title: Lock Squad role roster and specialist duties
+    intent: Assign distinct non-authoring TE, independent TO reviewers, continuous EE and factual-only SO while enforcing Coordinator non-coding boundaries.
+    instructions:
+      - "Assign distinct instances per role: Task Operator author, Task Evaluator, 1 or 2 complementary non-author TO reviewers matching baseline task-risk, continuous Epic Evaluator and optional Support Operator for heavy mechanical checks."
+      - Confirm authors cannot review their own output, Support Operator holds zero verdict or write authority, and live provider call caps (0 for TASK-010-01..04, <=2 for TASK-010-05) are bound in the assignment.
+    items:
+      - id: team-roster
+        type: artifact
+        prompt: Squad role roster, specialist duties and live-call budget binding
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: staffing-ready
+        type: choice
+        prompt: Role staffing and preflight readiness
+        required: true
+        choices:
+          - ready
+          - blocked
+  task-team-decision:
+    type: decision
+    title: Confirm preflight and Squad staffing readiness
+    objective: Block planning when host Codex pin mismatches or required independent roles are unavailable.
+    prompt: Are preflight checks and independent Squad role staffing ready for Task planning?
+    options:
+      - id: ready
+        label: Ready for Task planning
+        criteria: Host Codex pin preflight did not mismatch and independent Squad roles are staffed.
+        guards:
+          - evidence:
+              node: task-team
+              item: staffing-ready
+            equals: ready
+          - evidence:
+              node: baseline
+              item: preflight-codex-pin
+            not_equals: mismatch-escalate
+      - id: blocked
+        label: Stop for Master direction
+        criteria: Codex pin mismatch or unavailable role/authority prevents safe planning.
+    reason:
+      required: true
+      prompt: Cite preflight status, staffed roles and any blocker requiring Master escalation.
+  task-writer:
+    type: action
+    title: Lock single bounded Writer grant
+    intent: Reserve one settled Task Operator Writer after both Task and Epic plan compositions pass.
+    instructions:
+      - Verify both task-plan-basis and epic-plan-basis passed with zero unmet/unverified criteria or pending blockers.
+      - Confirm no other unsettled Writer or descendant exists in the worktree, preserve unrelated work, and bind the single Writer instance to the approved Task scope and live-call cap.
+    items:
+      - id: writer-binding
+        type: artifact
+        prompt: Bounded Writer reservation, worktree baseline and authority limits
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: writer-ready
+        type: choice
+        prompt: Single Writer lock status
+        required: true
+        choices:
+          - ready
+          - blocked
+  task-writer-decision:
+    type: decision
+    title: Confirm Writer lock before implementation
+    objective: Prevent unguarded or concurrent workspace mutations.
+    prompt: Is the single bounded Writer lock established?
+    options:
+      - id: ready
+        label: Proceed to implementation
+        criteria: Single Writer reserved cleanly after passing Task and Epic plan compositions.
+        guards:
+          - evidence:
+              node: task-writer
+              item: writer-ready
+            equals: ready
+      - id: blocked
+        label: Stop without mutating
+        criteria: Writer fence, workspace cleanliness or authority is unavailable.
+    reason:
+      required: true
+      prompt: Cite Writer reservation, worktree fence and remaining authority.
+  verification-basis:
+    type: action
+    title: Establish verification route and equivalence reuse basis
+    intent: Mechanically separate digest-bound Canonical Common reuse from mandatory fresh checks and catch live-budget or no-candidate stops.
+    instructions:
+      - If deliver-work returned candidate-state=no-candidate, pass through failure facts, set check-state=not-designed-not-run and verification-route=blocked without designing or running checks.
+      - "Verify live-budget-compliance: 0 live calls for TASK-010-01..04 and <=2 live calls after zero-model provider status for TASK-010-05; any excess is violated."
+      - If code-changed=yes, Canonical Common reuse is invalidated-by-code-change and verification-route must be direct or support (never reuse). Even when code-changed=no and Canonical Common matches the frozen RC digest, Task-specific qualification suites (TASK-010-02..06) remain due via direct or support.
+    items:
+      - id: verification-plan
+        type: artifact
+        prompt: Due checks matrix, candidate-tree digest comparison and reuse basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: candidate-state
+        type: choice
+        prompt: Confirmed candidate state
+        required: true
+        choices:
+          - candidate
+          - no-candidate
+      - id: verification-route
+        type: choice
+        prompt: Proposed verification execution route
+        required: true
+        choices:
+          - reuse
+          - direct
+          - support
+          - blocked
+      - id: check-state
+        type: choice
+        prompt: Diagnostic check-execution state
+        required: true
+        choices:
+          - applicable-results
+          - executed
+          - not-designed-not-run
+      - id: canonical-common-reuse
+        type: choice
+        prompt: Canonical Common (make test KEEP_GOING=1) exact-digest reuse status
+        required: true
+        choices:
+          - applicable
+          - due
+          - invalidated-by-code-change
+      - id: live-budget-compliance
+        type: choice
+        prompt: Compliance with offline/capped live Codex provider call policy
+        required: true
+        choices:
+          - compliant
+          - violated
+  candidate-gate:
+    type: decision
+    title: Verify emitted candidate presence and live-call hard cap
+    objective: Stop immediately on no-candidate or >2 live provider calls before verification routing.
+    prompt: Did deliver-work emit a concrete candidate within the hard live-provider call cap?
+    options:
+      - id: candidate
+        label: Candidate emitted within live cap
+        criteria: Writer emitted candidate-state=candidate and live-provider-calls-used <= 2.
+        guards:
+          - evidence:
+              node: deliver-work
+              item: candidate-state
+            equals: candidate
+          - evidence:
+              node: deliver-work
+              item: live-provider-calls-used
+            at_most: 2
+      - id: blocked
+        label: Stop on no-candidate or live-cap overflow
+        criteria: Writer emitted no-candidate or exceeded the hard live-provider call cap; preserve failure facts without running checks.
+    reason:
+      required: true
+      prompt: Cite candidate-state, exact live-provider-calls-used and any failure facts.
+  verification-route:
+    type: decision
+    title: Select verification execution route
+    objective: Enforce exact-digest reuse boundaries, candidate presence and live-call budget compliance.
+    prompt: Which verification route does the current attributed basis support?
+    options:
+      - id: reuse
+        label: Reuse verified exact-digest results
+        criteria: No code changed, live budget is compliant and all due checks are covered by verified exact-digest receipts.
+        guards:
+          - evidence:
+              node: deliver-work
+              item: code-changed
+            equals: "no"
+          - evidence:
+              node: verification-basis
+              item: verification-route
+            equals: reuse
+          - evidence:
+              node: verification-basis
+              item: canonical-common-reuse
+            equals: applicable
+          - evidence:
+              node: verification-basis
+              item: live-budget-compliance
+            equals: compliant
+      - id: direct
+        label: Execute bounded checks via Task Operator
+        criteria: Candidate exists, live budget is compliant and Task Operator executes bounded due checks directly.
+        guards:
+          - evidence:
+              node: verification-basis
+              item: candidate-state
+            equals: candidate
+          - evidence:
+              node: verification-basis
+              item: verification-route
+            equals: direct
+          - evidence:
+              node: verification-basis
+              item: live-budget-compliance
+            equals: compliant
+      - id: support
+        label: Execute heavy mechanical checks via Support Operator
+        criteria: Candidate exists, live budget is compliant and Support Operator runs prescribed heavy suites/harnesses while TO retains semantic interpretation.
+        guards:
+          - evidence:
+              node: verification-basis
+              item: candidate-state
+            equals: candidate
+          - evidence:
+              node: verification-basis
+              item: verification-route
+            equals: support
+          - evidence:
+              node: verification-basis
+              item: live-budget-compliance
+            equals: compliant
+      - id: blocked
+        label: Stop with unverified or non-candidate facts
+        criteria: Always-available non-success stop for no-candidate, live-budget violation, contradictory routing values or missing check authority.
+    reason:
+      required: true
+      prompt: Cite candidate state, code-changed status, exact digest match and due command scope.
+  verify-direct:
+    type: action
+    title: Run bounded due checks via Task Operator
+    intent: Execute only authorized due commands and retain complete exit codes, logs, artifacts and omissions.
+    instructions:
+      - Run the exact bounded commands from verification-plan against the frozen candidate using private physical paths under /Volumes/RootKernel/tmp.
+      - Preserve raw pass/fail/inconclusive outputs, environment tool versions and scratch cleanup facts without hiding failures.
+    items:
+      - id: check-evidence
+        type: artifact
+        prompt: Raw check execution receipts, exit codes and log references
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: raw-exit-summary
+        type: text
+        prompt: Factual command and exit-code summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  verify-support:
+    type: action
+    title: Run heavy mechanical checks via Support Operator
+    intent: Collect factual outputs for long-running or load-sensitive suites (make test KEEP_GOING=1, packaging, benchmarks) without semantic verdicts.
+    instructions:
+      - Execute only prescribed non-mutating check commands (serialized per verification profile shared_test_resources) and retain raw exit status, full logs, hardware/tool observations and cleanup status.
+      - "Support Operator supplies factual observations only: zero verdict, finding closure, Writer or Git mutation authority."
+    items:
+      - id: check-evidence
+        type: artifact
+        prompt: Support Operator raw execution receipts, exit codes and log references
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: raw-exit-summary
+        type: text
+        prompt: Factual command and exit-code summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  verification-interpret:
+    type: action
+    title: Interpret raw verification receipts against Task assertions
+    intent: Map actual observed results to every Task assertion, supplemental case and release-baseline invariant.
+    instructions:
+      - Map raw direct/SO outputs or exact-digest reused receipts against every Task assertion (T-010-xx-01..03), supplemental case and 2026-11-24 release baseline requirement.
+      - Raw exit 0 alone never establishes semantic pass. Explicitly preserve failed, inconclusive, not_run or outside-target platform limits (physical mobile, Linux, AMD64) without relabelling them as pass.
+    items:
+      - id: verification-report
+        type: artifact
+        prompt: Assertion-linked verification report with tested baseline, target digest and applicability limits
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: all-due-checks-observed
+        type: choice
+        prompt: Observed verification completion state
+        required: true
+        choices:
+          - pass
+          - fail
+          - incomplete
+  ui-basis:
+    type: action
+    title: Establish conditional rendered UI review basis
+    intent: Identify due rendered Wails .app, Chrome or Tailscale interaction slices and prevent headless substitution.
+    instructions:
+      - Inspect original Task criteria and affected user-visible flows. TASK-010-01 (DF-06 Reader 404 and Wails .app smoke), TASK-010-03 (Wails/primary browser/Tailscale html_js_v1 isolation), TASK-010-04 (F12/F14 responsiveness/fallback) and TASK-010-05 (installed walkthrough) require real rendered observation (ui-route=review).
+      - Select not-applicable or reuse only with a concrete factual basis (e.g. pure storage/migration TASK-010-02 or record-only TASK-010-06 with verified zero UI impact). Never treat build-only or headless unit tests as rendered UI proof.
+    items:
+      - id: ui-basis
+        type: artifact
+        prompt: UI applicability, due interaction slices and reviewer independence basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: ui-route
+        type: choice
+        prompt: Selected conditional UI route
+        required: true
+        choices:
+          - review
+          - reuse
+          - not-applicable
+          - blocked
+  ui-route:
+    type: decision
+    title: Select conditional UI observation route
+    objective: Force independent rendered observation whenever UI slices are due.
+    prompt: Which UI route does the current attributed UI basis support?
+    options:
+      - id: review
+        label: Observe due rendered slices
+        criteria: Rendered observation on Wails .app, Chrome or Tailscale HTTPS is due and independent non-author TO plus authorized runtime are available.
+        guards:
+          - evidence:
+              node: ui-basis
+              item: ui-route
+            equals: review
+      - id: deliver-with-basis
+        label: Deliver with verified reuse or no-UI basis
+        criteria: Current basis proves exact prior observation applies or gives a concrete reason no UI interaction is affected.
+        guards:
+          - evidence:
+              node: ui-basis
+              item: ui-route
+            not_equals: review
+          - evidence:
+              node: ui-basis
+              item: ui-route
+            not_equals: blocked
+      - id: blocked
+        label: Stop with unverified UI coverage
+        criteria: Required rendered runtime, observation or independent reviewer is unavailable.
+        guards:
+          - evidence:
+              node: ui-basis
+              item: ui-route
+            equals: blocked
+    reason:
+      required: true
+      prompt: Cite affected UI slices, target runtime and reviewer independence.
+  ui-review:
+    type: action
+    title: Record independent rendered UI observations
+    intent: Collect actual rendered observations on the packaged macOS ARM64 Wails .app, Chrome or Tailscale HTTPS target.
+    instructions:
+      - Inspect only the due rendered interactions from ui-basis on the exact authorized target. Observe navigation, error/recovery states, host boundary enforcement, usability and accessibility.
+      - Support Operator may gather screenshots/logs; the qualified independent non-author Task Operator records actual observed outcomes, tested macOS/WebKit/Chrome/Tailscale versions and any failures without hiding gaps.
+    items:
+      - id: ui-review
+        type: artifact
+        prompt: Independent rendered UI observations, tested versions and open gaps
+        required: true
+        allowed_media_types:
+          - application/json
+  freeze-delivery:
+    type: action
+    title: Freeze exact candidate and verify cleanup before panel
+    intent: Assemble immutable candidate digest, complete verification/UI/doc evidence and verify disposable scratch cleanup.
+    instructions:
+      - Freeze the candidate worktree hash, attach unmodified verification-report, ui-basis/ui-review and validate_docs.py receipts, and confirm zero secrets or private source leaked into tracked paths.
+      - Verify all disposable test/scratch outputs (including /Volumes/RootKernel/tmp task directories and package haeryong-tests-* dirs) are cleaned or explicitly handed off before independent panel assessment.
+    items:
+      - id: delivery-bundle
+        type: artifact
+        prompt: Frozen delivery bundle with exact candidate digest and evidence index
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: cleanup-verified
+        type: choice
+        prompt: Disposable scratch and artifact cleanup status
+        required: true
+        choices:
+          - clean
+          - retained-handoff
+          - dirty
+  verify-postcommit:
+    type: action
+    title: Commit via task-commit and verify post-hook bytes and cleanup
+    intent: Execute authorized local commit once, verify trailers and post-hook bytes, and confirm zero leftover scratch residue before native closeout.
+    instructions:
+      - Coordinator alone stages owned files and invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Verify all three Aquarium trailers with git interpret-trailers --parse and inspect actual committed bytes after hooks.
+      - Recover an already-created commit by verification without replaying or automatically amending. Confirm disposable scratch directories and temporary test files are clean before selecting postcommit-state=clean.
+    items:
+      - id: postcommit-proof
+        type: artifact
+        prompt: Committed SHA, trailer verification, post-hook byte match and cleanup proof
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: postcommit-state
+        type: choice
+        prompt: Post-commit byte and cleanup verification outcome
+        required: true
+        choices:
+          - clean
+          - hook-or-cleanup-defect
+          - blocked
+  postcommit-user-decision:
+    type: decision
+    title: Verify post-commit proof before user-accepted closeout
+    objective: Prevent claiming Task completion before commit SHA, hooks, trailers and cleanup are verified.
+    prompt: Did post-commit verification confirm exact committed bytes, trailers and clean residue?
+    options:
+      - id: clean
+        label: Verified clean commit
+        criteria: Committed SHA, trailers, post-hook bytes and scratch cleanup are verified.
+        guards:
+          - evidence:
+              node: verify-postcommit-user
+              item: postcommit-state
+            equals: clean
+      - id: affected
+        label: Reopen affected correction
+        criteria: Post-hook mutation or cleanup defect invalidated accepted bytes; reopen affected obligations without silent amend.
+        guards:
+          - evidence:
+              node: verify-postcommit-user
+              item: postcommit-state
+            equals: hook-or-cleanup-defect
+      - id: blocked
+        label: Stop preserving commit state
+        criteria: Commit authority or recovery boundary is unresolved.
+    reason:
+      required: true
+      prompt: Cite commit SHA, trailer parse output, post-hook diff and cleanup check.
+  postcommit-delegated-decision:
+    type: decision
+    title: Verify post-commit proof before delegated closeout
+    objective: Prevent claiming member Task completion before commit SHA, hooks, trailers and cleanup are verified.
+    prompt: Did post-commit verification confirm exact committed bytes, trailers and clean residue?
+    options:
+      - id: clean
+        label: Verified clean member commit
+        criteria: Committed SHA, trailers, post-hook bytes and scratch cleanup are verified.
+        guards:
+          - evidence:
+              node: verify-postcommit-delegated
+              item: postcommit-state
+            equals: clean
+      - id: affected
+        label: Reopen affected correction
+        criteria: Post-hook mutation or cleanup defect invalidated accepted bytes; reopen affected obligations without silent amend.
+        guards:
+          - evidence:
+              node: verify-postcommit-delegated
+              item: postcommit-state
+            equals: hook-or-cleanup-defect
+      - id: blocked
+        label: Stop preserving commit state
+        criteria: Commit authority or recovery boundary is unresolved.
+    reason:
+      required: true
+      prompt: Cite commit SHA, trailer parse output, post-hook diff and cleanup check.
+graph:
+  entry: baseline
+  nodes:
+    - id: baseline
+      use: baseline
+      next: task-investigate
+    - id: task-investigate
+      use: task-investigate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+      next: task-team
+    - id: task-team
+      use: task-team
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: task-investigate
+          required: true
+          items:
+            - investigation-report
+            - impact-summary
+      next: task-team-decision
+    - id: task-team-decision
+      use: task-team-decision
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: task-team
+          required: true
+          items:
+            - team-roster
+            - staffing-ready
+      routes:
+        ready:
+          to: prepare-plan
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: prepare-plan
+      use: prepare-plan
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: task-investigate
+          required: true
+          items:
+            - investigation-report
+            - impact-summary
+        - node: task-team
+          required: true
+          items:
+            - team-roster
+            - staffing-ready
+      next: assess-task-plan
+    - id: assess-task-plan
+      use: assess-task-plan
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - task-risk
+            - context-brief
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+      next: task-plan-basis
+    - id: task-plan-basis
+      use: task-plan-basis
+      evidence_from:
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: assess-task-plan
+          required: true
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+      next: task-plan-basis-evidence
+    - id: task-plan-basis-evidence
+      use: task-plan-basis-evidence
+      evidence_from:
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-evidence
+            - composition-current
+            - composition-basis
+      routes:
+        established:
+          to: decide-task-plan
+          effect: advance
+        unavailable:
+          to: prepare-plan
+          effect: rework
+    - id: decide-task-plan
+      use: decide-task-plan
+      evidence_from:
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        ready:
+          to: decide-task-plan-current-1
+          effect: advance
+        rework:
+          to: prepare-plan
+          effect: rework
+        evidence-needed:
+          to: task-plan-basis
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: decide-task-plan-current-1
+      use: decide-task-plan-current-1
+      evidence_from:
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        current:
+          to: assess-epic-plan
+          effect: advance
+        rework:
+          to: prepare-plan
+          effect: rework
+    - id: assess-epic-plan
+      use: assess-epic-plan
+      evidence_from:
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: epic-plan-basis
+    - id: epic-plan-basis
+      use: epic-plan-basis
+      evidence_from:
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: assess-epic-plan
+          required: true
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: epic-plan-basis-evidence
+    - id: epic-plan-basis-evidence
+      use: epic-plan-basis-evidence
+      evidence_from:
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-evidence
+            - composition-current
+            - composition-basis
+      routes:
+        established:
+          to: decide-epic-plan
+          effect: advance
+        unavailable:
+          to: prepare-plan
+          effect: rework
+    - id: decide-epic-plan
+      use: decide-epic-plan
+      evidence_from:
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        ready:
+          to: decide-epic-plan-current-1
+          effect: advance
+        rework:
+          to: prepare-plan
+          effect: rework
+        evidence-needed:
+          to: epic-plan-basis
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: decide-epic-plan-current-1
+      use: decide-epic-plan-current-1
+      evidence_from:
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        current:
+          to: task-writer
+          effect: advance
+        rework:
+          to: prepare-plan
+          effect: rework
+    - id: task-writer
+      use: task-writer
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: task-team
+          required: true
+          items:
+            - team-roster
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: task-writer-decision
+    - id: task-writer-decision
+      use: task-writer-decision
+      evidence_from:
+        - node: task-writer
+          required: true
+          items:
+            - writer-binding
+            - writer-ready
+      routes:
+        ready:
+          to: deliver-work
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: deliver-work
+      use: deliver-work
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: task-writer
+          required: true
+          items:
+            - writer-binding
+            - writer-ready
+      next: candidate-gate
+    - id: candidate-gate
+      use: candidate-gate
+      evidence_from:
+        - node: deliver-work
+          required: true
+          items:
+            - candidate-state
+            - live-provider-calls-used
+      routes:
+        candidate:
+          to: verification-basis
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: verification-basis
+      use: verification-basis
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - context-brief
+            - authority-reference
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+      next: verification-route
+    - id: verification-route
+      use: verification-route
+      evidence_from:
+        - node: deliver-work
+          required: true
+          items:
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-basis
+          required: true
+          items:
+            - verification-plan
+            - candidate-state
+            - verification-route
+            - check-state
+            - canonical-common-reuse
+            - live-budget-compliance
+      routes:
+        reuse:
+          to: verification-interpret
+          effect: advance
+        direct:
+          to: verify-direct
+          effect: advance
+        support:
+          to: verify-support
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: verify-direct
+      use: verify-direct
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - authority-reference
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-basis
+          required: true
+          items:
+            - verification-plan
+      next: verification-interpret
+    - id: verify-support
+      use: verify-support
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - authority-reference
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-basis
+          required: true
+          items:
+            - verification-plan
+      next: verification-interpret
+    - id: verification-interpret
+      use: verification-interpret
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - context-brief
+        - node: prepare-plan
+          required: true
+          items:
+            - plan-summary
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-basis
+          required: true
+          items:
+            - verification-plan
+            - canonical-common-reuse
+        - node: verify-direct
+          required: false
+          items:
+            - check-evidence
+            - raw-exit-summary
+        - node: verify-support
+          required: false
+          items:
+            - check-evidence
+            - raw-exit-summary
+      next: ui-basis
+    - id: ui-basis
+      use: ui-basis
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - context-brief
+        - node: prepare-plan
+          required: true
+          items:
+            - plan-summary
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-interpret
+          required: true
+          items:
+            - verification-report
+            - all-due-checks-observed
+      next: ui-route
+    - id: ui-route
+      use: ui-route
+      evidence_from:
+        - node: ui-basis
+          required: true
+          items:
+            - ui-basis
+            - ui-route
+      routes:
+        review:
+          to: ui-review
+          effect: advance
+        deliver-with-basis:
+          to: freeze-delivery
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: ui-review
+      use: ui-review
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+        - node: ui-basis
+          required: true
+          items:
+            - ui-basis
+      next: freeze-delivery
+    - id: freeze-delivery
+      use: freeze-delivery
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - context-brief
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-interpret
+          required: true
+          items:
+            - verification-report
+            - all-due-checks-observed
+        - node: ui-basis
+          required: true
+          items:
+            - ui-basis
+            - ui-route
+        - node: ui-review
+          required: false
+          items:
+            - ui-review
+      next: assess-candidate
+    - id: assess-candidate
+      use: assess-candidate
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - task-id
+            - task-risk
+            - context-brief
+        - node: prepare-plan
+          required: true
+          items:
+            - executor-handoff
+            - plan-summary
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-interpret
+          required: true
+          items:
+            - verification-report
+            - all-due-checks-observed
+        - node: ui-basis
+          required: true
+          items:
+            - ui-basis
+            - ui-route
+        - node: ui-review
+          required: false
+          items:
+            - ui-review
+        - node: freeze-delivery
+          required: true
+          items:
+            - delivery-bundle
+            - cleanup-verified
+      next: classify-corrections
+    - id: classify-corrections
+      use: classify-corrections
+      evidence_from:
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: verification-interpret
+          required: true
+          items:
+            - verification-report
+            - all-due-checks-observed
+        - node: freeze-delivery
+          required: true
+          items:
+            - delivery-bundle
+            - cleanup-verified
+        - node: assess-candidate
+          required: true
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: decide-corrections
+    - id: decide-corrections
+      use: decide-corrections
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      routes:
+        ready:
+          to: current-composition
+          effect: advance
+        local:
+          to: local-correction
+          effect: advance
+        affected:
+          to: affected-correction
+          effect: advance
+        plan:
+          to: prepare-plan
+          effect: rework
+        evidence:
+          to: recover-evidence
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: local-correction
+      use: local-correction
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: current-composition
+    - id: affected-correction
+      use: affected-correction
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: assess-affected
+    - id: assess-affected
+      use: assess-affected
+      evidence_from:
+        - node: affected-correction
+          required: true
+          items:
+            - executor-handoff
+            - correction-summary
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      next: current-composition
+    - id: recover-evidence
+      use: recover-evidence
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      next: current-composition
+    - id: current-composition
+      use: current-composition
+      evidence_from:
+        - node: deliver-work
+          required: true
+          items:
+            - executor-handoff
+            - work-summary
+            - candidate-state
+            - code-changed
+            - live-provider-calls-used
+        - node: assess-candidate
+          required: true
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: task-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: epic-plan-basis
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: local-correction
+          required: false
+          items:
+            - executor-handoff
+            - correction-summary
+        - node: affected-correction
+          required: false
+          items:
+            - executor-handoff
+            - correction-summary
+        - node: assess-affected
+          required: false
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: recover-evidence
+          required: false
+          items:
+            - recovered-evidence
+            - recovery-summary
+      next: current-composition-evidence
+    - id: current-composition-evidence
+      use: current-composition-evidence
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-evidence
+            - composition-current
+            - composition-basis
+      routes:
+        established:
+          to: check-current-criteria
+          effect: advance
+        unavailable:
+          to: classify-corrections
+          effect: rework
+    - id: check-current-criteria
+      use: check-current-criteria
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        current:
+          to: check-current-pending
+          effect: advance
+        rework:
+          to: classify-corrections
+          effect: rework
+    - id: check-current-pending
+      use: check-current-pending
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        current:
+          to: assess-goal
+          effect: advance
+        rework:
+          to: classify-corrections
+          effect: rework
+    - id: assess-goal
+      use: assess-goal
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        achieved:
+          to: record-acceptance
+          effect: advance
+        not-achieved:
+          to: classify-corrections
+          effect: rework
+        stopped:
+          to: not-achieved-closeout
+          effect: advance
+        superseded:
+          to: not-achieved-closeout
+          effect: advance
+    - id: record-acceptance
+      use: record-acceptance
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: approve-closeout
+    - id: approve-closeout
+      use: approve-closeout
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - goal-kind
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+            - task-id
+            - task-risk
+            - preflight-codex-pin
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        approved:
+          to: verify-postcommit-user
+          effect: advance
+        delegated:
+          to: verify-postcommit-delegated
+          effect: advance
+        changes-requested:
+          to: classify-corrections
+          effect: rework
+    - id: verify-postcommit-user
+      use: verify-postcommit
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: postcommit-user-decision
+    - id: postcommit-user-decision
+      use: postcommit-user-decision
+      evidence_from:
+        - node: verify-postcommit-user
+          required: true
+          items:
+            - postcommit-proof
+            - postcommit-state
+      routes:
+        clean:
+          to: closeout
+          effect: advance
+        affected:
+          to: classify-corrections
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: verify-postcommit-delegated
+      use: verify-postcommit
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: postcommit-delegated-decision
+    - id: postcommit-delegated-decision
+      use: postcommit-delegated-decision
+      evidence_from:
+        - node: verify-postcommit-delegated
+          required: true
+          items:
+            - postcommit-proof
+            - postcommit-state
+      routes:
+        clean:
+          to: delegated-closeout
+          effect: advance
+        affected:
+          to: classify-corrections
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: closeout
+      use: closeout
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: verify-postcommit-user
+          required: true
+          items:
+            - postcommit-proof
+            - postcommit-state
+      terminal: true
+    - id: delegated-closeout
+      use: closeout
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: verify-postcommit-delegated
+          required: true
+          items:
+            - postcommit-proof
+            - postcommit-state
+      terminal: true
+    - id: record-stop
+      use: record-stop
+      next: confirm-stop
+    - id: confirm-stop
+      use: confirm-stop
+      evidence_from:
+        - node: record-stop
+          required: true
+          items:
+            - stop-boundary
+            - stop-summary
+      routes:
+        stopped:
+          to: stopped-outcome
+          effect: advance
+        continue:
+          to: baseline
+          effect: rework
+    - id: stopped-outcome
+      use: stopped-outcome
+      evidence_from:
+        - node: record-stop
+          required: true
+          items:
+            - stop-boundary
+            - stop-summary
+      routes:
+        invalid-not-stopped:
+          to: stopped-closeout
+          effect: advance
+        stopped:
+          to: stopped-closeout
+          effect: advance
+        not-achieved:
+          to: stopped-closeout
+          effect: advance
+        superseded:
+          to: stopped-closeout
+          effect: advance
+    - id: not-achieved-closeout
+      use: not-achieved-closeout
+      terminal: true
+    - id: stopped-closeout
+      use: stopped-closeout
+      terminal: true
+manual_rework:
+  allowed_targets:
+    - prepare-plan
+    - classify-corrections

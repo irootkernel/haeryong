@@ -1,0 +1,1986 @@
+schema: podway.procedure/v2
+id: haeryong-epic010-validation
+version: "1"
+name: Haeryong EPIC-010 Squad Validation and Release Closeout
+purpose: "Role-aware Podway Procedure v2 for EPIC-010 assembled release validation and closeout under Codex epic-squad: verifies RC lineage and X05 boundaries, splits assembled check routing and rendered UI observation, enforces EE + >=2 fresh non-authoring TO integration review, audit-scoped correction groups, single Master release acceptance and post-acceptance closeout record verification."
+goal_tracking: true
+node_definitions:
+  baseline:
+    type: action
+    title: Record original Squad work and authority
+    intent: Record original Squad work and authority
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: context-brief
+        type: artifact
+        prompt: context brief
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: validation-scope
+        type: choice
+        prompt: Authorized Validation work-unit scope
+        required: true
+        choices:
+          - integration
+          - correction-group
+          - epic-closeout
+      - id: workflow-owner
+        type: choice
+        prompt: workflow owner
+        required: true
+        choices:
+          - epic-squad
+      - id: review-route
+        type: choice
+        prompt: review route
+        required: true
+        choices:
+          - not-required
+          - mulgae
+          - herdr
+          - subagent-review
+          - waived
+      - id: authority-reference
+        type: text
+        prompt: authority reference
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: plan-handoff-artifact
+        type: artifact
+        prompt: plan handoff artifact
+        required: false
+        allowed_media_types:
+          - text/markdown
+  deliver-work:
+    type: action
+    title: Deliver the authorized work or assembled Epic audit
+    intent: Deliver the authorized work or assembled Epic audit
+    instructions:
+      - Only the Coordinator grants the settled Writer assignment. Deliver current artifacts and due checks; retain original findings and exact candidate. Validation independently audits the assembled Epic and cannot infer integration from member passes.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: executor handoff
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: work-summary
+        type: text
+        prompt: work summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  assess-integration:
+    type: action
+    title: Collect independent current integration coverage
+    intent: Collect independent current integration coverage
+    instructions:
+      - Obtain actual first or missing assembled coverage from the continuous EE and at least two fresh non-authoring TOs. Applicable original first reports remain evidence during supported successor reentry; dispatch only missing or affected work. Preserve every original report, disagreement and closure. Current Coordinator product review and due checks remain required.
+    items:
+      - id: evaluator-assessment
+        type: artifact
+        prompt: evaluator assessment
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: evaluator-verdict
+        type: choice
+        prompt: evaluator verdict
+        required: true
+        choices:
+          - pass
+          - rework
+          - evidence-needed
+      - id: evaluator-unmet-criteria
+        type: integer
+        prompt: evaluator unmet criteria
+        required: true
+        minimum: 0
+      - id: evaluator-unverified-criteria
+        type: integer
+        prompt: evaluator unverified criteria
+        required: true
+        minimum: 0
+      - id: evaluator-applicability
+        type: check_result
+        prompt: evaluator applicability
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-evaluator-applicability
+        operation_digest: sha256:30875a32b0d497c2026cee789403bf23d8aa9d4ee4883760086fb8fdd06e53c8
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: evaluator-checkpoint-result
+        type: check_result
+        prompt: evaluator checkpoint result
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-phase-checkpoint
+        operation_digest: sha256:c203fbcc30155d059c21daa3bb51af8f91e723b417fefcdb94ae1aca89938c09
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  classify-corrections:
+    type: action
+    title: Classify the complete current issue set
+    intent: Classify the complete current issue set
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+      - For final closeout, retain actual first substantive closeout EE coverage and the original integration panel. Select closeout for missing or genuinely affected EE judgment; eligible meaning-preserving local record closure may preserve a prior closeout judgment through verified current applicability. Do not manufacture first coverage from a relabelled integration report or replace a negative EE result with missing-evidence recovery. Complete current checks and Coordinator product judgment before the one actual user acceptance.
+    items:
+      - id: correction-basis
+        type: artifact
+        prompt: correction basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-route
+        type: choice
+        prompt: correction route
+        required: true
+        choices:
+          - ready
+          - local
+          - affected
+          - plan
+          - evidence
+          - blocked
+          - closeout
+      - id: correction-summary
+        type: text
+        prompt: correction summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  decide-corrections:
+    type: decision
+    title: Select the affected correction route
+    objective: Select the affected correction route
+    prompt: Select the affected correction route?
+    options:
+      - id: ready
+        label: ready
+        criteria: No current correction or missing judgment remains.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: ready
+      - id: local
+        label: local
+        criteria: Every current obligation admits finite direct verification without new independent judgment.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: local
+      - id: affected
+        label: affected
+        criteria: At least one required affected behavioral or contract judgment remains.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: affected
+      - id: plan
+        label: plan
+        criteria: Changed premises invalidate one or both plan scopes.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: plan
+      - id: evidence
+        label: evidence
+        criteria: Missing execution or original evidence needs same-operation recovery.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: evidence
+      - id: blocked
+        label: blocked
+        criteria: Required effect, capability or authority is unavailable.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: blocked
+      - id: closeout
+        label: Assess final closeout
+        criteria: The record-only final candidate needs its actual exact-candidate EE judgment and Coordinator product review.
+        guards:
+          - evidence:
+              node: classify-corrections
+              item: correction-route
+            equals: closeout
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  local-correction:
+    type: action
+    title: Perform only local-correction
+    intent: Perform only local-correction
+    instructions:
+      - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: executor handoff
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-summary
+        type: text
+        prompt: correction summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  affected-correction:
+    type: action
+    title: Perform only affected-correction
+    intent: Perform only affected-correction
+    instructions:
+      - Restore only the admitted obligations under the Coordinator Writer grant. Separate test and review scope. Retain original priorities/verdicts and current direct proof. Local eligibility requires complete first coverage and no new unresolved judgment; mixed nonlocal work keeps its affected route.
+    items:
+      - id: executor-handoff
+        type: artifact
+        prompt: executor handoff
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: correction-summary
+        type: text
+        prompt: correction summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  assess-affected:
+    type: action
+    title: Assess only due affected judgments
+    intent: Assess only due affected judgments
+    instructions:
+      - Use the actual correction classification and complete original unresolved assessment references. Dispatch EE as primary for integration, correction-group and closeout, plus only the independent TOs due for correction depth and original judgment owners. Preserve all source findings; no unrelated full-panel recall.
+      - For epic-closeout, assess the actual substantive lifecycle/document candidate as affected-epic. Retain the original panel and any eligible verified local applicability without routine Task-team recall or invented product tests. Return complete positive or negative original results; the Coordinator preserves real gaps, completes current product judgment and asks once for overall acceptance of the final presented candidate.
+    items:
+      - id: evaluator-assessment
+        type: artifact
+        prompt: evaluator assessment
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: evaluator-verdict
+        type: choice
+        prompt: evaluator verdict
+        required: true
+        choices:
+          - pass
+          - rework
+          - evidence-needed
+      - id: evaluator-unmet-criteria
+        type: integer
+        prompt: evaluator unmet criteria
+        required: true
+        minimum: 0
+      - id: evaluator-unverified-criteria
+        type: integer
+        prompt: evaluator unverified criteria
+        required: true
+        minimum: 0
+      - id: evaluator-applicability
+        type: check_result
+        prompt: evaluator applicability
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-evaluator-applicability
+        operation_digest: sha256:30875a32b0d497c2026cee789403bf23d8aa9d4ee4883760086fb8fdd06e53c8
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: evaluator-checkpoint-result
+        type: check_result
+        prompt: evaluator checkpoint result
+        help: Verify complete actual original scoped assessment delivery, candidate applicability and due criterion states. Record negative verdicts faithfully; a completed Action is not a passing result.
+        required: true
+        operation_id: aquarium-goal-phase-checkpoint
+        operation_digest: sha256:c203fbcc30155d059c21daa3bb51af8f91e723b417fefcdb94ae1aca89938c09
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  recover-evidence:
+    type: action
+    title: Recover the same original operation evidence
+    intent: Recover the same original operation evidence
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: recovered-evidence
+        type: artifact
+        prompt: recovered evidence
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: recovery-summary
+        type: text
+        prompt: recovery summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  current-composition:
+    type: action
+    title: Record current integration evidence composition
+    intent: Record current integration evidence composition
+    instructions:
+      - Use adaptive current-composition consumption with target.squad.compositions for this exact placement. Preserve all actual TE, independent Task Operator and EE source reports and original verdicts; a summary is not a substitute.
+      - Reconcile original criteria, direct checks, finite authorized closures, outstanding judgments and current target. Record fail/inconclusive or nonzero counts truthfully. Eligible local closure does not request a fresh TE/EE pass.
+      - Record a composition_error with its original code, message, target and basis as unavailable/inconclusive. Leave unestablished criterion and pending counts absent; never convert an error into a composition or guessed zeros. Recover the original reports/checks, then re-record under fresh native fences.
+    items:
+      - id: composition-basis
+        type: artifact
+        prompt: composition basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: composition-evidence
+        type: choice
+        prompt: Current composition evidence availability
+        required: true
+        choices:
+          - established
+          - unavailable
+      - id: composition-current
+        type: check_result
+        prompt: composition current
+        help: Verify original Task/Epic criteria and all due independent first assessment scopes from actual readable reports, exact reviewed target, preserved original verdicts, permitted finite delta, current direct checks and closure owners. Reject missing, stale, unreadable or unknown evidence and unresolved mandatory judgments. This is Coordinator current-composition verification, never a new Evaluator verdict. Re-record applicable originals after native invalidation under fresh fences. No authority is granted.
+        required: true
+        operation_id: aquarium-squad-composition-current
+        operation_digest: sha256:ee61f218a109ecac00f3c7cb75d81ad5e4ab215db59a17f65521813181d6a9b0
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+      - id: composition-scope
+        type: choice
+        prompt: composition scope
+        required: true
+        choices:
+          - task-plan
+          - epic-plan
+          - task-result
+          - integration
+          - epic-closeout
+          - correction-group
+      - id: composition-goal-outcome
+        type: choice
+        prompt: composition goal outcome
+        required: true
+        choices:
+          - achieved
+          - not-achieved
+      - id: composition-unmet
+        type: integer
+        prompt: composition unmet
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: composition-unverified
+        type: integer
+        prompt: composition unverified
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-local
+        type: integer
+        prompt: pending local
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-low
+        type: integer
+        prompt: pending low
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: current-blockers
+        type: integer
+        prompt: current blockers
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+      - id: pending-judgment
+        type: integer
+        prompt: pending judgment
+        required: false
+        required_when:
+          - item: composition-evidence
+            equals: established
+        minimum: 0
+  check-current-criteria:
+    type: decision
+    title: Check current composition obligations
+    objective: Check current composition obligations
+    prompt: Check current composition obligations?
+    options:
+      - id: current
+        label: current
+        criteria: All due original obligations are settled.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-unmet
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: composition-unverified
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: current-blockers
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Retain and resolve the exact current obligations.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  check-current-pending:
+    type: decision
+    title: Check current composition obligations
+    objective: Check current composition obligations
+    prompt: Check current composition obligations?
+    options:
+      - id: current
+        label: current
+        criteria: All due original obligations are settled.
+        guards:
+          - evidence:
+              node: current-composition
+              item: pending-local
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: pending-low
+            equals: 0
+          - evidence:
+              node: current-composition
+              item: pending-judgment
+            equals: 0
+      - id: rework
+        label: rework
+        criteria: Retain and resolve the exact current obligations.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  assess-goal:
+    type: decision
+    title: Assess original Squad work-unit outcome
+    objective: Assess original Squad work-unit outcome
+    prompt: Assess original Squad work-unit outcome?
+    options:
+      - id: achieved
+        label: achieved
+        criteria: Every original current obligation is covered by actual first reports and permitted verified deltas.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-goal-outcome
+            equals: achieved
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: integration
+      - id: not-achieved
+        label: not achieved
+        criteria: Required current work or independent judgment remains.
+      - id: stopped
+        label: stopped
+        criteria: Stop with original gaps and pending effects visible.
+      - id: superseded
+        label: superseded
+        criteria: The separately reconciled goal is superseded.
+      - id: group-ready
+        label: group-ready
+        criteria: Current group obligations are settled; whole-Epic confirmation remains pending.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-goal-outcome
+            equals: not-achieved
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: correction-group
+      - id: closeout-ready
+        label: closeout-ready
+        criteria: Current integration remains applicable; only authorized closeout records changed.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-goal-outcome
+            equals: achieved
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: epic-closeout
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+    assessment:
+      target: session_goal
+      outcomes:
+        achieved: achieved
+        not-achieved: not_achieved
+        stopped: not_achieved
+        superseded: superseded
+        group-ready: not_achieved
+        closeout-ready: achieved
+  record-acceptance:
+    type: action
+    title: Record exact candidate acceptance and distinct grant
+    intent: Record exact candidate acceptance and distinct grant
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: acceptance-source
+        type: choice
+        prompt: acceptance source
+        required: true
+        choices:
+          - user
+          - epic-delegation
+      - id: acceptance-authority
+        type: text
+        prompt: acceptance authority
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: accepted-target
+        type: text
+        prompt: accepted target
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: grant-kind
+        type: choice
+        prompt: grant kind
+        required: true
+        choices:
+          - member
+          - correction
+          - conditional-closeout
+      - id: grant-reference
+        type: text
+        prompt: grant reference
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+      - id: grant-current
+        type: check_result
+        prompt: grant current
+        help: Verify actual exact accepted candidate, original authority and distinct unconsumed member/correction/conditional-closeout grant. Final closeout needs actual user acceptance. This check grants no effects.
+        required: true
+        operation_id: aquarium-squad-grant-current
+        operation_digest: sha256:70ca0fe7d53bd6b851ff7702535cd0b14911c535f7fab8ff6ef78b4452d5853a
+        accepted_outcomes:
+          - pass
+          - fail
+          - inconclusive
+  approve-closeout:
+    type: decision
+    title: Accept exact scoped Squad result
+    objective: Accept exact scoped Squad result
+    prompt: Accept exact scoped Squad result?
+    options:
+      - id: approved
+        label: approved
+        criteria: Actual user accepts this exact candidate and applicable grant.
+        guards:
+          - evidence:
+              node: record-acceptance
+              item: acceptance-source
+            equals: user
+          - evidence:
+              node: record-acceptance
+              item: grant-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: epic-closeout
+          - evidence:
+              node: record-acceptance
+              item: grant-kind
+            equals: conditional-closeout
+      - id: delegated
+        label: delegated
+        criteria: Coordinator accepts only the exact scoped correction group under its existing correction grant.
+        guards:
+          - evidence:
+              node: record-acceptance
+              item: acceptance-source
+            equals: epic-delegation
+          - evidence:
+              node: record-acceptance
+              item: grant-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: correction-group
+          - evidence:
+              node: record-acceptance
+              item: grant-kind
+            equals: correction
+      - id: changes-requested
+        label: changes requested
+        criteria: Renew only affected work and evidence; never reuse exact acceptance after target change.
+      - id: approved-group
+        label: Approved scoped group
+        criteria: Actual user accepts only the scoped correction; whole-Epic confirmation remains pending.
+        guards:
+          - evidence:
+              node: record-acceptance
+              item: acceptance-source
+            equals: user
+          - evidence:
+              node: record-acceptance
+              item: grant-current
+            field: outcome
+            equals: pass
+          - evidence:
+              node: current-composition
+              item: composition-scope
+            equals: correction-group
+          - evidence:
+              node: record-acceptance
+              item: grant-kind
+            equals: correction
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  closeout:
+    type: action
+    title: Commit through required tooling and verify native finalization
+    intent: Commit through required tooling and verify native finalization
+    instructions:
+      - The Coordinator alone invokes task-commit as aquarium:epic-squad under the exact unconsumed grant. Preserve original reports, current composition, lifecycle/record/release-note decisions and post-hook identity. Recover a successful commit without replay; complete native finalization separately. No push or installation is implied.
+      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  record-stop:
+    type: action
+    title: Record actual stopped boundary
+    intent: Record actual stopped boundary
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+    items:
+      - id: stop-boundary
+        type: choice
+        prompt: stop boundary
+        required: true
+        choices:
+          - stopped
+          - not-stopped
+      - id: stop-summary
+        type: text
+        prompt: stop summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  confirm-stop:
+    type: decision
+    title: Confirm the actual stopped boundary
+    objective: Confirm the actual stopped boundary
+    prompt: Confirm the actual stopped boundary?
+    options:
+      - id: stopped
+        label: stopped
+        criteria: The explicit current stop preserves incomplete obligations.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: stopped
+      - id: continue
+        label: continue
+        criteria: No stopped boundary exists; recover current work first.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+  stopped-outcome:
+    type: decision
+    title: Record stopped original outcome
+    objective: Record stopped original outcome
+    prompt: Record stopped original outcome?
+    options:
+      - id: invalid-not-stopped
+        label: invalid not stopped
+        criteria: Structurally required achieved outcome is unavailable after confirmed stopped boundary.
+        guards:
+          - evidence:
+              node: record-stop
+              item: stop-boundary
+            equals: not-stopped
+      - id: stopped
+        label: stopped
+        criteria: Preserve actual stopped original outcome and pending effects.
+      - id: not-achieved
+        label: not achieved
+        criteria: Preserve actual not-achieved original outcome and pending effects.
+      - id: superseded
+        label: superseded
+        criteria: Preserve actual superseded original outcome and pending effects.
+    reason:
+      required: true
+      prompt: Cite original evidence, exact current target, unresolved obligations and current authority.
+    assessment:
+      target: session_goal
+      outcomes:
+        invalid-not-stopped: achieved
+        stopped: not_achieved
+        not-achieved: not_achieved
+        superseded: superseded
+  not-achieved-closeout:
+    type: action
+    title: Report unachieved or superseded work
+    intent: Report unachieved or superseded work
+    instructions:
+      - Preserve actual reports, exact target, current authority and negative results. Coordinator alone advances the native workflow.
+      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  stopped-closeout:
+    type: action
+    title: Report the stopped boundary
+    intent: Report the stopped boundary
+    instructions:
+      - Retain exact original criteria, actual reports, unknown guarantees, pending operations and authority. Stopping neither accepts work nor grants commit or restart.
+      - Before retirement retain complete role results, configuration, public handles and pending operations. Separate rejected/stopped records from accepted work. If a commit already succeeded, verify its actual post-hook bytes and consumed grant, then finish only pending native finalization; do not invoke commit again. A changed hook/candidate reopens only affected guarantees before renewed acceptance.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  current-composition-evidence:
+    type: decision
+    title: Check current evidence availability
+    objective: Keep missing evidence distinct from feature counts.
+    prompt: Is the original composition established?
+    options:
+      - id: established
+        label: Established
+        criteria: The strict consumer returned an actual composition with complete current counts.
+        guards:
+          - evidence:
+              node: current-composition
+              item: composition-evidence
+            equals: established
+      - id: unavailable
+        label: Recover evidence
+        criteria: The strict consumer failed; preserve its original error and recover only the missing guarantee.
+    reason:
+      required: true
+      prompt: Cite the actual result, missing guarantee and current recovery owner.
+  select-validation-scope:
+    type: decision
+    title: Select the authorized validation boundary
+    objective: Keep integration, correction and final closeout separate.
+    prompt: Which exact work unit is authorized?
+    options:
+      - id: integration
+        label: integration
+        criteria: Obtain first assembled Epic assessments; member passes cannot supply them.
+        guards:
+          - evidence:
+              node: baseline
+              item: validation-scope
+            equals: integration
+      - id: restored
+        label: Restore scoped integration
+        criteria: Restore the original audit for the exact correction-group or final-closeout scope recorded at baseline.
+        guards:
+          - evidence:
+              node: baseline
+              item: validation-scope
+            not_equals: integration
+    reason:
+      required: true
+      prompt: Cite current scope, original audit, exact candidate and remaining authority.
+  integration-complete:
+    type: action
+    title: Retain completed integration before user acceptance
+    intent: Return current assembled assessments and remaining final-closeout authority.
+    instructions:
+      - Retain actual EE and two fresh non-authoring TO reports, Coordinator product review, current composition and unknown installed guarantees. This boundary performs no commit and supplies no actual user acceptance. A later closeout-only work unit uses the same original integration evidence after applicability verification.
+    items:
+      - id: integration-summary
+        type: text
+        prompt: Original integration results and remaining closeout authority
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  group-commit:
+    type: action
+    title: Commit only the scoped correction and continue Validation
+    intent: Verify one correction commit without finalizing the active validation session.
+    instructions:
+      - The Coordinator invokes task-commit only for the exact ready correction group and its unused correction grant. Retain original integration negatives, closures, checks and actual committed post-hook bytes. Whole-Epic confirmation stays pending and the native goal stays not-achieved. This is an intermediate action in this same Validation session; never start or finalize a nested Goal. Recover a successful commit by verification without replay.
+    items:
+      - id: closeout-summary
+        type: text
+        prompt: closeout summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  resume-integration:
+    type: decision
+    title: Resume current assembled integration
+    objective: Re-record original integration with current applicability after the group commit.
+    prompt: Continue the same Validation operation?
+    options:
+      - id: continue
+        label: Continue integration
+        criteria: Settle commit/native records, retain original reports and consumed grant, then restore only affected current composition; no blanket panel or test rerun.
+      - id: stop
+        label: Stop
+        criteria: Record the current stopped boundary with original integration and pending whole-Epic confirmation.
+    reason:
+      required: true
+      prompt: Cite exact commit, original audit, preserved closures, applicable checks, remaining gaps and next owner.
+  restore-closeout-basis:
+    type: action
+    title: Restore current integration for record-only closeout
+    intent: Verify applicable original integration evidence without a new panel.
+    instructions:
+      - Read the actual executed or restored complete integration composition, EE/two-TO reports, closures, due checks and Coordinator product review. Preserve negative history and verify current applicability. Supply integration-basis to classification and current composition. Final closeout obtains actual exact-candidate affected-EE review before user acceptance. A true Task reopen first settles Validation and restores its Task-owned sequence.
+    items:
+      - id: integration-basis
+        type: artifact
+        prompt: Original integration composition and current applicability
+        required: true
+        allowed_media_types:
+          - application/json
+  prepare-final-closeout:
+    type: decision
+    title: Prepare actual user closeout
+    objective: Keep completed integration separate from actual user acceptance.
+    prompt: Is record-only final closeout ready?
+    options:
+      - id: ready
+        label: Prepare closeout
+        criteria: Prepare exact lifecycle changes, restore applicable integration evidence and obtain actual exact-candidate affected-EE and Coordinator product assessment before requesting the one overall user acceptance. Re-record closeout under fresh fences.
+      - id: stop
+        label: Stop
+        criteria: Retain integration evidence and all remaining authority without inferred user acceptance.
+    reason:
+      required: true
+      prompt: Cite original integration, current candidate, record-only delta and actual acceptance state.
+  verify-rc-lineage:
+    type: action
+    title: Verify six-Task RC lineage, build tags and X05 coverage
+    intent: Confirm all six EPIC-010 Tasks are committed, RC artifacts match final HEAD and X05 non-delivered boundaries are explicitly verified.
+    instructions:
+      - Verify committed SHAs for TASK-010-01 through TASK-010-06. If TASK-010-02..05 modified any Go, frontend, desktop or packaging input, verify RC re-packaging produced updated SHA256SUMS, SBOM, compatibility manifest and replacement Canonical Common on final HEAD.
+      - Confirm final RC binaries exclude haeryong_test_state, haeryong_native_automation, haeryong_provider_live and haeryong_provider_replay build tags, and confirm explicit X05 refusal receipts exist for unmapped remote renderer, encrypted export, scheduled backup, decisions export and non-Darwin service install.
+    items:
+      - id: rc-lineage-report
+        type: artifact
+        prompt: Six-Task commit lineage, RC digest match, tag exclusion and X05 verification ledger
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: rc-state
+        type: choice
+        prompt: Assembled RC lineage coherence state
+        required: true
+        choices:
+          - coherent
+          - repackaging-due
+          - blocked
+  rc-lineage-decision:
+    type: decision
+    title: Confirm coherent RC lineage before assembled checks
+    objective: Block release validation when final RC binaries lag behind code fixes or carry forbidden tags.
+    prompt: Is the six-Task RC artifact lineage coherent with final HEAD?
+    options:
+      - id: coherent
+        label: Coherent RC lineage
+        criteria: All six Tasks committed, final RC matches HEAD and forbidden tags are absent.
+        guards:
+          - evidence:
+              node: verify-rc-lineage
+              item: rc-state
+            equals: coherent
+      - id: blocked
+        label: Stop for RC re-packaging or Task reopen
+        criteria: RC re-packaging is due or prerequisite Task commit/evidence is missing.
+    reason:
+      required: true
+      prompt: Cite Task SHAs, RC artifact SHA256SUMS and any lineage gap.
+  epic-check-plan:
+    type: action
+    title: Plan due assembled Epic verification checks
+    intent: Identify still-due cross-Task checks versus applicable Task receipts without redundant full reruns.
+    instructions:
+      - Map all six Task receipts, cross-Task seams, docs/testing/validate_docs.py, test_validate_docs.py and acceptance/traceability parity.
+      - Reuse exact-digest Task receipts where inputs and environment match; mark any missing cross-Task check or docs integrity check as due via direct or support.
+    items:
+      - id: epic-verification-plan
+        type: artifact
+        prompt: Assembled verification matrix and due command list
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: verification-route
+        type: choice
+        prompt: Selected assembled verification route
+        required: true
+        choices:
+          - reuse
+          - direct
+          - support
+          - blocked
+  epic-check-route:
+    type: decision
+    title: Select assembled verification route
+    objective: Route due assembled checks to TO or SO while preserving exact reuse rules.
+    prompt: Which assembled verification route does the current plan support?
+    options:
+      - id: reuse
+        label: Reuse applicable Task receipts
+        criteria: All required cross-Task coverage is original, exact-digest and applicable.
+        guards:
+          - evidence:
+              node: epic-check-plan
+              item: verification-route
+            equals: reuse
+      - id: direct
+        label: Execute bounded checks via Task Operator
+        criteria: Task Operator executes due cross-Task checks directly.
+        guards:
+          - evidence:
+              node: epic-check-plan
+              item: verification-route
+            equals: direct
+      - id: support
+        label: Execute heavy mechanical checks via Support Operator
+        criteria: Support Operator executes heavy mechanical checks while TO retains interpretation.
+        guards:
+          - evidence:
+              node: epic-check-plan
+              item: verification-route
+            equals: support
+      - id: blocked
+        label: Stop with unverified assembled scope
+        criteria: Required check authority or runtime prerequisite is unavailable.
+    reason:
+      required: true
+      prompt: Cite due cross-Task seams, reused digests and authority.
+  epic-check-direct:
+    type: action
+    title: Run due assembled checks via Task Operator
+    intent: Execute only authorized due commands and retain complete exit codes, logs, artifacts and omissions.
+    instructions:
+      - Run the exact bounded commands from verification-plan against the frozen candidate using private physical paths under /Volumes/RootKernel/tmp.
+      - Preserve raw pass/fail/inconclusive outputs, environment tool versions and scratch cleanup facts without hiding failures.
+    items:
+      - id: check-evidence
+        type: artifact
+        prompt: Raw check execution receipts, exit codes and log references
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: raw-exit-summary
+        type: text
+        prompt: Factual command and exit-code summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  epic-check-support:
+    type: action
+    title: Run heavy assembled checks via Support Operator
+    intent: Collect factual outputs for long-running or load-sensitive suites (make test KEEP_GOING=1, packaging, benchmarks) without semantic verdicts.
+    instructions:
+      - Execute only prescribed non-mutating check commands (serialized per verification profile shared_test_resources) and retain raw exit status, full logs, hardware/tool observations and cleanup status.
+      - "Support Operator supplies factual observations only: zero verdict, finding closure, Writer or Git mutation authority."
+    items:
+      - id: check-evidence
+        type: artifact
+        prompt: Support Operator raw execution receipts, exit codes and log references
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: raw-exit-summary
+        type: text
+        prompt: Factual command and exit-code summary
+        required: true
+        min_length: 1
+        max_length: 4000
+        multiline: true
+  epic-check-interpret:
+    type: action
+    title: Interpret assembled cross-Task verification results
+    intent: Verify end-to-end release-gate readiness, honest 1-A platform limits and zero secret leakage.
+    instructions:
+      - Compose all six Task receipts with assembled checks against EPIC-010, acceptance-catalog.md, traceability.md and release-checklist.md.
+      - Confirm physical mobile, Linux and AMD64 runtimes remain explicitly marked unverified/outside target, never relabelled as pass.
+    items:
+      - id: epic-verification-report
+        type: artifact
+        prompt: Assembled cross-Task verification report and applicability limits
+        required: true
+        allowed_media_types:
+          - application/json
+  epic-ui-basis:
+    type: action
+    title: Establish assembled Epic UI review basis
+    intent: Identify due rendered Wails .app, Chrome or Tailscale interaction slices and prevent headless substitution.
+    instructions:
+      - Inspect original Task criteria and affected user-visible flows. TASK-010-01 (DF-06 Reader 404 and Wails .app smoke), TASK-010-03 (Wails/primary browser/Tailscale html_js_v1 isolation), TASK-010-04 (F12/F14 responsiveness/fallback) and TASK-010-05 (installed walkthrough) require real rendered observation (ui-route=review).
+      - Select not-applicable or reuse only with a concrete factual basis (e.g. pure storage/migration TASK-010-02 or record-only TASK-010-06 with verified zero UI impact). Never treat build-only or headless unit tests as rendered UI proof.
+    items:
+      - id: ui-basis
+        type: artifact
+        prompt: UI applicability, due interaction slices and reviewer independence basis
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: ui-route
+        type: choice
+        prompt: Selected conditional UI route
+        required: true
+        choices:
+          - review
+          - reuse
+          - not-applicable
+          - blocked
+  epic-ui-route:
+    type: decision
+    title: Select assembled Epic UI route
+    objective: Force independent rendered observation whenever UI slices are due.
+    prompt: Which UI route does the current attributed UI basis support?
+    options:
+      - id: review
+        label: Observe due rendered slices
+        criteria: Rendered observation on Wails .app, Chrome or Tailscale HTTPS is due and independent non-author TO plus authorized runtime are available.
+        guards:
+          - evidence:
+              node: epic-ui-basis
+              item: ui-route
+            equals: review
+      - id: deliver-with-basis
+        label: Deliver with verified reuse or no-UI basis
+        criteria: Current basis proves exact prior observation applies or gives a concrete reason no UI interaction is affected.
+        guards:
+          - evidence:
+              node: epic-ui-basis
+              item: ui-route
+            not_equals: review
+          - evidence:
+              node: epic-ui-basis
+              item: ui-route
+            not_equals: blocked
+      - id: blocked
+        label: Stop with unverified UI coverage
+        criteria: Required rendered runtime, observation or independent reviewer is unavailable.
+        guards:
+          - evidence:
+              node: epic-ui-basis
+              item: ui-route
+            equals: blocked
+    reason:
+      required: true
+      prompt: Cite affected UI slices, target runtime and reviewer independence.
+  epic-ui-review:
+    type: action
+    title: Record assembled Epic rendered UI observations
+    intent: Collect actual rendered observations on the packaged macOS ARM64 Wails .app, Chrome or Tailscale HTTPS target.
+    instructions:
+      - Inspect only the due rendered interactions from ui-basis on the exact authorized target. Observe navigation, error/recovery states, host boundary enforcement, usability and accessibility.
+      - Support Operator may gather screenshots/logs; the qualified independent non-author Task Operator records actual observed outcomes, tested macOS/WebKit/Chrome/Tailscale versions and any failures without hiding gaps.
+    items:
+      - id: ui-review
+        type: artifact
+        prompt: Independent rendered UI observations, tested versions and open gaps
+        required: true
+        allowed_media_types:
+          - application/json
+  verify-closeout-records:
+    type: action
+    title: Apply and verify release closeout records and post-commit proof
+    intent: Verify promoted EPIC-010 Canonical Outcomes, roadmap/acceptance/traceability closure, dossier retirement, MANIFEST parity and post-hook closeout commit.
+    instructions:
+      - "After Master overall release acceptance, apply only the approved closeout record updates: promote durable outcomes to EPIC-010.md#canonical-outcomes, replace Detailed SOT, update roadmap.md/acceptance-catalog.md/traceability.md, retire docs/todo/TODO-EPIC-010-execution.md and its docs/todo/README.md entry, and regenerate docs/MANIFEST.md."
+      - Run python3 -B docs/testing/validate_docs.py and test_validate_docs.py, verify zero private data/secrets, execute the conditional closeout commit via task-commit, verify trailers via git interpret-trailers --parse, verify post-hook bytes and confirm scratch cleanup before selecting records-state=verified.
+    items:
+      - id: closeout-record-proof
+        type: artifact
+        prompt: Docs validation, dossier retirement, closeout commit SHA, trailer parse and cleanup proof
+        required: true
+        allowed_media_types:
+          - application/json
+      - id: records-state
+        type: choice
+        prompt: Closeout records and post-commit verification status
+        required: true
+        choices:
+          - verified
+          - record-or-commit-defect
+          - blocked
+  closeout-records-decision:
+    type: decision
+    title: Confirm verified closeout records before Epic completion
+    objective: Block final closeout until promoted records, MANIFEST, docs tests and post-hook commit bytes are verified.
+    prompt: Are all promoted release records, docs checks and post-hook commit bytes verified?
+    options:
+      - id: verified
+        label: Verified final closeout
+        criteria: Promoted records, dossier retirement, validate_docs.py, commit SHA, trailers and cleanup all pass.
+        guards:
+          - evidence:
+              node: verify-closeout-records
+              item: records-state
+            equals: verified
+      - id: defect
+        label: Reopen closeout correction
+        criteria: Record drift, docs failure or post-hook discrepancy requires bounded correction.
+        guards:
+          - evidence:
+              node: verify-closeout-records
+              item: records-state
+            equals: record-or-commit-defect
+      - id: blocked
+        label: Stop preserving closeout state
+        criteria: Closeout authority or commit recovery boundary is unresolved.
+    reason:
+      required: true
+      prompt: Cite validate_docs.py output, retired dossier path, closeout commit SHA and cleanup proof.
+graph:
+  entry: baseline
+  nodes:
+    - id: baseline
+      use: baseline
+      next: select-validation-scope
+    - id: select-validation-scope
+      use: select-validation-scope
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - validation-scope
+            - context-brief
+            - authority-reference
+      routes:
+        integration:
+          to: verify-rc-lineage
+          effect: advance
+        restored:
+          to: restore-closeout-basis
+          effect: advance
+    - id: verify-rc-lineage
+      use: verify-rc-lineage
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+      next: rc-lineage-decision
+    - id: rc-lineage-decision
+      use: rc-lineage-decision
+      evidence_from:
+        - node: verify-rc-lineage
+          required: true
+          items:
+            - rc-lineage-report
+            - rc-state
+      routes:
+        coherent:
+          to: epic-check-plan
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: epic-check-plan
+      use: epic-check-plan
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - authority-reference
+        - node: verify-rc-lineage
+          required: true
+          items:
+            - rc-lineage-report
+      next: epic-check-route
+    - id: epic-check-route
+      use: epic-check-route
+      evidence_from:
+        - node: epic-check-plan
+          required: true
+          items:
+            - epic-verification-plan
+            - verification-route
+      routes:
+        reuse:
+          to: epic-check-interpret
+          effect: advance
+        direct:
+          to: epic-check-direct
+          effect: advance
+        support:
+          to: epic-check-support
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: epic-check-direct
+      use: epic-check-direct
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - authority-reference
+        - node: epic-check-plan
+          required: true
+          items:
+            - epic-verification-plan
+      next: epic-check-interpret
+    - id: epic-check-support
+      use: epic-check-support
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - authority-reference
+        - node: epic-check-plan
+          required: true
+          items:
+            - epic-verification-plan
+      next: epic-check-interpret
+    - id: epic-check-interpret
+      use: epic-check-interpret
+      evidence_from:
+        - node: verify-rc-lineage
+          required: true
+          items:
+            - rc-lineage-report
+        - node: epic-check-plan
+          required: true
+          items:
+            - epic-verification-plan
+        - node: epic-check-direct
+          required: false
+          items:
+            - check-evidence
+            - raw-exit-summary
+        - node: epic-check-support
+          required: false
+          items:
+            - check-evidence
+            - raw-exit-summary
+      next: epic-ui-basis
+    - id: epic-ui-basis
+      use: epic-ui-basis
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+        - node: epic-check-interpret
+          required: true
+          items:
+            - epic-verification-report
+      next: epic-ui-route
+    - id: epic-ui-route
+      use: epic-ui-route
+      evidence_from:
+        - node: epic-ui-basis
+          required: true
+          items:
+            - ui-basis
+            - ui-route
+      routes:
+        review:
+          to: epic-ui-review
+          effect: advance
+        deliver-with-basis:
+          to: deliver-work
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: epic-ui-review
+      use: epic-ui-review
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+        - node: epic-ui-basis
+          required: true
+          items:
+            - ui-basis
+      next: deliver-work
+    - id: deliver-work
+      use: deliver-work
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+        - node: verify-rc-lineage
+          required: true
+          items:
+            - rc-lineage-report
+        - node: epic-check-interpret
+          required: true
+          items:
+            - epic-verification-report
+        - node: epic-ui-basis
+          required: true
+          items:
+            - ui-basis
+            - ui-route
+        - node: epic-ui-review
+          required: false
+          items:
+            - ui-review
+      next: assess-integration
+    - id: assess-integration
+      use: assess-integration
+      evidence_from:
+        - node: deliver-work
+          required: false
+          items:
+            - executor-handoff
+            - work-summary
+        - node: verify-rc-lineage
+          required: false
+          items:
+            - rc-lineage-report
+        - node: epic-check-interpret
+          required: false
+          items:
+            - epic-verification-report
+      next: restore-closeout-basis
+    - id: restore-closeout-basis
+      use: restore-closeout-basis
+      next: classify-corrections
+    - id: classify-corrections
+      use: classify-corrections
+      evidence_from:
+        - node: deliver-work
+          required: false
+          items:
+            - executor-handoff
+            - work-summary
+        - node: assess-integration
+          required: false
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - authority-reference
+        - node: restore-closeout-basis
+          required: false
+          items:
+            - integration-basis
+      next: decide-corrections
+    - id: decide-corrections
+      use: decide-corrections
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      routes:
+        ready:
+          to: current-composition
+          effect: advance
+        local:
+          to: local-correction
+          effect: advance
+        affected:
+          to: affected-correction
+          effect: advance
+        plan:
+          to: baseline
+          effect: rework
+        evidence:
+          to: recover-evidence
+          effect: advance
+        blocked:
+          to: record-stop
+          effect: advance
+        closeout:
+          to: assess-affected
+          effect: advance
+    - id: local-correction
+      use: local-correction
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      next: current-composition
+    - id: affected-correction
+      use: affected-correction
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      next: assess-affected
+    - id: assess-affected
+      use: assess-affected
+      evidence_from:
+        - node: affected-correction
+          required: false
+          items:
+            - executor-handoff
+            - correction-summary
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+        - node: restore-closeout-basis
+          required: false
+          items:
+            - integration-basis
+      next: current-composition
+    - id: recover-evidence
+      use: recover-evidence
+      evidence_from:
+        - node: classify-corrections
+          required: true
+          items:
+            - correction-basis
+            - correction-route
+            - correction-summary
+      next: current-composition
+    - id: current-composition
+      use: current-composition
+      evidence_from:
+        - node: deliver-work
+          required: false
+          items:
+            - executor-handoff
+            - work-summary
+        - node: assess-integration
+          required: false
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: local-correction
+          required: false
+          items:
+            - executor-handoff
+            - correction-summary
+        - node: affected-correction
+          required: false
+          items:
+            - executor-handoff
+            - correction-summary
+        - node: assess-affected
+          required: false
+          items:
+            - evaluator-assessment
+            - evaluator-verdict
+            - evaluator-unmet-criteria
+            - evaluator-unverified-criteria
+            - evaluator-applicability
+            - evaluator-checkpoint-result
+        - node: recover-evidence
+          required: false
+          items:
+            - recovered-evidence
+            - recovery-summary
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - authority-reference
+        - node: restore-closeout-basis
+          required: false
+          items:
+            - integration-basis
+      next: current-composition-evidence
+    - id: current-composition-evidence
+      use: current-composition-evidence
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-evidence
+            - composition-current
+            - composition-basis
+      routes:
+        established:
+          to: check-current-criteria
+          effect: advance
+        unavailable:
+          to: classify-corrections
+          effect: rework
+    - id: check-current-criteria
+      use: check-current-criteria
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        current:
+          to: check-current-pending
+          effect: advance
+        rework:
+          to: classify-corrections
+          effect: rework
+    - id: check-current-pending
+      use: check-current-pending
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        current:
+          to: assess-goal
+          effect: advance
+        rework:
+          to: classify-corrections
+          effect: rework
+    - id: assess-goal
+      use: assess-goal
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        achieved:
+          to: integration-complete
+          effect: advance
+        not-achieved:
+          to: classify-corrections
+          effect: rework
+        stopped:
+          to: not-achieved-closeout
+          effect: advance
+        superseded:
+          to: not-achieved-closeout
+          effect: advance
+        group-ready:
+          to: record-acceptance
+          effect: advance
+        closeout-ready:
+          to: record-acceptance
+          effect: advance
+    - id: integration-complete
+      use: integration-complete
+      evidence_from:
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+      next: prepare-final-closeout
+    - id: prepare-final-closeout
+      use: prepare-final-closeout
+      evidence_from:
+        - node: integration-complete
+          required: true
+          items:
+            - integration-summary
+      routes:
+        ready:
+          to: restore-closeout-basis
+          effect: rework
+        stop:
+          to: record-stop
+          effect: advance
+    - id: record-acceptance
+      use: record-acceptance
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: approve-closeout
+    - id: approve-closeout
+      use: approve-closeout
+      evidence_from:
+        - node: baseline
+          required: true
+          items:
+            - context-brief
+            - validation-scope
+            - workflow-owner
+            - review-route
+            - authority-reference
+            - plan-handoff-artifact
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      routes:
+        approved:
+          to: verify-closeout-records
+          effect: advance
+        delegated:
+          to: delegated-closeout
+          effect: advance
+        changes-requested:
+          to: classify-corrections
+          effect: rework
+        approved-group:
+          to: group-commit
+          effect: advance
+    - id: verify-closeout-records
+      use: verify-closeout-records
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: closeout-records-decision
+    - id: closeout-records-decision
+      use: closeout-records-decision
+      evidence_from:
+        - node: verify-closeout-records
+          required: true
+          items:
+            - closeout-record-proof
+            - records-state
+      routes:
+        verified:
+          to: closeout
+          effect: advance
+        defect:
+          to: classify-corrections
+          effect: rework
+        blocked:
+          to: record-stop
+          effect: advance
+    - id: closeout
+      use: closeout
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+        - node: verify-closeout-records
+          required: true
+          items:
+            - closeout-record-proof
+            - records-state
+      terminal: true
+    - id: delegated-closeout
+      use: group-commit
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - acceptance-authority
+            - accepted-target
+            - grant-kind
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+            - composition-goal-outcome
+            - composition-unmet
+            - composition-unverified
+            - pending-local
+            - pending-low
+            - current-blockers
+            - pending-judgment
+            - composition-evidence
+      next: resume-integration
+    - id: group-commit
+      use: group-commit
+      evidence_from:
+        - node: record-acceptance
+          required: true
+          items:
+            - acceptance-source
+            - grant-reference
+            - grant-current
+        - node: current-composition
+          required: true
+          items:
+            - composition-basis
+            - composition-current
+            - composition-scope
+      next: resume-integration
+    - id: resume-integration
+      use: resume-integration
+      evidence_from:
+        - node: group-commit
+          required: false
+          items:
+            - closeout-summary
+        - node: delegated-closeout
+          required: false
+          items:
+            - closeout-summary
+      routes:
+        continue:
+          to: current-composition
+          effect: rework
+        stop:
+          to: record-stop
+          effect: advance
+    - id: record-stop
+      use: record-stop
+      next: confirm-stop
+    - id: confirm-stop
+      use: confirm-stop
+      evidence_from:
+        - node: record-stop
+          required: true
+          items:
+            - stop-boundary
+            - stop-summary
+      routes:
+        stopped:
+          to: stopped-outcome
+          effect: advance
+        continue:
+          to: baseline
+          effect: rework
+    - id: stopped-outcome
+      use: stopped-outcome
+      evidence_from:
+        - node: record-stop
+          required: true
+          items:
+            - stop-boundary
+            - stop-summary
+      routes:
+        invalid-not-stopped:
+          to: stopped-closeout
+          effect: advance
+        stopped:
+          to: stopped-closeout
+          effect: advance
+        not-achieved:
+          to: stopped-closeout
+          effect: advance
+        superseded:
+          to: stopped-closeout
+          effect: advance
+    - id: not-achieved-closeout
+      use: not-achieved-closeout
+      terminal: true
+    - id: stopped-closeout
+      use: stopped-closeout
+      terminal: true
+manual_rework:
+  allowed_targets:
+    - classify-corrections

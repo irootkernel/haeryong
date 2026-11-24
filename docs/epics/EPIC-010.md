@@ -9,6 +9,11 @@ completion_requires: ["TASK-010-01","TASK-010-02","TASK-010-03","TASK-010-04","T
 
 # EPIC-010: Integrated verification and distribution
 
+## Detailed SOT
+
+- [EPIC-010 execution dossier](../todo/TODO-EPIC-010-execution.md)
+- [2026-11-24 selected macOS ARM64 release baseline](../decisions.md#owner-amendment-2026-11-24-selected-macos-arm64-release-baseline-for-epic-010)
+
 ## Goal
 
 Qualify the implemented personal-tool scope on the selected release setup and deliver installation/local-recovery evidence with honest limits.

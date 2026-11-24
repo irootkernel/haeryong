@@ -191,3 +191,60 @@ startup, authentication bootstrap, source implementation or publication. This
 amendment and its execution dossier implement no product capability, pass no
 runtime gate and change no Task status. Runtime contracts and the owned skill
 change only through their implementing owners.
+
+## Owner amendment 2026-11-24: Selected macOS ARM64 release baseline for EPIC-010
+
+Master resolved the five open release-scope and packaging design decisions for
+[EPIC-010](epics/EPIC-010.md) before activation:
+
+1. **Selected release runtime target (1-A):** Declare `macOS ARM64` (headless
+   Go CLI/daemon, pinned Wails v3 desktop companion, and Tailscale private web
+   access on the primary browser) as the supported runtime target for this
+   initial personal-tool release. Existing cross-compilation checks for Linux
+   ARM64 and macOS/Linux AMD64 remain build-only evidence; physical second
+   devices/mobile browsers (iOS/iPadOS Safari, Android Chrome), Linux runtime
+   hosts and AMD64 runtimes remain explicitly unverified and outside this
+   release's runtime support claim. Preserve all original inherited scenario
+   wordings and P-11 target definitions honestly without relabelling unexecuted
+   environments as passed.
+2. **User-level OS service lifecycle (2-A):** Implement explicit macOS
+   `launchd` user-agent installation, startup and removal (`haeryong service
+   install`, `service start`, `service uninstall`, alongside existing `service
+   status` and `service stop`) in `TASK-010-01` without root privileges,
+   without desktop-owned daemon lifetime, and without silently deleting library
+   data or unrelated services/routes on uninstall. Linux `systemd` service
+   installation stays outside the declared runtime target and continues to
+   report honest unavailability.
+3. **Provider binary pinning (3-A):** Retain the current `darwin/arm64` Codex
+   CLI `0.164.0` exact SHA-256 verification pin for this release and record
+   non-`darwin/arm64` hosts and unpinned Codex CLI upgrades as explicit
+   limitations in the compatibility manifest and Known Limitations Register.
+   Verify the installed host binary matches the pin in a read-only preflight
+   before `TASK-010-01` implementation.
+4. **Deferred feedback triage (4-A):** Adopt `DF-06` (Reader supplied-metadata
+   404 error mapping alignment) and `DF-04` (canonical test runner empty
+   scratch directory cleanup) into `TASK-010-01` so both ship in the initial
+   release candidate prior to `TASK-010-02`..`06` qualification. Keep `DF-01`,
+   `DF-02`, `DF-03`, `DF-05`, `DF-07`, `DF-08` and `DF-09` out of code scope
+   for this release and carry all product-facing items into the `TASK-010-05`
+   Known Limitations Register.
+5. **Hybrid owner UAT and capped live provider smoke (5):** In `TASK-010-05`,
+   run a full agent-operated two-project walkthrough on the installed release
+   distribution (including `EPIC-011` purpose-aware authoring/revision and
+   `EPIC-009` scheduled/retention behavior), followed by a focused 10–15 minute
+   direct Master hands-on UAT pass covering core reading, review/notes,
+   purpose-filtered search and Ask; if direct hands-on time is unavailable,
+   fall back explicitly to agent walkthrough plus Master review/signoff while
+   retaining `owner usability: unmeasured`. Keep `TASK-010-01`..`04` strictly
+   offline (zero live provider calls) and authorize at most two (2) capped live
+   Codex calls in `TASK-010-05` on the actually installed `launchd` release
+   service (after a zero-model `provider status` check): one live cited Ask and
+   one live owned-skill generation/revision or single-unit scan, while
+   inheriting the broader semantic quality evaluations from `EPIC-006`,
+   `EPIC-008` and `EPIC-011`.
+
+This amendment and the [EPIC-010 execution dossier](todo/TODO-EPIC-010-execution.md)
+define planning and qualification boundaries only. They implement no product
+code, activate neither `EPIC-010` nor `TASK-010-01`, change no `planned`
+status, start no daemon or provider call, install no OS service, and grant no
+commit or publication authority.
