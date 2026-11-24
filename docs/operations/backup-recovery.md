@@ -179,11 +179,12 @@ before resuming. ENOSPC, missing bytes, integrity, sync and rename failures leav
 failed attempt and required ownership rather than false success. A failure during
 capture can conservatively delay GC until resume or explicit abandon.
 
-After a new usable complete set, validated `retention.backups` may expire older whole
-owned sets. The default indefinite value removes none. Active verify/restore directory
-locks prevent retention deletion; the new verified fallback is checked again before
-each deletion. Retention errors retain bytes. A newer incomplete set never expires the
-last usable set. External removal/unmount is reported as destination_unavailable.
+Automatic expiry of older owned backup sets requires a finite
+`retention.backups` value and owner-confirmed automatic purge.
+[Guarded backup retirement](#guarded-backup-retirement-and-cross-profile-overlap-custody-task-009-05)
+checks the verified fallback and active verify/restore locks before retirement.
+The default indefinite value removes none. Retention errors retain bytes.
+External removal or unmount is reported as `destination_unavailable`.
 
 Protected restore runs offline under the stable profile lock. First stop the daemon
 normally; do not kill another writer. `restore plan` verifies input, binds destination

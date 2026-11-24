@@ -733,5 +733,23 @@ Notes (`--offline-notes-only`), and full-inventory Pair A Settings preservation
 physical-device execution. Coordinator Canonical Common, independent
 product-result and original-Goal assessment, delegated member acceptance,
 whole-Epic audit, Master overall `EPIC-009` acceptance, and
-[EPIC-009 dossier](todo/TODO-EPIC-009-execution.md) retirement remain
-downstream.
+temporary `EPIC-009` dossier retirement (later promoted to
+[EPIC-009 Canonical Outcomes](epics/EPIC-009.md#canonical-outcomes)) remained
+downstream at that pre-acceptance checkpoint.
+
+## Periodic operation and configurable retention closeout (EPIC-009 completed)
+
+The preceding section retains the historical pre-acceptance `TASK-009-06`
+checkpoint. All six `EPIC-009` member Tasks (`TASK-009-01` through `TASK-009-06`)
+and all 18 original assertions are verified `done` and committed through
+`af3b9e1b1ea0b53433c718dc8f197c665be34782` (SQLite schema revision 29, frontend
+inputs digest `658999809b84`, exact `2h 39m 09.458s` / `9,549,458` ms C1
+Canonical Common equivalence across `1,668` Go and `379` Python including
+`118/118` E2E). [EPIC-009 Canonical Outcomes](epics/EPIC-009.md#canonical-outcomes)
+and the [Stage C gate](testing/unattended-operation.md) promote the durable
+integration map and record Master overall approval under this exact closeout
+diff, retiring only the temporary sole-consumer execution dossier while
+retaining controlled host, offline controlled product provider, simulated peer,
+browser/Wails, zero physical-device/Tailscale/release, and zero new public
+endpoint qualifications. [EPIC-010](epics/EPIC-010.md) and
+[TASK-010-01](tasks/EPIC-010/TASK-010-01.md) remain `planned` and unactivated.

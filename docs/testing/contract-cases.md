@@ -39,15 +39,14 @@ execution at SQLite schema revision 29 (guarded backup retirement custody,
 last-verified fallback preservation, cross-profile export overlap guards,
 restored sweep non-revival, and four `indefinite_protected` authoring/recovery
 tree classes); see [retention execution evidence](retention-execution.md) for
-executed candidate scope and unexecuted Coordinator gates.
+executed scope, passing C7 Canonical Common and delegated member acceptance.
 
-`TASK-009-06` pre-Common candidate delivery repeats `X06`, `X10`, `X12`, `X13`,
+Completed `TASK-009-06` repeats `X06`, `X10`, `X12`, `X13`,
 and `X14` across assembled Stage C unattended operation and genuinely older
 backup restore (non-secret local `restore-outstanding-*.jsonl` and
 `provider_orphans` accounting with explicit public-surface limits, all-lineage
 `execute_entry`/`sent` attribution and ID-independent zero repeat across restore
 and offline `restore review --choices --confirm`, rotated epochs and
 `resync.required`, non-revival of revoked sessions/exposure/auto-purge, and OS
-`dir_fd`/`cwd` isolation while retaining `TASK-009-06` `status: "planned"` and
-`EPIC-009` `status: "in_progress"` pending Coordinator Canonical Common and
-review); see [unattended operation evidence](unattended-operation.md).
+`dir_fd`/`cwd` isolation). [Unattended operation evidence](unattended-operation.md)
+records the passing C1 Canonical Common and delegated member acceptance.

@@ -1,39 +1,42 @@
 # Unattended Operation, Older-Backup Recovery, and Stage C Handoff (TASK-009-06)
 
-**Scope:** Accepted bounded `TASK-009-06` member delivery (`status: "done"`,
-all three original acceptance assertions checked under Coordinator delegated
-member acceptance on exact C2 target
-`sha256:143a62cdaa4b1b6491203108fa2119fb68afda3f79b61b5081046f8567e05400`) on
-base commit `891a718c7625012543e9b4df5c0084286cc722ac` (the verified
-`TASK-009-05` completion commit, SQLite schema revision 29, committed frontend
-inputs digest `658999809b84`, zero production non-test Go/frontend/desktop
-edits, and `1,449` non-record behavior/input rows byte-identical to C1
+**Scope:** Accepted `TASK-009-06` member delivery (committed at
+`af3b9e1b1ea0b53433c718dc8f197c665be34782`,
+`sha256:8a7b11fd30d48848df01c530fbea0936d091e380f397db40dcea76f61bc44368` over
+base `891a718c7625012543e9b4df5c0084286cc722ac`, SQLite schema revision 29,
+committed frontend inputs digest `658999809b84`, zero production non-test
+Go/frontend/desktop edits, and `1,443` assembly rows identical in content and mode to C1 Common target
 `sha256:fded0ba25ba63fdb5a31e76d7218ed2f73ba8e37917479dc7f0f92bd513c8ac5`,
-`unknown_impact: false`). C1 full Canonical Common (`make test KEEP_GOING=1`)
-passed on the identical product and executable test bytes (`2h 39m 09.458s` /
-`9,549,458` ms, `1,668` Go cases, `379` Python cases including `118/118` E2E,
-terminal `exit 0`). The original first Task Evaluator (`TE`) failure on
-`TE-R1-01` (with optional `TE-R1-02` plan-drift disclosure) was resolved by the
-C2 evidence-only correction and closed by same-author affected `TE`
-confirmation (`pass`), establishing strict current independent C2 composition
-(`ready`), `5/5` original Task Goal `achieved`, and Coordinator delegated
-member acceptance. This post-acceptance record-only factual overlay receives
-Coordinator affected `docs-integrity` without repeating Canonical Common.
-`TASK-009-06` is accepted under delegated member authority and its local
-completion commit and native handoff follow (neither is claimed as already
-performed). `EPIC-009` remains `status: "in_progress"`; Stage C whole-Epic
-integration and audit, Master overall `EPIC-009` acceptance, closeout and
-retirement of [the EPIC-009 execution dossier](../todo/TODO-EPIC-009-execution.md),
-and `EPIC-010` release/physical work remain separate and downstream.
+`unknown_impact: false`) and settled `EPIC-009` Stage C gate index. C1 full
+Canonical Common (`make test KEEP_GOING=1`) passed on the identical product and
+executable test bytes (`2h 39m 09.458s` / `9,549,458` ms, `1,668` Go cases,
+`379` Python cases including `118/118` E2E, terminal `exit 0`). The original
+first Task Evaluator (`TE`) failure on `TE-R1-01` (with optional `TE-R1-02`
+plan-drift disclosure) was resolved by the C2 evidence-only correction and
+closed by same-author affected `TE` confirmation (`pass`), establishing strict
+current independent C2 composition (`ready`), `5/5` original Task Goal
+`achieved`, and Coordinator delegated member acceptance (`status: "done"` with
+all three assertions checked). All six ordered `EPIC-009` members (`TASK-009-01`
+through `TASK-009-06`, all 18 original assertions) are verified committed
+through `af3b9e1b1ea0b53433c718dc8f197c665be34782`. The verified assembly
+commit carries the full original independent whole-Epic product audit; this
+exact record-only closeout diff records Master's overall approval upon actual
+approval, receives separate affected Epic Evaluator review without repeating
+Canonical Common, promotes the durable sole-consumer integration map to
+[EPIC-009 Canonical Outcomes](../epics/EPIC-009.md#canonical-outcomes) with
+approved retirement of the temporary execution dossier, and retains controlled
+host, offline product provider, simulated peer, browser/Wails, zero physical-device,
+zero Tailscale, zero new public endpoints, and separate `EPIC-010` release
+qualifications.
 
 ---
 
 # Epic exit gate template (EPIC-009 Stage C Handoff Index)
 
 **Epic:** EPIC-009
-**Decision:** not_run
-**Reviewed revision/environment:** Accepted bounded `TASK-009-06` C2 member target `sha256:143a62cdaa4b1b6491203108fa2119fb68afda3f79b61b5081046f8567e05400` (`1,449` non-record behavior/input rows byte-identical to C1 Common target `sha256:fded0ba25ba63fdb5a31e76d7218ed2f73ba8e37917479dc7f0f92bd513c8ac5`) on base `891a718c7625012543e9b4df5c0084286cc722ac` (SQLite schema rev 29, frontend inputs digest `658999809b84`, zero production changes, zero new public endpoints; Darwin controlled host, offline local Go toolchain, HeadlessChrome 157.0.0.0, reused pinned Wails v3 beta28 harness; zero live product-provider calls and zero physical-device execution)
-**Independent reviewer:** member task reviews complete (`TE` C2 affected pass, `TO`/`EE` scoped passes, `5/5` original Goal `achieved`); whole-Epic Stage C audit not assigned / pending
+**Decision:** pass
+**Reviewed revision/environment:** Verified six-member assembled commit `af3b9e1b1ea0b53433c718dc8f197c665be34782` (`sha256:8a7b11fd30d48848df01c530fbea0936d091e380f397db40dcea76f61bc44368`, exact `2h 39m 09.458s` C1 Canonical Common executable equivalence across C2/C3 and this record-only closeout; the final preview retains `1,436` C1-identical content/mode rows; SQLite schema rev 29, frontend inputs digest `658999809b84`, zero production changes, zero new public endpoints; Darwin controlled host, offline local Go toolchain, offline controlled product provider / simulated peer, HeadlessChrome 157.0.0.0, reused pinned Wails v3 beta28 harness; zero live product-provider calls and zero Tailscale/physical-device/release execution)
+**Independent reviewer:** Six member reviews complete (`TASK-009-01`..`06`, including `TE` C2 affected pass and `5/5` Task06 original Goal `achieved`); original whole-Epic integration panel reviewed assembled commit `af3b9e1b1ea0b53433c718dc8f197c665be34782`, followed by focused independent review of the factual correction and affected Epic Evaluator review of this exact closeout
 
 ## Required tasks
 
@@ -48,13 +51,14 @@ Exact IDs copied from [EPIC-009](../epics/EPIC-009.md) `completion_requires`:
 | [TASK-009-05](../tasks/EPIC-009/TASK-009-05.md) | [retention-execution.md](retention-execution.md) | pass | pass |
 | [TASK-009-06](../tasks/EPIC-009/TASK-009-06.md) | [unattended-operation.md](unattended-operation.md) | pass | pass |
 
-All six member Tasks (`TASK-009-01` through `TASK-009-06`) now record
-delegated member acceptance (`status: "done"`): `TASK-009-01` through
-`TASK-009-05` are committed through `891a718c7625012543e9b4df5c0084286cc722ac`,
-and `TASK-009-06`'s local completion commit and native handoff follow without
-being claimed as already performed. The whole-Epic Stage C gate `Decision`
-remains `not_run` and `EPIC-009` remains `in_progress` pending whole-Epic
-integration/audit and Master overall acceptance.
+All six ordered member Tasks (`TASK-009-01` through `TASK-009-06`) and all 18
+original Task assertions are verified `done` and committed locally through
+`af3b9e1b1ea0b53433c718dc8f197c665be34782` (`f4235b6725c8c09c52286dd05b37dc57d3bfcd3a`,
+`e46dd6ae4a4df70e2bd5e2a568a5509a6b9eb42c`, `cd2e3b31bb9ea6428d65490c2da9369f75be0d18`,
+`fc584790e668b3f7c69b24fa3e92df9e8f459426`, `891a718c7625012543e9b4df5c0084286cc722ac`,
+`af3b9e1b1ea0b53433c718dc8f197c665be34782`). This exact closeout diff records
+Master overall approval for bounded Stage C completion and promotes the durable
+integration map to [EPIC-009 Canonical Outcomes](../epics/EPIC-009.md#canonical-outcomes).
 
 ## Gate observables
 
@@ -298,7 +302,8 @@ prerequisite-only pre-Common failure, and first TE review failure is preserved:
 | C1 Independent Technical Review Round 1 (`TE`, `TO1`, `TO2`, `EE` on `sha256:fded0ba2…`) | `fail` (`TE`), `pass` (`TO1`, `TO2`), `evidence-needed` (`EE`) | — | Preserved original verdicts: `TE` failed (`rework`) on `TE-R1-01` (material reporting evidence attribution) with optional `TE-R1-02` plan-drift note; `TO1`/`TO2` passed; `EE` scoped evidence-needed resolved via the C2 evidence-only report correction |
 | C2 Same-Author Affected `TE` Confirmation & Docs Integrity (`sha256:143a62cd…`) | `pass` | — | Closed `TE-R1-01` and confirmed `TE-R1-02` disclosure on exact C2 evidence-only delta (`1,449` non-record behavior/input rows byte-identical to C1 Common, `unknown_impact: false`, no Common rerun) |
 | C2 Strict Current Independent Composition & Original Task Goal Assessment (`sha256:143a62cd…`) | `pass` (`ready` / `achieved`) | — | Strict current composition `ready` (`0` unmet, `0` unverified, `0` blockers); original independent Task Evaluator found `5/5` native `TASK-009-06` Goal criteria `satisfied` (`truthful-unattended-operation`, `older-protected-restore`, `exact-no-repeat-reconciliation`, `scheduled-client-evidence`, `stage-c-evidence-and-handoff`) -> `achieved` |
-| Coordinator Delegated Member Acceptance (`TASK-009-06` on `sha256:143a62cd…`) | `pass` (`approved`) | — | Accepted bounded `TASK-009-06` member outcome under Master's retained `EPIC-009` delegation; authorized this 8-file factual record-only overlay (verified by Coordinator affected `docs-integrity` without repeating Common); local completion commit and native handoff follow |
+| Coordinator Delegated Member Acceptance (`TASK-009-06` on `sha256:143a62cd…`) | `pass` (`approved`) | — | Accepted bounded `TASK-009-06` member outcome under Master's retained `EPIC-009` delegation; committed locally at `af3b9e1b1ea0b53433c718dc8f197c665be34782` (`sha256:8a7b11fd…`) with native handoff verified and named C3 `docs-integrity` passed without repeating Common |
+| Whole-Epic Six-Member Assembly Audit (`af3b9e1b1ea0b53433c718dc8f197c665be34782`) | `pass` (current integration after focused correction) | — | Verified all six local member commits, 18 original Task assertions, and exact C1 Canonical Common executable applicability. Original Epic Evaluator and one Task Operator passed. The other Task Operator reported rework on two findings. Go 1.27.4 source and a wall-gap probe established that the existing `UTC()` calls already strip monotonic readings, and the original reviewer withdrew that finding. The current record reconciles the three testing catalogs with the completed Common runs and member status and clarifies the owner-confirmed backup expiry summary. Affected review confirms the exact record-only delta. Historical results and unexecuted whole-scenario statuses are retained. |
 
 ### 5. Pair A Settings Preservation Proof (`unknown_impact=false`, Not Rerun)
 
@@ -390,31 +395,38 @@ based on exact full-inventory verification against the current delivery tree:
 
 ## Decision
 
-**Status:** `not_run` (whole-Epic Stage C integration/audit and Master overall acceptance pending; `TASK-009-06` bounded member accepted)
+**Status:** `pass` (bounded Stage C delivery; this exact closeout diff records Master overall approval)
 
-- **Rationale:** All six `EPIC-009` member Tasks (`TASK-009-01` through
-  `TASK-009-06`) now hold delegated member acceptance. For `TASK-009-06`, C1
-  full Canonical Common (`make test KEEP_GOING=1`, terminal `exit 0`,
-  `9,549,458` ms, `1,668` Go and `379` Python including `118/118` E2E),
-  focused Stage C E2E (`r7`), tagged launcher selfcheck, serial offline Pair B
-  (Chrome + Native Wails), real offline-daemon Chrome Notes
-  (`--offline-notes-only`), full-inventory Pair A applicability
-  (`unknown_impact: false`), and the separate off-product scratch-only
-  one-case HTTP `200` version-coverage race-probe passed on the identical
-  `1,449` non-record product/test inputs; the first `TE` finding (`TE-R1-01`)
-  was closed by same-author affected `TE` confirmation on exact C2
-  (`sha256:143a62cd…`), strict current composition is `ready`, all `5/5`
-  original Task Goal criteria are `achieved`, and Coordinator granted delegated
-  member acceptance. This post-acceptance record-only factual overlay preserves
-  all historical negatives and qualifications (controlled host, browser/Wails,
-  synthetic same-host exposure, controlled peer, zero live product-provider
-  calls, zero physical-device execution, zero new public endpoints) and does
-  not repeat Canonical Common. `TASK-009-06`'s local completion commit and
-  native handoff follow (neither is claimed as already performed). Whole-Epic
-  Stage C integration/audit, Master overall `EPIC-009` acceptance, Epic
-  closeout, and temporary dossier retirement remain unexecuted and keep this
-  whole-Epic gate `Decision` at `not_run`.
-- **Next allowed work:** Coordinator affected `docs-integrity`, `TASK-009-06`
-  local completion commit and native handoff, followed by Stage C whole-Epic
-  integration/audit and Master overall `EPIC-009` acceptance. `EPIC-010`
-  remains blocked until `EPIC-009` closes under Master overall acceptance.
+- **Rationale:** All six ordered `EPIC-009` member Tasks (`TASK-009-01` through
+  `TASK-009-06`) and all 18 original assertions are verified `done` and
+  committed through `af3b9e1b1ea0b53433c718dc8f197c665be34782`
+  (`sha256:8a7b11fd30d48848df01c530fbea0936d091e380f397db40dcea76f61bc44368`).
+  C1 full Canonical Common (`make test KEEP_GOING=1`, terminal `exit 0`,
+  `2h 39m 09.458s` / `9,549,458` ms, `1,668` Go and `379` Python including
+  `118/118` E2E) applies with exact non-record executable byte equivalence
+  across C2, C3, the verified assembly commit, and this record-only closeout.
+  All focused Stage C E2E (`r7`), tagged launcher selfcheck, serial offline
+  Pair B (Chrome + Native Wails), real offline-daemon Chrome Notes
+  (`--offline-notes-only`), full-inventory Pair A Settings applicability
+  (`unknown_impact: false`), and the separate off-product scratch-only one-case
+  HTTP `200` version-coverage race-probe passed; original first `TE` finding
+  `TE-R1-01` was closed by same-author affected `TE` confirmation on exact C2
+  with `TE-R1-02` plan-drift disclosed, strict current composition is `ready`,
+  and all `5/5` `TASK-009-06` original Goal criteria are `achieved`. All
+  historical negatives (`r1`–`r6`, Chrome socket `EINVAL`, pre-Common `exit 2`,
+  first `TE` `rework`) and original qualifications remain explicit: controlled
+  Darwin host, offline controlled product provider and simulated peer,
+  controlled headless Chrome and pinned Wails v3 beta28 harness, synthetic
+  same-host exposure, zero live product-provider calls, zero Tailscale, zero
+  physical-device, zero installer/release qualification, and zero new public
+  endpoints. The original independent assembly reviews and affected factual-record
+  correction establish the current Stage C result. The completed successor added
+  zero post-restart external executions or sends in this run. This establishes
+  no repeat across the observed recovery, with no positive successor dispatch
+  exercised. This record-only closeout diff promotes the durable sole-consumer
+  integration map to [EPIC-009 Canonical Outcomes](../epics/EPIC-009.md#canonical-outcomes),
+  retires the temporary execution dossier, and receives separate affected Epic
+  Evaluator review and `docs-integrity` without repeating Canonical Common.
+- **Next allowed work:** [EPIC-010: Integrated verification and distribution](../epics/EPIC-010.md),
+  starting at [TASK-010-01](../tasks/EPIC-010/TASK-010-01.md) through its own
+  entry gate; this closeout does not activate `EPIC-010` or `TASK-010-01`.

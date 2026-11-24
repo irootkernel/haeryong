@@ -121,17 +121,16 @@ Every requirement needs an implementation owner and reviewed evidence of its sta
 Update task metadata, contracts, fixtures, examples and this matrix in the same planning change. Evidence may link the same CI/PR artifact once; the [execution protocol](../execution-protocol.md) defines shared completion and reviewer responsibilities.
 
 
-`TASK-009-05` candidate delivery adds explicitly enabled retention execution,
+Completed `TASK-009-05` delivers explicitly enabled retention execution,
 schema revision 29 confirmation/run/audit storage, guarded backup retirement
 custody, clock-anomaly pause/reconciliation, and `/settings/retention`
-observability (retaining `status: "planned"` pending Coordinator Canonical
-Common and review); see [retention execution evidence](retention-execution.md).
+observability. [Retention execution evidence](retention-execution.md) records
+the passing C7 Canonical Common and delegated member acceptance.
 
-`TASK-009-06` candidate delivery adds assembled Stage C unattended operation
+Completed `TASK-009-06` adds assembled Stage C unattended operation
 and genuinely older-backup recovery evidence across `M06`, `M07`, `M09`, `M11`,
 `M12`, `M13`, `M20` and `X06`, `X10`, `X12`, `X13`, `X14` (4-phase real-daemon
 E2E, controlled Chrome/Wails budget/Reader/Review, real offline-daemon Chrome
-Notes, and full-inventory Pair A Settings preservation, while retaining
-`TASK-009-06` `status: "planned"` and `EPIC-009` `status: "in_progress"`
-pending Coordinator Canonical Common and review); see
-[unattended operation evidence](unattended-operation.md).
+Notes, and full-inventory Pair A Settings preservation).
+[Unattended operation evidence](unattended-operation.md) records the passing C1
+Canonical Common and delegated member acceptance.

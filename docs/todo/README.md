@@ -7,7 +7,9 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [TODO-EPIC-009-execution.md](TODO-EPIC-009-execution.md) — temporary execution dossier and thin integration map for [EPIC-009: Periodic operation and configurable retention](../epics/EPIC-009.md) (`TASK-009-01` through `TASK-009-06`).
+None currently active.
+
+[EPIC-009 Canonical Outcomes](../epics/EPIC-009.md#canonical-outcomes) retain the promoted Stage C periodic-operation and guarded-retention integration map after Master overall acceptance and approved sole-consumer retirement.
 
 [EPIC-011 Canonical Outcomes](../epics/EPIC-011.md#canonical-outcomes) retain the
 promoted authoring integration/recovery handoff after actual overall acceptance

@@ -15,7 +15,7 @@ The explicit eleven-Epic order preserves existing IDs. The owner-adopted authori
 | 7 | [EPIC-007: Private remote web and multi-device operation](epics/EPIC-007.md) | A | C01–C09, M08, M10, M14 and M15–M20 pass under current owner-amended applicability for the selected Stage A environment and real knowledge-quality corpus. Actual private second-device reading/notes/review/Q&A, useful JavaScript, host/native separation, headless lifetime and reconnect consistency are demonstrated. |
 | 8 | [EPIC-008: Manual AI wiki maintenance](epics/EPIC-008.md) | B | Manual scans report actual captured structural/semantic coverage and pass the labeled knowledge-quality corpus. Only policy-authorized overlays apply; pinned/rejected decisions and old review/provenance remain intact, and content drafts are unpublished until explicitly authorized. |
 | 9 | [EPIC-011: Purpose-aware authoring and revision workflows](epics/EPIC-011.md#canonical-outcomes) — **Completed** | Before C | Purpose/project metadata and discovery, fixed profile-local authoring, same-document revision and one purpose-aware skill pass their actual host/reader/recovery checks without project writes or loss of accepted Maintenance guards. |
-| 10 | [EPIC-009: Periodic operation and configurable retention](epics/EPIC-009.md) | C | Configured schedules, coalescing, budgets and retention run without desktop presence. Attempts remain accounted under cancellation/orphan uncertainty; current restrictions, source/read/backup pins and restore safety stay enforced. |
+| 10 | [EPIC-009: Periodic operation and configurable retention](epics/EPIC-009.md#canonical-outcomes) — **Completed** | C | Configured schedules, coalescing, budgets and retention run without desktop presence. Attempts remain accounted under cancellation/orphan uncertainty; current restrictions, source/read/backup pins and restore safety stay enforced. |
 | 11 | [EPIC-010: Integrated verification and distribution](epics/EPIC-010.md) | Release | Inherited scenarios under current owner-amended applicability, supplemental cases and knowledge-quality gates pass for the selected release environment. Relevant earlier checks repeat as regression; required host/session, data-loss and quality failures block release without adding unselected-platform certification. |
 
 ## Purpose-aware authoring extension
@@ -103,9 +103,11 @@ That member checkpoint preceded assembled integration and overall acceptance;
 its bounded proof is not enlarged by this terminal record or made physical-device
 evidence. The current Epic disposition is recorded above.
 
-## Periodic operation and configurable retention (EPIC-009 in progress)
+## Periodic operation and configurable retention (EPIC-009 completed)
 
-[EPIC-009](epics/EPIC-009.md) is `in_progress`. [TASK-009-01](tasks/EPIC-009/TASK-009-01.md)
+[EPIC-009](epics/EPIC-009.md#canonical-outcomes) is **Completed** under this exact closeout diff recording Master overall approval over verified six-member assembled commit `af3b9e1b1ea0b53433c718dc8f197c665be34782`. All six member Tasks (`TASK-009-01` through `TASK-009-06`) have verified local completion commits and native handoffs; [Canonical Outcomes](epics/EPIC-009.md#canonical-outcomes) and the [Stage C gate](testing/unattended-operation.md) retain the promoted durable map, exact C1 Canonical Common (`2h 39m 09.458s` / `9,549,458` ms, `1,668` Go and `379` Python including `118/118` E2E) applicability, historical negatives, and controlled-host / offline-provider / browser-Wails / no physical-device or release qualifications. Approved sole-consumer retirement removes only the temporary execution dossier without activating [EPIC-010](epics/EPIC-010.md) or [TASK-010-01](tasks/EPIC-010/TASK-010-01.md) (`planned`). The member checkpoints below remain preserved verbatim as historical progression records.
+
+[EPIC-009](epics/EPIC-009.md) was `in_progress` during member delivery. [TASK-009-01](tasks/EPIC-009/TASK-009-01.md)
 is `done` under delegated member acceptance and committed at
 `f4235b6725c8c09c52286dd05b37dc57d3bfcd3a`. [TASK-009-02](tasks/EPIC-009/TASK-009-02.md)
 is `done` under delegated member acceptance (on base
@@ -224,3 +226,9 @@ claiming either already performed; `EPIC-009` remains `in_progress`, and Stage C
 whole-Epic integration/audit, Master overall `EPIC-009` acceptance, closeout and
 dossier retirement, and `EPIC-010` release/physical work remain separate and
 downstream.
+
+The preceding paragraph retains the historical `TASK-009-06` member checkpoint
+(`TASK-009-06` was committed at `af3b9e1b1ea0b53433c718dc8f197c665be34782`).
+Current terminal disposition for [EPIC-009](epics/EPIC-009.md#canonical-outcomes)
+is recorded at the top of this section; [EPIC-010](epics/EPIC-010.md) and
+[TASK-010-01](tasks/EPIC-010/TASK-010-01.md) remain `planned` and unactivated.
