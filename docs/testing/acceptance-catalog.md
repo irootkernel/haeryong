@@ -1,6 +1,6 @@
 # Acceptance catalog
 
-**Inherited source:** [Revision 4](../sources/haeryong-concept-proposal-v4.md). The original 29 scenario texts below are preserved verbatim. Test procedures are new execution elaborations, not completed tests. All statuses are `not_run`. Shared evidence and definition-of-done rules are in [execution protocol](../execution-protocol.md); record exact fixtures/revisions/device/procedure and actual result using [task evidence](../templates/task-evidence.md).
+**Inherited source:** [Revision 4](../sources/haeryong-concept-proposal-v4.md). The original 29 scenario texts below are preserved verbatim. Test procedures are new execution elaborations, not completed tests. The original status fields below preserve their historical feature-owner scope. The linked EPIC-010 matrix records the selected release dispositions. Shared evidence and definition-of-done rules are in [execution protocol](../execution-protocol.md); record exact fixtures/revisions/device/procedure and actual result using [task evidence](../templates/task-evidence.md).
 
 ## Current applicability
 
@@ -375,6 +375,11 @@ D-09 makes one selected result directory, with any number of HTML pages and supp
 
 
 ## Stage and quality closure
+
+The [EPIC-010 selected regression matrix](epic-010-release-gate.md#inherited-scenario-evidence)
+records the release-scope result of all 29 inherited scenarios. It links original feature
+evidence and exact current regression or unchanged-input applicability for each row.
+Historical status fields above retain their original feature-owner scope.
 
 EPIC-001 closes only after G-STACK, G-AUTH, G-VIEW, G-AI, G-VALUE and G-CONTRACT pass. TASK-001-07 evaluates real generated explanations on existing spike harnesses; it does not replace later full persistence, source integration or remote implementation.
 

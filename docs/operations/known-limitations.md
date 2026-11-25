@@ -16,6 +16,13 @@
 
 ## Observed walkthrough issues
 
+The selected RC.5 CLI refuses `--records decisions` before dispatch. Its process exit is 2 and its
+JSON envelope is `INVALID_INPUT` with `FEATURE_NOT_READY` as the message. This differs from the
+generic HTTP unavailable mapping. For this local selection, use the observed exit and message when
+classifying a refusal. It is a Medium automation-compatibility limitation. No export or job is
+created. The [release X05 result](../testing/epic-010-release-gate.md#x05-capability-refusal-matrix)
+records the exact behavior.
+
 The severity labels indicate their impact on this selected release. The [walkthrough](../testing/release-owner-walkthrough.md) records the exact recovery boundaries.
 
 | Observation | Severity and disposition | Acceptance condition and result |

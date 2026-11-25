@@ -1,8 +1,22 @@
 # Release acceptance checklist
 
-**Status:** Not run. This checklist defines evidence to collect in EPIC-010, not a completed release. Use the task and Epic evidence templates and retain links to actual implementation commits, build outputs and test records.
+**Selected release status:** Member evidence assembled. See the [EPIC-010 gate and artifact manifest](../testing/epic-010-release-gate.md) for actual results, exact inputs and the pending whole-Epic decision. The preserved checklist below supplies the broader procedures and applicability.
 
 Apply the [personal-tool amendment](../changes/2026-10-10-personal-tool-revision.md) and [directory-results amendment](../changes/2026-10-10-directory-results-revision.md) and the [Opus reconciliation](../changes/2026-10-11-opus-review-reconciliation.md) throughout. Early G-VIEW evidence requires pinned Wails, the selected primary browser and an actual agent-operated Aside browser on private HTTPS through TASK-001-04 before G-CONTRACT under the [2026-10-15 owner amendment](../decisions.md#owner-amendment-2026-10-15-agent-operated-private-browser-gate); Android Chrome and Safari remain later declared release targets; an unavailable required target remains blocked. Other early evidence starts with the owner's primary setup and a private second device. The initial targets in decisions P-11 and the deployment tiers remain in scope; release claims need evidence for the functionality advertised on each. Superseded threat assumptions and combinations outside the declared targets are not hidden blockers. For EPIC-010's initial macOS ARM64 personal-tool release, also apply the [2026-11-24 release baseline amendment](../decisions.md#owner-amendment-2026-11-24-selected-macos-arm64-release-baseline-for-epic-010), which marks physical second-device, mobile-browser (iOS/iPadOS Safari, Android Chrome), Linux and AMD64 runtime sub-obligations `not_applicable` (`unverified`, non-blocking under `T-010-06-02`) and defines the `knowledge-quality` release-regression basis (inherited `EPIC-006`/`008`/`011` corpora + `TASK-010-04` offline retrieval regressions + `TASK-010-05` installed Codex smoke). The original budget was two. The [bounded 2026-11-25 amendment](../decisions.md#owner-amendment-2026-11-25-bounded-epic-010-installed-smoke-retest) permits the separately recorded retest.
+
+## Selected 1-A disposition
+
+| Section below | Current disposition and source |
+| --- | --- |
+| Entry | Five predecessor Task commits and the exact release identities were verified at member intake. The [six-gate record](../testing/epic-010-release-gate.md#six-readiness-gates) records selected evidence. TASK-010-06 and overall Validation have separate closure. |
+| Product and UI | The [selected scenario matrix](../testing/epic-010-release-gate.md#inherited-scenario-evidence) records each selected pass and its scope. Physical second-device and mobile combinations are outside 1-A and remain unverified. |
+| Data and operations | The [recovery](../testing/release-recovery-qualification.md) and [supplemental](../testing/epic-010-release-gate.md#supplemental-contract-evidence) records distinguish real protected recovery, bounded faults and unsupported cases. |
+| Host access and AI | The [installed Reader](../testing/installed-reader-qualification.md) and [walkthrough](../testing/release-owner-walkthrough.md) carry exact case evidence, ordinary first-pair Wails limitation and the owner-amended four-attempt smoke. |
+| Packaging and sign-off | The pass applies to the [matched artifact manifest and operator procedures](../testing/epic-010-release-gate.md#frozen-release-artifacts). Overall signoff is pending Validation and Master acceptance. |
+| Release record | Overall `not_run` at member review. Approval and distribution remain separate. |
+
+The checkboxes below retain the general procedure vocabulary. The selected dispositions and their
+evidence are recorded above and in the gate.
 
 ## Entry
 
