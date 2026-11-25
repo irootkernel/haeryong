@@ -42,7 +42,7 @@ This inventory covers 231 other files: all Markdown documents and Python documen
 | `contracts/viewer-protocol.md` | 41693 | `20796328175f1a09e3a21ffa81fb07257a8ba908e86e8ff9dcd7b25d8a6c404a` |
 | `data-model.md` | 100022 | `a2a2d23d22e1a2d7211fc4859dc71b16e6cb0808736c6ed1edb3f1e4a402566f` |
 | `decisions.md` | 33812 | `83919cb4ca3c5759d34ef63683a026c04f33690413c3af3555eb504113606a97` |
-| `deferred-feedback/README.md` | 5369 | `bc2059d145ace2719e08f5c2601d83c3c3995f16449a90fbe959876cf8e1907b` |
+| `deferred-feedback/README.md` | 6331 | `9ebe5bc74c00fa9afabb433100ea0805d8e5f950b638415e4a4b1f2c971388b0` |
 | `design/README.md` | 1227 | `bd2d0adc8f8f465064d9d48389d39a53899620396f397391b9347c68463ba39b` |
 | `design/prototype/00-BRIEF.md` | 9764 | `6084d9a78102593ed75ef67beab587749d3476d60acba03eebd6254316b86f31` |
 | `design/prototype/DESIGN-NOTES.md` | 22750 | `4ec8e546421ea14cef86ac5543cd0f109c7175849f4d9c2de91bc5e7b23c49b4` |

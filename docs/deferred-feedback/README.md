@@ -92,3 +92,17 @@ records the observation and its scope. The Reader notice is shared across
 clients. Reproduce on each affected client before changing it. Bind clearance
 to the replacement page or channel and preserve unrelated operation notices.
 Carry the observed native limitation into the Task05 release limitations.
+
+
+### DF-11 Reader evidence smoke checks should identify warning behavior
+
+- **Owner:** [Reader evidence presentation](../testing/evidence-presentation.md).
+- **Observation:** The standalone browser evidence smoke checks for previous banner text when
+  excluding spurious metadata warnings. The shipped Reader now uses separate messages for
+  unavailable metadata, invalid integrity or format, and an interrupted stream.
+- **Impact:** A future regression in the manual smoke could pass its absence check when a
+  different metadata warning is visible. The separate [DF-06 release checks](../testing/macos-distribution.md)
+  exercised actual absence and unavailable/generic 404 and verified the visible distinction.
+- **Re-entry:** When maintaining the standalone evidence smoke, assert the absence of the
+  metadata warning or retry action by its behavior, independent of the individual copy, and
+  verify a forced warning produces the expected negative result.
