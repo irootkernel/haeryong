@@ -30,7 +30,7 @@ This inventory covers 231 other files: all Markdown documents and Python documen
 | `contracts/README.md` | 5569 | `00d0a17fa66ee4dff10a0fe5f5d9b939995750148d750f479159def8ee0b5a45` |
 | `contracts/ai-adapter.md` | 49429 | `2a4a5c2864c2139897dada95bb39e87beca7441956cf6edfa1532e62e91d408c` |
 | `contracts/authentication.md` | 28987 | `50bea4cc272c4e14c92117d5c974287a2ed29a29a516d2017ea29762781d2e00` |
-| `contracts/cli.md` | 69530 | `2ff2e9f0ab1ed23af3ea2ff20fc7d01edf73daa8fbb8a4cce8f2f20bcf53945d` |
+| `contracts/cli.md` | 69864 | `bbd95a5af9cec7ac12f48e916d1007bbe2d23fe41272463bd110b6d1ef6f3209` |
 | `contracts/configuration.md` | 45750 | `9a0ae2b20bca8e1f35a99480dbf4ee2944688ccf55afd062a27aa75805df96d5` |
 | `contracts/http-api.md` | 147184 | `e7c5063bd98a5a5b77071e7332c618d9d2106cd45b44296e983f5c2583f10ad5` |
 | `contracts/import-workflow.md` | 28048 | `b0b608b739240055623d0fac67203be682b9557445cdc63d4e4b4c2f72eda757` |
@@ -169,7 +169,7 @@ This inventory covers 231 other files: all Markdown documents and Python documen
 | `testing/epic-005-owner-gate.md` | 2728 | `91ba56e8a2870b3318cd06fc831d50fbc2943b0179a1f3be8e9a692ff5eb6668` |
 | `testing/epic-006-ai-gate.md` | 7497 | `93422f17a5ae429fc45f49509392e76cb21b387bbfd74d8a493043ce99045e3e` |
 | `testing/epic-008-maintenance-gate.md` | 9633 | `ca3c021410ab75e617692d1142779e824e6b324e16cf5d4dd197d1dd2127fa96` |
-| `testing/epic-010-release-gate.md` | 30538 | `f112145c490c173f736f2bb5fafb655d85938331c109ebf18ec87e69c2769ce1` |
+| `testing/epic-010-release-gate.md` | 31557 | `41b41f2ef42b850861ab1591182a5251840f23b48219733ff93cf7126368e7b4` |
 | `testing/epic-011-authoring-gate.md` | 9447 | `226ad070c0907020858df512d6ef0f515e59be09406d005a8b35e2d4554d12ea` |
 | `testing/epic-harmony-verification-profile.md` | 9698 | `03e984c60e4a341bac1183f9269220f0bbc78c5a50eb4da4b1c10f94544e609a` |
 | `testing/evidence-presentation.md` | 18554 | `83d514c7fba43c1a1a48291eea12ec9558d896cd9442d78ff3ec0bf729b48aec` |

@@ -55,9 +55,10 @@ The compatibility record reports SQLite schema 29, product API 1.0, package 1.0,
 and owned skill 1.1.0 (SHA-256 `c04880b07e540917ed9f52e658f4eb3b25876bdc7ef52f3fe3c6c03509911656`).
 The separate, unbundled Codex pin is 0.164.0 Darwin ARM64, SHA-256
 `d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf`.
-The selected daemon executed on macOS 27.0.1 (26A434). Task02 executed clean schema 29 plus
-19/25/27/28→29 forward migration and protected recovery at the declared current fingerprint. Its
-historical backups which could not be restored directly remain explicit. Use the [package instructions](../../packaging/INSTALL.md),
+The selected daemon executed on macOS 27.0.1 (26A434). Task02 used the packaged daemon for
+clean schema 29, populated 19/25/27/28→29 forward migration and selected portability checks.
+The current-schema [protected restore trial](release-recovery-qualification.md#case-evidence)
+used the source-equivalent race-enabled daemon. Its genuine older backup refusals remain explicit. Use the [package instructions](../../packaging/INSTALL.md),
 [operator guide](../user/operator-guide.md) and [protected restore procedures](../operations/backup-recovery.md).
 
 For rollback, stop the selected service and keep the current profile and verified backup. A previous
@@ -72,14 +73,20 @@ The passing Canonical Common ran 1,679 Go and 381 Python cases, including 120 E2
 test group equality across that input, the final package source and the accepted members. The Git
 object comparison used the exact three candidates and confirmed an empty path difference for
 `cmd`, `internal`, `frontend`, `desktop`, `packaging`, `skills`, `tests`, `.github`, module files,
-`Makefile` and `TESTING.md`. Current documentation used the selected direct check.
+`Makefile` and `TESTING.md`. Current documentation used the selected direct check. The pre-member RC.5
+[legacy reinstall and conflicting overrides](macos-distribution.md#rc-5-reinstall-settlement)
+used exact tree `4fe3b3410ebae02e1fcdce5d4e7a12f5aa2f0457`. Comparing that tree
+to final packaged source tree `d8f9ab48dc90f3e472a6026bb86a76c0dbd7082b` found
+only documents, including the generated manifest. The final member archives
+independently ran clean installation and reinstall; the older candidate
+supplies the selected legacy and conflict observations on equivalent inputs.
 
 ## Six readiness gates
 
 | Gate | Selected disposition | Evidence basis |
 | --- | --- | --- |
 | G-STACK | `pass` | [Initial stack](stack-spike.md), selected packaged independent lifecycle and exact schema/migration/preservation [regression](release-recovery-qualification.md). |
-| G-AUTH | `pass` | [Initial auth](auth-ingress-spike.md), [protected auth](authenticated-sessions.md), actual local and private browser approval/remembered/revoked cases and typed protected native enrollment with remembered attach in [installed Reader](installed-reader-qualification.md). Ordinary first-device Wails gestures remain unverified. |
+| G-AUTH | `pass` | [Initial auth](auth-ingress-spike.md), [protected auth](authenticated-sessions.md), actual local and private browser approval/remembered/revoked cases and typed protected native enrollment with remembered attach in [installed Reader](installed-reader-qualification.md). Original [same-host browser process restart](auth-ingress-spike.md) and [production trusted-client restart](authenticated-sessions.md#actual-verification-and-qualifications) passed on their original sources. RC.5 separately verified remembered same-context reload. An RC.5 browser-process restart with retained profile storage and ordinary first-device Wails gestures remain unverified. |
 | G-VIEW | `pass` | [Initial viewer](viewer-spike.md), archived Wails and private Chrome useful authored content, message/DOM separation and recovery. [Task04](release-performance-qualification.md) covers large and fault boundaries. |
 | G-AI | `pass` | [Initial provider](provider-source-spike.md), accepted [production AI](epic-006-ai-gate.md), actual installed Task05 same-pin cited Ask and generation under the [bounded retest](../decisions.md#owner-amendment-2026-11-25-bounded-epic-010-installed-smoke-retest). The two original failures, citation availability and model catalog limits remain. |
 | G-VALUE | `pass` | Bounded [original comparison](knowledge-value-spike.md), accepted [AI](epic-006-ai-gate.md), [maintenance](epic-008-maintenance-gate.md) and [authoring](epic-011-authoring-gate.md) corpora, [Task04](release-performance-qualification.md) offline retrieval and [actual Task05](release-owner-walkthrough.md) installed selected workflow. |
@@ -139,7 +146,7 @@ The [contract catalog](contract-cases.md) remains the procedure and ownership so
 | X01 | [Feature 1](atomic-import.md), [Feature 2](storage-foundation.md) | Tampered manifest-prefix refusal, same-intent replay and exact recovered F12 inventory. [Release 1](release-recovery-qualification.md#case-evidence) | `pass` in selected scope |
 | X02 | [Feature 1](reader-viewer.md), [Feature 2](mobile-reader-workflows.md) | exact normal page context and host/native binding. [Release 1](installed-reader-qualification.md#companion-and-cleanup) | `pass` in selected scope |
 | X03 | [Feature 1](authenticated-sessions.md), [Feature 2](private-device-sessions.md) | Actual local/private single-use auth, scoped protected typed native enrollment and remembered attach. X03 tests single-use authority and races. The ordinary Wails first-device gesture obtained no pending request and remains unverified. [Release 1](installed-reader-qualification.md#sessions-sources-and-attempts) | `pass` in selected scope |
-| X04 | [Feature 1](authenticated-sessions.md), [Feature 2](private-device-sessions.md) | actual remembered bearer, scoped revoke/restore and reader separation. [Release 1](installed-reader-qualification.md#sessions-sources-and-attempts) | `pass` in selected scope |
+| X04 | [Feature 1](authenticated-sessions.md), [Feature 2](private-device-sessions.md) | actual remembered bearer, scoped revoke/restore and reader separation. [Release 1](installed-reader-qualification.md#sessions-sources-and-attempts) | `pass` in selected scope. Original browser restart and RC.5 reload scopes are identified in G-AUTH. |
 | X05 | [Feature 1](query-cli-configuration.md), [Feature 2](result-transfer.md) | direct current selected refusal matrix and usable owners/receipts. [Release 1](epic-010-release-gate.md#x05-capability-refusal-matrix) | `pass` in selected scope |
 | X06 | [Feature 1](backup-recovery.md), [Feature 2](provider-attempts.md), [Feature 3](unattended-operation.md) | older protected restore preserves uncertainty and no blind retry. [Release 1](release-recovery-qualification.md#case-evidence) | `pass` in selected scope |
 | X07 | [Feature 1](viewer-spike.md), [Feature 2](reader-viewer.md) | archived authored behavior, typing boundary and separate fault evidence. [Release 1](installed-reader-qualification.md#companion-and-cleanup) | `pass` in selected scope |
