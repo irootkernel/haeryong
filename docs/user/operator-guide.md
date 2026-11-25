@@ -25,6 +25,13 @@ approve a matching request. For the first device, run
 [protected pairing contract](../contracts/authentication.md). CLI users can start with `haeryong auth connect`
 and verify the remembered binding with authenticated `haeryong status`.
 
+If the Companion produces no code and the local pairing queue has no matching request, open
+the same ready library in Chrome and enroll from Browser Connect. On a private route, use
+that route's configured trusted management origin. Approve the browser's exact request,
+then continue in that browser. Browser enrollment grants that browser its own session.
+Companion enrollment still requires a visible native pairing request or an existing valid
+Companion credential. The typed native test established the native approval and adoption path.
+
 Use `service stop` from the owning account to stop the daemon. Closing the Companion leaves it running.
 `service uninstall` unloads the selected LaunchAgent and preserves the library. For an upgrade, verify a new
 versioned archive and a coherent backup, stop the old service and reinstall with the new executable. Preserve

@@ -67,7 +67,7 @@ This inventory covers 231 other files: all Markdown documents and Python documen
 | `glossary.md` | 8311 | `67d60e7f03caa04681e618abcfb5518d05cf9c63b385aced1148235e34032b7b` |
 | `operations/backup-recovery.md` | 43461 | `66b0e60dfdfad0a149a19c36aa56958d143fb27f1323d7fedd1d6b20b800f76e` |
 | `operations/deployment.md` | 40074 | `126ce41f175ac2b17773b103099068170f4d05eb26d08204c063510d2c1328ae` |
-| `operations/known-limitations.md` | 6817 | `7e4650a9685f53e9c89af4e429c4ed9d8fee498e630e3919bc25e490583cab2c` |
+| `operations/known-limitations.md` | 7311 | `4d3392989ae6f73b2c68ccb704785c9df7552c43bf4e6cefecfc0a2ce1add136` |
 | `operations/observability.md` | 11351 | `f94178cc9a4c6ec65280cdfa2652e692227fd61abd74b21615750889f3b900df` |
 | `operations/release-checklist.md` | 14986 | `3d23f0ffbcadc77a8db145307ecfe101f818a0350f4b3cf330e5172199de0b4c` |
 | `operations/security.md` | 15836 | `7b36ccdc725ea499e2044ef1fa4bbd1c0de7fa9624e23a0770b952b59284710e` |
@@ -234,8 +234,8 @@ This inventory covers 231 other files: all Markdown documents and Python documen
 | `todo/TODO-EPIC-010-execution.md` | 72937 | `579d7f6c53e075f52eb65dc1a39bf0440399f18865cab112d2797a8cb3648fc5` |
 | `ui/README.md` | 5532 | `d65dbcbe217e46508e5dd31d5656c582595818d52d3841971352a7b09df8d53e` |
 | `ui/design-system.md` | 9411 | `eead55180979178479d626ac469dc4ca9511d94d50e7643c1d199ace608d135d` |
-| `ui/flows.md` | 23116 | `ce4925953ccaf180a7a0408f77aa9b03a6cb4426ac2bca00ffed311a28aca5fc` |
+| `ui/flows.md` | 23547 | `e55ec8a5d2fe04ddb9addfd4daf57edfbeaf2a09f33278cf20151b0444e03e31` |
 | `ui/information-architecture.md` | 13143 | `d6e9b4699982b5b6f990783e5448fd16409332ebb9c173e00e4a9eec16a3cb38` |
 | `ui/screens.md` | 52722 | `1c19928e9faec04905a3075b375cce8829b7324cd2d4c36a7efc385554d252a6` |
 | `ui/wireframes.md` | 12086 | `45729558bb7f9670c036b3bb27a8e8976c64aa2ac54c7f6f2a7e88e04e2ac6d8` |
-| `user/operator-guide.md` | 10075 | `e0c76a91c247d5be4e00ae547cc1d83f8691e3ebd75d521a3364df8b6acbe518` |
+| `user/operator-guide.md` | 10618 | `a8563c7055f0a22dd50810bd29b523da1ae2f0a4cfbc78e8a3ffb87a7dd06f7f` |
