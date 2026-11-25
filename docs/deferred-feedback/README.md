@@ -81,3 +81,14 @@ per-card live authority checks (`N1`). If measured SQLite writer latency or
 multi-hundred-unit deep-semantic scans create contention, coalesce read-only
 metadata lookups and batch `job_items.detail` updates while preserving exact
 all-card live authority and lifecycle fences.
+
+### DF-10 Reader keeps the previous page's fault notice
+
+The sealed RC.5 Wails Reader reported an authored script fault, then the
+normal return link brought back the exact readable first page and its working
+framework. The previous page's fault notice stayed visible in the recovered
+window. [Installed Reader qualification](../testing/installed-reader-qualification.md)
+records the observation and its scope. The Reader notice is shared across
+clients. Reproduce on each affected client before changing it. Bind clearance
+to the replacement page or channel and preserve unrelated operation notices.
+Carry the observed native limitation into the Task05 release limitations.

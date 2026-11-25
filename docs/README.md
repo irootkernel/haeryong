@@ -784,3 +784,13 @@ Goal assessment passed, and the Coordinator accepted the bounded member
 under Epic delegation. TASK-010-02 is complete. TASK-010-03 retains the
 verified Task01 package pair for installed native and private access
 qualification. EPIC-010 is in progress.
+
+[Installed host and Reader qualification](testing/installed-reader-qualification.md)
+records the selected RC.5 macOS ARM64 companion, local and private Chrome,
+remembered browser reload, native remembered reopen, authored interaction,
+exact page and Note readback, and protected asset refusal after revocation.
+It identifies the separate controlled WebKit sender check and the stale
+previous-page fault notice recorded in deferred feedback.
+The independent final Goal assessment passed all six criteria after the scoped
+review corrections. TASK-010-03 is complete under delegated member acceptance.
+TASK-010-04 owns the next release performance and resource qualification.
