@@ -793,4 +793,11 @@ It identifies the separate controlled WebKit sender check and the stale
 previous-page fault notice recorded in deferred feedback.
 The independent final Goal assessment passed all six criteria after the scoped
 review corrections. TASK-010-03 is complete under delegated member acceptance.
-TASK-010-04 owns the next release performance and resource qualification.
+
+[Release performance qualification](testing/release-performance-qualification.md)
+records the first-page metadata and search measurements, frozen Korean/code
+relevance and purpose filters, canonical large-directory staging and exact
+context transfer. The selected resource drills record actual recovery limits.
+TASK-010-04 is complete under delegated member acceptance after the scoped
+Herdr corrections and independent final Goal assessment. TASK-010-05 owns the
+operator documentation and installed owner walkthrough.
