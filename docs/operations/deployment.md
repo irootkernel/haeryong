@@ -1,15 +1,15 @@
 # Deployment and local/remote operation
 
-**Planning runbook:** The initial foreground lifecycle and protected local-control subset is implemented by [TASK-002-01](../testing/profile-lifecycle.md). [TASK-002-02](../testing/storage-foundation.md) implements storage preparation and its fail-closed recovery boundary. TASK-002-03 adds current owner/browser sessions and the trusted connect shell. TASK-002-04 runs the durable upload-seal/import worker on that same daemon and listener. Shutdown drains request handlers and worker activity before closing storage or releasing the profile writer lock. TASK-007-01 adds controlled private browser ingress and endpoint doctor; OS service installation remains separately owned. The [executed fixture experiment](#executed-authentication-and-private-ingress-experiment) separately records its temporary listener and private foreground proxy; it does not establish a production installation.
+**Planning runbook:** The initial foreground lifecycle and protected local-control subset is implemented by [TASK-002-01](../testing/profile-lifecycle.md). [TASK-002-02](../testing/storage-foundation.md) implements storage preparation and its fail-closed recovery boundary. TASK-002-03 adds current owner/browser sessions and the trusted connect shell. TASK-002-04 runs the durable upload-seal/import worker on that same daemon and listener. Shutdown drains request handlers and worker activity before closing storage or releasing the profile writer lock. TASK-007-01 adds controlled private browser ingress and endpoint doctor. TASK-010-01 owns the macOS user service and distribution pipeline. The [executed fixture experiment](#executed-authentication-and-private-ingress-experiment) separately records its temporary listener and private foreground proxy; it does not establish a production installation.
 
-## Proposed support tiers
+## Support tiers
 
 | Tier | Scope | Gate |
 | --- | --- | --- |
 | Initial native desktop | macOS ARM64 Wails v3 with matching Go daemon | G-STACK/G-VIEW and desktop lifecycle checks |
-| Initial headless host | macOS and Linux AMD64/ARM64 service | No GUI/Wails runtime dependency; provider route verified separately |
-| Browser clients | Desktop Safari/Chrome, Safari iOS/iPadOS, Chrome Android | Record tested versions and normal interactive behavior |
-| Later candidates | Windows service/desktop, Linux Wails desktop, native mobile | No implied initial acceptance claim |
+| Initial headless host | macOS ARM64 | Independent daemon and headless installation. Provider route verified separately |
+| Primary browser | macOS ARM64, selected desktop browser | Local operation and private Tailscale HTTPS release checks |
+| Build or later targets | Linux ARM64, AMD64, Windows and mobile | Preserve historical build/device evidence at its recorded scope |
 
 Minimum versions and binary hashes are evidence recorded by TASK-001-02 and release tasks. One service host with several owner devices is not multi-daemon synchronization. The host may be a local Mac or another owner-selected machine; no host is provisioned by this document.
 
@@ -17,14 +17,67 @@ Minimum versions and binary hashes are evidence recorded by TASK-001-02 and rele
 
 Use user-owned profile directories; proposed macOS base `~/Library/Application Support/Haeryong/profiles/`, Linux data base under the appropriate user data directory. The owner may choose another supported local path or available local external volume. Keep DB, immutable content, staging, locks and runtime discovery separate. The live DB/WAL belongs on supported local storage, not a network share or a background synchronization folder. Copy coherent completed backups when synchronizing storage.
 
-Fail clearly if a configured volume is unavailable; do not initialize an empty substitute at its mount point. Package the headless CLI/daemon with compiled web assets and a separate matching Wails client. A production JavaScript server is not required. Use an explicit user-level service install for the selected OS. Closing Wails leaves the daemon running; Stop is a separate operation. Port 9270 needs no root service.
+Fail clearly if a configured volume is unavailable; do not initialize an empty substitute at its mount point. The [macOS ARM64 distribution](#macos-arm64-distribution) packages compiled web assets with the headless CLI/daemon and provides a separate matching Wails companion. The bundled UI runs without a development server. Closing Wails leaves the daemon running. Stop is a separate operation. Port 9270 needs no root service.
+
+### macOS ARM64 distribution
+
+On the selected macOS ARM64 build host, prepare the pinned Go and repository
+module cache, Xcode, Python 3.11+ and frontend dependencies first. Run the
+following from a clean checkout with a fresh absolute output path outside it:
+
+```sh
+python3 -B packaging/build_macos.py --version "$VERSION" --go "$PINNED_GO" --output "$OUTPUT"
+```
+
+The build verifies browser assets against the committed bundle and builds the
+native entry using the Wails production tag. It emits two tar.gz archives with matching
+headless executables and an outer checksum list. Each archive carries its
+compatibility manifest, build inventory, available dependency license files
+and own checksums. Use `--candidate` with a prerelease version to bind private
+review artifacts to the exact current build-input digest. Build the final
+distribution from its clean commit and use that commit in the artifact record.
+Developer ID and notarization require their own verified distribution step.
+Reproducibility evidence applies to the observed toolchain and host. Go and
+Wails use the module pins. Node and Xcode versions are recorded in the build
+manifest. The manifest also records the exact supported Codex version and
+digest and the limits of unqualified provider hosts and upgrades. Keep the same
+Xcode developer directory selection and prepared Node dependencies when
+repeating the build. If a build leaves an incomplete output, use a new named
+output path and preserve any directory whose ownership is unknown.
+
+After the Task01 member commit, verify the checksum and SBOM of both clean
+archives and record their source commit, tree, artifact checksums, toolchain
+and applicable checks before Task02 consumes the candidate. Task06 checks the
+final assembly lineage and rebinds the packages if later Tasks change code.
+
+The manually dispatched Headless foundation workflow selects self-hosted
+macOS and Linux ARM64 runners and runs the offline Make gate with
+`KEEP_GOING=1` and a 330-minute job limit. Docs integrity runs during Prepare.
+The workflow definition is unexecuted for this candidate. The release
+candidate record reports the locally observed desktop, packaging and headless
+checks. Release packaging above is an explicit local command.
+
+The [package instructions](../../packaging/INSTALL.md) cover per-user
+LaunchAgent installation, profile-safe upgrade, rollback by previous binary
+where compatible, and removal. The [CLI contract](../contracts/cli.md#local-release-compatibility-and-service-lifecycle-task-010-01)
+owns accepted flags and service semantics. The first release support target is
+macOS ARM64 per the [owner release baseline](../decisions.md#owner-amendment-2026-11-24-selected-macos-arm64-release-baseline-for-epic-010).
 
 ## Simple network baseline
 
 | Endpoint | Proposed binding | Purpose |
 | --- | --- | --- |
 | Shared local listener | `127.0.0.1:9270` | Trusted UI and authenticated API for local clients and the private proxy |
+| Native companion app origin | `http://127.0.0.1:9271` | Fixed local Wails app origin; the companion attaches to the selected daemon |
 | Optional private external URL | Owner-configured HTTPS URL | Remote devices reach the same daemon through private ingress |
+
+The companion origin is local HTTP. The historical Tailscale example below
+used HTTPS 9271 on the tailnet node name. It uses a different scheme and host
+from `http://127.0.0.1:9271`, even though the port number is the same. A new
+Serve route uses the owner's selected HTTPS origin. For a new device, use the
+owner bootstrap or pairing step on the Connect screen and verify the library
+identity. Follow the
+[remembered device contract](../contracts/authentication.md#remembered-sessions-and-transport).
 
 Configure `network.listener` with bind/port, `remote_enabled: false` initially and an explicit `external_base_url` when enabling remote use. There is no mandatory second upstream listener or exclusive cookie hostname. Port 9270 is configurable and not claimed reserved. Show the actual profile/library, listener and external URL. A collision fails visibly instead of selecting a random port.
 
@@ -106,7 +159,7 @@ Application-managed restore invalidates restored owner/agent and content-deliver
 
 ## Executed stack experiment
 
-[The TASK-001-02 experiment](../testing/stack-spike.md) records the actual macOS ARM64 Wails/WebKit and Linux ARM64 headless combination, reproduction commands and lifetime observations. It is an isolated loopback fixture without owner authentication, service installation or private ingress. The declared macOS/Linux AMD64 release targets still require their advertised workflow checks; this record does not broaden tested support.
+[The TASK-001-02 experiment](../testing/stack-spike.md) records the actual macOS ARM64 Wails/WebKit and Linux ARM64 headless combination, reproduction commands and lifetime observations. It is an isolated loopback fixture without owner authentication, service installation or private ingress. Its macOS/Linux AMD64 references preserve the historical stack matrix. The selected release distribution is macOS ARM64 under the current owner baseline.
 
 ## Executed authentication and private-ingress experiment
 

@@ -2,7 +2,7 @@
 id: "EPIC-010"
 type: "epic"
 title: "Integrated verification and distribution"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-009"]
 completion_requires: ["TASK-010-01","TASK-010-02","TASK-010-03","TASK-010-04","TASK-010-05","TASK-010-06"]
 ---

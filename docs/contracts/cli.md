@@ -48,7 +48,7 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong version --json | Binary, API/package/skill compatibility and build versions |
 | haeryong init --profile default | Explicit isolated initialization; never overwrite another library |
 | haeryong daemon run | Foreground Go service using validated profile settings |
-| haeryong service install/start/stop/status | Local OS service operation by the owner; user service by default |
+| haeryong service install/start/stop/status/uninstall | Per-profile macOS user service lifecycle, with authenticated status and stop also available for foreground service |
 | haeryong doctor | Check identity, single listener/private HTTPS proxy, DB/schema, source availability, provider capabilities and configured origins |
 | haeryong status --json | Redacted service/provider/scheduler/backup composed status (including closed `scheduler` availability, pause state, `schedules`, `recent_coalesced`, and `unchecked_windows`) |
 | haeryong auth pair list/approve/reject | First local bootstrap or an existing owner session; verify exact comparison code |
@@ -420,12 +420,91 @@ and returns its normalized status/nullable allowance. It cannot log in, switch
 billing, start an inference or choose a source. Existing job show/list/cancel/
 resume continue through the same receipts and exact preconditions.
 
-Only local daemon run accepts --provider-binary with an absolute path to an
-already installed pinned executable. The factory checks release version and
-SHA before executing it. Missing/unverified binaries leave AI unavailable while
-normal local functions remain usable. PATH discovery does not substitute an
-unverified newer release or automatically downgrade it. This is an ephemeral
-startup selection, not a new effective-configuration field or account change.
+Local `daemon run` and `service install` accept `--provider-binary` with an
+absolute path to an installed pinned executable. The factory checks release
+version and SHA before executing it. Missing or unverified binaries leave AI
+unavailable while normal local functions remain usable. A foreground selection
+lasts for that invocation. An installed service stores the explicit selection
+in LaunchAgent arguments, outside effective configuration and account state.
+
+## Local release compatibility and service lifecycle (TASK-010-01)
+
+`version --json` gives the binary version, exact source revision or review
+candidate build-input digest, Go version, OS/architecture, physical SQLite
+schema revision, and owned skill and Codex compatibility. `product_api` is
+the runtime capabilities `api_version` (currently `1.0`). It identifies the
+owner workflow wire contract independently of the `/api/v1` path prefix
+and the protected `local_control_api`.
+
+On macOS pass the same `--profile` and, when customized, `--data-dir` to every
+service command. Install requires an initialized profile and writes one
+profile-ID-bound plist in the user's `~/Library/LaunchAgents`. The plist
+points at the invoking executable and stores the explicit install-time
+`--port` and `--provider-binary` overrides, if supplied. The stored port
+override takes precedence over `network.listener.port` at every managed start.
+The launchd invocation checks the saved profile ID and the protected plist
+under the writer lock before opening storage. An identically named replacement
+profile at the same path has a different profile ID. Protected restore into the
+same profile can change the library ID without changing the installed binding.
+Omit the override to follow persisted listener policy. Fresh installation can
+write the plist without a graphical login. Active `service start` and loaded
+job management require the owning user's graphical login domain. Together
+`RunAtLoad=true` and `KeepAlive=false` allow startup at the next login and
+leave the job stopped after an authenticated stop, crash or startup failure
+during the current login. After recovering an unavailable volume, explicitly
+retry managed start. Ordinary authenticated foreground status and stop use
+local control under the owning account independently of a graphical login.
+The [observed macOS lifecycle checks](../testing/macos-distribution.md)
+record the bounded crash observation, the injected absent-domain case and
+the remaining actual login and no-GUI verification scope.
+Managed start matches protected process discovery to the launchd process
+before confirming the authenticated instance.
+
+The companion's explicit Start action spawns its sibling `haeryong daemon
+run` with the companion's selected settings. It does not apply the installed
+LaunchAgent's port or provider override. When switching to launchd management,
+verify and stop the same-profile foreground instance through local control,
+then run `service start` with the same selection.
+
+To use a new executable, verify a backup, stop the managed instance, and
+invoke `service install` from the new executable before starting it. Reinstall
+preserves the installed profile, port and provider selections and upgrades the
+recognized earlier unbound plist format for a stopped profile. To change an
+explicit install-time override, uninstall and install with the intended
+selection. Uninstall verifies the process binding before draining a running
+instance, unloads the selected job and removes its plist. The library, backups
+and separately installed binaries remain available. Uninstall before replacing
+or deleting a profile. When the original selection cannot be verified, preserve
+the data and LaunchAgent and recover the original selection before retrying.
+On non-macOS targets, install,
+start and uninstall report unavailability (exit 5).
+
+`service status` reports the daemon's authenticated runtime identity.
+An installed but stopped agent has no live identity. In a verifiable login
+domain, uninstall succeeds idempotently when the selected profile has neither
+an installed plist nor a loaded job. It requires a readable initialized
+profile to determine ownership. Refused changes to an existing installation
+or an observed malformed or unsupported private plist return conflict
+(exit 4), as does a missing initialized profile. Foreign identity or local
+permission denials return exit 3. Unavailable OS, system helpers or graphical
+login domains return exit 5. No refused operation overwrites the existing plist.
+When the profile was never initialized or installed, initialize it before the
+first install. If the original data or identity was lost, even an identically
+named replacement selects a different label. Preserve the orphaned agent and
+current data until the original ownership can be verified. Uninstall can
+target that agent again after recovery of the original verified selection.
+
+Start observes readiness within its CLI deadline and returns unavailable
+(exit 5) if it cannot establish positive readiness within that boundary. If
+launchd last reported a running process or scheduled start, retry `service
+start` with the same selection to observe that job. When launchd last reported
+a stopped job and a nonzero exit, confirm it is stopped and run `haeryong
+daemon run` with the same profile, data/volume selection and any intended
+port or provider override in a private terminal for diagnosis. The last exit
+can belong to an earlier process. A live authenticated identity whose process
+binding fails returns denied (exit 3). An active foreground writer conflicts
+with managed start (exit 4). Stop that verified instance before retrying. Use
+ordinary foreground operation on a headless host before graphical login.
 
 ## Generation and draft CLI (TASK-006-04)
 

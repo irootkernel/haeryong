@@ -1,5 +1,4 @@
-// Haeryong is the headless local CLI and foreground daemon. OS installation and
-// complete result-directory APIs retain their ordered implementing Tasks.
+// Haeryong is the headless local CLI and daemon.
 package main
 
 import (
@@ -59,6 +58,9 @@ type options struct {
 	flags           map[string]string
 	noInput         bool
 }
+
+const managedProfileFlag = "launchd-profile-id"
+
 type commandError struct {
 	code int
 	err  error
@@ -101,6 +103,7 @@ func parse(args []string) (options, error) {
 			continue
 		}
 		switch key {
+		case "--" + managedProfileFlag:
 		case "--review", "--revisit", "--document-purpose", "--work", "--receipt", "--draft", "--impact", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions", "--category":
 		default:
 			return opt, invalid("unsupported flag: " + key)
@@ -141,13 +144,17 @@ func parse(args []string) (options, error) {
 		}
 	}
 	if len(opt.command) == 0 {
-		return opt, invalid("command required: init, daemon run, service status/stop, doctor, status or version")
+		return opt, invalid("command required: init, daemon run, service install/start/status/stop/uninstall, doctor, status or version")
 	}
 	return opt, nil
 }
 
 func execute(ctx context.Context, opt options, emit func(any) error) error {
 	command := strings.Join(opt.command, " ")
+	managedProfileID := opt.flags[managedProfileFlag]
+	if managedProfileID != "" && command != "daemon run" {
+		return invalid("the managed profile selection belongs to daemon run")
+	}
 	selectedBinary, e := providerBinarySelection(opt)
 	if e != nil {
 		return e
@@ -208,11 +215,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 	}
 	switch command {
 	case "version":
-		owned, e := skills.Owned()
-		if e != nil {
-			return e
-		}
-		return emit(map[string]string{"binary": "development", "local_control_api": service.APIVersion, "product_api": "query_cli_configuration_v1", "package": "1.0", "skill": owned.Version, "skill_sha256": owned.SHA256})
+		return emitVersion(emit)
 	case "init":
 		p, err := service.Initialize(opt.selection)
 		if err != nil {
@@ -249,7 +252,13 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			configurationCore.SyncSchedules = scanCore.SyncSchedules
 			profile, profileErr := service.Load(opt.selection)
 			if profileErr != nil {
+				if managedProfileID != "" {
+					return errors.Join(historicalDiagnostic, managedProfileUnavailable(profileErr))
+				}
 				return errors.Join(historicalDiagnostic, profileErr)
+			}
+			if managedProfileID != "" && managedProfileID != profile.ProfileID {
+				return errors.Join(historicalDiagnostic, managedProfileMismatch())
 			}
 			defaultClient, profileErr := clientDirectory(options{selection: opt.selection})
 			if profileErr != nil {
@@ -354,6 +363,14 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 				}
 				return value.Network.Listener.Port, nil
 			}}
+			if managedProfileID != "" {
+				runner.ValidateProfile = func(ctx context.Context, owned service.Profile) error {
+					if owned != profile || owned.ProfileID != managedProfileID {
+						return managedProfileMismatch()
+					}
+					return validateManagedDaemon(ctx, opt, owned, selectedBinary)
+				}
+			}
 			err := runner.Run(runCtx, func(id service.Identity) { outputErr = emit(id) })
 			cancelRun()
 			again, final := daemonRestartResult(ctx, restart.Load(), err, outputErr, &historicalDiagnostic)
@@ -377,12 +394,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			id.Endpoint = opt.endpoint
 		}
 		if command == "service stop" {
-			if err := localcontrol.Stop(ctx, p, id); err != nil {
-				return err
-			}
-			deadline, cancel := context.WithTimeout(ctx, 7*time.Second)
-			defer cancel()
-			if err := service.WaitStopped(deadline, p); err != nil {
+			if err := stopService(ctx, p, id); err != nil {
 				return err
 			}
 			return emit(map[string]any{"stopped": true, "instance_id": id.InstanceID})
@@ -395,11 +407,37 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			return err
 		}
 		return emit(actual)
-	case "service install", "service start":
-		return commandError{5, errors.New("OS service installation/start is not implemented; use daemon run in the foreground")}
+	case "service install", "service start", "service uninstall":
+		if opt.endpoint != "" || len(opt.flags) != 0 && !(command == "service install" && len(opt.flags) == 1 && selectedBinary != "") {
+			return invalid("OS service management takes only local profile selection, JSON and installation options")
+		}
+		if opt.portSelected && command != "service install" {
+			return invalid("--port belongs to service install")
+		}
+		return manageOSService(ctx, command, opt, selectedBinary, emit)
 	default:
 		return commandError{5, errors.New("command capability is not implemented: " + command)}
 	}
+}
+
+func managedProfileUnavailable(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return commandError{4, errors.New("the installed profile is unavailable; preserve the LaunchAgent and verify the original profile and storage before recovery")}
+	}
+	return err
+}
+
+func managedProfileMismatch() error {
+	return commandError{3, errors.New("the installed LaunchAgent does not own the selected profile; preserve the agent and verify the original profile before recovery")}
+}
+
+func stopService(ctx context.Context, p service.Profile, id service.Identity) error {
+	if err := localcontrol.Stop(ctx, p, id); err != nil {
+		return err
+	}
+	deadline, cancel := context.WithTimeout(ctx, 7*time.Second)
+	defer cancel()
+	return service.WaitStopped(deadline, p)
 }
 
 // The daemon loop uses this decision only after Runner has joined all owners.
@@ -491,8 +529,9 @@ func providerBinarySelection(opt options) (string, error) {
 	if binary == "" {
 		return "", nil
 	}
-	if strings.Join(opt.command, " ") != "daemon run" {
-		return "", invalid("--provider-binary belongs to local daemon run")
+	command := strings.Join(opt.command, " ")
+	if command != "daemon run" && command != "service install" {
+		return "", invalid("--provider-binary belongs to daemon run or service install")
 	}
 	if !filepath.IsAbs(binary) {
 		return "", invalid("--provider-binary requires an absolute path")

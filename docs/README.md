@@ -752,4 +752,24 @@ diff, retiring only the temporary sole-consumer execution dossier while
 retaining controlled host, offline controlled product provider, simulated peer,
 browser/Wails, zero physical-device/Tailscale/release, and zero new public
 endpoint qualifications. [EPIC-010](epics/EPIC-010.md) and
-[TASK-010-01](tasks/EPIC-010/TASK-010-01.md) remain `planned` and unactivated.
+[TASK-010-01](tasks/EPIC-010/TASK-010-01.md) were `planned` and unactivated at
+that checkpoint.
+
+[TASK-010-01 candidate evidence](testing/macos-distribution.md) records the
+macOS ARM64 archive pipeline, user LaunchAgent lifecycle and the adopted
+Reader metadata and scratch-directory checks. The RC 1 tree passed Canonical
+Common, the desktop supplement and the clean-checkout packaging fixture. The
+first technical review required corrections. The RC 2 record contains the
+affected package and service proofs. RC 3 adds actual launchd crash and restart
+verification for stale discovery. Its exact-source Canonical Common retry,
+desktop checks and disposable clean packaging passed. The evidence retains
+the initial E2E failure and timeout. RC 4 adds stable LaunchAgent ownership,
+same-job pending retry, distinct-version upgrade and bounded Reader 404
+verification. The exact RC 4 Common, desktop checks, clean packaging fixture
+and scratch-directory comparison passed. RC 5 corrects reinstall override
+comparison after the third review. Four isolated package fixtures confirmed
+the conflict and upgrade cases. Exact RC 5 Common, scratch-directory and
+clean packaging checks passed. The independent final Goal assessment
+passed, and the Coordinator accepted the bounded member delivery under Epic
+delegation. TASK-010-01 is complete and EPIC-010 is in progress. Task02 will
+consume the verified clean packages from the actual Task01 member commit.

@@ -1,7 +1,6 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import type { FileEntryView, HaeryongClient, ListPage, PackageStream, VersionView } from "../../client/types.ts";
-import { ApiError } from "../../client/types.ts";
-import { parseSuppliedMetadata, readStream, verifyMetadataBytes, type MetadataState } from "./evidence-view.ts";
+import { isSuppliedMetadataAbsent, parseSuppliedMetadata, readStream, verifyMetadataBytes, type MetadataState } from "./evidence-view.ts";
 
 export function comparePath(a: string, b: string): number {
   const encoder = new TextEncoder(), x = encoder.encode(a), y = encoder.encode(b);
@@ -99,7 +98,7 @@ export async function loadComparisonMetadata(client: HaeryongClient, version: Ve
     if (!parsed) throw Error("메타데이터 형식 오류");
     return { state: { kind: "ready", metadata: parsed }, raw };
   } catch (error) {
-    return { state: error instanceof ApiError && error.status === 404 && error.details.reason === "metadata_not_supplied"
+    return { state: isSuppliedMetadataAbsent(error)
       ? { kind: "absent" } : { kind: "error", problem: error instanceof Error ? error.message : String(error) }, raw: null };
   }
 }

@@ -7,6 +7,9 @@ import (
 	"errors"
 )
 
+// ProductAPIVersion identifies the v1 capabilities and owner workflow wire contract.
+const ProductAPIVersion = "1.0"
+
 // ErrContentIntegrity means stored bytes failed their immutable identity check.
 // Submitted-input validation has separate package/hash errors.
 var ErrContentIntegrity = errors.New("stored content integrity failure")

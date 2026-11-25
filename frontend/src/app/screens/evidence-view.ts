@@ -4,7 +4,12 @@
 // guards, and every displayed count/status derives only from the enumerated
 // fixed required-unit records (zero/unknown is never aligned).
 import { createElement } from "react";
+import { ApiError } from "../../client/types.ts";
 import type { ApplicableFreshness, AssessmentDetailUnit, AssessmentRecord, CoverageUnit, ListPage } from "../../client/types.ts";
+
+export function isSuppliedMetadataAbsent(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404 && error.details.reason === "metadata_not_supplied";
+}
 
 export interface SuppliedSourceRecord {
   id: string;

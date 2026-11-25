@@ -1,0 +1,647 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"haeryong.local/haeryong/internal/adapters/localcontrol"
+	"haeryong.local/haeryong/internal/application/origins"
+	"haeryong.local/haeryong/internal/application/service"
+)
+
+// Only the private, profile-bound plist emitted by this program is managed.
+// We do not alter another job with the same label or adopt a manually edited
+// plist as an authorized command line.
+type launchAgent struct {
+	Label            string
+	ProgramArguments []string
+	RunAtLoad        bool
+	KeepAlive        *bool
+	legacy           bool
+}
+
+type launchJob struct {
+	loaded       bool
+	pid          int
+	state        string
+	lastExit     int
+	lastExitSeen bool
+}
+
+type launchctlRunner func(context.Context, ...string) (string, error)
+
+type launchdProfile struct {
+	profile service.Profile
+	domain  string
+	label   string
+	path    string
+	control launchctlRunner
+}
+
+func manageOSService(ctx context.Context, command string, opt options, provider string, emit func(any) error) error {
+	if os.Getuid() == 0 || os.Geteuid() != os.Getuid() {
+		return commandError{3, errors.New("launchd management requires the regular account owner")}
+	}
+	p, err := service.Load(opt.selection)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			if command == "service install" {
+				return commandError{4, errors.New("the selected profile is unavailable. Initialize a new profile only after verifying that any prior installation for this selection has been removed")}
+			}
+			return managedProfileUnavailable(err)
+		}
+		if errors.Is(err, os.ErrPermission) {
+			return commandError{3, err}
+		}
+		return err
+	}
+	job, err := selectedLaunchdProfile(p)
+	if err != nil {
+		return err
+	}
+	lock, err := openLaunchdLock(p)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	current, err := service.Load(opt.selection)
+	if err != nil || current != p {
+		return commandError{4, errors.New("profile changed while acquiring service management ownership")}
+	}
+
+	return job.apply(ctx, command, opt, provider, emit)
+}
+
+func selectedLaunchdProfile(profile service.Profile) (launchdProfile, error) {
+	home, err := origins.AccountHome()
+	if err != nil {
+		return launchdProfile{}, err
+	}
+	label := "local.haeryong.profile." + profile.ProfileID
+	path := filepath.Join(home, "Library", "LaunchAgents", label+".plist")
+	return launchdProfile{profile, "gui/" + strconv.Itoa(os.Getuid()), label, path, launchctl}, nil
+}
+
+func (job launchdProfile) inspectDirectories() error {
+	dir := filepath.Dir(job.path)
+	for _, path := range []string{filepath.Dir(dir), dir} {
+		if err := inspectLaunchAgentsDirectory(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (job launchdProfile) apply(ctx context.Context, command string, opt options, provider string, emit func(any) error) error {
+	dir := filepath.Dir(job.path)
+	// A symlink or writable parent must not redirect a no-login install.
+	if err := job.inspectDirectories(); err != nil {
+		return err
+	}
+	installed, err := job.read(ctx)
+	if err != nil {
+		return err
+	}
+	domainPresent, err := job.guiDomain(ctx)
+	if err != nil {
+		return err
+	}
+	var state launchJob
+	if domainPresent {
+		state, err = job.status(ctx, installed)
+		if err != nil {
+			return err
+		}
+	} else if command != "service install" || installed != nil {
+		return errors.New("this service operation requires the owner's graphical login domain. Use haeryong daemon run with the same profile selection for foreground operation")
+	}
+	switch command {
+	case "service install":
+		for _, path := range []string{filepath.Dir(dir), dir} {
+			if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+				return err
+			}
+			if err := inspectLaunchAgentsDirectory(path); err != nil {
+				return err
+			}
+		}
+		if err := job.install(ctx, installed, state, opt, provider); err != nil {
+			return err
+		}
+		return emit(map[string]any{"installed": true, "label": job.label, "profile_id": job.profile.ProfileID})
+	case "service start":
+		if installed == nil {
+			return commandError{4, errors.New("service is not installed for this profile. Run service install first")}
+		}
+		if installed.legacy {
+			return commandError{4, errors.New("the earlier LaunchAgent has no protected profile binding. Stop any running instance, then run service install from the new executable before starting it")}
+		}
+		return job.start(ctx, installed, state, emit)
+	case "service uninstall":
+		if installed != nil {
+			if err := job.uninstall(ctx, installed, state); err != nil {
+				return err
+			}
+		}
+		return emit(map[string]any{"uninstalled": true, "profile_id": job.profile.ProfileID})
+	default:
+		return invalid("unknown launchd operation")
+	}
+}
+
+func openLaunchdLock(p service.Profile) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Join(p.DataDir, "runtime", "launchd.lock"), os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := privateLaunchdFile(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, service.ErrLocked
+		}
+		return nil, err
+	}
+	return f, nil
+}
+
+func privateLaunchdFile(f *os.File) error {
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+		return commandError{3, errors.New("launchd state must be a private user-owned regular file")}
+	}
+	return nil
+}
+
+func inspectLaunchAgentsDirectory(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm()&022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+		return commandError{3, errors.New("LaunchAgent directories must be real, user-owned directories without group/world write access")}
+	}
+	return nil
+}
+
+func (job launchdProfile) baseArguments() []string {
+	args := []string{"daemon", "run", "--profile", job.profile.Name, "--data-dir", job.profile.DataDir}
+	if job.profile.VolumeRoot != "" {
+		args = append(args, "--volume-root", job.profile.VolumeRoot)
+	}
+	return args
+}
+
+func (job launchdProfile) invocation(path string, opt options, provider string) []string {
+	args := append([]string{path}, job.baseArguments()...)
+	args = append(args, "--"+managedProfileFlag, job.profile.ProfileID)
+	if opt.portSelected {
+		args = append(args, "--port", strconv.Itoa(opt.port))
+	}
+	if provider != "" {
+		args = append(args, "--provider-binary", provider)
+	}
+	return args
+}
+
+func validateManagedDaemon(ctx context.Context, opt options, profile service.Profile, provider string) error {
+	ownedFlags := 1
+	if provider != "" {
+		ownedFlags++
+	}
+	if !opt.profileSelected || opt.selection.DataDir != profile.DataDir || opt.selection.VolumeRoot != profile.VolumeRoot ||
+		opt.json || opt.noInput || len(opt.flags) != ownedFlags {
+		return managedProfileMismatch()
+	}
+	job, err := selectedLaunchdProfile(profile)
+	if err != nil {
+		return err
+	}
+	if err := job.inspectDirectories(); err != nil {
+		return err
+	}
+	installed, err := job.read(ctx)
+	if err != nil {
+		return err
+	}
+	path, err := launchdExecutable()
+	if err != nil {
+		return err
+	}
+	if installed == nil || installed.legacy || !slices.Equal(installed.ProgramArguments, job.invocation(path, opt, provider)) {
+		return managedProfileMismatch()
+	}
+	return nil
+}
+
+func (job launchdProfile) read(ctx context.Context) (*launchAgent, error) {
+	f, err := os.OpenFile(job.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) || errors.Is(err, os.ErrPermission) {
+			return nil, commandError{3, errors.New("cannot open the protected LaunchAgent")}
+		}
+		return nil, err
+	}
+	defer f.Close()
+	if err := privateLaunchdFile(f); err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() == 0 {
+		return nil, invalidLaunchAgent()
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Stdin = f
+	data, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			diagnostic := strings.TrimSpace(string(exit.Stderr))
+			if strings.HasPrefix(diagnostic, "<stdin>: Property List error: ") || diagnostic == "<stdin>: Invalid object in plist for JSON format" {
+				return nil, invalidLaunchAgent()
+			}
+		}
+		return nil, fmt.Errorf("cannot decode the installed LaunchAgent: %w", err)
+	}
+	var a launchAgent
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&a); err != nil {
+		return nil, invalidLaunchAgent()
+	}
+	if !a.RunAtLoad || a.KeepAlive == nil || *a.KeepAlive || len(a.ProgramArguments) == 0 || !filepath.IsAbs(a.ProgramArguments[0]) {
+		return nil, invalidLaunchAgent()
+	}
+	base := job.baseArguments()
+	args := a.ProgramArguments
+	if a.Label != job.label || len(args) < 1+len(base) || !slices.Equal(args[1:1+len(base)], base) {
+		return nil, managedProfileMismatch()
+	}
+	tail := args[1+len(base):]
+	a.legacy = len(tail) == 0 || tail[0] != "--"+managedProfileFlag
+	if !a.legacy {
+		if len(tail) < 2 || tail[1] != job.profile.ProfileID {
+			return nil, managedProfileMismatch()
+		}
+		tail = tail[2:]
+	}
+	if len(tail) >= 2 && tail[0] == "--port" {
+		port, err := strconv.Atoi(tail[1])
+		if err != nil || port < 1024 || port > 65535 {
+			return nil, invalidLaunchAgent()
+		}
+		tail = tail[2:]
+	}
+	if len(tail) == 2 && tail[0] == "--provider-binary" && filepath.IsAbs(tail[1]) {
+		tail = nil
+	}
+	if len(tail) != 0 {
+		return nil, invalidLaunchAgent()
+	}
+	return &a, nil
+}
+
+func invalidLaunchAgent() error {
+	return commandError{4, errors.New("the protected LaunchAgent configuration is malformed or unsupported; preserve it and verify the owning installation")}
+}
+
+type launchctlError struct {
+	verb string
+	code int
+	err  error
+}
+
+func (e launchctlError) Error() string { return fmt.Sprintf("launchctl %s failed: %v", e.verb, e.err) }
+func (e launchctlError) Unwrap() error { return e.err }
+
+func launchctl(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "/bin/launchctl", args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		var exit *exec.ExitError
+		code := -1
+		if errors.As(err, &exit) {
+			code = exit.ExitCode()
+		}
+		// Output is used only for exact local state observations. It can
+		// contain other jobs and environment data and never enters CLI errors.
+		return string(out), launchctlError{args[0], code, err}
+	}
+	return string(out), nil
+}
+
+func launchctlMatches(out string, err error, code int, line string) bool {
+	var failure launchctlError
+	return errors.As(err, &failure) && failure.code == code && slices.Contains(strings.Split(out, "\n"), line)
+}
+
+func (job launchdProfile) guiDomain(ctx context.Context) (bool, error) {
+	out, err := job.control(ctx, "print", job.domain)
+	if err == nil {
+		return true, nil
+	}
+	uid := strings.TrimPrefix(job.domain, "gui/")
+	if launchctlMatches(out, err, 112, "Could not find domain for user gui: "+uid) {
+		return false, nil
+	}
+	return false, fmt.Errorf("cannot inspect the owner's launchd domain: %w", err)
+}
+
+func (job launchdProfile) target() string { return job.domain + "/" + job.label }
+
+func (job launchdProfile) status(ctx context.Context, installed *launchAgent) (launchJob, error) {
+	out, err := job.control(ctx, "print", job.target())
+	if err != nil {
+		uid := strings.TrimPrefix(job.domain, "gui/")
+		if launchctlMatches(out, err, 113, "Could not find service \""+job.label+"\" in domain for user gui: "+uid) {
+			return launchJob{}, nil
+		}
+		return launchJob{}, err
+	}
+	if installed == nil || !strings.Contains(out, "\n\tpath = "+job.path+"\n") || !strings.Contains(out, "\n\tprogram = "+installed.ProgramArguments[0]+"\n") {
+		return launchJob{}, commandError{3, errors.New("live launchd job does not match the installed Haeryong LaunchAgent")}
+	}
+	observed := launchJob{loaded: true}
+	for line := range strings.SplitSeq(out, "\n") {
+		if !strings.HasPrefix(line, "\t") {
+			continue
+		}
+		name, value, _ := strings.Cut(line[1:], " = ")
+		switch name {
+		case "pid":
+			pid, err := strconv.Atoi(value)
+			if err != nil || pid <= 0 {
+				return launchJob{}, errors.New("launchctl reported an invalid managed process ID")
+			}
+			observed.pid = pid
+		case "last exit code":
+			if code, err := strconv.Atoi(value); err == nil {
+				observed.lastExit, observed.lastExitSeen = code, true
+			}
+		case "state":
+			switch value {
+			case "running", "not running", "spawn scheduled", "waiting", "exited":
+				observed.state = value
+			}
+		}
+	}
+	return observed, nil
+}
+
+func launchdExecutable() (string, error) {
+	path, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(path)
+}
+
+func (job launchdProfile) install(ctx context.Context, installed *launchAgent, state launchJob, opt options, provider string) error {
+	path, err := launchdExecutable()
+	if err != nil {
+		return err
+	}
+	args := job.invocation(path, opt, provider)
+	keepAlive := false
+	desired := launchAgent{Label: job.label, ProgramArguments: args, RunAtLoad: true, KeepAlive: &keepAlive}
+	if installed != nil {
+		previous := installed.ProgramArguments
+		legacyOptionsStart := 1 + len(job.baseArguments())
+		boundOptionsStart := legacyOptionsStart + 2
+		previousOptionsStart := boundOptionsStart
+		if installed.legacy {
+			previousOptionsStart = legacyOptionsStart
+		}
+		requestedOptions := args[boundOptionsStart:]
+		previousOptions := previous[previousOptionsStart:]
+		// Preserve the entire existing selection. Explicit conflicting settings
+		// require uninstall and install, which are separate user operations.
+		for _, flag := range []string{"--port", "--provider-binary"} {
+			index := slices.Index(requestedOptions, flag)
+			if index >= 0 {
+				oldIndex := slices.Index(previousOptions, flag)
+				if oldIndex < 0 || requestedOptions[index+1] != previousOptions[oldIndex+1] {
+					return commandError{4, fmt.Errorf("reinstall preserves %s. Uninstall first to change it", flag)}
+				}
+			}
+		}
+		desired.ProgramArguments = append(args[:boundOptionsStart], previousOptions...)
+		if slices.Equal(previous, desired.ProgramArguments) {
+			return nil
+		}
+		if state.startPending() {
+			return commandError{4, errors.New("stop the managed service before changing its executable path")}
+		}
+		if state.loaded {
+			if err := job.bootout(ctx, installed, 0); err != nil {
+				return err
+			}
+		}
+	}
+	return writeLaunchAgent(ctx, job.path, desired)
+}
+
+func writeLaunchAgent(ctx context.Context, path string, agent launchAgent) error {
+	data, err := json.Marshal(agent)
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "-")
+	cmd.Stdin = bytes.NewReader(data)
+	xml, err := cmd.Output()
+	if err != nil {
+		return fmt.Errorf("encode LaunchAgent: %w", err)
+	}
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".haeryong-launch-agent-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(xml)
+	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return syncLaunchAgentsDirectory(dir)
+}
+
+func syncLaunchAgentsDirectory(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (job launchdProfile) start(ctx context.Context, installed *launchAgent, state launchJob, emit func(any) error) error {
+	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	if !state.startPending() {
+		// A writer launched in the foreground must not be adopted as a
+		// launchd service or stopped to make room for this command.
+		lock, err := service.OpenWriter(service.Selection{Profile: job.profile.Name, DataDir: job.profile.DataDir})
+		if err != nil {
+			return err
+		}
+		if err := lock.Close(); err != nil {
+			return err
+		}
+		if !state.loaded {
+			if _, err := job.control(wait, "bootstrap", job.domain, job.path); err != nil {
+				return errors.Join(err, state.startFailure())
+			}
+		} else if _, err := job.control(wait, "kickstart", job.target()); err != nil {
+			return errors.Join(err, state.startFailure())
+		}
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		observed, err := job.status(wait, installed)
+		if err != nil {
+			if wait.Err() != nil {
+				return state.startFailure()
+			}
+			return err
+		}
+		state = observed
+		if state.pid != 0 {
+			actual, err := job.startIdentity(wait, installed, state.pid)
+			if err != nil {
+				if wait.Err() != nil {
+					return state.startFailure()
+				}
+				return err
+			}
+			if actual.ControlReady {
+				return emit(actual)
+			}
+		}
+		select {
+		case <-wait.Done():
+			return state.startFailure()
+		case <-ticker.C:
+		}
+	}
+}
+
+func (job launchdProfile) startIdentity(ctx context.Context, installed *launchAgent, pid int) (service.Identity, error) {
+	// An abrupt exit can leave discovery in place until the new process
+	// publishes. Only a live authenticated publication can establish a conflict.
+	id, err := service.ReadDiscovery(job.profile)
+	if err != nil {
+		return service.Identity{}, nil
+	}
+	actual, err := localcontrol.Verify(ctx, job.profile, id)
+	if err != nil {
+		return service.Identity{}, nil
+	}
+	confirmed, err := job.status(ctx, installed)
+	if err != nil || confirmed.pid != pid {
+		return service.Identity{}, err
+	}
+	bound, err := service.ReadDiscoveryForProcess(job.profile, pid)
+	if err == nil && bound == actual {
+		return actual, nil
+	}
+	if errors.Is(err, service.ErrDiscoveryProcessMismatch) {
+		// Recheck the publication in case it changed during verification.
+		if current, err := service.ReadDiscovery(job.profile); err == nil && current == actual {
+			return service.Identity{}, commandError{3, service.ErrDiscoveryProcessMismatch}
+		}
+	}
+	return service.Identity{}, nil
+}
+
+func (job launchJob) startPending() bool {
+	return job.pid != 0 || job.state == "running" || job.state == "spawn scheduled"
+}
+
+func (job launchJob) startFailure() error {
+	state := job.state
+	if !job.loaded {
+		state = "not loaded"
+	} else if state == "" {
+		state = "unknown"
+	}
+	diagnostic := "launchd state: " + state
+	if job.startPending() {
+		return fmt.Errorf("launchd start was still pending at the last observation (%s). Retry service start with the same profile selection to check the existing job", diagnostic)
+	}
+	if (state == "not running" || state == "exited") && job.lastExitSeen && job.lastExit != 0 {
+		return fmt.Errorf("launchd did not establish readiness and last reported a stopped job (%s, last reported exit: %d). After confirming the job is stopped, run haeryong daemon run with the same profile and install options for foreground diagnostics", diagnostic, job.lastExit)
+	}
+	return fmt.Errorf("launchd start did not establish verified local service identity (%s). Retry service start with the same profile selection", diagnostic)
+}
+
+func (job launchdProfile) bootout(ctx context.Context, agent *launchAgent, drainedPID int) error {
+	current, err := job.status(ctx, agent)
+	if err != nil || !current.loaded {
+		return err
+	}
+	if current.pid != 0 && current.pid != drainedPID {
+		return commandError{4, errors.New("launchd process changed before unloading the selected agent")}
+	}
+	if _, err := job.control(ctx, "bootout", job.target()); err != nil {
+		return err
+	}
+	remaining, err := job.status(ctx, agent)
+	if err != nil {
+		return err
+	}
+	if remaining.loaded {
+		return errors.New("launchd did not unload the selected profile")
+	}
+	return nil
+}
+
+func (job launchdProfile) uninstall(ctx context.Context, installed *launchAgent, state launchJob) error {
+	if state.pid != 0 {
+		id, err := service.ReadDiscoveryForProcess(job.profile, state.pid)
+		if err != nil {
+			return commandError{3, fmt.Errorf("cannot authenticate service for graceful uninstall: %w", err)}
+		}
+		if err := stopService(ctx, job.profile, id); err != nil {
+			return err
+		}
+	}
+	if state.loaded {
+		if err := job.bootout(ctx, installed, state.pid); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(job.path); err != nil {
+		return err
+	}
+	return syncLaunchAgentsDirectory(filepath.Dir(job.path))
+}

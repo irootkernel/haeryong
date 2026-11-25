@@ -29,6 +29,18 @@ type Identity struct {
 	Storage      StorageState `json:"storage"`
 }
 
+// discoveryProcess belongs to the exact instance in endpoint.json. It stays
+// separate so earlier strict readers keep the original discovery wire shape.
+type discoveryProcess struct {
+	InstanceID string `json:"instance_id"`
+	ProcessID  int    `json:"process_id"`
+}
+
+var ErrDiscoveryProcessMismatch = errors.New("protected discovery does not match the managed process")
+
+const discoveryFile = "endpoint.json"
+const discoveryProcessFile = "endpoint-process.json"
+
 // Endpoint owns the configured listener. Start must bind exactly the requested
 // port and serve only local control when Storage.Ready is false.
 type Endpoint interface {
@@ -38,13 +50,16 @@ type Endpoint interface {
 }
 
 type Runner struct {
-	Selection    Selection
-	Port         int
-	Storage      Storage
-	Endpoint     Endpoint
-	ProfileFault func(string) error
-	Work         func(context.Context) error
-	ListenerPort func(context.Context) (int, error)
+	Selection Selection
+	Port      int
+	Storage   Storage
+	Endpoint  Endpoint
+	// ValidateProfile checks process-specific ownership under the writer lock,
+	// before storage preparation or endpoint publication.
+	ValidateProfile func(context.Context, Profile) error
+	ProfileFault    func(string) error
+	Work            func(context.Context) error
+	ListenerPort    func(context.Context) (int, error)
 	// CloseDependents drains auxiliary listeners while storage and the writer
 	// are still owned, after the management endpoint has stopped accepting work.
 	CloseDependents func() error
@@ -59,6 +74,11 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 		return err
 	}
 	defer func() { result = errors.Join(result, writer.Close()) }()
+	if r.ValidateProfile != nil {
+		if err := r.ValidateProfile(ctx, writer.Profile); err != nil {
+			return err
+		}
+	}
 	if err := writer.CheckRecoverySwitch(); err != nil {
 		return err
 	}
@@ -111,16 +131,21 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 	}
 	// The adapter's shutdown is bounded; it owns any graceful-drain timeout.
 	defer func() { result = errors.Join(result, r.Endpoint.Close(context.Background())) }()
-	if err := writeJSON(filepath.Join(writer.Profile.DataDir, "runtime"), "endpoint.json", id); err != nil {
+	runtimeDir := filepath.Join(writer.Profile.DataDir, "runtime")
+	if err := writeJSON(runtimeDir, discoveryProcessFile, discoveryProcess{id.InstanceID, os.Getpid()}); err != nil {
 		return err
 	}
 	defer func() {
-		err := os.Remove(filepath.Join(writer.Profile.DataDir, "runtime", "endpoint.json"))
-		if err == nil {
-			err = syncDir(filepath.Join(writer.Profile.DataDir, "runtime"))
+		for _, name := range []string{discoveryFile, discoveryProcessFile} {
+			if err := os.Remove(filepath.Join(runtimeDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				result = errors.Join(result, err)
+			}
 		}
-		result = errors.Join(result, err)
+		result = errors.Join(result, syncDir(runtimeDir))
 	}()
+	if err := writeJSON(runtimeDir, discoveryFile, id); err != nil {
+		return err
+	}
 	onReady(id)
 	select {
 	case <-controlCtx.Done():
@@ -135,12 +160,32 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 
 func ReadDiscovery(p Profile) (Identity, error) {
 	var id Identity
-	err := readJSON(filepath.Join(p.DataDir, "runtime", "endpoint.json"), &id)
-	if err != nil {
-		return id, err
+	if err := readJSON(filepath.Join(p.DataDir, "runtime", discoveryFile), &id); err != nil {
+		return Identity{}, err
 	}
 	if id.LibraryID != p.LibraryID || id.ProfileID != p.ProfileID || id.API != APIVersion || !validID(id.InstanceID) || !id.ControlReady {
 		return Identity{}, errors.New("discovery library/profile/API identity mismatch")
+	}
+	return id, nil
+}
+
+// ReadDiscoveryForProcess lets an OS service manager bind the protected
+// instance to its exact process. Legacy discovery remains usable by ordinary
+// local clients, which authorize the selected profile rather than an OS job.
+func ReadDiscoveryForProcess(p Profile, pid int) (Identity, error) {
+	id, err := ReadDiscovery(p)
+	if err != nil {
+		return Identity{}, err
+	}
+	var process discoveryProcess
+	if err := readJSON(filepath.Join(p.DataDir, "runtime", discoveryProcessFile), &process); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Identity{}, ErrDiscoveryProcessMismatch
+		}
+		return Identity{}, err
+	}
+	if pid <= 0 || process.ProcessID != pid || process.InstanceID != id.InstanceID {
+		return Identity{}, ErrDiscoveryProcessMismatch
 	}
 	return id, nil
 }

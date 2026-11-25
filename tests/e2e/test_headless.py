@@ -193,11 +193,31 @@ def test_port_boundaries_and_warnings(binaries, value, valid, warning):
 
 
 @pytest.mark.parametrize("args,code", [
-    (["service", "install"], 5), (["auth", "pair"], 5),
+    (["auth", "pair"], 5),
     (["init", "--endpoint", "https://example.invalid"], 2),
 ])
 def test_unsupported_capabilities_fail_honestly(binaries, tmp_path, args, code):
     Product(binaries / "haeryong", tmp_path).cli(args, code=code)
+
+
+@pytest.mark.parametrize("action", ["install", "start", "uninstall"])
+def test_os_service_commands_use_platform_and_profile_preconditions(binaries, tmp_path, action):
+    product = Product(binaries / "haeryong", tmp_path)
+    if os.uname().sysname == "Darwin":
+        response = product.cli(["service", action], code=4)
+        assert response["error"]["code"] == "CONFLICT"
+        detail = response["error"]["message"]
+        if action == "install":
+            assert "Initialize a new profile only after verifying" in detail
+        else:
+            assert "preserve the LaunchAgent and verify the original profile" in detail
+            assert "initialize" not in detail.lower()
+        assert not product.data_dir.exists()
+    else:
+        product.initialize()
+        response = product.cli(["service", action], code=5)
+        assert response["error"]["code"] == "UNAVAILABLE"
+        assert "OS service management is unavailable" in response["error"]["message"]
 
 
 def test_workflow_grant_missing_action_fails_with_invalid_input(binaries, tmp_path):

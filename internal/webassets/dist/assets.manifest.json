@@ -1,11 +1,11 @@
 {
   "files": {
+    "assets/index-Bc3tNwl9.js": "7908b2d2bf5bc15f31afac8b3b10c5549058fe942b389709db8c0a94c5fa900f",
     "assets/index-DnFrcNvi.css": "cf2f9bac539d15ce036f66c55711bf7e9cd080ed9116a989b750c2f88820ab4d",
-    "assets/index-b8qAcQWQ.js": "ddd7a14f29d6171151e869ef2eef4b37299ad1c3f5e9a650de275a2b73b77ddb",
-    "index.html": "e9d8106818053476f61b694b3d8458c260f9a94e6de096ed8af50283f46c57ff",
+    "index.html": "9e65d83077ce185442b9e51456fb12c338e8bd46f16742559e6efaaf04a57e63",
     "renderer/loader.js": "aae630c9dec2a2a839d6ef9324580c0f53a28276fd4da0c22e59750950eaca0b"
   },
   "input_files": 159,
-  "inputs_digest": "658999809b8468591644323e48ddbac8cfcf7b145b4e379033ce44d363163c0c",
+  "inputs_digest": "e4a2696bca344a55152bff3bd1cb9ffc030d8b7fc2e275ff1a8de1c8ecf297d8",
   "kind": "haeryong-webassets/v1"
 }

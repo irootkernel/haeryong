@@ -43,33 +43,11 @@ elapsed time; that disagreement is preserved. A fix must keep the renderer
 drain guarantee that shutdown returns only after active reads release their
 durable pins, which an earlier background-release attempt broke.
 
-### DF-04 Empty scratch directories after canonical runs
-
-**Adoption (`4-A`, 2026-11-24):** Adopted into planned [TASK-010-01](../tasks/EPIC-010/TASK-010-01.md). Verify whether empty directory creation still reproduces on the current runner after commit `0103741` (`tests/run_checks.py` `--output-dir`); resolve and remove this entry upon verified `TASK-010-01` closure.
-
-Each `make test` run leaves empty `haeryong-tests-*` directories inside Go
-package directories, at the scratch parent's absolute path re-rooted under each
-package. The likely source is Ginkgo's per-suite report handling of the
-absolute `--json-report` path that `tests/run_checks.py` passes. Git ignores
-empty directories, so status stays clean. Existing directories are kept until
-the owner removes them, and a runner fix is a separate development change.
-
 ### DF-05 Versions comparison keeps one batch on screen
 
 The Versions view shows file differences one bounded batch at a time and does
 not keep earlier batches on screen. This is a usability refinement, not a
 defect.
-
-### DF-06 Reader metadata 404 mapping
-
-**Adoption (`4-A`, 2026-11-24):** Adopted into planned [TASK-010-01](../tasks/EPIC-010/TASK-010-01.md). Align `frontend/src/app/screens/reader.tsx` with the Versions view, regenerate `internal/webassets/dist`, and remove this entry upon verified `TASK-010-01` closure.
-
-The Reader treats every 404 from the supplied-metadata read as absent metadata
-(`frontend/src/app/screens/reader.tsx`), a behavior from TASK-003-04. A 404 for
-another reason, such as lost access to the version, therefore shows as absent.
-The Versions view accepts only the `metadata_not_supplied` reason as absence;
-align the Reader so other 404s show its error state.
-
 
 ### DF-07 Provider executable path replacement
 

@@ -106,6 +106,22 @@ var _ = It("TestStorageReadinessAndShutdownOwnership", Label("integration"), fun
 		p, _ := Load(s)
 		discovered, err := ReadDiscovery(p)
 		Expect(err != nil || discovered != id).To(BeFalse(), func() string { return fmt.Sprintf("published identity mismatch: %v", err) })
+		runtimeDir := filepath.Join(p.DataDir, "runtime")
+		var oldReader Identity
+		Expect(readJSON(filepath.Join(runtimeDir, discoveryFile), &oldReader)).To(Succeed())
+		Expect(oldReader).To(Equal(id))
+		Expect(ReadDiscoveryForProcess(p, os.Getpid())).To(Equal(id))
+		_, err = ReadDiscoveryForProcess(p, os.Getpid()+1)
+		Expect(err).To(MatchError(ErrDiscoveryProcessMismatch))
+		Expect(writeJSON(runtimeDir, discoveryProcessFile, discoveryProcess{"older-instance", os.Getpid()})).To(Succeed())
+		_, err = ReadDiscoveryForProcess(p, os.Getpid())
+		Expect(err).To(MatchError(ErrDiscoveryProcessMismatch))
+
+		// Earlier daemons publish only the ordinary discovery record.
+		Expect(os.Remove(filepath.Join(runtimeDir, discoveryProcessFile))).To(Succeed())
+		Expect(ReadDiscovery(p)).To(Equal(id))
+		_, err = ReadDiscoveryForProcess(p, os.Getpid())
+		Expect(err).To(MatchError(ErrDiscoveryProcessMismatch))
 
 		endpoint.stop()
 	})
@@ -132,6 +148,33 @@ var _ = It("TestStorageFailureDoesNotAdvertiseOrRetainLock", Label("integration"
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	writer.Close()
+})
+
+var _ = It("validates process ownership under the writer lock before any startup writes", Label("integration"), func() {
+	s := testSelection(GinkgoT())
+	profile, err := Load(s)
+	Expect(err).NotTo(HaveOccurred())
+	rejected := errors.New("managed profile mismatch")
+	endpoint := &endpointStub{}
+	runner := Runner{Selection: s, Port: DefaultPort, Endpoint: endpoint,
+		ValidateProfile: func(_ context.Context, owned Profile) error {
+			Expect(owned).To(Equal(profile))
+			writer, lockErr := OpenWriter(s)
+			if writer != nil {
+				writer.Close()
+			}
+			Expect(errors.Is(lockErr, ErrLocked)).To(BeTrue())
+			return rejected
+		}, Storage: storageFunc(func(context.Context, Profile) (StorageState, func() error, error) {
+			Fail("a denied process reached storage preparation")
+			return StorageState{}, nil, nil
+		})}
+	Expect(runner.Run(context.Background(), func(Identity) { Fail("a denied process advertised readiness") })).To(MatchError(rejected))
+	Expect(endpoint.started).To(BeFalse())
+	Expect(Load(s)).To(Equal(profile))
+	writer, err := OpenWriter(s)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(writer.Close()).To(Succeed())
 })
 
 var _ = It("drains dependent listeners before storage even when startup fails after preparation", Label("integration"), func() {

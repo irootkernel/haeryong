@@ -1,0 +1,106 @@
+# Haeryong for macOS ARM64
+
+From the download directory, verify the archives against the outer checksum
+sheet with `shasum -a 256 -c SHA256SUMS` before extracting. After extraction,
+run the same command inside the selected package directory to verify its
+contents. The compatibility manifest identifies the tested Go, Wails, package,
+provider, SQLite and API versions. These archives have no Developer ID signing
+or notarization. Gatekeeper behavior on other machines is unverified.
+
+Keep the headless executable at a stable path owned by your user. Initialize a
+new library explicitly before installing its service. Use the same profile and
+any explicit data directory on every command.
+
+```sh
+# From the extracted headless archive.
+HAERYONG_BIN=./haeryong
+# In the companion archive, use this path instead.
+# HAERYONG_BIN='./Haeryong Companion.app/Contents/MacOS/haeryong'
+"$HAERYONG_BIN" version --json
+"$HAERYONG_BIN" init --profile default
+"$HAERYONG_BIN" service install --profile default
+"$HAERYONG_BIN" service start --profile default
+"$HAERYONG_BIN" service status --profile default
+```
+
+An installation stores the selected profile ID in a per-user LaunchAgent.
+Fresh installation writes the plist without a graphical login. Managed start
+and active LaunchAgent management require the owner's graphical login domain.
+Foreground `service status` and `service stop` authenticate over local
+control in the owning account, independent of launchd. `RunAtLoad=true`
+allows a launch at the next login. `KeepAlive=false` leaves the job stopped
+after a stop or crash during the current login. The isolated package checks
+used an existing graphical session and observed no crash relaunch over a
+bounded interval. They did not exercise a separate no-GUI user session or
+another login. If a required external volume was unavailable, make it
+available and explicitly retry `service start` in the owning login session.
+
+The browser opens the daemon at `http://127.0.0.1:9270` by default. Start the
+matching `Haeryong Companion.app` to connect to that library from its own
+fixed app origin, `http://127.0.0.1:9271`. Use the browser's Connect screen or
+the companion's first-connection screen and select the verified daemon. Follow
+the owner bootstrap or pairing approval shown there. Confirm the library
+identity before remembering the device. A configured Tailscale connection
+uses the owner's separate HTTPS origin and its own first pairing. Automatic
+purge and private exposure are off by default and maintenance starts in manual
+mode. Quitting the companion leaves the service running.
+
+The companion's explicit Start action runs its detached sibling `haeryong`
+with `daemon run` outside launchd management. It uses the companion's selected
+options and does not read the LaunchAgent's port or provider override. To
+switch that profile to installed management, verify the current instance,
+stop it with `service stop`, then use `service start` with the same selection.
+
+The companion's `Contents/MacOS/haeryong-companion --version` and the
+compatibility manifest report the full package identifier, including
+prereleases. macOS bundle version fields use the numeric part.
+
+For AI features, install the exact supported Codex executable separately at a
+stable absolute path readable by the owner. Check `codex --version` and
+`shasum -a 256 /absolute/path/to/codex` against `compatibility.json`. Pass that
+absolute path at the first installation with `service install
+--provider-binary /absolute/path/to/codex`. The installed service checks the
+pin on use.
+
+Leave `--port` off the install command to use the profile's current
+configured listener. If supplied, the override stays in the LaunchAgent and
+takes precedence on every managed start. For a durable port change, set
+`network.listener.port` through the normal configuration flow and install
+without an override. Reinstall preserves any existing override. Uninstall and
+install again to remove or change it.
+
+Extract a new package to its own versioned directory and verify its checksums.
+Make a verified backup and stop the service using the old package. Run
+`service install` from the new executable and then run `service start` with
+the same profile and data/volume selection. Reinstall upgrades a recognized
+earlier Haeryong plist for that profile. It preserves the profile, data path,
+port override and provider path. If the new executable fails, use a previous
+package that supports the installed binding and SQLite schema, or follow the
+documented recovery path with the verified backup. Earlier unbound packages
+need their own verified reinstall procedure before they can start a rollback.
+
+Use `service stop` to stop the daemon explicitly. Use `service uninstall` to
+unload the selected LaunchAgent and remove its plist. The library, backups and
+separately installed executables remain available after uninstall. Linux
+systemd installation is outside this distribution.
+
+Uninstall before intentionally deleting or replacing a profile. A newer
+bound LaunchAgent cannot start a different profile created with the same name
+and data path. Protected restore into that same profile may legitimately change
+the library ID. A missing profile returns conflict, even when there was never
+an installation. Initialize a new profile only after verifying the intended
+selection has no earlier installation. If an earlier profile or its plist is
+unavailable, preserve the current data and the agent. Management derives its
+target from the selected profile ID. Recover the verified original selection
+before retrying removal. Seek owner recovery help when that identity cannot be
+verified, and leave unrelated agents alone.
+
+Unavailable readiness returns exit 5. If the last observation was pending,
+retry `service start` with the same selection to check the existing running
+or scheduled job. If launchd last reported a stopped job with a nonzero exit,
+confirm the job is stopped before running diagnostics. Its last exit can
+predate your current command. For diagnostics or headless operation, run
+`haeryong daemon run` with the same `--profile`, `--data-dir`, `--volume-root`
+and any intended `--port` and `--provider-binary` overrides in a private
+terminal. An already active foreground writer makes managed start return
+conflict, exit 4. Stop that verified foreground daemon before retrying.

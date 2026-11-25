@@ -15,13 +15,15 @@ jobs:
         os: [macOS, Linux]
     # Required labels/preconditions, not a claim that runners are registered.
     runs-on: [self-hosted, '${{ matrix.os }}', ARM64]
-    timeout-minutes: 60
+    timeout-minutes: 330
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Run existing native offline gates
         id: checks
+        env:
+          KEEP_GOING: '1'
         run: bash tests/integration/foundation/check-headless.sh
       - name: Retain structured nonsensitive fixture reports
         if: always() && steps.checks.outputs.artifacts != ''

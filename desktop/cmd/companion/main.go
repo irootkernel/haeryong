@@ -35,11 +35,8 @@ import (
 	"haeryong.local/haeryong/desktop/onboarding"
 	facade "haeryong.local/haeryong/desktop/readerfacade"
 	"haeryong.local/haeryong/internal/application/render"
+	"haeryong.local/haeryong/internal/domain"
 )
-
-// productAPIVersion is the product API pin every effective authority
-// requires (the daemon's capabilities api_version).
-const productAPIVersion = "1.0"
 
 // companionUIPort is the fixed loopback port of the companion's static
 // native UI origin. It is deliberately distinct from the daemon API port
@@ -53,6 +50,9 @@ var automationAttach func(app *application.App, window application.Window) error
 // guardStatsPath is the diagnostics-only guard counter artifact path set in
 // main; empty in unflagged runs.
 var guardStatsPath string
+
+// The release pipeline injects the full package version, including prereleases.
+var companionVersion = "development"
 
 // companionBindings is the ONLY type handed to the SDK binding engine. It
 // does NOT embed *facade.ReaderService: embedding would promote every
@@ -98,12 +98,17 @@ func resolveDist(explicit, exeDir string) (string, error) {
 }
 
 func main() {
+	version := flag.Bool("version", false, "Print the companion package version")
 	appPath := flag.String("app-path", "/", "App path (route and query) opened at the fixed static origin")
 	dist := flag.String("dist", "", "Compiled dist-native directory served at the fixed static origin")
 	dataDir := flag.String("selection-data-dir", "", "Absolute selection data directory (optional)")
 	volumeRoot := flag.String("selection-volume-root", "", "Absolute selection volume root (optional)")
 	port := flag.Int("selection-port", 0, "Selection listener port override (0 keeps the daemon's configured port)")
 	flag.Parse()
+	if *version {
+		fmt.Println(companionVersion)
+		return
+	}
 	// Tagged fixture picker configuration is validated BEFORE the static
 	// listener starts serving; the production no-op is a no-op.
 	preflightFixturePicker()
@@ -146,7 +151,7 @@ func main() {
 			Port:       *port,
 		},
 		CredentialDir: credentialDir,
-		ProductAPI:    productAPIVersion,
+		ProductAPI:    domain.ProductAPIVersion,
 		DaemonBinary:  daemonBinary,
 	})
 	if err != nil {

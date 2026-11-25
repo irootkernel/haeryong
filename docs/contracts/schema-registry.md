@@ -327,6 +327,25 @@ The machine definitions `pairing_create`, `pairing_poll`, `pairing_decision`, `p
 
 Closed control JSON rejects unknown, duplicate, missing and null required fields. The modest 16 KiB authentication-control envelope, 128-codepoint device label, five active pending requests, reliable-client creation rate of two/minute and two-second polling interval are control protections, not content quotas. Bearers/secret hashes are internal fields excluded from DTO JSON. Safe saved approve/reject request metadata uses a pairing-bound code verifier rather than a raw code. HTTP details.missing remains a string naming the missing header. Public trusted shell/liveness disclose no private library metadata; private API and SSE delivery require current session authority. [Authentication evidence](../testing/authenticated-sessions.md) records actual checks and compatibility limits.
 
+### Protected discovery process binding
+
+New daemons write a separate protected `endpoint-process.json` with process
+and instance IDs under the profile writer lock. The macOS service manager
+matches that record to the LaunchAgent and the ordinary discovery instance,
+then verifies the instance over authenticated local control. Ordinary
+profile-local clients still read `endpoint.json` with its original shape,
+including profiles started by earlier binary versions. The authenticated
+HTTP identity reply keeps its existing fields.
+
+### Product API compatibility identifier
+
+The authenticated capabilities field `api_version` is the compatibility
+identifier for the owner workflow wire contract. Its current value `1.0` is
+shared by the packaged CLI's `version --json` field `product_api` and the
+matching companion's compatibility check. The route prefix remains `/api/v1`.
+The physical SQLite schema revision, package version and protected local-control
+identifier are reported separately.
+
 ## Selected current upload shapes (TASK-002-04)
 
 Upload summary/detail now require independent positive integer revision and a strong etag, alongside the frozen purpose/target/checkpoint fields. Detail may include transport_entry for the generated single opaque transfer entry; omitted selection_name is represented as null. These are additive selections on the previously provisional production response shape; strict clients must accept the selected fields. No content-size/count/depth restriction or additional authored manifest is introduced. The exact machine forms live in tests/contracts/schema.json, with [actual backend evidence](../testing/atomic-import.md). The application metadata-schema.json is the selected author-metadata definition subset of that machine authority, not a second schema owner.

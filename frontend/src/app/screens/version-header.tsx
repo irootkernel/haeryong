@@ -9,7 +9,7 @@
 import { PurposeMetadata } from "./purpose-metadata.tsx";
 import { useState } from "react";
 import type { VersionView } from "../../client/types.ts";
-import type { SuppliedMetadata, SuppliedSourceRecord } from "./evidence-view.ts";
+import type { MetadataState, SuppliedSourceRecord } from "./evidence-view.ts";
 
 const basis = (value: string | undefined): string => {
   switch (value) {
@@ -39,9 +39,9 @@ function SourceProvenance({ source }: { source: SuppliedSourceRecord }) {
   </li>;
 }
 
-export function VersionHeader(props: { version: VersionView | null; pagePath: string | null; metadata: SuppliedMetadata | null; purposeMetadataEnabled:boolean; currentProject?:string; projectId?:string }) {
+export function VersionHeader(props: { version: VersionView | null; pagePath: string | null; metadata: MetadataState; purposeMetadataEnabled:boolean; currentProject?:string; projectId?:string }) {
   const version = props.version;
-  const sources = props.metadata?.sources ?? [];
+  const sources = props.metadata.kind === "ready" ? props.metadata.metadata.sources : [];
   return <section className="version-header" aria-label="버전 및 출처 정보">
     {version && props.purposeMetadataEnabled ? <PurposeMetadata purpose={version.document_purpose} snapshot={version.project_name_snapshot} currentProject={props.currentProject} projectId={props.projectId}/> : null}
     <p className="muted-code">
@@ -53,7 +53,8 @@ export function VersionHeader(props: { version: VersionView | null; pagePath: st
       payload {version ? version.payload_sha256.slice(0, 12) : "…"}… · manifest {version ? version.manifest_sha256.slice(0, 12) : "…"}…
       {version?.supplied_metadata_sha256 ? ` · supplied metadata ${version.supplied_metadata_sha256.slice(0, 12)}…` : ""}
     </p>
-    {sources.length > 0 ? <ul className="version-sources" aria-label="공급된 소스 정체성"><SourceProvenance source={sources[0]} />{sources.slice(1).map((source) => <SourceProvenance key={source.id} source={source} />)}</ul>
-      : <p>공급된 소스/출처 메타데이터 없음 — 알 수 없음/검증되지 않음.</p>}
+    {sources.length > 0 && <ul className="version-sources" aria-label="공급된 소스 정체성"><SourceProvenance source={sources[0]} />{sources.slice(1).map((source) => <SourceProvenance key={source.id} source={source} />)}</ul>}
+    {props.metadata.kind === "absent" && <p>공급된 소스/출처 메타데이터 없음 — 알 수 없음/검증되지 않음.</p>}
+    {props.metadata.kind === "ready" && sources.length === 0 && <p>공급된 소스 선언 없음 — 알 수 없음/검증되지 않음.</p>}
   </section>;
 }

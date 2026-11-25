@@ -21,7 +21,7 @@ import { VersionHeader } from "./version-header.tsx";
 import { LinksPanel } from "./links-panel.tsx";
 import { ReaderLinksNavigation } from "./links-navigation.ts";
 import { SourcePanel } from "./source-panel.tsx";
-import { acceptRegionFocusResult, acceptRegionSelection, parseSuppliedMetadata, readStream, regionRequestStale, regionSelectionMatches, regionsOfPage, verifyMetadataBytes, type MetadataState } from "./evidence-view.ts";
+import { acceptRegionFocusResult, acceptRegionSelection, isSuppliedMetadataAbsent, parseSuppliedMetadata, readStream, regionRequestStale, regionSelectionMatches, regionsOfPage, verifyMetadataBytes, type MetadataState } from "./evidence-view.ts";
 import { featureEnabled } from "./library-data.ts";
 import { ReaderReferences, readerChannelReady, HostRegionFocus, regionFocusMatches, pushReference, referringPage, returnToReferringPage, type ReaderPageContext, type RegionIntent } from "./reader-navigation.ts";
 import { restoreVersionsFocus } from "./deep-links.ts";
@@ -266,8 +266,8 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
         opened = await client.versionSuppliedMetadata(versionId);
       } catch (error) {
         if (!live()) return;
-        if (error instanceof ApiError && error.status === 404) setMetaState({ kind: "absent" });
-        else setMetaState({ kind: "error", problem: errorText(error) });
+        if (isSuppliedMetadataAbsent(error)) setMetaState({ kind: "absent" });
+        else setMetaState({ kind: "error", problem: "공급 메타데이터를 확인하지 못했습니다." });
         return;
       }
       if (!live()) { opened.stream.cancel(); return; }
@@ -280,13 +280,13 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
         // against this version's valid bytes.
         const verification = await verifyMetadataBytes(bytes, { etag: opened.etag, expectedSha256 });
         if (!live()) return;
-        if (!verification.ok) { setMetaState({ kind: "error", problem: `공급 메타데이터 무결성 확인 실패(${verification.problems.join(", ")})` }); return; }
+        if (!verification.ok) { setMetaState({ kind: "error", problem: "공급 메타데이터의 무결성을 확인하지 못했습니다." }); return; }
         const parsed = parseSuppliedMetadata(JSON.parse(new TextDecoder().decode(bytes)));
         if (!live()) return;
-        if (parsed === null) { setMetaState({ kind: "error", problem: "공급 메타데이터 파싱 실패" }); return; }
+        if (parsed === null) { setMetaState({ kind: "error", problem: "공급 메타데이터 형식을 읽지 못했습니다." }); return; }
         setMetaState({ kind: "ready", metadata: parsed });
-      } catch (error) {
-        if (live()) setMetaState({ kind: "error", problem: errorText(error) });
+      } catch {
+        if (live()) setMetaState({ kind: "error", problem: "공급 메타데이터 읽기가 중단되었습니다." });
       }
     })().catch(() => { if (live()) setMetaState({ kind: "error", problem: "메타데이터 확인이 중단되었습니다." }); });
     // A read may be parked before the next chunk/EOF. Release this effect's
@@ -550,8 +550,8 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
   if(lifecycleBlocked)return <section role="alert"><h1>이 문서를 더 이상 표시할 수 없습니다.</h1><p>문서 상태 또는 접근 권한이 바뀌어 페이지를 닫았습니다.</p><a href="/trash">휴지통 열기</a><a href="/library">서재 열기</a></section>;
   return <div className="reader">
     <header className="reader-header"><div><h1>{currentVersion?.title_snapshot ?? docInfo?.document.title ?? "결과 읽기"}</h1><p className="muted-code">{versionId}</p>
-        <VersionHeader purposeMetadataEnabled={controller.state.capabilities?.features.document_purpose===true} currentProject={currentDocInfo?.projects.find(p=>p.project_id===currentDocInfo.document.project_id)?.name} projectId={currentDocInfo?.document.project_id} version={currentVersion} pagePath={currentPage} metadata={suppliedMeta.kind === "ready" ? suppliedMeta.metadata : null} />
-        {suppliedMeta.kind === "error" && <div className="banner" data-tone="warning" role="alert"><p>공급 메타데이터를 확인하지 못했습니다: {suppliedMeta.problem} — 결과 읽기에는 영향이 없습니다.</p><button onClick={() => setSuppliedMetaReload((value) => value + 1)}>메타데이터 다시 불러오기</button></div>}
+        <VersionHeader purposeMetadataEnabled={controller.state.capabilities?.features.document_purpose===true} currentProject={currentDocInfo?.projects.find(p=>p.project_id===currentDocInfo.document.project_id)?.name} projectId={currentDocInfo?.document.project_id} version={currentVersion} pagePath={currentPage} metadata={suppliedMeta} />
+        {suppliedMeta.kind === "error" && <div className="banner" data-tone="warning" role="alert"><p>{suppliedMeta.problem}</p><button onClick={() => setSuppliedMetaReload((value) => value + 1)}>메타데이터 다시 불러오기</button></div>}
       </div></header>
     <div className="form-row reader-actions"><button id="reader-files-toggle" className="narrow-only" aria-expanded={filesOpen} aria-controls="reader-files-panel" onClick={() => { setContextOpen(false); setFilesOpen((value) => !value); }}>파일 목록</button><button id="reader-context-toggle" aria-expanded={contextOpen} aria-controls="reader-context-panel" onClick={() => { setFilesOpen(false); setContextOpen((value) => !value); }}>근거 패널</button></div>
     <div className="form-row reader-secondary-actions"><ReaderVersionActions key={JSON.stringify([epoch, versionId, currentPage, props.pageQuery, props.pageFragment, regionId, context])} controller={controller} documentId={documentId} versionId={versionId} page={currentPage} query={props.pageQuery} fragment={props.pageFragment} region={regionId} owner={referenceOwner} readPosition={async () => {

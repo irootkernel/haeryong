@@ -22,6 +22,7 @@ import (
 )
 
 const Version = "0.164.0"
+const DarwinARM64SHA = "d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf"
 
 type Driver struct {
 	Store     app.Store
@@ -41,7 +42,7 @@ type activeTurn struct {
 func New(store app.Store, bytes capturedBytes, scratch string) *Driver {
 	d := &Driver{Store: store, Bytes: bytes, Scratch: scratch, active: map[string]activeTurn{}}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		d.BinarySHA = "d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf"
+		d.BinarySHA = DarwinARM64SHA
 	}
 	return d
 }
