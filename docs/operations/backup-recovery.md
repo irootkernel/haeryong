@@ -33,23 +33,23 @@ A usable backup includes a consistent SQLite snapshot, every immutable object re
 
 Keep default backup files in an owner-selected private local location with appropriate filesystem permissions. Checksums detect accidental corruption; they do not authenticate a backup replaced by another party. A verified coherent local set is a supported restore input without a mandatory encrypted container, manifest signature or recovery-key service. A scoped export remains distinct from a full backup because it may omit library state. A result-version export reproduces its complete selected directory, including all HTML pages, assets, unknown attachments, exact relative file names and represented directories/links under the [package contract](../contracts/package.md). Haeryong metadata is optional separate output and must not overwrite a same-named original file. Directory and ZIP output use the same complete content set; no flattening, silent exclusions or arbitrary output byte/file-count ceiling is allowed. Report an actual destination filesystem/path incompatibility before claiming a faithful complete export.
 
-When exporting or sharing, the owner may choose encryption using an established supported format. Show whether the copy is encrypted and where it will be written; do not silently substitute an unencrypted copy if encryption fails. For that optional format, document key/passphrase handling and missing-key recovery limits and test its restore path. Do not invent custom cryptography or store the only recovery key inside the archive. Encryption/key-format selection is not a gate for the default local backup.
+The initial release writes manual host-local backups and unencrypted portable copies. Use a protected destination for both. Encrypted export, key flags and scheduled backup creation are unavailable. A future encryption format needs explicit key handling, missing-key recovery limits and a verified restore path.
 
 ## Coherence protocol proposal
 
 1. Create a backup job and acquire a backup coordination pin that prevents GC of currently relevant immutable objects.
 2. Produce a consistent DB snapshot through the driver's verified supported backup mechanism. Extract its exact referenced object set from the snapshot, not from a later live query.
 3. Maintain pins for that set while streaming immutable objects and checksums. Enumerate large inventories incrementally; internal batch sizes do not limit the backup's total files or bytes. Show progress and retain a resumable checkpoint for interrupted transfers. Newly published versions after the snapshot are not silently added to its logical state.
-4. Verify every required object and size/digest; record unavailable reference-only source separately. Flush required backup files and directory metadata, finalize the files/archive and manifest as one complete set using the chosen storage protocol, then release live pins. A flush, checksum or selected-encryption failure cannot produce a successful complete-set record.
+4. Verify every required object and size/digest; record unavailable reference-only source separately. Flush required backup files and directory metadata, finalize the files/archive and manifest as one complete set using the chosen storage protocol, then release live pins. A flush or checksum failure cannot produce a successful complete-set record.
 5. If interrupted, keep the set incomplete and resumable/cleanable. Never list it as a valid backup or expire the last complete set because a partial replacement exists.
 
-A checkpoint and copying one live DB file is not assumed to be a coherent backup. [TASK-001-02](../testing/stack-spike.md) demonstrated SQL `VACUUM INTO` snapshot consistency through `database/sql`; it did not verify a driver backup API, object pins or filesystem flush ordering. Production DB-plus-content backup and restore remain EPIC-005 evidence. Storage-level snapshots may be an alternative only with documented coordinated semantics.
+A checkpoint and copying one live DB file is not assumed to be a coherent backup. [TASK-001-02](../testing/stack-spike.md) demonstrated SQL `VACUUM INTO` snapshot consistency through `database/sql`; it did not verify a driver backup API, object pins or filesystem flush ordering. Production DB-plus-content backup and restore are separately verified in the [implementation record](../testing/backup-recovery.md). Storage-level snapshots may be an alternative only with documented coordinated semantics.
 
 ## Routine backup visibility
 
 The initial backup creation/verification path remains the local CLI. Report its actual mode as manual unless an owner-configured schedule is implemented or an external local scheduler has been explicitly installed. No daily backup, GFS policy, second destination or recurring full restore is silently enabled by this contract.
 
-The authenticated backup status shows the last complete checksum-verified set identity/time and derived age, incomplete or interrupted work and a safe failure reason. Show an absent set as not yet created, and a failed attempt separately from an older usable set. Age and last verification are useful owner context, not a backup schedule, purge prerequisite or additional gate. A checksum-verified set and a successful trial restore are different facts: retain the last actual restore-verification result/time when performed, and show it as not run when absent. Manual or optional scheduled creation uses the same coherence protocol and reports actual destination unavailability or space failure. The owner can choose an independent copy; a copy on the live volume is not represented as protection from losing that whole volume.
+The authenticated backup status shows the last complete checksum-verified set identity/time and derived age, incomplete or interrupted work and a safe failure reason. Show an absent set as not yet created, and a failed attempt separately from an older usable set. Age and last verification are useful owner context, not a backup schedule, purge prerequisite or additional gate. A checksum-verified set and a successful trial restore are different facts: retain the last actual restore-verification result/time when performed, and show it as not run when absent. Manual creation uses the coherence protocol and reports actual destination unavailability or space failure. The owner can choose an independent copy; a copy on the live volume is not represented as protection from losing that whole volume.
 
 ## Restore protocol
 
@@ -130,18 +130,19 @@ protected pending their owning Task; DF-03 synchronous read-drain behavior is un
 
 ## Implemented host-local copy and recovery (TASK-005-05)
 
-The current implementation uses SQLite revision 15 and version-1 backup/export
-formats. Revision 14 was the TASK-005-05 delivery baseline. Backup admission
-requires the exact current schema revision and migration fingerprint: a
-revision-14 backup, or an incompatible earlier revision-15 layout, is refused
-before replacement. A format version of 1 does not imply cross-schema restore
-compatibility. TASK-006-01 verifies atomic migration of an existing revision-14
-database with the existing pre-migration DB/object recovery set, and verifies
-current revision-15 backup/protected restore. It does not execute or establish
-an old-binary restore of revision-14 backups. Preserve older backups and their
-matching software; using that software for recovery requires its applicable
-verified procedure before upgrading. The current binary offers no automatic
-older-backup conversion or relabelling.
+This release uses SQLite revision 29 and version-1 backup/export formats.
+Protected restore requires the exact schema revision and migration fingerprint.
+The initial distribution refuses a pre-revision-29 backup before replacing
+storage. Database migration of a live profile and restore of an older backup
+use distinct admission rules. See the [executed release migration and backup
+matrix](../testing/release-recovery-qualification.md#named-migration-and-backup-matrix).
+
+Revision 14 was the TASK-005-05 delivery baseline. TASK-006-01 verified a
+forward migration from revision 14 and a then-current revision-15 backup and
+restore. Its evidence does not establish use of an earlier binary to restore
+a revision-14 backup. Preserve an older backup and its matching software until
+the applicable recovery procedure has been verified. The current binary offers
+no automatic older-backup conversion or relabelling.
 Backup/export submission uses the current owner's credential plus protected profile
 proof on the exact loopback daemon. The daemon retains its single writer lock;
 no remote arbitrary-path endpoint exists. See [CLI](../contracts/cli.md#host-local-backup-export-and-protected-restore-task-005-05)
@@ -222,7 +223,7 @@ repositories remain outside application recovery guarantees.
 
 Portable exports select exactly one version/document/project, freeze published version
 membership, and optionally include exact Review, Revisit, reader, Notes/history/context
-and reference records. Unsupported decisions production is reported unavailable. Single
+saved questions and reference records. Unsupported decisions production is reported unavailable. Single
 plain outputs retain the original root unchanged. Multiple versions use
 `versions/<version_id>/` plus an outer export-index.json; optional metadata is separate
 from every original root. Directory incompatibilities fail; ZIP is written directly

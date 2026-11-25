@@ -1,10 +1,10 @@
 # Product interaction flows
 
-The [R5 interactive concept](../design/prototype/README.md) and its [UI handoff](../design/prototype/HANDOFF.md) provide current UI baseline inputs for walking these flows. The handoff distinguishes sample interactions and reviewed states from the production behavior specified below.
+The [operator guide](../user/operator-guide.md) covers the installed macOS ARM64 release. The [R5 interactive concept](../design/prototype/README.md) and its [UI handoff](../design/prototype/HANDOFF.md) document the design inputs and sample interactions.
 
 ## Connect once and resume
 
-A new browser shows a comparison code and Remember this device, selected by default. An approved owner can reject that exact request; Stop waiting only ends local polling and discards the pending secret, leaving server expiry/rejection semantics explicit. Approve the exact request from local bootstrap or an existing owner device. Subsequent reloads, tabs and browser restarts reuse the stored credential and open the original version/page/query/fragment/region after a session check. A revoked, optionally expired or restore-invalidated session reconnects explicitly. Temporary mode omits persistence. Routine reading, JavaScript execution and already configured source/provider use do not prompt again.
+Browser Connect selects Remember this device by default before requesting a comparison code. The Companion requests a code after the local service check and adopts the approved local credential through its typed path. Approve the exact request from local bootstrap or an existing owner device. An approved owner can reject that request. Stop waiting ends local polling and discards its pending secret, while the pending server request retains its expiry/rejection rules. A remembered credential can return to the original version/page/query/fragment/region after the session check. Revoked, expired or restore-invalidated sessions return to Connect. A remembered device can reuse access after reload, a new tab at the same origin, or a daemon restart that preserves the session. Routine reads reuse current approved source scope. Temporary mode omits persistence. The private browser uses its own trusted HTTPS origin and remembered session. Mapped Reader access also needs the [exact version's renderer entry](../operations/deployment.md#current-controlled-private-browser-setup-task-007-01).
 
 ## Import and open a result directory
 

@@ -17,7 +17,9 @@ Permanent saved-result supersession is INVALID_TRANSITION (exit 4); the normal
 definitive-response journal acknowledgement applies, rather than a transient
 service-recovery retry. Replayed accepted decisions still use their original key.
 
-**Command contract, documentation baseline 1.6.0.** TASK-002-01 implements the bounded local lifecycle subset described in [profile/lifecycle evidence](../testing/profile-lifecycle.md): init, daemon run, service status/stop, status, doctor and version. [TASK-002-02](../testing/storage-foundation.md) adds real storage preparation to these lifecycle commands. TASK-002-03 adds protected `auth pairings` and stdin-intent `auth approve/reject <pairing_id>` bootstrap commands as described in [authentication](authentication.md#implemented-headless-scope-task-002-03). TASK-002-04 wires the upload/seal/import worker into daemon mode. TASK-002-05 implements the bounded authenticated query/transfer/configuration command subset below; future families in the catalog remain unavailable. Local control is protected OS-user authority, separate from current owner bearer sessions and future workflow credential issuance. One haeryong headless executable provides CLI and daemon mode; the desktop companion is separate. Shared wire fields/enums/errors are defined by the [registry](schema-registry.md) and [HTTP API](http-api.md).
+The [operator guide](../user/operator-guide.md) covers installation and daily use of the selected release. The headless executable provides CLI and daemon mode. The Wails companion connects to the same ready library. Protected local control uses the operating-system owner's profile authority. Public commands use the selected remembered owner or explicitly scoped workflow credential. The [registry](schema-registry.md) and [HTTP API](http-api.md) define shared wire fields, enums and errors.
+
+TASK-002-01 through TASK-002-05 established local lifecycle, real storage preparation, protected pairing and authenticated transfer/configuration. Later feature sections below add the current Reader, owner state, provider, source, local authoring and scheduled maintenance commands. See [profile lifecycle](../testing/profile-lifecycle.md), [authenticated sessions](../testing/authenticated-sessions.md) and [query and CLI evidence](../testing/query-cli-configuration.md) for the exact historical deliveries.
 
 ## Global behavior
 
@@ -51,9 +53,9 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong service install/start/stop/status/uninstall | Per-profile macOS user service lifecycle, with authenticated status and stop also available for foreground service |
 | haeryong doctor | Check identity, single listener/private HTTPS proxy, DB/schema, source availability, provider capabilities and configured origins |
 | haeryong status --json | Redacted service/provider/scheduler/backup composed status (including closed `scheduler` availability, pause state, `schedules`, `recent_coalesced`, and `unchecked_windows`) |
-| haeryong auth pair list/approve/reject | First local bootstrap or an existing owner session; verify exact comparison code |
+| haeryong auth pairings and haeryong auth approve/reject PAIRING_ID | Host-local protected queue and exact intent; verify the comparison code and origin. See the [pairing contract](authentication.md). |
 | haeryong auth sessions list/revoke | Owner-authorized device/session management |
-| haeryong auth grant create/revoke | Owner-authenticated local CLI/IPC issues/rotates/revokes scoped credentials. --workflow-binding ID reuses a server-allocated remembered binding/principal; a new workflow allocates one. Trusted launchers derive requested scope automatically from remembered choices, without handing the owner bearer to the agent |
+| haeryong auth grant create/rotate/show/revoke | Owner-authenticated local CLI/IPC issues, rotates, reads and revokes scoped credentials. A create or rotate input can carry `workflow_binding_id` for the remembered binding. Show and revoke take its ID as an argument. Trusted launchers derive requested scope automatically from remembered choices, without handing the owner bearer to the agent |
 | haeryong projects list/register | Logical project registration with remembered source/provider choices configured explicitly |
 | haeryong sources approve/status/observe | Owner configures roots/disclosure once; reuse for routine reads. Status shows logical identities, exact revisions, retention and availability |
 | haeryong search --project ID --query TEXT | Eligible existing documents/regions and bounded match context |
@@ -64,9 +66,9 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong documents show ID --version ID | Exact result-directory metadata, page/file listing links, source basis and individual resource validators |
 | haeryong files list --version ID | Cursor/stream every selected entry, optionally scoped to a subdirectory or preview type |
 | haeryong files get --version ID --path PATH --output PATH | Stream exact immutable bytes with package exact-first/unique canonical-equivalent lookup; ambiguous fallback fails. Directory/link requests return typed metadata. --resolve-link follows only in-version links and reports requested/resolved paths; resume against the resolved object's digest |
-| haeryong reader preference show/set --version ID | Inspect/set owner/version default_page or clear it with null; independent/create precondition, no published metadata rewrite |
-| haeryong reading-position show/set --version ID | Last-opened pointer only: page_path, page_query, page_fragment and opened; individual/create precondition |
-| haeryong page-position show/set --version ID --page PATH | Save page_query, page_fragment and position for the exact page under its own individual/create precondition; do not move the last-opened pointer |
+| haeryong reader preference show/set --version ID | Reserved CLI family. Use the supported Reader controls; the CLI reports unavailable. |
+| haeryong reading-position show/set --version ID | Reserved CLI family. Reader owns last-opened state; the CLI reports unavailable. |
+| haeryong page-position show/set --version ID --page PATH | Reserved CLI family. Reader owns page-local progress; the CLI reports unavailable. |
 | haeryong review show/history --version ID | Owner state/create precondition or cursor transition history |
 | haeryong review set --version ID --action complete --if-match ETAG | Owner start/complete/reopen/clear; CLI maps action to the registry's state; agent grants are rejected |
 | haeryong revisit show --document ID | Owner document flag with individual/create precondition |
@@ -84,7 +86,7 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong overlays undo ID --if-match ETAG | Reverse only a still-compatible applied overlay |
 | haeryong config show/plan/apply/export/import | Same authoritative validator/revision/plan flow as UI; export is a redacted configuration snapshot |
 | haeryong lifecycle plan/commit | Same owner session handles archive/trash/restore/purge with exact plan/revision and ordinary impact confirmation |
-| haeryong backup create/verify | Local coherent full backup with checksums, optional encryption and missing-reference-only report |
+| haeryong backup create/verify | Manual host-local coherent backup with checksums and a missing-reference-only-source report |
 | haeryong restore plan/apply | Local maintenance-mode restore; rotate generations, invalidate grants/sessions, reconcile and pause exposure/automation |
 | haeryong export plan/create/verify | Faithful streamed directory/archive output; plain selected-version files by default, optional separate metadata/personal records, distinct from operator backup |
 
@@ -112,11 +114,11 @@ Portable export serves the owner's ability to inspect and retain selected explan
 
 1. Resolve an explicit project/document/version selection and record exact version IDs, chosen record kinds, estimated bytes/counts, configured source/export scope, dependency states and output format. A plain selected-version export can prepare this plan automatically within the requested command; no extra permission ceremony is needed for a normal read/copy.
 2. Run using the owner's normal remembered CLI/session credential. A managed workflow may export only explicitly granted records and never inherits personal-record export access merely from publishing scope. Export does not expand source disclosure. Execution uses the local CLI/IPC path initially; no new remote export endpoint or separate administrator identity is required.
-3. Choose a local output destination and directory/archive format. A plain version export preserves its original payload directory by default, with no mandatory service manifest/index injected among the author's files. Encryption is optional and can be remembered as an owner preference. If enabled, use an established supported format and report encryption failure without silently switching that export to plaintext. Overwriting an existing destination requires the normal explicit file-operation choice.
+3. Choose a new host-local destination and the directory or ZIP format. Plain version export preserves the original payload directory. An export job refuses an existing output destination during preparation and preserves the existing files. Encrypted export and key flags are unavailable in this release. Keep portable copies in an appropriately protected destination.
 4. Capture one consistent metadata/object set, pin required existing objects and stream to an incomplete staging output. Preserve file bytes, relative paths, Unicode/case and represented directories/links where the destination supports them. Verify each included object and any selected export index before finalization; no all-memory archive/Blob, file-count/size cap, automatic flattening or asset rewriting is required. A platform name collision or unsupported output operation is reported before overwriting, without claiming a completed lossless copy.
 5. Return the finalized export ID/index, exact selected scope, omitted/unavailable dependencies and verification result. Interrupted output is incomplete, not a successful export.
 
-When Haeryong metadata/personal records are explicitly selected, a separate export index records export/schema version, originating library ID, exact document/version/page/region identities, normalized/supplied metadata and payload hashes, and a streamed/cursor-capable file inventory. Metadata lives in a separate destination or explicit outer export envelope, never overwriting a payload filename. Include only the selected review history/current state, Revisit, reading positions, anchored notes/history, completed questions/answers/citations, authored references and eligible overlay/topic/assessment decisions. Personal records retain owner/version/page/region references and may reference large immutable context objects; they are not inserted into a new library merely by unpacking. Plain directory/file export requires no such records or index file.
+When Haeryong metadata/personal records are explicitly selected, a separate export index records export/schema version, originating library ID, exact document/version/page/region identities, normalized/supplied metadata and payload hashes, and a streamed/cursor-capable file inventory. Metadata lives in a separate destination or explicit outer export envelope, never overwriting a payload filename. The implemented export accepts Review, Revisit, reader state, Notes, saved questions and references. The `decisions` family remains unavailable. Personal records retain owner/version/page/region references and may reference large immutable context objects; they are not inserted into a new library merely by unpacking. Plain directory/file export requires no such records or index file.
 
 Dependencies are marked included, external_reference, tombstoned, unavailable or excluded_by_scope. Do not recursively export another project or disclose a denied target title/body just to make the archive self-contained. Preserve known authored IDs and minimal authorized tombstones without retargeting to latest. An exact package export requires authority for all its contained bytes, including retained source assets; otherwise exclude/fail that package explicitly, rather than silently removing files and claiming the original digest still matches.
 
@@ -130,7 +132,7 @@ The skill probes actual host/service capabilities and uses the protected credent
 
 It never installs/exposes a service, approves a device, creates owner grants, changes source/disclosure authority, completes review, purges content or performs personal-data export as incidental explanation work. Managed generation writes its fresh private attempt result; compatible local external authors write the issued profile-local root outside the caller checkout and configured sources. Ordinary byte-stream import may read an explicitly selected existing directory without making that directory an authoring destination. Candidate saving does not publish. Unsupported provider/status capabilities and source absence remain visible; no silent API-key/account/provider fallback.
 
-## Examples for future implementation
+## Current operator examples
 
 ```sh
 haeryong doctor --profile default --json
@@ -144,15 +146,15 @@ haeryong jobs show JOB_ID --json
 haeryong questions show QUESTION_ID --json
 ```
 
-IDs are placeholders; ./explanation may contain several HTML pages and arbitrary supporting files without a manifest. Exact supported flags, output schemas and optional encryption format must be verified by the owning implementation tasks before these commands are presented as an operational runbook. This specification has not executed them.
+Substitute IDs from the actual selected library. `./explanation` may contain several HTML pages and arbitrary supporting files. These examples use an already connected profile and the same locally selected CLI credential. See the [operator guide](../user/operator-guide.md) for service, provider, backup and private Reader setup.
 
 ## Current headless commands (TASK-002-05)
 
-The current executable implements `auth connect [new]`, `auth sessions list/revoke`, `projects list`, `package validate PATH`, `import PATH`, `documents show ID [--version ID]`, `files list/get/download`, `uploads list/show/resume/abandon`, `operations show`, `jobs list/show/cancel`, `events`, `config show/plan/apply/export/import`, `review show/history/set`, `revisit show/set`, and authenticated `doctor`/`status`. Other catalog families remain FEATURE_NOT_READY; a current workflow credential issuer, native viewer, provider and scheduler are not implemented. Explicit protected local pairing approval remains separate from `auth connect`; connect never approves itself. Selected custom credential files determine the remembered endpoint before local discovery; an explicit endpoint still must match that selected credential.
+The TASK-002-05 delivery established `auth connect [new]`, `auth sessions list/revoke`, `projects list`, `package validate PATH`, `import PATH`, `documents show ID [--version ID]`, `files list/get/download`, `uploads list/show/resume/abandon`, `operations show`, `jobs list/show/cancel`, `events`, `config show/plan/apply/export/import`, and authenticated `doctor`/`status`. The following sections add the current personal, native, provider, authoring and scheduled-maintenance commands. Explicit protected local pairing approval remains separate from `auth connect`. Selected custom credential files determine the remembered endpoint before local discovery. An explicit endpoint must match that selected credential.
 
 `--credential PATH` selects a protected credential bound to the exact endpoint origin, profile and library; no raw bearer flag is accepted. `--client-dir PATH` selects protected journals/snapshots independently of daemon profile files. Journals precede dispatch and retain original I/U/S, exact target, pre-transfer base and local capture identity. The optional metadata transfer has its own persisted create/completion keys and targets final I. Retried create, payload/metadata completion and final dispatch reconcile those original identities before rereading local input. Pending K responses poll the original operation; reconciling returns exit6; definitive failed receipts preserve their original error/exit. A completed202 receipt remains job creation, with a separately reported job outcome. A response guard denial after a committed configuration change retains the pending journal until its original outcome can be read with current authority.
 
-`files list --version ID [--cursor C --limit N --directory PATH --kind KIND]` writes one JSON envelope per entry and follows every cursor. `files get --version ID --path PATH --output PATH [--resolve-link]` preserves a verified partial and resumes the same resolved representation with Range/If-Range. `files download --version ID --output DIRECTORY` reconstructs the complete original tree through those same cursors/verified streams, including empty directories and literal link text; this is a selected-version transport helper, not the future operator export engine. Output publication never silently overwrites an existing path.
+`files list --version ID [--cursor C --limit N --directory PATH --kind KIND]` writes one JSON envelope per entry and follows every cursor. `files get --version ID --path PATH --output PATH [--resolve-link]` preserves a verified partial and resumes the same resolved representation with Range/If-Range. `files download --version ID --output DIRECTORY` reconstructs the complete original tree through those same cursors and verified streams, including empty directories and literal link text. The separate `export` command family selects optional personal records and an output format. Output publication never silently overwrites an existing path.
 
 `uploads resume ID [--input PATH --operation-id S]` completes staging only. It checks each confirmed range against the retained captured input and sends missing intervals, regardless of the originating client's chunk size. An omitted S is generated and retained once. Existing target/purpose/selection name remain unchanged. Cancellation retains input; `uploads abandon ID` explicitly ends reuse under its own K.
 
@@ -312,7 +314,7 @@ Commit confirmation is explicit. Without a separate alias its durable operation 
 PLAN_ID; retries reuse it and the original body. Optional --operation-id aliases that
 same result. Unknown outcomes retain the plan identity and require reconciliation,
 never a fresh generated commit key. Invalid/stale plans preserve owner intent.
-Purge, backup and operator restore remain unavailable under their ordered Tasks.
+See the current [manual purge](#manual-purge-task-005-04) and [host-local copy commands](#host-local-backup-export-and-protected-restore-task-005-05) below.
 
 ## Manual purge (TASK-005-04)
 
@@ -337,7 +339,7 @@ haeryong backup create --destination DIR [--operation-id UUID]
 haeryong backup verify --input SET
 haeryong backup resume SET_ID [--operation-id UUID]
 haeryong backup abandon SET_ID --confirm [--operation-id UUID]
-haeryong export plan (--version ID | --document ID | --project ID) --format directory|zip --destination PATH [--versions latest|all] [--lifecycle active|archived|trash|all] [--records review,revisit,reader,notes,references] [--metadata-destination DIR] [--include-retained-sources] [--operation-id UUID]
+haeryong export plan (--version ID | --document ID | --project ID) --format directory|zip --destination PATH [--versions latest|all] [--lifecycle active|archived|trash|all] [--records review,revisit,reader,notes,references,questions] [--metadata-destination DIR] [--include-retained-sources] [--operation-id UUID]
 haeryong export show PLAN_ID [--cursor UUID]
 haeryong export create PLAN_ID [--operation-id UUID]
 haeryong export create --version ID --format directory|zip --destination PATH

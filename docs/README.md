@@ -79,8 +79,8 @@ ownership; TASK-006-04 follows Task03's normal member closeout.
 | --- | --- |
 | Owner reviewing the proposal | [Review guide](REVIEW-GUIDE.md), [decision register](decisions.md), [UI overview](ui/README.md), [R5 prototype](design/prototype/README.md), [wireframes](ui/wireframes.md), [roadmap](roadmap.md) |
 | Implementing agent | [Execution protocol](execution-protocol.md), [requirements](requirements.md), [architecture](architecture.md), [contract index](contracts/README.md), [UI handoff](design/prototype/HANDOFF.md), current Epic and Task |
-| Reviewer or release owner | [Traceability](testing/traceability.md), [acceptance catalog](testing/acceptance-catalog.md), [test strategy](testing/test-strategy.md), [release checklist](operations/release-checklist.md) |
-| Operator | [Deployment](operations/deployment.md), [configuration](contracts/configuration.md), [backup and recovery](operations/backup-recovery.md) |
+| Reviewer or release owner | [Traceability](testing/traceability.md), [acceptance catalog](testing/acceptance-catalog.md), [test strategy](testing/test-strategy.md), [release checklist](operations/release-checklist.md), [release walkthrough](testing/release-owner-walkthrough.md), [known limitations](operations/known-limitations.md) |
+| Operator | [Operator guide](user/operator-guide.md), [deployment](operations/deployment.md), [configuration](contracts/configuration.md), [backup and recovery](operations/backup-recovery.md), [known limitations](operations/known-limitations.md) |
 
 ## What is authoritative
 

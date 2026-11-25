@@ -2,7 +2,7 @@
 
 **Status:** Not run. This checklist defines evidence to collect in EPIC-010, not a completed release. Use the task and Epic evidence templates and retain links to actual implementation commits, build outputs and test records.
 
-Apply the [personal-tool amendment](../changes/2026-10-10-personal-tool-revision.md) and [directory-results amendment](../changes/2026-10-10-directory-results-revision.md) and the [Opus reconciliation](../changes/2026-10-11-opus-review-reconciliation.md) throughout. Early G-VIEW evidence requires pinned Wails, the selected primary browser and an actual agent-operated Aside browser on private HTTPS through TASK-001-04 before G-CONTRACT under the [2026-10-15 owner amendment](../decisions.md#owner-amendment-2026-10-15-agent-operated-private-browser-gate); Android Chrome and Safari remain later declared release targets; an unavailable required target remains blocked. Other early evidence starts with the owner's primary setup and a private second device. The initial targets in decisions P-11 and the deployment tiers remain in scope; release claims need evidence for the functionality advertised on each. Superseded threat assumptions and combinations outside the declared targets are not hidden blockers. For EPIC-010's initial macOS ARM64 personal-tool release, also apply the [2026-11-24 release baseline amendment](../decisions.md#owner-amendment-2026-11-24-selected-macos-arm64-release-baseline-for-epic-010), which marks physical second-device, mobile-browser (iOS/iPadOS Safari, Android Chrome), Linux and AMD64 runtime sub-obligations `not_applicable` (`unverified`, non-blocking under `T-010-06-02`) and defines the `knowledge-quality` release-regression basis (inherited `EPIC-006`/`008`/`011` corpora + `TASK-010-04` offline retrieval regressions + `TASK-010-05` `<= 2`-call live Codex smoke).
+Apply the [personal-tool amendment](../changes/2026-10-10-personal-tool-revision.md) and [directory-results amendment](../changes/2026-10-10-directory-results-revision.md) and the [Opus reconciliation](../changes/2026-10-11-opus-review-reconciliation.md) throughout. Early G-VIEW evidence requires pinned Wails, the selected primary browser and an actual agent-operated Aside browser on private HTTPS through TASK-001-04 before G-CONTRACT under the [2026-10-15 owner amendment](../decisions.md#owner-amendment-2026-10-15-agent-operated-private-browser-gate); Android Chrome and Safari remain later declared release targets; an unavailable required target remains blocked. Other early evidence starts with the owner's primary setup and a private second device. The initial targets in decisions P-11 and the deployment tiers remain in scope; release claims need evidence for the functionality advertised on each. Superseded threat assumptions and combinations outside the declared targets are not hidden blockers. For EPIC-010's initial macOS ARM64 personal-tool release, also apply the [2026-11-24 release baseline amendment](../decisions.md#owner-amendment-2026-11-24-selected-macos-arm64-release-baseline-for-epic-010), which marks physical second-device, mobile-browser (iOS/iPadOS Safari, Android Chrome), Linux and AMD64 runtime sub-obligations `not_applicable` (`unverified`, non-blocking under `T-010-06-02`) and defines the `knowledge-quality` release-regression basis (inherited `EPIC-006`/`008`/`011` corpora + `TASK-010-04` offline retrieval regressions + `TASK-010-05` installed Codex smoke). The original budget was two. The [bounded 2026-11-25 amendment](../decisions.md#owner-amendment-2026-11-25-bounded-epic-010-installed-smoke-retest) permits the separately recorded retest.
 
 ## Entry
 
@@ -13,6 +13,8 @@ Apply the [personal-tool amendment](../changes/2026-10-10-personal-tool-revision
 - [ ] Actual epic-handler metadata has been checked where integration is intended.
 
 ## Product and UI
+
+For EPIC-010's selected release, the physical second-device and mobile portions of the preserved checks below receive their `1-A` applicability disposition. Record actual same-host Chrome and Wails behavior separately. Read the [operator limitations](known-limitations.md) before recording support.
 
 - [ ] The current procedures for all 29 preserved inherited scenarios, X01–X20 and knowledge-quality checks pass with separate early bounded, first integrated feature and release-regression evidence; a review script's all-requirements-per-owner heuristic is not the coverage rule.
 - [ ] Desktop and browser use the same library, versions, notes and personal review state.
@@ -46,6 +48,12 @@ Apply the [personal-tool amendment](../changes/2026-10-10-personal-tool-revision
 
 ## Host access and AI
 
+The [installed smoke record](../testing/release-owner-walkthrough.md#live-smoke-outcome)
+records two historical failures and the two separately authorized saved results.
+Task06 and Validation evaluate this evidence with all four dispatches accounted for.
+
+Use the pinned Codex binary from the package manifest. Record the zero-model status readback from the selected installed LaunchAgent before the capped Task05 smoke. The earlier accepted corpora and Task04 retrieval regression retain their exact source and scope in the assembled gate.
+
 - [ ] html_js_v1 runs useful ordinary JavaScript, modules/frameworks, WASM/workers and browser-permitted network/CDNs. The generated frame cannot read host DOM/storage/tokens, invoke native Go bindings or use fabricated messages for management actions; local-byte integrity and broken-page recovery are checked. Authored Service Worker registration/replacement, safe origin reuse and same-site/cross-site storage after reload/restart/foreground follow the [G-VIEW proof](../contracts/viewer-protocol.md#focused-g-view-evidence); cross-version mixing fails.
 - [ ] Owner authentication covers private JSON, source, content and events; revoked/expired owner sessions stop protected delivery. The normative [delivery-authority checks](../contracts/authentication.md#content-delivery-authority) pass: scoped Range/retry/resume, observed closure, automatic authorized lease/restart recovery, independent download lifetime, credential placement/exposure and secret redaction. Resumable uploads remain governed by their own adoption/abandonment and persisted pins.
 - [ ] First local bootstrap, trusted-device approval, single-use pairing, safe returns and remembered bearer reload pass locally and remotely. Host-origin localStorage remembers access by default while browser storage is available; actual storage loss, explicit expiry, memory-only recovery and optional Home Screen use as a separate storage context are tested separately from normal restart, and normal owner impact confirmation handles management actions.
@@ -55,6 +63,8 @@ Apply the [personal-tool amendment](../changes/2026-10-10-personal-tool-revision
 - [ ] Logs, exports, fixture data and diagnostic artifacts contain no secret/private-source leakage.
 
 ## Packaging and sign-off
+
+Use the [owner walkthrough worksheet](../testing/release-owner-walkthrough.md) to capture actual hands-on UAT or the owner's explicit fallback review/signoff. The UAT decision belongs to Task05. The complete release candidate and Epic closeout receive their later assessment and overall decision separately.
 
 - [ ] Headless installation requires neither Wails nor a GUI session or production development server.
 - [ ] Desktop quit/crash cannot stop the daemon; explicit service control behaves separately.

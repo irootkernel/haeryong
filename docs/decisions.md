@@ -268,3 +268,16 @@ define planning and qualification boundaries only. They implement no product
 code, activate neither `EPIC-010` nor `TASK-010-01`, change no `planned`
 status, start no daemon or provider call, install no OS service, and grant no
 commit or publication authority.
+
+## Owner amendment 2026-11-25: Bounded EPIC-010 installed smoke retest
+
+After the two authorized installed-service requests failed with
+`model_not_found`, Master approved one additional cited Ask and one
+owned-skill generation on the same pinned Codex 0.164.0 Darwin ARM64
+binary and ChatGPT account. The approved retest selected
+`gpt-6.1-sol` / `high`. Across both rounds the ceiling was four
+dispatches. This bounded authorization supersedes the two-dispatch ceiling in the 2026-11-24 amendment for these exact Task05 requests. The initial failures remain in the accounting. The approval
+also covered one permanent renderer origin for each of the two exact
+immutable Mulgae and Gaori fixture versions. The [installed walkthrough](testing/release-owner-walkthrough.md#live-smoke-outcome)
+records the observed dispositions and cleanup. The approval applies only
+to TASK-010-05; TASK-010-06 and Validation remain offline.

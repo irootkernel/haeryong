@@ -1,6 +1,6 @@
 # Deployment and local/remote operation
 
-**Planning runbook:** The initial foreground lifecycle and protected local-control subset is implemented by [TASK-002-01](../testing/profile-lifecycle.md). [TASK-002-02](../testing/storage-foundation.md) implements storage preparation and its fail-closed recovery boundary. TASK-002-03 adds current owner/browser sessions and the trusted connect shell. TASK-002-04 runs the durable upload-seal/import worker on that same daemon and listener. Shutdown drains request handlers and worker activity before closing storage or releasing the profile writer lock. TASK-007-01 adds controlled private browser ingress and endpoint doctor. TASK-010-01 owns the macOS user service and distribution pipeline. The [executed fixture experiment](#executed-authentication-and-private-ingress-experiment) separately records its temporary listener and private foreground proxy; it does not establish a production installation.
+For initial installation and everyday use, start with the [operator guide](../user/operator-guide.md). This document covers configuration, service recovery and private ingress. The [selected distribution](#macos-arm64-distribution) includes a per-user LaunchAgent and a matching Wails companion. Shutdown drains request handlers and worker activity before releasing the profile writer lock. The [installed release qualification](../testing/installed-reader-qualification.md) records the matching package, host and private Reader results. The earlier [foreground fixture](#executed-authentication-and-private-ingress-experiment) retains its own environment and experiment scope.
 
 ## Support tiers
 
@@ -15,7 +15,7 @@ Minimum versions and binary hashes are evidence recorded by TASK-001-02 and rele
 
 ## Filesystem and install
 
-Use user-owned profile directories; proposed macOS base `~/Library/Application Support/Haeryong/profiles/`, Linux data base under the appropriate user data directory. The owner may choose another supported local path or available local external volume. Keep DB, immutable content, staging, locks and runtime discovery separate. The live DB/WAL belongs on supported local storage, not a network share or a background synchronization folder. Copy coherent completed backups when synchronizing storage.
+Use a user-owned profile and supported local filesystem. On macOS, choose the default profile location or select a specific local path with `--data-dir`. A supported available local volume can be selected explicitly. Keep DB, immutable content, staging, locks and runtime discovery separate. Store the live DB/WAL on local storage. Synchronize only coherent completed backup sets.
 
 Fail clearly if a configured volume is unavailable; do not initialize an empty substitute at its mount point. The [macOS ARM64 distribution](#macos-arm64-distribution) packages compiled web assets with the headless CLI/daemon and provides a separate matching Wails companion. The bundled UI runs without a development server. Closing Wails leaves the daemon running. Stop is a separate operation. Port 9270 needs no root service.
 
