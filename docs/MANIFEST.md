@@ -4,11 +4,11 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 224 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 225 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
-| `README.md` | 71854 | `ef659176e3d313ec1ca954327ef2674a80b40115cb90456676144f1f194eea22` |
+| `README.md` | 72550 | `de8e139fffc3087665ba0a3c2d288969c531a56a074fd1bbd86d5357bf5b9246` |
 | `REVIEW-GUIDE.md` | 10105 | `8035dd9c431b7e6abc7adde3b2ae7824df2a97df3ef7b3ca7ce020e3cb0094ad` |
 | `adr/ADR-001.md` | 3239 | `02f3818c7843969ca3aa081fb252983d92f886904383d84d331a49eca57f9987` |
 | `adr/ADR-002.md` | 2987 | `2128dae47cc03f55000633c89bc4e4d06419c91a414230a45fd7e45e8bac759b` |
@@ -131,7 +131,7 @@ This inventory covers 224 other files: all Markdown documents and Python documen
 | `tasks/EPIC-009/TASK-009-05.md` | 2784 | `08e2707b7b88199665be450c5ecedeb23dba8490d20eefdb1676f3b9af0c9cb0` |
 | `tasks/EPIC-009/TASK-009-06.md` | 3608 | `709a256bcb7f646fe9fc59278652d2c8331fa41324f711a3e3251d18f00a7d28` |
 | `tasks/EPIC-010/TASK-010-01.md` | 3958 | `13e36f525068f388d4681ede14ddce699e609b925e6f7f7bd567d57daa395749` |
-| `tasks/EPIC-010/TASK-010-02.md` | 2840 | `1ecd54a30094be228c98b3243dd1212916dc1c3d60cf4cd31e5c5001386ada82` |
+| `tasks/EPIC-010/TASK-010-02.md` | 2921 | `0bcbcab34de4a1a03cba8df85ed3a51c33a91cfd84b51bdad102dd1c50b849c6` |
 | `tasks/EPIC-010/TASK-010-03.md` | 3216 | `4a56c3f1bd79c5341e7d8c987649a067fb94ac5c53e6ed9e4b7f3d1c3b50d368` |
 | `tasks/EPIC-010/TASK-010-04.md` | 3393 | `c7fcfcf70df859d36ae90194e78ee201d67d9bc89420bd6f426cbe9858c39827` |
 | `tasks/EPIC-010/TASK-010-05.md` | 2306 | `ee5ddbfa54f60cfee1a0ae07d7a33b54900b24a5b40cb99ae57fe41725f4e543` |
@@ -202,6 +202,7 @@ This inventory covers 224 other files: all Markdown documents and Python documen
 | `testing/query-cli-configuration.md` | 20978 | `09a13636c3a51570b02814fac2eab7b24f16f9f4647ee3348e7128e77454a925` |
 | `testing/reader-viewer.md` | 26781 | `6bd43d9e43d770c6ffedc74857073cd069604b9ae4822bcbe951197fc72746c4` |
 | `testing/region-freshness.md` | 34725 | `50bf81c34a6ec914dd03c1b50b48a093e486bb0d94d7a0edaaa3b3b1274f7d95` |
+| `testing/release-recovery-qualification.md` | 21975 | `0252760d93f7b4ca63598bb858a1754681ac36986a57456b6abdbd4ca9abb71f` |
 | `testing/responsive-cross-client-gate.md` | 16582 | `b54fe0282c0d307a234572e5a62512757a8eb3e948002ec05c13e6f175d55091` |
 | `testing/result-transfer.md` | 11464 | `680ab5bcd81f6314231c1189221050ad410398c42d43ec54925d2dc1bc34d2d7` |
 | `testing/retention-execution.md` | 31328 | `e30b45697607be128c4e5e53c7436415edea08983a131018679f8b77fdb9dc05` |

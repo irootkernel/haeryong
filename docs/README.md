@@ -773,3 +773,14 @@ clean packaging checks passed. The independent final Goal assessment
 passed, and the Coordinator accepted the bounded member delivery under Epic
 delegation. TASK-010-01 is complete and EPIC-010 is in progress. Task02 will
 consume the verified clean packages from the actual Task01 member commit.
+
+[TASK-010-02 recovery qualification](testing/release-recovery-qualification.md)
+records clean schema 29 startup, four populated forward migrations, failure
+recovery, historical backup refusal, current restore and portable output.
+The exact Task01 product and test inputs support the unchanged Common
+baseline. The current direct release-specific suites and independently
+recorded fixture results cover the Task02 scope. The independent final
+Goal assessment passed, and the Coordinator accepted the bounded member
+under Epic delegation. TASK-010-02 is complete. TASK-010-03 retains the
+verified Task01 package pair for installed native and private access
+qualification. EPIC-010 is in progress.
