@@ -190,6 +190,11 @@ def build(args):
         actual = json.loads(command([headless / "haeryong", "version", "--json"]))["data"]
         if actual["binary"] != args.version or actual["source_revision"] != source or actual["target"] != "darwin/arm64":
             raise ValueError("built artifact metadata does not match the requested source")
+        skill_source = ROOT / "skills" / "use-haeryong" / "SKILL.md"
+        if skill_source.is_symlink() or not skill_source.is_file():
+            raise ValueError("portable skill source must be a regular file")
+        if sha(skill_source) != actual["skill_sha256"]:
+            raise ValueError("embedded skill SHA-256 does not match skills/use-haeryong/SKILL.md")
         if command([companion, "--version"]).decode().strip() != args.version:
             raise ValueError("companion version does not match the requested package")
         native_modules = go_inventory(go, ROOT / "desktop", "./cmd/companion", app_env, tags="production")
@@ -205,7 +210,14 @@ def build(args):
             "xcode": command(["/usr/bin/xcodebuild", "-version"]).decode().splitlines(),
             "build_tool_observation": "Node and Xcode versions describe this build host",
             "supported_runtime": ["darwin/arm64"],
+            "ai_default_enabled": False,
+            "bundled_skill": {
+                "path": "skills/use-haeryong/SKILL.md",
+                "version": actual["skill"],
+                "sha256": actual["skill_sha256"],
+            },
             "provider_limitations": [
+                "AI features are disabled by default (ai.enabled: false); Codex is optional and only required after opt-in",
                 "Codex support requires the recorded Darwin ARM64 version and binary SHA-256",
                 "Unpinned upgrades and other host targets have no provider qualification",
             ],
@@ -220,6 +232,11 @@ def build(args):
             write_json(package / "compatibility.json", compatibility)
             inventory(package, modules, Path(go_root), version, ROOT / "frontend" / "package-lock.json")
             shutil.copyfile(ROOT / "packaging" / "INSTALL.md", package / "INSTALL.md")
+            bundled_skill = package / "skills" / "use-haeryong" / "SKILL.md"
+            bundled_skill.parent.mkdir(parents=True)
+            shutil.copyfile(skill_source, bundled_skill)
+            if sha(bundled_skill) != actual["skill_sha256"]:
+                raise ValueError("bundled skill digest mismatch")
             checksum_tree(package)
             artifacts.append(archive_tree(package, work / f"{package.name}.tar.gz"))
         if source_identity(args.candidate) != (revision, source):

@@ -1,13 +1,23 @@
 # Purpose-aware Haeryong authoring examples
 
 The one active [owned guidance](../../skills/use-haeryong/SKILL.md) is version
-**1.1.0**. Its embedded descriptor, private SHA-addressed materialization and
-`haeryong version --json` identify the same exact bytes. These examples explain
-the [AI adapter contract](../contracts/ai-adapter.md#purpose-aware-owned-guidance-and-host-contract-task-011-04);
+**1.2.0**. Its embedded descriptor, portable archive copy (bundled byte-identically
+into both macOS ARM64 release archives without modifying `~/.agents/skills/`),
+optional AI-ON private SHA-addressed materialization, and `haeryong version --json`
+identify the same exact bytes. Under the default AI-OFF release baseline
+(`features.ai == false`), external local non-AI drafting (`features.drafts`) and
+explicit direct `import --metadata` are primary, while `managed-generation` and
+`authoring generate` require `features.ai == true && features.generation == true`
+(`authoring materialize` runs no provider and has no AI-OFF gate of its own,
+operating only on a previously admitted, positively drained candidate from
+`authoring generate`).
+These examples explain the
+[AI adapter contract](../contracts/ai-adapter.md#purpose-aware-owned-guidance-and-host-contract-task-011-04);
 they are not another skill, an installation, a receipt or proof of a host
 invocation. [Verification](../testing/purpose-guidance.md) separates offline
-behavior, actual named hosts and semantic assessment. Historical v1.0.0 provider
-observations retain their original [generation evidence](../testing/generation-workflow.md).
+behavior, actual named hosts and semantic assessment for historical v1.1.0
+observations, and historical v1.0.0 provider observations retain their original
+[generation evidence](../testing/generation-workflow.md).
 
 ## Realistic purpose requests
 
@@ -55,11 +65,15 @@ ordinary relative links within the payload need no service metadata. Captured-by
 
 ## Compatible local Aquarium and standalone sequence
 
-First inspect the actual host/version/mode/tools and selected binary's current
-help/capabilities. Load the same owned skill bytes explicitly in the selected
-Aquarium handler and separately in the standalone host. A global installation
-and handler changes are not assumed. A managed app-server observation cannot
-certify either external host.
+Under default AI OFF (`features.ai == false`), this external local sequence is
+the primary workflow: it requires `features.drafts` (not `features.generation`),
+needs no Codex binary, and performs zero provider calls. First inspect the
+actual host/version/mode/tools and selected binary's current help/capabilities.
+Load the same owned skill bytes explicitly in the selected Aquarium handler and
+separately in the standalone host (both macOS ARM64 release archives bundle
+byte-identical `skills/use-haeryong/SKILL.md` verified against `skill_sha256`).
+A global installation (`~/.agents/skills/`) and handler changes are not assumed.
+A managed app-server observation cannot certify either external host.
 
 Review the artifact plan in Plan Mode, obtain explicit artifact-work approval,
 then observe the host in a mode that permits execution. Revalidate writable
@@ -70,10 +84,12 @@ changes none of these. Strict Plan Mode remains read-only; a persistence tool's
 blocks the affected assertion and Epic completion.
 
 The [local authoring contract](../contracts/local-authoring.md) owns actual
-syntax and the trusted-local-only absolute-path exception. Use protected
-`--profile NAME --data-dir PROFILE --client-dir CLIENT --credential FILE`
-selection, without `--endpoint`. Values below stand for real selections, not
-commands to run against an arbitrary profile.
+syntax and the trusted-local-only absolute-path exception. Use `--profile
+default` (or `--profile NAME`) for a standard installed profile with a
+remembered `haeryong auth connect` owner credential, or `--profile NAME
+--data-dir PROFILE --client-dir CLIENT --credential FILE` for a custom/isolated
+profile; `--endpoint` is forbidden on `authoring`. Values below stand for real
+selections, not commands to run against an arbitrary profile.
 
 1. New material uses `authoring open --project PROJECT --operation-id UUID`;
    a revision additionally selects `--document DOCUMENT`. Exact `--work` or
@@ -87,7 +103,8 @@ commands to run against an arbitrary profile.
    profile relocation.
 3. Use `authoring submit --input saved-open.json --name TITLE
    --document-purpose PURPOSE --operation-id UUID` for the requested explicit
-   classification. Omit the optional purpose for a genuinely omitted value;
+   classification (`plan`, `result_report`, `decision_request`, `investigation`,
+   or `explanation`). Omit the optional purpose for a genuinely omitted value;
    normal revisions inherit the selected base. Preserve the original operation
    key through response loss and reconcile before rereading altered bytes.
 4. Read the exact receipt and ordinary saved draft inventory/files. Save the
@@ -103,9 +120,13 @@ commands to run against an arbitrary profile.
    Re-read the updated candidate and explicitly refresh/reconcile the authoring
    selection before further work. Never invent `authoring submit --metadata`
    or require metadata for ordinary files.
-6. Inspect the candidate under current authority. Only a separate explicit
-   Publish action may create the immutable public version and first document
-   association. No personal Review or owner acceptance is implied.
+6. Return exact receipt-backed handoff details: for an unpublished draft, give
+   the `draft_id` and `http://127.0.0.1:9270/library` (or the configured
+   endpoint) → **`초안`** for isolated preview, replace, reject, or explicit
+   Publish. Only a separate explicit Publish action may create the immutable
+   public version and first document association; return `document_id`,
+   `version_id`, and `http://127.0.0.1:9270/documents/<document_id>/versions/<version_id>`
+   after verified publication. No personal Review or owner acceptance is implied.
 
 No new provider Execute occurs for this external direct-tree Submit. Stale
 lease/base/tree/profile generation or unavailable authority retains the exact
@@ -115,26 +136,39 @@ bytes are outside coherent backup; protected restore invalidates old handles.
 
 ## Managed and remote distinctions
 
-For `consumer: managed-generation`, the supplied private output directory is
+Remote/browser callers use existing byte-stream consumers and never receive a
+daemon-local editable path. Ordinary external direct publication, only when
+expressly requested (never for a draft-only request), uses `haeryong import
+DIRECTORY --project PROJECT --new-document --metadata FILE --operation-id UUID`,
+or the exact `--document DOCUMENT --base-version VERSION` revision form, where
+the optional private JSON `--metadata FILE` sets `{"document":{"purpose":"plan"}}`
+using one of the five canonical purpose values (omit `--metadata` for an
+unclassified new document, or to inherit the base version's purpose on a
+revision). The CLI preserves separate upload/seal preparation keys
+automatically; do not substitute a new final operation after uncertain delivery.
+
+Opt-in managed AI workflows (`consumer: managed-generation` and `authoring
+generate`) are strictly gated behind `features.ai == true && features.generation == true`.
+Under default AI OFF (`features.ai == false`), `/api/v1` generation routes
+return `503 FEATURE_NOT_READY` (`details.reason: "ai_disabled"`) and
+local-control `authoring generate` returns `503 FEATURE_NOT_READY`; artifact
+authority never enables AI or installs a provider. (`authoring materialize` runs
+no provider and has no AI-OFF gate of its own, operating only on a previously
+admitted, positively drained candidate from `authoring generate`.)
+
+When `features.ai == true && features.generation == true` and the host supplies
+`consumer: managed-generation`, the supplied private output directory is
 the only candidate destination. Write the complete result there and return its
 useful page paths. The host verifies native skill discovery/input and positive
 owned drain, stores the complete ZIP, then applies the existing draft/import
 engine. Do not also run import, write a stable workspace directly or publish
 through another channel.
 
-A released issued work can separately use `authoring generate --input
-saved-selection.json --request-file generation.json` with its exact captured
-request. Explicit `authoring materialize` later requires the current saved
-selection and exact draft/revision after positive drain. This neither repeats
-Execute nor publishes.
-
-Remote/browser callers use existing byte-stream/generation consumers and never
-receive a daemon-local editable path. Ordinary external direct publication,
-when expressly requested, retains `haeryong import DIRECTORY --project PROJECT
---new-document --operation-id UUID`, or the exact `--document DOCUMENT
---base-version VERSION` revision form. Draft intent must not use a publication
-command. The CLI preserves separate upload/seal preparation keys automatically;
-do not substitute a new final operation after uncertain delivery.
+When `features.ai == true && features.generation == true`, a released issued work
+can separately use `authoring generate --input saved-selection.json
+--request-file generation.json` with its exact captured request. Explicit
+`authoring materialize` later requires the current saved selection and exact
+draft/revision after positive drain. This neither repeats Execute nor publishes.
 
 ## Files, evidence and recovery
 

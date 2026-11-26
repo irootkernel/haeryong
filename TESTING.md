@@ -170,13 +170,21 @@ never an acceptance criterion.
 
 Python leaf execution is `python3 -B -m pytest -x --strict-config --strict-markers
 -W error --haeryong-progress <private-milestones> --basetemp <new-private-path>
---junitxml=<private-report> <suite-paths>`.
+--junitxml=<private-report> <suite-paths>`, with per-layer hang-guard budgets in
+`tests/run_checks.py` of `1800s` for `pytest-unit` and `pytest-integration` and
+`10800s` for `pytest-e2e` (raised from `5400s` under the `3×` slowest-passing-duration
+hang-guard policy as the E2E suite grew to 124 cases with the offline AI-OFF
+viewer suite).
 Ambient `PYTEST_ADDOPTS` must be unset; it cannot replace a required run with
 collection-only or partial-selection behavior. The unit path is `tests/unit`; integration selects `tests/contracts` and the
 documentation-validator regression file; E2E selects `tests/e2e`. Each selected
 test has one layer marker. Empty collection, skips and xfail/xpass do not pass a
 required stage. Selected contract rows/groups must each resolve to one actual
 collected test, with source-bound JSON reports through the pytest contract hook.
+The default AI-OFF baseline enrolls `internal/application/configuration/ai_toggle_test.go`
+under `unit`, `S2AIOFF01`..`S2AIOFF04` (`cmd/haeryong/ai_off_daemon_test.go`)
+under `persistence`, and `tests/e2e/test_ai_off_viewer.py` under `e2e`; all run
+strictly offline with zero live Codex calls.
 
 ## Test Frameworks
 

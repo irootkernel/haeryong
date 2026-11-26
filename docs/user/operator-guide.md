@@ -1,19 +1,19 @@
 # Operator guide
 
-Use equivalent build versions of the macOS ARM64 executable and `Haeryong Companion.app`. Start with the
+The primary release path is the macOS ARM64 headless `haeryong` executable managed by a per-user LaunchAgent and accessed through your local browser (`http://127.0.0.1:9270`). Use equivalent build versions if you also run the bundled `Haeryong Companion.app`. Start with the
 [archive and LaunchAgent instructions](../../packaging/INSTALL.md). They cover checksum verification, stable
-binary paths, install, startup, upgrades, rollback and uninstall. The [release limitations](../operations/known-limitations.md)
+binary paths, install, startup, portable skill packaging, upgrades, rollback and uninstall. The [release limitations](../operations/known-limitations.md)
 identify which other environments and features remain outside this release.
 
 ## Connect to one library
 
 From the extracted headless package, run `./haeryong version --json` and compare the package compatibility
-manifest. Use the same `--profile` and any explicit `--data-dir` on every local service command. With that
-profile initialized, choose the provider path before install if AI is required. Run `service install`,
+manifest (`compatibility.json`). Use the same `--profile` and any explicit `--data-dir` on every local service command. Internal AI features ship disabled by default (`ai.enabled: false`), so no `--provider-binary` is needed for normal Plan/Report viewing, drafting, review or backup; supply `--provider-binary` only if you plan to opt into AI features. Run `service install`,
 `service start` and `service status` from `haeryong`. Read the configured endpoint from status or
-authenticated `haeryong doctor`. Open the configured loopback address or select the same ready
-service in the matching Companion. Look for the expected
-library. Browser Connect (`Haeryong 연결`) shows `이 장치 기억` before `연결 코드 요청`. In the
+authenticated `haeryong doctor`. Open `http://127.0.0.1:9270` (or the configured loopback address) in your local browser—this is the primary release surface. Look for the expected
+library. Browser Connect (`Haeryong 연결`) shows `이 장치 기억` before `연결 코드 요청`. Once connected, open `/settings` for the shared Settings hub (sessions, sources, retention, backup and optional AI settings).
+
+`Haeryong Companion.app` is bundled in the companion archive and connects from `http://127.0.0.1:9271`. In the
 Companion, select the ready local service and request the code once the connection check finishes.
 The Companion adopts the approved local credential without a remember checkbox. Ordinary first-device
 pairing through that native UI remains [unverified](../operations/known-limitations.md#observed-walkthrough-issues);
@@ -40,10 +40,9 @@ describe changing those overrides and what to do when the original service bindi
 
 ## Import, find and review an explanation
 
-Register the project with `haeryong projects register --name NAME --json`. To use project files with
-Ask or Generation, select its `원본` page and use `출처 설정 편집`. Confirm the source identity and read scope,
-approve the source, and explicitly allow the selected provider on it. A project default grants no
-source access by itself. Use **Import** (`가져오기`) for a complete directory or ZIP. Pick an individual HTML file
+Register the project with `haeryong projects register --name NAME --json`. To inspect source evidence or (when AI is opted in) allow provider reads, select the project's `원본` page and use `출처 설정 편집`. Confirm the source identity and read scope,
+approve the source, and—only when AI is opted in—explicitly allow the selected provider on it. A project default grants no
+source access by itself. Use **Import** (`가져오기`) for a complete directory or ZIP, optionally selecting a `document_purpose` (`plan`, `result_report`, `decision_request`, `investigation`, or `explanation`) directly in the web Import control or via CLI `--metadata`. Pick an individual HTML file
 when its other files are unneeded. A browser folder picker only sends the entries it represents. Native or CLI folder input and ZIP
 can preserve represented empty directories and links. An original result can have several HTML files and no
 `index.html` or manifest.
@@ -60,13 +59,14 @@ haeryong --profile default references list --version "$VERSION_ID" --json
 haeryong --profile default review show --version "$VERSION_ID" --json
 ```
 
-Set `document.purpose` to `explanation` in the import metadata for this purpose-filtered example. See the [metadata contract](../contracts/cli.md#document-purpose-metadata-task-011-01).
+Set `document.purpose` to `explanation` (or another canonical purpose value) in the import metadata for this purpose-filtered example. See the [metadata contract](../contracts/cli.md#document-purpose-metadata-task-011-01).
 
 In Reader, use **Files/Pages** (`페이지 및 파일`) for exact pages and original assets. Review is a separate explicit operation on
-the entire version. Notes can keep a particular page, region and captured context. Open `근거 패널` to find the Notes, Ask and Links tabs. **Revisit** is a document-level
+the entire version. Notes can keep a particular page, region and captured context. Under default AI OFF (`features.ai == false`), AI-only controls—including the Reader `Ask` tab, AI freshness badges, and the `정비` navigation item—remain hidden; `근거 패널` displays the `Evidence`, `Notes`, and `Links` tabs (and adds `Ask` once AI is enabled). **Revisit** is a document-level
 flag. Pinned references open the exact historical version and page. A revised directory gets its own immutable
-version. For profile-local editing, use the [authoring commands](../contracts/local-authoring.md), then review and
-publish the complete draft explicitly. The current purpose is visible in the resulting version and filters.
+version. For profile-local editing without enabling AI, use the [authoring commands](../contracts/local-authoring.md) (`authoring open`, direct writes, `authoring submit`, `authoring release`), then open Library → **`초안`** (`features.drafts`) to preview, replace, reject or explicitly publish the complete draft. The current purpose is visible in the resulting version and filters.
+
+Both release archives include byte-identical `skills/use-haeryong/SKILL.md` (version `1.2.0`), matching `haeryong version --json` (`skill_sha256`). Aquarium-managed hosts receive skill updates through their separate Aquarium update bundle (`dev-setup-global`); standalone users can manually inspect or copy the bundled file and verify its SHA-256 digest against `skill_sha256`. Neither packaging nor CLI/daemon operations modify `~/.agents/skills/`.
 
 ## Connect privately with Tailscale
 
@@ -84,6 +84,8 @@ owned-route removal.
 
 ## Configure Codex before AI work
 
+Internal AI features are disabled by default (`ai.enabled: false`). While AI is off, `/settings/ai` displays the AI-OFF state without probing the host provider, and `haeryong providers status` fails closed with `503 FEATURE_NOT_READY` (`ai_disabled`). To opt into AI features, first install the exact supported Codex binary on the service host and register its path with the LaunchAgent.
+
 The supported pin is Codex 0.164.0 Darwin ARM64 with SHA-256
 `d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf`. Verify `codex --version` and the
 executable digest against `compatibility.json`. Use a stable preinstalled absolute executable path for the
@@ -92,12 +94,17 @@ owning user's LaunchAgent. For an initialized profile before the first installat
 ```sh
 haeryong service install --profile default --provider-binary /absolute/path/to/codex
 haeryong service start --profile default
-haeryong providers status --profile default --json
 ```
 
 If a LaunchAgent is already installed without the intended provider path, stop and uninstall it from the
 same profile, then install it again with the path and start it. An ordinary reinstall preserves the existing
 override. Uninstall preserves the library. See [the service instructions](../../packaging/INSTALL.md).
+
+Next, opt into `ai.enabled: true` through `/settings/ai` or via the revisioned CLI flow (`haeryong config plan` followed by `haeryong config apply --confirmed`), which performs a controlled daemon restart. Once the restarted daemon is ready with AI enabled, inspect host-local provider availability before submitting AI work:
+
+```sh
+haeryong providers status --profile default --json
+```
 
 Provider status uses the owner credential, verifies current host-local availability and can report unknown quota.
 It does not start a model turn. Resolve pin, path and login concerns before submitting work. Use Sources to inspect
@@ -115,7 +122,9 @@ The [accepted agent walkthrough](../testing/release-owner-walkthrough.md#owner-u
 
 ## Maintain, copy and recover
 
-Configure schedules, policy and retention explicitly in Settings or through a revisioned `config plan` and
+AI semantic scans and the background maintenance scheduler require `ai.enabled: true`. Under default AI OFF, deterministic backlink/search index validation and rebuild (`indexes validate` / `indexes rebuild`), backup and verification, portable export, protected restore, Archive/Trash/Restore lifecycle controls, manual purge and retention execution all remain available without a provider.
+
+When AI is enabled, configure schedules, policy and retention explicitly in Settings or through a revisioned `config plan` and
 `config apply`. Manual-only maintenance and indefinite retention are the defaults. Set an explicit current scope
 before scanning. Follow schedule occurrence, actual coverage, and pause or retry through job status. The
 [maintenance evidence](../testing/unattended-operation.md) records the selected behavior after restart and restore.

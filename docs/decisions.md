@@ -281,3 +281,68 @@ also covered one permanent renderer origin for each of the two exact
 immutable Mulgae and Gaori fixture versions. The [installed walkthrough](testing/release-owner-walkthrough.md#live-smoke-outcome)
 records the observed dispositions and cleanup. The approval applies only
 to TASK-010-05; TASK-010-06 and Validation remain offline.
+
+## Owner amendment 2026-11-26: Release-first Plan/Report viewer baseline and default AI OFF
+
+Master approved shifting Haeryong's initial release baseline to a release-first
+Plan/Report viewer with internal AI features disabled by default, while keeping
+SQLite schema revision `29`, existing AI tables/records, and the full AI
+codebase preserved behind explicit owner opt-in. Inherited directions
+`D-01`–`D-10` remain unchanged.
+
+1. **Optional `ai.enabled` configuration, default `false` (Decision 1-A):**
+   Add optional top-level `ai: {enabled: boolean}` to schema-v1 effective
+   configuration, defaulting to `false`. Existing profiles omitting the `ai`
+   key remain valid and resolve to `false` without any SQLite schema migration
+   (schema revision `29` is preserved). Toggling `ai.enabled` is library-scoped,
+   requires owner confirmation (`requires_confirmation: true`), and triggers a
+   controlled daemon restart (`controlled_restart_required: true`) only when
+   the effective boolean changes (committing explicit `false` onto a legacy
+   omitted configuration is a no-op with no restart).
+2. **Fail-closed AI-OFF runtime with decoupled non-AI drafts (Decision 2-A):**
+   Under `ai.enabled: false`, all seven AI capability flags (`ai`, `provider`,
+   `generation`, `questions`, `scans`, `scheduler`, `management_overlays`) report
+   `false`. The daemon instantiates no provider adapter or scheduler, performs
+   zero Codex process spawns and zero SQLite scheduler queries/writes, skips
+   owned-skill materialization, and fails closed with `503 FEATURE_NOT_READY`
+   (`details.reason: "ai_disabled"`, `retryable: false`, no `Retry-After`) on
+   all `/api/v1` AI routes (and `503 FEATURE_NOT_READY` on local-control
+   `POST /local/v1/authoring` `action: "generate"`). Non-AI `features.drafts`
+   (`true`), local `authoring open/submit/release`, draft preview/replace/reject/publish,
+   `import --metadata`, search, pinned references/backlinks, deterministic index
+   validate/rebuild, Review, Notes, Revisit, lifecycle, purge, backup/export/restore,
+   and retention remain active. Existing queued or interrupted `scan` jobs
+   settle to `paused` with `ai_disabled` (and `cancelling` scans settle to
+   `cancelled`), while queued or interrupted provider jobs and saved
+   continuations settle to `paused` with their typed
+   unavailability/reconciliation reasons (`provider_unavailable`,
+   `reconciliation_required`, `saved_result_unavailable`,
+   `source_capture_unavailable`, `scan_paused`)—all with zero data loss and
+   `POST /api/v1/jobs/{id}/resume` blocked with `503 FEATURE_NOT_READY`
+   (`ai_disabled`) until AI is re-enabled.
+3. **Clean Plan/Report web viewer UX under AI OFF (Decision 3-Scope 1):**
+   Hide disabled AI navigation and controls when `features.ai == false`
+   (`정비` navigation, `설명 생성`, Reader `Ask` tab, AI freshness badges,
+   overlay sections, and AI scheduling/policy surfaces). Replace the placeholder Settings
+   route with a real `/settings` hub (`SettingsHubScreen`), remove Home
+   placeholder copy, expose a Library **`초안`** entry for non-AI drafts
+   (`features.drafts`), add optional `document_purpose` selection to web
+   `ImportControl`, and keep `/settings/ai` strictly zero-probe while AI is off
+   (providing opt-in through the normal confirmed configuration plan/commit flow).
+4. **Headless + LaunchAgent + local browser primary release path (Decision 4-A):**
+   Declare the macOS ARM64 headless `haeryong` binary managed by a per-user
+   LaunchAgent and accessed via the local browser at `http://127.0.0.1:9270` as
+   the primary release path. Keep `Haeryong Companion.app` bundled in the
+   companion archive with an explicit disclosure that initial first-device UI
+   pairing through the Companion remains unverified (pair first through Browser
+   Connect and protected local approval; typed native approval and remembered
+   attach remain exercised).
+5. **Portable bundled `use-haeryong` v1.2.0 skill without global edits (Decision 5):**
+   Upgrade `skills/use-haeryong/SKILL.md` to version `1.2.0`, prioritizing
+   default AI-OFF local drafting (`features.drafts`, `authoring`) and direct
+   `import --metadata` workflows with concrete Master handoff details, and
+   bundle byte-identical `skills/use-haeryong/SKILL.md` into both macOS ARM64
+   release archives (verified against `haeryong version --json` `skill_sha256`
+   and `SHA256SUMS`). Neither packaging, extraction, nor CLI/daemon operations
+   ever modify `~/.agents/skills/`; Aquarium-managed hosts distribute skill
+   updates separately through their own update bundle (`dev-setup-global`).

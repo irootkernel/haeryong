@@ -11,6 +11,10 @@ states current behavior and qualification limits. A permanently superseded
 saved-result continuation returns 409 INVALID_TRANSITION, not retryable service
 recovery. Authentication, current ETag and expected-generation checks retain
 precedence. Safe saved continuation queues the job; it does not dispatch again.
+Under the default AI-OFF release baseline (`ai.enabled: false`), provider and scan
+job resume instead fails closed with `503 FEATURE_NOT_READY` (`reason: "ai_disabled"`)
+before consulting `operation_receipts`; see
+[Default AI-OFF fail-closed guards and drafts decoupling](#default-ai-off-fail-closed-guards-and-drafts-decoupling-owner-amendment-2026-11-26).
 
 Provider job detail/list exposes the scoped provider_attempts summary: count,
 unknown, latest_state, reconciliation_pending and unknown_outcome_reason when
@@ -40,8 +44,8 @@ In the last column, `K` means a required Idempotency-Key; `N` means a named natu
 | Method and path | Principal / precondition | Result and semantics | Retry identity |
 | --- | --- | --- | --- |
 | GET /health/live | public, no metadata | Minimal liveness only | - |
-| GET /capabilities | authenticated | Library/API identity, runtime_generation, stream_epoch, implemented html_js_v1/multi-page loader, streaming/resumable transfers, `features.scheduler: true` and actual preview support; no secrets or artificial package/count ceilings | - |
-| GET /status | owner | Redacted service/provider/backup status, closed `scheduler` status (`{available: true, paused: boolean, reason: "recovery_hold_pending_review"\|null, last_checked_at, next_due_at, schedules, recent_coalesced, unchecked_windows}`), staging byte/count summary and pending-upload link, available actions and actionable unavailable reason | - |
+| GET /capabilities | authenticated | Library/API identity, runtime_generation, stream_epoch, implemented html_js_v1/multi-page loader, streaming/resumable transfers, `features.ai` (default `false`), decoupled `features.drafts` (`true`), `features.scheduler` (`true` only when `ai.enabled: true` and wired) and actual preview support; no secrets or artificial package/count ceilings | - |
+| GET /status | owner | Redacted service, provider (`enabled`, `available`, `reason: "ai_disabled"\|"feature_not_ready"\|"status_not_observed"`), backup and retention status, closed `scheduler` status (`available: false, paused: false, reason: "ai_disabled"\|"feature_not_ready"` when AI or scheduler is off; `{available: true, paused: boolean, reason: "recovery_hold_pending_review"\|null, last_checked_at, next_due_at, schedules, recent_coalesced, unchecked_windows}` when enabled), staging byte/count summary and pending-upload link, available actions and actionable unavailable reason | - |
 | POST /auth/pairings | bounded unauthenticated browser flow | Pending ID, display code and memory-held one-time polling secret | N |
 | GET /auth/pairings | owner or first local bootstrap | Bounded pending queue with IDs, requesting origin, creation/expiry and untrusted device labels; no polling secrets | - |
 | POST /auth/pairings/{id}/poll | polling secret in body, configured browser origin | pending/approved/rejected/expired; one approved redemption issues a revocable device bearer for the selected remembered/memory-only storage | N |
@@ -1453,3 +1457,75 @@ clock reconciliation while denying workflow/non-owner credentials (`403` / `404`
   (`{reconciled, was_paused, config_revision, reconciled_at, reconciled_by, clock_paused, disposed_runs, operation_id}`),
   and replaying identically through `operation_receipts`. See
   [retention execution evidence](../testing/retention-execution.md).
+
+## Default AI-OFF fail-closed guards and drafts decoupling (Owner amendment 2026-11-26)
+
+Under the [2026-11-26 owner amendment](../decisions.md#owner-amendment-2026-11-26-release-first-planreport-viewer-baseline-and-default-ai-off),
+internal AI routes fail closed by default (`ai.enabled: false`) while non-AI
+Plan/Report reading, drafting, review, lifecycle, backup, and retention stay
+active:
+
+- **Capabilities (`GET /api/v1/capabilities`):** `features.ai` reflects
+  effective `ai.enabled` (default `false`), while `features.drafts` is decoupled
+  and remains `true` for non-AI local authoring drafts, preview, replace,
+  reject, and publish. Under `ai.enabled: false`, all seven AI capability flags
+  (`ai`, `provider`, `generation`, `questions`, `scans`, `scheduler`,
+  `management_overlays`) report `false` (`internal/application/query/service.go`).
+- **AI-OFF `/api/v1` fail-closed `503 FEATURE_NOT_READY` matrix:** Under
+  `ai.enabled: false`, every `/api/v1` AI route below returns HTTP `503` with
+  `error.code: "FEATURE_NOT_READY"`, `error.retryable: false`,
+  `error.details.reason: "ai_disabled"`, **no `Retry-After` header**, and an
+  empty `HEAD` response body preserving `Content-Length`:
+  - Provider status: `GET`/`HEAD /api/v1/providers`
+  - Generation and AI draft retry: `POST /api/v1/generations`,
+    `POST /api/v1/drafts/{id}/retry` (while non-AI `GET`/`HEAD /api/v1/drafts`,
+    `GET`/`HEAD /api/v1/drafts/{id}`, `PATCH /api/v1/drafts/{id}`,
+    `POST /api/v1/drafts/{id}/publish`, `GET`/`HEAD /api/v1/drafts/{id}/history`,
+    `GET`/`HEAD /api/v1/drafts/{id}/files`, `GET`/`HEAD /api/v1/drafts/{id}/file`,
+    and draft render-session routes remain active under `features.drafts`)
+  - Saved Q&A: `POST`/`GET`/`HEAD /api/v1/versions/{id}/questions`,
+    `GET`/`HEAD /api/v1/questions/{id}`,
+    `GET`/`HEAD /api/v1/questions/{id}/answers`,
+    `GET`/`HEAD /api/v1/questions/{id}/text`,
+    `GET`/`HEAD /api/v1/questions/{id}/context`,
+    `GET`/`HEAD /api/v1/answers/{id}`,
+    `GET`/`HEAD /api/v1/answers/{id}/body`,
+    `GET`/`HEAD /api/v1/answers/{id}/citations/{index}/source`
+  - Scans, findings, overlays, and topic assignments: `POST /api/v1/scans`,
+    `GET`/`HEAD /api/v1/jobs/{id}/findings`,
+    `GET`/`HEAD /api/v1/jobs/{id}/maintenance-report`,
+    `GET`/`HEAD /api/v1/jobs/{id}/members`,
+    `GET`/`HEAD /api/v1/jobs/{id}/items`,
+    `POST /api/v1/findings/{id}/decisions`,
+    `POST /api/v1/overlays/{id}/undo`,
+    `GET`/`HEAD /api/v1/versions/{id}/related`,
+    `GET`/`HEAD /api/v1/topic-assignments`,
+    `PUT /api/v1/topic-assignments/{id}` (unmatched methods/paths such as
+    `GET /api/v1/topic-assignments/{id}` and `PUT /api/v1/topic-assignments`
+    remain `404 NOT_FOUND`)
+- **Local-control `POST /local/v1/authoring` distinct error shape:** On the
+  separate local-control socket, `POST /local/v1/authoring` with
+  `action: "generate"` fails closed with HTTP `503` via
+  `workflowFailure(domain.ErrFeatureNotReady)`
+  (`internal/adapters/localcontrol/authoring.go`, `workflow_grants.go`),
+  returning `{"error":{"code":"FEATURE_NOT_READY","message":"local owner workflow request not accepted"}}`
+  without `retryable` or `details.reason: "ai_disabled"`. Non-AI local authoring
+  actions (`open`, `submit`, `release`, `takeover`, `reopen`, `show`,
+  `materialize`) remain active; only `action: "generate"` is gated behind
+  `h.AuthoringGenerate` (`503 FEATURE_NOT_READY`).
+- **`POST /api/v1/jobs/{id}/resume` replay precedence under AI OFF (`S2 N-02`):**
+  When `AIDisabled == true`, after validating headers/body and owner
+  authentication, `ResumeJob` (`internal/application/auth/provider_jobs.go`)
+  inspects the target job kind and returns `503 FEATURE_NOT_READY`
+  (`retryable: false`, `details.reason: "ai_disabled"`, no `Retry-After`) for
+  provider jobs (`generation`, `question`, `maintenance`) and `scan` jobs
+  **before consulting `operation_receipts`**. Even a replayed `Idempotency-Key`
+  originally committed while AI was enabled receives `503 FEATURE_NOT_READY`
+  (`ai_disabled`) while AI remains disabled. `GET /api/v1/operations/{id}`
+  remains readable for receipt inspection, and normal `operation_receipts`
+  replay resumes once `ai.enabled: true` is re-enabled.
+- **Recovery-hold visibility priority in `GET /api/v1/status` under AI OFF:**
+  When both `ai.enabled: false` and an unreviewed `RecoveryHold` are active,
+  `status.scheduler` is masked by `{available: false, paused: false, reason: "ai_disabled", last_checked_at: null, next_due_at: null, schedules: [], recent_coalesced: [], unchecked_windows: []}`
+  (with zero SQLite scheduler queries), while `status.retention` continues to
+  report `paused: true, pause_reason: "recovery_hold_pending_review"`.

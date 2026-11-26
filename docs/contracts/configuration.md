@@ -47,6 +47,8 @@ retention:
   auto_purge_enabled: false
 source:
   default_retention: "reference_only"
+ai:
+  enabled: false
 projects: {}
 ```
 
@@ -148,7 +150,7 @@ Completed job-detail cleanup cannot remove saved answers/citations, personal rev
 
 Backup retention applies to whole coherent sets and is separate from live document/source retention and portable export. Never expire the last complete set merely because an incomplete replacement exists. Coherence, checksums and verified restoration are the baseline; encryption is an optional owner setting. Follow [backup recovery](../operations/backup-recovery.md) and the CLI export contract for snapshot and integrity semantics.
 
-Restore creates new runtime/auth/stream generations, invalidates restored sessions and workflow credentials, and pauses scheduled AI, timed purge and remote exposure for recovery reconciliation. The owner pairs once, reviews recovery status and re-enables the desired remembered configuration. `ProtectRestoredDatabase` resets both root `maintenance.schedule` and any per-project `projects.<id>.maintenance.schedule` overrides to explicit `mode: "manual"` (`cron: null`, `interval_seconds: null`) and resets persisted `maintenance_schedules` rows (`mode: "manual"`, `next_due_at: ""`, `unchecked_reason: "restored_paused"`). Because restored project overrides become explicit manual overrides, after the owner reviews the recovery hold and re-enables the library schedule, previously overridden projects remain in `manual` mode until the owner individually re-enables each project schedule or resets it to library inheritance (`schedule: null`). While an unreviewed `RecoveryHold` is active, `GET /api/v1/status` reports `scheduler: {available: true, paused: true, reason: "recovery_hold_pending_review", next_due_at: null, ...}` and no scheduled scan is admitted. Reconcile potentially newer external work before restarting jobs; an old backup's queued state does not prove a provider call never occurred.
+Restore creates new runtime/auth/stream generations, invalidates restored sessions and workflow credentials, and pauses scheduled AI, timed purge and remote exposure for recovery reconciliation. The owner pairs once, reviews recovery status and re-enables the desired remembered configuration. `ProtectRestoredDatabase` resets both root `maintenance.schedule` and any per-project `projects.<id>.maintenance.schedule` overrides to explicit `mode: "manual"` (`cron: null`, `interval_seconds: null`) and resets persisted `maintenance_schedules` rows (`mode: "manual"`, `next_due_at: ""`, `unchecked_reason: "restored_paused"`). Because restored project overrides become explicit manual overrides, after the owner reviews the recovery hold and re-enables the library schedule, previously overridden projects remain in `manual` mode until the owner individually re-enables each project schedule or resets it to library inheritance (`schedule: null`). While an unreviewed `RecoveryHold` is active, `GET /api/v1/status` reports `scheduler: {available: true, paused: true, reason: "recovery_hold_pending_review", next_due_at: null, ...}` when `ai.enabled: true` and the scheduler is wired; under `ai.enabled: false`, `scheduler` is instead masked by `{available: false, paused: false, reason: "ai_disabled", last_checked_at: null, next_due_at: null, schedules: [], recent_coalesced: [], unchecked_windows: []}` (with zero SQLite scheduler queries) while `retention` continues to surface `paused: true, pause_reason: "recovery_hold_pending_review"` (`internal/application/retention/eligibility.go`). No scheduled scan is admitted while an unreviewed hold or AI-OFF state is active. Reconcile potentially newer external work before restarting jobs; an old backup's queued state does not prove a provider call never occurred.
 
 ## Current authority and runtime effects (TASK-002-05)
 
@@ -429,3 +431,62 @@ authority tier:
   automatic retention (`clock_anomaly_paused = 1`) until the owner explicitly
   verifies the host clock and confirms `POST /api/v1/retention/reconcile-clock`.
   See [retention execution evidence](../testing/retention-execution.md).
+
+## Optional AI subsystem toggle (Owner amendment 2026-11-26)
+
+Under the [2026-11-26 owner amendment](../decisions.md#owner-amendment-2026-11-26-release-first-planreport-viewer-baseline-and-default-ai-off),
+schema-v1 configuration adds an optional top-level `ai` object without changing
+SQLite schema revision `29` or removing persisted AI records:
+
+- **Schema and legacy compatibility (`$defs.config.properties.ai`):** Closed
+  object `{enabled: boolean}` (`additionalProperties: false`), defaulting to
+  `{"enabled": false}` in `internal/application/storage/defaults.json` and
+  `tests/contracts/config-default.json`. Existing/legacy configurations that
+  omit `ai` remain valid in strict JSON and YAML and resolve to
+  `AIEnabled(cfg) == false` without storage migration. `ai` is library-scoped
+  only (not a per-project override). Submitting an empty patch `{ai: {}}`
+  preserves the current `ai.enabled` value when `ai` is already present, while
+  merging `{ai: {}}` onto a legacy configuration omitting `ai` fails
+  validation (`400 INVALID_REQUEST`, `/ai/enabled`).
+- **Toggle detection, confirmation and restart (`aiChanged`):**
+  `configuration.Service.Plan` evaluates `aiChanged := AIEnabled(old) != AIEnabled(next)`.
+  Committing explicit `ai.enabled: false` onto a legacy omitted configuration
+  yields `aiChanged == false` and requires neither confirmation nor a daemon
+  restart from AI. Toggling `ai.enabled` (`false -> true` or `true -> false`)
+  sets `impact.controlled_restart_required: true` and
+  `impact.requires_confirmation: true`.
+- **Plan impact projections (`impact.ai` and `impact.maintenance_schedule`):**
+  Every configuration plan populates `impact.ai: {enabled: boolean, changed: boolean}`
+  (where `enabled` is `AIEnabled(next)`). `impact.maintenance_schedule` uses the
+  closed two-branch `oneOf` shape (`tests/contracts/schema.json`):
+  - When `AIEnabled(next) == false`, it projects
+    `{effective_timing, scheduler_available: false, reason: "ai_disabled"}` even
+    if runtime `SchedulerAvailable` is true.
+  - When `AIEnabled(next) == true` and (`!runtimeAIEnabled || runtimeSchedulerAvailable`),
+    it projects `{effective_timing, scheduler_available: true, reason: null}`
+    (reflecting post-restart availability on `false -> true`).
+  - When `AIEnabled(next) == true`, `runtimeAIEnabled == true`, and
+    `!runtimeSchedulerAvailable`, it projects
+    `{effective_timing, scheduler_available: false, reason: "feature_not_ready"}`.
+- **`GET /api/v1/status` fail-closed precedence (`provider` and `scheduler`):**
+  In `internal/adapters/http/configuration/handler.go` and
+  `internal/application/configuration/service.go`:
+  - When runtime `AIEnabled == false`, `status.provider` always reports
+    `{enabled: false, available: false, reason: "ai_disabled", generation_available: false, question_available: false}`
+    and `status.scheduler` always reports
+    `{available: false, paused: false, reason: "ai_disabled", last_checked_at: null, next_due_at: null, schedules: [], recent_coalesced: [], unchecked_windows: []}`
+    with zero host provider probes and zero SQLite scheduler queries—even if
+    internal transport/generation/question/scheduler flags are set or an
+    unreviewed `RecoveryHold` is active (`status.retention` continues to expose
+    `paused: true, pause_reason: "recovery_hold_pending_review"`).
+  - When runtime `AIEnabled == true` without wired transport or scheduler,
+    `status.provider` reports
+    `{enabled: true, available: false, reason: "feature_not_ready", generation_available: false, question_available: false}`
+    and `status.scheduler` reports
+    `{available: false, paused: false, reason: "feature_not_ready", ...}`
+    (zero SQLite scheduler queries).
+  - When runtime `AIEnabled == true` with wired transport, `status.provider`
+    reports `{enabled: true, transport_available: true, available: null, reason: "status_not_observed", status_url: "/api/v1/providers", generation_available, question_available}`
+    without probing host Codex; when `SchedulerAvailable == true`,
+    `status.scheduler` delegates to SQLite and exposes
+    `{available: true, paused, reason: "recovery_hold_pending_review" | null, ...}`.

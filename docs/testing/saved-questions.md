@@ -65,8 +65,14 @@ paid request. Frame state/select/ready traffic cannot Submit or change Review.
   handles do not let equivalent uncertain intent evade its fence. The protocol
   peer is controlled and is not a personal native client or real provider call.
 - T5QAUTH01 and real outbox controls distinguish current owner, foreign/missing,
-  hidden-version and storage-error event handling. T5QSTATUS01 distinguishes
-  composed feature support from unknown account readiness without a probe.
+  hidden-version and storage-error event handling. T5QSTATUS01
+  (`internal/adapters/http/configuration/status_test.go`) verifies zero-probe,
+  zero-SQLite-scheduler-query `GET /api/v1/status` across default AI-disabled
+  (`ai_disabled`), fail-closed `!AIEnabled` override precedence, AI-enabled
+  without transport/scheduler (`feature_not_ready` with suppressed
+  generation/question flags), AI-enabled with transport (`status_not_observed`),
+  and SQLite scheduler delegation when both `AIEnabled` and
+  `SchedulerAvailable` are true.
 - T5QCLI01 through T5QCLI03 use a disposable normal owner/profile/authenticated
   service, real uploads/context and controlled provider settlement. Exact replay
   survives local request removal; unknown/output failure retains original K;

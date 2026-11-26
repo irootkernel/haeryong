@@ -7,12 +7,14 @@ contents. The compatibility manifest identifies the tested Go, Wails, package,
 provider, SQLite and API versions. These archives have no Developer ID signing
 or notarization. Gatekeeper behavior on other machines is unverified.
 
+The primary release path is the headless `haeryong` binary managed by a per-user
+LaunchAgent and accessed from your local browser at `http://127.0.0.1:9270`.
 Keep the headless executable at a stable path owned by your user. Initialize a
 new library explicitly before installing its service. Use the same profile and
 any explicit data directory on every command.
 
 ```sh
-# From the extracted headless archive.
+# Primary path: from the extracted headless archive.
 HAERYONG_BIN=./haeryong
 # In the companion archive, use this path instead.
 # HAERYONG_BIN='./Haeryong Companion.app/Contents/MacOS/haeryong'
@@ -35,15 +37,24 @@ bounded interval. They did not exercise a separate no-GUI user session or
 another login. If a required external volume was unavailable, make it
 available and explicitly retry `service start` in the owning login session.
 
-The browser opens the daemon at `http://127.0.0.1:9270` by default. Start the
-matching `Haeryong Companion.app` to connect to that library from its own
-fixed app origin, `http://127.0.0.1:9271`. Use the browser's Connect screen or
-the companion's first-connection screen and select the verified daemon. Follow
-the owner bootstrap or pairing approval shown there. Confirm the library
-identity before remembering the device. A configured Tailscale connection
-uses the owner's separate HTTPS origin and its own first pairing. Automatic
-purge and private exposure are off by default and maintenance starts in manual
-mode. Quitting the companion leaves the service running.
+Open `http://127.0.0.1:9270` in your local browser (or the configured listener
+port) and complete first-device pairing on the browser's Connect screen against
+the verified daemon, confirming the library identity before remembering the
+device. A configured Tailscale connection uses the owner's separate trusted
+HTTPS management origin, its own first pairing, and a manual per-version
+`network.renderer_mappings` entry with a matching private Serve origin. AI
+features (`ai.enabled: false`), automatic purge, and private exposure are off
+by default, and maintenance starts in manual mode. No Codex executable is
+required for Plan/Report viewing, local drafting, review, notes, search, or
+backup.
+
+`Haeryong Companion.app` is bundled alongside the headless executable in the
+companion archive and connects from its fixed app origin,
+`http://127.0.0.1:9271`. Initial first-device pairing through the Companion UI
+is unverified; pair first through Browser Connect at `http://127.0.0.1:9270`
+and protected local approval (the typed native approval flow and remembered
+Companion attach were exercised). Quitting the companion leaves the service
+running.
 
 The companion's explicit Start action runs its detached sibling `haeryong`
 with `daemon run` outside launchd management. It uses the companion's selected
@@ -55,12 +66,31 @@ The companion's `Contents/MacOS/haeryong-companion --version` and the
 compatibility manifest report the full package identifier, including
 prereleases. macOS bundle version fields use the numeric part.
 
-For AI features, install the exact supported Codex executable separately at a
-stable absolute path readable by the owner. Check `codex --version` and
+## Portable agent skill (`skills/use-haeryong/SKILL.md`)
+
+Both the headless and companion archives include byte-identical
+`skills/use-haeryong/SKILL.md` (version `1.2.0`), covered by `SHA256SUMS` and
+matching `haeryong version --json` (`skill` and `skill_sha256`) and
+`compatibility.json` (`bundled_skill`). Aquarium-managed environments receive
+skill updates through the separate Aquarium update bundle (`dev-setup-global`).
+Standalone users can manually inspect or copy the bundled
+`skills/use-haeryong/SKILL.md` and check its digest against `haeryong version
+--json` `skill_sha256`. Neither archive extraction nor `init`, `service
+install`, or `service start` ever modifies `~/.agents/skills/`.
+
+## Optional AI features (off by default)
+
+AI features are disabled by default (`ai.enabled: false`). To opt in, install
+the exact supported Darwin ARM64 Codex executable separately at a stable
+absolute path readable by the owner. Check `codex --version` and
 `shasum -a 256 /absolute/path/to/codex` against `compatibility.json`. Pass that
-absolute path at the first installation with `service install
---provider-binary /absolute/path/to/codex`. The installed service checks the
-pin on use.
+absolute path at installation with `service install --provider-binary
+/absolute/path/to/codex` (if a LaunchAgent is already installed without it,
+stop and uninstall it first, then install again with `--provider-binary` and
+start it). Then enable `ai.enabled: true` through `/settings/ai` or
+`haeryong config plan` followed by `haeryong config apply --confirmed`, which
+performs a controlled daemon restart. The installed service checks the provider
+pin on use only after AI is enabled.
 
 Leave `--port` off the install command to use the profile's current
 configured listener. If supplied, the override stays in the LaunchAgent and
