@@ -263,11 +263,11 @@ precedent](epics/EPIC-007.md#canonical-outcomes)):
    `TASK-010-05` `<= 2`-call live Codex smoke on the installed `launchd`
    release build.
 
-This amendment and the [EPIC-010 execution dossier](todo/TODO-EPIC-010-execution.md)
-define planning and qualification boundaries only. They implement no product
-code, activate neither `EPIC-010` nor `TASK-010-01`, change no `planned`
-status, start no daemon or provider call, install no OS service, and grant no
-commit or publication authority.
+This amendment and the then-current execution dossier defined planning and
+qualification boundaries only. At adoption, product implementation, activation,
+provider calls, installation, commits and publication retained their separate
+authority. The [EPIC-010 Canonical Outcomes](epics/EPIC-010.md#canonical-outcomes)
+preserve the adopted dossier's durable outcome map.
 
 ## Owner amendment 2026-11-25: Bounded EPIC-010 installed smoke retest
 

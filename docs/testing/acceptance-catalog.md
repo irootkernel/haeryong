@@ -379,7 +379,7 @@ D-09 makes one selected result directory, with any number of HTML pages and supp
 The [EPIC-010 selected regression matrix](epic-010-release-gate.md#inherited-scenario-evidence)
 records the release-scope result of all 29 inherited scenarios. It links original feature
 evidence and exact current regression or unchanged-input applicability for each row.
-Historical status fields above retain their original feature-owner scope.
+The release matrix and [Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes) carry the qualified, accepted macOS ARM64 release scope. Historical status fields above retain their original feature-owner scope.
 
 EPIC-001 closes only after G-STACK, G-AUTH, G-VIEW, G-AI, G-VALUE and G-CONTRACT pass. TASK-001-07 evaluates real generated explanations on existing spike harnesses; it does not replace later full persistence, source integration or remote implementation.
 

@@ -119,7 +119,7 @@ The supplemental catalog's first-proof diagnostics describe scoped responsibilit
 The [EPIC-010 selected release evidence](epic-010-release-gate.md) composes 29 inherited
 scenarios, X01–X20 and all six readiness gates with their original feature proof and
 applicable RC.5 regression. The selected row dispositions and exact artifact manifest
-remain scoped to the owner-amended release.
+remain scoped to the owner-amended release. The [accepted Epic closeout](../epics/EPIC-010.md#canonical-outcomes) records the exact validated commit and six-member handoff.
 
 Every requirement needs an implementation owner and reviewed evidence of its stated outcome. Do not sum task checkboxes or substitute a fixture for a required real provider/browser/WebView result. Source/semantic scope and sample limitations remain visible under [knowledge quality](knowledge-quality.md).
 

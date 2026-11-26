@@ -2,7 +2,7 @@
 
 - **Epic:** [EPIC-010](../epics/EPIC-010.md)
 - **Member:** [TASK-010-06](../tasks/EPIC-010/TASK-010-06.md)
-- **Overall decision:** `not_run` pending independent Podway Validation and Master acceptance.
+- **Overall decision:** `pass` for selected local qualification, with independent Podway Validation and Master's exact closeout acceptance recorded by [EPIC-010](../epics/EPIC-010.md#canonical-outcomes).
 - **Member scope:** Delegated acceptance of the verified selected release evidence followed the selected technical review, documented local corrections and passing independent final member Goal.
 - **Reviewed candidate:** `078c40d64820da13153ac3749d580a816dd7b309`, reviewed by the selected Herdr Claude Opus 5.5/high panel on 2026-11-26. The exact local corrections have their own verification.
 - **Scope:** macOS ARM64, matching headless and Wails Companion, and same-host private Chrome through Tailscale Serve.
@@ -25,7 +25,7 @@ See the [walkthrough](release-owner-walkthrough.md#owner-uat-disposition) and [k
 | TASK-010-03 | `c5774718bd91fb14c02e87fa8e162853760ac614` | [Installed Reader](installed-reader-qualification.md) |
 | TASK-010-04 | `4122e5571cf6793339a454203d8b07d7801c742b` | [Performance and retrieval](release-performance-qualification.md) |
 | TASK-010-05 | `682a7bae919354bfcb7c4931a4c9256566f6cb77` | [Operator walkthrough](release-owner-walkthrough.md) |
-| TASK-010-06 | Verified assembled member | This gate record and the directly executed X05 matrix |
+| TASK-010-06 | `9abc727c0e8a96eea26fa8cf4cfa83f8081f05dd` | This gate record and the directly executed X05 matrix |
 
 ## Frozen release artifacts
 
@@ -206,3 +206,17 @@ feature-owner observations.
 
 Podway Validation owns the independent whole-Epic decision after all exact member commits. Master
 overall acceptance follows that assessment. This member records no publication or environment change.
+
+## Independent whole-Epic Validation
+
+The independent full audit reconciled the six ordered exact commits, their
+18 original assertions, the selected scenario and readiness matrix, the
+package/installation/recovery scope, and unchanged applicable Common inputs.
+It recorded zero new blocking, eligible Low, or confirmation-needed gaps.
+
+An independent Herdr Claude Opus 5.5/high static review of the exact six-member range completed with four specialist reports. Subsequent verified documentation-only corrections clarified browser enrollment and restart limits, the local CLI refusal, and exact artifact and recovery evidence. [DF-11](../deferred-feedback/README.md#df-11-reader-evidence-smoke-checks-should-identify-warning-behavior) tracks an independent manual smoke-check improvement. The earlier advisory report precedes the local corrections.
+
+The independent final assessment passed all six original Validation criteria
+on exact committed `ee2f26fadbf348078fccce0e9eefc37096d5c5ae`. Master accepted the
+exact documentation closeout separately. The local release handoff leaves
+publishing and environment changes outside this result.

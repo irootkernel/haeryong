@@ -771,8 +771,8 @@ comparison after the third review. Four isolated package fixtures confirmed
 the conflict and upgrade cases. Exact RC 5 Common, scratch-directory and
 clean packaging checks passed. The independent final Goal assessment
 passed, and the Coordinator accepted the bounded member delivery under Epic
-delegation. TASK-010-01 is complete and EPIC-010 is in progress. Task02 will
-consume the verified clean packages from the actual Task01 member commit.
+delegation. At that Task01 checkpoint, EPIC-010 was in progress. Task02
+subsequently used the verified clean packages from the Task01 member commit.
 
 [TASK-010-02 recovery qualification](testing/release-recovery-qualification.md)
 records clean schema 29 startup, four populated forward migrations, failure
@@ -781,9 +781,9 @@ The exact Task01 product and test inputs support the unchanged Common
 baseline. The current direct release-specific suites and independently
 recorded fixture results cover the Task02 scope. The independent final
 Goal assessment passed, and the Coordinator accepted the bounded member
-under Epic delegation. TASK-010-02 is complete. TASK-010-03 retains the
-verified Task01 package pair for installed native and private access
-qualification. EPIC-010 is in progress.
+under Epic delegation. At that Task02 checkpoint, EPIC-010 was in progress.
+TASK-010-03 subsequently used the verified Task01 package pair for installed
+native and private access qualification.
 
 [Installed host and Reader qualification](testing/installed-reader-qualification.md)
 records the selected RC.5 macOS ARM64 companion, local and private Chrome,
@@ -801,3 +801,13 @@ context transfer. The selected resource drills record actual recovery limits.
 TASK-010-04 is complete under delegated member acceptance after the scoped
 Herdr corrections and independent final Goal assessment. TASK-010-05 owns the
 operator documentation and installed owner walkthrough.
+
+
+## EPIC-010 selected release closeout
+
+[EPIC-010 Canonical Outcomes](epics/EPIC-010.md#canonical-outcomes) preserve the
+six completed member handoffs and the accepted selected macOS ARM64 release.
+The [release gate and manifest](testing/epic-010-release-gate.md) index exact
+RC.5 artifacts, operator walkthrough and recovery evidence, independent
+Validation, and retained observed limits. The closeout records local
+qualification and the overall Master decision.
