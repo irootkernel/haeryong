@@ -391,6 +391,39 @@ def test_scan_request_accepted_report_and_findings_page_shapes():
         "recent_coalesced": [],
         "unchecked_windows": [],
     })
+    for disabled_reason in ("ai_disabled", "feature_not_ready"):
+        c.validate("status_scheduler", {
+            "available": False,
+            "paused": False,
+            "reason": disabled_reason,
+            "last_checked_at": None,
+            "next_due_at": None,
+            "schedules": [],
+            "recent_coalesced": [],
+            "unchecked_windows": [],
+        })
+    base_sched_off = {
+        "available": False,
+        "paused": False,
+        "reason": "ai_disabled",
+        "last_checked_at": None,
+        "next_due_at": None,
+        "schedules": [],
+        "recent_coalesced": [],
+        "unchecked_windows": [],
+    }
+    for bad_sched in (
+        {**base_sched_off, "available": True, "reason": "ai_disabled"},
+        {**base_sched_off, "available": True, "reason": "feature_not_ready"},
+        {**base_sched_off, "available": False, "reason": None},
+        {**base_sched_off, "available": False, "reason": "recovery_hold_pending_review"},
+        {**base_sched_off, "available": False, "paused": True, "reason": "ai_disabled"},
+        {**base_sched_off, "available": False, "reason": "unknown_reason"},
+        {**base_sched_off, "available": "false", "reason": "ai_disabled"},
+        {**base_sched_off, "last_checked_at": "2026-11-18T00:03:05Z"},
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate("status_scheduler", bad_sched)
     c.validate("maintenance_schedule_impact", {
         "effective_timing": "future_only_recompute",
         "scheduler_available": True,
@@ -401,6 +434,42 @@ def test_scan_request_accepted_report_and_findings_page_shapes():
         "scheduler_available": True,
         "reason": None,
     })
+    for disabled_reason in ("ai_disabled", "feature_not_ready"):
+        for timing in ("future_only_recompute", "preserves_existing_basis"):
+            c.validate("maintenance_schedule_impact", {
+                "effective_timing": timing,
+                "scheduler_available": False,
+                "reason": disabled_reason,
+            })
+    for bad_sched_impact in (
+        {
+            "effective_timing": "future_only_recompute",
+            "scheduler_available": True,
+            "reason": "ai_disabled",
+        },
+        {
+            "effective_timing": "future_only_recompute",
+            "scheduler_available": True,
+            "reason": "feature_not_ready",
+        },
+        {
+            "effective_timing": "future_only_recompute",
+            "scheduler_available": False,
+            "reason": None,
+        },
+        {
+            "effective_timing": "future_only_recompute",
+            "scheduler_available": False,
+            "reason": "unknown_reason",
+        },
+        {
+            "effective_timing": "preserves_existing_basis",
+            "scheduler_available": "false",
+            "reason": "ai_disabled",
+        },
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate("maintenance_schedule_impact", bad_sched_impact)
     for bad_stage in ("structural", "semantic", "unknown"):
         with pytest.raises(c.ContractError):
             c.validate("scan_report", {**report, "stage": bad_stage})

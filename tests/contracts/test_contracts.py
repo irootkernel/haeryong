@@ -658,7 +658,28 @@ class TestContracts:
 
     def test_SUP_CONFIG_strict_modes_origins_revision_and_plan(self):
         default = json.loads(Path(__file__).with_name('config-default.json').read_text())
+        assert default['ai'] == {'enabled': False}
         c.configuration(default)
+        legacy = deepcopy(default)
+        del legacy['ai']
+        c.configuration(legacy)
+        ai_enabled = deepcopy(default)
+        ai_enabled['ai'] = {'enabled': True}
+        c.configuration(ai_enabled)
+        for bad_ai, field in [
+            (None, '/ai'),
+            ({}, '/ai/enabled'),
+            ({'enabled': 'yes'}, '/ai/enabled'),
+            ({'enabled': 1}, '/ai/enabled'),
+            ({'enabled': None}, '/ai/enabled'),
+            ({'enabled': False, 'extra': True}, '/ai/extra'),
+        ]:
+            bad = deepcopy(default)
+            bad['ai'] = bad_ai
+            self.error('INVALID_REQUEST', c.configuration, bad, field=field)
+        bad_proj_ai = deepcopy(default)
+        bad_proj_ai['projects'] = {P: {'ai': {'enabled': True}}}
+        self.error('INVALID_REQUEST', c.configuration, bad_proj_ai, field='/projects/' + P + '/ai')
         for raw in ['{"a":1,"a":2}', '{"a":NaN}']:
             self.error('INVALID_REQUEST', c.strict_json, raw)
         for raw in ['a: 1\na: 2', 'a: &a [1]\nb: *a', 'a: !!str hello', 'a: {<<: {b: 2}}']:

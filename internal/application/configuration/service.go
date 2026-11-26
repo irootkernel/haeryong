@@ -26,9 +26,12 @@ type Paths interface {
 	Canonical(string, bool) (string, error)
 }
 type Service struct {
+	AIEnabled                  bool
 	ProviderTransportAvailable bool
 	GenerationAvailable        bool
 	QuestionsAvailable         bool
+	ScansAvailable             bool
+	SchedulerAvailable         bool
 	Store                      app.Store
 	Auth                       *auth.Service
 	Paths                      Paths
@@ -500,8 +503,18 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 			permissions[p.ID] = p.PermissionsRevision
 		}
 	}
-	restart := !reflect.DeepEqual(old["network"], next["network"])
-	impact := map[string]any{"controlled_restart_required": restart, "security": "immediate", "workflow_scope": "new capture; current restrictions apply", "provider_execution": "admission_not_ready"}
+	aiChanged := AIEnabled(old) != AIEnabled(next)
+	restart := !reflect.DeepEqual(old["network"], next["network"]) || aiChanged
+	impact := map[string]any{
+		"controlled_restart_required": restart,
+		"security":                    "immediate",
+		"workflow_scope":              "new capture; current restrictions apply",
+		"provider_execution":          "admission_not_ready",
+		"ai": map[string]any{
+			"enabled": AIEnabled(next),
+			"changed": aiChanged,
+		},
+	}
 	exposure := s.exposureImpact(old, next)
 	impact["exposure"] = exposure
 	var lastVerifiedBackupAt any
@@ -511,12 +524,12 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		}
 	}
 	retImpact, retConfirm := retentionImpact(old, next, lastVerifiedBackupAt)
-	impact["maintenance_schedule"] = scheduleImpact(old, next)
+	impact["maintenance_schedule"] = scheduleImpact(old, next, s.AIEnabled, s.SchedulerAvailable)
 	impact["maintenance_policy"] = map[string]any{
 		"effective_timing": "next_job_or_phase_boundary",
 	}
 	impact["retention"] = retImpact
-	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0
+	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0 || aiChanged
 	if old, next := networkPool(old), networkPool(next); old != next {
 		// A pool fully inside 9000..9999 is preferred; any other valid
 		// choice is accepted with an explicit preference note in the plan
@@ -715,7 +728,7 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 					return e
 				}
 			}
-			restart = !reflect.DeepEqual(old["network"], next["network"])
+			restart = !reflect.DeepEqual(old["network"], next["network"]) || AIEnabled(old) != AIEnabled(next)
 			response = domain.Response{Status: 200, Body: encoded(map[string]any{"plan_id": id, "config_revision": current.Revision + 1, "impact": json.RawMessage(plan.Impact)})}
 			if e = tx.CompleteOperation(r.Key, response); e != nil {
 				return e
@@ -776,19 +789,49 @@ func extractScheduleSpec(cfg map[string]any) map[string]any {
 	return out
 }
 
-func scheduleImpact(old, next map[string]any) map[string]any {
+func scheduleImpact(old, next map[string]any, runtimeAIEnabled, runtimeSchedulerAvailable bool) map[string]any {
 	timing := "future_only_recompute"
 	if reflect.DeepEqual(extractScheduleSpec(old), extractScheduleSpec(next)) {
 		timing = "preserves_existing_basis"
 	}
+	if !AIEnabled(next) {
+		return map[string]any{
+			"effective_timing":    timing,
+			"scheduler_available": false,
+			"reason":              "ai_disabled",
+		}
+	}
+	if !runtimeAIEnabled || runtimeSchedulerAvailable {
+		return map[string]any{
+			"effective_timing":    timing,
+			"scheduler_available": true,
+			"reason":              nil,
+		}
+	}
 	return map[string]any{
 		"effective_timing":    timing,
-		"scheduler_available": true,
-		"reason":              nil,
+		"scheduler_available": false,
+		"reason":              "feature_not_ready",
 	}
 }
 
 func (s *Service) SchedulerStatus(ctx context.Context) (domain.SchedulerStatus, error) {
+	if !s.AIEnabled || !s.SchedulerAvailable {
+		reason := "ai_disabled"
+		if s.AIEnabled {
+			reason = "feature_not_ready"
+		}
+		return domain.SchedulerStatus{
+			Available:        false,
+			Paused:           false,
+			Reason:           &reason,
+			LastCheckedAt:    nil,
+			NextDueAt:        nil,
+			Schedules:        []domain.MaintenanceScheduleState{},
+			RecentCoalesced:  []domain.ScheduleTriggerReport{},
+			UncheckedWindows: []domain.ScheduleUncheckedWindow{},
+		}, nil
+	}
 	var out domain.SchedulerStatus
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		var e error

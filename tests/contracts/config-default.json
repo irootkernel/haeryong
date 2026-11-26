@@ -53,5 +53,8 @@
   "source": {
     "default_retention": "reference_only"
   },
+  "ai": {
+    "enabled": false
+  },
   "projects": {}
 }

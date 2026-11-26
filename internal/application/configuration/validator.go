@@ -377,6 +377,18 @@ func RendererPool(value map[string]any) (int, int) {
 	return base, count
 }
 
+// AIEnabled returns the effective AI subsystem toggle of a decoded
+// configuration value. Legacy profiles saved before the key existed resolve
+// safely to false without a storage migration.
+func AIEnabled(value map[string]any) bool {
+	ai, ok := value["ai"].(map[string]any)
+	if !ok {
+		return false
+	}
+	enabled, _ := ai["enabled"].(bool)
+	return enabled
+}
+
 // integerValue accepts the strict integer forms produced by Decode and
 // plain JSON decoding of defaults.
 func integerValue(v any, path string) (int, error) {

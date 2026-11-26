@@ -2432,6 +2432,18 @@
           ],
           "additionalProperties": false
         },
+        "ai": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "additionalProperties": false
+        },
         "projects": {
           "type": "object",
           "additionalProperties": {
@@ -12215,103 +12227,195 @@
       }
     },
     "status_scheduler": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "available",
-        "paused",
-        "reason",
-        "last_checked_at",
-        "next_due_at",
-        "schedules",
-        "recent_coalesced",
-        "unchecked_windows"
-      ],
-      "properties": {
-        "available": {
-          "enum": [
-            true
-          ]
-        },
-        "paused": {
-          "type": "boolean"
-        },
-        "reason": {
-          "anyOf": [
-            {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "paused",
+            "reason",
+            "last_checked_at",
+            "next_due_at",
+            "schedules",
+            "recent_coalesced",
+            "unchecked_windows"
+          ],
+          "properties": {
+            "available": {
               "enum": [
-                "recovery_hold_pending_review"
+                true
               ]
             },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "last_checked_at": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/time"
+            "paused": {
+              "type": "boolean"
             },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "next_due_at": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/time"
+            "reason": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "recovery_hold_pending_review"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
-            {
-              "type": "null"
+            "last_checked_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "next_due_at": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/time"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "schedules": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/maintenance_schedule_state"
+              }
+            },
+            "recent_coalesced": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/schedule_trigger_report"
+              }
+            },
+            "unchecked_windows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/schedule_unchecked_window"
+              }
             }
-          ]
-        },
-        "schedules": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/maintenance_schedule_state"
           }
         },
-        "recent_coalesced": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/schedule_trigger_report"
-          }
-        },
-        "unchecked_windows": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/schedule_unchecked_window"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "paused",
+            "reason",
+            "last_checked_at",
+            "next_due_at",
+            "schedules",
+            "recent_coalesced",
+            "unchecked_windows"
+          ],
+          "properties": {
+            "available": {
+              "enum": [
+                false
+              ]
+            },
+            "paused": {
+              "enum": [
+                false
+              ]
+            },
+            "reason": {
+              "enum": [
+                "ai_disabled",
+                "feature_not_ready"
+              ]
+            },
+            "last_checked_at": {
+              "type": "null"
+            },
+            "next_due_at": {
+              "type": "null"
+            },
+            "schedules": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/maintenance_schedule_state"
+              }
+            },
+            "recent_coalesced": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/schedule_trigger_report"
+              }
+            },
+            "unchecked_windows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/schedule_unchecked_window"
+              }
+            }
           }
         }
-      }
+      ]
     },
     "maintenance_schedule_impact": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "effective_timing",
-        "scheduler_available",
-        "reason"
-      ],
-      "properties": {
-        "effective_timing": {
-          "enum": [
-            "future_only_recompute",
-            "preserves_existing_basis"
-          ]
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "effective_timing",
+            "scheduler_available",
+            "reason"
+          ],
+          "properties": {
+            "effective_timing": {
+              "enum": [
+                "future_only_recompute",
+                "preserves_existing_basis"
+              ]
+            },
+            "scheduler_available": {
+              "enum": [
+                true
+              ]
+            },
+            "reason": {
+              "type": "null"
+            }
+          }
         },
-        "scheduler_available": {
-          "enum": [
-            true
-          ]
-        },
-        "reason": {
-          "type": "null"
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "effective_timing",
+            "scheduler_available",
+            "reason"
+          ],
+          "properties": {
+            "effective_timing": {
+              "enum": [
+                "future_only_recompute",
+                "preserves_existing_basis"
+              ]
+            },
+            "scheduler_available": {
+              "enum": [
+                false
+              ]
+            },
+            "reason": {
+              "enum": [
+                "ai_disabled",
+                "feature_not_ready"
+              ]
+            }
+          }
         }
-      }
+      ]
     },
     "scan_auto_apply_policy": {
       "type": "object",

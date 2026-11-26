@@ -179,9 +179,33 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			provider := map[string]any{"available": false, "reason": "feature_not_ready"}
-			if h.Core.ProviderTransportAvailable {
-				provider = map[string]any{"transport_available": true, "available": nil, "reason": "status_not_observed", "status_url": "/api/v1/providers", "generation_available": h.Core.GenerationAvailable, "question_available": h.Core.QuestionsAvailable}
+			provider := map[string]any{
+				"enabled":              false,
+				"available":            false,
+				"reason":               "ai_disabled",
+				"generation_available": false,
+				"question_available":   false,
+			}
+			if h.Core.AIEnabled {
+				if h.Core.ProviderTransportAvailable {
+					provider = map[string]any{
+						"enabled":              true,
+						"transport_available":  true,
+						"available":            nil,
+						"reason":               "status_not_observed",
+						"status_url":           "/api/v1/providers",
+						"generation_available": h.Core.GenerationAvailable,
+						"question_available":   h.Core.QuestionsAvailable,
+					}
+				} else {
+					provider = map[string]any{
+						"enabled":              true,
+						"available":            false,
+						"reason":               "feature_not_ready",
+						"generation_available": false,
+						"question_available":   false,
+					}
+				}
 			}
 			scheduler, err := h.Core.SchedulerStatus(r.Context())
 			if err != nil {

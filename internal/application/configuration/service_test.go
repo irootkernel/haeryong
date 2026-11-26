@@ -81,19 +81,66 @@ var _ = It("TestRetentionImpactAndRegisteredProjectValidation", Label("unit"), f
 		},
 	}
 	Expect(validateRegisteredProjects(oldCfg, unknownChanges, known)).To(MatchError(ContainSubstring("/projects/00000000-0000-0000-0000-000000000099: existing project required")))
-	// Schedule impact reports scheduler_available=true, reason=nil, and distinguishes preserves_existing_basis vs future_only_recompute
-	schedImpUnchanged := scheduleImpact(oldCfg, nextCfg)
-	Expect(schedImpUnchanged["scheduler_available"]).To(Equal(true))
-	Expect(schedImpUnchanged["reason"]).To(BeNil())
-	Expect(schedImpUnchanged["effective_timing"]).To(Equal("preserves_existing_basis"))
+	// Schedule impact projects honest post-apply scheduler availability and reason
+	// while distinguishing preserves_existing_basis vs future_only_recompute.
+	aiOnCfg := Merge(decodeDefault(), map[string]any{"ai": map[string]any{"enabled": true}})
+	aiOnNextCfg := Merge(nextCfg, map[string]any{"ai": map[string]any{"enabled": true}})
+	changedSchedOffCfg := decodeDefault()
+	changedSchedOffCfg["maintenance"].(map[string]any)["schedule"].(map[string]any)["mode"] = "interval"
+	changedSchedOffCfg["maintenance"].(map[string]any)["schedule"].(map[string]any)["interval_seconds"] = 300
+	changedSchedOnCfg := Merge(changedSchedOffCfg, map[string]any{"ai": map[string]any{"enabled": true}})
 
-	changedSchedCfg := decodeDefault()
-	changedSchedCfg["maintenance"].(map[string]any)["schedule"].(map[string]any)["mode"] = "interval"
-	changedSchedCfg["maintenance"].(map[string]any)["schedule"].(map[string]any)["interval_seconds"] = 300
-	schedImpChanged := scheduleImpact(oldCfg, changedSchedCfg)
-	Expect(schedImpChanged["scheduler_available"]).To(Equal(true))
-	Expect(schedImpChanged["reason"]).To(BeNil())
-	Expect(schedImpChanged["effective_timing"]).To(Equal("future_only_recompute"))
+	// Staying AI ON with scheduler enabled -> available=true, reason=nil.
+	schedImpOnUnchanged := scheduleImpact(aiOnCfg, aiOnNextCfg, true, true)
+	Expect(schedImpOnUnchanged["scheduler_available"]).To(Equal(true))
+	Expect(schedImpOnUnchanged["reason"]).To(BeNil())
+	Expect(schedImpOnUnchanged["effective_timing"]).To(Equal("preserves_existing_basis"))
+
+	schedImpOnChanged := scheduleImpact(aiOnCfg, changedSchedOnCfg, true, true)
+	Expect(schedImpOnChanged["scheduler_available"]).To(Equal(true))
+	Expect(schedImpOnChanged["reason"]).To(BeNil())
+	Expect(schedImpOnChanged["effective_timing"]).To(Equal("future_only_recompute"))
+
+	// Staying AI ON with runtime scheduler unavailable -> available=false, reason=feature_not_ready.
+	schedImpNotReadyUnchanged := scheduleImpact(aiOnCfg, aiOnNextCfg, true, false)
+	Expect(schedImpNotReadyUnchanged["scheduler_available"]).To(Equal(false))
+	Expect(schedImpNotReadyUnchanged["reason"]).To(Equal("feature_not_ready"))
+	Expect(schedImpNotReadyUnchanged["effective_timing"]).To(Equal("preserves_existing_basis"))
+
+	schedImpNotReadyChanged := scheduleImpact(aiOnCfg, changedSchedOnCfg, true, false)
+	Expect(schedImpNotReadyChanged["scheduler_available"]).To(Equal(false))
+	Expect(schedImpNotReadyChanged["reason"]).To(Equal("feature_not_ready"))
+	Expect(schedImpNotReadyChanged["effective_timing"]).To(Equal("future_only_recompute"))
+
+	// Staying AI OFF (even if runtimeSchedulerAvailable is misconfigured true) -> available=false, reason=ai_disabled.
+	for _, runtimeSched := range []bool{false, true} {
+		schedImpOffUnchanged := scheduleImpact(oldCfg, nextCfg, false, runtimeSched)
+		Expect(schedImpOffUnchanged["scheduler_available"]).To(Equal(false))
+		Expect(schedImpOffUnchanged["reason"]).To(Equal("ai_disabled"))
+		Expect(schedImpOffUnchanged["effective_timing"]).To(Equal("preserves_existing_basis"))
+
+		schedImpOffChanged := scheduleImpact(oldCfg, changedSchedOffCfg, false, runtimeSched)
+		Expect(schedImpOffChanged["scheduler_available"]).To(Equal(false))
+		Expect(schedImpOffChanged["reason"]).To(Equal("ai_disabled"))
+		Expect(schedImpOffChanged["effective_timing"]).To(Equal("future_only_recompute"))
+	}
+
+	// Toggling AI ON -> OFF projects post-restart disabled scheduler (ai_disabled).
+	schedImpOnToOff := scheduleImpact(aiOnCfg, oldCfg, true, true)
+	Expect(schedImpOnToOff["scheduler_available"]).To(Equal(false))
+	Expect(schedImpOnToOff["reason"]).To(Equal("ai_disabled"))
+	Expect(schedImpOnToOff["effective_timing"]).To(Equal("preserves_existing_basis"))
+
+	// Toggling AI OFF -> ON projects post-restart enabled scheduler (reason=nil).
+	schedImpOffToOn := scheduleImpact(oldCfg, aiOnCfg, false, false)
+	Expect(schedImpOffToOn["scheduler_available"]).To(Equal(true))
+	Expect(schedImpOffToOn["reason"]).To(BeNil())
+	Expect(schedImpOffToOn["effective_timing"]).To(Equal("preserves_existing_basis"))
+
+	schedImpOffToOnChanged := scheduleImpact(oldCfg, changedSchedOnCfg, false, false)
+	Expect(schedImpOffToOnChanged["scheduler_available"]).To(Equal(true))
+	Expect(schedImpOffToOnChanged["reason"]).To(BeNil())
+	Expect(schedImpOffToOnChanged["effective_timing"]).To(Equal("future_only_recompute"))
 
 	_ = json.Number("1")
 	_ = time.Second

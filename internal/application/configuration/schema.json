@@ -2755,6 +2755,18 @@
           ],
           "additionalProperties": false
         },
+        "ai": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "additionalProperties": false
+        },
         "projects": {
           "type": "object",
           "additionalProperties": {
