@@ -9,6 +9,7 @@ import type { ShellController } from "../../client/controller.ts";
 import { ApiError, StaleResponseError } from "../../client/types.ts";
 import type { DocumentView, FileEntryView, ListPage, ProjectView } from "../../client/types.ts";
 import { navigate, useShellRoute } from "../router.tsx";
+import { Sheet } from "../sheet.tsx";
 import { accumulateDocuments, countLabel, featureEnabled, filterFromSearch, filterToSearch, refreshLoadedDocumentPages } from "./library-data.ts";
 import type { DocumentAccumulation, LibraryFilter } from "./library-data.ts";
 import { LibrarySearch, LibrarySearchForm } from "./library-search.tsx";
@@ -16,8 +17,10 @@ import { useReviewInvalidation } from "./review-refresh.ts";
 import { searchFromURL, searchURL } from "./search-state.ts";
 import { DownloadPanel } from "./download-panel.tsx";
 import { GenerationControl } from "./generation-control.tsx";
+import { DraftControl } from "./generation-drafts.tsx";
 import { PurposeMetadata, PurposeOptions } from "./purpose-metadata.tsx";
 import { ImportControl } from "./import-control.tsx";
+import { libraryCapabilities } from "./viewer-visibility.ts";
 
 const readableVersion=(document:DocumentView,discovery:boolean)=>discovery?document.purpose_version_id??null:document.latest_version_id;
 
@@ -51,11 +54,20 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
   const [download, setDownload] = useState<{ document: DocumentView } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
  const [generationOpen,setGenerationOpen]=useState(false);
+ const [draftsOpen,setDraftsOpen]=useState(false);
  const closeGeneration=()=>{
   setGenerationOpen(false);
   requestAnimationFrame(()=>{
    if(document.activeElement!==document.body && document.activeElement!==null)return;
    const opener=document.getElementById("generation-open");
+   if(opener instanceof HTMLButtonElement && opener.isConnected && !opener.disabled && opener.getClientRects().length>0)opener.focus({preventScroll:true});
+  });
+ };
+ const closeDrafts=()=>{
+  setDraftsOpen(false);
+  requestAnimationFrame(()=>{
+   if(document.activeElement!==document.body && document.activeElement!==null)return;
+   const opener=document.getElementById("drafts-open");
    if(opener instanceof HTMLButtonElement && opener.isConnected && !opener.disabled && opener.getClientRects().length>0)opener.focus({preventScroll:true});
   });
  };
@@ -218,6 +230,8 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
     setInventory(null);
     setDownload(null);
     setImportOpen(false);
+    setGenerationOpen(false);
+    setDraftsOpen(false);
     setLoading(false);
     void loadPage(filterFromSearch(location.search), null);
     // epochRef is the guard; loadPage/filter re-derived fresh above.
@@ -284,6 +298,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
 
   const label = countLabel(accumulation);
   const features = controller.state.capabilities?.features;
+  const libCaps = libraryCapabilities(features);
   // Protected rows stay hidden while the service contract is incompatible.
   const protectedVisible = controller.state.phase !== "incompatible";
 
@@ -311,10 +326,12 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
               <option value="all">전체</option>
             </select>
           </label>
-          <button type="button" disabled={!featureEnabled(features, "questions")} title={featureEnabled(features, "questions") ? undefined : "AI 기능은 아직 제공되지 않습니다."}>
-            AI 질문
-          </button>
-          <button id="generation-open" type="button" disabled={!featureEnabled(features,"generation")} onClick={()=>setGenerationOpen(true)}>설명 생성</button>
+          {libCaps.showGeneration ? (
+            <button id="generation-open" type="button" onClick={() => setGenerationOpen(true)}>설명 생성</button>
+          ) : null}
+          {libCaps.showDrafts ? (
+            <button id="drafts-open" type="button" onClick={() => setDraftsOpen(true)}>초안</button>
+          ) : null}
           <button type="button" className="primary" onClick={() => setImportOpen(true)}>
             가져오기
           </button>
@@ -339,7 +356,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
             </p>
             {accumulation.documents.length === 0 && !loading && !error ? (
               <p className="hint" data-testid="library-empty">
-                아직 문서가 없습니다. AI 도구의 결과 폴더, ZIP 또는 단일 HTML을 가져오세요.
+                아직 문서가 없습니다. 계획, 결과 보고 등의 결과 폴더, ZIP 또는 단일 HTML을 가져오세요.
               </p>
             ) : null}
             <ul className="document-list">
@@ -349,7 +366,9 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
                     <strong>{document.title}</strong>{featureEnabled(features,"review") && document.review_state && <span> · 내 검토: {{unreviewed:"미검토",reviewing:"검토 중",reviewed:"검토 완료"}[document.review_state]}{document.updated_since_review ? " · 검토한 이후 업데이트됨" : ""}</span>}
                     {discovery?<PurposeMetadata purpose={document.document_purpose} snapshot={document.project_name_snapshot} known={!!document.purpose_version_id} currentProject={projects.find(p=>p.project_id===document.project_id)?.name} projectId={document.project_id}/>:null}
                     <span className="hint"> · 갱신 {document.updated_at}</span>
-                    <span data-testid="library-freshness"> · 소스 상태: {document.freshness ? (freshnessLabels[document.freshness.status] ?? document.freshness.status) : "미평가"}{document.freshness && ` · ${document.freshness.coverage.assessed}/${document.freshness.coverage.eligible}`}</span>
+                    {libCaps.showFreshness(Boolean(document.freshness)) ? (
+                      <span data-testid="library-freshness"> · 소스 상태: {document.freshness ? (freshnessLabels[document.freshness.status] ?? document.freshness.status) : "미평가"}{document.freshness && ` · ${document.freshness.coverage.assessed}/${document.freshness.coverage.eligible}`}</span>
+                    ) : null}
                   </div>
                   <div className="form-row">
                     {readableVersion(document,discovery) ? (
@@ -409,6 +428,15 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
         )}
       </section>
       {protectedVisible && generationOpen ? <GenerationControl key={epoch} controller={controller} projects={projects} initialProjectId={filter.projectId} onClose={closeGeneration}/> : null}
+      {protectedVisible && draftsOpen ? (
+        <Sheet open modal label="초안" openerId="drafts-open" onClose={closeDrafts} className="generation-sheet">
+          <header>
+            <h2>초안</h2>
+            <button type="button" onClick={closeDrafts}>닫기</button>
+          </header>
+          <DraftControl key={epoch} controller={controller} projects={projects} />
+        </Sheet>
+      ) : null}
       {protectedVisible && importOpen ? <ImportControl controller={controller} projects={projects} documents={accumulation.documents} onFinished={refreshPublished} onClose={() => setImportOpen(false)} /> : null}
       {protectedVisible && download && readableVersion(download.document,discovery) ? <DownloadPanel key={readableVersion(download.document,discovery)!} controller={controller} versionId={readableVersion(download.document,discovery)!} /> : null}
     </>

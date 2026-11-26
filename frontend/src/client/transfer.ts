@@ -25,7 +25,9 @@
 import type {
   DecisionResult,
   CreateUploadRequest,
+  DocumentPurpose,
   HaeryongClient,
+  ImportPublishRequest,
   ImportTargetMode,
   JobView,
   OperationView,
@@ -155,13 +157,48 @@ interface TransferJournalData {
   completeCheckpoint: UploadCheckpoint | null;
 }
 
+const VALID_DOCUMENT_PURPOSES = new Set<DocumentPurpose>([
+  "plan",
+  "result_report",
+  "decision_request",
+  "investigation",
+  "explanation",
+]);
+
+export function validDocumentPurpose(value: unknown): DocumentPurpose | undefined {
+  return typeof value === "string" && VALID_DOCUMENT_PURPOSES.has(value as DocumentPurpose)
+    ? (value as DocumentPurpose)
+    : undefined;
+}
+
+export interface PublicationJournalTarget {
+  projectId: string;
+  documentId: string | null;
+  baseVersionId: string | null;
+  documentPurpose?: DocumentPurpose;
+}
+
+/** Build a fresh-base retry target while preserving only a valid documentPurpose. */
+export function freshBaseTarget(
+  target: PublicationJournalTarget,
+  nextBaseVersionId: string | null,
+): PublicationJournalTarget {
+  const documentPurpose = validDocumentPurpose(target.documentPurpose);
+  return {
+    projectId: target.projectId,
+    documentId: target.documentId,
+    baseVersionId: nextBaseVersionId,
+    ...(documentPurpose ? { documentPurpose } : {}),
+  };
+}
+
 /** A remembered publication intent, or recovery of staging with no known intent. */
 export type ImportJournal = TransferJournalData & (
   | {
       stagingOnly: false;
       createKey: string | null;
       importKey: string;
-      target: { projectId: string; documentId: string | null; baseVersionId: string | null };
+      target: PublicationJournalTarget;
     }
   | {
       stagingOnly: true;
@@ -474,6 +511,7 @@ export class TransferEngine {
     }
     const now = new Date().toISOString();
     const createKey = crypto.randomUUID();
+    const documentPurpose = validDocumentPurpose(target.documentPurpose);
     const record: ImportJournal = {
       stagingOnly: false,
       libraryId,
@@ -482,7 +520,12 @@ export class TransferEngine {
       createKey,
       completeKey: crypto.randomUUID(),
       importKey: crypto.randomUUID(),
-      target: { projectId: target.projectId, documentId, baseVersionId },
+      target: {
+        projectId: target.projectId,
+        documentId,
+        baseVersionId,
+        ...(documentPurpose ? { documentPurpose } : {}),
+      },
       inputMode: input.mode,
       selectionName: input.selectionName,
       phase: "prepared",
@@ -837,10 +880,14 @@ export class TransferEngine {
     record.phase = "dispatching";
     this.#journal.save(record);
     this.#journal.setActive(journalAuthority(record.libraryId, record.principalId), record.importKey);
-    const request =
+    const base: ImportPublishRequest =
       record.target.documentId === null
         ? { upload_id: record.uploadId, document_id: null }
         : { upload_id: record.uploadId, document_id: record.target.documentId, base_version_id: record.target.baseVersionId };
+    const documentPurpose = validDocumentPurpose(record.target.documentPurpose);
+    const request: ImportPublishRequest = documentPurpose
+      ? { ...base, metadata: { document: { purpose: documentPurpose } } }
+      : base;
     callbacks.guard?.();
     const outcome = await this.#client.importPublish(request, record.importKey);
     if (outcome.kind === "committed") {

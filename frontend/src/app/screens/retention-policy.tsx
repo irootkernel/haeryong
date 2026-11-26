@@ -23,6 +23,7 @@ import {
   retentionPreviewSummary,
 } from "./retention-policy-state.ts";
 import type { RetentionCategory, RetentionPolicyDraft } from "./retention-policy-state.ts";
+import { otherSettingsLinks } from "./viewer-visibility.ts";
 
 const CATEGORY_LABELS: Record<RetentionCategory, string> = {
   trash: "휴지통 보관 기간 (trash)",
@@ -818,25 +819,18 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
       )}
 
       <nav aria-label="다른 설정" className="form-row">
-        {[
-          ["/settings/maintenance", "정비 일정 및 적용 정책"],
-          ["/settings/sessions", "세션 및 보안 정책"],
-          ["/settings/ai", "AI 제공자"],
-          ["/settings/projects", "프로젝트 및 소스"],
-          ["/settings/backup", "백업 및 내보내기"],
-          ["/settings/storage", "저장 공간"],
-        ].map(([path, label]) => (
+        {otherSettingsLinks(controller.state.capabilities?.features, "/settings/retention").map((item) => (
           <a
             className="action-link"
-            key={path}
-            href={path}
+            key={item.path}
+            href={item.path}
             onClick={(event) => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
-              navigate(path);
+              navigate(item.path);
             }}
           >
-            {label}
+            {item.label}
           </a>
         ))}
       </nav>

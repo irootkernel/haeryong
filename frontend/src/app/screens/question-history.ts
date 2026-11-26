@@ -14,6 +14,7 @@ export class QuestionHistory {
  subscribe(listener:()=>void){this.#listeners.add(listener);return()=>{this.#listeners.delete(listener);};}
  #set(state:QuestionHistoryState){this.state=state;for(const listener of this.#listeners)listener();}
  invalidate(){this.#era++;this.#set({version:"",phase:"idle",items:[],nextCursor:null,error:null});}
+ cancel(){this.#era++;if(this.state.phase==="loading")this.#set({...this.state,phase:"idle"});}
  async load(version:string,guard:()=>void,more=false,reader:HaeryongClient=this.client,rethrow=false){
   const previous=this.state;
   if(more&&(previous.version!==version||previous.phase!=="ready"||!previous.nextCursor))return;

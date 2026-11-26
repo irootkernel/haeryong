@@ -105,13 +105,27 @@ export interface DaemonStartOffer {
   discovery: DaemonDiscovery;
 }
 
+export interface CapabilitiesFeatures {
+  ai?: boolean;
+  drafts?: boolean;
+  provider?: boolean;
+  generation?: boolean;
+  questions?: boolean;
+  scans?: boolean;
+  scheduler?: boolean;
+  management_overlays?: boolean;
+  document_purpose?: boolean;
+  purpose_discovery?: boolean;
+  [key: string]: boolean | undefined;
+}
+
 export interface Capabilities {
   library_id: string;
   api_version: string;
   runtime_generation: string;
   stream_epoch: string;
   unfiled_project_id: string;
-  features: Record<string, boolean>;
+  features: CapabilitiesFeatures;
   /** Present only when the renderer is unavailable for this request's ingress (remote callers see the loopback construction as unreachable). */
   renderer_unavailable_reason?: string;
 }
@@ -207,12 +221,29 @@ export interface SecurityConfiguration {
   pairing_expiry_seconds?: number;
   [key: string]: unknown;
 }
+export interface AIConfiguration {
+  enabled: boolean;
+}
+export interface AIPlanImpact {
+  enabled: boolean;
+  changed: boolean;
+}
+export interface ProviderStatusSummary {
+  enabled: boolean;
+  available: boolean | null;
+  transport_available?: boolean;
+  reason: string | null;
+  status_url?: string;
+  generation_available: boolean;
+  question_available: boolean;
+}
 export interface ConfigurationView {
   config_revision: number;
   etag: string;
   configuration: {
     projects: Record<string, ProjectConfiguration>;
     security?: SecurityConfiguration;
+    ai?: AIConfiguration;
     [key: string]: unknown;
   };
 }
@@ -399,6 +430,7 @@ export interface RetentionClockReconcileResult {
 export interface ConfigurationPlanImpact {
   controlled_restart_required?: boolean;
   requires_confirmation?: boolean;
+  ai?: AIPlanImpact;
   maintenance_schedule?: MaintenanceScheduleImpact;
   maintenance_policy?: MaintenancePolicyImpact;
   retention?: RetentionPlanImpact;
@@ -699,8 +731,8 @@ export interface JobView {
 }
 
 export type ImportTargetMode =
-  | { kind: "new"; projectId: string }
-  | { kind: "existing"; projectId: string; documentId: string; baseVersionId?: string | null };
+  | { kind: "new"; projectId: string; documentPurpose?: DocumentPurpose }
+  | { kind: "existing"; projectId: string; documentId: string; baseVersionId?: string | null; documentPurpose?: DocumentPurpose };
 
 export interface ResultUploadRequest {
   purpose: "result";
@@ -738,6 +770,7 @@ export interface ImportPublishRequest {
   document_id: string | null;
   project_id?: string;
   base_version_id?: string | null;
+  metadata?: { document: { purpose: DocumentPurpose } };
 }
 
 /**

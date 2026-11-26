@@ -104,6 +104,7 @@ label.choice { display: flex; align-items: center; gap: 8px; min-height: 44px; m
 label.choice input { width: 18px; height: 18px; }
 
 .form-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.settings-hub-row { align-items: center; }
 
 .drop-zone { border: 1px dashed var(--border); border-radius: 8px; padding: 24px; text-align: center; color: var(--text-secondary); margin: 12px 0; }
 
@@ -121,6 +122,7 @@ label.choice input { width: 18px; height: 18px; }
 .device-list li:last-child { border-bottom: none; }
 .unknown-note { color: var(--warning-text); font-size: 0.875rem; }
 .placeholder-note { color: var(--text-secondary); }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
 .narrow-only { display: none; }
 @media (min-width: 768px) and (max-width: 1279px) {

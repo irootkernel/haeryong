@@ -17,6 +17,7 @@ import type { AssessmentRecord, VersionView } from "../../client/types.ts";
 import { assessmentDetailUnits, renderAssessmentText, bindRegionEvidence, compareWithOverlay, deriveCoverageSummary, regionsOfPage, toggledOpen, type MetadataState, type SuppliedEvidenceRecord, type SuppliedMetadata, type SuppliedSourceRecord } from "./evidence-view.ts";
 import { SourceQueries, type SourceQuerySnapshot } from "./source-queries.ts";
 import { useReviewInvalidation } from "./review-refresh.ts";
+import { showSourceAssessmentBlock } from "./viewer-visibility.ts";
 
 interface SourcePanelProps {
   controller: ShellController;
@@ -84,14 +85,17 @@ export function SourcePanel(props: SourcePanelProps) {
 
 function SourcePanelScope(props: SourcePanelProps) {
   const [wholeVersion, setWholeVersion] = useState(false);
-  const whole = wholeVersion || props.pagePath === null;
+  const scansEnabled = featureEnabled(props.controller.state.capabilities?.features, "scans");
+  const whole = (scansEnabled && wholeVersion) || props.pagePath === null;
   // Inspect the existing canonical version scope without closing the Reader's
   // selected page. Scope changes get their own query/late-response boundary.
   return <>
-    <div className="form-row" aria-label="평가 범위">
-      <button type="button" aria-pressed={!whole} disabled={props.pagePath === null} onClick={() => setWholeVersion(false)}>현재 페이지/영역 평가</button>
-      <button type="button" aria-pressed={whole} onClick={() => setWholeVersion(true)}>버전 전체 평가</button>
-    </div>
+    {scansEnabled && (
+      <div className="form-row" aria-label="평가 범위">
+        <button type="button" aria-pressed={!whole} disabled={props.pagePath === null} onClick={() => setWholeVersion(false)}>현재 페이지/영역 평가</button>
+        <button type="button" aria-pressed={whole} onClick={() => setWholeVersion(true)}>버전 전체 평가</button>
+      </div>
+    )}
     <SourcePanelSelection key={JSON.stringify([whole, props.versionId, props.pagePath, props.regionId, props.contextKey])} {...props} pagePath={whole ? null : props.pagePath} regionId={whole ? null : props.regionId} />
   </>;
 }
@@ -150,6 +154,10 @@ function SourcePanelSelection(props: SourcePanelProps) {
     void queries.runVerification(evidence.id, request, controller).catch((error) => setActionError(error instanceof Error ? error.message : String(error)));
   };
   const applicable = snap.assessments.applicable;
+  const hasSavedAssessments =
+    snap.assessments.history.items.length > 0 ||
+    (applicable !== null && (applicable.target_set_id !== null || applicable.status !== "not_assessed"));
+  const showAssessments = showSourceAssessmentBlock(controller.state.capabilities?.features, hasSavedAssessments);
   const coverageSummary = snap.coverage.phase === "ready" && snap.coverage.units.complete
     ? deriveCoverageSummary(snap.coverage.units.items, { targetSetId: applicable?.target_set_id ?? null, scope: queries.scope(), unitKind: applicable?.coverage.unit_kind })
     : null;
@@ -190,7 +198,7 @@ function SourcePanelSelection(props: SourcePanelProps) {
       </div>}
     </div>}
 
-    <div className="assessment-block">
+    {showAssessments && <div className="assessment-block">
       <h3>신선도 요약(선택된 대상)</h3>
       {snap.assessments.phase === "idle" && <p className="muted">아직 확인하지 않았습니다.</p>}
       {snap.assessments.phase === "loading" && <p role="status">평가 이력/요약을 확인하는 중…</p>}
@@ -209,7 +217,7 @@ function SourcePanelSelection(props: SourcePanelProps) {
         </div>
       </div>}
       {!snap.assessments.history.complete && snap.assessments.history.items.length > 0 && <p className="muted">이력 열거가 완료되지 않았습니다(커서 남음/실패) — 집계하지 않습니다.</p>}
-    </div>
+    </div>}
   </section>;
 }
 

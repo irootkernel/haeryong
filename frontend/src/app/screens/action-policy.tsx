@@ -11,6 +11,7 @@ import { resolveWriteIntent } from "../../client/source-write-intents.ts";
 import type { ConfigurationIntent } from "../../client/source-write-intents.ts";
 import { navigate } from "../router.tsx";
 import { useReviewInvalidation } from "./review-refresh.ts";
+import { otherSettingsLinks } from "./viewer-visibility.ts";
 import {
   ACTION_CATEGORIES,
   DEPTH_MODES,
@@ -367,9 +368,11 @@ export function ActionPolicySettings({
           {" · "}일시 중지: <code>{String(scheduler.paused)}</code>
           {" · "}다음 예정 실행: <code>{scheduler.next_due_at ?? "없음(manual/보류)"}</code>
           {" · "}마지막 점검: <code>{scheduler.last_checked_at ?? "미기록"}</code>.
-          {scheduler.paused
-            ? " 복원 보류(recovery_hold_pending_review) 검토 전까지 정기 일정 실행이 일시 중지됩니다. 보호 복원 시 서재 및 프로젝트 일정 재정의는 모두 수동(manual)으로 초기화되므로, 서재 일정을 다시 활성화한 뒤에도 기존 프로젝트 일정 재정의는 개별 재설정 또는 상속 복귀(schedule: null) 전까지 수동(manual) 상태로 유지됩니다."
-            : " 정기 일정은 구성된 주기/캘린더(coalesce_one)에 따라 실행되며, 보호 복원 후에는 프로젝트별 수동(manual) 재정의가 개별 재설정 또는 상속 복귀(schedule: null) 전까지 유지됩니다. 수동 정비는 언제든 실행할 수 있습니다."}
+          {scheduler.reason === "ai_disabled"
+            ? " AI 기능이 꺼져 있어 정비 스케줄러가 비활성화되었습니다. AI 기능 설정에서 켤 수 있으며 적용 시 데몬이 제어 재시작됩니다."
+            : scheduler.paused
+              ? " 복원 보류(recovery_hold_pending_review) 검토 전까지 정기 일정 실행이 일시 중지됩니다. 보호 복원 시 서재 및 프로젝트 일정 재정의는 모두 수동(manual)으로 초기화되므로, 서재 일정을 다시 활성화한 뒤에도 기존 프로젝트 일정 재정의는 개별 재설정 또는 상속 복귀(schedule: null) 전까지 수동(manual) 상태로 유지됩니다."
+              : " 정기 일정은 구성된 주기/캘린더(coalesce_one)에 따라 실행되며, 보호 복원 후에는 프로젝트별 수동(manual) 재정의가 개별 재설정 또는 상속 복귀(schedule: null) 전까지 유지됩니다. 수동 정비는 언제든 실행할 수 있습니다."}
         </p>
         {scheduler.recent_coalesced.length > 0 && (
           <div data-testid="scheduler-recent-coalesced">
@@ -962,25 +965,18 @@ export function ActionPolicySettings({
       )}
 
       <nav aria-label="다른 설정" className="form-row">
-        {[
-          ["/settings/retention", "보관 및 자동 삭제 정책"],
-          ["/settings/sessions", "세션 및 보안 정책"],
-          ["/settings/ai", "AI 제공자"],
-          ["/settings/projects", "프로젝트 및 소스"],
-          ["/settings/backup", "백업 및 내보내기"],
-          ["/settings/storage", "저장 공간"],
-        ].map(([path, label]) => (
+        {otherSettingsLinks(controller.state.capabilities?.features, "/settings/maintenance").map((item) => (
           <a
             className="action-link"
-            key={path}
-            href={path}
+            key={item.path}
+            href={item.path}
             onClick={(event) => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
-              navigate(path);
+              navigate(item.path);
             }}
           >
-            {label}
+            {item.label}
           </a>
         ))}
       </nav>

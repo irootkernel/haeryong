@@ -85,7 +85,7 @@ export function homeSectionsUnavailable(): { available: false; reason: string } 
 }
 
 /** X05: an absent feature key is disabled; only an explicit true enables. */
-export function featureEnabled(features: Record<string, boolean> | undefined, key: string): boolean {
+export function featureEnabled(features: Readonly<Record<string, boolean | undefined>> | undefined, key: string): boolean {
   return features?.[key] === true;
 }
 

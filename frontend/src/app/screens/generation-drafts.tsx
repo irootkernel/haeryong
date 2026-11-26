@@ -19,13 +19,14 @@ import type { NativeFsClient } from "../../client/native-fs.ts";
 import { navigate } from "../router.tsx";
 import { refreshDraftMountedState, draftStateLabel, readDraftLinkedJob } from "./generation-context.ts";
 import { useReviewInvalidation } from "./review-refresh.ts";
+import { draftCapabilities } from "./viewer-visibility.ts";
 
 const text=(error:unknown)=>error instanceof ApiError&&(error.status===412||error.status===409&&error.code==="VERSION_CONFLICT")?draftRefusalText(error):error instanceof Error?error.message:String(error);
 
 export function DraftControl({controller,projects,initialDraftId,scanJobId}:{controller:ShellController;projects:ProjectView[];initialDraftId?:string;scanJobId?:string}) {
  const client=controller.client,library=controller.state.capabilities?.library_id??"",principal=controller.state.session?.principal_id??"";
  const metadataEnabled=controller.state.capabilities?.features.document_purpose===true;
- const canWrite=controller.state.phase==="verified"&&controller.state.session?.scope.kind==="owner"&&controller.state.capabilities?.features.generation===true;
+ const { canWrite, canRetryGeneration } = draftCapabilities(controller.state.phase, controller.state.session?.scope.kind, controller.state.capabilities?.features);
  const prefix=`haeryong.draft-action.v1:${library}:${principal}:`;
  const [store]=useState(()=>new BrowserJournalStore("haeryong.draft-uploads.v1"));
  const [engine]=useState(()=>new TransferEngine(client,store));
@@ -226,7 +227,7 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
   setFiles(old=>more?[...old,...page.items]:page.items);setFilesCursor(page.next_cursor);setFilesLoaded(true);
  };
  const beginRetry=async(control:DraftActionControl)=>{
-  if(!selected?.generation_link||!["failed","rejected"].includes(selected.state))return;
+  if(!canRetryGeneration||!selected?.generation_link||!["failed","rejected"].includes(selected.state))return;
   const predecessor=await client.draftGet(selected.draft_id);guard(control);
   if(!predecessor.generation_link)throw new Error("원래 연결 이력이 없습니다.");
   let cursor:string|undefined;const seen=new Set<string>();
@@ -249,7 +250,7 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
  };
  if(controller.state.phase!=="verified"||!library||!principal)return <p role="status">현재 연결 권한으로 초안을 다시 확인하세요.</p>;
  return <section aria-label="초안 관리" aria-busy={busy}>
-  <h3>초안 관리</h3><p>생성과 교체는 개인 Review를 바꾸지 않습니다. 발행은 초안에 저장된 원래 문서 기준을 사용합니다.</p>
+  <h3>초안 관리</h3><p>초안 등록·교체는 개인 Review를 바꾸지 않습니다. 발행은 초안에 저장된 원래 문서 기준을 사용합니다.</p>
   <label className="field"><span>초안 프로젝트</span><select value={project} disabled={busy} onChange={e=>{actionSeq.current+=1;setProject(e.target.value);setSelected(null);setHistory([]);setHistoryCursor(null);setHistoryLoaded(false);setPending(null);}}><option value="">전체</option>{projects.map(p=><option key={p.project_id} value={p.project_id}>{p.name}</option>)}</select></label>
   {error?<p role="alert">{error}</p>:null}<p role="status" aria-live="polite">{notice}</p>
   <button type="button" disabled={busy} onClick={()=>void act(async control=>{const page=await client.draftList(project||undefined,undefined,scanJobId);guard(control);setRows(page.items);setCursor(page.next_cursor);})}>초안 새로고침</button>
@@ -266,10 +267,10 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
    <p>연결 작업 {selected.job_id}</p>
    <button type="button" disabled={busy} onClick={()=>void act(async control=>{const captured=selected;const current=await readDraftLinkedJob(client,captured,()=>guard(control),()=>selectedRef.current?.draft_id===captured.draft_id&&selectedRef.current?.job_id===captured.job_id);setLinkedJob(current);})}>연결 작업 상태 확인</button>
    {linkedJob?.job_id===selected.job_id?<p role="status">연결 작업 상태: {linkedJob.state}{linkedJob.error?` · ${linkedJob.error}`:""}</p>:null}
-   {selected.state==="preparing"?<p role="status">아직 완전한 후보가 준비되지 않았습니다. preparing은 연결 작업이 실행 중이라는 뜻이 아닙니다. 연결 작업의 실제 상태를 확인하세요. 취소·종료된 후보에서 새로 생성하려면 먼저 이 초안을 명시적으로 거부하고, 원래 기준을 유지하는 새 연결 재시도를 준비하세요.</p>:null}
+   {selected.state==="preparing"?<p role="status">아직 완전한 후보가 준비되지 않았습니다. preparing은 연결 작업이 실행 중이라는 뜻이 아닙니다. 연결 작업의 실제 상태를 확인하세요.{canRetryGeneration?" 취소·종료된 후보에서 새로 생성하려면 먼저 이 초안을 명시적으로 거부하고, 원래 기준을 유지하는 새 연결 재시도를 준비하세요.":" 완료되지 않은 초안은 필요 시 명시적으로 거부할 수 있습니다."}</p>:null}
    {selected.state==="ready"?<section aria-label="미게시 후보 파일과 미리보기"><h4>미게시 후보 · revision {selected.revision}</h4><button type="button" disabled={busy} onClick={()=>void act(control=>loadFiles(control))}>후보 파일 확인</button><p>{filesLoaded?(filesCursor?"파일 열거 미완료":"파일 열거 완료"):"파일 목록 아직 확인하지 않음"}</p><ul>{files.map(file=><li key={file.path}>{file.path} · {file.kind} · {file.byte_size} 바이트 {file.link_target?`→ ${file.link_target}`:""}{file.preview==="html"?<button type="button" disabled={busy} onClick={event=>{previewOpener.current=event.currentTarget;setPreview(file.path);}}>격리된 페이지 미리보기</button>:file.preview==="download"?<button type="button" disabled={busy} onClick={()=>void act(control=>download(control,file))}>파일 저장</button>:null}</li>)}</ul>{filesCursor?<button type="button" disabled={busy} onClick={()=>void act(control=>loadFiles(control,true))}>후보 파일 더 보기</button>:null}
    {preview?<DraftPreview key={JSON.stringify([candidate,preview])} controller={controller} draft={selected} pagePath={preview} closeHandle={previewStop} onClose={()=>{setPreview(null);queueMicrotask(()=>previewOpener.current?.focus());}} onNotice={value=>{if(selectedRef.current?.etag===selected.etag)setNotice(value);}}/>:null}</section>:null}
-   {selected.generation_link&&["failed","rejected"].includes(selected.state)?<button type="button" disabled={!canWrite||busy||pending!==null} id={`draft-retry-${selected.draft_id}`} onClick={()=>void act(beginRetry)}>원래 기준을 유지하고 새 연결로 다시 생성</button>:null}
+   {canRetryGeneration&&selected.generation_link&&["failed","rejected"].includes(selected.state)?<button type="button" disabled={busy||pending!==null} id={`draft-retry-${selected.draft_id}`} onClick={()=>void act(beginRetry)}>원래 기준을 유지하고 새 연결로 다시 생성</button>:null}
    {selected.published_version_id?<button type="button" disabled={busy} onClick={()=>void act(async control=>{const version=await client.versionDetail(selected.published_version_id!);guard(control);navigate(`/documents/${version.document_id}/versions/${version.version_id}`);})}>발행 버전 읽기</button>:null}
    <button type="button" disabled={busy} onClick={()=>void act(control=>select(selected,control))}>초안 상태 확인</button>
    <button type="button" disabled={busy} onClick={()=>void act(async control=>{const page=await client.draftHistory(selected.draft_id);guard(control);setHistoryLoaded(true);setHistory(page.items);setHistoryCursor(page.next_cursor);})}>초안 이력</button>

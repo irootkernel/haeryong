@@ -22,33 +22,13 @@ import { StorageScreen } from "./screens/storage.tsx";
 import { ReaderScreen } from "./screens/reader.tsx";
 import { navigate, useShellRoute } from "./router.tsx";
 import type { ScreenId } from "./router.tsx";
+import { aiFeatureEnabled, primaryNavItems, settingsHubItems } from "./screens/viewer-visibility.ts";
 import "./theme.css";
 
-const NAV_PRIMARY: { screen: ScreenId; path: string; label: string }[] = [
-  { screen: "home", path: "/", label: "홈" },
-  { screen: "library", path: "/library", label: "서재" },
-  { screen: "projects", path: "/projects", label: "프로젝트" },
-  { screen: "maintenance", path: "/maintenance", label: "정비" },
-];
 const NAV_SECONDARY: { screen: ScreenId; path: string; label: string }[] = [
   { screen: "trash", path: "/trash", label: "휴지통" },
   { screen: "settings", path: "/settings", label: "설정" },
 ];
-
-const SCREEN_TITLES: Record<ScreenId, string> = {
-  home: "홈",
-  connect: "연결",
-  library: "서재",
-  projects: "프로젝트",
-  project: "프로젝트",
-  sources: "원본",
-  versions: "버전",
-  reader: "읽기",
-  maintenance: "정비",
-  job: "정비 작업",
-  trash: "휴지통",
-  settings: "설정",
-};
 
 function NavLink({ screen, path, label, current }: { screen: ScreenId; path: string; label: string; current: boolean }) {
   return (
@@ -114,33 +94,71 @@ function Banner({ state, controller }: { state: ShellState; controller: ShellCon
   return cleanup || authBanner;
 }
 
-function PlaceholderScreen({ screen }: { screen: ScreenId; controller: ShellController }) {
-  return <section className="panel" data-placeholder-screen={screen}>
-    <h1>{SCREEN_TITLES[screen]}</h1>
-    <p>이 화면은 아직 구현되지 않았습니다.</p>
-    <div className="form-row">
-      <button type="button" className="primary" onClick={() => navigate("/")}>홈으로</button>
-      {screen === "settings" && <>
-        <a className="action-link" href="/settings/maintenance" onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault(); navigate("/settings/maintenance");
-        }}>정비 적용 정책</a>
-        <a className="action-link" href="/settings/retention" onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault(); navigate("/settings/retention");
-        }}>보관 및 자동 삭제 정책</a>
-        <a className="action-link" href="/settings/sessions" onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault(); navigate("/settings/sessions");
-        }}>세션 및 보안 정책</a>
-        <a className="action-link" href="/settings/ai" onClick={event => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault(); navigate("/settings/ai");
-        }}>AI 제공자</a>
-      </>}
-      <button type="button" onClick={() => navigate("/connect")}>연결 화면</button>
-    </div>
-  </section>;
+function SettingsHubScreen({ controller }: { controller: ShellController }) {
+  const items = settingsHubItems(controller.state.capabilities?.features);
+  return (
+    <section className="panel" data-settings-hub aria-label="설정">
+      <h1>설정</h1>
+      <p className="hint">서재 백업, 저장 공간, 프로젝트 및 소스, 세션·보관 정책 및 AI 기능을 관리합니다.</p>
+      <ul className="document-list">
+        {items.map((item) => (
+          <li key={item.path}>
+            <div className="form-row settings-hub-row">
+              <a
+                className="action-link"
+                href={item.path}
+                onClick={(event) => {
+                  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                  event.preventDefault();
+                  navigate(item.path);
+                }}
+              >
+                {item.label}
+              </a>
+              {item.status !== undefined ? (
+                <span className="hint" data-testid={item.path === "/settings/ai" ? "settings-ai-state" : undefined}>
+                  현재 상태: {item.status}
+                </span>
+              ) : null}
+            </div>
+            <p className="hint">{item.description}</p>
+          </li>
+        ))}
+      </ul>
+      <div className="form-row">
+        <button type="button" className="primary" onClick={() => navigate("/")}>홈으로</button>
+      </div>
+    </section>
+  );
+}
+
+function MaintenanceDisabledScreen({ aiEnabled }: { aiEnabled: boolean }) {
+  return (
+    <section className="panel" data-testid="maintenance-disabled" aria-label="정비 비활성화">
+      <h1>정비</h1>
+      <p>
+        {aiEnabled
+          ? "정비 스캔 기능을 사용할 수 없습니다."
+          : "AI 기능이 꺼져 있어 정비 화면을 사용할 수 없습니다. AI 기능 설정에서 켜고 적용하면 데몬이 자동으로 제어 재시작됩니다."}
+      </p>
+      <div className="form-row">
+        {!aiEnabled ? (
+          <a
+            className="action-link"
+            href="/settings/ai"
+            onClick={(event) => {
+              if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+              event.preventDefault();
+              navigate("/settings/ai");
+            }}
+          >
+            AI 기능 설정
+          </a>
+        ) : null}
+        <button type="button" onClick={() => navigate("/")}>홈으로</button>
+      </div>
+    </section>
+  );
 }
 
 /** Reader route binding: decodes the once-encoded page/query/fragment. */
@@ -209,10 +227,13 @@ export function App({ controller }: { controller: ShellController }) {
   const stateLabel =
     state.phase === "verified" ? "연결됨" : state.phase === "degraded" ? "연결 끊김" : "호환 불가";
   const screen = route?.screen ?? "home";
+  const navPrimary = primaryNavItems(state.capabilities?.features);
+  const scansEnabled = state.capabilities?.features.scans === true;
+  const aiEnabled = aiFeatureEnabled(state.capabilities?.features);
   return (
     <div className="shell">
       <nav className="shell-sidebar" aria-label="주요 탐색">
-        {NAV_PRIMARY.map((item) => (
+        {navPrimary.map((item) => (
           <NavLink key={item.path} {...item} current={screen === item.screen} />
         ))}
         <p className="nav-group-label">보조</p>
@@ -260,11 +281,17 @@ export function App({ controller }: { controller: ShellController }) {
           ) : screen === "reader" && route.path ? (
             <ReaderRoute controller={controller} path={route.path} />
           ) : screen === "maintenance" || screen === "job" ? (
-            <MaintenanceScreen controller={controller} jobId={screen === "job" ? route.path.split("/")[3] : undefined} />
+            scansEnabled ? (
+              <MaintenanceScreen controller={controller} jobId={screen === "job" ? route.path.split("/")[3] : undefined} />
+            ) : (
+              <MaintenanceDisabledScreen aiEnabled={aiEnabled} />
+            )
           ) : screen === "projects" || screen === "project" || (screen === "settings" && route.section === "projects" && !new URLSearchParams(location.search).has("project")) ? (
             <ProjectsScreen controller={controller} />
           ) : screen === "sources" ? (
             <SourcesScreen key={route.path.split("/")[2]} controller={controller} projectId={route.path.split("/")[2]!} />
+          ) : screen === "settings" && (!route.section || route.section === "general" || route.section === "connection" || route.section === "about") ? (
+            <SettingsHubScreen controller={controller} />
           ) : screen === "settings" && route.section === "projects" ? (
             <SourceSettings key={new URLSearchParams(location.search).get("project")} controller={controller} projectId={new URLSearchParams(location.search).get("project")!} />
           ) : screen === "settings" && route.section === "maintenance" ? (<ActionPolicySettings key={new URLSearchParams(location.search).get("project")??"library"} controller={controller} projectId={new URLSearchParams(location.search).get("project")??undefined}/>
@@ -276,7 +303,7 @@ export function App({ controller }: { controller: ShellController }) {
 ) : screen === "settings" && route.section === "storage" ? (
             <StorageScreen controller={controller} />
           ) : (
-            <PlaceholderScreen screen={screen} controller={controller} />
+            <SettingsHubScreen controller={controller} />
           )}
         </main>
       </div>

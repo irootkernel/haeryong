@@ -20,6 +20,7 @@ import {
   TargetMismatchError,
   TransferCancelled,
   TransferEngine,
+  freshBaseTarget,
   gapsBetween,
   journalKey,
   mergeIntervals,
@@ -27,10 +28,11 @@ import {
   planFromFolder,
   reconcileImport,
   sha256Range,
+  validDocumentPurpose,
   verifyReselection,
 } from "./transfer.ts";
 import type { ImportJournal, JournalStore } from "./transfer.ts";
-import type { HaeryongClient, ListPage, OperationView, UploadCheckpoint, UploadDetail, GenerationRequest } from "./types.ts";
+import type { DocumentPurpose, HaeryongClient, ImportPublishRequest, ListPage, OperationView, UploadCheckpoint, UploadDetail, GenerationRequest } from "./types.ts";
 import { ApiError } from "./types.ts";
 import type { FileLike, PlannedEntry, PlannedInput } from "./transfer.ts";
 import { runImportPipeline } from "../app/screens/pipeline.ts";
@@ -1059,4 +1061,151 @@ test("T5QCLIENT07 initial question journal recovers its original receipt before 
   assert.equal(record.operationId,captured.operationId);assert.equal(record.request.body_ref,undefined);assert.equal(record.request.context_ref,"original-context");
   assert.equal(boundary.prepared.size,0);assert.equal(boundary.uploads.saves,0);assert.equal(boundary.contexts.length,0);assert.equal(boundary.starts.length,0);assert.deepEqual(boundary.keys,[]);
  }
+});
+
+test("MOD-14: TransferEngine emits metadata.document.purpose for all 5 enum values on new/existing imports and omits metadata when unset", async () => {
+  const purposes: DocumentPurpose[] = ["plan", "result_report", "decision_request", "investigation", "explanation"];
+  for (const kind of ["new", "existing"] as const) {
+    for (const purpose of purposes) {
+      const fake = new FakeClient();
+      const journal = new FakeJournal();
+      const port = client(fake);
+      const published: Array<{ request: ImportPublishRequest; key: string }> = [];
+      port.importPublish = async (request, key) => {
+        published.push({ request: structuredClone(request), key });
+        return { kind: "committed", body: { version_id: `ver-${kind}-${purpose}` } };
+      };
+      const engine = new TransferEngine(port, journal);
+      const { input } = fakeDirectoryUpload([["index.html", new Uint8Array([60, 112, 62])]]);
+      const target =
+        kind === "new"
+          ? { kind: "new" as const, projectId: "proj-1", documentPurpose: purpose }
+          : { kind: "existing" as const, projectId: "proj-1", documentId: "doc-1", documentPurpose: purpose };
+      const record = await engine.begin("lib", "p1", target, input);
+      assert.equal(record.stagingOnly, false);
+      if (!record.stagingOnly) {
+        assert.equal(record.target.documentPurpose, purpose);
+      }
+      // Reload from journal to confirm persistence across reload/recovery.
+      const reloaded = journal.load().records.find((row) => row.importKey === record.importKey) as ImportJournal;
+      assert.equal(reloaded.stagingOnly, false);
+      if (!reloaded.stagingOnly) {
+        assert.equal(reloaded.target.documentPurpose, purpose);
+      }
+      reloaded.phase = "sealed";
+      const done = await engine.publish(reloaded);
+      assert.equal(done.phase, "published");
+      assert.equal(published.length, 1);
+      assert.deepEqual(published[0]!.request.metadata, { document: { purpose } });
+      if (kind === "new") {
+        assert.equal(published[0]!.request.document_id, null);
+      } else {
+        assert.equal(published[0]!.request.document_id, "doc-1");
+        assert.equal(published[0]!.request.base_version_id, "ver-base");
+      }
+    }
+  }
+
+  // Unselected purpose (undefined) and invalid values ("", "unclassified") must omit metadata completely.
+  for (const invalid of [undefined, "" as unknown as DocumentPurpose, "unclassified" as unknown as DocumentPurpose]) {
+    const fake = new FakeClient();
+    const journal = new FakeJournal();
+    const port = client(fake);
+    const published: ImportPublishRequest[] = [];
+    port.importPublish = async (request) => {
+      published.push(structuredClone(request));
+      return { kind: "committed", body: { version_id: "ver-plain" } };
+    };
+    const engine = new TransferEngine(port, journal);
+    const { input } = fakeDirectoryUpload([["index.html", new Uint8Array([1])]]);
+    const record = await engine.begin("lib", "p1", { kind: "new", projectId: "proj-1", documentPurpose: invalid }, input);
+    assert.equal(Object.hasOwn(record.target, "documentPurpose"), false);
+    record.phase = "sealed";
+    await engine.publish(record);
+    assert.equal(published.length, 1);
+    assert.equal(Object.hasOwn(published[0]!, "metadata"), false);
+  }
+});
+
+test("MOD-14: freshBaseTarget, ambiguous-error Idempotency-Key replay, and invalid/legacy journal normalization", async () => {
+  // 1. Direct unit checks on validDocumentPurpose and freshBaseTarget (used by ImportControl.retryWithFreshBase).
+  assert.equal(validDocumentPurpose("plan"), "plan");
+  assert.equal(validDocumentPurpose("result_report"), "result_report");
+  assert.equal(validDocumentPurpose(""), undefined);
+  assert.equal(validDocumentPurpose("unclassified"), undefined);
+  assert.equal(validDocumentPurpose("bogus_purpose"), undefined);
+  assert.equal(validDocumentPurpose(null), undefined);
+
+  assert.deepEqual(
+    freshBaseTarget({ projectId: "proj-1", documentId: "doc-1", baseVersionId: "ver-1", documentPurpose: "result_report" }, "ver-2"),
+    { projectId: "proj-1", documentId: "doc-1", baseVersionId: "ver-2", documentPurpose: "result_report" },
+  );
+  const plainTarget = freshBaseTarget({ projectId: "proj-1", documentId: "doc-1", baseVersionId: "ver-1" }, "ver-2");
+  assert.deepEqual(plainTarget, { projectId: "proj-1", documentId: "doc-1", baseVersionId: "ver-2" });
+  assert.equal(Object.hasOwn(plainTarget, "documentPurpose"), false);
+
+  const sanitizedTarget = freshBaseTarget(
+    { projectId: "proj-1", documentId: "doc-1", baseVersionId: "ver-1", documentPurpose: "unclassified" as unknown as DocumentPurpose },
+    "ver-2",
+  );
+  assert.deepEqual(sanitizedTarget, { projectId: "proj-1", documentId: "doc-1", baseVersionId: "ver-2" });
+  assert.equal(Object.hasOwn(sanitizedTarget, "documentPurpose"), false);
+
+  // 2. End-to-end stale-base fresh-journal retry via freshBaseTarget + Idempotency-Key replay after ambiguous error.
+  const fake = new FakeClient();
+  const journal = new FakeJournal();
+  const port = client(fake);
+  const attempts: Array<{ request: ImportPublishRequest; key: string }> = [];
+  port.importPublish = async (request, key) => {
+    attempts.push({ request: structuredClone(request), key });
+    if (attempts.length === 1) throw new Error("ambiguous response loss");
+    return { kind: "committed", body: { version_id: "ver-rebased" } };
+  };
+  const engine = new TransferEngine(port, journal);
+  const { input } = fakeDirectoryUpload([["report.html", new Uint8Array([1, 2, 3])]]);
+  const original = await engine.begin("lib", "p1", { kind: "existing", projectId: "proj-1", documentId: "doc-1", documentPurpose: "result_report" }, input);
+  assert.equal(original.stagingOnly, false);
+  if (original.stagingOnly) assert.fail("expected non-staging journal");
+  assert.equal(original.target.documentPurpose, "result_report");
+
+  const fresh: ImportJournal = {
+    ...original,
+    stagingOnly: false,
+    importKey: "fresh-retry-key",
+    target: freshBaseTarget(original.target, "ver-latest-2"),
+    phase: "sealed",
+    jobId: null,
+    versionId: null,
+  };
+  await assert.rejects(engine.publish(fresh), /ambiguous response loss/);
+  const reloaded = journal.load().records.find((row) => row.importKey === "fresh-retry-key") as ImportJournal;
+  const done = await engine.publish(reloaded);
+  assert.equal(done.phase, "published");
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0]!.key, "fresh-retry-key");
+  assert.equal(attempts[1]!.key, "fresh-retry-key");
+  assert.deepEqual(attempts[1]!.request, attempts[0]!.request);
+  assert.equal(attempts[0]!.request.base_version_id, "ver-latest-2");
+  assert.deepEqual(attempts[0]!.request.metadata, { document: { purpose: "result_report" } });
+
+  // 3. Tampered/legacy journal with invalid documentPurpose normalizes safely and omits metadata on publish.
+  for (const invalid of ["", "unclassified", "unknown_legacy"]) {
+    const fakeTampered = new FakeClient();
+    const portTampered = client(fakeTampered);
+    const seen: ImportPublishRequest[] = [];
+    portTampered.importPublish = async (request) => {
+      seen.push(structuredClone(request));
+      return { kind: "committed", body: { version_id: "ver-sanitized" } };
+    };
+    const eng = new TransferEngine(portTampered, new FakeJournal());
+    const rec = await eng.begin("lib", "p1", { kind: "new", projectId: "proj-1" }, input);
+    assert.equal(rec.stagingOnly, false);
+    if (!rec.stagingOnly) {
+      rec.target.documentPurpose = invalid as unknown as DocumentPurpose;
+    }
+    rec.phase = "sealed";
+    await eng.publish(rec);
+    assert.equal(seen.length, 1);
+    assert.equal(Object.hasOwn(seen[0]!, "metadata"), false);
+  }
 });

@@ -3,6 +3,7 @@ import type {ShellController} from "../../client/controller.ts";
 import {StaleResponseError} from "../../client/types.ts";
 import type {DocumentView,ReviewFilter} from "../../client/types.ts";
 import {accumulateDocuments,homeSectionsUnavailable} from "./library-data.ts";
+import {homeSectionGuidance} from "./viewer-visibility.ts";
 import {reviewTarget} from "./review-summary.ts";
 import {useReviewInvalidation} from "./review-refresh.ts";
 import {navigate} from "../router.tsx";
@@ -102,7 +103,7 @@ function HomeSection({controller,kind,title}:{controller:ShellController;kind:Ho
       return <li key={row.document_id}>
         {version?<a href={pinnedReaderURL(row.document_id,version)}>{row.title}</a>:row.title}
         <p>{kind==="reviewing"?"검토 중인 버전":kind==="revisit"?"다시 볼 문서 · 최신 버전":"검토한 이후 업데이트됨 · 최신 버전"} · 최신 버전의 내 검토: {row.review_state?STATE_LABELS[row.review_state]:"확인 불가"}</p>
-        <p className="hint">원본 변경과 의미 평가 상태는 근거 화면에서 별도로 확인하세요.</p>
+        <p className="hint">{homeSectionGuidance(controller.state.capabilities?.features)}</p>
       </li>;
     })}</ul>
     {cursor&&<button disabled={busy} onClick={()=>void more()}>더 불러오기</button>}
@@ -118,7 +119,6 @@ export function HomeScreen({controller}:{controller:ShellController}){
     <HomeSection controller={controller} kind="reviewing" title="검토 이어가기"/>
     <HomeSection controller={controller} kind="updated_since_review" title="검토한 이후 업데이트됨"/>
     <HomeSection controller={controller} kind="revisit" title="다시 볼 문서"/>
-    <div className="home-section"><h2>주의 필요</h2><p>{homeSectionsUnavailable().reason}</p></div>
-    <div className="form-row"><button className="primary" onClick={()=>navigate("/library")}>서재 열기</button><button onClick={()=>navigate("/settings/storage")}>저장소·업로드 확인</button></div>
+    <div className="form-row"><button className="primary" onClick={()=>navigate("/library")}>서재 열기</button><button onClick={()=>navigate("/settings/backup")}>백업 확인</button><button onClick={()=>navigate("/settings/storage")}>저장소·업로드 확인</button></div>
   </section>;
 }

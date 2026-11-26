@@ -6,6 +6,7 @@ import { ApiError, StaleResponseError } from "../../client/types.ts";
 import { featureEnabled } from "./library-data.ts";
 import { backlinkScope, referenceStateLabel } from "./links-state.ts";
 import { useReviewInvalidation } from "./review-refresh.ts";
+import { showManagementLinks } from "./viewer-visibility.ts";
 
 type Props = { controller: ShellController; versionId: string; pagePath: string | null; regionId: string | null; onNavigate(url: string, active: () => boolean): Promise<void> };
 export function LinksPanel({ controller, versionId, pagePath, regionId, onNavigate }: Props) {
@@ -138,6 +139,8 @@ export function LinksPanel({ controller, versionId, pagePath, regionId, onNaviga
         </>}
       </>}
     </section>
-    <ManagementLinks controller={controller} versionId={versionId} pagePath={scope==="version"?null:pagePath} regionId={scope==="region"?regionId:null} onNavigate={onNavigate}/>
+    {showManagementLinks(controller.state.capabilities?.features) && (
+      <ManagementLinks controller={controller} versionId={versionId} pagePath={scope==="version"?null:pagePath} regionId={scope==="region"?regionId:null} onNavigate={onNavigate}/>
+    )}
   </section>;
 }

@@ -11,13 +11,14 @@
 // harness feeds this same control with a locked document context.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
-import { BrowserJournalStore, DispatchRecordError, ImportJobError, JournalReadError, JournalWriteError, TransferEngine, journalAuthority, planFromArchive, planFromFolder, planFromSingleFile } from "../../client/transfer.ts";
+import { BrowserJournalStore, DispatchRecordError, ImportJobError, JournalReadError, JournalWriteError, TransferEngine, freshBaseTarget, journalAuthority, planFromArchive, planFromFolder, planFromSingleFile, validDocumentPurpose } from "../../client/transfer.ts";
 import type { ImportJournal, PlannedInput, TransferProgress } from "../../client/transfer.ts";
 import { ApiError, DispatchBlockedError } from "../../client/types.ts";
-import type { DocumentView, ProjectView } from "../../client/types.ts";
+import type { DocumentPurpose, DocumentView, ProjectView } from "../../client/types.ts";
 import { planFromNativeSource, verifyNativeSourceStable } from "../../client/native-fs.ts";
 import type { NativeFsClient } from "../../client/native-fs.ts";
 import { JOURNAL_UNAVAILABLE_NOTICE, runImportPipeline } from "./pipeline.ts";
+import { PurposeOptions, purposeLabel } from "./purpose-metadata.tsx";
 
 export interface PreselectedDocument {
   projectId: string;
@@ -95,6 +96,8 @@ export function ImportControl({ controller, projects, documents, preselected, on
   const [mode, setMode] = useState<"new" | "existing">(preselected ? "existing" : "new");
   const [projectId, setProjectId] = useState(preselected ? preselected.projectId : projects[0]?.project_id ?? "");
   const [documentId, setDocumentId] = useState(preselected?.documentId ?? "");
+  const [documentPurpose, setDocumentPurpose] = useState<DocumentPurpose | "">("");
+  const purposeEnabled = controller.state.capabilities?.features.document_purpose === true;
   const [base, setBase] = useState<BaseState>(preselected ? { kind: "resolving" } : { kind: "unselected" });
   const [planned, setPlanned] = useState<PlannedInput | null>(null);
   const [limitsNote, setLimitsNote] = useState<string | null>(null);
@@ -448,10 +451,11 @@ export function ImportControl({ controller, projects, documents, preselected, on
         if (resumeRecord) {
           journal = resumeRecord;
         } else {
+          const selectedPurpose = purposeEnabled && documentPurpose !== "" ? documentPurpose : undefined;
           const target =
             mode === "existing" && documentId && base.kind === "resolved"
-              ? { kind: "existing" as const, projectId, documentId, baseVersionId: base.base }
-              : { kind: "new" as const, projectId };
+              ? { kind: "existing" as const, projectId, documentId, baseVersionId: base.base, ...(selectedPurpose ? { documentPurpose: selectedPurpose } : {}) }
+              : { kind: "new" as const, projectId, ...(selectedPurpose ? { documentPurpose: selectedPurpose } : {}) };
           const session = controller.state.session;
           try {
             journal = await engineRef.current.begin(controller.state.capabilities?.library_id ?? "", session?.principal_id ?? "", target, planned, { guard: flowGuard });
@@ -476,7 +480,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
         startingRef.current = false;
       }
     },
-    [base, client, controller, documentId, handlePipelineError, mode, planned, projectId, runPipeline],
+    [base, client, controller, documentId, documentPurpose, handlePipelineError, mode, planned, projectId, purposeEnabled, runPipeline],
   );
 
   const continueRecovered = useCallback(async () => {
@@ -592,7 +596,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
       const fresh: ImportJournal = {
         ...journal,
         importKey: crypto.randomUUID(),
-        target: { ...journal.target, baseVersionId: document.latest_version_id },
+        target: freshBaseTarget(journal.target, document.latest_version_id),
         phase: "sealed",
         jobId: null,
         versionId: null,
@@ -670,6 +674,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
   const restartNewUpload = useCallback(() => {
     setStage({ kind: "configure" });
     setPlanned(null);
+    setDocumentPurpose("");
     setLimitsNote(null);
     cancelRef.current = false;
     journalRef.current = null;
@@ -681,6 +686,8 @@ export function ImportControl({ controller, projects, documents, preselected, on
   const busy = stage.kind === "transferring" || stage.kind === "sealing" || stage.kind === "publishing";
   const baseReady = mode === "new" || (mode === "existing" && base.kind === "resolved" && base.base !== null && documentId !== "");
   const currentJournal = "journal" in stage ? stage.journal : null;
+  const recoveryPurpose = recovery && !recovery.stagingOnly ? validDocumentPurpose(recovery.target.documentPurpose) : undefined;
+  const currentPurpose = currentJournal && !currentJournal.stagingOnly ? validDocumentPurpose(currentJournal.target.documentPurpose) : undefined;
 
   return (
     <section className="panel" data-testid="import-control" data-preselected={preselected ? "true" : undefined}>
@@ -690,7 +697,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
       {recoveryNotice ? <p className="hint" role="status">{recoveryNotice}</p> : null}
       {recovery && stage.kind === "configure" ? (
         <p className="hint" role="status" data-testid="import-recovery">
-          보관된 원래 작업을 이어서 확인할 수 있습니다. 대상: {recovery.target.documentId ?? "새 문서"} · 프로젝트: {recovery.target.projectId} · 기준: {recovery.target.baseVersionId ?? "없음"} · 작업: {recovery.importKey}.
+          보관된 원래 작업을 이어서 확인할 수 있습니다. 대상: {recovery.target.documentId ?? "새 문서"} · 프로젝트: {recovery.target.projectId} · 기준: {recovery.target.baseVersionId ?? "없음"}{recoveryPurpose ? ` · 목적: ${purposeLabel(recoveryPurpose)}` : ""} · 작업: {recovery.importKey}.
           {recovery.phase === "prepared" ? " 원래 입력을 다시 선택하세요." : " 전송이 끝난 작업의 결과 확인에는 입력 재선택이 필요하지 않습니다."}
         </p>
       ) : null}
@@ -715,6 +722,20 @@ export function ImportControl({ controller, projects, documents, preselected, on
                 ))}
               </select>
             </label>
+            {purposeEnabled ? (
+              <label>
+                문서 목적 (선택)
+                <select
+                  aria-label="문서 목적 (선택)"
+                  data-testid="import-document-purpose"
+                  value={documentPurpose}
+                  onChange={(event) => setDocumentPurpose(event.target.value as DocumentPurpose | "")}
+                >
+                  <option value="">{mode === "existing" ? "기존 문서 목적 유지 (미지정)" : "미분류 (기본)"}</option>
+                  <PurposeOptions />
+                </select>
+              </label>
+            ) : null}
           </div>
           {mode === "existing" ? (
             <>
@@ -816,7 +837,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
           {progress?.note ? <p className="hint">{progress.note}</p> : null}
           {currentJournal ? (
             <p className="hint">
-              대상: {currentJournal.target.documentId ?? "새 문서"} · 기준: <span className="muted-code">{currentJournal.target.baseVersionId ?? "없음"}</span>
+              대상: {currentJournal.target.documentId ?? "새 문서"} · 기준: <span className="muted-code">{currentJournal.target.baseVersionId ?? "없음"}</span>{currentPurpose ? ` · 목적: ${purposeLabel(currentPurpose)}` : ""}
             </p>
           ) : null}
           <div className="form-row">

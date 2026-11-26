@@ -15,6 +15,7 @@ import { sourceObservationLabel } from "./source-presentation.ts";
 import { referringPage } from "./reader-navigation.ts";
 import { returnFromVersions } from "./deep-links.ts";
 import { ComparisonReads, defaultPair, FileComparison, loadComparisonMetadata, metadataDifferences, type ComparisonMetadata, type FileDifference } from "./versions-data.ts";
+import { showVersionSemanticAssessment } from "./viewer-visibility.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 export function VersionsScreen({ controller, documentId }: { controller: ShellController; documentId: string }) {
@@ -211,11 +212,15 @@ function VersionComparison({ controller, documentId, before, after }: { controll
     {!metadataReady && <p>공급 메타데이터/영역 비교 미완료 또는 사용 불가 — 차이를 확정하지 않습니다.</p>}
     <ul id="versions-metadata">{changes.map(change => <li key={change.field}>{change.field}<pre>{change.before}</pre><pre>{change.after}</pre></li>)}</ul>
     <p>바이트·메타데이터 차이는 의미상 동등함을 보장하지 않습니다. 같은 영역 이름도 개인 기록을 옮기지 않습니다.</p>
-    <h3>대상 버전 의미 평가(개인 Review와 별도)</h3>
-    <label className="field">평가 페이지(비우면 버전 전체)<input value={page} onChange={e => { setPage(e.target.value); setRegion(""); }} /></label>
-    <label className="field">페이지의 영역(선택)<input value={region} disabled={!page} onChange={e => setRegion(e.target.value)} /></label>
-    <button onClick={() => setRefresh(n => n + 1)}>선택한 대상 평가 새로고침</button>
-    <SourcePanel controller={controller} version={after} versionId={after.version_id} pagePath={page || null} regionId={page && region ? region : null} contextKey={JSON.stringify([before.version_id, after.version_id, refresh])} metadata={b.state} />
+    {showVersionSemanticAssessment(controller.state.capabilities?.features) && (
+      <>
+        <h3>대상 버전 의미 평가(개인 Review와 별도)</h3>
+        <label className="field">평가 페이지(비우면 버전 전체)<input value={page} onChange={e => { setPage(e.target.value); setRegion(""); }} /></label>
+        <label className="field">페이지의 영역(선택)<input value={region} disabled={!page} onChange={e => setRegion(e.target.value)} /></label>
+        <button onClick={() => setRefresh(n => n + 1)}>선택한 대상 평가 새로고침</button>
+        <SourcePanel controller={controller} version={after} versionId={after.version_id} pagePath={page || null} regionId={page && region ? region : null} contextKey={JSON.stringify([before.version_id, after.version_id, refresh])} metadata={b.state} />
+      </>
+    )}
   </section>;
 }
 function TextPreview({ controller, version, entry }: { controller: ShellController; version: string; entry: FileEntryView }) {

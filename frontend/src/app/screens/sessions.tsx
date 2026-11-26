@@ -11,6 +11,7 @@ import {
   validateSecurityPolicyDraft,
 } from "./security-policy.ts";
 import type { SecurityPolicyState } from "./security-policy.ts";
+import { otherSettingsLinks } from "./viewer-visibility.ts";
 
 function formatSeconds(value: number | null | undefined): string {
   if (value === null || value === undefined) return "제한 없음";
@@ -455,26 +456,18 @@ export function SessionsScreen({ controller }: { controller: ShellController }) 
       </div>
 
       <nav aria-label="다른 설정" className="form-row">
-        {[
-          ["/connect", "연결 및 장치 승인"],
-          ["/settings/maintenance", "정비 적용 정책"],
-          ["/settings/retention", "보관 및 자동 삭제 정책"],
-          ["/settings/ai", "AI 제공자"],
-          ["/settings/projects", "프로젝트 및 소스"],
-          ["/settings/backup", "백업 및 내보내기"],
-          ["/settings/storage", "저장 공간"],
-        ].map(([path, label]) => (
+        {otherSettingsLinks(shellState.capabilities?.features, "/settings/sessions").map((item) => (
           <a
             className="action-link"
-            key={path}
-            href={path}
+            key={item.path}
+            href={item.path}
             onClick={(event) => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
-              navigate(path);
+              navigate(item.path);
             }}
           >
-            {label}
+            {item.label}
           </a>
         ))}
       </nav>
