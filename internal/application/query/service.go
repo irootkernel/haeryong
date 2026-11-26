@@ -17,15 +17,20 @@ import (
 )
 
 type Service struct {
-	ProviderStatus      func(context.Context) domain.ProviderStatus
-	GenerationAvailable bool
-	QuestionsAvailable  bool
-	LifecycleNow        func() time.Time
-	Store               app.Store
-	Auth                *appauth.Service
-	Bytes               Bytes
-	searchMu            sync.Mutex
-	searchSnapshotCache *searchSnapshotCache
+	ProviderStatus              func(context.Context) domain.ProviderStatus
+	AIEnabled                   bool
+	DraftsAvailable             bool
+	GenerationAvailable         bool
+	QuestionsAvailable          bool
+	ScansAvailable              bool
+	SchedulerAvailable          bool
+	ManagementOverlaysAvailable bool
+	LifecycleNow                func() time.Time
+	Store                       app.Store
+	Auth                        *appauth.Service
+	Bytes                       Bytes
+	searchMu                    sync.Mutex
+	searchSnapshotCache         *searchSnapshotCache
 }
 
 func New(store app.Store, auth *appauth.Service, bytes Bytes) *Service {
@@ -321,7 +326,7 @@ func (s *Service) Capabilities(ctx context.Context, token string) (map[string]an
 		if err != nil {
 			return err
 		}
-		out = map[string]any{"library_id": l.ID, "api_version": domain.ProductAPIVersion, "runtime_generation": l.RuntimeGeneration, "stream_epoch": l.StreamEpoch, "unfiled_project_id": l.UnfiledProjectID, "features": map[string]bool{"document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "provider": s.ProviderStatus != nil, "generation": s.GenerationAvailable, "questions": s.QuestionsAvailable, "scheduler": true, "search": true, "references": true, "backlinks": true, "management_overlays": true, "scans": true, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}}
+		out = map[string]any{"library_id": l.ID, "api_version": domain.ProductAPIVersion, "runtime_generation": l.RuntimeGeneration, "stream_epoch": l.StreamEpoch, "unfiled_project_id": l.UnfiledProjectID, "features": map[string]bool{"document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && s.ProviderStatus != nil, "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}}
 		return nil
 	})
 	return out, err
@@ -521,6 +526,9 @@ func (s *Service) Providers(ctx context.Context, token string) (domain.ProviderS
 	}
 	if actor.Scope.Kind != "owner" {
 		return out, domain.ErrDenied
+	}
+	if !s.AIEnabled {
+		return domain.ProviderStatus{}, domain.ErrFeatureNotReady
 	}
 	if s.ProviderStatus != nil {
 		out = s.ProviderStatus(ctx)

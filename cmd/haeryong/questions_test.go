@@ -112,9 +112,12 @@ func startQuestionCLIApplication(t GinkgoTInterface, s service.Selection, unknow
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
 	queries := query.New(store, auth, store)
+	queries.AIEnabled = true
+	queries.DraftsAvailable = true
 	queries.QuestionsAvailable = true
 	questionsCore := questions.New(store, auth, nil, codex.SemanticRequestSHA)
 	configurationCore := appconfig.New(store, auth, nil)
+	configurationCore.AIEnabled = true
 	configurationCore.ProviderTransportAvailable = true
 	configurationCore.QuestionsAvailable = true
 	driver := &questionCLIOutcome{store: store, unknown: unknown}

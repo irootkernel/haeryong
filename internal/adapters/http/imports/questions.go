@@ -16,7 +16,7 @@ import (
 )
 
 func NewQuestions(core *importer.Service, gen *generation.Service, ask *questions.Service, preview ...http.Handler) http.Handler {
-	h := &handler{core: core, generation: gen, questions: ask}
+	h := &handler{core: core, drafts: true, generation: gen, questions: ask}
 	if len(preview) > 0 {
 		h.preview = preview[0]
 	}
@@ -35,36 +35,36 @@ func (h *handler) questionRoutes(w http.ResponseWriter, r *http.Request, token, 
 	}
 	if len(parts) == 3 && parts[0] == "versions" && parts[2] == "questions" && r.Method == http.MethodPost {
 		if !only(q) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if e != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		key, e := operationKey(r, false)
 		if e != nil {
-			fail(w, e)
+			fail(w, r, e)
 			return true
 		}
 		input, e := questions.DecodeRequest(r.Body)
 		if e != nil {
-			fail(w, e)
+			fail(w, r, e)
 			return true
 		}
 		response, e := h.questions.Start(r.Context(), token, key, parts[1], input)
-		durable(w, response, e)
+		durable(w, r, response, e)
 		return true
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		fail(w, domain.ErrNotFound)
+		fail(w, r, domain.ErrNotFound)
 		return true
 	}
 	if len(parts) == 5 && parts[0] == "answers" && parts[2] == "citations" && parts[4] == "source" {
 		index, e := strconv.Atoi(parts[3])
 		if !only(q) || e != nil || index < 0 || strconv.Itoa(index) != parts[3] {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		started := false
@@ -87,13 +87,13 @@ func (h *handler) questionRoutes(w http.ResponseWriter, r *http.Request, token, 
 			if started {
 				panic(http.ErrAbortHandler)
 			}
-			fail(w, e)
+			fail(w, r, e)
 		}
 		return true
 	}
 	if len(parts) == 3 && parts[0] == "questions" && parts[2] == "context" {
 		if !only(q) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		started := false
@@ -115,13 +115,13 @@ func (h *handler) questionRoutes(w http.ResponseWriter, r *http.Request, token, 
 			if started {
 				panic(http.ErrAbortHandler)
 			}
-			fail(w, e)
+			fail(w, r, e)
 		}
 		return true
 	}
 	if len(parts) == 3 && (parts[0] == "answers" && parts[2] == "body" || parts[0] == "questions" && parts[2] == "text") {
 		if !only(q) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		started := false
@@ -143,7 +143,7 @@ func (h *handler) questionRoutes(w http.ResponseWriter, r *http.Request, token, 
 			if started {
 				panic(http.ErrAbortHandler)
 			}
-			fail(w, e)
+			fail(w, r, e)
 		}
 		return true
 	}
@@ -152,34 +152,34 @@ func (h *handler) questionRoutes(w http.ResponseWriter, r *http.Request, token, 
 	switch {
 	case len(parts) == 3 && parts[0] == "versions" && parts[2] == "questions":
 		if !only(q, "cursor") || q.Has("cursor") && q.Get("cursor") == "" {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		value, e = h.questions.Questions(r.Context(), token, parts[1], q.Get("cursor"))
 	case len(parts) == 2 && parts[0] == "questions":
 		if !only(q) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		value, e = h.questions.Question(r.Context(), token, parts[1])
 	case len(parts) == 3 && parts[0] == "questions" && parts[2] == "answers":
 		if !only(q, "cursor") || q.Has("cursor") && q.Get("cursor") == "" {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		value, e = h.questions.Answers(r.Context(), token, parts[1], q.Get("cursor"))
 	case len(parts) == 2 && parts[0] == "answers":
 		if !only(q) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return true
 		}
 		value, e = h.questions.Answer(r.Context(), token, parts[1])
 	default:
-		fail(w, domain.ErrNotFound)
+		fail(w, r, domain.ErrNotFound)
 		return true
 	}
 	if e != nil {
-		fail(w, e)
+		fail(w, r, e)
 		return true
 	}
 	e = h.core.Auth.Guard(r.Context(), token, func() error {
@@ -193,7 +193,7 @@ func (h *handler) questionRoutes(w http.ResponseWriter, r *http.Request, token, 
 		return nil
 	})
 	if e != nil {
-		fail(w, e)
+		fail(w, r, e)
 	}
 	return true
 }

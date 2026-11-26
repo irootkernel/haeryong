@@ -29,6 +29,7 @@ import (
 
 type handler struct {
 	core       *importer.Service
+	drafts     bool
 	generation *generation.Service
 	questions  *questions.Service
 	preview    http.Handler
@@ -40,31 +41,40 @@ func New(core *importer.Service) http.Handler { return &handler{core: core} }
 // and unknown-route responses for APIs outside this adapter's ownership.
 func (h *handler) Handles(r *http.Request) bool {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
-	return h.questionPath(path) || h.generation != nil && (path == "generations" || path == "drafts" || strings.HasPrefix(path, "drafts/")) || path == "uploads" || strings.HasPrefix(path, "uploads/") || path == "imports" || path == "packages/validate" || path == "contexts" || strings.HasPrefix(path, "contexts/")
+	if h.questionPath(path) {
+		return true
+	}
+	if path == "generations" || isDraftRetryPath(path) {
+		return h.generation != nil
+	}
+	if isDraftPath(path) {
+		return h.drafts || h.generation != nil
+	}
+	return path == "uploads" || strings.HasPrefix(path, "uploads/") || path == "imports" || path == "packages/validate" || path == "contexts" || strings.HasPrefix(path, "contexts/")
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if ctx, err := appauth.ValidatePassiveRead(r.Context(), r.Method, r.Header.Values("Haeryong-Passive-Read")); err != nil {
-		fail(w, err)
+		fail(w, r, err)
 		return
 	} else {
 		r = r.WithContext(ctx)
 	}
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if _, err := h.core.Auth.Authenticate(r.Context(), token); err != nil {
-		fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	parts := strings.Split(path, "/")
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	for _, values := range query {
 		if len(values) != 1 {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 	}
@@ -77,7 +87,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost && (path == "uploads" || path == "imports" || path == "packages/validate" || (len(parts) == 3 && parts[0] == "uploads" && (parts[2] == "complete" || parts[2] == "abandon"))) {
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 	}
@@ -86,43 +96,43 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if keyed && r.Method == http.MethodPost {
 		key, err = operationKey(r, path == "packages/validate")
 		if err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 	}
 	private := func(value any, err error) {
 		if err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 		err = h.core.Auth.Guard(r.Context(), token, func() error { respond(w, 200, value); return nil })
 		if err != nil {
-			fail(w, err)
+			fail(w, r, err)
 		}
 	}
 	switch {
 	case path == "uploads" && r.Method == http.MethodPost:
 		var in importer.CreateRequest
 		if err := closedJSON(r.Body, &in, []string{"purpose", "target", "input_mode"}); err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 		var target any
 		if json.Unmarshal(in.Target, &target) != nil {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		response, err := h.core.Create(r.Context(), token, key, in)
-		durable(w, response, err)
+		durable(w, r, response, err)
 	case path == "uploads" && r.Method == http.MethodGet:
 		if !only(query, "cursor", "state", "unadopted") {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		unadopted := false
 		if value := query.Get("unadopted"); value != "" {
 			if value != "true" && value != "false" {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 			unadopted = value == "true"
@@ -131,7 +141,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		private(value, err)
 	case len(parts) == 2 && parts[0] == "uploads" && r.Method == http.MethodGet:
 		if !only(query) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		value, err := h.core.Upload(r.Context(), token, parts[1])
@@ -141,31 +151,31 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		private(value, err)
 	case len(parts) == 3 && parts[0] == "uploads" && parts[2] == "entries" && r.Method == http.MethodPut:
 		if !only(query, "path", "kind") || query.Get("path") == "" || query.Get("kind") == "" {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		chunk := importer.Chunk{Path: query.Get("path"), Kind: query.Get("kind")}
 		if chunk.Kind == "file" {
 			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || media != "application/octet-stream" {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 			chunk.Offset, err = decimalHeader(r, "Haeryong-Upload-Offset", true)
 			if err != nil {
-				fail(w, err)
+				fail(w, r, err)
 				return
 			}
 			value, err := singleHeader(r, "Haeryong-Upload-Chunk-SHA256", true)
 			if err != nil || !sha.MatchString(value) {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 			chunk.Hash = value
 			if len(r.Header.Values("Haeryong-Upload-Length")) > 0 {
 				length, err := decimalHeader(r, "Haeryong-Upload-Length", false)
 				if err != nil {
-					fail(w, err)
+					fail(w, r, err)
 					return
 				}
 				chunk.Length = &length
@@ -173,7 +183,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if len(r.Header.Values("Haeryong-Upload-Final")) > 0 {
 				value, err := singleHeader(r, "Haeryong-Upload-Final", false)
 				if err != nil || value != "true" {
-					fail(w, session.ErrInvalid)
+					fail(w, r, session.ErrInvalid)
 					return
 				}
 				chunk.Final = true
@@ -181,13 +191,13 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || media != "application/json" {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 			if chunk.Kind == "directory" {
 				var in struct{}
 				if err := closedJSON(r.Body, &in, nil); err != nil {
-					fail(w, err)
+					fail(w, r, err)
 					return
 				}
 			} else if chunk.Kind == "symlink" {
@@ -195,12 +205,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					Target string `json:"link_target"`
 				}
 				if err := closedJSON(r.Body, &in, []string{"link_target"}); err != nil {
-					fail(w, err)
+					fail(w, r, err)
 					return
 				}
 				chunk.LinkTarget = in.Target
 			} else {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 		}
@@ -211,27 +221,27 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Checkpoint json.RawMessage `json:"checkpoint"`
 		}
 		if err := closedJSON(r.Body, &in, []string{"checkpoint"}); err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 		cp, err := appstorage.ParseCheckpoint(in.Checkpoint)
 		if err != nil {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		response, err := h.core.Complete(r.Context(), token, parts[1], key, cp)
-		durable(w, response, err)
+		durable(w, r, response, err)
 	case len(parts) == 3 && parts[0] == "uploads" && parts[2] == "abandon" && r.Method == http.MethodPost:
 		var in struct{}
 		if err := closedJSON(r.Body, &in, nil); err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 		response, err := h.core.Abandon(r.Context(), token, parts[1], key)
-		durable(w, response, err)
+		durable(w, r, response, err)
 	case len(parts) == 3 && parts[0] == "uploads" && r.Method == http.MethodGet:
 		if !only(query, "cursor", "path") || (parts[2] != "ranges" && query.Has("path")) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		switch parts[2] {
@@ -253,16 +263,16 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			private(importer.Page[map[string]any]{Items: items, NextCursor: value.NextCursor}, err)
 		default:
-			fail(w, domain.ErrNotFound)
+			fail(w, r, domain.ErrNotFound)
 		}
 	case (path == "imports" || path == "packages/validate") && r.Method == http.MethodPost:
 		if !only(query) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		in, cleanup, err := importInput(r.Body, path == "packages/validate")
 		if err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 		defer cleanup()
@@ -272,15 +282,15 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			response, err = h.core.Validate(r.Context(), token, key, in)
 		}
-		durable(w, response, err)
+		durable(w, r, response, err)
 	case path == "contexts" && r.Method == http.MethodPost:
 		if !only(query, "version_id", "page_path", "render_instance_id", "input") {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		contextQuery, err := importer.NormalizeContextQuery(query)
 		if err != nil {
-			fail(w, err)
+			fail(w, r, err)
 			return
 		}
 		if contextQuery.Input == "upload" {
@@ -289,23 +299,23 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				UploadID string `json:"upload_id"`
 			}
 			if err := closedJSON(r.Body, &in, []string{"upload_id"}); err != nil {
-				fail(w, err)
+				fail(w, r, err)
 				return
 			}
 			contextQuery.UploadID = in.UploadID
 		} else {
 			media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 			if err != nil || (media != "application/json" && media != "text/plain") {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 			contextQuery.MediaType = media
 		}
 		response, err := h.core.CreateContext(r.Context(), token, key, contextQuery, r.Body)
-		durable(w, response, err)
+		durable(w, r, response, err)
 	case len(parts) == 2 && parts[0] == "contexts" && r.Method == http.MethodGet:
 		if !only(query) {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		// The fresh-proof mode is selected only by the binding header's
@@ -314,7 +324,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// conditional or Range headers.
 		if binding := r.Header.Values("Haeryong-Context-Binding"); len(binding) > 0 {
 			if err := h.proveContextFresh(w, r, token, parts[1], binding); err != nil {
-				fail(w, err)
+				fail(w, r, err)
 			}
 			return
 		}
@@ -346,10 +356,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.Header().Del("Content-Length")
 			w.Header().Del("ETag")
 			w.Header().Del("Content-Type")
-			fail(w, err)
+			fail(w, r, err)
 		}
 	default:
-		fail(w, domain.ErrNotFound)
+		fail(w, r, domain.ErrNotFound)
 	}
 }
 
@@ -489,9 +499,9 @@ func requestID() string {
 	}
 	return value[:16]
 }
-func durable(w http.ResponseWriter, value domain.Response, err error) {
+func durable(w http.ResponseWriter, r *http.Request, value domain.Response, err error) {
 	if err != nil {
-		fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	for key, value := range value.Headers {
@@ -501,7 +511,7 @@ func durable(w http.ResponseWriter, value domain.Response, err error) {
 	}
 	respond(w, value.Status, json.RawMessage(value.Body))
 }
-func fail(w http.ResponseWriter, err error) {
+func fail(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, retryable := 503, "SERVICE_RECOVERING", true
 	for _, item := range []struct {
 		err    error
@@ -511,6 +521,7 @@ func fail(w http.ResponseWriter, err error) {
 		{session.ErrRequired, 401, "AUTH_REQUIRED"}, {session.ErrExpired, 401, "SESSION_EXPIRED"}, {session.ErrRevoked, 401, "SESSION_REVOKED"}, {session.ErrOrigin, 403, "ORIGIN_REJECTED"}, {session.ErrInvalid, 400, "INVALID_REQUEST"}, {session.ErrMissing, 428, "PRECONDITION_REQUIRED"}, {domain.ErrDenied, 403, "FORBIDDEN"}, {domain.ErrNotFound, 404, "NOT_FOUND"}, {domain.ErrPrecondition, 412, "PRECONDITION_FAILED"}, {domain.ErrConflict, 409, "OPERATION_CONFLICT"}, {domain.ErrTransition, 409, "INVALID_TRANSITION"}, {domain.ErrReconciliation, 409, "OPERATION_RECONCILIATION_REQUIRED"}, {importer.ErrInputChanged, 409, "INPUT_CHANGED"}, {importer.ErrHashMismatch, 422, "HASH_MISMATCH"}, {importer.ErrPackageInvalid, 422, "PACKAGE_INVALID"}, {importer.ErrVersionConflict, 409, "VERSION_CONFLICT"}, {importer.ErrImmutableConflict, 409, "IMMUTABLE_VERSION_CONFLICT"},
 		{syscall.ENOSPC, 503, "RESOURCE_EXHAUSTED"}, {syscall.EDQUOT, 503, "RESOURCE_EXHAUSTED"}, {syscall.ENOMEM, 503, "RESOURCE_EXHAUSTED"},
 		{domain.ErrInvalidTarget, 400, "INVALID_REQUEST"},
+		{domain.ErrFeatureNotReady, 503, "FEATURE_NOT_READY"},
 		{os.ErrPermission, 503, "FILE_ACCESS_ERROR"}, {syscall.EIO, 503, "FILE_ACCESS_ERROR"}, {syscall.EROFS, 503, "FILE_ACCESS_ERROR"}, {syscall.EXDEV, 503, "FILE_ACCESS_ERROR"},
 		{io.ErrUnexpectedEOF, 503, "TRANSFER_INTERRUPTED"}, {context.Canceled, 503, "TRANSFER_INTERRUPTED"}, {context.DeadlineExceeded, 503, "TRANSFER_INTERRUPTED"},
 	} {
@@ -536,13 +547,18 @@ func fail(w http.ResponseWriter, err error) {
 		status, code, retryable = 428, "PRECONDITION_REQUIRED", false
 		details["missing"] = string(required)
 	}
-	if status == 503 {
+	if status == 503 && code != "FEATURE_NOT_READY" {
 		retryable = true
 	}
 	if retryable {
 		w.Header().Set("Retry-After", "2")
 	}
+	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": http.StatusText(status), "retryable": retryable, "details": details}, "request_id": requestID()})
+	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": http.StatusText(status), "retryable": retryable, "details": details}, "request_id": requestID()})
+	if r == nil || r.Method != http.MethodHead {
+		_, _ = w.Write(body)
+	}
 }

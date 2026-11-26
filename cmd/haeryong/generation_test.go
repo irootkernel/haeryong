@@ -131,6 +131,9 @@ func startGenerationCLIApplication(t GinkgoTInterface, s service.Selection, unkn
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
 	queries := query.New(store, auth, store)
+	queries.AIEnabled = true
+	queries.DraftsAvailable = true
+	queries.GenerationAvailable = true
 	driver := &generationCLIOutcome{store: store, unknown: unknown}
 	endpoint := &localcontrol.HTTP{Auth: auth, Authoring: &importer.Authoring{Core: imports}, Product: func(origin string) (http.Handler, error) {
 		profile, e := service.Load(s)
@@ -268,10 +271,41 @@ var _ = It("GCLI02 unknown managed outcome keeps the implicit pending K and exac
 	daemon.wait(t)
 })
 
+func enableProfileAI(t GinkgoTInterface, s service.Selection) {
+	GinkgoHelper()
+	ctx := context.Background()
+	writer, e := service.OpenWriter(s)
+	Expect(e).NotTo(HaveOccurred())
+	defer func() { Expect(writer.Close()).To(Succeed()) }()
+	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
+	store := foundation.New(nil)
+	_, closeStore, e := store.Prepare(ctx, writer.Profile)
+	Expect(e).NotTo(HaveOccurred())
+	defer func() { Expect(closeStore()).To(Succeed()) }()
+	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	Expect(store.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		var value map[string]any
+		if e = json.Unmarshal(cfg.Value, &value); e != nil {
+			return e
+		}
+		value["ai"] = map[string]any{"enabled": true}
+		cfg.Value, e = json.Marshal(value)
+		if e != nil {
+			return e
+		}
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+}
+
 var _ = It("GCLI03 actual production executable keeps binary SHA refusal before native execution and retains its paused original implicit request", Label("persistence"), func() {
 	t := GinkgoT()
 	selection := selection(t)
 	initProfile(t, selection)
+	enableProfileAI(t, selection)
 	peer := filepath.Join(t.TempDir(), "unsupported-peer")
 	Expect(os.WriteFile(peer, []byte("#!/bin/sh\nexit 9\n"), 0700)).To(Succeed())
 	daemon := startDaemon(t, selection, availablePort(t), "--provider-binary", peer)

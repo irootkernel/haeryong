@@ -209,6 +209,15 @@ func (s *Service) ResumeJob(ctx context.Context, token, id, key, match string, i
 	if actor.Scope.Kind != "owner" {
 		return domain.Response{}, domain.ErrDenied
 	}
+	if s.AIDisabled {
+		j, e := s.Store.Job(ctx, id)
+		if e != nil {
+			return domain.Response{}, e
+		}
+		if domain.ProviderJob(j.Kind) || j.Kind == "scan" {
+			return domain.Response{}, domain.ErrFeatureNotReady
+		}
+	}
 	b, _ := json.Marshal(input)
 	r := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key}, Method: "POST", Target: "/api/v1/jobs/" + id + "/resume", Body: b, Preconditions: map[string]string{"If-Match": match}}
 	return app.Execute(ctx, s.Store, s.Authority(token), r, nil, func(tx app.WriteTx, _ domain.Receipt) (domain.Response, error) {

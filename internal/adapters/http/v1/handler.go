@@ -134,7 +134,7 @@ func (h *Handler) Handles(r *http.Request) bool {
 		return r.Method == "GET" || r.Method == "HEAD" || r.Method == "PUT"
 	}
 	if managementRoute(p) {
-		return r.Method == "GET" || r.Method == "HEAD"
+		return h.Core != nil && h.Core.AIEnabled && h.Core.ManagementOverlaysAvailable && (r.Method == "GET" || r.Method == "HEAD")
 	}
 	if r.Method != "GET" && r.Method != "HEAD" {
 		return false
@@ -964,6 +964,9 @@ func failure(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = 412, "PRECONDITION_FAILED"
 	case errors.Is(err, sec.ErrMissing):
 		status, code = 428, "PRECONDITION_REQUIRED"
+	case errors.Is(err, domain.ErrFeatureNotReady):
+		status, code = 503, "FEATURE_NOT_READY"
+		details["reason"] = "ai_disabled"
 	case errors.Is(err, domain.ErrContentIntegrity):
 		status, code = 503, "CONTENT_INTEGRITY_ERROR"
 	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT), errors.Is(err, syscall.ENOMEM):
@@ -1027,6 +1030,9 @@ func failure(w http.ResponseWriter, r *http.Request, err error) {
 		details["missing"] = string(requiredHeader)
 	}
 	retryable := status == 503
+	if code == "FEATURE_NOT_READY" {
+		retryable = false
+	}
 	if renderer != nil && renderer.Reason != render.ReasonTransientOwner {
 		// Account/ledger repair requires an explicit supported remedy. A
 		// definite delivery denial must not trigger logout or endless retries.

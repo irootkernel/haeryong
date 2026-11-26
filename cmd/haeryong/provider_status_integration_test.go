@@ -208,7 +208,9 @@ func providerCommandFixture() sourceCommandFixture {
 	base := "http://" + server.Listener.Addr().String()
 	endpoint, e := url.Parse(base)
 	Expect(e).NotTo(HaveOccurred())
-	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, v1.New(query.New(store, auth, store), nil, nil))
+	q := query.New(store, auth, store)
+	q.AIEnabled = true
+	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, v1.New(q, nil, nil))
 	Expect(e).NotTo(HaveOccurred())
 	server.Config.Handler = handler
 	server.Start()

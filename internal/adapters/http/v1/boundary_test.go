@@ -34,19 +34,46 @@ var _ = It("TestActualHTTPCapabilitiesDistinguishTransfersFromUnimplementedRende
 	result := decoded[struct {
 		Features map[string]bool `json:"features"`
 	}](t, data)
-	for _, name := range []string{"resumable_uploads", "atomic_import", "cursor_files", "streamed_files", "byte_ranges", "scheduler"} {
+	for _, name := range []string{"resumable_uploads", "atomic_import", "cursor_files", "streamed_files", "byte_ranges"} {
 		{
 			enabled, present := result.Features[name]
 			Expect(!present || !enabled).To(BeFalse(), func() string { return fmt.Sprintf("implemented transfer/query capability %s is not advertised", name) })
 		}
 
 	}
-	for _, name := range []string{"html_js_v1", "multi_page_loader", "renderer", "preview", "provider"} {
+	for _, name := range []string{"html_js_v1", "multi_page_loader", "renderer", "preview", "ai", "drafts", "provider", "generation", "questions", "scheduler", "scans", "management_overlays"} {
 		{
 			enabled, present := result.Features[name]
-			Expect(!present || enabled).To(BeFalse(), func() string { return fmt.Sprintf("unimplemented capability %s is advertised", name) })
+			Expect(!present || enabled).To(BeFalse(), func() string { return fmt.Sprintf("fail-closed capability %s is advertised by default", name) })
 		}
 
+	}
+	// Enabling individual AI flags without AIEnabled must stay fail-closed,
+	// while non-AI drafts stays independently controllable.
+	f.query.DraftsAvailable = true
+	f.query.ProviderStatus = func(context.Context) domain.ProviderStatus { return domain.ProviderStatus{Provider: "codex"} }
+	f.query.GenerationAvailable = true
+	f.query.QuestionsAvailable = true
+	f.query.ScansAvailable = true
+	f.query.SchedulerAvailable = true
+	f.query.ManagementOverlaysAvailable = true
+	status, _, data = f.request("GET", "/api/v1/capabilities", nil, nil)
+	want(t, status, 200, data)
+	gated := decoded[struct {
+		Features map[string]bool `json:"features"`
+	}](t, data)
+	Expect(gated.Features["drafts"]).To(BeTrue())
+	for _, name := range []string{"ai", "provider", "generation", "questions", "scheduler", "scans", "management_overlays"} {
+		Expect(gated.Features[name]).To(BeFalse(), "AI capability %s must stay false when AIEnabled is false", name)
+	}
+	f.query.AIEnabled = true
+	status, _, data = f.request("GET", "/api/v1/capabilities", nil, nil)
+	want(t, status, 200, data)
+	enabled := decoded[struct {
+		Features map[string]bool `json:"features"`
+	}](t, data)
+	for _, name := range []string{"ai", "drafts", "provider", "generation", "questions", "scheduler", "scans", "management_overlays"} {
+		Expect(enabled.Features[name]).To(BeTrue(), "explicitly enabled capability %s was not advertised", name)
 	}
 })
 

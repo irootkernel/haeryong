@@ -28,6 +28,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	storage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	sec "haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/internal/webassets"
 	"regexp"
 )
@@ -1482,4 +1483,284 @@ var _ = It("TestPassiveReadHeaderPreservesIdleActivityAndRejectsInvalidUsage", L
 	Expect(status).To(Equal(http.StatusOK))
 	sessInteractive := dataAs[domain.Session](t, sessInteractiveRaw)
 	Expect(sessInteractive.LastSeenAt).NotTo(Equal(initial.LastSeenAt))
+})
+
+type emptyScopedRouter struct{}
+
+func (emptyScopedRouter) Handles(*http.Request) bool                   { return false }
+func (emptyScopedRouter) ServeHTTP(http.ResponseWriter, *http.Request) {}
+
+var _ = It("TestFutureRoutesDisabledAIReadParityAndGetOnlyVerificationHead", Label("persistence"), func() {
+	t := GinkgoT()
+	f := newFixture(t)
+	token, _ := f.owner(t)
+
+	server := httptest.NewUnstartedServer(nil)
+	origin := "http://" + server.Listener.Addr().String()
+	h, err := New(f.core, Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, emptyScopedRouter{})
+	Expect(err).NotTo(HaveOccurred())
+	server.Config.Handler = h
+	server.Start()
+	DeferCleanup(server.Close)
+
+	do := func(method, path string) (int, http.Header, []byte) {
+		r, err := http.NewRequest(method, server.URL+path, nil)
+		Expect(err).NotTo(HaveOccurred())
+		r.Header.Set("Origin", server.URL)
+		r.Header.Set("Authorization", "Bearer "+token)
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
+		Expect(err).NotTo(HaveOccurred())
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		Expect(err).NotTo(HaveOccurred())
+		return resp.StatusCode, resp.Header, body
+	}
+
+	id := newOperation(t)
+	aiReadPaths := []string{
+		"/api/v1/providers",
+		"/api/v1/versions/" + id + "/questions",
+		"/api/v1/questions/" + id,
+		"/api/v1/questions/" + id + "/answers",
+		"/api/v1/questions/" + id + "/text",
+		"/api/v1/questions/" + id + "/context",
+		"/api/v1/answers/" + id,
+		"/api/v1/answers/" + id + "/body",
+		"/api/v1/answers/" + id + "/citations/0/source",
+		"/api/v1/versions/" + id + "/related",
+		"/api/v1/topic-assignments",
+		"/api/v1/jobs/" + id + "/findings",
+		"/api/v1/jobs/" + id + "/maintenance-report",
+		"/api/v1/jobs/" + id + "/members",
+		"/api/v1/jobs/" + id + "/items",
+	}
+	for _, p := range aiReadPaths {
+		status, hdr, body := do(http.MethodGet, p)
+		Expect(status).To(Equal(http.StatusServiceUnavailable), "GET %s: %s", p, string(body))
+		Expect(hdr.Get("Retry-After")).To(BeEmpty(), "GET %s", p)
+		var env struct {
+			Error struct {
+				Code      string `json:"code"`
+				Retryable bool   `json:"retryable"`
+			} `json:"error"`
+		}
+		Expect(json.Unmarshal(body, &env)).To(Succeed(), "GET %s", p)
+		Expect(env.Error.Code).To(Equal("FEATURE_NOT_READY"), "GET %s", p)
+		Expect(env.Error.Retryable).To(BeFalse(), "GET %s", p)
+
+		status, hdr, body = do(http.MethodHead, p)
+		Expect(status).To(Equal(http.StatusServiceUnavailable), "HEAD %s", p)
+		Expect(hdr.Get("Retry-After")).To(BeEmpty(), "HEAD %s", p)
+		Expect(body).To(BeEmpty(), "HEAD %s must be bodyless", p)
+	}
+
+	// Both GET-only verification history routes must remain 404 on HEAD (preserving v1/source_history_test.go).
+	for _, p := range []string{
+		"/api/v1/versions/" + id + "/source-evidence-verifications",
+		"/api/v1/versions/" + id + "/source-evidence/ev-1/verifications",
+	} {
+		status, _, body := do(http.MethodGet, p)
+		Expect(status).To(Equal(http.StatusServiceUnavailable), "GET %s: %s", p, string(body))
+		status, _, body = do(http.MethodHead, p)
+		Expect(status).To(Equal(http.StatusNotFound), "HEAD %s must stay 404", p)
+		Expect(body).To(BeEmpty(), "HEAD %s must be bodyless", p)
+	}
+
+	// POST-only AI routes stay 404 on HEAD and 503 on POST; empty-segment retry stays 404.
+	for _, p := range []string{"/api/v1/generations", "/api/v1/scans", "/api/v1/drafts/" + id + "/retry"} {
+		status, _, body := do(http.MethodHead, p)
+		Expect(status).To(Equal(http.StatusNotFound), "HEAD %s", p)
+		Expect(body).To(BeEmpty())
+
+		status, hdr, body := do(http.MethodPost, p)
+		Expect(status).To(Equal(http.StatusServiceUnavailable), "POST %s: %s", p, string(body))
+		Expect(hdr.Get("Retry-After")).To(BeEmpty(), "POST %s", p)
+		var env struct {
+			Error struct {
+				Code      string         `json:"code"`
+				Message   string         `json:"message"`
+				Retryable bool           `json:"retryable"`
+				Details   map[string]any `json:"details"`
+			} `json:"error"`
+		}
+		Expect(json.Unmarshal(body, &env)).To(Succeed(), "POST %s", p)
+		Expect(env.Error.Code).To(Equal("FEATURE_NOT_READY"), "POST %s", p)
+		Expect(env.Error.Message).To(Equal("This capability is not implemented yet."), "POST %s", p)
+		Expect(env.Error.Retryable).To(BeFalse(), "POST %s", p)
+		Expect(env.Error.Details).To(BeEmpty(), "POST %s", p)
+	}
+	status, _, _ := do(http.MethodPost, "/api/v1/drafts//retry")
+	Expect(status).To(Equal(http.StatusNotFound))
+})
+
+var _ = It("TestAIDisabledFallbackReasonAndResumeJobGuard", Label("persistence"), func() {
+	t := GinkgoT()
+	f := newFixture(t)
+	token, _ := f.owner(t)
+	f.core.AIDisabled = true
+
+	server := httptest.NewUnstartedServer(nil)
+	origin := "http://" + server.Listener.Addr().String()
+	h, err := New(f.core, Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, emptyScopedRouter{})
+	Expect(err).NotTo(HaveOccurred())
+	server.Config.Handler = h
+	server.Start()
+	DeferCleanup(server.Close)
+
+	// Seed a paused generation job, a paused scan job, a non-AI import job, and a non-owner workflow token.
+	genID := newOperation(t)
+	scanID := newOperation(t)
+	importID := newOperation(t)
+	restricted, err := sec.Secret()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(f.store.Write(context.Background(), func(tx storage.WriteTx) error {
+		lib, e := tx.Library()
+		if e != nil {
+			return e
+		}
+		authState, e := tx.AuthState()
+		if e != nil {
+			return e
+		}
+		target, _ := json.Marshal(map[string]string{"project_id": lib.UnfiledProjectID})
+		scanScope, _ := json.Marshal(map[string]any{
+			"principal_id": authState.OwnerID,
+			"project_ids":  []string{lib.UnfiledProjectID},
+		})
+		genScope, _ := json.Marshal(domain.ProviderScope{
+			ProviderID:  "codex",
+			PrincipalID: authState.OwnerID,
+			AuthEpoch:   authState.AuthEpoch,
+			Target:      target,
+			RequestSHA:  strings.Repeat("a", 64),
+		})
+		if e := tx.CreateJob(domain.Job{ID: genID, Kind: "generation", Scope: genScope}); e != nil {
+			return e
+		}
+		if e := tx.PauseProviderJob(genID, "provider_unavailable"); e != nil {
+			return e
+		}
+		if e := tx.CreateJob(domain.Job{ID: scanID, Kind: "scan", Scope: scanScope}); e != nil {
+			return e
+		}
+		if e := tx.PauseProviderJob(scanID, "ai_disabled"); e != nil {
+			return e
+		}
+		if e := tx.CreateJob(domain.Job{ID: importID, Kind: "import", Scope: []byte(`{}`)}); e != nil {
+			return e
+		}
+		principal := newOperation(t)
+		grant := domain.CredentialScope{Kind: "workflow", Actions: []string{"draft.write"}, ProjectIDs: []string{lib.UnfiledProjectID}}
+		if e := tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{ID: principal, BindingID: principal, Active: true, Scope: grant}); e != nil {
+			return e
+		}
+		return tx.PutScopedCredential(domain.ScopedCredential{
+			ID:             newOperation(t),
+			PrincipalID:    principal,
+			TokenHash:      sec.Verifier("workflow", restricted),
+			AuthEpoch:      authState.AuthEpoch,
+			Scope:          grant,
+			Permissions:    map[string]int64{lib.UnfiledProjectID: 1},
+			ConfigRevision: 1,
+			CreatedAt:      time.Now().UTC(),
+		})
+	})).To(Succeed())
+
+	doReq := func(tok, method, p, body string, extra map[string]string) (int, http.Header, []byte) {
+		var rdr io.Reader
+		if body != "" {
+			rdr = strings.NewReader(body)
+		}
+		r, err := http.NewRequest(method, server.URL+p, rdr)
+		Expect(err).NotTo(HaveOccurred())
+		r.Header.Set("Origin", server.URL)
+		if tok != "" {
+			r.Header.Set("Authorization", "Bearer "+tok)
+		}
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		for k, v := range extra {
+			r.Header.Set(k, v)
+		}
+		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
+		Expect(err).NotTo(HaveOccurred())
+		defer resp.Body.Close()
+		out, err := io.ReadAll(resp.Body)
+		Expect(err).NotTo(HaveOccurred())
+		return resp.StatusCode, resp.Header, out
+	}
+
+	// 1. Fallback AI 503 reports honest details.reason="ai_disabled" when core.AIDisabled is true.
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/providers"},
+		{http.MethodPost, "/api/v1/scans"},
+		{http.MethodPost, "/api/v1/generations"},
+	} {
+		status, hdr, body := doReq(token, tc.method, tc.path, "", nil)
+		Expect(status).To(Equal(http.StatusServiceUnavailable), "%s %s: %s", tc.method, tc.path, string(body))
+		Expect(hdr.Get("Retry-After")).To(BeEmpty())
+		var env struct {
+			Error struct {
+				Code      string         `json:"code"`
+				Message   string         `json:"message"`
+				Retryable bool           `json:"retryable"`
+				Details   map[string]any `json:"details"`
+			} `json:"error"`
+		}
+		Expect(json.Unmarshal(body, &env)).To(Succeed())
+		Expect(env.Error.Code).To(Equal("FEATURE_NOT_READY"))
+		Expect(env.Error.Message).To(Equal("AI capabilities are disabled."))
+		Expect(env.Error.Retryable).To(BeFalse())
+		Expect(env.Error.Details).To(HaveKeyWithValue("reason", "ai_disabled"))
+	}
+
+	// 2. POST /api/v1/jobs/{id}/resume preserves 401 -> 403 -> 404 -> 503 for AI/scan jobs and keeps non-AI jobs unaffected.
+	jobETag := func(id string) string {
+		st, hdr, body := doReq(token, http.MethodGet, "/api/v1/jobs/"+id, "", nil)
+		Expect(st).To(Equal(http.StatusOK), string(body))
+		return hdr.Get("ETag")
+	}
+	resumeHeaders := func(etag string) map[string]string {
+		return map[string]string{
+			"Idempotency-Key": newOperation(t),
+			"If-Match":        etag,
+		}
+	}
+	resumeBody := `{"decision":"continue","expected_attempt_generation":1}`
+
+	// Unauthenticated -> 401.
+	st, _, body := doReq("", http.MethodPost, "/api/v1/jobs/"+genID+"/resume", resumeBody, resumeHeaders(jobETag(genID)))
+	Expect(st).To(Equal(http.StatusUnauthorized), string(body))
+
+	// Non-owner scoped credential -> 403.
+	st, _, body = doReq(restricted, http.MethodPost, "/api/v1/jobs/"+genID+"/resume", resumeBody, resumeHeaders(jobETag(genID)))
+	Expect(st).To(Equal(http.StatusForbidden), string(body))
+
+	// Unknown job -> 404.
+	unknownID := newOperation(t)
+	st, _, body = doReq(token, http.MethodPost, "/api/v1/jobs/"+unknownID+"/resume", resumeBody, resumeHeaders(`"job-unknown"`))
+	Expect(st).To(Equal(http.StatusNotFound), string(body))
+
+	// Paused AI generation and scan jobs -> 503 FEATURE_NOT_READY with reason=ai_disabled.
+	for _, id := range []string{genID, scanID} {
+		st, hdr, body := doReq(token, http.MethodPost, "/api/v1/jobs/"+id+"/resume", resumeBody, resumeHeaders(jobETag(id)))
+		Expect(st).To(Equal(http.StatusServiceUnavailable), "resume %s: %s", id, string(body))
+		Expect(hdr.Get("Retry-After")).To(BeEmpty())
+		var env struct {
+			Error struct {
+				Code      string         `json:"code"`
+				Retryable bool           `json:"retryable"`
+				Details   map[string]any `json:"details"`
+			} `json:"error"`
+		}
+		Expect(json.Unmarshal(body, &env)).To(Succeed())
+		Expect(env.Error.Code).To(Equal("FEATURE_NOT_READY"))
+		Expect(env.Error.Retryable).To(BeFalse())
+		Expect(env.Error.Details).To(HaveKeyWithValue("reason", "ai_disabled"))
+	}
+
+	// Non-AI import job -> unaffected (409 INVALID_TRANSITION, NOT 503).
+	st, _, body = doReq(token, http.MethodPost, "/api/v1/jobs/"+importID+"/resume", resumeBody, resumeHeaders(jobETag(importID)))
+	Expect(st).To(Equal(http.StatusConflict), string(body))
 })

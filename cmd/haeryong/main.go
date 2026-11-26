@@ -243,13 +243,6 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			queries := query.New(store, core, store)
 			copyCore := recovery.New(store, core, store)
 			sourceCore := appsource.New(store, core, store, gitreader.New())
-			questionCore := questions.New(store, core, sourceCore, codex.SemanticRequestSHA)
-			scanCore := scan.New(store, core, store, nil)
-			scanWorker := scan.NewWorker(store, store)
-			scanWorker.Sources = sourceCore
-			scanWorker.Scheduler = scanCore
-			scanWorker.Identity = codex.SemanticRequestSHA
-			configurationCore.SyncSchedules = scanCore.SyncSchedules
 			profile, profileErr := service.Load(opt.selection)
 			if profileErr != nil {
 				if managedProfileID != "" {
@@ -272,25 +265,89 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			var managementOrigin string
 			var externalOrigin string
 			renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin })
-			providerDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
-			providerDriver.Binary = selectedBinary
-
-			configurationCore.ProviderTransportAvailable = true
-			queries.ProviderStatus = func(ctx context.Context) domain.ProviderStatus { return providerDriver.Status(ctx, profile.DataDir) }
 			runCtx, cancelRun := context.WithCancel(ctx)
 			sourceCore.Lifetime = runCtx
 			var restart atomic.Bool
 			configurationCore.Restart = func() { restart.Store(true); cancelRun() }
 			authoringCore := &importer.Authoring{Core: imports, Profile: profile}
+			// Pre-initialize with the Zero-AI baseline so unready-storage
+			// startup never runs a nil-Store dispatcher and AI OFF runs zero
+			// provider or maintenance-scan workers.
+			dispatcher := work.Dispatcher{
+				Provider:  &work.ProviderCoordinator{Store: store, Disabled: true},
+				Scans:     work.DisabledScans{Store: store},
+				Copies:    copyCore,
+				Purge:     &work.Purger{Store: store, Bytes: store, Now: realClock.WallNow},
+				Retention: retentionCore,
+				Store:     store,
+				Imports:   imports,
+				Derived:   work.NewMaintenance(store, store),
+			}
 			var endpoint *localcontrol.HTTP
 			endpoint = &localcontrol.HTTP{Authoring: authoringCore, Auth: core, Copies: copyCore, BeforeDrain: cancelRun, Product: func(origin string) (http.Handler, error) {
+				if err := sourceCore.Recover(runCtx); err != nil {
+					return nil, err
+				}
+				managementOrigin = origin
+				configurationCore.RuntimeEndpoint = origin
+				configurationCore.ListenerOverride = opt.portSelected
+				configuration, err := store.Configuration(runCtx)
+				if err != nil {
+					return nil, err
+				}
+				parsedConfig, err := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
+				if err != nil {
+					return nil, err
+				}
+				if err = appconfig.Validate(parsedConfig); err != nil {
+					return nil, err
+				}
+				externalOrigin = configuredExternalOrigin(configuration.Value)
+				aiEnabled := appconfig.AIEnabled(parsedConfig)
+
+				core.AIDisabled = !aiEnabled
+				queries.AIEnabled = aiEnabled
+				queries.DraftsAvailable = true
+				queries.ScansAvailable = aiEnabled
+				queries.SchedulerAvailable = aiEnabled
+				queries.ManagementOverlaysAvailable = aiEnabled
+				configurationCore.AIEnabled = aiEnabled
+				configurationCore.ScansAvailable = aiEnabled
+				configurationCore.SchedulerAvailable = aiEnabled
+
+				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
+				if !aiEnabled {
+					queries.ProviderStatus = nil
+					queries.GenerationAvailable = false
+					queries.QuestionsAvailable = false
+					configurationCore.ProviderTransportAvailable = false
+					configurationCore.GenerationAvailable = false
+					configurationCore.QuestionsAvailable = false
+					configurationCore.SyncSchedules = nil
+					endpoint.AuthoringGenerate = nil
+					dispatcher.Provider = &work.ProviderCoordinator{Store: store, Disabled: true}
+					dispatcher.Scans = work.DisabledScans{Store: store}
+					return productHandler(core, origin, configuration.Value, productRoutes{
+						httpsource.New(sourceCore),
+						httpimports.NewDrafts(imports, readerHTTP.DraftPreviewHandler(imports)),
+						readerHTTP,
+						httpconfig.New(configurationCore),
+					})
+				}
+
+				providerDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
+				providerDriver.Binary = selectedBinary
 				// Resolve open staged checks left by a crash before serving.
 				if err := providerDriver.RecoverSpool(); err != nil {
 					return nil, err
 				}
-				if err := sourceCore.Recover(runCtx); err != nil {
-					return nil, err
-				}
+				questionCore := questions.New(store, core, sourceCore, codex.SemanticRequestSHA)
+				scanCore := scan.New(store, core, store, nil)
+				scanWorker := scan.NewWorker(store, store)
+				scanWorker.Sources = sourceCore
+				scanWorker.Scheduler = scanCore
+				scanWorker.Identity = codex.SemanticRequestSHA
+				configurationCore.SyncSchedules = scanCore.SyncSchedules
 				if err := scanCore.SyncSchedules(runCtx); err != nil {
 					return nil, err
 				}
@@ -303,40 +360,50 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					return authoringGeneration(ctx, authoringCore, generationCore, token, key, local)
 				}
 				scanWorker.AutoDraft = generationCore.StartScanDraft
+				queries.ProviderStatus = func(ctx context.Context) domain.ProviderStatus { return providerDriver.Status(ctx, profile.DataDir) }
 				queries.GenerationAvailable = true
 				queries.QuestionsAvailable = true
+				configurationCore.ProviderTransportAvailable = true
 				configurationCore.GenerationAvailable = true
 				configurationCore.QuestionsAvailable = true
-				managementOrigin = origin
-				configurationCore.RuntimeEndpoint = origin
-				configurationCore.ListenerOverride = opt.portSelected
-				configuration, err := store.Configuration(runCtx)
-				if err != nil {
-					return nil, err
+				dispatcher.Provider = &work.ProviderCoordinator{
+					Store:  store,
+					Bytes:  store,
+					Driver: providerDriver,
+					MaintenanceSource: func(ctx context.Context, id string) error {
+						return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
+					},
+					Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
+						if e := imports.PrepareGeneration(ctx, a); e != nil {
+							return e
+						}
+						if e := questionCore.Prepare(ctx, a); e != nil {
+							return e
+						}
+						return scanWorker.PrepareMaintenance(ctx, a)
+					},
+					Apply: func(tx appstorage.WriteTx, a domain.ProviderAttempt) error {
+						if e := imports.ApplyGeneration(tx, a); e != nil {
+							return e
+						}
+						if e := questionCore.Apply(tx, a); e != nil {
+							return e
+						}
+						return scanWorker.ApplyMaintenance(tx, a)
+					},
 				}
-				externalOrigin = configuredExternalOrigin(configuration.Value)
-				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
-				return productHandler(core, origin, configuration.Value, productRoutes{httpsource.New(sourceCore), httpscans.New(scanCore), httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)), readerHTTP, httpconfig.New(configurationCore)})
+				dispatcher.Scans = scanWorker
+				return productHandler(core, origin, configuration.Value, productRoutes{
+					httpsource.New(sourceCore),
+					httpscans.New(scanCore),
+					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
+					readerHTTP,
+					httpconfig.New(configurationCore),
+				})
 			}}
-			runner := service.Runner{Selection: opt.selection, Port: opt.port, Storage: store, Endpoint: endpoint, Work: (work.Dispatcher{Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: providerDriver, MaintenanceSource: func(ctx context.Context, id string) error {
-				return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
-			}, Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
-				if e := imports.PrepareGeneration(ctx, a); e != nil {
-					return e
-				}
-				if e := questionCore.Prepare(ctx, a); e != nil {
-					return e
-				}
-				return scanWorker.PrepareMaintenance(ctx, a)
-			}, Apply: func(tx appstorage.WriteTx, a domain.ProviderAttempt) error {
-				if e := imports.ApplyGeneration(tx, a); e != nil {
-					return e
-				}
-				if e := questionCore.Apply(tx, a); e != nil {
-					return e
-				}
-				return scanWorker.ApplyMaintenance(tx, a)
-			}}, Copies: copyCore, Purge: &work.Purger{Store: store, Bytes: store, Now: realClock.WallNow}, Retention: retentionCore, Store: store, Imports: imports, Derived: work.NewMaintenance(store, store), Scans: scanWorker}).Run, CloseDependents: renderFacade.Shutdown, ListenerPort: func(ctx context.Context) (int, error) {
+			runner := service.Runner{Selection: opt.selection, Port: opt.port, Storage: store, Endpoint: endpoint, Work: func(workCtx context.Context) error {
+				return dispatcher.Run(workCtx)
+			}, CloseDependents: renderFacade.Shutdown, ListenerPort: func(ctx context.Context) (int, error) {
 				configuration, e := store.Configuration(ctx)
 				if e != nil {
 					return 0, e

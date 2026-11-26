@@ -660,7 +660,12 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 	a.auth = appauth.New(a.store)
 	imports := importer.New(a.store, a.auth, a.store, staging.New())
 	queries := query.New(a.store, a.auth, a.store)
+	queries.AIEnabled = true
+	queries.DraftsAvailable = true
 	queries.GenerationAvailable = true
+	queries.ScansAvailable = true
+	queries.SchedulerAvailable = true
+	queries.ManagementOverlaysAvailable = true
 	queries.ProviderStatus = func(context.Context) domain.ProviderStatus {
 		return domain.ProviderStatus{Provider: "codex", State: "ready", Authentication: "unknown", Reason: "controlled_synthetic_driver_no_native_auth", Models: []string{"controlled-static"}, OutputFormat: "zip", InputFormats: []string{}, OrdinaryUsageAllowed: nil}
 	}
@@ -668,6 +673,9 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 	worker := scan.NewWorker(a.store, a.store)
 	worker.Identity = codex.SemanticRequestSHA
 	cfgCore := configuration.New(a.store, a.auth, configpath.Resolver{})
+	cfgCore.AIEnabled = true
+	cfgCore.ScansAvailable = true
+	cfgCore.SchedulerAvailable = true
 	cfgCore.GenerationAvailable = true
 	cfgCore.ProviderTransportAvailable = true
 	var origin string
@@ -1319,13 +1327,21 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 	cfgCore.RetentionReconcileClock = func(ctx context.Context, token, key string, rev int64, confirmed bool) (domain.Response, error) {
 		return retentionCore.ReconcileClock(ctx, token, key, retention.ReconcileClockRequest{ExpectedConfigRevision: rev, Confirmed: confirmed})
 	}
+	cfgCore.AIEnabled = true
+	cfgCore.ScansAvailable = true
+	cfgCore.SchedulerAvailable = true
 	cfgCore.GenerationAvailable = true
 	cfgCore.QuestionsAvailable = true
 	cfgCore.ProviderTransportAvailable = true
 
 	queries := query.New(a.store, a.auth, a.store)
+	queries.AIEnabled = true
+	queries.DraftsAvailable = true
 	queries.GenerationAvailable = true
 	queries.QuestionsAvailable = true
+	queries.ScansAvailable = true
+	queries.SchedulerAvailable = true
+	queries.ManagementOverlaysAvailable = true
 	queries.ProviderStatus = a.peer.Status
 
 	copyCore := recovery.New(a.store, a.auth, a.store)

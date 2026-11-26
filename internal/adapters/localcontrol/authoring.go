@@ -91,8 +91,10 @@ func (h *HTTP) authoring(w http.ResponseWriter, r *http.Request, p service.Profi
 		return
 	}
 	var response domain.Response
-	if in.Request.Action == "generate" && h.AuthoringGenerate != nil {
-		if e = h.Authoring.ValidateSelection(r.Context(), token, in.Request); e == nil {
+	if in.Request.Action == "generate" {
+		if h.AuthoringGenerate == nil {
+			e = domain.ErrFeatureNotReady
+		} else if e = h.Authoring.ValidateSelection(r.Context(), token, in.Request); e == nil {
 			response, e = h.AuthoringGenerate(r.Context(), token, key, in)
 		}
 	} else {

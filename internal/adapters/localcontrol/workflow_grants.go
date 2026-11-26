@@ -139,6 +139,8 @@ func workflowFailure(e error) domain.Response {
 		code, status = "OPERATION_RECONCILIATION_REQUIRED", 409
 	case errors.Is(e, importer.ErrPackageInvalid):
 		code, status = "PACKAGE_INVALID", 422
+	case errors.Is(e, domain.ErrFeatureNotReady):
+		code, status = "FEATURE_NOT_READY", 503
 	case errors.Is(e, domain.ErrContentIntegrity):
 		code, status = "CONTENT_INTEGRITY_ERROR", 503
 	case errors.Is(e, sec.ErrInvalid), errors.Is(e, domain.ErrInvalidTarget):

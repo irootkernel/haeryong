@@ -21,8 +21,9 @@ import (
 
 type Settings = domain.AuthSettings
 type Service struct {
-	Store app.Store
-	Now   func() time.Time
+	Store      app.Store
+	Now        func() time.Time
+	AIDisabled bool
 }
 
 func New(store app.Store) *Service { return &Service{Store: store, Now: time.Now} }

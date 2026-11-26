@@ -383,7 +383,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		value, err := h.core.ResumeJob(r.Context(), token, parts[1], r.Header.Get("Idempotency-Key"), r.Header.Get("If-Match"), input)
-		durable(w, r, value, err)
+		h.durable(w, r, value, err)
 	case len(parts) == 3 && parts[0] == "jobs" && parts[2] == "cancel" && r.Method == http.MethodPost:
 		if err := mutationHeaders(r, false); err != nil {
 			fail(w, r, err)
@@ -418,7 +418,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if futureCapability(r.Method, path) {
-			fail(w, r, errFeatureNotReady)
+			h.fail(w, r, errFeatureNotReady)
 		} else {
 			fail(w, r, domain.ErrNotFound)
 		}
@@ -434,6 +434,7 @@ var errFeatureNotReady = errors.New("FEATURE_NOT_READY")
 // paths stay unknown instead of pretending that an outage or feature exists.
 var futureRoutes = func() [][]string {
 	const catalog = `GET capabilities
+GET providers
 GET projects
 POST projects
 GET projects/{id}/sources
@@ -483,6 +484,12 @@ POST lifecycle-plans/{id}/commit
 POST versions/{id}/questions
 GET versions/{id}/questions
 GET questions/{id}
+GET questions/{id}/answers
+GET questions/{id}/text
+GET questions/{id}/context
+GET answers/{id}
+GET answers/{id}/body
+GET answers/{id}/citations/{index}/source
 POST generations
 GET drafts
 GET drafts/{id}
@@ -514,8 +521,21 @@ POST configuration/plans/{id}/commit`
 	return routes
 }()
 
+func getOnlyFutureRoute(parts []string) bool {
+	return len(parts) == 3 && parts[0] == "versions" && parts[1] != "" && parts[2] == "source-evidence-verifications" ||
+		len(parts) == 5 && parts[0] == "versions" && parts[1] != "" && parts[2] == "source-evidence" && parts[3] != "" && parts[4] == "verifications"
+}
+
 func futureCapability(method, path string) bool {
-	actual := append([]string{method}, strings.Split(path, "/")...)
+	pathParts := strings.Split(path, "/")
+	if method == http.MethodHead && getOnlyFutureRoute(pathParts) {
+		return false
+	}
+	matchMethod := method
+	if matchMethod == http.MethodHead {
+		matchMethod = http.MethodGet
+	}
+	actual := append([]string{matchMethod}, pathParts...)
 	for _, route := range futureRoutes {
 		if len(route) != len(actual) {
 			continue
@@ -715,7 +735,20 @@ func jobWire(job domain.Job) map[string]any {
 	}
 	return value
 }
+func (h *handler) durable(w http.ResponseWriter, r *http.Request, response domain.Response, err error) {
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	durable(w, r, response, nil)
+}
+func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
+	failWithAI(w, r, err, h.core != nil && h.core.AIDisabled)
+}
 func fail(w http.ResponseWriter, r *http.Request, err error) {
+	failWithAI(w, r, err, false)
+}
+func failWithAI(w http.ResponseWriter, r *http.Request, err error, aiDisabled bool) {
 	status, code, retryable := 503, "SERVICE_RECOVERING", true
 	for _, item := range []struct {
 		err    error
@@ -751,7 +784,12 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	message := http.StatusText(status)
 	if code == "FEATURE_NOT_READY" {
-		message = "This capability is not implemented yet."
+		if aiDisabled {
+			message = "AI capabilities are disabled."
+			details["reason"] = "ai_disabled"
+		} else {
+			message = "This capability is not implemented yet."
+		}
 	}
 	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": requestID()})
 	body = append(body, '\n')

@@ -10,6 +10,9 @@ type productRoutes []http.Handler
 
 func (routes productRoutes) Handles(r *http.Request) bool {
 	for _, h := range routes {
+		if h == nil {
+			continue
+		}
 		if route, ok := h.(interface{ Handles(*http.Request) bool }); ok && route.Handles(r) {
 			return true
 		}
@@ -18,6 +21,9 @@ func (routes productRoutes) Handles(r *http.Request) bool {
 }
 func (routes productRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, h := range routes {
+		if h == nil {
+			continue
+		}
 		if route, ok := h.(interface{ Handles(*http.Request) bool }); ok && route.Handles(r) {
 			h.ServeHTTP(w, r)
 			return

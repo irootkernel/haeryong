@@ -62,6 +62,9 @@ type ProviderCoordinator struct {
 	Store  app.Store
 	Bytes  ProviderBytes
 	Driver ProviderDriver
+	// Disabled marks AI-OFF operation: never dispatch, reconcile via driver, or
+	// claim/apply saved continuations even if Bytes or Apply is populated.
+	Disabled bool
 	// Prepare verifies and stages a saved whole result outside the writer. It
 	// cannot dispatch; final application still rechecks the same authority.
 	Prepare           func(context.Context, domain.ProviderAttempt) error
@@ -82,7 +85,7 @@ func (p *ProviderCoordinator) Process(ctx context.Context, id string) error {
 
 func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *providerPhase) error {
 	if jPre, err := p.Store.Job(ctx, id); err == nil && jPre.Kind == "maintenance" && jPre.State == "paused" && jPre.Error == "source_capture_pending" && !jPre.CancelRequested {
-		if p.MaintenanceSource == nil {
+		if p.Disabled || p.MaintenanceSource == nil {
 			_ = p.Store.Write(context.WithoutCancel(ctx), func(tx app.WriteTx) error {
 				return tx.PauseMaintenanceCapture(id, "source_capture_unavailable", nil)
 			})
@@ -263,6 +266,13 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 		if j.State == "running" {
 			for _, saved := range rows {
 				if saved.State == "result_saved" && saved.ApplyGeneration == j.AttemptGeneration {
+					if p.Disabled {
+						unschedulable = true
+						if err := tx.PauseProviderJob(id, "saved_result_unavailable"); err != nil {
+							return err
+						}
+						return settleParentScanAfterChild(tx, j)
+					}
 					if p.Prepare != nil {
 						if e = app.GuardProvider(tx, saved); e != nil {
 							if !ProviderAuthorityRefusal(e) || errors.Is(e, domain.ErrStaleWorker) {
@@ -305,7 +315,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			cachedObjects, e = app.ProviderSavedObjects(tx, saved)
 			return e
 		}
-		if p.Driver == nil {
+		if p.Disabled || p.Driver == nil {
 			return tx.PauseProviderJob(id, "provider_unavailable")
 		}
 		j, e = tx.ClaimJob(id)
@@ -403,7 +413,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 	var out ProviderOutcome
 	var dispatched atomic.Bool
 	if reconcile {
-		if p.Driver == nil {
+		if p.Disabled || p.Driver == nil {
 			out = ProviderOutcome{State: "outcome_unknown", Reason: "provider_unavailable"}
 		} else {
 			if phase != nil {
@@ -532,6 +542,13 @@ func (p *ProviderCoordinator) observeProgress(ctx context.Context, a domain.Prov
 func (p *ProviderCoordinator) continueSaved(ctx context.Context, expected domain.Job, saved domain.ProviderAttempt, objects []domain.Object) error {
 	if e := ctx.Err(); e != nil {
 		return e
+	}
+	// Explicit AI-disabled guard before reading bytes or calling ClaimJob:
+	// a saved continuation must never silently claim and complete with a no-op
+	// Apply even if Bytes is non-nil under AI OFF.
+	if p.Disabled {
+		_ = p.pauseContinuation(context.WithoutCancel(ctx), expected, "saved_result_unavailable")
+		return domain.ErrReconciliation
 	}
 	reader, ok := p.Bytes.(interface {
 		Read(context.Context, domain.Object, domain.Pin, func(io.ReadSeeker) error) error

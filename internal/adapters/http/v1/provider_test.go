@@ -17,6 +17,7 @@ import (
 
 var _ = It("C03HTTP owner auth/quota status leaves stored files and explicit personal Review usable", Label("persistence"), func() {
 	f := newFixture(GinkgoT())
+	f.query.AIEnabled = true
 	upload := f.create()
 	body := []byte("<h1>Readable while AI is unavailable</h1>")
 	f.put(upload, "hello.html", "file", body)
@@ -55,6 +56,7 @@ var _ = It("C03HTTP owner auth/quota status leaves stored files and explicit per
 
 var _ = It("C03HTTP rejects unauthorized/unsupported provider probes and revocation during the native-independent probe", Label("persistence"), func() {
 	f := newFixture(GinkgoT())
+	f.query.AIEnabled = true
 	calls := 0
 	f.query.ProviderStatus = func(context.Context) domain.ProviderStatus {
 		calls++
@@ -91,6 +93,50 @@ var _ = It("C03HTTP rejects unauthorized/unsupported provider probes and revocat
 	status, _, _ = f.request("GET", "/api/v1/providers", nil, nil)
 	Expect(status).To(Equal(401))
 	Expect(calls).To(Equal(1))
+})
+
+var _ = It("C03HTTP AI disabled rejects GET and HEAD provider status with 503 FEATURE_NOT_READY without probing provider status", Label("persistence"), func() {
+	f := newFixture(GinkgoT())
+	Expect(f.query.AIEnabled).To(BeFalse())
+	calls := 0
+	f.query.ProviderStatus = func(context.Context) domain.ProviderStatus {
+		calls++
+		return domain.ProviderStatus{State: "ready", Provider: "codex"}
+	}
+	status, _, _ := f.request("GET", "/api/v1/providers", nil, map[string]string{"Authorization": ""})
+	Expect(status).To(Equal(401))
+	Expect(calls).To(BeZero())
+
+	workflow, _ := f.workflow(domain.CredentialScope{Kind: "workflow", Actions: []string{"project.read"}, ProjectIDs: []string{f.project}})
+	status, _, _ = f.request("GET", "/api/v1/providers", nil, map[string]string{"Authorization": "Bearer " + workflow})
+	Expect(status).To(Equal(403))
+	Expect(calls).To(BeZero())
+
+	status, _, _ = f.request("GET", "/api/v1/providers?unknown=1", nil, nil)
+	Expect(status).To(Equal(400))
+	Expect(calls).To(BeZero())
+
+	status, headers, body := f.request("GET", "/api/v1/providers", nil, nil)
+	Expect(status).To(Equal(503))
+	Expect(headers.Get("Retry-After")).To(BeEmpty())
+	var failure struct {
+		Error struct {
+			Code      string         `json:"code"`
+			Retryable bool           `json:"retryable"`
+			Details   map[string]any `json:"details"`
+		} `json:"error"`
+	}
+	Expect(json.Unmarshal(body, &failure)).To(Succeed())
+	Expect(failure.Error.Code).To(Equal("FEATURE_NOT_READY"))
+	Expect(failure.Error.Retryable).To(BeFalse())
+	Expect(failure.Error.Details["reason"]).To(Equal("ai_disabled"))
+	Expect(calls).To(BeZero())
+
+	status, headers, body = f.request("HEAD", "/api/v1/providers", nil, nil)
+	Expect(status).To(Equal(503))
+	Expect(headers.Get("Retry-After")).To(BeEmpty())
+	Expect(body).To(BeEmpty())
+	Expect(calls).To(BeZero())
 })
 
 type providerAvailabilityStore struct {

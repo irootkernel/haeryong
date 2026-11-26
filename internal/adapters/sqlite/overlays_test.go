@@ -181,6 +181,8 @@ var _ = It("T00804 AI origin survives controlled owner approval and public HTTP 
 		Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.ReviseManagementEffect(effect, 2) })).To(MatchError(domain.ErrConflict))
 	}
 	core := query.New(s, auth, f.bytes)
+	core.AIEnabled = true
+	core.ManagementOverlaysAvailable = true
 	h := v1.New(core, nil, nil)
 	for _, path := range []string{"/api/v1/versions/" + a + "/related", "/api/v1/topic-assignments?version_id=" + a} {
 		r := httptest.NewRequest("GET", path, nil)
