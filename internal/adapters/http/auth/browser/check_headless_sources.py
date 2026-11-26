@@ -437,6 +437,7 @@ try:
 
     configure(
         {
+            'ai': {'enabled': True},
             'network': {
                 'listener': {'port': product.address},
                 'allowed_origins': [product.endpoint],

@@ -8,6 +8,7 @@ parser.add_argument('--screenshot',type=pathlib.Path,help='Optional private rend
 parser.add_argument('--existing-records',type=pathlib.Path,help='Read saved production records from an existing profile; no build/init/provider')
 parser.add_argument('--saved-record-subset',action='store_true',help='Observe available saved cases without claiming missing campaign obligations')
 parser.add_argument('--maintenance-records',type=pathlib.Path,help='Explicit Task04 saved-record Maintenance observer; requires separate runtime release')
+parser.add_argument('--ai-enabled',action='store_true',help='Opt into AI ON to verify preserved AI-ON assessment panel assertions')
 args=parser.parse_args()
 if args.maintenance_records:
  assert not args.existing_records and not args.saved_record_subset and args.screenshot is None,'Maintenance mode cannot run the old evidence campaign'
@@ -36,7 +37,7 @@ os.environ['HAERYONG_TEST_STATE_DIR']=env['HAERYONG_TEST_STATE_DIR']
 spec=importlib.util.spec_from_file_location('h',REPO/'tests/e2e/harness.py');h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 cli=str(args.browser_cli.resolve(strict=True))
 session=work.name;product=None;opened=False
-proof={'scope':__doc__,'runtime':str(work),'complete':False,'cases':[]}
+proof={'scope':__doc__,'runtime':str(work),'ai_enabled':bool(args.ai_enabled),'complete':False,'cases':[]}
 def fingerprints():
  paths=sorted([p for folder in ['cmd','internal'] for p in (REPO/folder).rglob('*.go') if not p.name.endswith('_test.go')]+[REPO/'go.mod',REPO/'go.sum']+[p for p in (REPO/'internal/webassets/dist').rglob('*') if p.is_file()])
  return {str(p.relative_to(REPO)):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
@@ -57,10 +58,13 @@ def require(name,condition,detail=None):
  if not condition:raise AssertionError('evidence check failed: '+name+' '+json.dumps(detail,ensure_ascii=False,default=str)[:600])
  proof['cases'].append({'name':name,'ok':bool(condition)})
 before=fingerprints()
+nonexistent_provider=work/'nonexistent-provider'
+assert not nonexistent_provider.exists()
 try:
  subprocess.run(['go','build','-tags','haeryong_test_state','-o',str(work/'haeryong'),'./cmd/haeryong'],cwd=REPO,env=env,capture_output=True,check=True,timeout=90)
  assert fingerprints()==before,'Go/embed inputs changed during isolated build; no stable-candidate proof'
- product=h.Product(work/'haeryong',work);product.initialize();product.start();owner=product.owner('Reader evidence regression')
+ product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=nonexistent_provider if args.ai_enabled else None);owner=product.owner('Reader evidence regression')
+ if args.ai_enabled:product.enable_ai(owner)
  # Document A: ordinary directory without supplied metadata (T-003-04-01).
  plain=work/'plain';(plain/'nested').mkdir(parents=True)
  (plain/'first.html').write_text('<!doctype html><meta charset=utf-8><title>Plain</title><h1>평범한 문서</h1><button id="plain-button" onclick="this.textContent=String(Number(this.textContent)+1)">0</button><div style="height:1200px"></div>')
@@ -121,6 +125,34 @@ try:
  route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'first.html'})
  plain_route=product.endpoint+f'/documents/{plain_document}/versions/{plain_version}?'+urllib.parse.urlencode({'page':'first.html'})
  smoke=js("""async page=>{  const open=async(url)=>{await page.goto(url);await page.frameLocator('iframe[title="결과 뷰어"]').getByRole('heading',{name:'근거 첫 페이지',exact:true}).waitFor({timeout:20000});};
+  const assessTracker={inFlight:0,responses:[]};
+  const isAssessPath=url=>url.split('?')[0].endsWith('/assessments');
+  const isVersionAssess=(url,ver)=>url.split('?')[0].endsWith('/api/v1/versions/'+ver+'/assessments');
+  page.on('request',req=>{if(req.method()==='GET'&&isAssessPath(req.url()))assessTracker.inFlight++;});
+  page.on('requestfailed',req=>{if(req.method()==='GET'&&isAssessPath(req.url()))assessTracker.inFlight=Math.max(0,assessTracker.inFlight-1);});
+  page.on('response',res=>{
+   if(res.request().method()==='GET'&&isAssessPath(res.url())){
+    const entry={url:res.url(),status:res.status(),done:false,data:null};
+    assessTracker.responses.push(entry);
+    (res.status()===200?res.json().then(b=>{entry.data=b?.data??null;}).catch(()=>{}):res.finished().catch(()=>{})).finally(()=>{entry.done=true;assessTracker.inFlight=Math.max(0,assessTracker.inFlight-1);});
+   }
+  });
+  const settleAssessments=async(ver,timeoutMs=10000)=>{
+   const deadline=Date.now()+timeoutMs;
+   while(Date.now()<deadline){
+    const hasCtx=await page.evaluate(()=>typeof history.state?.haeryongReaderContext==='string');
+    const settled=assessTracker.responses.filter(r=>r.done&&r.status===200&&isVersionAssess(r.url,ver));
+    if(hasCtx&&settled.length>0&&assessTracker.inFlight===0){
+     await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+     if(assessTracker.inFlight===0){
+      const latest=assessTracker.responses.filter(r=>r.done&&r.status===200&&isVersionAssess(r.url,ver)).at(-1);
+      if(latest)return latest.data;
+     }
+    }
+    await page.waitForTimeout(50);
+   }
+   throw Error('timed out settling mounted /assessments 200 for '+ver);
+  };
   await open(ROUTE);
   const facts={};
   const header=page.locator('section[aria-label="버전 및 출처 정보"]');
@@ -165,8 +197,18 @@ try:
   facts.opaqueIds=opaque;
   // Assessment summary for the exact scope: the assessment block's OWN
   // implemented summary state, awaited independently of the order above.
-  facts.assessmentsReal=await panel.getByText('신선도 요약(선택된 대상)',{exact:true}).isVisible();
-  await panel.getByText('기록된 배지:',{exact:false}).waitFor({timeout:10000});
+  const versionAssessmentsPayload=await settleAssessments(VERSION);
+  if(SCANS_ENABLED){
+   await panel.getByText('신선도 요약(선택된 대상)',{exact:true}).waitFor({timeout:10000});
+   facts.assessmentsReal=true;
+   await panel.getByText('기록된 배지:',{exact:false}).waitFor({timeout:10000});
+  }else{
+   const applicable=versionAssessmentsPayload?.applicable??null;
+   const emptyApplicable=applicable===null||(applicable.target_set_id===null&&applicable.status==='not_assessed');
+   const blockCount=await page.locator('.assessment-block').count();
+   facts.assessmentsReal=Array.isArray(versionAssessmentsPayload?.items)&&versionAssessmentsPayload.items.length===0&&emptyApplicable&&blockCount===0;
+   facts.assessmentsHiddenAiOff=blockCount===0;
+  }
   facts.future503Count=await panel.getByText('서비스가 아직 이 기능을 제공하지 않습니다(503 FEATURE_NOT_READY).',{exact:true}).count();
   // An actual authorized source read, then the forced evidence/history refresh.
   const selected=panel.locator('.evidence-region .evidence-detail').first();
@@ -282,12 +324,21 @@ try:
   await page.getByText('공급된 소스/근거 메타데이터 없음',{exact:false}).first().waitFor({timeout:10000});
   facts.absentMetadataHonest=true;
   // The absent-metadata document reaches its own honest no-capture summary.
-  await page.waitForFunction(()=>{const text=document.querySelector('.assessment-block')?.textContent||'';return text.includes('기록된 배지:')||text.includes('선택된 실제 캡처 대상이 없습니다');},{timeout:10000});
-  facts.absentAssessmentsReal=true;
+  const plainAssessmentsPayload=await settleAssessments(PLAIN_VERSION);
+  if(SCANS_ENABLED){
+   await page.waitForFunction(()=>{const text=document.querySelector('.assessment-block')?.textContent||'';return text.includes('기록된 배지:')||text.includes('선택된 실제 캡처 대상이 없습니다');},{timeout:10000});
+   facts.absentAssessmentsReal=true;
+  }else{
+   const plainApplicable=plainAssessmentsPayload?.applicable??null;
+   const plainEmptyApplicable=plainApplicable===null||(plainApplicable.target_set_id===null&&plainApplicable.status==='not_assessed');
+   const plainBlockCount=await page.locator('.assessment-block').count();
+   facts.absentAssessmentsReal=Array.isArray(plainAssessmentsPayload?.items)&&plainAssessmentsPayload.items.length===0&&plainEmptyApplicable&&plainBlockCount===0;
+   facts.absentAssessmentsHiddenAiOff=plainBlockCount===0;
+  }
   await page.frameLocator('iframe[title="결과 뷰어"]').locator('#plain-button').click();
   facts.absentReadingInteractive=await page.frameLocator('iframe[title="결과 뷰어"]').locator('#plain-button').textContent()==='1';
   return facts;
- }""".replace('ROUTE',json.dumps(route)).replace('PLAIN',json.dumps(plain_route)).replace('VERSION',json.dumps(version)).replace('SEQUENCE',json.dumps(str(detail.get('sequence')))).replace('OPAQUE_IDS',json.dumps(opaque_ids,ensure_ascii=False)).replace('SCREENSHOT',json.dumps(str(args.screenshot.resolve()) if args.screenshot else None)))
+ }""".replace('ROUTE',json.dumps(route)).replace('PLAIN_VERSION',json.dumps(plain_version)).replace('PLAIN',json.dumps(plain_route)).replace('VERSION',json.dumps(version)).replace('SEQUENCE',json.dumps(str(detail.get('sequence')))).replace('OPAQUE_IDS',json.dumps(opaque_ids,ensure_ascii=False)).replace('SCANS_ENABLED',json.dumps(bool(capabilities.get('features',{}).get('scans')))).replace('SCREENSHOT',json.dumps(str(args.screenshot.resolve()) if args.screenshot else None)))
  require('normal_verification_completion_survives_panel_remount',smoke.get('normalCompletionRetainedAcrossPanelRemount'))
  require('remounted_source_check_uses_original_receipt',smoke.get('remountedSourceCheckOriginalReceipt'))
  proof['smoke']=smoke
@@ -297,13 +348,14 @@ try:
  require('authored_service_separation',smoke.get('serviceSeparation'))
  require('real_empty_verifications',smoke.get('verificationsEmpty'))
  require('opaque_ids_exact_real_daemon_and_empty_history',smoke.get('opaqueIds')==[key for key,_ in opaque_ids])
- require('real_assessments',smoke.get('assessmentsReal') and smoke.get('future503Count')==0)
+ scans_enabled=bool(capabilities.get('features',{}).get('scans'))
+ require('real_assessments',smoke.get('assessmentsReal') and smoke.get('future503Count')==0 and (scans_enabled or smoke.get('assessmentsHiddenAiOff')),smoke)
  require('source_check_captured_history_and_digest',smoke.get('sourceCheckEnabled') and smoke.get('realCapturedAndHistory') and smoke.get('authorDigestOptionMatched'))
  require('no_verification_claim_copy',smoke.get('disclaimer'))
  require('page_local_region_binding',smoke.get('regionSelectedHeader') and smoke.get('regionBlockSelected')=='true')
  require('same_name_region_distinct',smoke.get('secondPageOwnRegion') and smoke.get('firstPageRegionGone') and smoke.get('selectionClearedOnNavigation') and smoke.get('sameNameRegionRebound') and smoke.get('secondPageEvidence'))
  require('reading_and_import_intact',smoke.get('readingInteractive') and smoke.get('importMountIntact'))
- require('absent_metadata_still_readable',smoke.get('absentMetadataHonest') and smoke.get('absentAssessmentsReal') and smoke.get('absentReadingInteractive'))
+ require('absent_metadata_still_readable',smoke.get('absentMetadataHonest') and smoke.get('absentAssessmentsReal') and (scans_enabled or smoke.get('absentAssessmentsHiddenAiOff')) and smoke.get('absentReadingInteractive'),smoke)
  token=js("async page=>await page.evaluate(()=>localStorage.getItem('haeryong.owner-session.v1'))")
  touch=js(('''async (page) => {
   const context=await page.context().browser().newContext({hasTouch:true,viewport:{width:820,height:1180}});
@@ -938,6 +990,7 @@ try:
   metadata_stop.set();assert metadata_done.wait(3),'owned metadata hold did not stop'
   seeded_server.shutdown();seeded_server.server_close()
  proof['browser']=js('async page=>await page.evaluate(()=>navigator.userAgent)')
+ assert not nonexistent_provider.exists()
  assert fingerprints()==before,'Go/embed inputs changed during observations; do not attribute to stable candidate'
  proof['input_sha256']=hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest()
  proof['complete']=True

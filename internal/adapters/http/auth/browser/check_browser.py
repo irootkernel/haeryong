@@ -230,7 +230,7 @@ def fixture_port(endpoint):
 
 def start(port=0, alias=None):
     global server
-    command = [binary, '--directory', str(runtime), '--port', str(port), '--clock-offset-seconds', str(clock_offset_seconds)]
+    command = [binary, '--directory', str(runtime), '--port', str(port), '--clock-offset-seconds', str(clock_offset_seconds), '--ai-enabled']
     if alias:
         command += ['--alias', alias]
     server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

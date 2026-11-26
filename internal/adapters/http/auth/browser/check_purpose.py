@@ -161,8 +161,11 @@ try:
     proof["build"] = {"argv": build_argv, "binary_sha256": hashlib.sha256((work / "haeryong").read_bytes()).hexdigest(), "renderer_state": env["HAERYONG_TEST_STATE_DIR"], "scope": "Existing path-only test-state override; real product handlers/auth/render/storage"}
     product = h.Product(work / "haeryong", work)
     product.initialize()
-    product.start()
+    nonexistent_provider = work / "nonexistent-provider"
+    assert not nonexistent_provider.exists()
+    product.start(provider_binary=nonexistent_provider)
     owner = product.owner("Purpose Chrome")
+    product.enable_ai(owner)
     corpus = support.seed(product, owner, work, draft=True)
     opened = True
     browser(["open", product.endpoint + "/health/live", "--browser", "chrome", "--profile", str(work / "profile")])

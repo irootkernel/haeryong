@@ -59,8 +59,11 @@ try:
     if not args.corpus_manifest:
         product = h.Product(work / "haeryong", work)
         product.initialize()
-        product.start()
+        nonexistent_provider = work / "nonexistent-provider"
+        assert not nonexistent_provider.exists()
+        product.start(provider_binary=nonexistent_provider)
         owner = product.owner("Purpose native")
+        product.enable_ai(owner)
         corpus = support.seed(product, owner, work, draft=True)
         endpoint, project = product.endpoint, corpus["project"]
         credential = state / "native-session"

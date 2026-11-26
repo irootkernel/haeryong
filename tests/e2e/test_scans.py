@@ -7,9 +7,25 @@ import uuid
 
 import pytest
 
-from .harness import Proxy, operation
+from .harness import Product, Proxy, operation
 
 pytestmark = pytest.mark.e2e
+
+
+@pytest.fixture
+def product(binaries, tmp_path):
+    """Start isolated scan daemon with a nonexistent provider binary so host PATH codex is never discovered."""
+    nonexistent_provider = tmp_path / "nonexistent-provider"
+    assert not nonexistent_provider.exists()
+    app = Product(binaries / "haeryong", tmp_path)
+    app.nonexistent_provider = nonexistent_provider
+    try:
+        app.initialize()
+        app.start(provider_binary=nonexistent_provider)
+        yield app
+    finally:
+        app.close()
+        assert not nonexistent_provider.exists()
 
 
 def _load_contract_validator():
@@ -25,6 +41,7 @@ CONTRACT = _load_contract_validator()
 
 
 def test_scans_T00801_public_api_cli_lost_response_and_findings_flow(product, owner, tmp_path):
+    product.enable_ai(owner)
     pkg_dir = tmp_path / "pkg-v1"
     pkg_dir.mkdir()
     (pkg_dir / "index.html").write_text(
@@ -204,9 +221,11 @@ def test_scans_T00801_public_api_cli_lost_response_and_findings_flow(product, ow
     assert product.data("GET", f"/api/v1/jobs/{job_id}", client=owner)["job_id"] == job_id
     assert product.data("GET", f"/api/v1/jobs/{job_id}/findings", client=owner)["items"] == []
     assert product.data("GET", f"/api/v1/operations/{lost_op}", client=owner)["operation_id"] == lost_op
+    assert not product.nonexistent_provider.exists()
 
 
 def test_scans_T00801_managed_files_captures_and_crash_restart_recovery(product, owner, tmp_path):
+    product.enable_ai(owner)
     project = product.data("GET", "/api/v1/capabilities", client=owner)["unfiled_project_id"]
     source_id = str(uuid.uuid4())
     src_root = tmp_path / "managed-src"
@@ -365,7 +384,7 @@ def test_scans_T00801_managed_files_captures_and_crash_restart_recovery(product,
     assert denom_before["total_units"] == expected_total_units
 
     product.stop(kill=True)
-    product.start()
+    product.start(provider_binary=product.nonexistent_provider)
 
     mid_after = None
     resume_deadline = time.monotonic() + 30.0
@@ -407,11 +426,13 @@ def test_scans_T00801_managed_files_captures_and_crash_restart_recovery(product,
     assert isinstance(
         product.data("GET", f"/api/v1/jobs/{job_a}/findings", client=owner)["items"], list
     )
+    assert not product.nonexistent_provider.exists()
 
 
 def test_scans_T00803_unknown_fixed_scope_remains_readable_and_independent_of_review(product, owner, tmp_path):
     """Actual public no-source behavior; no model/fabricated assessment records."""
     from urllib.parse import urlencode
+    product.enable_ai(owner)
 
     def assert_unknown_units(freshness, expected_units):
         assert freshness["status"] == "not_assessed"
@@ -499,9 +520,11 @@ def test_scans_T00803_unknown_fixed_scope_remains_readable_and_independent_of_re
     plain_history = product.data("GET", f"/api/v1/versions/{second['version_id']}/assessments", client=owner)
     assert plain_history["items"] == [] and plain_history["next_cursor"] is None
     assert_unknown_units(plain_history["applicable"], [("version", None, None)])
+    assert not product.nonexistent_provider.exists()
 
 def test_scans_T00804_public_management_modes_regionless_and_unpublished_boundaries(product, owner, tmp_path):
     from urllib.parse import urlencode
+    product.enable_ai(owner)
     package = tmp_path / "ordinary-management"
     package.mkdir()
     original = b"<!doctype html><html><body><h1>Regionless original</h1></body></html>"
@@ -552,7 +575,8 @@ def test_scans_T00804_public_management_modes_regionless_and_unpublished_boundar
                                     headers={"Idempotency-Key": operation()})
     assert status == 400
     product.stop()
-    product.start()
+    product.start(provider_binary=product.nonexistent_provider)
     assert product.data("GET", "/api/v1/configuration", client=owner)["config_revision"] == effective["config_revision"]
     assert product.data("GET", "/api/v1/capabilities", client=owner)["features"]["scans"] is True
     assert product.cli(["related", "list", "--version", version], client=owner)["data"]["items"] == []
+    assert not product.nonexistent_provider.exists()

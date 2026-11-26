@@ -3,7 +3,8 @@ addEventListener('error',()=>{pageError=true});addEventListener('unhandledreject
 const snapshot=()=>{
  const screen=document.querySelector('[data-provider-screen]');
  const error=screen?.querySelector('[role="alert"]')?.textContent;
- return {transport:window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND',screen:!!screen,status:!!screen?.querySelector('[data-provider-status]'),busy:screen?.querySelector('button')?.getAttribute('aria-disabled')==='true',providerError:!!error,errorCategory:error==='지원되는 제공자 상태 정보를 확인할 수 없습니다'?'invalid_provider_status':error==='previous era response ignored'?'stale_response':error?'other_ui_error':'none'};
+ const refresh=[...(screen?.querySelectorAll('button')||[])].find(button=>button.textContent.trim()==='제공자 상태 새로 고침');
+ return {transport:window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND',screen:!!screen,status:!!screen?.querySelector('[data-provider-status]'),busy:refresh?.getAttribute('aria-disabled')==='true',providerError:!!error,errorCategory:error==='지원되는 제공자 상태 정보를 확인할 수 없습니다'?'invalid_provider_status':error==='previous era response ignored'?'stale_response':error?'other_ui_error':'none'};
 };
 const report=()=>window.haeryongNativeCall(701101,[{Rows:[...rows,{name:'page.stage',status:'pass',detail:{stage,snapshot:snapshot()}},{name:'page.error',status:pageError?'fail':'pass',detail:{}},{name:'page.done',status:done?'pass':'pending',detail:{}}]}]).catch(()=>{});
 setInterval(()=>void report(),2000);
@@ -11,9 +12,9 @@ const record=(name,ok,detail={})=>{rows.push({name,status:ok?'pass':'fail',detai
 const wait=async(predicate,label)=>{stage=label;const end=Date.now()+45000;while(Date.now()<end){if(predicate())return;await new Promise(resolve=>setTimeout(resolve,100))}throw Error(label)};
 (async()=>{try{
  await wait(()=>window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND','transport-ready');
- await wait(()=>document.querySelector('main h1')?.textContent==='설정'&&!!document.querySelector('main a[href="/settings/ai"]'),'general-landing');
- record('settings.general',!document.querySelector('[data-provider-screen]')&&[...document.querySelectorAll('main button')].some(button=>button.textContent==='연결 화면'));
- [...document.querySelectorAll('main button')].find(button=>button.textContent==='연결 화면').click();
+ await wait(()=>document.querySelector('main h1')?.textContent==='설정'&&document.querySelector('main a[href="/settings/ai"]')?.textContent.trim()==='AI 기능 설정','general-landing');
+ record('settings.general',!document.querySelector('[data-provider-screen]')&&document.querySelector('main a[href="/connect"]')?.textContent.trim()==='연결 및 장치');
+ document.querySelector('main a[href="/connect"]').click();
  await wait(()=>document.querySelector('main h1')?.textContent==='Haeryong 연결'&&[...document.querySelectorAll('main h2')].some(heading=>heading.textContent==='연결된 소유자'),'connect-from-general');
  record('settings.connect',[...document.querySelectorAll('main button')].some(button=>button.textContent==='로그아웃'));
  document.querySelector('.shell-sidebar a[href="/settings"]').click();
@@ -44,7 +45,7 @@ const wait=async(predicate,label)=>{stage=label;const end=Date.now()+45000;while
   await wait(()=>!!document.querySelector('[data-provider-status]')&&refresh.getAttribute('aria-disabled')==='false','refresh-final');
  }finally{observer.disconnect()}
  record('provider.refresh-completed',!!document.querySelector('[data-provider-status]'));
- record('provider.future-admission-visible',document.querySelector('main').textContent.includes('생성과 질문 기능은 아직 제공되지 않습니다.'));
+ record('provider.future-admission-visible',document.querySelector('main').textContent.includes('생성 지원됨 · 질문 지원됨.')&&document.querySelector('main').textContent.includes('연결 확인은 요청의 완료나 원본 접근을 보장하지 않습니다.'));
  document.querySelector('[data-provider-screen] a[href="/connect"]').click();
  await wait(()=>document.querySelector('main h1')?.textContent==='Haeryong 연결'&&[...document.querySelectorAll('main h2')].some(heading=>heading.textContent==='연결된 소유자'),'connect-from-ai');
  record('settings.ai-connect',[...document.querySelectorAll('main button')].some(button=>button.textContent==='로그아웃'));

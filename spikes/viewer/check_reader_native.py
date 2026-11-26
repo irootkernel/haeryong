@@ -349,7 +349,9 @@ def run_saved_records():
     server=SavedRecordServer(('127.0.0.1',0),Proxy);server.daemon_threads=True
     origin='http://127.0.0.1:'+str(server.server_port)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    probe_config={'cases':cases,'late':late,'semantic_details':semantic_details}
+    saved_caps=get('/api/v1/capabilities')
+    saved_features=saved_caps.get('features') or {}
+    probe_config={'cases':cases,'late':late,'semantic_details':semantic_details,'ai_enabled':bool(saved_features.get('ai')),'scans_enabled':bool(saved_features.get('scans'))}
     script=r"""
 (async()=>{
 const C=CONFIG,rows=[];let last='startup',pageError=false;
@@ -426,19 +428,44 @@ async function semanticDetails(c,partial=false){
  }
  log(partial?'saved.semantic-retained-before-history-retry':'saved.semantic-details.'+C.cases.indexOf(c));
 }
+const hasSavedAssessments=c=>{
+ const e=c.expected,a=e?.applicable;
+ return (Array.isArray(e?.history_ids)&&e.history_ids.length>0)||
+        (Array.isArray(e?.history)&&e.history.length>0)||
+        (a!=null&&(a.target_set_id!==null||a.status!=='not_assessed'));
+};
 async function selectEvidence(c){
  last='saved.evidence-ready';
- await wait(()=>{const b=button('근거 패널');if(!b)return false;if(b.getAttribute('aria-expanded')!=='true')b.click();return !!block();});
+ let switchedToPageless=false;
+ if(c.scope.kind==='version'&&!C.scans_enabled&&c.reader_page_path!=null){
+  await navigate('/documents/'+c.document_id+'/versions/'+c.version_id);
+  switchedToPageless=true;
+ }
+ const expectBlock=C.scans_enabled||hasSavedAssessments(c);
+ await wait(()=>{const b=button('근거 패널');if(!b)return false;if(b.getAttribute('aria-expanded')!=='true')b.click();return !!document.querySelector('.source-panel')&&(!expectBlock||!!block());});
  if(c.scope.kind==='version'){
-  const b=button('버전 전체 평가');check(!!b,'saved.whole-version-selection');if(b.getAttribute('aria-pressed')!=='true')b.click();await settle();
+  const b=button('버전 전체 평가');
+  if(C.scans_enabled){check(!!b,'saved.whole-version-selection');if(b.getAttribute('aria-pressed')!=='true')b.click();await settle();}
+  else if(b&&b.getAttribute('aria-pressed')!=='true'){b.click();await settle();}
+  else if(switchedToPageless){
+   const heading=document.querySelector('.source-panel h2')?.textContent||'';
+   check(heading.includes('페이지 없음'),'saved.whole-version-on-rendered-page-requires-scans');
+  }
  }
  if(c.scope.kind==='region'){
   await wait(()=>[...document.querySelectorAll('.region-outline button')].some(b=>b.textContent===c.region_label));
   const b=[...document.querySelectorAll('.region-outline button')].find(b=>b.textContent===c.region_label);if(b.getAttribute('aria-current')!=='true')b.click();
  }
+ return switchedToPageless;
 }
 async function evidence(c){
- await selectEvidence(c);
+ const switchedToPageless=await selectEvidence(c);
+ if(!C.scans_enabled&&!hasSavedAssessments(c)){
+  await settle();
+  check(block()===null,'saved.unassessed-hidden-ai-off');
+  log('saved.evidence.hidden-ai-off.'+C.cases.indexOf(c));
+  return switchedToPageless;
+ }
  const e=c.expected,a=e.applicable,u=e.units,counts={assessed:0,partial:0,blocked:0,not_checked:0};
  u.forEach(r=>counts[r.outcome]++);
  if(a.coverage.units_url===null){
@@ -484,12 +511,16 @@ async function evidence(c){
  }
  await semanticDetails(c);
  log('saved.evidence.'+C.cases.indexOf(c));
+ return switchedToPageless;
 }
 try{
  await wait(()=>document.querySelector('.service-state[data-state="verified"]'));
  if(native)check(window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND','saved.native-transport');
  for(const c of C.cases){
-  await navigate(c.route);await evidence(c);
+  await navigate(c.route);const switchedToPageless=await evidence(c);
+  if(switchedToPageless&&c.reader_page_path!=null){
+   await navigate(c.route);
+  }
   if(c.scope.kind!=='version'||c.reader_page_path!=null){
    last='saved.actual-render-frame';
    // Form POST targets the existing about:blank iframe; its src attribute
@@ -511,7 +542,12 @@ try{
   });
   const row=document.querySelector('[data-testid="library-document"][data-document="'+c.document_id+'"]'),e=c.library_expected,f=e.freshness;
   const fl={not_assessed:'미평가',reassessment_needed:'재평가 필요',aligned_within_scope:'확인 범위 내 일치',outdated_against_target:'선택 대상과 불일치',unable_to_verify:'확인 불가'};
-  check(row.querySelector('[data-testid="library-freshness"]').textContent.trim()==='· 소스 상태: '+(f?fl[f.status]+' · '+f.coverage.assessed+'/'+f.coverage.eligible:'미평가'),'saved.library-freshness');
+  const freshnessEl=row.querySelector('[data-testid="library-freshness"]');
+  if(C.scans_enabled||f){
+   check(!!freshnessEl&&freshnessEl.textContent.trim()==='· 소스 상태: '+(f?fl[f.status]+' · '+f.coverage.assessed+'/'+f.coverage.eligible:'미평가'),'saved.library-freshness');
+  }else{
+   check(freshnessEl===null,'saved.library-freshness-hidden-ai-off');
+  }
   check(e.review_state?row.textContent.includes('내 검토: '+{unreviewed:'미검토',reviewing:'검토 중',reviewed:'검토 완료'}[e.review_state]):!row.textContent.includes('내 검토:'),'saved.library-independent-review');
   check(row.textContent.includes('검토한 이후 업데이트됨')===Boolean(e.updated_since_review),'saved.library-review-update-state');
   check(row.querySelector('[data-testid="library-read"]').getAttribute('href')==='/documents/'+c.document_id+'/versions/'+e.latest_version_id,'saved.library-latest-version');
@@ -864,7 +900,12 @@ try:
         proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone controlled Task09 budget/quota/reconcile/Reader-Review campaign'} for s in sorted(ALL_STAGES)]
         proof['cases'].append({'kind':'TASK-009-03 native Wails controlled maintenance budget, unknown quota, pause/incomplete-coverage labels, reconcile_only settlement, and positive Reader/Review usability','probe_rows':[r['name'] for r in rows],'peer_execute_entries_before_ui':exec_entries_before_ui,'peer_execute_entries_after_ui':exec_entries_after_ui,'peer_entered_before_ui':entered_before_ui,'peer_entered_after_ui':entered_after_ui,'reconcile_events':rec_events})
     else:
-        product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=args.provider_binary if 'providers' in STAGES else None);owner=product.owner('native reader mode')
+        nonexistent_provider=work/'nonexistent-provider'
+        assert not nonexistent_provider.exists()
+        provider_bin=(args.provider_binary or nonexistent_provider) if 'providers' in STAGES else (nonexistent_provider if (STAGES & {'sources','settings'}) else None)
+        product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=provider_bin);owner=product.owner('native reader mode')
+        if STAGES & {'providers','sources','settings'}:
+            product.enable_ai(owner)
         source=work/'source';(source/'nested').mkdir(parents=True)
         first="""<!doctype html><meta charset=utf-8><title>Native first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><div style="height:2600px"></div><h2 id=part>끝</h2>
 <script>new Worker('./worker.js').onmessage=e=>{window.workerValue=e.data;window.dispatchEvent(new Event('workerready'));};</script>
@@ -1332,7 +1373,9 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
                 (paused_job_id,row_run[0],row_run[1],'paused-coalesced-scope',row_run[3],row_run[4],row_run[5],row_run[6],row_run[7],row_run[8],rep_bytes,row_run[10],row_run[11])
             )
             conn.commit()
-        product.start()
+        product.start(provider_binary=provider_bin)
+        if provider_bin is nonexistent_provider:
+            assert not nonexistent_provider.exists()
 
         post_start_cfg=product.data('GET','/api/v1/configuration',client=owner)
         post_start_maint=post_start_cfg.get('configuration',{}).get('maintenance',{})
@@ -1914,9 +1957,13 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
             meta_path=work/'evidence-metadata.json';meta_path.write_text(json.dumps(meta,ensure_ascii=False))
             _,_,ev=product.import_tree(owner,meta_source,extra=['--metadata',str(meta_path)])
             ev_version=ev['version_id'];ev_document=ev['document_id']
+            ev_caps=product.data('GET','/api/v1/capabilities',client=owner)
+            ev_scans_enabled=bool((ev_caps.get('features') or {}).get('scans'))
             ev_route=f'/documents/{ev_document}/versions/{ev_version}?page=first.html'
             probe=work/'probe-evidence.js'
             probe.write_text("""
+        const SCANS_ENABLED=EV_SCANS_ENABLED;
+        const EV_VERSION=EV_VERSION_ID;
         window.__pageError=null;
         window.onerror=(m,s,l,c)=>{window.__pageError=String(m)+"@"+l+":"+c;};
         window.addEventListener('unhandledrejection',e=>{window.__pageError=String(e.reason&&(e.reason.stack||e.reason.message||e.reason));});
@@ -1949,8 +1996,17 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
           await wait(vhist,15000);
           const empty=await wait(()=>[...document.querySelectorAll('.evidence-detail p')].some(p=>p.textContent==='기록 없음.'),15000);
           log("verifications.real-empty",!!empty,{});
-          const real=await wait(()=>document.querySelector('.assessment-block')?.textContent.includes('기록된 배지:'),15000);
-          log("assessments.real",!!real,{});
+          if(SCANS_ENABLED){
+            const real=await wait(()=>document.querySelector('.assessment-block')?.textContent.includes('기록된 배지:'),15000);
+            log("assessments.real",!!real,{});
+          }else{
+            const assessReply=await window.haeryongNativeCall(701100,[{Operation:'versionAssessments',Payload:{version_id:EV_VERSION,scope_kind:'page',page_path:'first.html'}}]);
+            await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+            const hidden=!document.querySelector('.assessment-block');
+            const applicable=assessReply?.value?.applicable??null;
+            const emptyApplicable=applicable===null||(applicable.target_set_id===null&&applicable.status==='not_assessed');
+            log("assessments.real",!!(assessReply&&assessReply.ok&&Array.isArray(assessReply.value?.items)&&assessReply.value.items.length===0&&emptyApplicable&&hidden),{scans_enabled:false,hidden_empty:hidden});
+          }
           const check=[...document.querySelectorAll('.evidence-region .evidence-detail button')].find(b=>b.textContent==='출처 근거 확인');
           log("source-check.enabled",!!check&&!check.disabled,{});
           if(check)check.click();
@@ -1964,7 +2020,7 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         for(let i=0;i<3&&!reported;i++)reported=await report();
         log("report.written",reported,{});
         await report();
-        """)
+        """.replace('EV_SCANS_ENABLED',json.dumps(ev_scans_enabled)).replace('EV_VERSION_ID',json.dumps(ev_version)))
             real_app=launch(['--reader','--reader-port','9271','--reader-path',ev_route,'--reader-probe',str(probe)],'150s')
             rows=final_report(real_app.pid,140)
             assert rows is not None,'evidence probe final report never appeared (real daemon run)'

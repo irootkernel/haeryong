@@ -80,10 +80,18 @@ if(c.versions) {
  });
  await check('T5 native no-HTML Versions keeps whole-version context',async()=>{
    const id=v.no_html;
+   const capsReply=await window.haeryongNativeCall(701100,[{Operation:'capabilities',Payload:{}}]);
+   if(!capsReply.ok)throw Error('native capabilities read failed');
+   const scansEnabled=Boolean(capsReply.value?.features?.scans);
    history.pushState({haeryongReaderContext:crypto.randomUUID()},'',`/documents/${id.document_id}/versions`);dispatchEvent(new PopStateEvent('popstate'));
    await wait(()=>document.querySelector('table[aria-label="파일 차이"]')?.textContent.includes('readme.txt'),'no-HTML real inventory');
-   await wait(()=>document.querySelector('.source-panel h2')?.textContent.includes('페이지 없음'),'whole-version SourcePanel');
-   return {no_html:true,scope:'version',real_import:true};
+   if(scansEnabled){
+     await wait(()=>document.querySelector('.source-panel h2')?.textContent.includes('페이지 없음'),'whole-version SourcePanel');
+   }else{
+     await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+     if(document.querySelector('.source-panel'))throw Error('AI-OFF native Versions rendered semantic SourcePanel');
+   }
+   return {no_html:true,scope:scansEnabled?'version':'hidden_ai_off',real_import:true};
  });
  await check('T5 native Links backlink exact source and explicit return',async()=>{
    const link=c.links;

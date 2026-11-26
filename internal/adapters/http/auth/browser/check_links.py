@@ -18,6 +18,7 @@ parser.add_argument('--browser-cli',type=Path,required=True)
 parser.add_argument('--receipt',type=Path,required=True)
 parser.add_argument('--corpus',action='store_true',help='M11 opt-in real-sample reference click/selection/focus/return')
 parser.add_argument('--versions',action='store_true',help='T5 deep links and actual S05 comparison/import')
+parser.add_argument('--ai-enabled',action='store_true',help='Opt into AI ON to verify preserved AI-ON assessments and AI management links')
 args=parser.parse_args()
 REPO=Path(__file__).resolve().parents[5]
 receipt=args.receipt.resolve();assert receipt.parent.is_dir()
@@ -30,7 +31,7 @@ def load(name,path):
     spec=importlib.util.spec_from_file_location(name,path);module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
 h=load('h',REPO/'tests/e2e/harness.py')
 support=load('reference_support',REPO/'tests/manual/reference_support.py')
-proof={'scope':__doc__,'complete':False,'runtime':str(work),'cases':[],'command':['python3','-B',str(Path(__file__).relative_to(REPO)),'--browser-cli',str(args.browser_cli),'--receipt','<private>']+(['--corpus'] if args.corpus else [])+(['--versions'] if args.versions else [])}
+proof={'scope':__doc__,'complete':False,'runtime':str(work),'ai_enabled':bool(args.ai_enabled),'cases':[],'command':['python3','-B',str(Path(__file__).relative_to(REPO)),'--browser-cli',str(args.browser_cli),'--receipt','<private>']+(['--corpus'] if args.corpus else [])+(['--versions'] if args.versions else [])+(['--ai-enabled'] if args.ai_enabled else [])}
 product=None;opened=False;competing_server=None
 def fingerprints():
     paths=[p for folder in ['cmd','internal'] for p in (REPO/folder).rglob('*.go') if not p.name.endswith('_test.go')]
@@ -48,10 +49,13 @@ def call(arguments,result=False):
         match=re.search(r'### Result\s*\n',run.stdout);assert match
         return json.JSONDecoder().raw_decode(run.stdout[match.end():].lstrip())[0]
 before=fingerprints()
+nonexistent_provider=work/'nonexistent-provider'
+assert not nonexistent_provider.exists()
 try:
     subprocess.run(['go','build','-tags','haeryong_test_state','-o',str(work/'haeryong'),'./cmd/haeryong'],cwd=REPO,env=env,capture_output=True,check=True,timeout=180)
     assert fingerprints()==before,'inputs changed during build'
-    product=h.Product(work/'haeryong',work);product.initialize();product.start();owner=product.owner('Reference browser proof')
+    product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=nonexistent_provider if args.ai_enabled else None);owner=product.owner('Reference browser proof')
+    if args.ai_enabled:product.enable_ai(owner)
     fixture=support.prepare(product,owner,args.corpus)
     if args.versions:
         fixture['versions']=support.prepare_versions(product,owner)
@@ -82,6 +86,7 @@ try:
     constants=fixture|{'base':product.endpoint,'token':owner['token'],'work':str(work),'capabilities':capabilities}
     script=Path(__file__).with_suffix('.js').read_text().replace('LINKS_CONSTANTS',json.dumps(constants,ensure_ascii=False))
     observed=call(['run-code',script],True);proof.update(observed)
+    assert not nonexistent_provider.exists()
     assert fingerprints()==before,'inputs changed during observations'
     proof['inputs']=before
     proof['input_sha256']=hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest()

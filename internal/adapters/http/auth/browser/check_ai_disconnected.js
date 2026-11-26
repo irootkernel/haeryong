@@ -37,6 +37,8 @@ async page => {
     }
     if (path === '/api/v1/capabilities' && request.method() === 'GET') {
       const response = await route.fetch(), body = await response.json();
+      body.data.features.ai = true;
+      body.data.features.provider = true;
       body.data.features.generation = generation;
       body.data.features.questions = questions;
       body.data.runtime_generation = runtime;
@@ -70,50 +72,96 @@ async page => {
   const journalSnapshot = () => page.evaluate(() => Object.fromEntries(
     Object.keys(localStorage).filter(key => /^haeryong\.(generation|questions|draft-action)\.v1:/.test(key))
       .sort().map(key => [key, localStorage.getItem(key)])));
-  const cycle = async (name, controls, draftValue) => {
+  const cycle = async (name, controls, draftValue, options = {}) => {
+    const { unmountsOnDegraded = false, afterReconnect = null, inspectBeforeReselect = null } = options;
     stage = name + ' connected';
-    const before = await draftValue(), journals = await journalSnapshot();
+    const before = await draftValue(), journals = await journalSnapshot(), mutationsBefore = mutations.length;
     const connected = await Promise.all(controls.map(async control => !await control.isDisabled()));
     await page.context().setOffline(true);
     try {
       stage = name + ' disconnected';
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await page.waitForFunction(() => document.querySelector('[data-state="degraded"]'));
-      if (name === 'Ask Submit') await page.getByRole('button', {name: '다시 열기', exact: true}).waitFor();
-      const mounted = await Promise.all(controls.map(async control => await control.count() === 1));
-      const readerState = name === 'Ask Submit' ? await page.evaluate(() => ({
-        submit_exists: !!document.getElementById('ask-submit'),
-        text_exists: !!document.getElementById('ask-text'),
-        text_value: document.getElementById('ask-text')?.value ?? null,
-        context_open: document.getElementById('reader-context-panel')?.open ?? null,
-        tab_selected: document.getElementById('reader-ask-tab')?.getAttribute('aria-selected') ?? null,
-        frame_count: document.querySelectorAll('iframe').length,
-        headings: [...document.querySelectorAll('h1,h2')].map(element => element.textContent),
-      })) : undefined;
-      const disabled = await Promise.all(controls.map(async control => await control.count() === 1 && await control.isDisabled()));
-      const retained = before === await draftValue();
+      let mounted, disabled, retainedWhileDisconnected = null, readerState, degradedNotice = false;
+      if (unmountsOnDegraded) {
+        await page.locator('[role="status"]').filter({hasText: '현재 연결 권한으로'}).first().waitFor({state: 'visible'});
+        degradedNotice = true;
+        mounted = await Promise.all(controls.map(async control => await control.count() === 0));
+        disabled = mounted;
+      } else {
+        if (name === 'Ask Submit') await page.getByRole('button', {name: '다시 열기', exact: true}).waitFor();
+        mounted = await Promise.all(controls.map(async control => await control.count() === 1));
+        readerState = name === 'Ask Submit' ? await page.evaluate(() => ({
+          submit_exists: !!document.getElementById('ask-submit'),
+          text_exists: !!document.getElementById('ask-text'),
+          text_value: document.getElementById('ask-text')?.value ?? null,
+          context_open: document.getElementById('reader-context-panel')?.open ?? null,
+          tab_selected: document.getElementById('reader-ask-tab')?.getAttribute('aria-selected') ?? null,
+          frame_count: document.querySelectorAll('iframe').length,
+          headings: [...document.querySelectorAll('h1,h2')].map(element => element.textContent),
+        })) : undefined;
+        disabled = await Promise.all(controls.map(async control => await control.count() === 1 && await control.isDisabled()));
+        retainedWhileDisconnected = before === await draftValue();
+      }
       stage = name + ' reconnect';
       await confirmed(() => page.context().setOffline(false));
+      const preservedBeforeReselect = inspectBeforeReselect ? await inspectBeforeReselect() : undefined;
+      if (afterReconnect) await afterReconnect();
+      await Promise.all(controls.map(control => enabled(control)));
       const reenabled = await Promise.all(controls.map(async control => await control.count() === 1 && !await control.isDisabled()));
       const after = await journalSnapshot();
-      cases.push({name, connected_enabled: connected, disconnected_mounted: mounted, disconnected_disabled: disabled,
+      const restoredValue = await draftValue();
+      const zeroConsequentialWrites = mutations.length === mutationsBefore;
+      const journalUnchanged = JSON.stringify(journals) === JSON.stringify(after);
+      const reselectedAfterUnmount = Boolean(unmountsOnDegraded && afterReconnect);
+      const disconnectedBlocked = disabled.every(Boolean);
+      const reconnectedUsable = reenabled.every(Boolean) && before === restoredValue;
+      const draftRetained = reselectedAfterUnmount
+        ? 'not_applicable_unmounted'
+        : (unmountsOnDegraded ? before === restoredValue : Boolean(retainedWhileDisconnected && before === restoredValue));
+      const passed = connected.every(Boolean) && disconnectedBlocked && zeroConsequentialWrites && journalUnchanged &&
+        (reselectedAfterUnmount
+          ? (degradedNotice && reconnectedUsable)
+          : (unmountsOnDegraded
+            ? (degradedNotice && reenabled.every(Boolean) && before === restoredValue)
+            : (mounted.every(Boolean) && reenabled.every(Boolean) && Boolean(retainedWhileDisconnected) && before === restoredValue &&
+              (readerState === undefined || readerState.frame_count === 0 && await page.locator('iframe').count() === 0))));
+      cases.push({name, connected_enabled: connected,
+        ...(unmountsOnDegraded
+          ? {disconnected_unmounted: mounted, degraded_banner_shown: degradedNotice, disconnected_blocked: disconnectedBlocked}
+          : {disconnected_mounted: mounted}),
+        disconnected_disabled: disabled,
+        zero_consequential_writes: zeroConsequentialWrites,
+        ...(preservedBeforeReselect !== undefined ? {preserved_before_reselect: preservedBeforeReselect} : {}),
         reader_state: readerState,
-        reconnected_enabled: reenabled, draft_retained: retained && before === await draftValue(),
-        journal_bytes_unchanged: JSON.stringify(journals) === JSON.stringify(after),
+        reconnected_enabled: reenabled,
+        ...(unmountsOnDegraded ? {reconnected_usable: reconnectedUsable} : {}),
+        draft_retained: draftRetained,
+        journal_bytes_unchanged: journalUnchanged,
         confirmed_session_and_capabilities: true,
-        passed: connected.every(Boolean) && disabled.every(Boolean) && reenabled.every(Boolean) &&
-          retained && before === await draftValue() && JSON.stringify(journals) === JSON.stringify(after) &&
-          (readerState === undefined || readerState.frame_count === 0 && await page.locator('iframe').count() === 0)});
+        passed});
     } finally { await page.context().setOffline(false); }
   };
   stage = 'Generation editor';
+  await page.locator('[data-testid="library-count"]').waitFor();
   await page.getByRole('button', {name: '설명 생성', exact: true}).click();
-  await page.getByRole('combobox', {name: 'AI 제공 방식', exact: true}).selectOption('codex');
-  const prompt = page.getByRole('textbox', {name: '요청', exact: true});
+  const genSheet = page.getByRole('dialog', {name: '설명 생성', exact: true});
+  await genSheet.waitFor({state: 'visible'});
+  const searchProjectSelect = genSheet.getByRole('combobox', {name: '검색 프로젝트', exact: true});
+  const sourceModeSelect = genSheet.getByRole('combobox', {name: '원본 기준', exact: true});
+  await searchProjectSelect.waitFor({state: 'visible'});
+  await sourceModeSelect.waitFor({state: 'visible'});
+  await page.waitForFunction(
+    ([searchSel, modeSel]) => searchSel.isConnected && searchSel.value !== '' && searchSel.value !== '__project_pending__' && modeSel.isConnected && modeSel.value !== '',
+    [await searchProjectSelect.elementHandle(), await sourceModeSelect.elementHandle()],
+    {timeout: 15000}
+  );
+  await genSheet.getByRole('combobox', {name: 'AI 제공 방식', exact: true}).selectOption('codex');
+  const prompt = genSheet.getByRole('textbox', {name: '요청', exact: true});
   await prompt.fill('Controlled unsent Generation draft 🌊');
-  const submit = page.getByRole('button', {name: '생성 요청', exact: true});
+  const submit = genSheet.getByRole('button', {name: '생성 요청', exact: true});
   await enabled(submit);
-  await cycle('Generation Submit', [submit], () => prompt.inputValue());
+  await cycle('Generation Submit', [submit], () => prompt.inputValue(), {unmountsOnDegraded: true});
   stage = 'Generation capability withdrawal';
   generation = false; await confirmed();
   const unsupportedGeneration = await submit.isDisabled();
@@ -135,7 +183,28 @@ async page => {
     pinned_draft: (await selected.innerText()).includes(draft.draft_id),
     pinned_version: (await selected.innerText()).includes(input.version),
   });
-  await cycle('Ready Draft publish/reject/replace', [publish, reject, replace], draftSelection);
+  const inspectDraftsBeforeReselect = async () => {
+    const draftsBtn = page.getByRole('button', {name: '초안 관리', exact: true});
+    await draftsBtn.waitFor({state: 'visible'});
+    return {
+      drafts_tab_pressed: await draftsBtn.getAttribute('aria-pressed') === 'true',
+      selected_region_visible: await selected.count() === 1,
+    };
+  };
+  const reselectReadyDraft = async () => {
+    const draftsBtn = page.getByRole('button', {name: '초안 관리', exact: true});
+    await draftsBtn.waitFor({state: 'visible'});
+    if (await draftsBtn.getAttribute('aria-pressed') !== 'true') await draftsBtn.click();
+    await page.locator('.draft-choice').waitFor({state: 'visible'});
+    await page.locator('.draft-choice').click();
+    await selected.waitFor({state: 'visible'});
+    await selected.getByLabel('결과 ZIP', {exact: true}).setInputFiles(input.zip);
+  };
+  await cycle('Ready Draft publish/reject/replace', [publish, reject, replace], draftSelection, {
+    unmountsOnDegraded: true,
+    inspectBeforeReselect: inspectDraftsBeforeReselect,
+    afterReconnect: reselectReadyDraft,
+  });
   const pendingKey = `haeryong.draft-action.v1:${capabilities.library_id}:${session.principal_id}:${draft.draft_id}`;
   await page.evaluate(({key, draft, runtime}) => localStorage.setItem(key, JSON.stringify({
     key: '33333333-3333-4333-8333-333333333333', draftId: draft.draft_id,
@@ -145,7 +214,11 @@ async page => {
   const recover = selected.getByRole('button', {name: '원래 초안 작업 복구', exact: true});
   await enabled(recover);
   const pendingRemainsDisabled = await publish.isDisabled() && await reject.isDisabled() && await replace.isDisabled();
-  await cycle('Pending Draft original recovery', [recover], draftSelection);
+  await cycle('Pending Draft original recovery', [recover], draftSelection, {
+    unmountsOnDegraded: true,
+    inspectBeforeReselect: inspectDraftsBeforeReselect,
+    afterReconnect: reselectReadyDraft,
+  });
   cases.push({name: 'Pending Draft excludes new actions', passed: pendingRemainsDisabled && await publish.isDisabled() && await reject.isDisabled() && await replace.isDisabled()});
   stage = 'Ask editor';
   await page.goto(input.route);

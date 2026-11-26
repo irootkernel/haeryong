@@ -66,9 +66,13 @@ def decision_case(request, tmp_path):
     profile["data_dir"] = str(product.data_dir)
     write_json(product.data_dir / "profile.json", profile)
     del profile
+    nonexistent_provider = tmp_path / "nonexistent-provider"
+    assert not nonexistent_provider.exists()
+    product.nonexistent_provider = nonexistent_provider
     try:
-        product.start()
+        product.start(provider_binary=nonexistent_provider)
         owner = product.owner("Task05 public process owner")
+        product.enable_ai(owner)
         yield product, owner, fixture
     finally:
         # Normal owned service stop is part of the test result. close() remains
@@ -142,7 +146,8 @@ def test_T00805_public_decisions_cli_journal_restart_and_exact_reassessment(deci
         pending = [json.loads(path.read_text()) for path in (caller["caller"] / "pending").glob("*.json")]
         assert any(item["operation_id"] == lost_key for item in pending)
         product.stop()
-        product.start()
+        product.start(provider_binary=product.nonexistent_provider)
+        assert not product.nonexistent_provider.exists()
         recovered = product.cli(command, client=caller)["data"]
         assert recovered["operation_id"] == lost_key
         # Only scalar safe facts enter assertions; Proxy keeps authorization
@@ -184,7 +189,8 @@ def test_T00805_public_decisions_cli_journal_restart_and_exact_reassessment(deci
     assert terminal[0]["decision"] != "accepted" and terminal[0] == undone["effect"]
 
     product.stop()
-    product.start()
+    product.start(provider_binary=product.nonexistent_provider)
+    assert not product.nonexistent_provider.exists()
     saved = _finding(product, owner, job, approval_id)
     assert saved["status"] == "undone" and saved["effect"]["decision"] == "undone"
     assert saved["owner_decision"]["action"] == "undo"

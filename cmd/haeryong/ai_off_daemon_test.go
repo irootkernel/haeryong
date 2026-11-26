@@ -952,6 +952,19 @@ var _ = It("S2AIOFF03 toggling ai.enabled false -> true -> false via controlled 
 	_, err = os.Stat(filepath.Join(s.DataDir, "storage", "owned-skills"))
 	Expect(err).NotTo(HaveOccurred(), "owned-skills must be materialized when AI is enabled")
 
+	// S2 N-01 positive control: under AI ON, SyncSchedules unconditionally materializes
+	// the library schedule row in maintenance_schedules, proving assertZeroSchedulerRows
+	// in S2AIOFF01/S2AIOFF02/S2AIOFF04 tests genuine absence of AI-OFF scheduler writes.
+	dbPath := filepath.Join(s.DataDir, "storage", "library.sqlite")
+	Eventually(func(g Gomega) {
+		roDB, openErr := sql.Open("sqlite", "file:"+dbPath+"?mode=ro&_pragma=busy_timeout(5000)")
+		g.Expect(openErr).NotTo(HaveOccurred())
+		defer roDB.Close()
+		var schedCount int
+		g.Expect(roDB.QueryRow(`SELECT count(*) FROM maintenance_schedules`).Scan(&schedCount)).To(Succeed())
+		g.Expect(schedCount).To(BeNumerically(">", 0), "AI-ON startup must populate maintenance_schedules")
+	}, 5*time.Second, 100*time.Millisecond).Should(Succeed())
+
 	// 2. Plan & commit ai.enabled: false -> controlled restart back to AI OFF.
 	rev1 := readConfigRev(id1.Endpoint)
 	status, _, planOffRaw := doDaemonAPI(t, id1.Endpoint, token, http.MethodPost, "/api/v1/configuration/plans", map[string]any{
@@ -1010,4 +1023,173 @@ var _ = It("S2AIOFF03 toggling ai.enabled false -> true -> false via controlled 
 
 	cli(t, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
 	d.wait(t)
+})
+
+var _ = It("S2AIOFF04 pre-S1 SQLite configuration missing the ai key boots safely into AI OFF with zero spawns and no-op explicit false commit", Label("persistence"), func() {
+	t := GinkgoT()
+	ctx := context.Background()
+	s := selection(t)
+	profile := initProfile(t, s)
+	canaryBin, canaryLog := createCanaryProviderBinary(t)
+
+	// Prepare storage offline and remove the top-level "ai" key from the stored
+	// config_revisions row to simulate a pre-S1 library database on upgrade.
+	writer, err := service.OpenWriter(s)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
+	store := foundation.New(nil)
+	_, closeStore, err := store.Prepare(ctx, writer.Profile)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	Expect(closeStore()).To(Succeed())
+	Expect(writer.Close()).To(Succeed())
+
+	dbPath := filepath.Join(s.DataDir, "storage", "library.sqlite")
+	db, err := sql.Open("sqlite", dbPath)
+	Expect(err).NotTo(HaveOccurred())
+	var rev int64
+	var rawCfg []byte
+	Expect(db.QueryRow(`SELECT config_revision, validated_json FROM config_revisions ORDER BY config_revision DESC LIMIT 1`).Scan(&rev, &rawCfg)).To(Succeed())
+	var cfgDoc map[string]any
+	Expect(json.Unmarshal(rawCfg, &cfgDoc)).To(Succeed())
+	delete(cfgDoc, "ai")
+	stripped, err := json.Marshal(cfgDoc)
+	Expect(err).NotTo(HaveOccurred())
+	_, err = db.Exec(`UPDATE config_revisions SET validated_json = ? WHERE config_revision = ?`, stripped, rev)
+	Expect(err).NotTo(HaveOccurred())
+
+	var verifyRaw []byte
+	Expect(db.QueryRow(`SELECT validated_json FROM config_revisions WHERE config_revision = ?`, rev).Scan(&verifyRaw)).To(Succeed())
+	var verifyDoc map[string]any
+	Expect(json.Unmarshal(verifyRaw, &verifyDoc)).To(Succeed())
+	Expect(verifyDoc).NotTo(HaveKey("ai"), "stored SQLite configuration row must omit ai before daemon boot")
+	Expect(db.Close()).To(Succeed())
+
+	// Boot the real daemon with canary --provider-binary against the pre-S1 row.
+	d := startDaemon(t, s, availablePort(t), "--provider-binary", canaryBin)
+	_, token := bootstrapOwnerCLI(t, s, d.id.Endpoint, "legacy-sqlite owner")
+
+	// Capabilities: all 7 AI flags false, drafts true.
+	status, _, capsRaw := doDaemonAPI(t, d.id.Endpoint, token, http.MethodGet, "/api/v1/capabilities", nil, nil)
+	Expect(status).To(Equal(http.StatusOK), string(capsRaw))
+	var capsEnv struct {
+		Data struct {
+			Features map[string]bool `json:"features"`
+		} `json:"data"`
+	}
+	Expect(json.Unmarshal(capsRaw, &capsEnv)).To(Succeed())
+	for _, disabled := range []string{"ai", "provider", "generation", "questions", "scans", "scheduler", "management_overlays"} {
+		Expect(capsEnv.Data.Features).To(HaveKeyWithValue(disabled, false), "capability %s must default false on pre-S1 config", disabled)
+	}
+	Expect(capsEnv.Data.Features).To(HaveKeyWithValue("drafts", true))
+
+	// /api/v1/status reports ai_disabled for provider and scheduler.
+	status, _, statusRaw := doDaemonAPI(t, d.id.Endpoint, token, http.MethodGet, "/api/v1/status", nil, nil)
+	Expect(status).To(Equal(http.StatusOK), string(statusRaw))
+	var statusEnv struct {
+		Data struct {
+			Provider struct {
+				Enabled   bool   `json:"enabled"`
+				Available bool   `json:"available"`
+				Reason    string `json:"reason"`
+			} `json:"provider"`
+			Scheduler struct {
+				Available bool   `json:"available"`
+				Reason    string `json:"reason"`
+			} `json:"scheduler"`
+		} `json:"data"`
+	}
+	Expect(json.Unmarshal(statusRaw, &statusEnv)).To(Succeed())
+	Expect(statusEnv.Data.Provider.Enabled).To(BeFalse())
+	Expect(statusEnv.Data.Provider.Available).To(BeFalse())
+	Expect(statusEnv.Data.Provider.Reason).To(Equal("ai_disabled"))
+	Expect(statusEnv.Data.Scheduler.Available).To(BeFalse())
+	Expect(statusEnv.Data.Scheduler.Reason).To(Equal("ai_disabled"))
+
+	// GET /api/v1/providers fails closed with 503 FEATURE_NOT_READY (reason: ai_disabled).
+	status, hdr, body := doDaemonAPI(t, d.id.Endpoint, token, http.MethodGet, "/api/v1/providers", nil, nil)
+	expectDaemonAI503(status, hdr, body, false, "pre-S1 GET /api/v1/providers")
+
+	// owned-skills and canary log must remain absent.
+	_, err = os.Stat(filepath.Join(s.DataDir, "storage", "owned-skills"))
+	Expect(os.IsNotExist(err)).To(BeTrue(), "owned-skills must remain absent on pre-S1 AI-OFF boot")
+	_, err = os.Stat(canaryLog)
+	Expect(os.IsNotExist(err)).To(BeTrue(), "canary binary must never be invoked on pre-S1 AI-OFF boot")
+
+	// Plan & commit explicit {"ai": {"enabled": false}}: no restart, no confirmation requirement, unchanged instance_id.
+	status, _, cfgReadRaw := doDaemonAPI(t, d.id.Endpoint, token, http.MethodGet, "/api/v1/configuration", nil, nil)
+	Expect(status).To(Equal(http.StatusOK), string(cfgReadRaw))
+	var cfgReadEnv struct {
+		Data struct {
+			ConfigRevision int64 `json:"config_revision"`
+			Configuration  struct {
+				AI struct {
+					Enabled bool `json:"enabled"`
+				} `json:"ai"`
+			} `json:"configuration"`
+		} `json:"data"`
+	}
+	Expect(json.Unmarshal(cfgReadRaw, &cfgReadEnv)).To(Succeed())
+	Expect(cfgReadEnv.Data.Configuration.AI.Enabled).To(BeFalse())
+
+	keyHeader := func() map[string]string {
+		k, e := service.NewID()
+		Expect(e).NotTo(HaveOccurred())
+		return map[string]string{"Idempotency-Key": k}
+	}
+
+	status, _, planRaw := doDaemonAPI(t, d.id.Endpoint, token, http.MethodPost, "/api/v1/configuration/plans", map[string]any{
+		"scope":                    map[string]any{"kind": "library"},
+		"expected_config_revision": cfgReadEnv.Data.ConfigRevision,
+		"changes":                  map[string]any{"ai": map[string]any{"enabled": false}},
+	}, keyHeader())
+	Expect(status == http.StatusOK || status == http.StatusCreated).To(BeTrue(), string(planRaw))
+	var planEnv struct {
+		Data struct {
+			PlanID string `json:"plan_id"`
+			Impact struct {
+				ControlledRestartRequired bool `json:"controlled_restart_required"`
+				RequiresConfirmation      bool `json:"requires_confirmation"`
+				AI                        struct {
+					Enabled bool `json:"enabled"`
+					Changed bool `json:"changed"`
+				} `json:"ai"`
+			} `json:"impact"`
+		} `json:"data"`
+	}
+	Expect(json.Unmarshal(planRaw, &planEnv)).To(Succeed())
+	Expect(planEnv.Data.PlanID).NotTo(BeEmpty())
+	Expect(planEnv.Data.Impact.ControlledRestartRequired).To(BeFalse())
+	Expect(planEnv.Data.Impact.RequiresConfirmation).To(BeFalse())
+	Expect(planEnv.Data.Impact.AI.Enabled).To(BeFalse())
+	Expect(planEnv.Data.Impact.AI.Changed).To(BeFalse())
+
+	status, _, commitRaw := doDaemonAPI(t, d.id.Endpoint, token, http.MethodPost, "/api/v1/configuration/plans/"+planEnv.Data.PlanID+"/commit", map[string]any{
+		"expected_config_revision": cfgReadEnv.Data.ConfigRevision,
+		"confirmed":                true,
+	}, keyHeader())
+	Expect(status).To(Equal(http.StatusOK), string(commitRaw))
+	var commitEnv struct {
+		Data struct {
+			ConfigRevision int64 `json:"config_revision"`
+		} `json:"data"`
+	}
+	Expect(json.Unmarshal(commitRaw, &commitEnv)).To(Succeed())
+	Expect(commitEnv.Data.ConfigRevision).To(Equal(cfgReadEnv.Data.ConfigRevision + 1))
+
+	verifyCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	idAfter, err := service.ReadDiscovery(profile)
+	Expect(err).NotTo(HaveOccurred())
+	verifiedAfter, err := localcontrol.Verify(verifyCtx, profile, idAfter)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(verifiedAfter.InstanceID).To(Equal(d.id.InstanceID), "explicit ai.enabled=false on pre-S1 config must not trigger restart")
+
+	_, err = os.Stat(canaryLog)
+	Expect(os.IsNotExist(err)).To(BeTrue(), "canary binary must never be invoked")
+
+	cli(t, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
+	d.wait(t)
+
+	assertZeroSchedulerRows(t, s.DataDir)
 })

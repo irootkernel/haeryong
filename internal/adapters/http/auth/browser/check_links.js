@@ -280,18 +280,23 @@ async page => {
     });
     await check('T5 no-HTML directory remains addressable in actual version assessment scope',async()=>{
       const id=v.no_html;
-      const assessment=page.waitForRequest(request=>request.url().includes('/versions/'+id.version_id+'/assessments'));
+      const scansEnabled=Boolean(c.capabilities?.features?.scans);
+      const assessment=scansEnabled?page.waitForRequest(request=>request.url().includes('/versions/'+id.version_id+'/assessments')):null;
       await page.goto(c.base+'/documents/'+id.document_id+'/versions');
       await page.locator('table[aria-label="파일 차이"] tbody tr').filter({hasText:'readme.txt'}).waitFor();
-      const request=await assessment;
-      if(request.url().includes('scope_kind')||request.url().includes('page_path')||request.url().includes('region_id'))throw Error('no-HTML version invented a page scope');
-      await page.locator('.source-panel h2').filter({hasText:'페이지 없음'}).waitFor();
+      if(scansEnabled){
+        const request=await assessment;
+        if(request.url().includes('scope_kind')||request.url().includes('page_path')||request.url().includes('region_id'))throw Error('no-HTML version invented a page scope');
+        await page.locator('.source-panel h2').filter({hasText:'페이지 없음'}).waitFor();
+      }else{
+        if(await page.locator('.source-panel').count()!==0)throw Error('AI-OFF Versions unexpectedly rendered semantic SourcePanel');
+      }
       await page.goto(c.base+'/documents/'+id.document_id+'/versions/'+id.version_id);
       await page.getByText('페이지를 선택하거나 원본 파일을 내려받으세요.',{exact:true}).waitFor();
       await enter();await page.locator('#versions-return').click();
       await page.waitForFunction(()=>document.activeElement?.id==='reader-versions'&&history.state?.haeryongVersionsFocus===false);
       if(await page.locator('iframe[title="결과 뷰어"]').count())throw Error('no-HTML return invented a viewer');
-      return {real_no_html_import:true,assessment_scope:'version',no_fabricated_page:true,frameless_return_focus:true,return_flag_consumed:true};
+      return {real_no_html_import:true,assessment_scope:scansEnabled?'version':'hidden_ai_off',no_fabricated_page:true,frameless_return_focus:true,return_flag_consumed:true};
     });
     if(errors.length)throw Error('uncaught browser errors: '+JSON.stringify(errors));
     return {cases,errors,consoleMessages,requests,complete:cases.every(row=>row.ok),browser_plugin:'not available',scope:'T5 actual Chrome plus labelled barrier and emulated touch'};
@@ -302,14 +307,22 @@ async page => {
   await page.frameLocator('iframe[title="결과 뷰어"]').getByRole('heading',{name:'F03 target v1',exact:true}).waitFor();
   await check('BL production Links keyboard tabs, canonical counts and honest suggestions',async()=>{
     await page.locator('#reader-context-toggle').click();
-    const evidence=page.getByRole('tab',{name:'Evidence',exact:true});await evidence.focus();await evidence.press('ArrowRight');
+    const evidence=page.getByRole('tab',{name:'Evidence',exact:true});await evidence.focus();
+    const steps=c.capabilities?.features?.questions?3:2;
+    for(let i=0;i<steps;i++)await page.keyboard.press('ArrowRight');
     const links=page.getByRole('tab',{name:'Links',exact:true});
     if(await links.getAttribute('aria-selected')!=='true'||!await links.evaluate(element=>element===document.activeElement))throw Error('tab keyboard selection/focus failed');
     const back=page.getByRole('region',{name:'Backlinks',exact:true});
     await back.getByText('3개 연결 · 1개 참조 문서',{exact:true}).waitFor();
     await back.getByRole('button',{name:'exact',exact:true}).waitFor();
     await page.getByRole('region',{name:'Authored references',exact:true}).waitFor();
-    await page.getByRole('region',{name:'Suggestions',exact:true}).getByText('제안이 없습니다. AI 관련 제안은 아직 제공하지 않습니다.',{exact:true}).waitFor();
+    if(c.capabilities?.features?.management_overlays){
+      const mgmt=page.getByRole('region',{name:'AI 관리 연결',exact:true});
+      await mgmt.getByText('현재 범위에 적용된 AI 연결 없음',{exact:true}).waitFor();
+      await mgmt.getByText('현재 범위의 관리 토픽 없음',{exact:true}).waitFor();
+    }else{
+      if(await page.getByRole('region',{name:'AI 관리 연결',exact:true}).count()!==0||await page.locator('[data-management-links]').count()!==0||await page.getByRole('region',{name:'Suggestions',exact:true}).count()!==0)throw Error('AI-OFF Links tab unexpectedly rendered AI management links');
+    }
     await page.screenshot({path:c.work+'/desktop-links.png'});
     return {url:await current(),edge_count:'3',referring_document_count:'1',keyboard:true,screenshot:c.work+'/desktop-links.png'};
   });
@@ -393,6 +406,11 @@ async page => {
     return {width:390,touch_height:box.height,escape:true,screenshot:c.work+'/phone-links.png'};
   });
   if(errors.length)throw Error('uncaught browser errors: '+JSON.stringify(errors));
-  if(requests.some(request=>request.url.includes('/related')))throw Error('empty suggestions called unimplemented related');
+  const relatedRequested=requests.some(request=>request.url.includes('/related'));
+  if(c.capabilities?.features?.management_overlays){
+    if(!relatedRequested)throw Error('AI-ON management links never queried /related');
+  }else if(relatedRequested){
+    throw Error('AI-OFF links tab unexpectedly called /related');
+  }
   return {cases,errors,consoleMessages,requests,complete:cases.every(row=>row.ok),browser_plugin:'not available'};
 }

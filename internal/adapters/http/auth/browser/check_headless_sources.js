@@ -78,10 +78,12 @@ async page => {
       boundary.hostDOMDenied && boundary.hostStorageDenied && boundary.nativeAbsent,
       'Generated-frame authority separation failed for ' + item.label
     );
-    assert(boundary.origin !== new URL(input.base).origin, 'Renderer shares management origin');
+    const baseOrigin = await target.evaluate(value => new URL(value).origin, input.base);
+    assert(boundary.origin !== baseOrigin, 'Renderer shares management origin');
     if (expectedOrigin) {
+      const wantedOrigin = await target.evaluate(value => new URL(value).origin, expectedOrigin);
       assert(
-        boundary.origin === new URL(expectedOrigin).origin,
+        boundary.origin === wantedOrigin,
         'Unexpected renderer origin: ' + boundary.origin + ' vs ' + expectedOrigin
       );
     }
@@ -94,9 +96,12 @@ async page => {
     await viewer.locator('#next').click();
     await target.frameLocator('iframe[title="결과 뷰어"]').locator('#second').waitFor({ timeout: 20000 });
     await target.waitForFunction(() => new URL(location.href).searchParams.get('page') === 'nested/second.html');
-    const url = new URL(target.url());
+    const urlParams = await target.evaluate(() => {
+      const p = new URL(location.href).searchParams;
+      return { page_query: p.get('page_query'), page_fragment: p.get('page_fragment') };
+    });
     assert(
-      url.searchParams.get('page_query') === 'scenario=2' && url.searchParams.get('page_fragment') === 'part',
+      urlParams.page_query === 'scenario=2' && urlParams.page_fragment === 'part',
       'Multi-page query/fragment lost for ' + item.label
     );
     assert(

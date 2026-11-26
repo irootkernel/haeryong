@@ -489,7 +489,7 @@ def main():
           await page.getByRole('link',{name:'서재',exact:true}).click();
           await page.waitForSelector('[data-testid="library-empty"]');
           const searchDisabled=await page.getByRole('button',{name:'검색',exact:true}).isDisabled();
-          const aiDisabled=await page.getByRole('button',{name:'AI 질문',exact:true}).isDisabled();
+          const aiDisabled=(await page.getByRole('button',{name:'AI 질문',exact:true}).count())===0;
           const count=await page.locator('[data-testid="library-count"]').innerText();
           await page.getByRole('link',{name:'홈',exact:true}).click();
           await page.waitForSelector('[data-testid="home-section-continue"]');

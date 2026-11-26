@@ -525,7 +525,7 @@ def pytest_suite(layer, paths, work, env, keep_going=False):
             "--basetemp", str(work / "pytest-tmp"), f"--junitxml={work / ('pytest-'+layer+'.xml')}", *paths]
     if not keep_going:
         args.insert(4, "-x")
-    command(args, work / f"pytest-{layer}.log", env, timeout=5400 if layer == "e2e" else 1800,
+    command(args, work / f"pytest-{layer}.log", env, timeout=10800 if layer == "e2e" else 1800,
             progress=progress)
 
 

@@ -355,8 +355,8 @@ try:
         product.address = args.management_port
         product.endpoint = 'http://127.0.0.1:' + str(product.address)
     product.initialize()
-    product.start(provider_binary=nonexistent_provider if args.task03_only else None)
-    if args.task03_only:
+    product.start(provider_binary=nonexistent_provider if task03_or_04 else None)
+    if task03_or_04:
         assert not nonexistent_provider.exists()
     owner = product.owner('Private ingress local owner')
     owner_created_at = time.monotonic()
@@ -369,8 +369,11 @@ try:
             # An active listener still refuses this bind (no SO_REUSEPORT).
             probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(('127.0.0.1', port))
-    configure({'network': {'listener': {'port': product.address}, 'allowed_origins': [product.endpoint],
-                          'renderer_pool': {'base_port': pool, 'count': 2}}}, 'persist-listener-and-initial-renderer-pool')
+    initial_config = {'network': {'listener': {'port': product.address}, 'allowed_origins': [product.endpoint],
+                                  'renderer_pool': {'base_port': pool, 'count': 2}}}
+    if task03_or_04:
+        initial_config['ai'] = {'enabled': True}
+    configure(initial_config, 'persist-listener-and-initial-renderer-pool')
     product.stop()
     product.start(configured=True, provider_binary=nonexistent_provider if task03_or_04 else None)
     if task03_or_04:

@@ -187,6 +187,91 @@ class Product:
         self.clients.append(client)
         return client
 
+    def set_ai_enabled(self, owner, enabled: bool, *, timeout: float = 20.0):
+        target = bool(enabled)
+        cfg = self.data("GET", "/api/v1/configuration", client=owner)
+        caps = self.data("GET", "/api/v1/capabilities", client=owner)
+        if bool((cfg["configuration"].get("ai") or {}).get("enabled")) is target and caps["features"].get("ai") is target:
+            current = self.identities[-1] if self.identities else self.cli(["service", "status"])["data"]
+            return current, caps
+        prev_status = self.cli(["service", "status"])["data"]
+        prev_instance_id = prev_status["instance_id"]
+        prev_identity = self.identities[-1] if self.identities else prev_status
+        plan = self.data(
+            "POST",
+            "/api/v1/configuration/plans",
+            client=owner,
+            body={
+                "scope": {"kind": "library"},
+                "expected_config_revision": cfg["config_revision"],
+                "changes": {"ai": {"enabled": target}},
+            },
+            headers={"Idempotency-Key": operation()},
+        )
+        assert plan["impact"]["controlled_restart_required"] is True
+        assert plan["impact"]["ai"]["enabled"] is target
+        try:
+            status, payload, _ = self.request(
+                "POST",
+                f"/api/v1/configuration/plans/{plan['plan_id']}/commit",
+                client=owner,
+                body={
+                    "expected_config_revision": plan["base_config_revision"],
+                    "confirmed": True,
+                },
+                headers={"Idempotency-Key": plan["plan_id"]},
+            )
+            assert status == 200, f"HTTP {status} committing ai.enabled={target}: {payload}"
+        except (OSError, http.client.HTTPException):
+            pass
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.process is not None and self.process.poll() is not None:
+                raise AssertionError(
+                    f"daemon exited ({self.process.returncode}) during controlled restart for ai.enabled={target}"
+                )
+            try:
+                proc = subprocess.run(
+                    [self.binary, "service", "status", *self.local_flags],
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+            except (OSError, subprocess.SubprocessError):
+                time.sleep(0.1)
+                continue
+            if proc.returncode != 0 or not proc.stdout.strip():
+                time.sleep(0.1)
+                continue
+            try:
+                identity = json.loads(proc.stdout)["data"]
+            except (ValueError, KeyError, TypeError):
+                time.sleep(0.1)
+                continue
+            if not isinstance(identity, dict):
+                time.sleep(0.1)
+                continue
+            if not (identity.get("storage", {}).get("ready") is True and identity.get("instance_id") != prev_instance_id):
+                time.sleep(0.1)
+                continue
+            try:
+                cap_status, cap_payload, _ = self.request("GET", "/api/v1/capabilities", client=owner)
+            except (OSError, http.client.HTTPException, ValueError):
+                time.sleep(0.1)
+                continue
+            if cap_status == 200 and isinstance(cap_payload, dict):
+                new_caps = cap_payload.get("data")
+                if isinstance(new_caps, dict) and (new_caps.get("features") or {}).get("ai") is target:
+                    assert identity["library_id"] == prev_identity["library_id"]
+                    assert identity["profile_id"] == prev_identity["profile_id"]
+                    self.identities.append(identity)
+                    return identity, new_caps
+            time.sleep(0.1)
+        raise AssertionError(f"controlled restart deadline waiting for ai.enabled={target}")
+
+    def enable_ai(self, owner, *, timeout: float = 20.0):
+        return self.set_ai_enabled(owner, True, timeout=timeout)
+
     def job(self, client, job_id, *, timeout=30):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

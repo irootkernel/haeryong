@@ -134,8 +134,11 @@ try:
     assert fingerprints() == before, "inputs changed during build"
     product = h.Product(work / "haeryong", work)
     product.initialize()
-    product.start()
+    nonexistent_provider = work / "nonexistent-provider"
+    assert not nonexistent_provider.exists()
+    product.start(provider_binary=nonexistent_provider)
     owner = product.owner("Settings policy browser owner")
+    product.enable_ai(owner)
     caps = product.data("GET", "/api/v1/capabilities", client=owner)
     project_id = caps["unfiled_project_id"]
 
@@ -285,7 +288,8 @@ try:
         )
         conn.commit()
     conn.close()
-    product.start()
+    product.start(provider_binary=nonexistent_provider)
+    assert not nonexistent_provider.exists()
 
     scheduled_job_id = None
     deadline = time.monotonic() + 60

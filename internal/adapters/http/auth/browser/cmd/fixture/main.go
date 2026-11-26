@@ -124,6 +124,7 @@ func run() error {
 	port := flag.Int("port", 0, "loopback listener port; 0 only for a new harness")
 	clockOffset := flag.Int64("clock-offset-seconds", 0, "synthetic clock offset retained by the harness across restarts")
 	alias := flag.String("alias", "", "additional trusted origin (same model as the private HTTPS proxy forwarding to this listener)")
+	aiEnabled := flag.Bool("ai-enabled", false, "opt-in AI capabilities for browser proof fixture")
 	flag.Parse()
 	if *dir == "" {
 		return errors.New("directory required")
@@ -179,8 +180,10 @@ func run() error {
 	// capabilities live for shell compatibility gating and let browser
 	// proofs exercise the real streamed import/publication surface.
 	queries := query.New(store, core, store)
+	queries.AIEnabled = *aiEnabled
 	imports := importer.New(store, core, store, staging.New())
 	configurationCore := appconfig.New(store, core, configpath.Resolver{})
+	configurationCore.AIEnabled = *aiEnabled
 	configurationCore.Backup = store.BackupStatus
 	sourceCore := appsource.New(store, core, store, gitreader.New())
 	sourceCore.Files = sourcefiles.ManagedFiles(writer.Profile.DataDir)

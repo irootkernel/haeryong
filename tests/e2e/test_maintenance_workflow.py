@@ -106,6 +106,7 @@ def test_maintenance_T00806_public_fixed_roster_report_pagination_and_restart(
         maintenance_product, public_receipts, tmp_path):
     app, save = maintenance_product, public_receipts
     owner = app.owner("offline Maintenance owner")
+    app.enable_ai(owner)
     project = app.data("GET", "/api/v1/capabilities", client=owner)["unfiled_project_id"]
     # This is a structural/no-source report fixture. The normal default policy
     # proposes semantic relationship/topic/content work; explicitly disable
@@ -282,6 +283,7 @@ def test_maintenance_T00806_public_closed_admission_preparing_reject_and_restart
         maintenance_product, public_receipts, tmp_path):
     app, save = maintenance_product, public_receipts
     owner = app.owner("offline draft owner")
+    app.enable_ai(owner)
     tree = tmp_path / "original-result"
     tree.mkdir()
     content = b"<!doctype html><html><body>Original immutable directory.</body></html>"
@@ -388,6 +390,7 @@ def test_maintenance_T00901_schedule_policy_retention_reset_and_cli_roundtrip(
         maintenance_product, public_receipts, tmp_path):
     app, save = maintenance_product, public_receipts
     owner = app.owner("T00901 configuration owner")
+    app.enable_ai(owner)
     caps = app.data("GET", "/api/v1/capabilities", client=owner)
     assert caps["features"]["scheduler"] is True
     project = caps["unfiled_project_id"]
@@ -858,6 +861,7 @@ def test_maintenance_T00902_scheduler_daemon_restart_coalesce_and_cli(
         maintenance_product, public_receipts, tmp_path):
     app, save = maintenance_product, public_receipts
     owner = app.owner("T00902 scheduler owner")
+    app.enable_ai(owner)
     caps = app.data("GET", "/api/v1/capabilities", client=owner)
     assert caps["features"]["scheduler"] is True
     project = caps["unfiled_project_id"]
@@ -2033,14 +2037,17 @@ def test_maintenance_T00905_public_retention_status_eligibility_audit_cli_and_gu
         assert early_event_seq > 0, f"expected initial events before diagnostic trimming: {events_before}"
         early_event_cursor = f"{events_before['stream_epoch']}:{early_event_seq}"
 
+        # 6a. Enable timed Trash purge and Backup retirement first with 30d diagnostic retention
+        # so diagnostic_data=1s cannot legally prune the one-time backups/expired audit row
+        # (via aged_retention_audit_trimmed on a subsequent sweep) before we verify it.
         rev = commit_retention_changes(
             rev,
             {
                 "auto_purge_enabled": True,
                 "trash": "1s",
                 "backups": "1s",
-                "completed_job_detail": "1s",
-                "diagnostic_data": "1s",
+                "completed_job_detail": "30d",
+                "diagnostic_data": "30d",
             },
             "t0905-enable",
         )
@@ -2080,7 +2087,74 @@ def test_maintenance_T00905_public_retention_status_eligibility_audit_cli_and_gu
         assert survivor_dir.is_dir()
         assert app.cli(["backup", "verify", "--input", str(survivor_dir)])["data"]["valid"]
 
-        # Wait for real produced completed_job_detail and diagnostic_data trimming on subsequent sweep!
+        # Wait for timed trash purge, retired backup expiry, and survivor last_verified_backup audit entries to commit!
+        trash_purged_audits = []
+        backup_expired = False
+        backup_protected = False
+        audit_retire = None
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            audit_retire = app.data("GET", "/api/v1/retention/audit?limit=100", client=owner)
+            items = audit_retire["items"]
+            trash_purged_audits = [
+                e for e in items
+                if e["category"] == "trash" and e["target_id"] == doc_id and e["outcome"] == "purged"
+            ]
+            backup_expired = any(
+                e["category"] == "backups" and e["target_id"] == retired_accepted["set_id"] and e["outcome"] == "expired"
+                for e in items
+            )
+            backup_protected = any(
+                e["category"] == "backups"
+                and e["target_id"] == survivor_accepted["set_id"]
+                and e["outcome"] == "protected"
+                and e.get("reason") == "last_verified_backup"
+                for e in items
+            )
+            if trash_purged_audits and backup_expired and backup_protected:
+                break
+            time.sleep(0.3)
+        save("t0905-audit-retire", audit_retire)
+        c.validate("retention_audit_page", audit_retire)
+        assert trash_purged_audits
+        assert any(
+            e["category"] == "backups" and e["target_id"] == retired_accepted["set_id"] and e["outcome"] == "expired"
+            for e in audit_retire["items"]
+        )
+        assert any(
+            e["category"] == "backups" and e["target_id"] == survivor_accepted["set_id"] and e["outcome"] == "protected" and e["reason"] == "last_verified_backup"
+            for e in audit_retire["items"]
+        )
+
+        # P4 / TE-T05-C1-E5: direct workflow job.read visibility on the actual daemon-owned lifecycle sweep job
+        sweep_job_id = trash_purged_audits[0].get("job_id")
+        assert isinstance(sweep_job_id, str) and sweep_job_id
+        assert "job.read" in wf_created["scope"]["actions"]
+        owner_sweep_job = _call(app, owner, save, "t0905-owner-sweep-job", "GET", f"/api/v1/jobs/{sweep_job_id}")
+        assert owner_sweep_job["job_id"] == sweep_job_id
+        assert owner_sweep_job["kind"] == "lifecycle"
+        wf_job_status, wf_job_body, _ = app.request("GET", f"/api/v1/jobs/{sweep_job_id}", client=wf_client)
+        assert wf_job_status == 404
+        assert wf_job_body["error"]["code"] == "NOT_FOUND"
+        wf_list_status, wf_list_body, _ = app.request("GET", "/api/v1/jobs", client=wf_client)
+        assert wf_list_status == 200
+        wf_list_items = wf_list_body["data"]["items"]
+        assert isinstance(wf_list_items, list)
+        assert sweep_job_id not in [row["job_id"] for row in wf_list_items]
+
+        # 6b. Now tighten completed_job_detail and diagnostic_data to 1s and verify real trimming
+        # with intact receipts, surviving backup job, and trimmed-cursor resync continuity!
+        rev = commit_retention_changes(
+            rev,
+            {
+                "auto_purge_enabled": True,
+                "trash": "1s",
+                "backups": "1s",
+                "completed_job_detail": "1s",
+                "diagnostic_data": "1s",
+            },
+            "t0905-enable-trim",
+        )
         detail_trimmed = False
         diag_trimmed = False
         audit_after = None
@@ -2118,37 +2192,6 @@ def test_maintenance_T00905_public_retention_status_eligibility_audit_cli_and_gu
         assert resync_obj["reason"] == "trimmed_cursor"
         assert resync_obj["stream_epoch"] == events_after["stream_epoch"]
         assert resync_obj["resume_cursor"] == f"{resync_obj['stream_epoch']}:{resync_obj['head']}"
-
-        # Verify audit log recorded timed trash purge, retired backup expiry, and survivor last_verified_backup protection
-        trash_purged_audits = [
-            e for e in audit_after["items"]
-            if e["category"] == "trash" and e["target_id"] == doc_id and e["outcome"] == "purged"
-        ]
-        assert trash_purged_audits
-        assert any(
-            e["category"] == "backups" and e["target_id"] == retired_accepted["set_id"] and e["outcome"] == "expired"
-            for e in audit_after["items"]
-        )
-        assert any(
-            e["category"] == "backups" and e["target_id"] == survivor_accepted["set_id"] and e["outcome"] == "protected" and e["reason"] == "last_verified_backup"
-            for e in audit_after["items"]
-        )
-
-        # P4 / TE-T05-C1-E5: direct workflow job.read visibility on the actual daemon-owned lifecycle sweep job
-        sweep_job_id = trash_purged_audits[0].get("job_id")
-        assert isinstance(sweep_job_id, str) and sweep_job_id
-        assert "job.read" in wf_created["scope"]["actions"]
-        owner_sweep_job = _call(app, owner, save, "t0905-owner-sweep-job", "GET", f"/api/v1/jobs/{sweep_job_id}")
-        assert owner_sweep_job["job_id"] == sweep_job_id
-        assert owner_sweep_job["kind"] == "lifecycle"
-        wf_job_status, wf_job_body, _ = app.request("GET", f"/api/v1/jobs/{sweep_job_id}", client=wf_client)
-        assert wf_job_status == 404
-        assert wf_job_body["error"]["code"] == "NOT_FOUND"
-        wf_list_status, wf_list_body, _ = app.request("GET", "/api/v1/jobs", client=wf_client)
-        assert wf_list_status == 200
-        wf_list_items = wf_list_body["data"]["items"]
-        assert isinstance(wf_list_items, list)
-        assert sweep_job_id not in [row["job_id"] for row in wf_list_items]
 
         # 7. Idle enabled finite zero-sweep boundedness: lengthen detail/diagnostic to 30d while keeping trash/backups 1s
         rev = commit_retention_changes(

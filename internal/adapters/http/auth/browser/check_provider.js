@@ -133,19 +133,26 @@ async page => {
   await page.goto(input.origin+'/library');
   await page.getByRole('navigation',{name:'주요 탐색'}).getByRole('link',{name:'설정',exact:true}).click();
   await page.getByRole('heading',{name:'설정',exact:true}).waitFor();
+  await page.locator('.service-state[data-state="verified"]').waitFor();
+  await page.locator('[data-settings-hub]').waitFor();
   const generalText=await page.locator('main').innerText();
-  if(!generalText.includes('이 화면은 아직 구현되지 않았습니다.')||await page.locator('[data-provider-screen]').count())throw Error('default Settings is not the existing General landing');
+  if(await page.locator('[data-provider-screen]').count())throw Error('default Settings rendered provider screen');
+  for(const href of ['/settings/backup','/settings/projects','/settings/ai','/connect']){
+    if(await page.locator(`[data-settings-hub] a[href="${href}"]`).count()!==1)throw Error('Settings hub missing link '+href);
+  }
   if(input.screenshot)await page.screenshot({path:input.screenshot.replace(/\.png$/,'-general.png'),fullPage:true});
-  await page.getByRole('button',{name:'연결 화면',exact:true}).click();
+  await page.getByRole('link',{name:'연결 및 장치',exact:true}).click();
   await page.getByRole('heading',{name:'Haeryong 연결',exact:true}).waitFor();
   await page.getByRole('heading',{name:'연결된 소유자',exact:true}).waitFor();
   if(!(await page.getByRole('button',{name:'로그아웃',exact:true}).isVisible()))throw Error('existing Connect owner tools missing');
   await page.goto(input.origin+'/settings/general');
   await page.getByRole('heading',{name:'설정',exact:true}).waitFor();
+  await page.locator('.service-state[data-state="verified"]').waitFor();
+  await page.locator('[data-settings-hub]').waitFor();
   if((await page.locator('main').innerText())!==generalText)throw Error('empty and explicit General differ');
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
   if(providerRequests!==0)throw Error('General or Connect triggered provider status');
-  const generalAI=page.getByRole('link',{name:'AI 제공자',exact:true});
+  const generalAI=page.getByRole('link',{name:'AI 기능 설정',exact:true});
   const modifiedDefault=await generalAI.evaluate(link=>{
     let prevented=null;
     document.addEventListener('click',event=>{prevented=event.defaultPrevented;event.preventDefault()},{once:true});
@@ -193,10 +200,10 @@ async page => {
     let releaseReply;pendingProviderReply=new Promise(resolve=>{releaseReply=resolve});
     const refreshResponse=page.waitForResponse(response=>response.url()===input.origin+'/api/v1/providers'&&response.request().method()==='GET'&&response.status()===200);
     await page.keyboard.press('Enter');
-    await page.waitForFunction(()=>document.querySelector('[data-provider-screen] button').getAttribute('aria-disabled')==='true');
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-provider-screen] button')].find(b=>b.textContent.trim()==='제공자 상태 새로 고침')?.getAttribute('aria-disabled')==='true');
     if(!(await statusNode.evaluate(node=>node.isConnected&&node===document.querySelector('[data-provider-screen] [role="status"]')))||(await announcement.innerText())!=='제공자 상태 확인 중…')throw Error('busy announcement node changed or was not updated');
     pendingProviderReply=null;releaseReply();await refreshResponse;
-    await page.waitForFunction(()=>document.querySelector('[data-provider-screen] button').getAttribute('aria-disabled')==='false');
+    await page.waitForFunction(()=>[...document.querySelectorAll('[data-provider-screen] button')].find(b=>b.textContent.trim()==='제공자 상태 새로 고침')?.getAttribute('aria-disabled')==='false');
     if(!(await refresh.evaluate(element=>element===document.activeElement)))throw Error('refresh lost keyboard focus');
     if(!(await statusNode.evaluate(node=>node.isConnected&&node===document.querySelector('[data-provider-screen] [role="status"]'))))throw Error('final announcement node changed');
     await page.locator('[data-provider-status]').getByText(label,{exact:false}).waitFor();
@@ -206,8 +213,10 @@ async page => {
     if(reasonLabels[reason])await page.locator('[data-provider-reason]').filter({hasText:reasonLabels[reason]}).waitFor();
     if(reason==='usage_not_allowed')await page.getByText('현재 허용되지 않음',{exact:true}).waitFor();
 
-    await page.goto(input.origin+'/library');await page.getByRole('button',{name:'AI 질문',exact:true}).waitFor();
-    if(!(await page.getByRole('button',{name:'AI 질문',exact:true}).isDisabled()))throw Error('future question action enabled');
+    await page.goto(input.origin+'/library');
+    await page.getByRole('heading',{name:'서재',exact:true}).waitFor();
+    await page.locator('[data-testid="library-count"]').waitFor();
+    if(await page.getByRole('button',{name:'AI 질문',exact:true}).count()!==0)throw Error('removed AI question placeholder button still present');
     const repliesBefore=metadataReplies.length,readsBefore=responseReads.length;
     const metadataResponse=page.waitForResponse(response=>response.url()===metadataURL&&response.request().method()==='GET');
     await page.goto(input.route);await page.frameLocator('iframe[title="결과 뷰어"]').locator('#review-fixture').waitFor();
@@ -236,14 +245,14 @@ async page => {
     const phone=await context.newPage();observe(phone,'touch');await phone.goto(input.origin+'/settings');
     await phone.getByRole('heading',{name:'설정',exact:true}).waitFor();
     if(phoneQueries!==0||await phone.locator('[data-provider-screen]').count())throw Error('touch General triggered provider status');
-    const touchAI=phone.getByRole('link',{name:'AI 제공자',exact:true});
-    const aiBox=await touchAI.boundingBox();const connectBox=await phone.getByRole('button',{name:'연결 화면',exact:true}).boundingBox();
+    const touchAI=phone.getByRole('link',{name:'AI 기능 설정',exact:true});
+    const aiBox=await touchAI.boundingBox();const connectBox=await phone.getByRole('link',{name:'연결 및 장치',exact:true}).boundingBox();
     if(!aiBox||aiBox.height<44||!connectBox||connectBox.height<44)throw Error('General navigation target too small');
     if(await phone.locator('main').evaluate(element=>element.scrollWidth>innerWidth))throw Error('General overflow phone');
     if(input.screenshot)await phone.screenshot({path:input.screenshot.replace(/\.png$/,'-general-touch.png'),fullPage:true});
     await touchAI.tap();await phone.locator('[data-provider-status]').waitFor();
     const beforeTouch=phoneQueries;const touchReply=phone.waitForResponse(response=>response.url()===input.origin+'/api/v1/providers'&&response.status()===200);
-    await phone.getByRole('button',{name:'제공자 상태 새로 고침',exact:true}).tap();await touchReply;await phone.waitForFunction(()=>document.querySelector('[data-provider-screen] button').getAttribute('aria-disabled')==='false');
+    await phone.getByRole('button',{name:'제공자 상태 새로 고침',exact:true}).tap();await touchReply;await phone.waitForFunction(()=>[...document.querySelectorAll('[data-provider-screen] button')].find(b=>b.textContent.trim()==='제공자 상태 새로 고침')?.getAttribute('aria-disabled')==='false');
     if(phoneQueries<=beforeTouch)throw Error('touch refresh did not dispatch');
     await phone.reload();await phone.locator('[data-provider-status]').waitFor();
     if(await phone.locator('[data-provider-screen]').evaluate(e=>e.scrollWidth>innerWidth))throw Error('provider settings overflow phone');
