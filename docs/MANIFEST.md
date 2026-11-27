@@ -66,7 +66,7 @@ This inventory covers 230 other files: all Markdown documents and Python documen
 | `execution-protocol.md` | 15445 | `67a5652541f70a3d7486f8bf78f7e6c00c8ac1103f32f5e1616ea696be1c9096` |
 | `glossary.md` | 8311 | `67d60e7f03caa04681e618abcfb5518d05cf9c63b385aced1148235e34032b7b` |
 | `operations/backup-recovery.md` | 43461 | `66b0e60dfdfad0a149a19c36aa56958d143fb27f1323d7fedd1d6b20b800f76e` |
-| `operations/deployment.md` | 40074 | `126ce41f175ac2b17773b103099068170f4d05eb26d08204c063510d2c1328ae` |
+| `operations/deployment.md` | 40188 | `92f309af0f5b430176423eb3ba15fdafd04de8f1c23229e15e4741a9f38f4480` |
 | `operations/known-limitations.md` | 8595 | `b1cd1c6771253f6909ed7d422e97e42c9d21eb34ec514695597cecbe94f467d3` |
 | `operations/observability.md` | 11351 | `f94178cc9a4c6ec65280cdfa2652e692227fd61abd74b21615750889f3b900df` |
 | `operations/release-checklist.md` | 15172 | `e2e32f135cded7efedc22962b8b8c27960a450ff801622152ac303af45e81bfd` |
