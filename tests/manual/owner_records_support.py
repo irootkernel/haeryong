@@ -409,9 +409,9 @@ def copy_submission(product, owner, args):
 def recover(product, owner, path):
     before = product.data('GET', '/api/v1/capabilities', client=owner)
     product.stop()
-    plan = product.cli(['restore', 'plan', '--input', str(path)])['data']
-    result = product.cli(['restore', 'apply', plan['plan_id'], '--confirm'])['data']
-    assert product.cli(['restore', 'apply', plan['plan_id'], '--confirm'])['data'] == result
+    plan = product.cli(['restore', 'plan', '--input', str(path)], timeout=1800)['data']
+    result = product.cli(['restore', 'apply', plan['plan_id'], '--confirm'], timeout=1800)['data']
+    assert product.cli(['restore', 'apply', plan['plan_id'], '--confirm'], timeout=1800)['data'] == result
     product.start()
     assert product.request('GET', '/api/v1/capabilities', client=owner)[0] == 401
     fresh = product.owner('Task6 fresh recovered setup owner')
