@@ -419,8 +419,11 @@ retain their ordered later implementing owners.
 
 haeryong providers status performs the authenticated owner GET /api/v1/providers
 and returns its normalized status/nullable allowance. It cannot log in, switch
-billing, start an inference or choose a source. Existing job show/list/cancel/
-resume continue through the same receipts and exact preconditions.
+billing, start an inference or choose a source. Under default AI OFF
+(`ai.enabled: false`), GET /api/v1/providers fails closed with 503
+FEATURE_NOT_READY (`details.reason: "ai_disabled"`, no `Retry-After`) without
+probing any host provider binary. Existing job show/list/cancel/resume continue
+through the same receipts and exact preconditions.
 
 Local `daemon run` and `service install` accept `--provider-binary` with an
 absolute path to an installed pinned executable. The factory checks release

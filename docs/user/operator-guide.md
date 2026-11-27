@@ -124,8 +124,9 @@ The [accepted agent walkthrough](../testing/release-owner-walkthrough.md#owner-u
 
 AI semantic scans and the background maintenance scheduler require `ai.enabled: true`. Under default AI OFF, deterministic backlink/search index validation and rebuild (`indexes validate` / `indexes rebuild`), backup and verification, portable export, protected restore, Archive/Trash/Restore lifecycle controls, manual purge and retention execution all remain available without a provider.
 
-When AI is enabled, configure schedules, policy and retention explicitly in Settings or through a revisioned `config plan` and
-`config apply`. Manual-only maintenance and indefinite retention are the defaults. Set an explicit current scope
+Configure retention explicitly in Settings (`/settings/retention`) or through a revisioned `config plan` and
+`config apply` regardless of AI mode; when AI is enabled, configure maintenance schedules and scan policy the same way.
+Manual-only maintenance and indefinite retention are the defaults. Set an explicit current scope
 before scanning. Follow schedule occurrence, actual coverage, and pause or retry through job status. The
 [maintenance evidence](../testing/unattended-operation.md) records the selected behavior after restart and restore.
 

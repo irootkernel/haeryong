@@ -313,11 +313,12 @@ codebase preserved behind explicit owner opt-in. Inherited directions
    validate/rebuild, Review, Notes, Revisit, lifecycle, purge, backup/export/restore,
    and retention remain active. Existing queued or interrupted `scan` jobs
    settle to `paused` with `ai_disabled` (and `cancelling` scans settle to
-   `cancelled`), while queued or interrupted provider jobs and saved
-   continuations settle to `paused` with their typed
-   unavailability/reconciliation reasons (`provider_unavailable`,
-   `reconciliation_required`, `saved_result_unavailable`,
-   `source_capture_unavailable`, `scan_paused`)—all with zero data loss and
+   `cancelled`, or to `paused` with `ai_disabled` while staged cleanup
+   remains), while queued or interrupted provider jobs and saved continuations
+   settle to `paused` with their typed unavailability/reconciliation reasons
+   (`provider_unavailable`, `reconciliation_required`,
+   `saved_result_unavailable`, `source_capture_unavailable`) while preserving
+   pre-existing `scan_paused` records—all with zero data loss and
    `POST /api/v1/jobs/{id}/resume` blocked with `503 FEATURE_NOT_READY`
    (`ai_disabled`) until AI is re-enabled.
 3. **Clean Plan/Report web viewer UX under AI OFF (Decision 3-Scope 1):**

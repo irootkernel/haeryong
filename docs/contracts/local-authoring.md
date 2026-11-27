@@ -74,9 +74,11 @@ Acknowledged output or an emitted definitive refusal releases only its pending
 index; original journals and receipt history remain. Responses identify the
 owning operation, including release; exact original binding receipts remain
 rediscoverable. Show is read-only and does not create a mutation journal.
-Use `--profile NAME --data-dir PROFILE --client-dir CLIENT --credential FILE`
-for the already initialized profile and remembered owner. `--endpoint` is
-refused. Commands are:
+Use `--profile default` (which resolves the default client directory and
+remembered `credential.json`) for a standard installed profile, or
+`--profile NAME --data-dir PROFILE --client-dir CLIENT --credential FILE` for an
+isolated or customized profile and remembered owner. `--endpoint` is refused.
+Commands are:
 
 | Command | Selection/input and result |
 | --- | --- |
@@ -86,7 +88,7 @@ refused. Commands are:
 | `authoring release` | `--input saved-selection.json`; positively releases this cooperating writer and returns the new precondition. Time passing never substitutes for release. |
 | `authoring takeover` | Exact `--work ID`; explicitly supersedes the old lease, preserves/rebaselines current bytes and advances revision. It claims no old-process termination. |
 | `authoring reopen` | Exact `--work ID`; recovers saved material after restore/missing tree/interrupted install. Existing ordinary trees require the released saved `--input` precondition and matching digest. |
-| `authoring generate` | Released `--input saved-selection.json --request-file generation.json`. Normal typed generation admission captures the explicit existing-work update intent; it neither issues another binding nor permits the provider to write that root. |
+| `authoring generate` | Released `--input saved-selection.json --request-file generation.json`. Normal typed generation admission captures the explicit existing-work update intent; it neither issues another binding nor permits the provider to write that root. Under default AI OFF (`ai.enabled: false`), local control rejects `action: "generate"` with `503 FEATURE_NOT_READY` before selection or receipt admission. |
 | `authoring materialize` | Released `--input saved-selection.json --draft ID --expected-revision N`. Uses only the exact admitted complete saved generation candidate after positively recorded owned drain. It saves an operation receipt and never executes or publishes. |
 
 The saved input is the authoring selection object from a local response

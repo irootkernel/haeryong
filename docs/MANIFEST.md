@@ -30,18 +30,18 @@ This inventory covers 230 other files: all Markdown documents and Python documen
 | `contracts/README.md` | 5569 | `00d0a17fa66ee4dff10a0fe5f5d9b939995750148d750f479159def8ee0b5a45` |
 | `contracts/ai-adapter.md` | 50125 | `670f2ba4f815a8e9d48ce7eb9c3e0fa5701b696dc13858f6a392d6f77abc8ce3` |
 | `contracts/authentication.md` | 28987 | `50bea4cc272c4e14c92117d5c974287a2ed29a29a516d2017ea29762781d2e00` |
-| `contracts/cli.md` | 69864 | `bbd95a5af9cec7ac12f48e916d1007bbe2d23fe41272463bd110b6d1ef6f3209` |
+| `contracts/cli.md` | 70063 | `3eba03441a1377562ca850cfd87208239a0253c5ea2e3ce6430c3426e59755f1` |
 | `contracts/configuration.md` | 50480 | `327221575fbe413bed6aa0591bb301586fdfb4ccb048dbd6dd6c31bbb7068193` |
 | `contracts/http-api.md` | 152617 | `46fd4d79451dbfcf9183206e3aca0bcd4d67be6f323d841d892b8d1eb36e5a1a` |
 | `contracts/import-workflow.md` | 28048 | `b0b608b739240055623d0fac67203be682b9557445cdc63d4e4b4c2f72eda757` |
 | `contracts/jobs-events.md` | 100780 | `34c1ccf6cab3ecc2a959b35791a156995dabbb52c9f05b700c1d9b6eebde08f0` |
-| `contracts/local-authoring.md` | 15442 | `9c171b83267248ea058f33a07df5f23e9314665681771d182e1de11baaa04834` |
+| `contracts/local-authoring.md` | 15735 | `2c0d388d174e7d92515fabb0a75f4c23fba523aad0bb7ede705d8691c75b4532` |
 | `contracts/package.md` | 36382 | `201ed899a6ed0dc4c4c449222e31c55787ea21814ff682b1ebc749b60ceabd8b` |
 | `contracts/schema-registry.md` | 160797 | `6be074562493391c09f9e88e002b3b9ed7b86536bd90184e2e3f3ccd5863e34e` |
 | `contracts/source-access.md` | 38089 | `034c9f538d1051a84dce5c77e49fafd6e591b95ff09fdf4f872b379ffd07756e` |
 | `contracts/viewer-protocol.md` | 41693 | `20796328175f1a09e3a21ffa81fb07257a8ba908e86e8ff9dcd7b25d8a6c404a` |
 | `data-model.md` | 100022 | `a2a2d23d22e1a2d7211fc4859dc71b16e6cb0808736c6ed1edb3f1e4a402566f` |
-| `decisions.md` | 38468 | `87a2ec55ddfe138ec8846e54e7bc27e86c9dbf946b6111573a0b9770ef421385` |
+| `decisions.md` | 38572 | `0b060b76d6537464fd00cebf3ff9695a70c05e41777dcf3b50af21b04b6e96d7` |
 | `deferred-feedback/README.md` | 6331 | `9ebe5bc74c00fa9afabb433100ea0805d8e5f950b638415e4a4b1f2c971388b0` |
 | `design/README.md` | 1227 | `bd2d0adc8f8f465064d9d48389d39a53899620396f397391b9347c68463ba39b` |
 | `design/prototype/00-BRIEF.md` | 9764 | `6084d9a78102593ed75ef67beab587749d3476d60acba03eebd6254316b86f31` |
@@ -237,4 +237,4 @@ This inventory covers 230 other files: all Markdown documents and Python documen
 | `ui/information-architecture.md` | 13143 | `d6e9b4699982b5b6f990783e5448fd16409332ebb9c173e00e4a9eec16a3cb38` |
 | `ui/screens.md` | 52722 | `1c19928e9faec04905a3075b375cce8829b7324cd2d4c36a7efc385554d252a6` |
 | `ui/wireframes.md` | 12086 | `45729558bb7f9670c036b3bb27a8e8976c64aa2ac54c7f6f2a7e88e04e2ac6d8` |
-| `user/operator-guide.md` | 13498 | `30a56ab039956a9a412253802180bcb93cb56685e9c5cec8df2686f5d1394490` |
+| `user/operator-guide.md` | 13584 | `57f94e6bef8612b3dcc529000c1ee566bb26f69e0363b158604ca05f98ae2101` |
