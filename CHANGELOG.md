@@ -1,0 +1,40 @@
+# Changelog
+
+## v0.1.0 - Unreleased
+
+### Added
+
+- Deliver the macOS ARM64 headless `haeryong` CLI and per-user LaunchAgent daemon (non-macOS service commands report unavailable)
+  with isolated profile initialization, SQLite and immutable object storage, revisioned configuration plans, and local browser access at `http://127.0.0.1:9270`.
+- Support atomic, resumable import and streamed download of complete multi-page HTML/CSS/JavaScript result directories, ZIP archives,
+  and single files without compulsory author manifests, file allowlists, or artificial size or count limits.
+- Protect library access with single-owner device pairing, remembered revocable bearer sessions, session and security-policy controls,
+  and scoped workflow credentials that keep owner tokens out of external agents.
+- Serve an embedded React web interface with a `/settings` hub and a responsive, keyboard-accessible multi-page Reader that runs
+  authored JavaScript in isolated origins while keeping host DOM, tokens, and native bindings separate.
+- Package unsigned, unnotarized macOS ARM64 headless and Wails v3 `Haeryong Companion.app` archives with SHA-256 checksums, SBOMs,
+  and compatibility manifests, leaving Companion first-device UI pairing, physical second-device or mobile browsers, and Linux or AMD64 runtimes outside declared support.
+- Provide project registration, owner-approved Git and filesystem source scopes, exact-revision citation verification,
+  and non-AI source observation with optional selected-snapshot retention.
+- Add authenticated static search across Korean text, code symbols, file paths, and exact page regions with project, lifecycle,
+  version, and document-purpose filters.
+- Add canonical pinned cross-project references, scoped backlinks with owner-triggered deterministic index validation and rebuild,
+  login-preserving pinned deep links, and progressive version comparison.
+- Support explicit whole-version personal Review with transition history, page- and region-anchored Notes with captured context,
+  and independent document-level Revisit flags.
+- Add document Archive, Trash, and Restore workflows alongside revision-bound impact plans, confirmed manual purge,
+  permanent minimal tombstones, and pin-safe resumable garbage collection.
+- Provide manual host-local coherent backup and checksum verification, scoped directory or ZIP portable export (without encryption or `decisions` records),
+  and protected offline restore that rotates epochs, invalidates prior sessions, and pauses automation for owner review.
+- Support optional `document_purpose` classification (`plan`, `result_report`, `decision_request`, `investigation`, `explanation`),
+  guarded profile-local authoring workspaces, and non-AI draft preview, replace, reject, and publish workflows.
+- Ship internal AI features disabled by default (`ai.enabled: false`) with fail-closed routes and zero provider spawning,
+  supporting explicit opt-in via `/settings/ai` or confirmed configuration with a separately installed, pinned Darwin ARM64 Codex `0.164.0` binary for cited Ask and managed generation.
+- Enable optional private HTTPS browser access over Tailscale Serve with manual per-version sticky renderer mappings,
+  confirmed exposure previews, intent-only `doctor` checks, SSE cursor resync, and personal-state conflict resolution.
+- Include opt-in manual and cron/interval scheduled maintenance scans with missed-run coalescing, structural and freshness checks,
+  origin-labelled overlays with approval and undo, scan AI budgets, and action-time restriction enforcement during running jobs.
+- Add owner-confirmed finite retention sweeps running independently of AI with clock-anomaly pause and reconciliation,
+  guarded backup retirement, and indefinite protection for active authoring and recovery trees.
+- Bundle the portable `use-haeryong` v1.2.0 agent skill byte-identically in both macOS ARM64 archives with digest verification
+  against `haeryong version --json` and without modifying `~/.agents/skills/`.

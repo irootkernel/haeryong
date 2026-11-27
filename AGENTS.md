@@ -70,6 +70,7 @@ Haeryong's repository-local agent guidance is defined in this file.
 
 ### Repository Index and Authorities
 
+- Aquarium release notes: CHANGELOG.md
 - Haeryong is a personal AI-maintained, source-grounded knowledge wiki for importing and reading complete result directories. The repository contains specifications, an R5 UI concept, executable spikes, and the initial headless profile/local-control service scaffold. Real SQLite/object storage and durable local-operation foundations are present. Owner bootstrap, remembered device sessions and the authenticated API foundation are present. TASK-002-04 adds resumable streamed upload, asynchronous sealing and atomic result-directory publication. TASK-002-05 adds authenticated query/file delivery, durable CLI orchestration and revisioned configuration authority; native reader/provider/remaining APIs retain their ordered implementing owners. TASK-002-06 adds actual process/fault/pin recovery regressions and native headless gate evidence in docs/testing/foundation-recovery.md.
 - Start with docs/README.md and docs/execution-protocol.md. Follow the authority order in docs/README.md: explicit owner decisions, the preserved Revision 4 as amended by current owner directions, then implementation proposals. Evidence gates require actual execution.
 - Use docs/decisions.md and docs/requirements.md for product direction, docs/architecture.md for architecture, and docs/contracts/README.md for interface navigation. docs/contracts/schema-registry.md owns shared route/state schemas.
