@@ -17,5 +17,6 @@ The [R5 interactive concept](../design/prototype/README.md) and [UI handoff](../
 | 9 | [EPIC-011: Purpose-aware authoring and revision workflows](EPIC-011.md) | Create purpose-appropriate material and revise the same logical documents in fixed profile-local workspaces, with purpose/project discovery and truthful actual-host planning-mode support. |
 | 10 | [EPIC-009: Periodic operation and configurable retention](EPIC-009.md) | Automate the already validated manual work path with persistent schedules, bounded attempts, current-policy enforcement and owner-confirmed retention. |
 | 11 | [EPIC-010: Integrated verification and distribution](EPIC-010.md) | Qualify the implemented personal-tool scope on the selected release setup and deliver installation/local-recovery evidence with honest limits. |
+| 12 | [EPIC-012: Provider-neutral wiki manager through Dolgorae](EPIC-012.md) | Maintain the stored documents as a wiki through gated manager sessions on Codex, Claude and Agy, with every change proposed under the existing policy and owner decisions. |
 
 Use [task index](../tasks/README.md), [roadmap](../roadmap.md) and [execution protocol](../execution-protocol.md). EPIC-001 includes the early value prototype; Stage A still closes only after the real private remote gate in EPIC-007.

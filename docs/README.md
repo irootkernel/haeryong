@@ -101,12 +101,13 @@ The owner explicitly waived creation of a separate execution dossier for EPIC-00
 
 ## Delivery shape
 
-- **11 sequential Epics, 66 task specifications.** Complete the current Epic's exit gate before starting the next one. Task count follows required outcomes, with no fixed six-task rule. EPIC-001 includes a cheap reader-task checkpoint and a real-project usefulness spike before contract freeze, followed by actual-use checkpoints as features arrive.
+- **12 sequential Epics, 73 task specifications.** Complete the current Epic's exit gate before starting the next one. Task count follows required outcomes, with no fixed six-task rule. EPIC-001 includes a cheap reader-task checkpoint and a real-project usefulness spike before contract freeze, followed by actual-use checkpoints as features arrive.
 - **Stage A:** EPIC-001 through EPIC-007, connected reader including authenticated remote web access.
 - **Stage B:** EPIC-008, manual AI maintenance.
 - **Authoring extension before Stage C:** [EPIC-011](epics/EPIC-011.md), purpose-aware metadata/discovery, stable profile-local authoring and same-document revision. It reuses accepted EPIC-008 mechanisms. Task01 metadata and the Task02 local runtime are described in their current records; Task03's bounded purpose-discovery/UI delivery, settled local corrections and affected evidence are recorded in the [Task03 record](testing/purpose-discovery.md); Task04's owned-guidance and Task05's assembled actual-host deliveries are complete under delegated member acceptance. Their records retain independent judgments and original qualifications. The [assembled authoring gate](testing/epic-011-authoring-gate.md) and [Canonical Outcomes](epics/EPIC-011.md#canonical-outcomes) record the completed internal audit, actual Master overall acceptance and approved dossier retirement.
 - **Stage C:** EPIC-009, periodic maintenance and explicitly enabled retention execution.
 - **Release gate:** EPIC-010, integrated verification and distribution.
+- **Planned wiki-manager extension after release:** [EPIC-012](epics/EPIC-012.md), provider-neutral manager sessions on Codex, Claude and Agy through a Haeryong-owned Dolgorae instance, with owner personas, scoped notes and proposals under the existing maintenance policy. The [execution dossier](todo/TODO-EPIC-012-wiki-manager.md) links its owners. All of it is unimplemented, depends on Dolgorae's verified drivers from Task05 onward, and leaves AI off by default.
 
 G-VIEW and G-AI each close against the complete checklist of their owning TASK-001-04 and TASK-001-05; later production behaviors are not extra early prerequisites. D-10 selects the additional tailnet-only port experiment, not a passed renderer or permission for public exposure. No network setting is changed by this bundle.
 

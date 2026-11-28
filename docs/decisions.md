@@ -347,3 +347,87 @@ codebase preserved behind explicit owner opt-in. Inherited directions
    and `SHA256SUMS`). Neither packaging, extraction, nor CLI/daemon operations
    ever modify `~/.agents/skills/`; Aquarium-managed hosts distribute skill
    updates separately through their own update bundle (`dev-setup-global`).
+
+## Owner amendment 2026-11-28: provider-neutral wiki manager through Dolgorae
+
+Master approved registering [EPIC-012](epics/EPIC-012.md) and seven ordered
+Tasks after completed EPIC-010. This grants planning-document changes only,
+not product implementation, provider authentication or calls, a Dolgorae
+installation, service startup, a new workflow session, staging, commit or
+publication. Inherited directions `D-01`–`D-10` remain unchanged except where
+this amendment says otherwise.
+
+1. **Purpose.** Haeryong's base function stays the same: store, search and
+   display documents that other agents produce through the owned skill. The new
+   function is a wiki manager. It links documents forward and backward, groups
+   them by topic, corrects outdated content, connects related material, writes
+   new documents and surfaces insight across projects.
+2. **Provider-neutral backend.** Haeryong uses Codex, Claude and Agy through
+   Dolgorae as its LLM backend. This supersedes "one verified provider first",
+   the Haeryong-owned Codex version pin, the closed `ai: {enabled}` settings
+   shape and the "broad provider support" exclusion for this Epic's scope. The
+   implementing Tasks change those canonical statements when they deliver the
+   capability; until then the current documents describe current behavior.
+3. **Ownership.** Haeryong starts its own Dolgorae instance with a dedicated
+   home and socket and controls it over the local HTTP and event-stream API.
+   Haeryong owns and stores instructions, notes and data. Dolgorae carries them
+   into a session and returns results, and keeps nothing after purge.
+4. **One integration.** Haeryong integrates once, after Dolgorae has verified
+   all three drivers. Provider-specific Epics are not created. Tasks 01 through
+   04 change Haeryong alone, and work that depends on Dolgorae begins with
+   Task05.
+5. **Gate rule.** An observed and satisfied gate proceeds. An observed violation
+   is refused and owner approval cannot override it. An unobservable gate is
+   refused by default, and Master may approve that provider for that item.
+   Usage-billed API-key authentication is a violation. Two observed values are
+   owner-approvable per provider: native reads outside the workspace, and a
+   provider web search tool that cannot be removed.
+6. **Standing Agy approval.** Master approved Agy for both owner-approvable
+   items. Haeryong applies this approval without asking again.
+7. **Web search.** A provider's own web search tool may be enabled for a session
+   that needs it. It is off by default. Queries and accessed addresses are
+   recorded, and changes from a session that used web search stay proposals.
+8. **Instructions and personas.** Session instructions are a fixed role contract
+   plus a persona Master selected. Master may author several personas and assign
+   more than one to a project. A model cannot write a persona. The role contract
+   tells the session to ignore pre-existing user configuration.
+9. **Notes.** Haeryong stores handoff notes with a scope label: one project,
+   several projects, the whole library or a topic. Notes are reference material,
+   not instructions and not citable evidence. Dolgorae's mailbox delivers them
+   with the first turn of a session.
+10. **Read scope.** A manager session may read documents from every project.
+    Source code keeps its per-source provider allow list.
+11. **Writes.** Changes are proposals under the existing maintenance policy.
+    The default is `propose`, and Master enables automatic application per
+    category where the existing rules allow it. Those rules stay: no
+    maintenance mode publishes automatically, and an AI finding never authorizes
+    deletion or re-publication. A text correction is at most built into an
+    unpublished draft, a Trash proposal is applied only by an owner decision,
+    and an Archive proposal may be applied automatically.
+12. **Editing.** Small corrections go through a Haeryong edit tool, and Haeryong
+    builds the draft that becomes the new immutable version when Master
+    publishes it. New documents and large reorganizations
+    use a workspace-writing session. The provider shell stays off, file contents
+    reach the session through Haeryong's tools, and the session lists the paths
+    to remove in its final output.
+13. **Outdated documents.** Partly outdated content gets a new version. Content
+    that was true when written but is no longer current guidance gets an Archive
+    proposal. Wrong, duplicate or fully replaced content gets a Trash proposal.
+    Timed deletion uses the existing retention settings and never purges active
+    content because a model called it outdated.
+14. **Provider configuration.** User hooks, plugin and connector tools and
+    user-level MCP servers must be removed from a session. Remaining user
+    instruction text and skill lists are recorded, and Codex's partial isolation
+    is accepted on that basis.
+15. **Turns without output.** A turn that a provider ends without a final answer
+    after a denied request is treated as a turn without output. Haeryong sends
+    one follow-up turn and records a failure if that also produces no output.
+16. **Exit proof.** The existing rule stays: results are not collected without
+    confirmed process exit. Exit proof is read after a session ends. Haeryong
+    captures the files of a workspace-writing session only when the leader's
+    exit and an empty process group are both confirmed, and owner approval
+    cannot override an unknown exit proof.
+
+[EPIC-012](epics/EPIC-012.md) owns the session contract and the interface
+Haeryong needs from Dolgorae. Dolgorae's own repository owns its implementation
+and schedule.

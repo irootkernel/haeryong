@@ -815,3 +815,20 @@ Common; `TASK-009-06`'s local completion commit and native handoff follow
 (neither is asserted as already performed), and `EPIC-009` remains `in_progress`
 pending Stage C whole-Epic integration/audit, Master overall `EPIC-009`
 acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.
+
+## EPIC-012 provider-neutral wiki manager (planned)
+
+The preceding records retain their historical timing and evidence limits. The
+[2026-11-28 owner amendment](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
+registers [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
+completed EPIC-010. The Epic owns the session contract, the gate rule and the
+interface Haeryong needs from Dolgorae; its
+[execution dossier](docs/todo/TODO-EPIC-012-wiki-manager.md) links the owners
+and open design decisions. Registration is planning only: no member has
+started, no provider, setting, schema or route is added, and AI stays off by
+default. Tasks 01 through 04 change Haeryong alone. `TASK-012-05` starts only
+after the Epic's recorded read-only preflight shows Dolgorae's Codex, Claude
+and Agy drivers verified under a contract that provides the required interface.
+Real-provider calls, a Dolgorae installation and service startup each need
+their own scoped authorization. Dolgorae's repository owns its implementation
+and schedule.
