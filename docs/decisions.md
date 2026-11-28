@@ -487,3 +487,95 @@ while the bundled skill version advances from `1.2.0` to `1.3.0` when
 metadata plan; the implementing Tasks update `skills/use-haeryong/SKILL.md`,
 `packaging/build_macos.py`, tests and canonical docs when delivered. Aquarium's
 repository owns its `tool-catalog.md` and `dev-setup-global` registration.
+
+## Owner amendment 2026-11-29: Gul cockpit service profile and trusted UI retirement
+
+Master approved registering [EPIC-014](epics/EPIC-014.md) with five ordered
+Tasks and [EPIC-015](epics/EPIC-015.md) with five ordered Tasks. This grants
+planning-document changes and one registration commit only, not product
+implementation, a Gul installation, service startup, a network or proxy change,
+a push or a release. Inherited directions `D-01`–`D-10` remain unchanged except
+where this amendment says otherwise.
+
+1. **Direction.** Gul becomes the single Aquarium frontend. It authenticates
+   the owner, routes owner actions to the tool that owns them and shows each
+   tool's state. Haeryong keeps its data, its rules, its jobs, its domain
+   authorization and the renderer, and becomes a headless knowledge service.
+2. **Shared specification.** The cross-tool interfaces are defined in the Gul
+   repository (`irootkernel/gul`), `docs/aquarium-interfaces/README.md`,
+   "Aquarium interface set v1", commit
+   `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`. Haeryong cites that path,
+   version and commit and owns only its own mapping. Appendix A of that
+   document is the cross-tool decision record this amendment follows.
+3. **Two Epics.** EPIC-014 adds the cockpit service profile and changes no
+   existing surface, and closes on Haeryong's own deliverables. EPIC-015 first
+   verifies the assembled profile against a real Gul shell, then retires the
+   trusted web UI, Browser Connect pairing and the Companion, and removes
+   nothing before Gul reaches parity.
+4. **Order.** The approved order is EPIC-013, EPIC-014, EPIC-012, EPIC-015.
+   [EPIC-013](epics/EPIC-013.md) has its own 2026-11-29 amendment. EPIC-014
+   follows it, and EPIC-012 now follows EPIC-014. EPIC-015 depends on both
+   EPIC-014 and EPIC-012.
+5. **Authority.** Gul reaches Haeryong over an owner-only Unix socket. A
+   same-user peer on that socket acts as the owner principal under a class
+   ceiling that excludes local control. This is the single exception to the
+   rule that a local peer is not a principal. Until EPIC-014 delivers, Gul may
+   pair once as an owner device and use a revocable owner bearer for the
+   registered read-only Library operations only; the cockpit principal on the
+   socket replaces it.
+6. **Client context and step-up.** Gul's client-context headers are advisory.
+   Haeryong records them for audit and takes no authorization decision from
+   them. Gul alone enforces remote origin rules and step-up. `D-08` stays: Haeryong adds
+   no elevation step, and keeps its plan-and-confirm flow.
+7. **Envelope.** Haeryong keeps its v1 response envelope and declares it. Error
+   metadata for Gul is a static per-code table. No `/api/v2` is planned.
+8. **Renderer.** Haeryong keeps the renderer and its isolation rules. The owner
+   registers Gul's shell origins in Haeryong through Haeryong's own local path,
+   and Gul cannot register itself. A registered shell may be the
+   renderer's parent. Remote reading stays per version through the existing
+   private mappings; an unmapped version keeps the inert fallback. A
+   Gul-published origin family is deferred.
+9. **Companion.** The Companion is frozen from this amendment onward: it
+   receives the corrections needed to keep accepted behavior and no new
+   feature. EPIC-015 retires it.
+10. **Screens.** Haeryong publishes its screens as a build that Gul mounts
+    through its own transport. Ownership of the screens moves to Gul when
+    EPIC-015 closes. Haeryong keeps the viewer module and the renderer loader.
+11. **Remote scope.** Reads, Review, Revisit, Notes, reading positions, render
+    sessions and job cancel are remote-eligible first. Imports, draft publish
+    and finding decisions follow later, each by Master's decision and a
+    revision of the shared specification's remote scope, which is a ceiling
+    that a manifest cannot widen. Operations that spend AI
+    subscription are remote-eligible only while AI is enabled and Master allows
+    it. Trash, purge and note delete are remote-eligible with Gul's step-up.
+    Session revoke and configuration changes stay on the local origin.
+12. **Context refs.** Haeryong records bounded cross-tool context refs as
+    attribution hints under the shared rules. A ref never enters an identity,
+    a digest, an idempotency key or a model prompt, and the daemon never reads
+    the ambient variable.
+13. **Superseded for EPIC-015's scope.** Inherited direction `D-02` for the
+    Wails desktop and Haeryong-served private remote web access; Decision 3,
+    Scope 1, and the local-browser path of Decision 4-A in the
+    [2026-11-26 amendment](#owner-amendment-2026-11-26-release-first-planreport-viewer-baseline-and-default-ai-off);
+    requirement R28, with R29 through R32 amended; and ADR-004. The headless
+    binary managed by a per-user LaunchAgent stays. The implementing Tasks
+    change those canonical statements when they deliver the removal; until then
+    the current documents describe current behavior.
+14. **ADR.** ADR-010 is reserved for this direction. TASK-014-01 writes it.
+15. **Review of the registration.** Master decided to apply the independent
+    review of the cockpit registrations by amending each registration (D31 in
+    Appendix A of the shared specification). The corrections are in the Epics
+    and Tasks, and the items left to first Tasks are listed in the
+    [execution dossier](todo/TODO-EPIC-014-gul-cockpit.md#review-items-for-first-tasks).
+    D33 narrows Gul's lifecycle rule to process management: Gul never spawns,
+    signals, kills or supervises a Haeryong process, and it may forward a
+    user-confirmed, stepped-up configuration plan and commit from the Mac that
+    Haeryong carries out itself. D39 moves the assembled run against a real Gul
+    shell out of EPIC-014 into EPIC-015 as its first Task, TASK-015-05. Under
+    D45 it runs inside EPIC-015 against the Gul release that Gul's E32-T3
+    produces, and Gul verifies the delivered EPIC-014 in its own E21. EPIC-014 closes on
+    its own five members, so EPIC-012 does not wait for Gul.
+
+[EPIC-014](epics/EPIC-014.md) owns the service profile and
+[EPIC-015](epics/EPIC-015.md) owns the retirement. Gul's own repository owns
+its implementation, its schedule and the shared specification.

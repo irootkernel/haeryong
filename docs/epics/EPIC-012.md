@@ -3,7 +3,7 @@ id: "EPIC-012"
 type: "epic"
 title: "Provider-neutral wiki manager through Dolgorae"
 status: "planned"
-depends_on: ["EPIC-013"]
+depends_on: ["EPIC-014"]
 completion_requires: ["TASK-012-01","TASK-012-02","TASK-012-03","TASK-012-04","TASK-012-05","TASK-012-06","TASK-012-07"]
 ---
 
@@ -31,14 +31,16 @@ the external Dolgorae dependency.
 
 ## Entry gate and execution order
 
-Complete and review [EPIC-013](EPIC-013.md) (after completed [EPIC-010](EPIC-010.md)),
-including their applicable exit gates, before implementation.
-[EPIC-010 Canonical Outcomes](EPIC-010.md#canonical-outcomes) and EPIC-013's
-closeout outcomes are the preparation basis, and all original evidence and
+Complete and review [EPIC-014](EPIC-014.md) (after [EPIC-013](EPIC-013.md) and
+completed [EPIC-010](EPIC-010.md)), including their applicable exit gates,
+before implementation.
+[EPIC-010 Canonical Outcomes](EPIC-010.md#canonical-outcomes) and the closeout
+outcomes of EPIC-013 and EPIC-014 are the preparation basis, and all original evidence and
 qualification limits remain with their records. Recheck the actual predecessor
 and source at execution entry. Apply the [execution protocol](../execution-protocol.md),
 the [2026-11-28 owner amendment](../decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
-and the [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata).
+the [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
+and, for the order after EPIC-014, the [2026-11-29 cockpit amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement).
 
 Tasks 01 through 04 need no Dolgorae and no provider. They change Haeryong
 alone and are verified offline.
@@ -73,7 +75,7 @@ startup or provider call.
 
 | Order | Task | Outcome area | Dependency |
 | --- | --- | --- | --- |
-| 1 | [TASK-012-01](../tasks/EPIC-012/TASK-012-01.md) | Make provider identity and attempt audit provider-neutral | EPIC-013 |
+| 1 | [TASK-012-01](../tasks/EPIC-012/TASK-012-01.md) | Make provider identity and attempt audit provider-neutral | EPIC-014 |
 | 2 | [TASK-012-02](../tasks/EPIC-012/TASK-012-02.md) | Add the manager tool server and proposal intake | TASK-012-01 |
 | 3 | [TASK-012-03](../tasks/EPIC-012/TASK-012-03.md) | Add owner personas, the fixed role contract and scoped notes | TASK-012-02 |
 | 4 | [TASK-012-04](../tasks/EPIC-012/TASK-012-04.md) | Add manager runs, lifecycle proposals and policy categories | TASK-012-03 |

@@ -109,6 +109,7 @@ opening a native client.
 ### Project-Specific Operating Rules
 
 - Preserve the current owner-amended baseline: Go, Wails v3, the Haeryong-owned skill, supported real subscription AI, version-specific personal review, configurable policies, and authenticated private browser access.
+- The 2026-11-29 owner amendment plans the retirement of the trusted web UI, Browser Connect pairing and the Wails Companion under EPIC-015. Until that Epic delivers, they remain current behavior and stay preserved. The Companion is frozen: make only the corrections needed to keep its accepted behavior, and add no Companion feature.
 - Preserve complete multi-page result directories, ordinary HTML/CSS/JavaScript behavior, remembered owner access, and focused host DOM/token/native-bridge separation. Do not add compulsory author manifests, index.html, source metadata, extension allowlists, or artificial content size/count/depth caps.
 - Execute Epics and Tasks by explicit dependencies. EPIC-001 orders TASK-001-01, 02, 03, 04, 05, 07, then 06. Numeric IDs do not define execution order.
 - Preserve current planning and gate states until actual authorized work establishes a transition. Specification checks, synthetic fixtures, and prototype observations do not pass product gates; follow the execution protocol's real-provider, native, private-device, and independent-review requirements.
@@ -821,8 +822,8 @@ acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.
 The preceding records retain their historical timing and evidence limits. The
 [2026-11-28 owner amendment](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
 registers [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
-completed EPIC-010 (sequenced after EPIC-013 under the 2026-11-29 amendment:
-`EPIC-010 -> EPIC-013 -> EPIC-012`). The Epic owns the session contract, the gate rule and the
+completed EPIC-010 (sequenced after EPIC-013 and EPIC-014 under the 2026-11-29
+amendments: `EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-012`). The Epic owns the session contract, the gate rule and the
 interface Haeryong needs from Dolgorae; its
 [execution dossier](docs/todo/TODO-EPIC-012-wiki-manager.md) links the owners
 and open design decisions. Registration is planning only: no member has
@@ -850,3 +851,32 @@ started, `use-haeryong` remains `1.2.0` until `TASK-013-01` delivers, Decision 5
 (`~/.agents/skills/` untouched by Haeryong) and the Node-free runtime remain
 intact, and AI stays off by default. Aquarium's repository owns registering `stack-diagram` in
 `tool-catalog.md` and `dev-setup-global`.
+
+## EPIC-014 and EPIC-015 Gul cockpit (planned)
+
+The preceding records retain their historical timing and evidence limits. The
+[2026-11-29 owner amendment](docs/decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement)
+registers [EPIC-014](docs/epics/EPIC-014.md) with five planned Tasks and
+[EPIC-015](docs/epics/EPIC-015.md) with five. The approved order is EPIC-013,
+EPIC-014, EPIC-012, EPIC-015. EPIC-014 is additive: an owner-only
+socket, a cockpit principal acting as the owner under a class ceiling, an
+operation manifest, a renderer shell-origin registry, a host client transport
+with a consumable screen build, and cross-tool context refs. EPIC-015 is
+breaking: it removes the trusted web UI, Browser Connect pairing, browser-only
+configuration and the Companion after Gul reaches parity. The shared interfaces
+are defined in the Gul repository and cited in
+[EPIC-014](docs/epics/EPIC-014.md#shared-specification); the
+[execution dossier](docs/todo/TODO-EPIC-014-gul-cockpit.md) links the owners
+and open design decisions for both Epics. Registration is planning only: no
+member has started, no listener, route, setting or schema is added, nothing is
+removed, and AI stays off by default. EPIC-014 closes on its own
+offline-verified members and records the producer delivery; Gul's gate K2
+opens when EPIC-014 is delivered and Gul verifies it in its own E21, so EPIC-012
+does not wait for Gul. EPIC-015 depends on EPIC-014 and EPIC-012; its first
+Task, `TASK-015-05`, runs the assembled gate against a real Gul shell from the
+Gul release that Gul's E32-T3 produces. Every EPIC-015 Task starts only after
+the read-only Gul preflight recorded in its Epic passes; Gul's E32 supplies that
+release and the parity preflight. A
+Gul installation, service startup, a network or proxy change and a release each
+need their own scoped authorization. Gul's repository owns its implementation,
+its schedule and the shared specification.

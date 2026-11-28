@@ -1,0 +1,226 @@
+---
+id: "EPIC-015"
+type: "epic"
+title: "Trusted web UI and Browser Connect pairing retirement"
+status: "planned"
+depends_on: ["EPIC-014","EPIC-012"]
+completion_requires: ["TASK-015-05","TASK-015-01","TASK-015-02","TASK-015-03","TASK-015-04"]
+---
+
+# EPIC-015: Trusted web UI and Browser Connect pairing retirement
+
+## Goal
+
+Make Haeryong a headless service whose only interactive frontend is Gul. Remove
+the trusted web UI served on the management listener, Browser Connect pairing
+and the browser-only configuration, retire the Companion, and hand the screens
+to Gul. The service, the CLI, the owned skill, local control, the renderer and
+every stored record stay.
+
+This Epic is breaking. It changes the released primary path, which is the local
+browser on the management listener. It first verifies the assembled cockpit
+profile against a real Gul shell, and it removes nothing before Gul reaches
+parity.
+
+This is an adopted implementation plan, not a delivered capability. All member
+assertions are unexecuted. Registration removes nothing: the trusted web UI,
+pairing and the Companion remain current behavior until the implementing Tasks
+deliver. The Companion is frozen from registration onward and receives no new
+feature work.
+
+## Detailed SOT
+
+[Gul cockpit execution dossier](../todo/TODO-EPIC-014-gul-cockpit.md) links the
+canonical owners, original Task assertions, open design decisions and the
+external Gul dependency for [EPIC-014](EPIC-014.md) and for this Epic.
+
+## Entry gate and execution order
+
+Complete and review [EPIC-014](EPIC-014.md) and [EPIC-012](EPIC-012.md),
+including their exit gates, before implementation. Recheck the actual
+predecessors and source at execution entry.
+Apply the [execution protocol](../execution-protocol.md) and the
+[2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement).
+
+The approved order places this Epic last, after [EPIC-012](EPIC-012.md), whose
+owner-facing surfaces must exist in Gul before Haeryong's own screens are
+removed. Both predecessors are explicit in frontmatter.
+
+TASK-015-05 runs first. It is the assembled gate run against a real Gul shell,
+and under D45 it uses the Gul release that Gul's E32-T3 produces and one
+recorded run. Gul verifies the delivered EPIC-014 separately in its own E21.
+Before starting it, perform a read-only preflight against that release and
+record the result:
+
+- The release states which interface set version it implements, and that version
+  is the one cited in [EPIC-014](EPIC-014.md#shared-specification).
+- It names the Haeryong delivery it was built against: the producer delivery
+  TASK-014-05 recorded, with the screen build that includes the EPIC-012
+  surfaces.
+- It serves a shell at a fixed local origin and implements the viewer protocol
+  that Haeryong's renderer requires.
+- It provides what TASK-015-05 observes: socket reads and personal-state
+  writes, event resync, remote reading through a private mapping with the
+  unmapped fallback, and the principal-ended call.
+- Its version, binary path and digest are identified.
+
+Classify that preflight as **Pass** when every condition is observed, **Fail**
+when the shell, the viewer protocol or an observed surface is absent or the
+release names another delivery, and **Indeterminate** when the implemented
+interface version cannot be established. Only a pass starts TASK-015-05. A
+fixture parent is not a substitute for the Gul shell.
+
+The Epic's removal Tasks have a second external entry condition: Gul parity.
+Gul's E32 supplies this preflight. Gate K8 in Gul's roadmap opens E32 when
+EPIC-012 is complete; E32-T2 records the parity preflight that this Epic
+requires and hands it to Haeryong, and E32-T3 produces the Gul release this
+Epic runs against. This Epic's completion is Gul's gate K9. Before starting
+TASK-015-01, confirm that the E32-T2 record applies to the E32-T3 release
+selected for the cutover and record the result. Parity holds when that
+release provides each of the following through the cockpit profile:
+
+- Library, search, Reader with Files and Context, Versions, links and evidence.
+- Review, Revisit, Notes and reading state, with conflict handling.
+- Import and download of complete result directories on the local machine.
+- Drafts, and the Maintenance, question and generation surfaces behind their
+  capability flags.
+- The wiki-manager surfaces that EPIC-012 delivered: provider list and status,
+  the gate outcome and evidence for each attempt, the owner approvals in
+  force, the provider and persona selected for a run, and proposal handling.
+- Settings, including sessions, sources, retention, backup status and the AI
+  switch, on the local origin.
+- Lifecycle changes with the impact plan shown from Haeryong.
+
+The TASK-015-05 record is a further input to this preflight. Neither it nor a
+plan establishes parity by itself: each listed area is observed in the
+selected release itself.
+
+Classify the preflight result:
+
+- **Pass** when every listed area is observed in the selected release.
+- **Fail** when an area is absent. TASK-015-01 does not start. Removing a surface
+  that Gul does not yet provide is not an accepted trade.
+- **Indeterminate** when the release's coverage cannot be established. Stop
+  rather than inferring parity.
+
+A fail or indeterminate result needs the specific owner decision. The preflight
+reads documents and version output only. It authorizes no installation or
+service startup.
+
+## Ordered tasks
+
+| Order | Task | Outcome area | Dependency |
+| --- | --- | --- | --- |
+| 1 | [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) | Verify the assembled cockpit profile with a real Gul shell | EPIC-014, EPIC-012 |
+| 2 | [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | Move browser-driven verification off the trusted web UI | TASK-015-05 |
+| 3 | [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | Remove trusted UI serving, Browser Connect pairing and browser-only configuration | TASK-015-01 |
+| 4 | [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Retire the Companion and hand the screens to Gul | TASK-015-02 |
+| 5 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | Qualify the headless release and close the gate | TASK-015-03 |
+
+TASK-015-05 keeps its stable ID although it runs first: the dependency graph,
+not the number, sets the order. It moved here from EPIC-014 under D39 in
+Appendix A of the shared specification.
+
+Task count follows coherent outcomes. The Tasks own their implementation and
+observable assertions; this Epic owns the assembled retirement and exit.
+
+## Retirement contract to implement
+
+### What is removed
+
+- Serving the content-free shell, its routes and its assets from the management
+  listener, and the embedded compiled assets.
+- Browser Connect pairing for browsers, the remembered browser bearer and the
+  browser sessions screen.
+- Configuration that exists only for the trusted browser origin, including the
+  private management proxy settings.
+- The Companion application, its native reader facade and its archive.
+
+### What stays
+
+- The daemon, the library, every stored version, personal record and job.
+- The `/api/v1` operations, the loopback listener for the CLI and the owned
+  skill, and the cockpit socket.
+- Owner bootstrap and recovery through local control and the CLI.
+- Workflow grants, local authoring, backup, export and restore.
+- The renderer, its origin ledger, private per-version mappings and the viewer
+  module.
+
+### Verification before removal
+
+The canonical common gate drives the trusted web UI through browser drivers and
+end-to-end cases. TASK-015-01 gives every such case a new home before anything is
+removed: an API-level check, a cockpit-path check with a real Gul shell, or a
+recorded retirement of a case whose subject no longer exists. No case is
+dropped without that record, and the gate's required coverage is restated
+before Task02 starts.
+
+### Migration
+
+A profile created before this Epic opens without data loss. Browser device
+sessions end, and their records stay as history. Removed configuration keys are
+migrated or ignored with a visible notice, never silently reinterpreted. An
+older client that still requests a removed route receives a typed refusal, not
+a fallback page.
+
+### Canonical statements that change at delivery
+
+The owner amendment supersedes these statements for this Epic's scope. Each
+changes with the Task that delivers the matching removal, and until then the
+current documents describe current behavior:
+
+- Inherited direction D-02, for Wails desktop and Haeryong-served private remote
+  web access.
+- Decision 3, Scope 1, and Decision 4-A of the 2026-11-26 owner amendment, for
+  the Haeryong web viewer and the local browser as the primary release path.
+  The headless binary managed by a per-user LaunchAgent stays.
+- Requirement R28, which is superseded, and R29 through R32 and the
+  presentation duty in R35, which are amended.
+- ADR-004, which ADR-010 supersedes, and the pairing parts of ADR-005.
+
+D-08 does not change. Haeryong adds no elevation step of its own.
+
+## Canonical interfaces and documentation handoff
+
+The implementing Tasks update [requirements](../requirements.md),
+[authentication](../contracts/authentication.md),
+[HTTP](../contracts/http-api.md), [shared schemas](../contracts/schema-registry.md),
+[configuration](../contracts/configuration.md), [CLI](../contracts/cli.md),
+[architecture](../architecture.md), the [UI contract](../ui/README.md),
+[deployment](../operations/deployment.md), [security](../operations/security.md),
+the [release checklist](../operations/release-checklist.md), the
+[operator guide](../user/operator-guide.md) and
+[known limitations](../operations/known-limitations.md), only for the removal
+actually delivered. Preserve the unchanged Revision 4 source, original
+acceptance text and every historical evidence record with its original scope.
+
+## Exit gate
+
+All five members and their original assertions must be done and independently
+reviewed. The assembled cockpit run against a real Gul shell must have passed
+before any removal. A real Gul release must be the only interactive frontend of a profile
+that was created under the previous release and migrated: the owner reads,
+reviews, annotates, imports and manages the library through Gul, and no request
+to the management listener returns a shell page. The CLI, the owned skill,
+local control, backup and restore must pass their accepted checks. Required
+faults, accepted regressions and the restated common checks must pass with
+exact evidence applicability.
+
+Prepare the assembled original-goal assessment and product review, then obtain
+actual Master overall acceptance before the matching normal closeout. Historical
+failures and unknowns remain recorded. Planning registration passes no product
+gate and starts no member.
+
+## Acceptance contribution and handoff
+
+The member frontmatter maps existing requirements and acceptance contributions.
+The verification move, the removals, the migration and the Companion
+disposition are the explicit original assertions of this Epic and its Tasks.
+Contribution does not certify a full inherited scenario. Evidence recorded for
+the trusted web UI and the Companion stays historical and is not rewritten. Use
+the [Epic gate template](../templates/epic-gate.md) for actual evidence.
+
+A release, an installation and any network or proxy change each need their own
+scoped authorization at execution time. Gul's repository owns its
+implementation and schedule. Physical second-device and mobile qualification
+remain outside this Epic.
