@@ -431,3 +431,59 @@ this amendment says otherwise.
 [EPIC-012](epics/EPIC-012.md) owns the session contract and the interface
 Haeryong needs from Dolgorae. Dolgorae's own repository owns its implementation
 and schedule.
+
+## Owner amendment 2026-11-29: companion stack-diagram authoring guidance and release metadata
+
+Master approved registering [EPIC-013](epics/EPIC-013.md) and three ordered
+Tasks after completed EPIC-010 and before EPIC-012 (`EPIC-010 -> EPIC-013 ->
+EPIC-012`) for the `v0.1.1` release cycle. This grants planning-document
+changes only, not product implementation, packaging runs, Aquarium repository
+edits, staging, commit or publication. Inherited directions `D-01`–`D-10` remain
+unchanged; [Decision 5](#owner-amendment-2026-11-26-release-first-planreport-viewer-baseline-and-default-ai-off)'s
+no-global-edit and byte-identical archive-bundling invariants remain unchanged,
+while the bundled skill version advances from `1.2.0` to `1.3.0` when
+`TASK-013-01` delivers.
+
+1. **Authoring-host responsibility boundary.** External authoring LLM hosts
+   (Claude Code, Codex, Antigravity, etc.) invoke
+   [`caru-ini/stack-diagram`](https://github.com/caru-ini/stack-diagram) using
+   their own host runtime (Python, icon network sources, Playwright/Chromium or
+   Node/`npx` as needed) to produce self-contained HTML architecture diagrams
+   inside Haeryong `plan` and `result_report` result directories, then register
+   the resulting directory through the Haeryong CLI.
+2. **External global installation through Aquarium.** Global installation and
+   updates of `stack-diagram` (across `~/.agents/skills/` and agent-specific
+   skill directories such as `~/.claude/skills/`) belong to Aquarium's
+   `dev-setup-global` tool catalog (or standalone author setup outside
+   Aquarium). Haeryong neither installs nor executes `stack-diagram`, never
+   modifies `~/.agents/skills/` or `~/.claude/skills/` and adds no
+   Node.js/Python/Playwright runtime dependency.
+3. **Owned skill v1.3.0 guidance.** `skills/use-haeryong/SKILL.md` advances to
+   version `1.3.0` with `metadata.companion_skills: "stack-diagram"` and clear
+   guidance on using `stack-diagram` when architecture/topology/flow diagrams
+   improve `plan` and `result_report` (or optional `explanation`/`investigation`)
+   artifacts, placing self-contained diagram HTML files as relative pages/assets
+   for rendering reliability without scratch leakage, preserving source-grounded
+   `proposed`/`observed`/`qualified inference`/`conceptual illustration`
+   labeling, and falling back gracefully when unavailable—without adding
+   artificial privacy restrictions on using `stack-diagram`.
+4. **Machine-readable Aquarium intake metadata.** `packaging/build_macos.py`
+   declares a strictly additive `companion_skills` array beside `bundled_skill`
+   in `compatibility.json` under `"schema": "haeryong-macos-distribution/v1"`
+   (`name: "stack-diagram"`,
+   `repository: "https://github.com/caru-ini/stack-diagram"`,
+   `skill_path: "skills/stack-diagram"`, `scope: "authoring_host"`,
+   `used_by: "use-haeryong"`, `optional: true`,
+   `purposes: ["plan", "result_report"]`,
+   `optional_purposes: ["explanation", "investigation"]`,
+   `bundled: false`, `installed_by_haeryong: false`), owned normatively by
+   `docs/contracts/package.md` and aligned with `skills/use-haeryong/SKILL.md`,
+   `CHANGELOG.md` (`v0.1.1 - Unreleased`), `packaging/INSTALL.md`, `README.md`
+   and `docs/contracts/ai-adapter.md` so Aquarium reliably adopts
+   `stack-diagram` alongside `haeryong v0.1.1`. `haeryong version --json`
+   retains its backward-compatible `map[string]string` envelope.
+
+[EPIC-013](epics/EPIC-013.md) owns this companion-skill authoring and release
+metadata plan; the implementing Tasks update `skills/use-haeryong/SKILL.md`,
+`packaging/build_macos.py`, tests and canonical docs when delivered. Aquarium's
+repository owns its `tool-catalog.md` and `dev-setup-global` registration.

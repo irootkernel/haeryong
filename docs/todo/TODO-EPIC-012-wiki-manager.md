@@ -11,12 +11,12 @@ and the [requirements](../requirements.md#planned-provider-neutral-wiki-manager)
 
 The Epic and all seven members remain planned; this dossier is no delivery or
 passed gate. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
-retain their original qualifications. Execution rechecks that predecessor at its
-committed revision.
+retain their original qualifications. Execution rechecks EPIC-013 and its
+EPIC-010 basis at their committed revisions.
 
 ## Ordered ownership and acceptance
 
-The dependency chain is EPIC-010 -> EPIC-012. Within EPIC-012, execute
+The dependency chain is EPIC-010 -> EPIC-013 -> EPIC-012. Within EPIC-012, execute
 Task01 -> Task02 -> Task03 -> Task04 -> Task05 -> Task06 -> Task07. Each linked
 Task owns its complete original observable assertion set; this map adds no
 second acceptance engine.

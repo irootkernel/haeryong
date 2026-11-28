@@ -821,7 +821,8 @@ acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.
 The preceding records retain their historical timing and evidence limits. The
 [2026-11-28 owner amendment](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
 registers [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
-completed EPIC-010. The Epic owns the session contract, the gate rule and the
+completed EPIC-010 (sequenced after EPIC-013 under the 2026-11-29 amendment:
+`EPIC-010 -> EPIC-013 -> EPIC-012`). The Epic owns the session contract, the gate rule and the
 interface Haeryong needs from Dolgorae; its
 [execution dossier](docs/todo/TODO-EPIC-012-wiki-manager.md) links the owners
 and open design decisions. Registration is planning only: no member has
@@ -832,3 +833,20 @@ and Agy drivers verified under a contract that provides the required interface.
 Real-provider calls, a Dolgorae installation and service startup each need
 their own scoped authorization. Dolgorae's repository owns its implementation
 and schedule.
+
+## EPIC-013 companion stack-diagram authoring guidance and release metadata (planned)
+
+The [2026-11-29 owner amendment](docs/decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
+registers [EPIC-013](docs/epics/EPIC-013.md) and three planned Tasks after
+completed EPIC-010 and ahead of EPIC-012 for the `v0.1.1` cycle. The Epic owns
+upgrading `skills/use-haeryong/SKILL.md` to v1.3.0 with
+`caru-ini/stack-diagram` authoring guidance, declaring machine-readable
+`companion_skills` metadata in `packaging/build_macos.py` (`compatibility.json`)
+and aligned Aquarium/standalone release intake docs, and verifying candidate
+packaging and offline isolated Reader rendering; its
+[execution dossier](docs/todo/TODO-EPIC-013-stack-diagram-authoring.md) links
+the owners and handoff surfaces. Registration is planning only: no member has
+started, `use-haeryong` remains `1.2.0` until `TASK-013-01` delivers, Decision 5
+(`~/.agents/skills/` untouched by Haeryong) and the Node-free runtime remain
+intact, and AI stays off by default. Aquarium's repository owns registering `stack-diagram` in
+`tool-catalog.md` and `dev-setup-global`.
