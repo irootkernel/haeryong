@@ -14,8 +14,22 @@ parser.add_argument('--notes-only',action='store_true',help='Bounded TASK-005-02
 parser.add_argument('--offline-notes-only',action='store_true',help='Bounded TASK-009-06 real offline-daemon disconnected/unsaved Notes proof; zero model calls')
 parser.add_argument('--review-only',action='store_true',help='Bounded TASK-005-01 Review/Home/Versions proof; no external CDN')
 parser.add_argument('--maintenance-budget-controlled',action='store_true',help='Bounded TASK-009-03 controlled maintenance budget, unknown quota, and Reader/Review usability proof')
+parser.add_argument('--companion-diagram-only',action='store_true',help='Bounded TASK-013-03 companion stack-diagram isolated Reader, blocked-egress, G-VIEW, and throwaway-HOME non-mutation proof; outside make test')
+parser.add_argument('--diagram-html',type=pathlib.Path,help='Self-contained diagram HTML file for --companion-diagram-only (required for real-stack-diagram and fallback-inline-svg; forbidden for synthetic)')
+parser.add_argument('--fixture-label',choices=['synthetic','real-stack-diagram','fallback-inline-svg'],help='Explicit provenance label for --companion-diagram-only receipts')
+parser.add_argument('--document-purpose',choices=['plan','result_report'],default='plan',help='Document purpose for --companion-diagram-only submission (default: plan)')
 parser.add_argument('--screenshot',type=pathlib.Path,help='Optional private rendered Reader screenshot')
 args=parser.parse_args()
+if not args.companion_diagram_only and (args.diagram_html is not None or args.fixture_label is not None):
+ parser.error('--diagram-html and --fixture-label require --companion-diagram-only')
+if args.companion_diagram_only:
+ effective_label=args.fixture_label or ('synthetic' if args.diagram_html is None else None)
+ if effective_label is None:
+  parser.error('--diagram-html requires an explicit --fixture-label (real-stack-diagram or fallback-inline-svg)')
+ if effective_label=='synthetic' and args.diagram_html is not None:
+  parser.error('--fixture-label synthetic forbids --diagram-html')
+ if effective_label in ('real-stack-diagram','fallback-inline-svg') and args.diagram_html is None:
+  parser.error(f'--fixture-label {effective_label} requires --diagram-html')
 REPO=pathlib.Path(__file__).resolve().parents[5]
 RECEIPT=args.receipt.resolve()
 assert RECEIPT.parent.is_dir(), 'receipt parent must exist'
@@ -24,11 +38,11 @@ base=args.scratch_root.resolve(strict=True) if args.scratch_root else (volume/'t
 os.umask(0o077);work=pathlib.Path(tempfile.mkdtemp(prefix='h3r-',dir=base)).resolve()
 env=os.environ|{'TMPDIR':str(work),'HAERYONG_TEST_STATE_DIR':str(work/'app-state'),'PYTHONDONTWRITEBYTECODE':'1'}
 os.environ['HAERYONG_TEST_STATE_DIR']=env['HAERYONG_TEST_STATE_DIR']
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled or args.companion_diagram_only:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
 spec=importlib.util.spec_from_file_location('h',REPO/'tests/e2e/harness.py');h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 cli=str(args.browser_cli.resolve(strict=True))
 session=work.name;product=None;controlled_runner=None;opened=False
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled or args.companion_diagram_only:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
 proof={'scope':__doc__,'runtime':str(work),'complete':False,'cases':[],'driver_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
 def fingerprints():
  paths=sorted([p for folder in ['cmd','internal'] for p in (REPO/folder).rglob('*.go') if not p.name.endswith('_test.go')]+[REPO/'go.mod',REPO/'go.sum']+[p for p in (REPO/'internal/webassets/dist').rglob('*') if p.is_file()])
@@ -47,10 +61,256 @@ def call(args,result=False):
   return json.JSONDecoder().raw_decode(p.stdout[m.end():].lstrip())[0]
 def js(code):return call(['run-code',code],True)
 before=fingerprints()
+orig_home=os.environ.get('HOME')
 try:
  subprocess.run(['go','build','-tags','haeryong_test_state','-o',str(work/'haeryong'),'./cmd/haeryong'],cwd=REPO,env=env,capture_output=True,check=True,timeout=90)
  assert fingerprints()==before,'Go/embed inputs changed during isolated build; no stable-candidate proof'
- if args.maintenance_budget_controlled:
+ if args.companion_diagram_only:
+  fixture_label=args.fixture_label or 'synthetic'
+  doc_purpose=args.document_purpose
+  evidence_label='observed' if doc_purpose=='result_report' else 'proposed'
+  def skill_snapshot(base_dir):
+   if not base_dir.exists() and not base_dir.is_symlink():
+    return None
+   entries={}
+   def record(p):
+    st=os.lstat(p)
+    rel='.' if p==base_dir else str(p.relative_to(base_dir))
+    mode=oct(st.st_mode&0o7777)
+    if os.path.islink(p):
+     entries[rel]={'type':'symlink','mode':mode,'target':os.readlink(p)}
+    elif p.is_dir():
+     entries[rel]={'type':'dir','mode':mode}
+    else:
+     entries[rel]={'type':'file','mode':mode,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+   record(base_dir)
+   if base_dir.is_dir() and not base_dir.is_symlink():
+    for p in sorted(base_dir.rglob('*')):
+     record(p)
+   return entries
+  real_home_path=pathlib.Path(orig_home) if orig_home else None
+  real_skills_before={'agents':skill_snapshot(real_home_path/'.agents/skills') if real_home_path else None,'claude':skill_snapshot(real_home_path/'.claude/skills') if real_home_path else None}
+  throwaway_home=work/'throwaway-home';throwaway_home.mkdir(mode=0o700)
+  for rel,body in (('.agents/skills/sentinel/SKILL.md','---\nname: sentinel\ndescription: throwaway sentinel\n---\n# Sentinel\n'),('.claude/skills/sentinel/SKILL.md','---\nname: sentinel\ndescription: throwaway claude sentinel\n---\n# Claude Sentinel\n')):
+   target=throwaway_home/rel;target.parent.mkdir(parents=True,exist_ok=True);target.write_text(body,encoding='utf-8')
+  skills_before={'agents':skill_snapshot(throwaway_home/'.agents/skills'),'claude':skill_snapshot(throwaway_home/'.claude/skills')}
+  os.environ['HOME']=str(throwaway_home)
+  product=h.Product(work/'haeryong',work);product.initialize();product.start();owner=product.owner('Companion diagram browser regression')
+  caps=product.data('GET','/api/v1/capabilities',client=owner)
+  assert caps['features'].get('ai') is False,'expected default AI OFF (features.ai == false)'
+  assert caps['features'].get('drafts') is True,'expected local non-AI drafts enabled'
+  project_id=product.data('GET','/api/v1/projects',client=owner)['items'][0]['project_id']
+  def local_authoring_cli(cli_args):
+   proc=subprocess.run([product.binary,*cli_args,'--data-dir',str(product.data_dir),*owner['flags']],text=True,capture_output=True,timeout=60)
+   wire=json.loads(proc.stdout) if proc.stdout.strip() else {}
+   assert proc.returncode==0,{'command':cli_args[:2],'rc':proc.returncode,'error':wire.get('error')}
+   return wire['data']
+  opened_work=local_authoring_cli(['authoring','open','--project',project_id,'--operation-id',h.operation()])
+  work_root=pathlib.Path(opened_work['absolute_path'])
+  (work_root/'diagrams').mkdir(exist_ok=True)
+  if args.diagram_html is not None:
+   diagram_bytes=args.diagram_html.resolve(strict=True).read_bytes()
+   (work_root/'diagrams/architecture.html').write_bytes(diagram_bytes)
+   diagram_sha256=hashlib.sha256(diagram_bytes).hexdigest()
+   diagram_source='external-file'
+  else:
+   # Explicitly labelled synthetic self-contained diagram HTML with placeholder @font-face WOFF2 data URI, inline SVG brand-style tiles, light/dark tokens, and proposed honesty label.
+   diagram_html="""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Synthetic Stack Diagram (proposed)</title><style>@font-face{font-family:"SyntheticMono";src:url("data:font/woff2;base64,d09GMgABAAAAAA==") format("woff2");font-weight:400;font-style:normal}:root{--bg:#f4f7fb;--grid:#dbe4f0;--fg:#0f172a;--tile:#ffffff;--border:#cbd5e1;--accent:#2563eb}@media(prefers-color-scheme:dark){:root{--bg:#0b1220;--grid:#1e293b;--fg:#e2e8f0;--tile:#ffffff;--border:#334155;--accent:#60a5fa}}body{margin:0;padding:20px;background-color:var(--bg);background-image:radial-gradient(var(--grid) 1px,transparent 1px);background-size:16px 16px;color:var(--fg);font-family:"SyntheticMono",ui-monospace,SFMono-Regular,monospace}.badge{display:inline-block;padding:2px 8px;border:1px solid var(--accent);border-radius:4px;font-size:12px}</style></head><body><main id="diagram-root" data-fixture-label="synthetic" data-evidence-label="proposed"><h1>Haeryong Companion Skill Architecture</h1><p><span class="badge">proposed</span> Synthetic multi-page plan fixture verifying self-contained HTML rendering inside Haeryong isolated Reader.</p><svg id="synthetic-stack-svg" viewBox="0 0 640 200" width="640" height="200" role="img" aria-label="Proposed architecture topology"><rect x="12" y="16" width="240" height="168" rx="10" fill="none" stroke="#64748b" stroke-dasharray="6 4"/><text x="24" y="36" fill="currentColor" font-size="12">Authoring Host (proposed)</text><rect x="32" y="56" width="200" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1"/><circle cx="56" cy="82" r="12" fill="#2563eb"/><text x="78" y="86" fill="#0f172a" font-size="12">use-haeryong v1.3.0</text><rect x="32" y="120" width="200" height="48" rx="8" fill="#ffffff" stroke="#cbd5e1"/><rect x="44" y="132" width="24" height="24" rx="4" fill="#10b981"/><text x="78" y="148" fill="#0f172a" font-size="12">stack-diagram (optional)</text><path d="M 232 82 L 380 82" stroke="#2563eb" stroke-width="2" fill="none"/><text x="260" y="74" fill="currentColor" font-size="11">authoring submit</text><rect x="380" y="16" width="244" height="168" rx="10" fill="none" stroke="#64748b"/><text x="392" y="36" fill="currentColor" font-size="12">Haeryong Local Service</text><rect x="400" y="56" width="204" height="52" rx="8" fill="#ffffff" stroke="#cbd5e1"/><polygon points="416,70 428,94 404,94" fill="#f59e0b"/><text x="442" y="86" fill="#0f172a" font-size="12">Isolated Reader Origin</text></svg></main></body></html>"""
+   (work_root/'diagrams/architecture.html').write_text(diagram_html,encoding='utf-8')
+   diagram_sha256=hashlib.sha256(diagram_html.encode('utf-8')).hexdigest()
+   diagram_source='synthetic-inline'
+  index_html=f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Companion Diagram ({fixture_label})</title></head><body><main><h1 id="plan-heading">Companion Diagram ({fixture_label})</h1><p data-evidence-label="{evidence_label}">Evidence label: <strong>{evidence_label}</strong> ({fixture_label} multi-page {doc_purpose} fixture).</p><p><a id="diagram-link" href="diagrams/architecture.html">Open standalone architecture diagram</a></p><section aria-label="Embedded diagram"><iframe id="diagram-embed" title="Architecture diagram" src="diagrams/architecture.html" style="width:100%;height:560px;border:1px solid #cbd5e1"></iframe></section></main></body></html>"""
+  (work_root/'index.html').write_text(index_html,encoding='utf-8')
+  open_file=work/'author-open.json';open_file.write_text(json.dumps(opened_work),encoding='utf-8')
+  submitted=local_authoring_cli(['authoring','submit','--input',str(open_file),'--name','Companion Diagram Document','--document-purpose',doc_purpose,'--operation-id',h.operation()])
+  assert submitted['candidate_origin']=='local_authoring' and submitted['draft']['document_purpose']==doc_purpose
+  draft_id=submitted['draft']['draft_id']
+  submit_work_file=work/'author-submit-work.json';submit_work_file.write_text(json.dumps(submitted['work']),encoding='utf-8')
+  local_authoring_cli(['authoring','release','--input',str(submit_work_file),'--operation-id',h.operation()])
+  published_draft=product.cli(['drafts','publish',draft_id,'--operation-id',h.operation()],client=owner)['data']['result']
+  version=published_draft['published_version_id']
+  ver_meta=product.data('GET',f'/api/v1/versions/{version}',client=owner)
+  document=ver_meta['document_id']
+  assert ver_meta['document_purpose']==doc_purpose,f'published version must keep document_purpose={doc_purpose}'
+  call(['open',product.endpoint+'/health/live','--browser','chrome','--profile',str(work/'profile')]);opened=True
+  js("async page=>{await page.evaluate(token=>localStorage.setItem('haeryong.owner-session.v1',token),"+json.dumps(owner['token'])+");return true;}")
+  route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'index.html'})
+  actual=js("""async page=>{
+    const input=INPUT;
+    const canaryUrl='https://egress-canary.invalid/probe';
+    const isLoopback=url=>/^(?:data:|blob:|about:|https?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$|\\?|#))/i.test(String(url||''));
+    const blockedExternal=[];
+    const observedNonLoopback=[];
+    const blockedWebSockets=[];
+    let canaryBlockedCount=0;
+    const pageErrors=[];
+    const ctx=page.context();
+    page.on('pageerror',e=>pageErrors.push(e.message));
+    ctx.on('request',req=>{
+      const u=req.url();
+      if(u===canaryUrl)return;
+      if(!isLoopback(u))observedNonLoopback.push({url:u,type:req.resourceType()});
+    });
+    await ctx.route('**/*',async route=>{
+      const req=route.request();
+      const u=req.url();
+      if(u===canaryUrl){
+        canaryBlockedCount+=1;
+        await route.abort('blockedbyclient');
+        return;
+      }
+      if(!isLoopback(u)){
+        blockedExternal.push({url:u,type:req.resourceType()});
+        await route.abort('blockedbyclient');
+        return;
+      }
+      await route.continue();
+    });
+    if(typeof ctx.routeWebSocket==='function'){
+      await ctx.routeWebSocket('**/*',ws=>{
+        const u=ws.url();
+        if(!/^wss?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$|\\?|#)/i.test(String(u||''))){
+          blockedWebSockets.push(u);
+          ws.close();
+          return;
+        }
+        ws.connectToServer();
+      });
+    }
+    await page.goto(input.route);
+    const outerFrameLoc=page.frameLocator('iframe[title="결과 뷰어"]');
+    await outerFrameLoc.locator('#plan-heading').waitFor({timeout:20000});
+    await page.waitForFunction(()=>!document.body.textContent.includes('페이지를 여는 중…'),undefined,{timeout:20000});
+    const hostOrigin=await page.evaluate(()=>location.origin);
+    const outerFrame=page.frames().find(f=>f!==page.mainFrame()&&f.url().includes('index.html'));
+    if(!outerFrame)throw Error('outer Reader frame for index.html not found');
+    const readerOrigin=await outerFrame.evaluate(()=>location.origin);
+    if(readerOrigin===hostOrigin)throw Error('Reader frame must not share host origin');
+    const nestedWaitDeadline=Date.now()+20000;
+    let nestedFrame=null;
+    while(Date.now()<nestedWaitDeadline){
+      nestedFrame=page.frames().find(f=>f!==page.mainFrame()&&f!==outerFrame&&f.url().includes('diagrams/architecture.html'));
+      if(nestedFrame){
+        const ready=await nestedFrame.evaluate(()=>document.readyState==='complete'&&document.querySelectorAll('svg').length>0&&document.body.innerText.trim().length>0).catch(()=>false);
+        if(ready)break;
+      }
+      await page.waitForTimeout(100);
+    }
+    if(!nestedFrame)throw Error('nested relative diagram iframe did not load');
+    const nestedParentMatchesOuter=nestedFrame.parentFrame()===outerFrame;
+    if(!nestedParentMatchesOuter)throw Error('nested diagram frame parent is not outer Reader frame');
+    const nestedOrigin=await nestedFrame.evaluate(()=>location.origin);
+    if(nestedOrigin!==readerOrigin||nestedOrigin===hostOrigin)throw Error('nested diagram iframe origin mismatch: '+nestedOrigin);
+    // Positive-control egress canary from inside isolated nested iframe
+    const canaryResult=await nestedFrame.evaluate(async url=>{
+      try{await fetch(url);return 'unexpected-success';}catch{return 'blocked';}
+    },canaryUrl);
+    if(canaryResult!=='blocked'||canaryBlockedCount!==1)throw Error('positive-control egress canary failed: '+JSON.stringify({canaryResult,canaryBlockedCount}));
+    const probeIsolation=async frame=>await frame.evaluate(async()=>{
+      let topDom=false,topStorage=false;
+      try{top.document.body;topDom=true;}catch{}
+      try{top.localStorage;topStorage=true;}catch{}
+      top.postMessage({type:'management.delete',version_id:'forged',payload:{delete:true}},'*');
+      let swCount=0;
+      if(navigator.serviceWorker&&typeof navigator.serviceWorker.getRegistrations==='function'){
+        try{swCount=(await navigator.serviceWorker.getRegistrations()).length;}catch{swCount=0;}
+      }
+      return {hostDOMDenied:!topDom,hostStorageDenied:!topStorage,nativeAbsent:!(window.wails||window.runtime||window.fixtureNativeCall||window.haeryongNative),serviceWorkerRegistrations:swCount};
+    });
+    const probeDiagramDom=async frame=>await frame.evaluate(()=>{
+      const styles=Array.from(document.querySelectorAll('style')).map(s=>s.textContent||'').join('\\n');
+      const externalRefs=Array.from(document.querySelectorAll('[src],[href]')).map(el=>el.getAttribute('src')||el.getAttribute('href')||'').filter(v=>/^https?:\\/\\//i.test(v));
+      return {
+        title:document.title,
+        svgCount:document.querySelectorAll('svg').length,
+        textLength:document.body.innerText.trim().length,
+        hasFontFaceDataUri:styles.includes('@font-face')&&styles.includes('data:'),
+        hasDarkMedia:styles.includes('prefers-color-scheme: dark')||styles.includes('prefers-color-scheme:dark')||styles.includes('[data-theme="dark"]'),
+        externalRefsCount:externalRefs.length,
+        textSample:document.body.innerText.trim().slice(0,160)
+      };
+    });
+    const outerBoundary=await probeIsolation(outerFrame);
+    const nestedBoundary=await probeIsolation(nestedFrame);
+    if(!outerBoundary.hostDOMDenied||!outerBoundary.hostStorageDenied||!outerBoundary.nativeAbsent||outerBoundary.serviceWorkerRegistrations!==0)throw Error('outer G-VIEW boundary failed');
+    if(!nestedBoundary.hostDOMDenied||!nestedBoundary.hostStorageDenied||!nestedBoundary.nativeAbsent||nestedBoundary.serviceWorkerRegistrations!==0)throw Error('nested diagram G-VIEW boundary failed');
+    const nestedDom=await probeDiagramDom(nestedFrame);
+    if(nestedDom.svgCount<1||nestedDom.textLength<10||nestedDom.externalRefsCount!==0)throw Error('nested diagram DOM probe failed: '+JSON.stringify(nestedDom));
+    if(input.fixtureLabel==='synthetic'&&(!nestedDom.hasFontFaceDataUri||!nestedDom.hasDarkMedia))throw Error('synthetic diagram missing inlined @font-face or dark-theme tokens');
+    if(input.screenshot)await page.screenshot({path:input.screenshot,fullPage:true});
+    // Navigate via relative <a id="diagram-link" href="diagrams/architecture.html">
+    await outerFrameLoc.locator('#diagram-link').click();
+    await page.waitForFunction(()=>new URL(location.href).searchParams.get('page')==='diagrams/architecture.html',undefined,{timeout:20000});
+    const directWaitDeadline=Date.now()+20000;
+    let directFrame=null;
+    while(Date.now()<directWaitDeadline){
+      directFrame=page.frames().find(f=>f!==page.mainFrame()&&f.url().includes('diagrams/architecture.html'));
+      if(directFrame){
+        const ready=await directFrame.evaluate(()=>document.readyState==='complete'&&document.querySelectorAll('svg').length>0&&document.body.innerText.trim().length>0).catch(()=>false);
+        if(ready)break;
+      }
+      await page.waitForTimeout(100);
+    }
+    if(!directFrame)throw Error('direct relative link diagram frame did not load');
+    const directOrigin=await directFrame.evaluate(()=>location.origin);
+    if(directOrigin!==readerOrigin||directOrigin===hostOrigin)throw Error('direct diagram frame origin mismatch: '+directOrigin);
+    const directBoundary=await probeIsolation(directFrame);
+    if(!directBoundary.hostDOMDenied||!directBoundary.hostStorageDenied||!directBoundary.nativeAbsent||directBoundary.serviceWorkerRegistrations!==0)throw Error('direct diagram G-VIEW boundary failed');
+    const directDom=await probeDiagramDom(directFrame);
+    if(directDom.svgCount<1||directDom.textLength<10||directDom.externalRefsCount!==0)throw Error('direct diagram DOM probe failed: '+JSON.stringify(directDom));
+    if(input.fixtureLabel==='synthetic'&&(!directDom.hasFontFaceDataUri||!directDom.hasDarkMedia))throw Error('direct synthetic diagram missing inlined @font-face or dark-theme tokens');
+    const hostNative=await page.evaluate(()=>!!(window.wails||window.haeryongNative));
+    if(hostNative)throw Error('unexpected native bridge on browser host');
+    if(pageErrors.length)throw Error('pageerror observed: '+pageErrors.join('; '));
+    if(blockedExternal.length||observedNonLoopback.length||blockedWebSockets.length)throw Error('non-loopback network requests attempted: '+JSON.stringify({blockedExternal,observedNonLoopback,blockedWebSockets}));
+    return {
+      fixtureLabel:input.fixtureLabel,
+      documentPurpose:input.documentPurpose,
+      readerOrigin,
+      nestedOrigin,
+      directOrigin,
+      hostOriginDistinctFromReader:hostOrigin!==readerOrigin,
+      nestedParentMatchesOuter,
+      canaryBlockedCount,
+      outerBoundary,
+      nestedBoundary,
+      directBoundary,
+      nestedDom,
+      directDom,
+      blockedExternalRequests:blockedExternal.length,
+      observedNonLoopbackRequests:observedNonLoopback.length,
+      blockedWebSocketRequests:blockedWebSockets.length,
+      pageErrors:pageErrors.length,
+      directLinkPageParam:await page.evaluate(()=>new URL(location.href).searchParams.get('page'))
+    };
+  }""".replace('INPUT',json.dumps({'route':route,'fixtureLabel':fixture_label,'documentPurpose':doc_purpose,'screenshot':str(args.screenshot.resolve()) if args.screenshot else None})))
+  # Verify forged management.delete postMessage did not delete or alter the version.
+  ver_after=product.data('GET',f'/api/v1/versions/{version}',client=owner)
+  assert ver_after['version_id']==version and ver_after['document_purpose']==doc_purpose,'forged postMessage unexpectedly mutated version'
+  actual['forgedDeletePreservedVersion']=True
+  if opened:proof['browser']=js('async page=>await page.evaluate(()=>navigator.userAgent)')
+  # Close browser and stop daemon while HOME is still throwaway_home, then snapshot both throwaway and real HOME.
+  call(['close']);opened=False;proof['browser_closed']=True
+  product.stop();proof['daemon_closed']=product.process is None
+  skills_after={'agents':skill_snapshot(throwaway_home/'.agents/skills'),'claude':skill_snapshot(throwaway_home/'.claude/skills')}
+  real_skills_after={'agents':skill_snapshot(real_home_path/'.agents/skills') if real_home_path else None,'claude':skill_snapshot(real_home_path/'.claude/skills') if real_home_path else None}
+  assert skills_after==skills_before,'throwaway HOME skill directories were mutated'
+  assert real_skills_after==real_skills_before,'real HOME skill directories were mutated'
+  proof['companion_diagram']={
+   'fixture_label':fixture_label,
+   'diagram_source':diagram_source,
+   'diagram_sha256':diagram_sha256,
+   'document_purpose':doc_purpose,
+   'ai_enabled_default':False,
+   'browser_home_scope':'host HOME (Haeryong CLI and daemon ran under throwaway HOME through shutdown)',
+   'skills_before':skills_before,
+   'skills_after':skills_after,
+   'agents_skills_unchanged':skills_after['agents']==skills_before['agents'],
+   'claude_skills_unchanged':skills_after['claude']==skills_before['claude'],
+   'real_home_skills_unchanged':real_skills_after==real_skills_before,
+  }
+  proof['cases'].append({'kind':f'TASK-013-03 isolated Reader companion-diagram ({fixture_label}; context-scoped blocked non-loopback egress + canary, linked + relative iframe, G-VIEW isolation, post-teardown throwaway/real HOME non-mutation)','actual':actual})
+ elif args.maintenance_budget_controlled:
   controlled_runner=h.Task09ControlledRunner(work/'haeryong',work/'task09-controlled',repo_root=REPO)
   controlled_runner.set_control(default_phase='fail_before_send_auth')
   info=controlled_runner.start(mode='fresh')
@@ -130,7 +390,7 @@ try:
  else:
   product=h.Product(work/'haeryong',work);product.initialize();product.start(provider_binary=(args.provider_binary or work/'nonexistent-provider') if args.provider_only else (work/'nonexistent-provider' if args.ai_disconnected_only else None));owner=product.owner('Reader browser regression')
   if args.provider_only or args.ai_disconnected_only:product.enable_ai(owner)
- if not args.maintenance_budget_controlled:
+ if not args.maintenance_budget_controlled and not args.companion_diagram_only:
   source=work/'source';(source/'nested').mkdir(parents=True)
   first="""<!doctype html><meta charset=utf-8><title>Reader first</title><h1 id=heading>첫 페이지</h1><div id=framework></div><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button><a id=next href="nested/둘째.html?scenario=2#part">next</a><a id=popup target=_blank href="nested/둘째.html?popup=1#part">popup</a><div style="height:2600px"></div><h2 id=part>끝</h2><script type=module>import {value} from './module.js';window.moduleValue=value;import('https://esm.sh/preact@10.27.2').then(({h,render})=>{render(h('strong',{},'External Preact rendered'),document.querySelector('#framework'));window.cdnFramework='pass';}).catch(()=>window.cdnFramework='unavailable');new Worker('./worker.js').onmessage=e=>window.workerValue=e.data;</script>"""
   second="""<!doctype html><meta charset=utf-8><title>Reader second</title><h1>둘째 페이지</h1><a href='../first.html'>first</a><div style='height:2600px'></div><h2 id=part>둘째 끝</h2>"""
@@ -158,7 +418,7 @@ try:
   call(['open',product.endpoint+'/health/live','--browser','chrome','--profile',str(work/'profile')]);opened=True
   js("async page=>{await page.evaluate(token=>localStorage.setItem('haeryong.owner-session.v1',token),"+json.dumps(owner['token'])+");return true;}")
   route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'first.html','page_query':'scenario=1','page_fragment':''})
- if args.maintenance_budget_controlled:
+ if args.maintenance_budget_controlled or args.companion_diagram_only:
   pass
  elif args.offline_notes_only:
   draft_text='Offline daemon unsaved draft 🌊'
@@ -414,11 +674,13 @@ try:
   }""".replace('ROUTE',json.dumps(route)).replace('SCREENSHOT',json.dumps(str(args.screenshot.resolve()) if args.screenshot else None)))
   proof['cases'].append({'kind':'actual Reader first page / ordinary JS / module / worker / context', 'actual':smoke})
   assert smoke['childHistoryDelta']==1 and smoke['largeContext'] and smoke['interactive'] and smoke['context'] and smoke['iframeCount']==0 and not smoke['hostNative']
- proof['browser']=js('async page=>await page.evaluate(()=>navigator.userAgent)')
+ if opened:proof['browser']=js('async page=>await page.evaluate(()=>navigator.userAgent)')
  assert fingerprints()==before,'Go/embed inputs changed during observations; do not attribute to stable candidate'
  proof['input_sha256']=hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest()
  proof['complete']=True
 finally:
+ if orig_home is None:os.environ.pop('HOME',None)
+ else:os.environ['HOME']=orig_home
  if opened:call(['close']);proof['browser_closed']=True
  if controlled_runner is not None:
   controlled_runner.close()

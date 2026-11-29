@@ -848,14 +848,19 @@ packaging and offline isolated Reader rendering; its
 [execution dossier](docs/todo/TODO-EPIC-013-stack-diagram-authoring.md) links
 the owners and handoff surfaces. At registration no member had started;
 `TASK-013-01` (`8a0b556`) delivered `skills/use-haeryong/SKILL.md` v1.3.0 and
-v1.3.0 doc synchronization, and `TASK-013-02` adds the pure
+v1.3.0 doc synchronization, `TASK-013-02` (`051f631`) delivered the pure
 `compatibility_manifest(...)` helper with strictly additive `companion_skills`
 in `packaging/build_macos.py`, unit tests in
 `tests/unit/test_packaging_manifest.py`, the canonical schema in
 `docs/contracts/package.md`, and synchronized `CHANGELOG.md`, `TESTING.md`, and
 operator/packaging docs ([Task01–02 evidence](docs/testing/companion-stack-diagram.md)),
-while `TASK-013-03` (packaging, Reader verification, and `make test`) and
-overall Epic closeout remain pending. Decision 5 (`~/.agents/skills/` untouched
+and `TASK-013-03` adds opt-in `--companion-diagram-only` in
+`internal/adapters/http/auth/browser/check_reader.py` and verifies candidate
+`0.1.1-rc.1` packaging, isolated Reader rendering (synthetic, real
+`stack-diagram`, and fallback), and the full canonical `make test` gate
+([assembled gate record](docs/testing/epic-013-companion-skill-gate.md)).
+Whole-Epic validation and Master overall acceptance remain pending before
+`EPIC-013` closeout. Decision 5 (`~/.agents/skills/` untouched
 by Haeryong) and the
 Node-free runtime remain intact, and AI stays off by default. Aquarium's
 repository owns registering `stack-diagram` in `tool-catalog.md` and
