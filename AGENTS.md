@@ -854,12 +854,12 @@ in `packaging/build_macos.py`, unit tests in
 `tests/unit/test_packaging_manifest.py`, the canonical schema in
 `docs/contracts/package.md`, and synchronized `CHANGELOG.md`, `TESTING.md`, and
 operator/packaging docs ([Task01–02 evidence](docs/testing/companion-stack-diagram.md)),
-and `TASK-013-03` adds opt-in `--companion-diagram-only` in
-`internal/adapters/http/auth/browser/check_reader.py` and verifies candidate
+and `TASK-013-03` (`fd6b67d`) added opt-in `--companion-diagram-only` in
+`internal/adapters/http/auth/browser/check_reader.py` and verified candidate
 `0.1.1-rc.1` packaging, isolated Reader rendering (synthetic, real
 `stack-diagram`, and fallback), and the full canonical `make test` gate
 ([assembled gate record](docs/testing/epic-013-companion-skill-gate.md)).
-Whole-Epic validation and Master overall acceptance remain pending before
+Whole-Epic validation confirmation and Master overall acceptance remain pending before
 `EPIC-013` closeout. Decision 5 (`~/.agents/skills/` untouched
 by Haeryong) and the
 Node-free runtime remain intact, and AI stays off by default. Aquarium's

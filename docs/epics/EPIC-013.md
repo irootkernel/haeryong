@@ -19,9 +19,9 @@ result directories, and publish machine-readable `companion_skills` release
 metadata so Aquarium (`dev-setup-global`) and standalone operators reliably
 discover and provision `stack-diagram` when adopting `haeryong v0.1.1`.
 
-This is an adopted implementation plan, not a delivered capability. At registration, all member assertions were unexecuted, `use-haeryong` remained `1.2.0`, and packaging manifest, configuration schema and personal Review were unchanged. AI remains off by default. Decision 5's no-global-edit and byte-identical bundling invariants remain unchanged.
+At initial registration this was an adopted implementation plan with all member assertions unexecuted, `use-haeryong` at `1.2.0`, and packaging manifest, configuration schema, and personal Review unchanged. AI remains off by default. Decision 5's no-global-edit and byte-identical bundling invariants remain unchanged.
 
-**Current member checkpoint (`TASK-013-03`):** [TASK-013-01](../tasks/EPIC-013/TASK-013-01.md) (`8a0b5568abbab24bf438089c9c8cb701b54fb786`) upgraded `skills/use-haeryong/SKILL.md` to `1.3.0` and synchronized the six active version-bearing docs. [TASK-013-02](../tasks/EPIC-013/TASK-013-02.md) (`051f631dee7e12183afea2beb49cf78258bea58d`) added the pure `compatibility_manifest(...)` helper with strictly additive `companion_skills` in `packaging/build_macos.py`, unit tests in `tests/unit/test_packaging_manifest.py`, the canonical manifest schema in [docs/contracts/package.md](../contracts/package.md#release-compatibility-manifest), and synchronized `CHANGELOG.md`, `TESTING.md`, and operator/packaging docs ([Task01–02 evidence](../testing/companion-stack-diagram.md)). [TASK-013-03](../tasks/EPIC-013/TASK-013-03.md) adds the opt-in `--companion-diagram-only` mode in `internal/adapters/http/auth/browser/check_reader.py`, verifies candidate `0.1.1-rc.1` macOS ARM64 packaging, synthetic and real `caru-ini/stack-diagram` + fallback isolated Reader rendering, and the complete canonical `make test` gate ([assembled gate record](../testing/epic-013-companion-skill-gate.md)). Whole-Epic validation and Master overall acceptance remain required before `EPIC-013` closeout.
+**Current member checkpoint (`TASK-013-03`):** [TASK-013-01](../tasks/EPIC-013/TASK-013-01.md) (`8a0b5568abbab24bf438089c9c8cb701b54fb786`) upgraded `skills/use-haeryong/SKILL.md` to `1.3.0` and synchronized the six active version-bearing docs. [TASK-013-02](../tasks/EPIC-013/TASK-013-02.md) (`051f631dee7e12183afea2beb49cf78258bea58d`) added the pure `compatibility_manifest(...)` helper with strictly additive `companion_skills` in `packaging/build_macos.py`, unit tests in `tests/unit/test_packaging_manifest.py`, the canonical manifest schema in [docs/contracts/package.md](../contracts/package.md#release-compatibility-manifest), and synchronized `CHANGELOG.md`, `TESTING.md`, and operator/packaging docs ([Task01–02 evidence](../testing/companion-stack-diagram.md)). [TASK-013-03](../tasks/EPIC-013/TASK-013-03.md) (`fd6b67da5362973b757c1b0b9019cacf378ffa49`) added the opt-in `--companion-diagram-only` mode in `internal/adapters/http/auth/browser/check_reader.py`, verified candidate `0.1.1-rc.1` macOS ARM64 packaging, synthetic and real `caru-ini/stack-diagram` + fallback isolated Reader rendering, and the complete canonical `make test` gate ([assembled gate record](../testing/epic-013-companion-skill-gate.md)). Whole-Epic validation confirmation and Master overall acceptance remain required before `EPIC-013` closeout.
 
 ## Detailed SOT
 
@@ -39,11 +39,11 @@ execution entry. Apply the [execution protocol](../execution-protocol.md),
 [Decision 5](../decisions.md#owner-amendment-2026-11-26-release-first-planreport-viewer-baseline-and-default-ai-off)
 and the [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata).
 
-This Epic runs after `EPIC-010` and before the Dolgorae-dependent
-[EPIC-012](EPIC-012.md) (`EPIC-010 -> EPIC-013 -> EPIC-012`) so `v0.1.1` can
-ship `use-haeryong` v1.3.0 and `companion_skills` metadata without waiting on
-Dolgorae driver verification. `EPIC-012` and `TASK-012-01` depend on `EPIC-013`
-so the sequential execution graph enforces that order explicitly.
+This Epic runs after `EPIC-010` and before `EPIC-014` and the Dolgorae-dependent
+[EPIC-012](EPIC-012.md) (`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-012 -> EPIC-015`,
+where `EPIC-014` depends on `EPIC-013` and `EPIC-012` depends on `EPIC-014`) so
+`v0.1.1` can ship `use-haeryong` v1.3.0 and `companion_skills` metadata without
+waiting on Gul cockpit or Dolgorae driver verification.
 
 ## Ordered tasks
 
@@ -188,7 +188,7 @@ so no canonical document remains stale at `1.2.0` after `TASK-013-01`.
 `## Release compatibility manifest` to [package contract](../contracts/package.md),
 updates [CHANGELOG](../../CHANGELOG.md) and adds the `companion_skills`
 descriptions across `INSTALL.md`, `README.md`, `ai-adapter.md`,
-`operator-guide.md`, `known-limitations.md` and `MANIFEST.md`. At initial registration neither `use-haeryong` v1.3.0 nor `companion_skills` was current; after `TASK-013-01` and `TASK-013-02`, both `use-haeryong` v1.3.0 and `compatibility.json` `companion_skills` are current in source, and `TASK-013-03` verifies candidate packaging, isolated Reader rendering, and canonical `make test`, while `TASK-013-03` confirmation review, whole-Epic validation, and Master overall acceptance remain required before closeout. Preserve the unchanged Revision 4 source and original acceptance text.
+`operator-guide.md`, `known-limitations.md` and `MANIFEST.md`. At initial registration neither `use-haeryong` v1.3.0 nor `companion_skills` was current; after `TASK-013-01` (`8a0b5568abbab24bf438089c9c8cb701b54fb786`) and `TASK-013-02` (`051f631dee7e12183afea2beb49cf78258bea58d`), both `use-haeryong` v1.3.0 and `compatibility.json` `companion_skills` are current in source, and `TASK-013-03` (`fd6b67da5362973b757c1b0b9019cacf378ffa49`, ordinal-2 `APPROVE`) verifies candidate packaging, isolated Reader rendering, and canonical `make test`, while whole-Epic validation confirmation and Master overall acceptance remain required before closeout. Preserve the unchanged Revision 4 source and original acceptance text.
 
 ## Exit gate
 

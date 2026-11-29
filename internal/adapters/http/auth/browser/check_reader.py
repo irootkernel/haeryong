@@ -17,17 +17,22 @@ parser.add_argument('--maintenance-budget-controlled',action='store_true',help='
 parser.add_argument('--companion-diagram-only',action='store_true',help='Bounded TASK-013-03 companion stack-diagram isolated Reader, blocked-egress, G-VIEW, and throwaway-HOME non-mutation proof; outside make test')
 parser.add_argument('--diagram-html',type=pathlib.Path,help='Self-contained diagram HTML file for --companion-diagram-only (required for real-stack-diagram and fallback-inline-svg; forbidden for synthetic)')
 parser.add_argument('--fixture-label',choices=['synthetic','real-stack-diagram','fallback-inline-svg'],help='Explicit provenance label for --companion-diagram-only receipts')
-parser.add_argument('--document-purpose',choices=['plan','result_report'],default='plan',help='Document purpose for --companion-diagram-only submission (default: plan)')
+parser.add_argument('--document-purpose',choices=['plan','result_report'],default=None,help='Document purpose for --companion-diagram-only submission (default: plan when omitted in companion mode)')
 parser.add_argument('--screenshot',type=pathlib.Path,help='Optional private rendered Reader screenshot')
 args=parser.parse_args()
-if not args.companion_diagram_only and (args.diagram_html is not None or args.fixture_label is not None):
- parser.error('--diagram-html and --fixture-label require --companion-diagram-only')
+if not args.companion_diagram_only and (args.diagram_html is not None or args.fixture_label is not None or args.document_purpose is not None):
+ parser.error('--diagram-html, --fixture-label, and --document-purpose require --companion-diagram-only')
 if args.companion_diagram_only:
+ conflicting_modes=[flag for flag,enabled in (('--provider-only',args.provider_only),('--ai-disconnected-only',args.ai_disconnected_only),('--backup-only',args.backup_only),('--lifecycle-only',args.lifecycle_only),('--notes-only',args.notes_only),('--offline-notes-only',args.offline_notes_only),('--review-only',args.review_only),('--maintenance-budget-controlled',args.maintenance_budget_controlled)) if enabled]
+ if conflicting_modes:
+  parser.error(f'--companion-diagram-only cannot be combined with {", ".join(conflicting_modes)}')
  effective_label=args.fixture_label or ('synthetic' if args.diagram_html is None else None)
  if effective_label is None:
   parser.error('--diagram-html requires an explicit --fixture-label (real-stack-diagram or fallback-inline-svg)')
  if effective_label=='synthetic' and args.diagram_html is not None:
   parser.error('--fixture-label synthetic forbids --diagram-html')
+ if effective_label=='synthetic' and args.document_purpose=='result_report':
+  parser.error('--fixture-label synthetic uses a proposed plan fixture and forbids --document-purpose result_report')
  if effective_label in ('real-stack-diagram','fallback-inline-svg') and args.diagram_html is None:
   parser.error(f'--fixture-label {effective_label} requires --diagram-html')
 REPO=pathlib.Path(__file__).resolve().parents[5]
@@ -67,7 +72,7 @@ try:
  assert fingerprints()==before,'Go/embed inputs changed during isolated build; no stable-candidate proof'
  if args.companion_diagram_only:
   fixture_label=args.fixture_label or 'synthetic'
-  doc_purpose=args.document_purpose
+  doc_purpose=args.document_purpose or 'plan'
   evidence_label='observed' if doc_purpose=='result_report' else 'proposed'
   def skill_snapshot(base_dir):
    if not base_dir.exists() and not base_dir.is_symlink():
@@ -166,7 +171,8 @@ try:
       }
       await route.continue();
     });
-    if(typeof ctx.routeWebSocket==='function'){
+    const routeWebSocketInstalled=typeof ctx.routeWebSocket==='function';
+    if(routeWebSocketInstalled){
       await ctx.routeWebSocket('**/*',ws=>{
         const u=ws.url();
         if(!/^wss?:\\/\\/(?:127\\.0\\.0\\.1|localhost|\\[::1\\])(?::\\d+)?(?:\\/|$|\\?|#)/i.test(String(u||''))){
@@ -206,17 +212,17 @@ try:
       try{await fetch(url);return 'unexpected-success';}catch{return 'blocked';}
     },canaryUrl);
     if(canaryResult!=='blocked'||canaryBlockedCount!==1)throw Error('positive-control egress canary failed: '+JSON.stringify({canaryResult,canaryBlockedCount}));
-    const probeIsolation=async frame=>await frame.evaluate(async()=>{
+    const probeIsolation=async frame=>await frame.evaluate(async versionId=>{
       let topDom=false,topStorage=false;
       try{top.document.body;topDom=true;}catch{}
       try{top.localStorage;topStorage=true;}catch{}
-      top.postMessage({type:'management.delete',version_id:'forged',payload:{delete:true}},'*');
+      top.postMessage({type:'management.delete',version_id:versionId,payload:{delete:true}},'*');
       let swCount=0;
       if(navigator.serviceWorker&&typeof navigator.serviceWorker.getRegistrations==='function'){
         try{swCount=(await navigator.serviceWorker.getRegistrations()).length;}catch{swCount=0;}
       }
       return {hostDOMDenied:!topDom,hostStorageDenied:!topStorage,nativeAbsent:!(window.wails||window.runtime||window.fixtureNativeCall||window.haeryongNative),serviceWorkerRegistrations:swCount};
-    });
+    },input.versionId);
     const probeDiagramDom=async frame=>await frame.evaluate(()=>{
       const styles=Array.from(document.querySelectorAll('style')).map(s=>s.textContent||'').join('\\n');
       const externalRefs=Array.from(document.querySelectorAll('[src],[href]')).map(el=>el.getAttribute('src')||el.getAttribute('href')||'').filter(v=>/^https?:\\/\\//i.test(v));
@@ -280,13 +286,19 @@ try:
       blockedExternalRequests:blockedExternal.length,
       observedNonLoopbackRequests:observedNonLoopback.length,
       blockedWebSocketRequests:blockedWebSockets.length,
+      routeWebSocketInstalled,
       pageErrors:pageErrors.length,
       directLinkPageParam:await page.evaluate(()=>new URL(location.href).searchParams.get('page'))
     };
-  }""".replace('INPUT',json.dumps({'route':route,'fixtureLabel':fixture_label,'documentPurpose':doc_purpose,'screenshot':str(args.screenshot.resolve()) if args.screenshot else None})))
-  # Verify forged management.delete postMessage did not delete or alter the version.
+  }""".replace('INPUT',json.dumps({'route':route,'versionId':version,'fixtureLabel':fixture_label,'documentPurpose':doc_purpose,'screenshot':str(args.screenshot.resolve()) if args.screenshot else None})))
+  # Verify forged management.delete postMessage targeting actual version_id did not delete, trash, or alter the version/document (regression guard; trusted shell defines no management.delete handler).
   ver_after=product.data('GET',f'/api/v1/versions/{version}',client=owner)
+  doc_after=product.data('GET',f'/api/v1/documents/{document}',client=owner)
+  doc_lifecycle=doc_after.get('lifecycle') or doc_after.get('document',{}).get('lifecycle')
   assert ver_after['version_id']==version and ver_after['document_purpose']==doc_purpose,'forged postMessage unexpectedly mutated version'
+  assert doc_lifecycle=='active',f'forged postMessage unexpectedly altered document lifecycle: {doc_after}'
+  actual['forgedDeleteTargetedVersionId']=version
+  actual['forgedDeleteDocumentLifecycle']=doc_lifecycle
   actual['forgedDeletePreservedVersion']=True
   if opened:proof['browser']=js('async page=>await page.evaluate(()=>navigator.userAgent)')
   # Close browser and stop daemon while HOME is still throwaway_home, then snapshot both throwaway and real HOME.
@@ -296,6 +308,9 @@ try:
   real_skills_after={'agents':skill_snapshot(real_home_path/'.agents/skills') if real_home_path else None,'claude':skill_snapshot(real_home_path/'.claude/skills') if real_home_path else None}
   assert skills_after==skills_before,'throwaway HOME skill directories were mutated'
   assert real_skills_after==real_skills_before,'real HOME skill directories were mutated'
+  stack_diagram_in_agents=(throwaway_home/'.agents/skills/stack-diagram/SKILL.md').exists()
+  stack_diagram_in_claude=(throwaway_home/'.claude/skills/stack-diagram/SKILL.md').exists()
+  assert not stack_diagram_in_agents and not stack_diagram_in_claude,'throwaway HOME unexpectedly contains stack-diagram'
   proof['companion_diagram']={
    'fixture_label':fixture_label,
    'diagram_source':diagram_source,
@@ -303,6 +318,8 @@ try:
    'document_purpose':doc_purpose,
    'ai_enabled_default':False,
    'browser_home_scope':'host HOME (Haeryong CLI and daemon ran under throwaway HOME through shutdown)',
+   'throwaway_home_stack_diagram_present_in_agents':stack_diagram_in_agents,
+   'throwaway_home_stack_diagram_present_in_claude':stack_diagram_in_claude,
    'skills_before':skills_before,
    'skills_after':skills_after,
    'agents_skills_unchanged':skills_after['agents']==skills_before['agents'],
@@ -679,15 +696,17 @@ try:
  proof['input_sha256']=hashlib.sha256(json.dumps(before,sort_keys=True).encode()).hexdigest()
  proof['complete']=True
 finally:
- if orig_home is None:os.environ.pop('HOME',None)
- else:os.environ['HOME']=orig_home
- if opened:call(['close']);proof['browser_closed']=True
+ if opened:
+  try:call(['close']);proof['browser_closed']=True
+  except Exception:proof['browser_closed']=False
  if controlled_runner is not None:
   controlled_runner.close()
   proof['daemon_closed']=controlled_runner.process is None
  elif product is not None:
   if product.process is not None:product.stop()
   proof['daemon_closed']=product.process is None
+ if orig_home is None:os.environ.pop('HOME',None)
+ else:os.environ['HOME']=orig_home
  RECEIPT.write_text(json.dumps(proof,ensure_ascii=False,indent=2)+'\n')
 assert proof['complete'] and proof['browser_closed'] and proof['daemon_closed']
 shutil.rmtree(work)

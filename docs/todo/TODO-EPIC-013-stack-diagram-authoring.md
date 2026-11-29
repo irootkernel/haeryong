@@ -9,14 +9,13 @@ frontmatter remain authoritative. Follow the [execution protocol](../execution-p
 the [owner direction](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
 and the [requirements](../requirements.md#planned-companion-stack-diagram-authoring).
 
-At initial registration the Epic and all three members were planned with no passed gate. Currently `EPIC-013` is `in_progress`: `TASK-013-01` (`8a0b5568abbab24bf438089c9c8cb701b54fb786`) delivered `use-haeryong` v1.3.0 and v1.3.0 doc synchronization, `TASK-013-02` (`051f631dee7e12183afea2beb49cf78258bea58d`) delivered `compatibility.json` `companion_skills`, unit tests, canonical schema documentation, and `CHANGELOG.md` / intake doc alignment ([Task01–02 evidence](../testing/companion-stack-diagram.md)), and `TASK-013-03` verifies candidate `0.1.1-rc.1` packaging, synthetic and real `stack-diagram` + fallback isolated Reader rendering, and the complete canonical `make test` gate ([assembled gate record](../testing/epic-013-companion-skill-gate.md)); whole-Epic validation and Master overall acceptance remain required before closeout. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
+At initial registration the Epic and all three members were planned with no passed gate. Currently `EPIC-013` is `in_progress`: `TASK-013-01` (`8a0b5568abbab24bf438089c9c8cb701b54fb786`) delivered `use-haeryong` v1.3.0 and v1.3.0 doc synchronization, `TASK-013-02` (`051f631dee7e12183afea2beb49cf78258bea58d`) delivered `compatibility.json` `companion_skills`, unit tests, canonical schema documentation, and `CHANGELOG.md` / intake doc alignment ([Task01–02 evidence](../testing/companion-stack-diagram.md)), and `TASK-013-03` (`fd6b67da5362973b757c1b0b9019cacf378ffa49`) verified candidate `0.1.1-rc.1` packaging, synthetic and real `stack-diagram` + fallback isolated Reader rendering, and the complete canonical `make test` gate ([assembled gate record](../testing/epic-013-companion-skill-gate.md)); whole-Epic validation confirmation and Master overall acceptance remain required before closeout. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
 retain their original qualifications. Execution rechecks that predecessor at its
 committed revision.
 
 ## Ordered ownership and acceptance
 
-The dependency chain is EPIC-010 -> EPIC-013 -> EPIC-012 (`EPIC-012` and
-`TASK-012-01` depend on `EPIC-013`). Within EPIC-013, execute Task01 -> Task02
+The dependency chain is `EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-012 -> EPIC-015` (`EPIC-014` depends on `EPIC-013`, and `EPIC-012` depends on `EPIC-014`). Within EPIC-013, execute Task01 -> Task02
 -> Task03. Each linked Task owns its complete original observable assertion set;
 this map adds no second acceptance engine.
 
@@ -113,7 +112,8 @@ No `use-haeryong` v1.3.0 version or `companion_skills` manifest field is
 advertised as delivered before its implementing Task completes.
 
 `EPIC-013` executes after completed `EPIC-010` and before
-[EPIC-012](../epics/EPIC-012.md) (`EPIC-010 -> EPIC-013 -> EPIC-012`). Release
+[EPIC-014](../epics/EPIC-014.md) and [EPIC-012](../epics/EPIC-012.md)
+(`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-012 -> EPIC-015`). Release
 tagging/publication of `v0.1.1` and Aquarium's `tool-catalog.md` /
 `dev-setup-global` enrollment remain downstream of `EPIC-013` closeout.
 

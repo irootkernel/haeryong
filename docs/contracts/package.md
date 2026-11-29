@@ -235,7 +235,7 @@ Upstream commit/version pinning for companion skills belongs to downstream globa
 
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
-| `name` | string | Yes | Canonical Agent Skill identifier (`"stack-diagram"`), matching `SKILL.md` `metadata.companion_skills`. |
+| `name` | string | Yes | Canonical Agent Skill identifier (`"stack-diagram"`), matching the comma-separated, whitespace-trimmed, non-empty ordered token list in `SKILL.md` `metadata.companion_skills` (drift against `COMPANION_SKILLS` in `packaging/build_macos.py` is enforced by `tests/unit/test_packaging_manifest.py`). |
 | `repository` | string (HTTPS URL) | Yes | Official upstream repository (`"https://github.com/caru-ini/stack-diagram"`). |
 | `skill_path` | relative POSIX path | Yes | Subtree path containing `SKILL.md` inside the upstream repository (`"skills/stack-diagram"`). |
 | `scope` | string enum | Yes | `"authoring_host"` — executed only by external authoring LLM hosts, never by Haeryong binaries or daemon. |

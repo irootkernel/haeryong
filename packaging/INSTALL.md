@@ -82,9 +82,9 @@ Aquarium update bundle (`dev-setup-global`); installing and updating
 Standalone users can manually inspect or copy the bundled
 `skills/use-haeryong/SKILL.md` (checking its digest against `haeryong version
 --json` `skill_sha256`) and, optionally, install `stack-diagram` on their
-authoring host with `npx skills add caru-ini/stack-diagram` (its Python 3.9+,
-icon-fetch network, and optional Playwright/Chromium prerequisites run only on
-the authoring host, never inside Haeryong). Neither archive extraction nor
+authoring host with `npx skills add caru-ini/stack-diagram` (its Node.js/npm for
+`npx`, Python 3.9+, icon-fetch network, and optional Playwright/Chromium
+prerequisites run only on the authoring host, never inside Haeryong). Neither archive extraction nor
 `init`, `service install`, or `service start` ever modifies `~/.agents/skills/`
 or `~/.claude/skills/`.
 
