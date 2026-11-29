@@ -9,8 +9,7 @@ frontmatter remain authoritative. Follow the [execution protocol](../execution-p
 the [owner direction](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
 and the [requirements](../requirements.md#planned-companion-stack-diagram-authoring).
 
-The Epic and all three members remain planned; this dossier is no delivery or
-passed gate. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
+At initial registration the Epic and all three members were planned with no passed gate. Currently `EPIC-013` is `in_progress`: `TASK-013-01` delivers `use-haeryong` v1.3.0 and v1.3.0 doc synchronization ([Task01 evidence](../testing/companion-stack-diagram.md)), while `TASK-013-02` (`compatibility.json` `companion_skills`), `TASK-013-03` (packaging, isolated Reader verification and `make test`) and overall Epic closeout remain unexecuted. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
 retain their original qualifications. Execution rechecks that predecessor at its
 committed revision.
 

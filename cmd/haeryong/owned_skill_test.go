@@ -17,7 +17,7 @@ var _ = It("GSKILL01 actual CLI version binds the same single embedded portable 
 	descriptor, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
 	digest := sha256.Sum256(skills.Content())
-	Expect(value.Data["skill"]).To(Equal("1.2.0"))
+	Expect(value.Data["skill"]).To(Equal("1.3.0"))
 	Expect(value.Data["skill"]).To(Equal(descriptor.Version))
 	Expect(value.Data["skill_sha256"]).To(Equal(hex.EncodeToString(digest[:])))
 	Expect(value.Data["skill_sha256"]).To(Equal(descriptor.SHA256))

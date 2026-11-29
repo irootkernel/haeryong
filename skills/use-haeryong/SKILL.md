@@ -2,12 +2,13 @@
 name: use-haeryong
 description: Author, save, update, and publish source-grounded Haeryong plans, result reports, decision requests, investigations, and explanations as complete multi-page HTML/CSS/JS result directories through local drafting/import or optional managed generation.
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
+  companion_skills: "stack-diagram"
 ---
 
 # Use Haeryong
 
-Produce useful material for the reader's requested purpose, with complete files in the selected result directory. This is the one Haeryong-owned guidance source for compatible Aquarium, standalone and managed hosts. Discover the current host and Haeryong capabilities before choosing a workflow; capability availability and actual receipts govern what can be claimed. Default `features.ai == false` is the normal release configuration—no AI provider or Codex setup is required for local Plan/Report authoring, drafts, reading, review, or backup. Do not assume a global skill installation (`~/.agents/skills/`), an account, a CLI location, enabled AI, or a live daemon.
+Produce useful material for the reader's requested purpose, with complete files in the selected result directory. This is the one Haeryong-owned guidance source for compatible Aquarium, standalone and managed hosts. Discover the current host and Haeryong capabilities before choosing a workflow; capability availability and actual receipts govern what can be claimed. Default `features.ai == false` is the normal release configuration—no AI provider or Codex setup is required for local Plan/Report authoring, drafts, reading, review, or backup. When a `plan`, `result_report`, or other architecture-heavy document benefits from a system diagram, also check whether the external companion `stack-diagram` skill (`caru-ini/stack-diagram`) is installed in the authoring host. Do not assume a global skill installation (`~/.agents/skills/`), an installed companion skill, an account, a CLI location, enabled AI, or a live daemon.
 
 ## Discover and bind the request
 
@@ -21,13 +22,21 @@ Use these criteria to answer the actual request; choose a readable layout and us
 
 | Purpose | What the reader needs |
 | --- | --- |
-| `plan` | The goal and success observable, viable alternatives and why one is proposed, dependency/order, material risks and verification. Distinguish proposed work from approved or executed work. |
-| `result_report` | What actually changed and why, deviations from the exact plan, checks and their outcomes, failures, limits and remaining work. Identify the linked plan without rewriting its history; completed artifacts do not imply owner acceptance. |
+| `plan` | The goal and success observable, viable alternatives and why one is proposed, dependency/order, material risks and verification. Distinguish proposed work from approved or executed work. When system architecture, component boundaries, or data/control flows clarify the design, include a self-contained diagram via the companion `stack-diagram` skill when available (see Architecture diagrams with stack-diagram) with `proposed` labels. |
+| `result_report` | What actually changed and why, deviations from the exact plan, checks and their outcomes, failures, limits and remaining work. Identify the linked plan without rewriting its history; completed artifacts do not imply owner acceptance. When changed topology, component interactions, or verified flows help the reader, include a self-contained diagram via the companion `stack-diagram` skill when available (see Architecture diagrams with stack-diagram) with `observed` labels backed by inspected files or runs. |
 | `decision_request` | The concrete blocker, options and consequences, a supported recommendation and the exact owner choice needed. State what can proceed independently. A requested decision is neither a saved answer nor completed implementation. |
 | `investigation` | Observations and reproduction, evidence for plausible causes, what remains uncertain, and the next discriminating action. Separate a demonstrated cause from a hypothesis and unknown frequency from absence. |
 | `explanation` | The reader's concrete understanding question, the relevant mechanism or decision, an evidence-supported walkthrough and useful limitations. Use an interaction only when it helps answer that question. |
 
 Missing purpose remains unclassified in stored metadata; do not infer or backfill old classification. For a revision retain the selected base's purpose unless the request explicitly changes it. Keep a plan and its result report as separate logical documents/work bindings; revise each in place and connect relevant plans, reports and decision requests through inspected exact canonical references/backlinks.
+
+### Architecture diagrams with stack-diagram
+
+Use the externally installed companion `stack-diagram` skill (`caru-ini/stack-diagram`) when authoring `plan` and `result_report` (and optionally `explanation` or `investigation`) directories where system architecture, component boundaries, service topology, or data and control flows clarify the material. Skip it when a document has no meaningful structural topology.
+
+- Run `stack-diagram` in the authoring host's own environment using its own runtime tools. Place only the finished self-contained diagram HTML files (inlining fonts and logos for reliable rendering without external CDN dependence) and any optional rendered PNGs inside the Haeryong result directory as ordinary relative pages or assets (for example `diagrams/<name>.html`, linked or embedded via a relative `<iframe>` from the main page). Exclude temporary icon-fetch caches and scratch directories from the submitted result tree.
+- Keep Haeryong's source-grounded honesty taxonomy (`directly supported observation`, `qualified inference`, and `conceptual illustration`) inside diagrams. Label nodes, edges, or callouts locally as `proposed` (in a `plan`), `observed` (directly supported by inspected files or runs in a `result_report`), `qualified inference`, or `conceptual illustration`, and do not fabricate unverified runtime dependencies.
+- Never auto-install skills or modify `~/.agents/skills/` or agent-specific skill directories (such as `~/.claude/skills/`) from artifact authority. If `stack-diagram` or its authoring-host prerequisites are unavailable (including offline hosts and network-disabled `managed-generation` sandboxes), fall back cleanly to ordinary HTML, inline SVG, or structured prose and disclose the limitation without blocking delivery. In `managed-generation`, prefer inline SVG unless the companion works offline inside the supplied CWD, and keep all diagram output under the result directory.
 
 ## Choose the supported consumer
 

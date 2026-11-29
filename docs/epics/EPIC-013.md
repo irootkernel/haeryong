@@ -2,7 +2,7 @@
 id: "EPIC-013"
 type: "epic"
 title: "Companion stack-diagram authoring guidance and release metadata"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-010"]
 completion_requires: ["TASK-013-01","TASK-013-02","TASK-013-03"]
 ---
@@ -19,13 +19,9 @@ result directories, and publish machine-readable `companion_skills` release
 metadata so Aquarium (`dev-setup-global`) and standalone operators reliably
 discover and provision `stack-diagram` when adopting `haeryong v0.1.1`.
 
-This is an adopted implementation plan, not a delivered capability. All member
-assertions are unexecuted. Registration changes no runtime feature, owned-skill
-version (`use-haeryong` remains `1.2.0` until `TASK-013-01` delivers), packaging
-manifest, configuration schema or personal Review. AI remains off by default.
-Decision 5's no-global-edit and byte-identical bundling invariants remain
-unchanged; only the bundled skill version advances from `1.2.0` to `1.3.0` when
-`TASK-013-01` delivers.
+This is an adopted implementation plan, not a delivered capability. At registration, all member assertions were unexecuted, `use-haeryong` remained `1.2.0`, and packaging manifest, configuration schema and personal Review were unchanged. AI remains off by default. Decision 5's no-global-edit and byte-identical bundling invariants remain unchanged.
+
+**Current member checkpoint (`TASK-013-01`):** [TASK-013-01](../tasks/EPIC-013/TASK-013-01.md) upgrades `skills/use-haeryong/SKILL.md` to `1.3.0` (`metadata.companion_skills: "stack-diagram"`), aligns `GSKILL01`/`T011SK01` and synchronizes the six active version-bearing canonical docs ([Task01 evidence](../testing/companion-stack-diagram.md)). `TASK-013-02` (`compatibility.json` `companion_skills`), `TASK-013-03` (candidate packaging, isolated Reader rendering and `make test`) and overall Epic closeout remain unexecuted.
 
 ## Detailed SOT
 
@@ -192,9 +188,11 @@ so no canonical document remains stale at `1.2.0` after `TASK-013-01`.
 `## Release compatibility manifest` to [package contract](../contracts/package.md),
 updates [CHANGELOG](../../CHANGELOG.md) and adds the `companion_skills`
 descriptions across `INSTALL.md`, `README.md`, `ai-adapter.md`,
-`operator-guide.md`, `known-limitations.md` and `MANIFEST.md`. This
-registration does not make `use-haeryong` v1.3.0 or `companion_skills` current
-yet. Preserve the unchanged Revision 4 source and original acceptance text.
+`operator-guide.md`, `known-limitations.md` and `MANIFEST.md`. At initial
+registration neither `use-haeryong` v1.3.0 nor `companion_skills` was current;
+after `TASK-013-01`, `use-haeryong` v1.3.0 is current in source while
+`compatibility.json` `companion_skills` remains pending `TASK-013-02`. Preserve
+the unchanged Revision 4 source and original acceptance text.
 
 ## Exit gate
 

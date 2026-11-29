@@ -1,7 +1,7 @@
 # Purpose-aware Haeryong authoring examples
 
 The one active [owned guidance](../../skills/use-haeryong/SKILL.md) is version
-**1.2.0**. Its embedded descriptor, portable archive copy (bundled byte-identically
+**1.3.0** (`metadata.companion_skills: "stack-diagram"`). Its embedded descriptor, portable archive copy (bundled byte-identically
 into both macOS ARM64 release archives without modifying `~/.agents/skills/`),
 optional AI-ON private SHA-addressed materialization, and `haeryong version --json`
 identify the same exact bytes. Under the default AI-OFF release baseline
@@ -178,6 +178,18 @@ for every purpose. Preserve exact paths/bytes, represented empty directories
 and links. There is no compulsory `index.html`, author manifest, SDK,
 extension allowlist or artificial byte/count/depth cap. Optional metadata is
 separate; an arbitrary payload `manifest.json` remains an ordinary file.
+
+For architecture-heavy `plan` or `result_report` directories, an external
+authoring host with `caru-ini/stack-diagram` installed can generate a
+self-contained `diagrams/architecture.html` (inlining fonts and logos so it
+renders reliably without external CDN dependence) and link or embed it from the
+main page via a relative `<iframe>` (`<iframe src="diagrams/architecture.html">`),
+optionally keeping rendered PNGs beside it. Keep temporary icon-fetch caches
+and scratch directories outside the submitted result tree, label diagram claims
+locally as `proposed`, `observed`, `qualified inference` or `conceptual
+illustration`, and fall back to ordinary HTML, inline SVG or structured prose
+with an explicit note when `stack-diagram` is unavailable. Haeryong neither
+installs `stack-diagram` nor modifies `~/.agents/skills/`.
 
 A project-source claim needs inspected exact support. Prior explanations are
 context; later exact checking is `posthoc_verified`, never backdated original

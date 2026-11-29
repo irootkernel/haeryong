@@ -66,7 +66,7 @@ the entire version. Notes can keep a particular page, region and captured contex
 flag. Pinned references open the exact historical version and page. A revised directory gets its own immutable
 version. For profile-local editing without enabling AI, use the [authoring commands](../contracts/local-authoring.md) (`authoring open`, direct writes, `authoring submit`, `authoring release`), then open Library → **`초안`** (`features.drafts`) to preview, replace, reject or explicitly publish the complete draft. The current purpose is visible in the resulting version and filters.
 
-Both release archives include byte-identical `skills/use-haeryong/SKILL.md` (version `1.2.0`), matching `haeryong version --json` (`skill_sha256`). Aquarium-managed hosts receive skill updates through their separate Aquarium update bundle (`dev-setup-global`); standalone users can manually inspect or copy the bundled file and verify its SHA-256 digest against `skill_sha256`. Neither packaging nor CLI/daemon operations modify `~/.agents/skills/`.
+Both release archives include byte-identical `skills/use-haeryong/SKILL.md` (version `1.3.0`), matching `haeryong version --json` (`skill_sha256`). Aquarium-managed hosts receive skill updates through their separate Aquarium update bundle (`dev-setup-global`); standalone users can manually inspect or copy the bundled file and verify its SHA-256 digest against `skill_sha256`. Neither packaging nor CLI/daemon operations modify `~/.agents/skills/`.
 
 ## Connect privately with Tailscale
 

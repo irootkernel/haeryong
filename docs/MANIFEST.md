@@ -4,7 +4,7 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 257 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 258 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ This inventory covers 257 other files: all Markdown documents and Python documen
 | `changes/2026-10-11-opus-follow-up.md` | 8858 | `ce2c66f3ef2b495d5e80ec3ccee9396eeee6a09172fe0d3f59fb886bb91d1b18` |
 | `changes/2026-10-11-opus-review-reconciliation.md` | 12831 | `c9bc971dd8ccccc0c8149a8b7934c80503a7be489ff832a3f49b3732d67b7ee7` |
 | `contracts/README.md` | 5569 | `00d0a17fa66ee4dff10a0fe5f5d9b939995750148d750f479159def8ee0b5a45` |
-| `contracts/ai-adapter.md` | 50125 | `670f2ba4f815a8e9d48ce7eb9c3e0fa5701b696dc13858f6a392d6f77abc8ce3` |
+| `contracts/ai-adapter.md` | 50491 | `13a623ae0596fd0fd30def26bd10cb52c3c64a46b9a4d0a44ed3f5fd8fe16a8a` |
 | `contracts/authentication.md` | 28987 | `50bea4cc272c4e14c92117d5c974287a2ed29a29a516d2017ea29762781d2e00` |
 | `contracts/cli.md` | 70063 | `3eba03441a1377562ca850cfd87208239a0253c5ea2e3ce6430c3426e59755f1` |
 | `contracts/configuration.md` | 50480 | `327221575fbe413bed6aa0591bb301586fdfb4ccb048dbd6dd6c31bbb7068193` |
@@ -61,22 +61,22 @@ This inventory covers 257 other files: all Markdown documents and Python documen
 | `epics/EPIC-010.md` | 7695 | `d28a9c2199d281def3b515718b33dba33c52da963843ceca776e00dd317ce39a` |
 | `epics/EPIC-011.md` | 26308 | `e7bf9c9dd29e08027197fa87ed71140b341c3cec318f08b38cdcc63d819e88bc` |
 | `epics/EPIC-012.md` | 20549 | `04fe8415aad3dfdbd7f9cf2e2cbc95fa5253c09263bd1d3e1ecb8cd61a5ec62d` |
-| `epics/EPIC-013.md` | 14656 | `d9b40140835fbfe5414d014a9750b84c600d8e506f1350fb74c67f003d45bf24` |
+| `epics/EPIC-013.md` | 15184 | `add220cd2aad5f06c4fb7ce036a367abec47f637e521e5c4ec3553ca12e17ba5` |
 | `epics/EPIC-014.md` | 19856 | `8668018c7b9f7d7faea889aecc88b85eae8ebe90ab3afc41dc9524f50f2f2864` |
 | `epics/EPIC-015.md` | 11580 | `2bd11dd6cb8e943f32bb1b894a88c58ff0d1dedc19369de6184ea585307bec2c` |
 | `epics/README.md` | 4924 | `dc9b7cc8b8540927904cd97e9d7c1f98cbf66cdafb539789ae38e217cf1b7971` |
 | `examples/package-example.md` | 12479 | `01bcf8a022d02db4073d019407268b94d55a49e1f1687584704220f54b599e90` |
-| `examples/use-haeryong-skill.md` | 14332 | `0b0f1dabbf1704db8742029a0493fc2e196135c5032e42b27f332ed305173433` |
+| `examples/use-haeryong-skill.md` | 15205 | `fb01e937c5d95a4fd079f1c1070d3708370e4139e98c263cbb88f21009555540` |
 | `execution-protocol.md` | 15494 | `d8cab3e46e8c6861e840efbbdad80de9bc0bc0c76542c67314548a2ca3578271` |
 | `glossary.md` | 8311 | `67d60e7f03caa04681e618abcfb5518d05cf9c63b385aced1148235e34032b7b` |
 | `operations/backup-recovery.md` | 43461 | `66b0e60dfdfad0a149a19c36aa56958d143fb27f1323d7fedd1d6b20b800f76e` |
 | `operations/deployment.md` | 40188 | `92f309af0f5b430176423eb3ba15fdafd04de8f1c23229e15e4741a9f38f4480` |
-| `operations/known-limitations.md` | 8595 | `b1cd1c6771253f6909ed7d422e97e42c9d21eb34ec514695597cecbe94f467d3` |
+| `operations/known-limitations.md` | 8595 | `0ebdc7a2427f8371101bc9158c1f7d1adab8b6d402a9a792fff27173993dc50a` |
 | `operations/observability.md` | 11351 | `f94178cc9a4c6ec65280cdfa2652e692227fd61abd74b21615750889f3b900df` |
 | `operations/release-checklist.md` | 15172 | `e2e32f135cded7efedc22962b8b8c27960a450ff801622152ac303af45e81bfd` |
 | `operations/security.md` | 15836 | `7b36ccdc725ea499e2044ef1fa4bbd1c0de7fa9624e23a0770b952b59284710e` |
 | `references.md` | 12625 | `d410369697b93fcf53c70ce4c0b797671c7e783e4f10eb96309e121fb809a705` |
-| `requirements.md` | 23053 | `56f25b0bdf31b5be35053908718398b44cdb0cfc88d588e9deacbf3f8a3c06ec` |
+| `requirements.md` | 23156 | `2879f49e7c1a20599bc2469ad3419da22d26064ee9f30a3ea4cc2b58b5fc0ef2` |
 | `roadmap.md` | 35790 | `4ebb8655d338c5608d5dae1ac9b100f550ef2afee94d840571a6882331736fe8` |
 | `source-map.md` | 9900 | `4448ffb707363c7a221730b1e4dee9b58cf3946f51af38f232d8d39af39480fa` |
 | `sources/haeryong-concept-proposal-v4.md` | 85010 | `8f26fea2833cd3cc3312c1afadea74e042d1d895b079bfa1bdff9cc02cf563e5` |
@@ -153,7 +153,7 @@ This inventory covers 257 other files: all Markdown documents and Python documen
 | `tasks/EPIC-012/TASK-012-05.md` | 6051 | `f249673d3f224b2c5345cdcdf142e3b099e842ee6132e16646329f44220ec795` |
 | `tasks/EPIC-012/TASK-012-06.md` | 5054 | `5098d116bf3a4af396932504fed99ef72ee6a8f38d2da58eee5df5289d848037` |
 | `tasks/EPIC-012/TASK-012-07.md` | 3528 | `1dec5633a28733da932032a655cfff415d8b2e9496a8e0ab7865e1fd98cd532f` |
-| `tasks/EPIC-013/TASK-013-01.md` | 7296 | `861253d0d66f164c780d822d1a26f724d1e2ee5e7ff366f703a713cd2dfd6d9a` |
+| `tasks/EPIC-013/TASK-013-01.md` | 7443 | `4b984b512c28a9d7e8e8ab526ee8d2f446e6c2083e4aeb486d6562dd81c77c58` |
 | `tasks/EPIC-013/TASK-013-02.md` | 7809 | `a8e7ef23a5bb99e6f4ee0929bc20700db795e988cdbc32e4f1e48752c13b3ffd` |
 | `tasks/EPIC-013/TASK-013-03.md` | 7666 | `80ea2ae37f7166fc3e4abe6913033a1f1a16055e133b0b49f009582d15746e9e` |
 | `tasks/EPIC-014/TASK-014-01.md` | 5301 | `85ecc460589cf92a028ee486c407236b1befee09df23bf3d3f209aaf6f28f1dc` |
@@ -180,6 +180,7 @@ This inventory covers 257 other files: all Markdown documents and Python documen
 | `testing/backlinks.md` | 10935 | `5e9484b08bfb330ab86a54de8239328c3650e4d5e89030907db081381ee5b91b` |
 | `testing/backup-recovery.md` | 25172 | `f148942d3426179840c27c1abf62784ab8b7e58e28404d7ed28887bcb8a08408` |
 | `testing/bundle-validation.md` | 9654 | `4788e2b5d3791b1a36b0f0c3b82a1e9538c1efaa38339129c1678355eca1af2f` |
+| `testing/companion-stack-diagram.md` | 9108 | `22bbbf1835d389efda81bd64a1471a2d98942e5529c83263d96fb525e308b725` |
 | `testing/contract-cases.md` | 21971 | `f13f540ec0d7e088c7c8858f14d76af7c8b252ed4c560eb4b36b1868508a3ba1` |
 | `testing/contract-freeze.md` | 20707 | `8de4e1701a044078341ca7285cc54481a2f3218cb0bed7017b6ae601c608385b` |
 | `testing/contract-ui-actions.md` | 14017 | `c51b2a4e509b4e86a353c7f827f45383fbc93e0390e32d10e12a0b13e36db6c2` |
@@ -256,7 +257,7 @@ This inventory covers 257 other files: all Markdown documents and Python documen
 | `testing/viewer-spike.md` | 47123 | `6186a96aac963a91b3acbbb93fb4ac5aa5502740afe510a84f964a9ba3c37ef3` |
 | `todo/README.md` | 1757 | `428c62931932580609112f0c580ed5816b14e58ce48d050caa9c0f0bdc5e8947` |
 | `todo/TODO-EPIC-012-wiki-manager.md` | 8570 | `5fbf602bb34f2a644ddc17f25400fb12c588ccdd5091c02f45eee8946cdab3ce` |
-| `todo/TODO-EPIC-013-stack-diagram-authoring.md` | 9176 | `d45b451b3335d8f226dae72d8823bbb5579ffe2003245668abbda7eed8c59562` |
+| `todo/TODO-EPIC-013-stack-diagram-authoring.md` | 9529 | `98259a16da4b4a9c7a7c65986dc3e900cd234d0d636671eee66806a106da3d8e` |
 | `todo/TODO-EPIC-014-gul-cockpit.md` | 18700 | `86acbeeced862e1bb77532bdcd727d42afacf003a77671d35933ae42bbd61ff3` |
 | `ui/README.md` | 5532 | `d65dbcbe217e46508e5dd31d5656c582595818d52d3841971352a7b09df8d53e` |
 | `ui/design-system.md` | 9411 | `eead55180979178479d626ac469dc4ca9511d94d50e7643c1d199ace608d135d` |
@@ -264,4 +265,4 @@ This inventory covers 257 other files: all Markdown documents and Python documen
 | `ui/information-architecture.md` | 13143 | `d6e9b4699982b5b6f990783e5448fd16409332ebb9c173e00e4a9eec16a3cb38` |
 | `ui/screens.md` | 52722 | `1c19928e9faec04905a3075b375cce8829b7324cd2d4c36a7efc385554d252a6` |
 | `ui/wireframes.md` | 12086 | `45729558bb7f9670c036b3bb27a8e8976c64aa2ac54c7f6f2a7e88e04e2ac6d8` |
-| `user/operator-guide.md` | 13584 | `57f94e6bef8612b3dcc529000c1ee566bb26f69e0363b158604ca05f98ae2101` |
+| `user/operator-guide.md` | 13584 | `308cee5e071c7cbed5c2636ac6352d81447d6c2211a52dd27578b2e864f7445f` |

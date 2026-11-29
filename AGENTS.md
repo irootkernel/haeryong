@@ -846,11 +846,15 @@ upgrading `skills/use-haeryong/SKILL.md` to v1.3.0 with
 and aligned Aquarium/standalone release intake docs, and verifying candidate
 packaging and offline isolated Reader rendering; its
 [execution dossier](docs/todo/TODO-EPIC-013-stack-diagram-authoring.md) links
-the owners and handoff surfaces. Registration is planning only: no member has
-started, `use-haeryong` remains `1.2.0` until `TASK-013-01` delivers, Decision 5
-(`~/.agents/skills/` untouched by Haeryong) and the Node-free runtime remain
-intact, and AI stays off by default. Aquarium's repository owns registering `stack-diagram` in
-`tool-catalog.md` and `dev-setup-global`.
+the owners and handoff surfaces. At registration no member had started;
+`TASK-013-01` now advances `skills/use-haeryong/SKILL.md` to `1.3.0` and syncs
+the six active version-bearing docs ([Task01 evidence](docs/testing/companion-stack-diagram.md)),
+while `TASK-013-02` (`compatibility.json` `companion_skills`), `TASK-013-03`
+(packaging, Reader verification and `make test`) and overall Epic closeout
+remain pending. Decision 5 (`~/.agents/skills/` untouched by Haeryong) and the
+Node-free runtime remain intact, and AI stays off by default. Aquarium's
+repository owns registering `stack-diagram` in `tool-catalog.md` and
+`dev-setup-global`.
 
 ## EPIC-014 and EPIC-015 Gul cockpit (planned)
 

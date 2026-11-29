@@ -69,7 +69,7 @@ prereleases. macOS bundle version fields use the numeric part.
 ## Portable agent skill (`skills/use-haeryong/SKILL.md`)
 
 Both the headless and companion archives include byte-identical
-`skills/use-haeryong/SKILL.md` (version `1.2.0`), covered by `SHA256SUMS` and
+`skills/use-haeryong/SKILL.md` (version `1.3.0`), covered by `SHA256SUMS` and
 matching `haeryong version --json` (`skill` and `skill_sha256`) and
 `compatibility.json` (`bundled_skill`). Aquarium-managed environments receive
 skill updates through the separate Aquarium update bundle (`dev-setup-global`).

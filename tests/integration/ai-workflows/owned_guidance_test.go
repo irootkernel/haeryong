@@ -156,7 +156,7 @@ var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance 
 	w.open() // Actual current packaging materialization and normal store reopen.
 	current, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	Expect(current.Version).To(Equal("1.2.0"))
+	Expect(current.Version).To(Equal("1.3.0"))
 	Expect(current.SHA256).NotTo(Equal(oldSHA))
 	Expect(w.generation.Skill.SkillSHA).To(Equal(current.SHA256))
 	Expect(w.generation.Skill.SkillPath).NotTo(Equal(oldPath))
