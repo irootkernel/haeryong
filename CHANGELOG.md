@@ -2,6 +2,14 @@
 
 ## v0.1.1 - Unreleased
 
+### Added
+
+- Declare the optional `stack-diagram` (`caru-ini/stack-diagram`, `skills/stack-diagram`) authoring-host companion skill in `compatibility.json` (`companion_skills` under `haeryong-macos-distribution/v1`) without bundling external skill files or modifying `~/.agents/skills/` or `~/.claude/skills/`.
+
+### Changed
+
+- Upgrade the bundled `use-haeryong` skill to v1.3.0 (`metadata.companion_skills: "stack-diagram"`) with guidance for self-contained HTML architecture diagrams, evidence labels, and graceful fallback while keeping historical `1.0.0` job continuation intact.
+
 ## v0.1.0 - 2026-11-28
 
 ### Added

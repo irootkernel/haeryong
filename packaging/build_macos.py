@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build and inventory the matching macOS ARM64 headless and desktop packages."""
 import argparse
+import copy
 import gzip
 import hashlib
 import json
@@ -17,6 +18,66 @@ import tempfile
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "darwin-arm64"
 BUILD_PATHS = ("go.mod", "go.sum", "cmd", "internal", "desktop", "frontend", "skills", "packaging")
+COMPANION_SKILLS = (
+    {
+        "name": "stack-diagram",
+        "repository": "https://github.com/caru-ini/stack-diagram",
+        "skill_path": "skills/stack-diagram",
+        "scope": "authoring_host",
+        "used_by": "use-haeryong",
+        "optional": True,
+        "purposes": ["plan", "result_report"],
+        "optional_purposes": ["explanation", "investigation"],
+        "bundled": False,
+        "installed_by_haeryong": False,
+    },
+)
+
+
+def compatibility_manifest(
+    *,
+    artifact_metadata,
+    source_commit,
+    source_is_review_candidate,
+    wails_version,
+    node_version,
+    xcode_version,
+    headless_sha256,
+    companion_version,
+    companion_sha256,
+):
+    return {
+        "schema": "haeryong-macos-distribution/v1",
+        "artifact_metadata": copy.deepcopy(artifact_metadata),
+        "source_commit": source_commit,
+        "source_is_review_candidate": bool(source_is_review_candidate),
+        "wails": wails_version,
+        "node": node_version,
+        "xcode": list(xcode_version),
+        "build_tool_observation": "Node and Xcode versions describe this build host",
+        "supported_runtime": ["darwin/arm64"],
+        "ai_default_enabled": False,
+        "bundled_skill": {
+            "path": "skills/use-haeryong/SKILL.md",
+            "version": artifact_metadata["skill"],
+            "sha256": artifact_metadata["skill_sha256"],
+        },
+        "companion_skills": copy.deepcopy(list(COMPANION_SKILLS)),
+        "provider_limitations": [
+            "AI features are disabled by default (ai.enabled: false); Codex is optional and only required after opt-in",
+            "Codex support requires the recorded Darwin ARM64 version and binary SHA-256",
+            "Unpinned upgrades and other host targets have no provider qualification",
+        ],
+        "provider_binary_bundled": False,
+        "distribution_signing": "none",
+        "notarization": "not_performed",
+        "headless_sha256": headless_sha256,
+        "companion": {
+            "version": companion_version,
+            "sha256": companion_sha256,
+            "build_tags": ["production"],
+        },
+    }
 
 
 def command(args, *, cwd=ROOT, env=None):
@@ -202,29 +263,17 @@ def build(args):
         # The desktop package also ships the headless executable.
         if any(name in head_modules and head_modules[name][0] != value[0] for name, value in native_modules.items()):
             raise ValueError("desktop and headless packages have conflicting module pins")
-        compatibility = {
-            "schema": "haeryong-macos-distribution/v1", "artifact_metadata": actual,
-            "source_commit": revision, "source_is_review_candidate": args.candidate,
-            "wails": native_modules["github.com/wailsapp/wails/v3"][0],
-            "node": command(["node", "--version"]).decode().strip(),
-            "xcode": command(["/usr/bin/xcodebuild", "-version"]).decode().splitlines(),
-            "build_tool_observation": "Node and Xcode versions describe this build host",
-            "supported_runtime": ["darwin/arm64"],
-            "ai_default_enabled": False,
-            "bundled_skill": {
-                "path": "skills/use-haeryong/SKILL.md",
-                "version": actual["skill"],
-                "sha256": actual["skill_sha256"],
-            },
-            "provider_limitations": [
-                "AI features are disabled by default (ai.enabled: false); Codex is optional and only required after opt-in",
-                "Codex support requires the recorded Darwin ARM64 version and binary SHA-256",
-                "Unpinned upgrades and other host targets have no provider qualification",
-            ],
-            "provider_binary_bundled": False, "distribution_signing": "none", "notarization": "not_performed",
-            "headless_sha256": sha(headless / "haeryong"),
-            "companion": {"version": args.version, "sha256": sha(companion), "build_tags": ["production"]},
-        }
+        compatibility = compatibility_manifest(
+            artifact_metadata=actual,
+            source_commit=revision,
+            source_is_review_candidate=args.candidate,
+            wails_version=native_modules["github.com/wailsapp/wails/v3"][0],
+            node_version=command(["node", "--version"]).decode().strip(),
+            xcode_version=command(["/usr/bin/xcodebuild", "-version"]).decode().splitlines(),
+            headless_sha256=sha(headless / "haeryong"),
+            companion_version=args.version,
+            companion_sha256=sha(companion),
+        )
         if source_identity(args.candidate) != (revision, source):
             raise ValueError("source changed during packaging")
         artifacts = []

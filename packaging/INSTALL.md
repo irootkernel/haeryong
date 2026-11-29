@@ -71,12 +71,22 @@ prereleases. macOS bundle version fields use the numeric part.
 Both the headless and companion archives include byte-identical
 `skills/use-haeryong/SKILL.md` (version `1.3.0`), covered by `SHA256SUMS` and
 matching `haeryong version --json` (`skill` and `skill_sha256`) and
-`compatibility.json` (`bundled_skill`). Aquarium-managed environments receive
-skill updates through the separate Aquarium update bundle (`dev-setup-global`).
+`compatibility.json` (`bundled_skill`). `compatibility.json` also declares the
+optional authoring-host companion skill `stack-diagram`
+(`https://github.com/caru-ini/stack-diagram`, `skills/stack-diagram`) in its
+additive `companion_skills` array (`bundled: false`, `installed_by_haeryong:
+false`). Aquarium-managed environments receive `use-haeryong` updates through the separate
+Aquarium update bundle (`dev-setup-global`); installing and updating
+`stack-diagram` on Aquarium-managed hosts also belongs to Aquarium's
+`dev-setup-global`, registered separately in the external Aquarium repository.
 Standalone users can manually inspect or copy the bundled
-`skills/use-haeryong/SKILL.md` and check its digest against `haeryong version
---json` `skill_sha256`. Neither archive extraction nor `init`, `service
-install`, or `service start` ever modifies `~/.agents/skills/`.
+`skills/use-haeryong/SKILL.md` (checking its digest against `haeryong version
+--json` `skill_sha256`) and, optionally, install `stack-diagram` on their
+authoring host with `npx skills add caru-ini/stack-diagram` (its Python 3.9+,
+icon-fetch network, and optional Playwright/Chromium prerequisites run only on
+the authoring host, never inside Haeryong). Neither archive extraction nor
+`init`, `service install`, or `service start` ever modifies `~/.agents/skills/`
+or `~/.claude/skills/`.
 
 ## Optional AI features (off by default)
 

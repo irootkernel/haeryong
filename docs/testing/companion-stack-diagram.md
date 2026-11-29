@@ -9,7 +9,7 @@ This record tracks task-level implementation evidence for `TASK-013-01` and `TAS
 ## TASK-013-01: Owned skill v1.3.0 and v1.3.0 documentation sync
 
 - **Task:** [TASK-013-01](../tasks/EPIC-013/TASK-013-01.md)
-- **Implementation status:** `done` (delegated member acceptance pending commit)
+- **Implementation status:** `done` (committed on `main` as `8a0b5568abbab24bf438089c9c8cb701b54fb786`)
 - **Evidence status:** `pass` for Task01 focused Go, dependency, and documentation checks
 - **Reviewed candidate tree:** `cc5b9596382f56e47224d59ad3b433e312a4a354` (pre-settlement static technical review); local settlement delta applied and re-verified on the final staged candidate
 - **Implementer / independent reviewer:** Epic-handler coordinator / independent three-perspective static technical review plus continuous read-only Epic Evaluator
@@ -43,3 +43,41 @@ Excluded scope preserved: no edits to `packaging/build_macos.py`, `docs/contract
 - `CHANGELOG.md` is intentionally unchanged in `TASK-013-01` (`intentional no-note`) per Task01 exclusions; `TASK-013-02` adds the `v0.1.1 - Unreleased` entry alongside `compatibility.json` `companion_skills`.
 - Limits: Task01 covers focused Go `-race` checks, `go vet ./...`, dependency invariance, and documentation integrity only. `make test`, `compatibility.json` `companion_skills`, macOS candidate packaging, isolated Reader rendering, and external `stack-diagram` checks belong to `TASK-013-02` and `TASK-013-03`.
 - Next ordered member: [TASK-013-02](../tasks/EPIC-013/TASK-013-02.md).
+
+## TASK-013-02: Release compatibility manifest, unit tests, and intake docs
+
+- **Task:** [TASK-013-02](../tasks/EPIC-013/TASK-013-02.md)
+- **Source baseline:** `8a0b5568abbab24bf438089c9c8cb701b54fb786`
+- **Implementation status:** `done` (delegated member acceptance pending commit)
+- **Evidence status:** `pass` for Task02 unit, upstream verification, and documentation checks
+- **Reviewed candidate tree:** `b97ddba956592f23e795dc35c101fb4e512b9790` (pre-settlement static technical review); local settlement delta applied and re-verified on the final staged candidate
+- **Implementer / independent reviewer:** Epic-handler coordinator / independent three-perspective static technical review plus continuous read-only Epic Evaluator
+- **Verified upstream `caru-ini/stack-diagram` commit:** `1b375941783ff0b1503b91afa079cdf59a966523` (`2026-11-24T05:22:26Z`, `main`, read-only GitHub API inspection of `commits/main`, `skills/stack-diagram/SKILL.md`, and `README.md` confirming MIT license and SIL OFL 1.1 bundled fonts declared in `SKILL.md` frontmatter, repository `https://github.com/caru-ini/stack-diagram`, standalone install command `npx skills add caru-ini/stack-diagram` in `README.md`, stdlib Python 3.9+ scripts `fetch_icons.py`/`build.py` plus optional Playwright + Chromium for `render_png.py`, and self-contained HTML output with inlined fonts and logos from `assets/template.html`).
+
+### Actual outcome
+
+Refactored `packaging/build_macos.py` to extract the pure `COMPANION_SKILLS` tuple and `compatibility_manifest(...)` helper used by `build()`, emitting the strictly additive `companion_skills` array under `"schema": "haeryong-macos-distribution/v1"` (`stack-diagram`, `https://github.com/caru-ini/stack-diagram`, `skills/stack-diagram`, `authoring_host`, `use-haeryong`, `optional: true`, `purposes: ["plan", "result_report"]`, `optional_purposes: ["explanation", "investigation"]`, `bundled: false`, `installed_by_haeryong: false`) without bundling any external `stack-diagram` files or adding `packaging/__init__.py`. Added deterministic Python unit tests in `tests/unit/test_packaging_manifest.py` (`pytestmark = pytest.mark.unit`, loading `packaging/build_macos.py` via `importlib.util.spec_from_file_location`), enrolled in `make test-unit`. Added `## Release compatibility manifest` to `docs/contracts/package.md` cross-linked from `docs/contracts/ai-adapter.md`, and aligned `CHANGELOG.md` (`## v0.1.1 - Unreleased`), `TESTING.md`, `packaging/INSTALL.md`, `README.md`, `docs/user/operator-guide.md`, `docs/operations/known-limitations.md`, and `docs/MANIFEST.md`.
+
+Excluded scope preserved: no full macOS archive build (`TASK-013-03`), no runtime skill installer, no changes to `haeryong version --json`, no edits to the external Aquarium repository, and no release tagging or publication.
+
+### Case evidence
+
+| Case | Fixture or target | Expected observable | Command or procedure | Actual result | Evidence location |
+| --- | --- | --- | --- | --- | --- |
+| `T-013-02-01` | `tests/unit/test_packaging_manifest.py`, `packaging/build_macos.py`, `skills/use-haeryong/SKILL.md` | Unit test passes under `make test-unit` without `packaging/__init__.py`; asserts literal `metadata.version == "1.3.0"`, `metadata.companion_skills` matching `companion_skills[].name`, `"schema": "haeryong-macos-distribution/v1"`, faithful `bundled_skill` copy, and exact `companion_skills` fields | `make test-unit` (via Gaori `test-unit`) | `pass` (verified under full `make test-unit`) | [test_packaging_manifest.py](../../tests/unit/test_packaging_manifest.py), [build_macos.py](../../packaging/build_macos.py) |
+| `T-013-02-02` | Upstream `caru-ini/stack-diagram`, `docs/contracts/package.md`, and derived intake/test docs | Upstream commit `1b375941783ff0b1503b91afa079cdf59a966523` verified; `docs/contracts/package.md` owns canonical schema and precedence; `CHANGELOG.md`, `TESTING.md`, `packaging/INSTALL.md`, `README.md`, `docs/contracts/ai-adapter.md`, `docs/user/operator-guide.md`, and `docs/operations/known-limitations.md` agree with it and with Decision 5 | Read-only GitHub API check of `caru-ini/stack-diagram` `main`, `skills/stack-diagram/SKILL.md`, and `README.md`, plus direct cross-document inspection | `pass` | [package.md](../contracts/package.md#release-compatibility-manifest), [CHANGELOG.md](../../CHANGELOG.md) |
+| `T-013-02-03` | All canonical docs and `docs/MANIFEST.md` | `validate_docs.py` exits `0` with zero issues, exact `docs/MANIFEST.md` coverage, and clean `git diff --check -- docs` | `.venv/bin/python -B docs/testing/validate_docs.py --manifest > docs/MANIFEST.md`, `validate_docs.py` (via Gaori `docs-integrity`), `git diff --check -- docs` | `pass` | [MANIFEST.md](../MANIFEST.md) |
+| `T-013-02-04` | `docs/testing/test_validate_docs.py` | Documentation validator test suite passes with zero regressions | `HAERYONG_DOCS_TEST_TMP_ROOT=<scratch> .venv/bin/python -B -m pytest docs/testing/test_validate_docs.py` | `pass` | [test_validate_docs.py](test_validate_docs.py) |
+
+### Contract, state and recovery effects
+
+- Strictly additive `companion_skills` array in `compatibility.json` under `"schema": "haeryong-macos-distribution/v1"`. Existing consumers ignoring unknown keys stay compatible; `haeryong version --json` retains its flat `map[string]string` envelope.
+- Zero SQLite schema, Go binary, daemon endpoint, or AI default-off changes. No `packaging/__init__.py` created.
+- Release notes: `CHANGELOG.md` updated under `## v0.1.1 - Unreleased` (`entry`).
+
+### Review and handoff
+
+- Independent static technical review (ordinal 1) evaluated isolated staged tree `b97ddba956592f23e795dc35c101fb4e512b9790` across Code/Tests, Requirements/Contracts, and Verification/Exclusions perspectives. It confirmed static satisfaction of `T-013-02-01`, `T-013-02-03`, historical `T-013-02-04`, and all exclusion boundaries, and reported one Medium documentation-accuracy finding (`M1`: operator docs phrased Aquarium delivery of `stack-diagram` as current delivery rather than external Aquarium `dev-setup-global` ownership) plus five Low findings (`L1` `CHANGELOG.md` omitting `~/.claude/skills/`, `L2` unmarked partial JSON excerpt in `docs/contracts/package.md`, `L3` missing `bundled_skill` field table in `docs/contracts/package.md`, `L4` unit test not locking the full 17-key manifest set, and `L5` missing `Implementer / independent reviewer` metadata line in this record).
+- Local settlement resolved `M1` (`local-verified-fix`), `L1`, `L2`, `L3`, and `L5` (`low-self-evident-fix`), and `L4` (`low-bounded-fix`, locking the full 17-key `compatibility_manifest` dict and aligning synthetic `artifact_metadata` keys with `cmd/haeryong/version.go`), then re-verified `tests/unit/test_packaging_manifest.py`, full `make test-unit` (via Gaori `test-unit`), `validate_docs.py` (via Gaori `docs-integrity`), `pytest docs/testing/test_validate_docs.py`, and `git diff --check -- docs` on the final staged candidate. The static technical review predates the locally verified settlement delta.
+- Limits: Task02 covers deterministic unit checks (`make test-unit`), upstream metadata verification, and documentation integrity only. Full macOS ARM64 candidate packaging, isolated Reader rendering, real `stack-diagram` authoring observation, and complete canonical `make test` belong to `TASK-013-03`.
+- Next ordered member: [TASK-013-03](../tasks/EPIC-013/TASK-013-03.md).

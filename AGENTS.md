@@ -835,7 +835,7 @@ Real-provider calls, a Dolgorae installation and service startup each need
 their own scoped authorization. Dolgorae's repository owns its implementation
 and schedule.
 
-## EPIC-013 companion stack-diagram authoring guidance and release metadata (planned)
+## EPIC-013 companion stack-diagram authoring guidance and release metadata (in progress)
 
 The [2026-11-29 owner amendment](docs/decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
 registers [EPIC-013](docs/epics/EPIC-013.md) and three planned Tasks after
@@ -847,11 +847,16 @@ and aligned Aquarium/standalone release intake docs, and verifying candidate
 packaging and offline isolated Reader rendering; its
 [execution dossier](docs/todo/TODO-EPIC-013-stack-diagram-authoring.md) links
 the owners and handoff surfaces. At registration no member had started;
-`TASK-013-01` now advances `skills/use-haeryong/SKILL.md` to `1.3.0` and syncs
-the six active version-bearing docs ([Task01 evidence](docs/testing/companion-stack-diagram.md)),
-while `TASK-013-02` (`compatibility.json` `companion_skills`), `TASK-013-03`
-(packaging, Reader verification and `make test`) and overall Epic closeout
-remain pending. Decision 5 (`~/.agents/skills/` untouched by Haeryong) and the
+`TASK-013-01` (`8a0b556`) delivered `skills/use-haeryong/SKILL.md` v1.3.0 and
+v1.3.0 doc synchronization, and `TASK-013-02` adds the pure
+`compatibility_manifest(...)` helper with strictly additive `companion_skills`
+in `packaging/build_macos.py`, unit tests in
+`tests/unit/test_packaging_manifest.py`, the canonical schema in
+`docs/contracts/package.md`, and synchronized `CHANGELOG.md`, `TESTING.md`, and
+operator/packaging docs ([Task01–02 evidence](docs/testing/companion-stack-diagram.md)),
+while `TASK-013-03` (packaging, Reader verification, and `make test`) and
+overall Epic closeout remain pending. Decision 5 (`~/.agents/skills/` untouched
+by Haeryong) and the
 Node-free runtime remain intact, and AI stays off by default. Aquarium's
 repository owns registering `stack-diagram` in `tool-catalog.md` and
 `dev-setup-global`.

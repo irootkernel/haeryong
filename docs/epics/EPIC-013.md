@@ -21,7 +21,7 @@ discover and provision `stack-diagram` when adopting `haeryong v0.1.1`.
 
 This is an adopted implementation plan, not a delivered capability. At registration, all member assertions were unexecuted, `use-haeryong` remained `1.2.0`, and packaging manifest, configuration schema and personal Review were unchanged. AI remains off by default. Decision 5's no-global-edit and byte-identical bundling invariants remain unchanged.
 
-**Current member checkpoint (`TASK-013-01`):** [TASK-013-01](../tasks/EPIC-013/TASK-013-01.md) upgrades `skills/use-haeryong/SKILL.md` to `1.3.0` (`metadata.companion_skills: "stack-diagram"`), aligns `GSKILL01`/`T011SK01` and synchronizes the six active version-bearing canonical docs ([Task01 evidence](../testing/companion-stack-diagram.md)). `TASK-013-02` (`compatibility.json` `companion_skills`), `TASK-013-03` (candidate packaging, isolated Reader rendering and `make test`) and overall Epic closeout remain unexecuted.
+**Current member checkpoint (`TASK-013-02`):** [TASK-013-01](../tasks/EPIC-013/TASK-013-01.md) (`8a0b5568abbab24bf438089c9c8cb701b54fb786`) upgraded `skills/use-haeryong/SKILL.md` to `1.3.0` and synchronized the six active version-bearing docs. [TASK-013-02](../tasks/EPIC-013/TASK-013-02.md) adds the pure `compatibility_manifest(...)` helper with strictly additive `companion_skills` in `packaging/build_macos.py`, unit tests in `tests/unit/test_packaging_manifest.py`, the canonical manifest schema in [docs/contracts/package.md](../contracts/package.md#release-compatibility-manifest), and synchronized `CHANGELOG.md`, `TESTING.md`, and operator/packaging docs ([Task01–02 evidence](../testing/companion-stack-diagram.md)). `TASK-013-03` (candidate packaging, isolated Reader rendering, and `make test`) and overall Epic closeout remain unexecuted.
 
 ## Detailed SOT
 
@@ -188,11 +188,7 @@ so no canonical document remains stale at `1.2.0` after `TASK-013-01`.
 `## Release compatibility manifest` to [package contract](../contracts/package.md),
 updates [CHANGELOG](../../CHANGELOG.md) and adds the `companion_skills`
 descriptions across `INSTALL.md`, `README.md`, `ai-adapter.md`,
-`operator-guide.md`, `known-limitations.md` and `MANIFEST.md`. At initial
-registration neither `use-haeryong` v1.3.0 nor `companion_skills` was current;
-after `TASK-013-01`, `use-haeryong` v1.3.0 is current in source while
-`compatibility.json` `companion_skills` remains pending `TASK-013-02`. Preserve
-the unchanged Revision 4 source and original acceptance text.
+`operator-guide.md`, `known-limitations.md` and `MANIFEST.md`. At initial registration neither `use-haeryong` v1.3.0 nor `companion_skills` was current; after `TASK-013-01` and `TASK-013-02`, both `use-haeryong` v1.3.0 and `compatibility.json` `companion_skills` are current in source, while candidate packaging, isolated Reader verification, `make test`, and overall Epic closeout remain pending `TASK-013-03`. Preserve the unchanged Revision 4 source and original acceptance text.
 
 ## Exit gate
 

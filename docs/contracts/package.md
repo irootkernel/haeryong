@@ -209,3 +209,68 @@ legitimate unresolved authored references keep their distinct semantics.
 ## Document purpose metadata (TASK-011-01)
 
 Optional supplied metadata accepts `document.purpose` with one of `plan`, `result_report`, `decision_request`, `investigation` or `explanation`. New omitted metadata is unclassified; an ordinary revision inherits its selected base unless explicitly changed. This is separate from transport upload purpose and personal Review. The service captures `document.project_name_snapshot` at first accepted import/generation admission; authors cannot supply that server-owned field. Exact historical versions retain their own values after rename. See [implementation and evidence](../testing/document-purpose.md).
+
+## Release compatibility manifest
+
+Each macOS ARM64 release archive (`haeryong-<version>-darwin-arm64.tar.gz` and `haeryong-companion-<version>-darwin-arm64.tar.gz`) includes a package-root `compatibility.json` built by [packaging/build_macos.py](../../packaging/build_macos.py) under `"schema": "haeryong-macos-distribution/v1"` and covered by `SHA256SUMS`.
+
+`compatibility.json` declares both `bundled_skill` (the archive's byte-identical copy of `skills/use-haeryong/SKILL.md`, matching `haeryong version --json` `skill` and `skill_sha256`) and the strictly additive top-level `companion_skills` array. Existing consumers ignoring unknown keys stay compatible; an absent `companion_skills` key means no companion skills are declared. `haeryong version --json` retains its flat `map[string]string` envelope.
+
+Authority precedence across release intake surfaces:
+
+1. `compatibility.json` is the canonical machine-readable surface for `companion_skills`.
+2. `skills/use-haeryong/SKILL.md` frontmatter (`metadata.companion_skills`), `CHANGELOG.md`, and operator/packaging docs (`packaging/INSTALL.md`, `README.md`, `docs/contracts/ai-adapter.md`, `docs/user/operator-guide.md`, `docs/operations/known-limitations.md`) are derived surfaces kept consistent with `compatibility.json`.
+
+Upstream commit/version pinning for companion skills belongs to downstream global-tool catalogs (such as Aquarium's `tool-catalog.md`), so `compatibility.json` omits a mutable upstream commit pin instead of freezing a stale pin inside immutable release archives.
+
+`bundled_skill` object fields:
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `path` | relative POSIX path | Yes | Archive-relative path of the bundled skill (`"skills/use-haeryong/SKILL.md"`). |
+| `version` | string | Yes | Exact bundled skill version matching `haeryong version --json` `skill` (currently `"1.3.0"`). |
+| `sha256` | string (hex SHA-256) | Yes | Lowercase SHA-256 digest of the bundled `SKILL.md` bytes, matching `haeryong version --json` `skill_sha256` and `SHA256SUMS`. |
+
+`companion_skills[]` entry fields:
+
+| Field | Type | Required | Rule |
+| --- | --- | --- | --- |
+| `name` | string | Yes | Canonical Agent Skill identifier (`"stack-diagram"`), matching `SKILL.md` `metadata.companion_skills`. |
+| `repository` | string (HTTPS URL) | Yes | Official upstream repository (`"https://github.com/caru-ini/stack-diagram"`). |
+| `skill_path` | relative POSIX path | Yes | Subtree path containing `SKILL.md` inside the upstream repository (`"skills/stack-diagram"`). |
+| `scope` | string enum | Yes | `"authoring_host"` — executed only by external authoring LLM hosts, never by Haeryong binaries or daemon. |
+| `used_by` | string | Yes | Owning Haeryong skill referencing this companion (`"use-haeryong"`). |
+| `optional` | boolean | Yes | `true` — absence falls back gracefully without blocking authoring or Haeryong startup. |
+| `purposes` | string[] | Yes | Primary `document_purpose` values where the companion is recommended (`["plan", "result_report"]`). |
+| `optional_purposes` | string[] | No | Additional `document_purpose` values where the companion may be used (`["explanation", "investigation"]`). |
+| `bundled` | boolean | Yes | `false` — Haeryong release archives bundle no external companion skill files. |
+| `installed_by_haeryong` | boolean | Yes | `false` — archive extraction, CLI, and daemon never install companion skills or modify `~/.agents/skills/` or `~/.claude/skills/`. |
+
+Excerpt; other `haeryong-macos-distribution/v1` fields (`artifact_metadata`, `source_commit`, `source_is_review_candidate`, `wails`, `node`, `xcode`, `build_tool_observation`, `supported_runtime`, `ai_default_enabled`, `provider_limitations`, `provider_binary_bundled`, `distribution_signing`, `notarization`, `headless_sha256`, `companion`) are omitted:
+
+```json
+{
+  "schema": "haeryong-macos-distribution/v1",
+  "bundled_skill": {
+    "path": "skills/use-haeryong/SKILL.md",
+    "version": "1.3.0",
+    "sha256": "<skill_sha256>"
+  },
+  "companion_skills": [
+    {
+      "name": "stack-diagram",
+      "repository": "https://github.com/caru-ini/stack-diagram",
+      "skill_path": "skills/stack-diagram",
+      "scope": "authoring_host",
+      "used_by": "use-haeryong",
+      "optional": true,
+      "purposes": ["plan", "result_report"],
+      "optional_purposes": ["explanation", "investigation"],
+      "bundled": false,
+      "installed_by_haeryong": false
+    }
+  ]
+}
+```
+
+See [AI adapter contract](ai-adapter.md#skill-packaging-and-workflows) and [package instructions](../../packaging/INSTALL.md#portable-agent-skill-skillsuse-haeryongskillmd) for host execution and installation boundaries.
