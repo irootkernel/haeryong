@@ -7,9 +7,10 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [EPIC-013 companion stack-diagram authoring](TODO-EPIC-013-stack-diagram-authoring.md): temporary execution integration map; sole consumer EPIC-013.
 - [EPIC-012 wiki manager](TODO-EPIC-012-wiki-manager.md): temporary execution integration map; sole consumer EPIC-012.
 - [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
+
+[EPIC-013 Canonical Outcomes](../epics/EPIC-013.md#canonical-outcomes) retain the promoted companion-skill authoring, compatibility-manifest, and external Aquarium handoff map after Master overall acceptance and approved sole-consumer retirement.
 
 [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes) retain the promoted release integration map after Master overall acceptance and approved sole-consumer retirement.
 

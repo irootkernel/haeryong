@@ -835,36 +835,34 @@ Real-provider calls, a Dolgorae installation and service startup each need
 their own scoped authorization. Dolgorae's repository owns its implementation
 and schedule.
 
-## EPIC-013 companion stack-diagram authoring guidance and release metadata (in progress)
+## EPIC-013 companion stack-diagram authoring guidance and release metadata (completed)
 
 The [2026-11-29 owner amendment](docs/decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
-registers [EPIC-013](docs/epics/EPIC-013.md) and three planned Tasks after
-completed EPIC-010 and ahead of EPIC-012 for the `v0.1.1` cycle. The Epic owns
-upgrading `skills/use-haeryong/SKILL.md` to v1.3.0 with
-`caru-ini/stack-diagram` authoring guidance, declaring machine-readable
-`companion_skills` metadata in `packaging/build_macos.py` (`compatibility.json`)
-and aligned Aquarium/standalone release intake docs, and verifying candidate
-packaging and offline isolated Reader rendering; its
-[execution dossier](docs/todo/TODO-EPIC-013-stack-diagram-authoring.md) links
-the owners and handoff surfaces. At registration no member had started;
-`TASK-013-01` (`8a0b556`) delivered `skills/use-haeryong/SKILL.md` v1.3.0 and
-v1.3.0 doc synchronization, `TASK-013-02` (`051f631`) delivered the pure
+adopted [EPIC-013](docs/epics/EPIC-013.md#canonical-outcomes) after completed
+EPIC-010 and ahead of EPIC-014 and EPIC-012 (`EPIC-010 -> EPIC-013 -> EPIC-014 ->
+EPIC-012 -> EPIC-015`) for the `v0.1.1` cycle. `TASK-013-01` (`8a0b556`, refined
+in `496b649`) delivered `skills/use-haeryong/SKILL.md` v1.3.0 (`117f6ccf...`,
+including interactive `$aquarium:dev-setup-global` install guidance and
+non-blocking inline SVG / locally pre-rendered Mermaid·PlantUML fallbacks) and
+v1.3.0 doc synchronization; `TASK-013-02` (`051f631`) delivered the pure
 `compatibility_manifest(...)` helper with strictly additive `companion_skills`
 in `packaging/build_macos.py`, unit tests in
 `tests/unit/test_packaging_manifest.py`, the canonical schema in
 `docs/contracts/package.md`, and synchronized `CHANGELOG.md`, `TESTING.md`, and
-operator/packaging docs ([Task01–02 evidence](docs/testing/companion-stack-diagram.md)),
-and `TASK-013-03` (`fd6b67d`) added opt-in `--companion-diagram-only` in
+operator/packaging docs ([Task01–02 evidence](docs/testing/companion-stack-diagram.md));
+and `TASK-013-03` (`fd6b67d`) plus whole-Epic validation remediation (`256e7aa`)
+and post-refinement checks (`496b649`) added opt-in `--companion-diagram-only` in
 `internal/adapters/http/auth/browser/check_reader.py` and verified candidate
-`0.1.1-rc.1` packaging, isolated Reader rendering (synthetic, real
+`0.1.1-rc.1` packaging, isolated Reader rendering (synthetic, scoped non-LLM real
 `stack-diagram`, and fallback), and the full canonical `make test` gate
 ([assembled gate record](docs/testing/epic-013-companion-skill-gate.md)).
-Whole-Epic validation confirmation and Master overall acceptance remain pending before
-`EPIC-013` closeout. Decision 5 (`~/.agents/skills/` untouched
-by Haeryong) and the
+Whole-Epic validation passed and Master overall acceptance closed `EPIC-013`,
+promoting the retired sole-consumer dossier's durable map to
+[Canonical Outcomes](docs/epics/EPIC-013.md#canonical-outcomes). Decision 5
+(`~/.agents/skills/` and `~/.claude/skills/` untouched by Haeryong) and the
 Node-free runtime remain intact, and AI stays off by default. Aquarium's
 repository owns registering `stack-diagram` in `tool-catalog.md` and
-`dev-setup-global`.
+`dev-setup-global` after `v0.1.1` release.
 
 ## EPIC-014 and EPIC-015 Gul cockpit (planned)
 
