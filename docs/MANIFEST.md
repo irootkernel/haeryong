@@ -180,7 +180,7 @@ This inventory covers 259 other files: all Markdown documents and Python documen
 | `testing/backlinks.md` | 10935 | `5e9484b08bfb330ab86a54de8239328c3650e4d5e89030907db081381ee5b91b` |
 | `testing/backup-recovery.md` | 25172 | `f148942d3426179840c27c1abf62784ab8b7e58e28404d7ed28887bcb8a08408` |
 | `testing/bundle-validation.md` | 9654 | `4788e2b5d3791b1a36b0f0c3b82a1e9538c1efaa38339129c1678355eca1af2f` |
-| `testing/companion-stack-diagram.md` | 16664 | `445db983f1acfac0cb8c1065865cf060501aa67913a146082451836d856d8f97` |
+| `testing/companion-stack-diagram.md` | 17026 | `96ec9b163915916629e4686207c9e5361c1b02bde1e064fe11926976992c7c2a` |
 | `testing/contract-cases.md` | 21971 | `f13f540ec0d7e088c7c8858f14d76af7c8b252ed4c560eb4b36b1868508a3ba1` |
 | `testing/contract-freeze.md` | 20707 | `8de4e1701a044078341ca7285cc54481a2f3218cb0bed7017b6ae601c608385b` |
 | `testing/contract-ui-actions.md` | 14017 | `c51b2a4e509b4e86a353c7f827f45383fbc93e0390e32d10e12a0b13e36db6c2` |
@@ -196,7 +196,7 @@ This inventory covers 259 other files: all Markdown documents and Python documen
 | `testing/epic-008-maintenance-gate.md` | 9633 | `ca3c021410ab75e617692d1142779e824e6b324e16cf5d4dd197d1dd2127fa96` |
 | `testing/epic-010-release-gate.md` | 32825 | `da64386b7881a333bf8ee83405abbfcbefd4e733df9ea09c04cff08011b156e1` |
 | `testing/epic-011-authoring-gate.md` | 9447 | `226ad070c0907020858df512d6ef0f515e59be09406d005a8b35e2d4554d12ea` |
-| `testing/epic-013-companion-skill-gate.md` | 24149 | `e9d5f0cdad84cadf10acf5fc9efe1d03b90fff0660abcdc52291816290ff7254` |
+| `testing/epic-013-companion-skill-gate.md` | 24665 | `5d7fedfff2eeabf59a390df3fc241748e65a70d56848dc8fbad08de7e7be3e4d` |
 | `testing/epic-harmony-verification-profile.md` | 9698 | `03e984c60e4a341bac1183f9269220f0bbc78c5a50eb4da4b1c10f94544e609a` |
 | `testing/evidence-presentation.md` | 18554 | `83d514c7fba43c1a1a48291eea12ec9558d896cd9442d78ff3ec0bf729b48aec` |
 | `testing/finding-decisions.md` | 20294 | `74f37a325be246e0aae020fb1f86c0ada2a35dd1598335233367a18491a38d4f` |
