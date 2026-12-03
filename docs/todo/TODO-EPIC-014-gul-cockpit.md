@@ -189,7 +189,7 @@ before acting. An open Master question is recorded and not decided here.
 | R1-17 | `content_origins` is one flat set. Publish typed local, upstream and remote bindings, so a shell builds its frame and form policy from the delivery origin of the session, and state how a mapping change invalidates a selection. | TASK-014-03 | None |
 | R1-18, R2-18, R3-07 | Renewal sets a fresh deadline without checking the old one, and stream progress extends the lease, so a delivery can outlive a principal whose end signal was lost. Define the deadline check on renewal, retrieval and streaming, renewal only by the principal that opened the session, and the order against an in-flight open. | TASK-014-03 | None |
 | R1-19 | The contract digest has no byte rule for a machine contract made of several files, and does not say whether the manifest and the error table are covered by the pinned identity. | TASK-014-01 | None |
-| R2-07 | `ai.enabled` is not the permission for remote AI spending, and neither plan says where that permission is recorded. | TASK-014-01, with Gul's E21-T1 | Record it in Haeryong's manifest remote marking, or in a Gul-side toggle |
+| R2-07 | `ai.enabled` is not the permission for remote AI spending, and neither plan says where that permission is recorded. | TASK-014-01, with Gul's E21-T1 | Answered by Spec item 13, see below |
 | R3-09, R1-32 | A successful owner read can carry a host path, for example in the configuration view. Publish field sensitivity for successful responses so that Gul keeps such fields on the Mac. | TASK-014-01 | None |
 | R3-10 | `SERVICE_RECOVERING` is returned both as retryable and as not retryable today. One static table row cannot equal both bodies while no existing response changes. Inventory the code, status and retry combinations by branch and reconcile them before publishing the table. | TASK-014-01 | None |
 | R3-15, R2-12, R1-10 | The interim paired bearer is a full owner credential. Nothing records its revocation and local removal when Gul moves to the socket, or forbids falling back to it after a socket failure. | TASK-014-02, with Gul's E21-T1 | None |
@@ -197,6 +197,14 @@ before acting. An open Master question is recorded and not decided here.
 | R2-04 | Parity for retirement needs one record tied to the Gul release, the screen build digest and the capabilities observed. Gul's E32-T2 parity preflight and the TASK-015-05 record are inputs to it, not that record. | TASK-015-01 | None |
 | R3-22 | Remote renderer delivery is gated today by `network.remote_enabled` and `network.external_base_url`, which are private-proxy settings that EPIC-015 removes. Name the setting that authorizes remote delivery afterwards, preserve the owner's exposure choice in migration, and observe a mapped remote render with renewal and an unmapped fallback on the migrated profile. | TASK-015-02 and TASK-015-04; TASK-014-03 adds no new dependency on those settings | None |
 | R2-05, R3-05 | TASK-015-03 hands the screen source to a receiving Gul revision, and no Gul Task owns receiving it. | TASK-015-03; Gul's E32-T1 records the answer before TASK-015-03 starts | Name the receiving Gul Task, or record a deferred obligation |
+
+### TASK-014-01 resolutions
+
+- R1-19 uses the [single-file schema byte rule and separate manifest pin](../contracts/schema-registry.md#aquarium-native-envelope-and-digest).
+- R2-07 uses [Master's Mac-local default-off permission](../decisions.md#owner-amendment-2026-12-03-gul-interface-revision-and-cockpit-policy)
+  and the provider cost/capability markers. The [Gul E21 handoff](../epics/EPIC-014.md#gul-e21-router-handoff) owns enforcement.
+- R3-09 and R1-32 use [explicit operation-level sensitivity allowlists](../testing/cockpit-operation-contract.md#response-sensitivity).
+- R3-10 uses the [native error branch audit and one conservative static row per code](../contracts/schema-registry.md#r3-10-error-branch-audit).
 
 ## Verification and downstream handoff
 

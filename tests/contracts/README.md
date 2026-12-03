@@ -313,3 +313,18 @@ APIv1 and the manifest digest domain remain unchanged, and `manifest.json`
 refreshes only the changed `schema.json` and `test_provider_contracts.py` byte
 counts and SHA256 digests. The 112 executed pure contract cases remain separate
 from runtime SQLite/dispatcher, E2E, browser and native Wails verification.
+
+## Cockpit operation contract (TASK-014-01)
+
+These three selected vectors extend the existing fixture digest domain.
+`schema.json` retains its registered bytes. Gul's separate R1-19 schema pin
+uses the raw single-file digest, and the operation manifest pin covers the
+manifest's exact bytes including `errors[]`. The
+[cockpit evidence](../../docs/testing/cockpit-operation-contract.md) records
+route, policy and envelope scope.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| [`operation-manifest.json`](operation-manifest.json) | 71396 | `7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c` |
+| [`response-sensitivity.json`](response-sensitivity.json) | 34237 | `7f9af552220102cef914fb0c393eb5e7b09d0e454e10e517b68c7ab6ce357592` |
+| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 24951 | `82af3f4ba02f9fb79a0dd8cb5b06fa56823e420ad709218fe32fd0fbcedb2e2d` |

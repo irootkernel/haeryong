@@ -1,0 +1,831 @@
+{
+  "schema": "haeryong.response-sensitivity/v1",
+  "unlisted": "deny",
+  "read_projections": [
+    {
+      "id": "get-annotations-id",
+      "mode": "projected-json",
+      "allow_fields": ["annotation_id", "document_id", "body", "selected_text", "created_at", "updated_at", "deleted_at", "revision", "etag", "action", "has_body_ref", "anchor.version_id", "anchor.region_id", "anchor.page_query", "anchor.page_fragment", "anchor.page_path", "original_anchor.version_id", "original_anchor.region_id", "original_anchor.page_query", "original_anchor.page_fragment", "original_anchor.page_path", "resolution.status", "resolution.reason"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-annotations-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-annotations-id-body",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type"],
+      "named_content": "exact-saved-note"
+    },
+    {
+      "id": "head-annotations-id-body",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-annotations-id-context",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type"],
+      "named_content": "exact-saved-note-context"
+    },
+    {
+      "id": "head-annotations-id-context",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-annotations-id-history",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].annotation_id", "items[].document_id", "items[].body", "items[].selected_text", "items[].created_at", "items[].updated_at", "items[].deleted_at", "items[].revision", "items[].etag", "items[].action", "items[].has_body_ref", "items[].anchor.version_id", "items[].anchor.region_id", "items[].anchor.page_query", "items[].anchor.page_fragment", "items[].anchor.page_path", "items[].original_anchor.version_id", "items[].original_anchor.region_id", "items[].original_anchor.page_query", "items[].original_anchor.page_fragment", "items[].original_anchor.page_path", "items[].resolution.status", "items[].resolution.reason"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-annotations-id-history",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-answers-id",
+      "mode": "projected-json",
+      "allow_fields": ["answer_id", "question_id", "state", "created_at", "citations[].availability", "citations[].bytes_origin", "citations[].observed_at", "citations[].verified_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-answers-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-answers-id-body",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type"],
+      "named_content": "exact-saved-answer"
+    },
+    {
+      "id": "head-answers-id-body",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-answers-id-citations-index-source",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type", "ETag"],
+      "named_content": "exact-authorized-citation"
+    },
+    {
+      "id": "head-answers-id-citations-index-source",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-capabilities",
+      "mode": "projected-json",
+      "allow_fields": ["library_id", "api_version", "runtime_generation", "stream_epoch", "unfiled_project_id", "features.ai", "features.drafts", "features.provider", "features.generation", "features.questions", "features.scans", "features.scheduler", "features.management_overlays", "features.document_purpose", "features.purpose_discovery", "features.resumable_uploads", "features.atomic_import", "features.cursor_files", "features.streamed_files", "features.byte_ranges", "features.source_verification", "features.html_js_v1", "features.multi_page_loader", "features.renderer", "features.preview", "features.search", "features.references", "features.backlinks", "features.review", "features.annotations", "features.revisit", "features.lifecycle", "features.purge", "features.backup"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-capabilities-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-contexts-id",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type", "ETag"],
+      "named_content": "exact-authorized-context"
+    },
+    {
+      "id": "library-documents",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].document_id", "items[].project_id", "items[].title", "items[].lifecycle", "items[].latest_version_id", "items[].revision", "items[].updated_at", "items[].document_purpose", "items[].project_name_snapshot", "items[].purpose_version_id", "items[].review_state", "items[].revisit", "items[].reviewed_at", "items[].last_reviewed_version_id", "items[].updated_since_review", "items[].continue_review_version_id", "items[].etag"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-documents-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "library-document",
+      "mode": "projected-json",
+      "allow_fields": ["document_id", "project_id", "title", "lifecycle", "latest_version_id", "revision", "updated_at", "document_purpose", "project_name_snapshot", "purpose_version_id", "review_state", "revisit", "reviewed_at", "last_reviewed_version_id", "updated_since_review", "continue_review_version_id", "etag"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-document-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-revisit",
+      "mode": "projected-json",
+      "allow_fields": ["document_id", "exists", "revision", "etag", "required_precondition", "value.flag"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-revisit-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-versions",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].version_id", "items[].document_id", "items[].sequence", "items[].base_version_id", "items[].title_snapshot", "items[].viewer_profile", "items[].source_basis", "items[].payload_sha256", "items[].manifest_sha256", "items[].supplied_metadata_sha256", "items[].document_purpose", "items[].project_name_snapshot", "items[].etag", "items[].default_page"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-versions-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-drafts",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].draft_id", "items[].project_id", "items[].document_id", "items[].base_version_id", "items[].state", "items[].revision", "items[].etag", "items[].created_at", "items[].updated_at", "items[].candidate_origin"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-drafts",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-drafts-id",
+      "mode": "projected-json",
+      "allow_fields": ["draft_id", "project_id", "document_id", "base_version_id", "state", "revision", "etag", "created_at", "updated_at", "candidate_origin"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-drafts-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-drafts-id-file",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type", "ETag", "Content-Range", "Accept-Ranges", "Last-Modified", "Repr-Digest", "Content-Digest"],
+      "named_content": "exact-draft-revision-file"
+    },
+    {
+      "id": "head-drafts-id-file",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag", "Content-Range", "Accept-Ranges", "Last-Modified", "Repr-Digest"]
+    },
+    {
+      "id": "get-drafts-id-files",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].path", "items[].kind", "items[].byte_size", "items[].bytes_sha256", "items[].media_type", "items[].preview", "items[].etag"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-drafts-id-files",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-drafts-id-history",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].draft_id", "items[].revision", "items[].state", "items[].created_at", "items[].candidate_origin"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-drafts-id-history",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "events",
+      "mode": "projected-events",
+      "allow_fields": ["library_id", "stream_epoch", "sequence", "type", "resource.type", "resource.id", "revision", "head", "next_cursor", "reason", "resume_cursor", "items[].library_id", "items[].stream_epoch", "items[].sequence", "items[].type", "items[].resource.type", "items[].resource.id", "items[].revision", "resync.type", "resync.reason", "resync.stream_epoch", "resync.head", "resync.resume_cursor"],
+      "allow_headers": ["Content-Type"]
+    },
+    {
+      "id": "get-jobs",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].job_id", "items[].kind", "items[].state", "items[].revision", "items[].created_at", "items[].updated_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "get-jobs-id",
+      "mode": "projected-json",
+      "allow_fields": ["job_id", "kind", "state", "revision", "created_at", "updated_at"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-jobs-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-jobs-id-findings",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].finding_id", "items[].kind", "items[].state", "items[].revision", "items[].etag", "items[].created_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-jobs-id-findings",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-jobs-id-items",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].ordinal", "items[].availability", "items[].state", "items[].unit_kind", "items[].version_id", "items[].page_path", "items[].region_id", "items[].reason", "items[].finding_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-jobs-id-items",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-jobs-id-maintenance-report",
+      "mode": "projected-json",
+      "allow_fields": ["job_id", "snapshot_basis.kind", "snapshot_basis.as_of", "snapshot_basis.run_revision", "snapshot_basis.metric_known.drafts", "snapshot_basis.metric_known.affected_reviewed_versions", "snapshot_basis.metric_known.provider_attempts", "snapshot_basis.metric_known.usage", "etag"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-jobs-id-maintenance-report",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-jobs-id-members",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].ordinal", "items[].availability", "items[].project_id", "items[].document_id", "items[].version_id", "items[].exclusion_reason", "items[].materialized_units", "items[].required_units", "items[].enumeration_state"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-jobs-id-members",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-lifecycle-plans-id",
+      "mode": "projected-json",
+      "allow_fields": ["plan_id", "operation", "document_id", "state", "from_lifecycle", "to_lifecycle", "expected_revision", "config_revision", "expires_at", "impact.version", "impact.incoming", "impact.incoming_edges", "impact.referring_documents", "impact.annotation", "impact.review", "impact.revisit", "next_cursor"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-lifecycle-plans-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "operation-outcome",
+      "mode": "projected-json",
+      "allow_fields": ["operation_id", "state", "original_status", "job_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-projects",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].project_id", "items[].name", "items[].lifecycle", "items[].revision", "items[].permissions_revision", "items[].updated_at", "items[].etag"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-projects-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-projects-id-source-reads",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].read_id", "items[].capture_id", "items[].source_id", "items[].availability", "items[].capture_availability", "items[].read_state", "items[].bytes_origin", "items[].bytes_sha256", "items[].byte_size", "items[].retention_mode", "items[].reason", "items[].location.path"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-projects-id-source-reads",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-projects-id-sources",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].source_id", "items[].kind", "items[].repo_id", "items[].retention_mode", "items[].provider_ids[]", "items[].last_observed_revision", "items[].last_observed_at", "items[].last_availability", "items[].last_observation_reason"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-projects-id-sources",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-questions-id",
+      "mode": "projected-json",
+      "allow_fields": ["question_id", "project_id", "document_id", "version_id", "job_id", "job_state", "latest_answer_id", "created_at", "page_path", "region_id", "source_mode", "target_set_id", "answers.next_cursor", "answers.items[].answer_id", "answers.items[].question_id", "answers.items[].state", "answers.items[].created_at", "answers.items[].citations[].availability", "answers.items[].citations[].bytes_origin", "answers.items[].citations[].observed_at", "answers.items[].citations[].verified_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-questions-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-questions-id-answers",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].answer_id", "items[].question_id", "items[].state", "items[].created_at", "items[].citations[].availability", "items[].citations[].bytes_origin", "items[].citations[].observed_at", "items[].citations[].verified_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-questions-id-answers",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-questions-id-context",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type"],
+      "named_content": "exact-saved-question-context"
+    },
+    {
+      "id": "head-questions-id-context",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-questions-id-text",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type"],
+      "named_content": "exact-saved-question"
+    },
+    {
+      "id": "head-questions-id-text",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-retention-audit",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].audit_id", "items[].job_id", "items[].run_config_revision", "items[].category", "items[].target_kind", "items[].target_id", "items[].outcome", "items[].reason", "items[].created_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-retention-audit",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-retention-eligibility",
+      "mode": "projected-json",
+      "allow_fields": ["status.available", "status.auto_purge_enabled", "status.owner_confirmed", "status.config_revision", "status.paused", "status.protected_trees_count", "protected_trees.policy", "protected_trees.total_count", "protected_trees.classes[].class", "protected_trees.classes[].policy", "protected_trees.classes[].count", "categories[].category", "categories[].finite", "categories[].authorized"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-retention-eligibility",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "library-search",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].kind", "items[].project_id", "items[].document_id", "items[].version_id", "items[].sequence", "items[].title", "items[].lifecycle", "items[].region_id", "items[].source_id", "items[].anchor_state", "items[].body_state", "items[].snippet", "items[].document_purpose", "items[].project_name_snapshot", "items[].match_fields[]", "items[].page_path", "index.state", "index.versions_total", "index.versions_complete", "index.files_total", "index.files_discovered", "index.html_total", "index.html_complete", "index.html_pending", "index.html_failed", "index.unsupported_bodies", "index.discovery_complete", "index.limitations[]", "index.reasons[].code", "index.reasons[].version_count", "query.text", "query.normalized", "query.mode", "filters.document_purpose", "filters.project_id", "filters.lifecycle", "filters.versions", "filters.kind", "total_matches"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-search-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-source-captures-id",
+      "mode": "projected-json",
+      "allow_fields": ["capture_id", "project_id", "state", "captured_at", "target_set_id", "complete", "reason", "next_cursor", "items[].read_id", "items[].capture_id", "items[].source_id", "items[].availability", "items[].capture_availability", "items[].read_state", "items[].bytes_origin", "items[].bytes_sha256", "items[].byte_size", "items[].retention_mode", "items[].reason", "items[].location.path"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-source-captures-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-source-captures-id-diff",
+      "mode": "projected-json",
+      "allow_fields": ["left_capture_id", "right_capture_id", "next_cursor", "changes[].source_id", "changes[].location.path", "changes[].before.availability", "changes[].before.bytes_sha256", "changes[].after.availability", "changes[].after.bytes_sha256"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-source-captures-id-diff",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-source-captures-id-reads",
+      "mode": "projected-json",
+      "allow_fields": ["capture_id", "project_id", "state", "captured_at", "target_set_id", "complete", "reason", "next_cursor", "items[].read_id", "items[].capture_id", "items[].source_id", "items[].availability", "items[].capture_availability", "items[].read_state", "items[].bytes_origin", "items[].bytes_sha256", "items[].byte_size", "items[].retention_mode", "items[].reason", "items[].location.path"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-source-captures-id-reads",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-source-reads-id",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type", "ETag"],
+      "named_content": "exact-authorized-source-read"
+    },
+    {
+      "id": "head-source-reads-id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-status",
+      "mode": "projected-json",
+      "allow_fields": ["state", "ready", "control_ready", "storage.state", "storage.ready"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-status-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-trash",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].document_id", "items[].project_id", "items[].title", "items[].lifecycle", "items[].revision", "items[].latest_version_id", "items[].previous_lifecycle", "items[].trashed_at", "items[].purge_eligible_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-trash",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "library-version",
+      "mode": "projected-json",
+      "allow_fields": ["version_id", "document_id", "sequence", "base_version_id", "title_snapshot", "viewer_profile", "source_basis", "payload_sha256", "manifest_sha256", "supplied_metadata_sha256", "document_purpose", "project_name_snapshot", "etag", "default_page"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-version-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-annotations",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].annotation_id", "items[].document_id", "items[].body", "items[].selected_text", "items[].created_at", "items[].updated_at", "items[].deleted_at", "items[].revision", "items[].etag", "items[].action", "items[].has_body_ref", "items[].anchor.version_id", "items[].anchor.region_id", "items[].anchor.page_query", "items[].anchor.page_fragment", "items[].anchor.page_path", "items[].original_anchor.version_id", "items[].original_anchor.region_id", "items[].original_anchor.page_query", "items[].original_anchor.page_fragment", "items[].original_anchor.page_path", "items[].resolution.status", "items[].resolution.reason"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-annotations-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-assessments",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].assessment_id", "items[].version_id", "items[].scope.kind", "items[].scope.page_path", "items[].scope.region_id", "items[].target_set_id", "items[].state", "applicable.source_intent", "applicable.target_set_id", "applicable.captured_at", "applicable.scope.kind", "applicable.scope.page_path", "applicable.scope.region_id", "applicable.status", "applicable.coverage.coverage_set_id", "applicable.coverage.unit_kind", "applicable.coverage.eligible", "applicable.coverage.assessed", "applicable.coverage.complete", "applicable.assessed_at", "applicable.reassessment_required"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-assessments",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-assessments-coverage",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].kind", "items[].page_path", "items[].region_id", "items[].outcome", "items[].reason", "items[].discrepancy", "items[].assessment_id", "items[].target_set_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-assessments-coverage",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-backlinks",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].edge_id", "items[].reference_id", "items[].relation", "items[].label", "items[].from.document_id", "items[].from.version_id", "items[].from.page_path", "items[].from.region_id", "items[].target.document_id", "items[].target.version_id", "items[].target.page_path", "items[].target.region_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-backlinks",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "library-file",
+      "mode": "named-content-or-projected-json",
+      "allow_fields": ["path", "kind", "byte_size", "bytes_sha256", "media_type", "preview", "etag"],
+      "allow_headers": ["Content-Type", "ETag", "Content-Range", "Accept-Ranges", "Last-Modified", "Repr-Digest", "Content-Digest", "Haeryong-Requested-Path", "Haeryong-Resolved-Path"],
+      "named_content": "exact-version-file"
+    },
+    {
+      "id": "library-file-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag", "Content-Range", "Accept-Ranges", "Last-Modified", "Repr-Digest"]
+    },
+    {
+      "id": "library-files",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].path", "items[].kind", "items[].byte_size", "items[].bytes_sha256", "items[].media_type", "items[].preview", "items[].etag"],
+      "allow_headers": []
+    },
+    {
+      "id": "library-files-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-metadata",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type", "ETag", "Content-Range", "Accept-Ranges", "Last-Modified", "Repr-Digest", "Content-Digest"],
+      "named_content": "exact-version-metadata"
+    },
+    {
+      "id": "head-versions-id-metadata",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag", "Content-Range", "Accept-Ranges", "Last-Modified", "Repr-Digest"]
+    },
+    {
+      "id": "get-versions-id-package",
+      "mode": "named-content",
+      "allow_fields": [],
+      "allow_headers": ["Content-Type"],
+      "named_content": "exact-version-directory"
+    },
+    {
+      "id": "head-versions-id-package",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-page-position",
+      "mode": "projected-json",
+      "allow_fields": ["exists", "revision", "etag", "required_precondition", "value.page_query", "value.page_fragment", "value.position.anchor", "value.position.ratio"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-versions-id-page-position",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-versions-id-questions",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].question_id", "items[].project_id", "items[].document_id", "items[].version_id", "items[].job_id", "items[].job_state", "items[].latest_answer_id", "items[].created_at", "items[].page_path", "items[].region_id", "items[].source_mode", "items[].target_set_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-questions",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-reader-preference",
+      "mode": "projected-json",
+      "allow_fields": ["exists", "revision", "etag", "required_precondition", "value.default_page"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-versions-id-reader-preference",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-versions-id-reading-position",
+      "mode": "projected-json",
+      "allow_fields": ["exists", "revision", "etag", "required_precondition", "value.page_path", "value.page_query", "value.page_fragment", "value.first_opened_at", "value.last_opened_at"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "head-versions-id-reading-position",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-versions-id-references",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].reference_id", "items[].kind", "items[].state", "items[].source.page_path", "items[].source.region_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-references",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-references-resolve",
+      "mode": "projected-json",
+      "allow_fields": ["reference_id", "kind", "state", "target.project_id", "target.document_id", "target.version_id", "target.page_path", "target.region_id"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-references-resolve",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-related",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].overlay_id", "items[].kind", "items[].state", "items[].revision", "items[].etag"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-related",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-render-bootstrap",
+      "mode": "projected-json",
+      "allow_fields": ["version_id", "viewer_profile", "default_page", "selected_page", "requested_page", "navigation_path", "renderer_available", "renderer_unavailable_reason"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-render-bootstrap",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "library-review",
+      "mode": "projected-json",
+      "allow_fields": ["exists", "revision", "etag", "required_precondition", "version_id", "value.state", "value.reviewed_at"],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "library-review-head",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": ["ETag"]
+    },
+    {
+      "id": "get-versions-id-review-history",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].version_id", "items[].revision", "items[].state", "items[].action", "items[].reviewed_at", "items[].created_at"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-review-history",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-source-evidence",
+      "mode": "projected-json",
+      "allow_fields": ["version_id", "evidence_id", "authored.capture_status", "availability", "bytes_origin", "reason", "service_verification.verification_id", "service_verification.outcome", "service_verification.checked_at", "service_verification.verified_at", "service_verification.reason", "excerpt.bytes_sha256"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-source-evidence",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-source-evidence-verifications",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].verification_id", "items[].outcome", "items[].checked_at", "items[].verified_at", "items[].reason"],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-source-evidence-evidence_id",
+      "mode": "projected-json",
+      "allow_fields": ["version_id", "evidence_id", "authored.capture_status", "availability", "bytes_origin", "reason", "service_verification.verification_id", "service_verification.outcome", "service_verification.checked_at", "service_verification.verified_at", "service_verification.reason", "excerpt.bytes_sha256"],
+      "allow_headers": []
+    },
+    {
+      "id": "head-versions-id-source-evidence-evidence_id",
+      "mode": "headers-only",
+      "allow_fields": [],
+      "allow_headers": []
+    },
+    {
+      "id": "get-versions-id-source-evidence-evidence_id-verifications",
+      "mode": "projected-json",
+      "allow_fields": ["next_cursor", "items[].verification_id", "items[].outcome", "items[].checked_at", "items[].verified_at", "items[].reason"],
+      "allow_headers": []
+    }
+  ],
+  "mac_only": [
+    {
+      "path": "/api/v1/configuration",
+      "fields": [
+        "data.configuration",
+        "data.configuration.output_destination",
+        "data.configuration.network.external_base_url",
+        "data.configuration.network.listener",
+        "data.configuration.network.renderer_mappings[].upstream",
+        "data.configuration.sources[].root_path",
+        "data.configuration.backup.destination",
+        "data.configuration.projects.<project_id>.output_destination",
+        "data.configuration.sources[].output_destination",
+        "data.configuration.projects.<project_id>.sources[].root_path"
+      ]
+    },
+    {
+      "path": "/api/v1/status",
+      "fields": [
+        "listener"
+      ]
+    },
+    {
+      "path": "/api/v1/operations/{operation_id}",
+      "fields": [
+        "result_metadata",
+        "result_ref"
+      ]
+    },
+    {
+      "path": "*",
+      "fields": [
+        "error.details.principal_id",
+        "error.message",
+        "error.details"
+      ]
+    },
+    {
+      "path": "/api/v1/versions/{id}/source-evidence",
+      "fields": [
+        "source",
+        "excerpt.data_base64"
+      ]
+    },
+    {
+      "path": "/api/v1/versions/{id}/source-evidence/{evidence_id}",
+      "fields": [
+        "source",
+        "excerpt.data_base64"
+      ]
+    }
+  ],
+  "remote_error_fields": [
+    "code",
+    "class",
+    "retryable"
+  ]
+}

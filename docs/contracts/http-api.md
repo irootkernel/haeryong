@@ -37,115 +37,176 @@ One loopback listener and an optional private HTTPS proxy use the same per-devic
 
 The registry owns workflow scope names, including project.read, version.read, source.read, package.export, context.write, import.publish, generation.request, draft.write, draft.publish, scan.request, job.read and job.cancel. A listed scope is always limited to the captured project/resource/job set and current policy. The application derives the needed subset from the owner's requested workflow and remembered selections; it is not a new interactive grant step. The server allocates a stable workflow_binding_id/principal_id independent of credentials and mutable selections. Owner-authenticated local CLI/IPC, exposed by auth grant create/revoke and reusable by the trusted workflow launcher, issues/rotates/revokes credentials for that binding; no remote issuance route is required. Owner-only actions remain unavailable to workflow credentials. First local bootstrap acts as the library owner only for its documented enrollment/recovery flow; an arbitrary local peer or polling secret is not that principal.
 
+The [planned cockpit socket credential](authentication.md#planned-cockpit-socket-credential)
+is the single same-UID exception to the local-peer rule. The existing TCP,
+Origin and forwarded-header rules apply to the current listener. See
+[the native envelope and digest](schema-registry.md#aquarium-native-envelope-and-digest)
+for the planned describe declaration.
+
 ## Endpoint catalog
 
-In the last column, `K` means a required Idempotency-Key; `N` means a named natural/single-use identity; `O` means optional key for a repeatable preview/validation; `-` is read-only. The operation matrix below defines exceptions. A mutable item returned in any list carries its own ETag.
+Each method in a `GET/HEAD` cell denotes a distinct operation. Paths include
+the full API prefix. Query names shown here are separate from path templates.
+The route descriptions below the catalog give the request and response details.
+Retry identities are defined in the [retry matrix](#preconditions-receipts-and-retry-matrix).
 
-| Method and path | Principal / precondition | Result and semantics | Retry identity |
-| --- | --- | --- | --- |
-| GET /health/live | public, no metadata | Minimal liveness only | - |
-| GET /capabilities | authenticated | Library/API identity, runtime_generation, stream_epoch, implemented html_js_v1/multi-page loader, streaming/resumable transfers, `features.ai` (default `false`), decoupled `features.drafts` (`true`), `features.scheduler` (`true` only when `ai.enabled: true` and wired) and actual preview support; no secrets or artificial package/count ceilings | - |
-| GET /status | owner | Redacted service, provider (`enabled`, `available`, `reason: "ai_disabled"\|"feature_not_ready"\|"status_not_observed"`), backup and retention status, closed `scheduler` status (`available: false, paused: false, reason: "ai_disabled"\|"feature_not_ready"` when AI or scheduler is off; `{available: true, paused: boolean, reason: "recovery_hold_pending_review"\|null, last_checked_at, next_due_at, schedules, recent_coalesced, unchecked_windows}` when enabled), staging byte/count summary and pending-upload link, available actions and actionable unavailable reason | - |
-| POST /auth/pairings | bounded unauthenticated browser flow | Pending ID, display code and memory-held one-time polling secret | N |
-| GET /auth/pairings | owner or first local bootstrap | Bounded pending queue with IDs, requesting origin, creation/expiry and untrusted device labels; no polling secrets | - |
-| POST /auth/pairings/{id}/poll | polling secret in body, configured browser origin | pending/approved/rejected/expired; one approved redemption issues a revocable device bearer for the selected remembered/memory-only storage | N |
-| POST /auth/pairings/{id}/approve | first local bootstrap or existing owner session + pairing If-Match | Body {code,origin}; verify exact comparison code and requesting device/origin; approve only that request | K |
-| POST /auth/pairings/{id}/reject | first local bootstrap or existing owner session + pairing If-Match | Body {code,origin}; reject an unredeemed pending/approved request; polling returns rejected and issues no bearer | K |
-| GET /session | authenticated | Owner/device/session identity, nullable expiry and current credential scope; no bearer secret echoed | - |
-| DELETE /session | current authenticated session | Revoke current session and streams; clear its remembered client credential | N |
-| GET /sessions | owner | Revocable device/session list, no raw secrets | - |
-| DELETE /sessions/{id} | owner | Revoke exact device/session and protected streams | N |
-| GET /projects | scoped authenticated | Visible registered projects | - |
-| POST /projects | owner | Register logical identity; source/disclosure choices are explicit remembered configuration | K |
-| GET /projects/{id}/sources | approved project visibility | Logical source identities, exact revisions, retention/disclosure policy and current availability; no arbitrary root paths | - |
-| GET /documents | scoped authenticated | Filtered, paginated list with exact version/review/freshness/lifecycle summaries from registry | - |
-| GET /documents/{id} | scoped authenticated | Metadata, latest published pointer, summary and allowed actions | - |
-| GET /documents/{id}/versions | scoped authenticated | Immutable identities, source basis and review per version | - |
-| GET /versions/{id} | scoped authenticated | Normalized metadata summary, immutable manifest/inventory references, actual source basis, default page and personal-state links; no requirement to inline the full directory | - |
-| POST /uploads | owner or exact scope-by-purpose authority from import workflow | Create bound result/context/body/metadata staging; the canonical purpose/target table governs draft-only versus publication preparation | K |
-| GET /uploads | owner | Cursor pending-upload discovery, including uploads whose originating workflow credential is gone; state/unadopted filters and actual bytes/activity/target/reuse/pins | - |
-| GET /uploads/{id} | owner or originating workflow principal, with current target scope | Confirmed staging state/checkpoints, reusable/unavailable_reason and cursor-linked entry/pin progress; no publication | - |
-| GET /uploads/{id}/pins | same current upload authority | Cursor pin/adoption references and reasons preventing reclamation, without secret material | - |
-| GET /uploads/{id}/entries | same current upload authority | Cursor entry identity/kind and accepted progress; no whole-inventory requirement | - |
-| GET /uploads/{id}/ranges | same current upload authority | Cursor accepted byte ranges for exact paths, optionally filtered by path, bound to the confirmed checkpoint | - |
-| PUT /uploads/{id}/entries?path={path}&kind={kind} | owner or originating workflow principal, with current purpose/target scope | Stream regular-file bytes/chunks, archive transport bytes or typed directory/link entry data; resumable exact path/offset identity | N |
-| POST /uploads/{id}/complete | owner or originating workflow principal, with current purpose/target scope | Seal an exact end-of-input checkpoint; expose sealing progress or sealed result and retain resumable open state on a recoverable failure | K |
-| POST /uploads/{id}/abandon | owner or originating workflow principal, with current purpose/target scope | Stop further transfer/seal acceptance, retain existing adopted references and protect active/unknown work before reclaiming unreferenced staging | K |
-| POST /imports | owner or current import.publish scope | Canonical import request requires upload_id and explicit document_id; publish 201, return identical explicit version 200, or commit a 202 receipt for job.kind=import pending atomic publication | K |
-| POST /packages/validate | owner/scoped agent | Validate a sealed upload or stream a raw directory/archive/file into validation staging; optional metadata, no author manifest or arbitrary server path | O |
-| GET /versions/{id}/render-bootstrap | authenticated host with version.read scope | Small selected-version/default-page/loader context; no whole-directory envelope or owner bearer. Local callers retain loopback delivery. Supported mapped private HTTPS ingress reports renderer_available=true and delivery=private_renderer_origin; unsupported or unmapped remote ingress reports renderer_available=false with renderer_unavailable_reason=renderer_remote_ingress and attachment fallback. Availability describes configured construction, not successful reservation or reachability | - |
-| POST /versions/{id}/render-sessions | owner or current version.read for the exact version/project | Reserve/reuse the immutable sticky origin and return 201 with an ephemeral one-use form-POST handoff. Supported mapped private HTTPS ingress uses its exact configured delivery origin and upstream. Unsupported/unmapped remote ingress refuses 503 FEATURE_NOT_READY, details.reason=renderer_remote_ingress, retryable=false before construction, operation reservation or listener; no Retry-After or owner logout | K |
-| POST /versions/{id}/render-sessions/{session_id}/renew | same current originating principal and exact known session | Reauthorize a live local or supported mapped private HTTPS selection under current owner, version and route authority; return 200 for a current session. Lease expiry alone is not logout; explicit close is terminal. Unsupported/unmapped remote ingress refuses the same 503 FEATURE_NOT_READY construction denial | N |
-| POST /versions/{id}/render-sessions/{session_id}/close | current principal owning that known session | Idempotent terminal close, including after document visibility changes and from remote ingress; never release its origin reservation | N |
-| GET /versions/{id}/files | owner or current version.read scope | Cursor listing/stream of exact file/page/directory/link entries, byte sizes, media/preview metadata and digests | - |
-| GET /versions/{id}/file?path={path} | owner or current version.read scope | Stream an immutable regular file or return typed directory/link metadata; resolve_link=true explicitly resolves in-version links and reports exact requested/resolved paths and target validator | - |
-| GET /versions/{id}/metadata?kind={kind} | owner or current version.read scope | Stream exact normalized or explicitly supplied metadata; absent supplied metadata is explicit, not an injected payload file | - |
-| GET /versions/{id}/package | owner or current package.export scope | Stream an exact version's directory archive as an attachment, preserving payload paths/bytes; optional service metadata is separate | - |
-| GET /versions/{id}/source-evidence/{evidence_id} | owner or version.read; exact source bytes require current source authority | Immutable authored capture_status plus separate service_verification/history and currently authorized excerpt or typed unavailable state | - |
-| GET /versions/{id}/source-evidence?evidence_id={evidence_id} | same evidence-view authority | Lossless single-item alias for arbitrary nonempty Unicode local IDs; HEAD has the same authority and an empty body | - |
-| POST /versions/{id}/source-evidence-verifications?evidence_id={evidence_id} | owner with source authority, or current version.read + source.read scopes | Explicit bounded exact-target check; optional expected digest/excerpt, separate durable result, no AI dispatch or provenance rewrite | K |
-| GET /versions/{id}/source-evidence/{evidence_id}/verifications | same evidence-view authority | Cursor verification history, no new source check | - |
-| GET /versions/{id}/source-evidence-verifications?evidence_id={evidence_id} | same evidence-view authority | Canonical lossless history locator with optional cursor/limit; implemented without a new source read | - |
-| POST /versions/{id}/source-observations | owner only | Explicit current Git observation; durable run, fixed coverage and target-bound structural triggers; additive provisional route | K |
-| GET /versions/{id}/assessments | authorized version/target scope | Published history, target_set_id and version/page/region scope filters, typed coverage and selected applicable summary; no unknown or zero-unit scope is silently aligned | - |
-| GET /versions/{id}/assessments/coverage?coverage_set_id={id} | authorized version/target scope | Cursor fixed required-unit tuples, outcome/reason/discrepancy and contributing assessment_id/target_set_id; counts derive from these records | - |
-| GET /search | scoped authenticated | Title/text/region/topic/source results with eligibility filtering before counts/snippets | - |
-| GET/HEAD /versions/{id}/references | scoped authenticated | Source-only cursor collection of persisted declarations and guarded live resolution states | - |
-| GET/HEAD /versions/{id}/references/resolve?reference_id={id} | scoped authenticated | One immutable query-form ID, optional bound source page_path/region_id; exact authorized target or minimal historical gone | - |
-| GET/HEAD /versions/{id}/backlinks | scoped authenticated | Incoming canonical edges with visibility filtering | - |
-| GET/HEAD /versions/{id}/indexes/validate?kind={kind} | owner | Read-only deterministic derived-index comparison; honest consistent/inconsistent/incomplete result | - |
-| POST /versions/{id}/indexes/rebuild | owner | Exact-version same-revision replacement jobs; kind search/references/all; no job resume | K |
-| GET /versions/{id}/related | scoped authenticated | Separate overlays with rationale, origin, current decision and individual validators | - |
-| GET /topic-assignments | owner, exact document/version/page/region filters | Existing assignments including owner pin/rejection state and each ETag | - |
-| PUT /topic-assignments/{id} | owner + individual If-Match | Set pinned/accepted-or-rejected decision; record rejection fingerprint and prevent silent AI override | K |
-| GET/HEAD /versions/{id}/review | owner | State, exists, revision/etag or explicit create precondition | - |
-| GET/HEAD /versions/{id}/review/history | owner | Cursor history of exact-version explicit transitions; no page completion telemetry | - |
-| PUT /versions/{id}/review | owner + individual precondition | Body {action, state}; explicit start/complete/reopen/clear for exact version, with history | K |
-| GET /documents/{id}/revisit | owner | Independent document flag and individual/create precondition | - |
-| PUT /documents/{id}/revisit | owner + individual/create precondition | Body {flag}; independent of review | K |
-| GET /versions/{id}/reading-position | owner | Version's last-opened page/navigation pointer and first/last-opened times, with its own validator/create precondition | - |
-| PUT /versions/{id}/reading-position | owner + individual/create precondition | Save {page_path,page_query,page_fragment,opened}; pointer/observation only, no per-page position or review transition | K |
-| GET /versions/{id}/page-position?page={path} | owner | Exact page's position/navigation state and its individual validator/create precondition | - |
-| PUT /versions/{id}/page-position?page={path} | owner + individual/create precondition | Save {page_query,page_fragment,position} for this page only; does not move the last-opened pointer | K |
-| GET /versions/{id}/reader-preference | owner | Version-specific personal preferred default page and individual validator/create precondition | - |
-| PUT /versions/{id}/reader-preference | owner + individual/create precondition | Save {default_page:path-or-null}; null clears the personal override without editing immutable metadata | K |
-| GET /versions/{id}/annotations | owner | Anchors/notes with each individual ETag | - |
-| GET /annotations/{id} | owner | One original anchored note/current revision and allowed history | - |
-| POST /contexts | owner/scoped context-writing workflow | Accept a direct JSON/text stream or a sealed purpose=context uploaded-object reference and return scoped context_ref; large transfer chunks/resumes automatically | K |
-| GET /contexts/{id} | current authorized record/context scope | Stream exact context bytes; an opaque reference never authenticates the read by itself. An optional fresh-proof mode (below) returns a body-less 304 proof instead | - |
-| POST /versions/{id}/annotations | owner | New version/page/region note with inline text/context or immutable body/context references; no total note/state size cap | K |
-| PATCH /annotations/{id} | owner + individual If-Match | Body edit or explicit reattachment; stale edit fails, old anchor/history retained | K |
-| DELETE /annotations/{id} | owner + individual If-Match | Explicit note deletion, separate from document lifecycle | K |
-| POST /documents/{id}/lifecycle-plans | owner | Exact archive/trash/restore/purge impact at resource revision | O |
-| POST /lifecycle-plans/{id}/commit | owner + expected revision + confirmed: true | One unexpired exact-impact plan, rechecked eligibility and resource/config revisions | N |
-| POST /versions/{id}/questions | owner, remembered/default or explicit source mode and exact page/context | Records pinned/current choice, page/region, requested targets/read set and durable job; 202 with question_id/job_id; missing source cannot count as verified | K |
-| GET /versions/{id}/questions | owner | Saved question summaries, exact context, job state and latest completed answer identity | - |
-| GET /questions/{id} | owner | Original question, target/read context, completed answers/citations, limitations, separately labelled partial/error state | - |
-| POST /generations | owner or current generation.request scope; finding-bound requests owner-only | Explicit scope and publication/draft intent; finding-bound intent is draft; durable job | K |
-| GET /drafts and GET /drafts/{id} | owner or current draft.write/draft.publish scope for the exact draft | Unpublished candidates/status with individual validators and captured base | - |
-| PATCH /drafts/{id} | owner or current draft.write scope + draft If-Match | Reject preparing/ready work or replace a ready candidate from sealed result staging; retain prior candidate/history and captured base, never publish implicitly | K |
-| POST /drafts/{id}/publish | owner or current draft.publish scope + draft If-Match | Publish ready candidate only if base is current; 409 on stale base, draft remains available | K |
-| POST /drafts/{id}/retry | owner + predecessor draft If-Match | Full finding-bound generation request; failed/rejected predecessor, new linked job/draft, captured base retained | K |
-| GET/HEAD /drafts/{id}/files | owner or existing exact-draft read authority, exact revision | Complete paginated sealed candidate inventory | - |
-| GET/HEAD /drafts/{id}/file | owner or existing exact-draft read authority, exact revision and path | Guarded attachment stream; no management-origin inline HTML | - |
-| POST /drafts/{id}/render-sessions | owner or existing exact-draft read authority + draft If-Match | Exact ready candidate/page in isolated renderer; 201 | K |
-| POST /drafts/{id}/render-sessions/{session}/renew | originating owner/workflow authority, exact draft/session | Recheck candidate and current authority; renew existing lease | - |
-| DELETE /drafts/{id}/render-sessions/{session} | authenticated owning principal, exact draft/session | Close candidate delivery; 204 | - |
-| POST /scans | owner or project-scoped scan.request grant | Captured scope/depth/current target set/config_revision; no policy/budget expansion; durable 202 job | K |
-| GET /jobs and GET /jobs/{id} | owner/scoped job principal | Confirmed state, coverage, attempts, cancellation/unknown-outcome reason and individual ETag | - |
-| POST /jobs/{id}/cancel | owner or current job.cancel scope for the exact job | Durable cancel intent; late result application fenced; external cancellation may remain unknown | K |
-| POST /jobs/{id}/resume | owner + current job If-Match + explicit reconciliation/retry decision | Safe resumed work only; new external attempt requires its recorded authorization | K |
-| GET /jobs/{id}/findings | owner | Exact context, evidence, approval_required and individual finding/overlay validators | - |
-| GET/HEAD /jobs/{id}/maintenance-report | owner | Stored run snapshot/basis, current counts and resource links | - |
-| GET/HEAD /jobs/{id}/members | owner | Complete fixed roster by cursor; optional impact=reviewed; unavailable placeholders preserve counts | - |
-| GET/HEAD /jobs/{id}/items | owner | Stored work-unit ordinals/outcomes by cursor; current-authority identity masking | - |
-| POST /findings/{id}/decisions | owner + finding If-Match | Body decision approve/reject; apply authorized overlay atomically, publication stays separate | K |
-| POST /overlays/{id}/undo | owner + current overlay If-Match | Conflict-safe reversal, not replay of obsolete metadata | K |
-| GET /configuration | owner | Effective redacted policy, config_revision and ETag | - |
-| POST /configuration/plans | owner | {scope,expected_config_revision,changes}; library or project-scoped normalized diff, impact/restart effects and exact config revision | O |
-| POST /configuration/plans/{id}/commit | owner + confirmed: true + expected config revision | One exact plan result; settings and impact confirmation use the same owner session locally or remotely | N |
-| GET /events | authenticated, current event visibility | SSE-format notifications via bearer-authenticated fetch or polling; no private model reasoning | - |
-| GET /operations/{operation_id} | original principal with current scopes | K/O-key receipt or committed natural-plan result; no cross-principal disclosure or fresh dispatch | - |
+### Product API
+
+| Method and full path | Query | Principal / precondition | Result and semantics | Retry identity |
+| --- | --- | --- | --- | --- |
+| `GET/HEAD /api/v1/annotations/{id}` | — | owner | One original anchored note/current revision and allowed history | - |
+| `PATCH /api/v1/annotations/{id}` | — | owner + individual If-Match | Body edit or explicit reattachment; stale edit fails, old anchor/history retained | K |
+| `DELETE /api/v1/annotations/{id}` | — | owner + individual If-Match | Explicit note deletion, separate from document lifecycle | K |
+| `GET/HEAD /api/v1/annotations/{id}/body` | revision | Owner | Exact saved Markdown bytes. | - |
+| `GET/HEAD /api/v1/annotations/{id}/context` | revision | Owner | Exact saved context bytes. | - |
+| `GET/HEAD /api/v1/annotations/{id}/history` | cursor, limit | Owner | Exact note revision history. | - |
+| `GET/HEAD /api/v1/answers/{id}` | — | Owner | Producing-attempt answer and current citation availability. | - |
+| `GET/HEAD /api/v1/answers/{id}/body` | — | Owner | Complete retained answer text. | - |
+| `GET/HEAD /api/v1/answers/{id}/citations/{index}/source` | — | Owner and current source authority | Accepted exact retained citation bytes. | - |
+| `POST /api/v1/auth/pairings` | — | bounded unauthenticated browser flow | Pending ID, display code and memory-held one-time polling secret | N |
+| `GET /api/v1/auth/pairings` | — | owner or first local bootstrap | Bounded pending queue with IDs, requesting origin, creation/expiry and untrusted device labels; no polling secrets | - |
+| `POST /api/v1/auth/pairings/{id}/approve` | — | first local bootstrap or existing owner session + pairing If-Match | Body {code,origin}; verify exact comparison code and requesting device/origin; approve only that request | K |
+| `POST /api/v1/auth/pairings/{id}/poll` | — | polling secret in body, configured browser origin | pending/approved/rejected/expired; one approved redemption issues a revocable device bearer for the selected remembered/memory-only storage | N |
+| `POST /api/v1/auth/pairings/{id}/reject` | — | first local bootstrap or existing owner session + pairing If-Match | Body {code,origin}; reject an unredeemed pending/approved request; polling returns rejected and issues no bearer | K |
+| `GET/HEAD /api/v1/capabilities` | — | authenticated | Library/API identity, runtime_generation, stream_epoch, implemented html_js_v1/multi-page loader, streaming/resumable transfers, `features.ai` (default `false`), decoupled `features.drafts` (`true`), `features.scheduler` (`true` only when `ai.enabled: true` and wired) and actual preview support; no secrets or artificial package/count ceilings | - |
+| `GET/HEAD /api/v1/configuration` | — | owner | Effective redacted policy, config_revision and ETag | - |
+| `POST /api/v1/configuration/plans` | — | owner | {scope,expected_config_revision,changes}; library or project-scoped normalized diff, impact/restart effects and exact config revision | O |
+| `POST /api/v1/configuration/plans/{id}/commit` | — | owner + confirmed: true + expected config revision | One exact plan result; settings and impact confirmation use the same owner session locally or remotely | N |
+| `POST /api/v1/contexts` | version_id, page_path, render_instance_id, input | owner/scoped context-writing workflow | Accept a direct JSON/text stream or a sealed purpose=context uploaded-object reference and return scoped context_ref; large transfer chunks/resumes automatically | K |
+| `GET /api/v1/contexts/{id}` | — | current authorized record/context scope | Stream exact context bytes; an opaque reference never authenticates the read by itself. An optional fresh-proof mode (below) returns a body-less 304 proof instead | - |
+| `GET/HEAD /api/v1/documents` | project_id, lifecycle, review, revisit, document_purpose, cursor, limit | scoped authenticated | Filtered, paginated list with exact version/review/freshness/lifecycle summaries from registry | - |
+| `GET/HEAD /api/v1/documents/{id}` | — | scoped authenticated | Metadata, latest published pointer, summary and allowed actions | - |
+| `POST /api/v1/documents/{id}/lifecycle-plans` | — | owner | Exact archive/trash/restore/purge impact at resource revision | O |
+| `GET/HEAD /api/v1/documents/{id}/revisit` | — | owner | Independent document flag and individual/create precondition | - |
+| `PUT /api/v1/documents/{id}/revisit` | — | owner + individual/create precondition | Body {flag}; independent of review | K |
+| `GET/HEAD /api/v1/documents/{id}/versions` | cursor, limit | scoped authenticated | Immutable identities, source basis and review per version | - |
+| `GET/HEAD /api/v1/drafts` | project_id, cursor, scan_job_id | owner or current draft.write/draft.publish scope for the exact draft | Unpublished candidates/status with individual validators and captured base | - |
+| `GET/HEAD /api/v1/drafts/{id}` | — | owner or current draft.write/draft.publish scope for the exact draft | Unpublished candidates/status with individual validators and captured base | - |
+| `PATCH /api/v1/drafts/{id}` | — | owner or current draft.write scope + draft If-Match | Reject preparing/ready work or replace a ready candidate from sealed result staging; retain prior candidate/history and captured base, never publish implicitly | K |
+| `GET/HEAD /api/v1/drafts/{id}/file` | revision, path | owner or existing exact-draft read authority, exact revision and path | Guarded attachment stream; no management-origin inline HTML | - |
+| `GET/HEAD /api/v1/drafts/{id}/files` | revision, cursor | owner or existing exact-draft read authority, exact revision | Complete paginated sealed candidate inventory | - |
+| `GET/HEAD /api/v1/drafts/{id}/history` | cursor | Owner or exact draft scope | Cursor history of candidate changes. | - |
+| `POST /api/v1/drafts/{id}/publish` | — | owner or current draft.publish scope + draft If-Match | Publish ready candidate only if base is current; 409 on stale base, draft remains available | K |
+| `POST /api/v1/drafts/{id}/render-sessions` | — | owner or existing exact-draft read authority + draft If-Match | Exact ready candidate/page in isolated renderer; 201 | K |
+| `DELETE /api/v1/drafts/{id}/render-sessions/{session_id}` | — | authenticated owning principal, exact draft/session | Close candidate delivery; 204 | - |
+| `POST /api/v1/drafts/{id}/render-sessions/{session_id}/renew` | — | originating owner/workflow authority, exact draft/session | Recheck candidate and current authority; renew existing lease | - |
+| `POST /api/v1/drafts/{id}/retry` | — | owner + predecessor draft If-Match | Full finding-bound generation request; failed/rejected predecessor, new linked job/draft, captured base retained | K |
+| `GET /api/v1/events` | transport, stream_epoch, after | authenticated, current event visibility | SSE-format notifications via bearer-authenticated fetch or polling; no private model reasoning | - |
+| `POST /api/v1/findings/{id}/decisions` | — | owner + finding If-Match | Body decision approve/reject; apply authorized overlay atomically, publication stays separate | K |
+| `POST /api/v1/generations` | — | owner or current generation.request scope; finding-bound requests owner-only | Explicit scope and publication/draft intent; finding-bound intent is draft; durable job | K |
+| `POST /api/v1/imports` | — | owner or current import.publish scope | Canonical import request requires upload_id and explicit document_id; publish 201, return identical explicit version 200, or commit a 202 receipt for job.kind=import pending atomic publication | K |
+| `GET /api/v1/jobs` | — | owner/scoped job principal | Confirmed state, coverage, attempts, cancellation/unknown-outcome reason and individual ETag | - |
+| `GET/HEAD /api/v1/jobs/{id}` | — | owner/scoped job principal | Confirmed state, coverage, attempts, cancellation/unknown-outcome reason and individual ETag | - |
+| `POST /api/v1/jobs/{id}/cancel` | — | owner or current job.cancel scope for the exact job | Durable cancel intent; late result application fenced; external cancellation may remain unknown | K |
+| `GET/HEAD /api/v1/jobs/{id}/findings` | kind, status, cursor, limit | owner | Exact context, evidence, approval_required and individual finding/overlay validators | - |
+| `GET/HEAD /api/v1/jobs/{id}/items` | cursor | owner | Stored work-unit ordinals/outcomes by cursor; current-authority identity masking | - |
+| `GET/HEAD /api/v1/jobs/{id}/maintenance-report` | — | owner | Stored run snapshot/basis, current counts and resource links | - |
+| `GET/HEAD /api/v1/jobs/{id}/members` | cursor, impact | owner | Complete fixed roster by cursor; optional impact=reviewed; unavailable placeholders preserve counts | - |
+| `POST /api/v1/jobs/{id}/resume` | — | owner + current job If-Match + explicit reconciliation/retry decision | Safe resumed work only; new external attempt requires its recorded authorization | K |
+| `GET/HEAD /api/v1/lifecycle-plans/{id}` | cursor, limit | Owner | Exact saved plan and paged impact. | - |
+| `POST /api/v1/lifecycle-plans/{id}/commit` | — | owner + expected revision + confirmed: true | One unexpired exact-impact plan, rechecked eligibility and resource/config revisions | N |
+| `GET /api/v1/operations/{operation_id}` | — | original principal with current scopes | K/O-key receipt or committed natural-plan result; no cross-principal disclosure or fresh dispatch | - |
+| `POST /api/v1/overlays/{id}/undo` | — | owner + current overlay If-Match | Conflict-safe reversal, not replay of obsolete metadata | K |
+| `POST /api/v1/packages/validate` | — | owner/scoped agent | Validate a sealed upload or stream a raw directory/archive/file into validation staging; optional metadata, no author manifest or arbitrary server path | O |
+| `GET/HEAD /api/v1/projects` | cursor, limit | scoped authenticated | Visible registered projects | - |
+| `POST /api/v1/projects` | — | owner | Register logical identity; source/disclosure choices are explicit remembered configuration | K |
+| `POST /api/v1/projects/{id}/source-captures` | — | Owner or current version.read and source.read | Capture exact source selection and record its reads. | K |
+| `GET/HEAD /api/v1/projects/{id}/source-reads` | source_id, cursor | Current source authority | Retained or reference-only read summaries. | - |
+| `GET/HEAD /api/v1/projects/{id}/sources` | cursor, limit | approved project visibility | Logical source identities, exact revisions, retention/disclosure policy and current availability; no arbitrary root paths | - |
+| `GET/HEAD /api/v1/providers` | — | Owner | Active provider status probe. | - |
+| `GET/HEAD /api/v1/questions/{id}` | — | owner | Original question, target/read context, completed answers/citations, limitations, separately labelled partial/error state | - |
+| `GET/HEAD /api/v1/questions/{id}/answers` | cursor | Owner | Cursor history of immutable final, partial and error answers. | - |
+| `GET/HEAD /api/v1/questions/{id}/context` | — | Owner | Complete retained display snapshot. | - |
+| `GET/HEAD /api/v1/questions/{id}/text` | — | Owner | Complete retained question text. | - |
+| `GET/HEAD /api/v1/retention/audit` | category, job_id, cursor, limit | Owner | Cursor retention audit with run configuration revision. | - |
+| `GET/HEAD /api/v1/retention/eligibility` | — | Owner | Retention eligibility and protected-tree counts. | - |
+| `POST /api/v1/retention/reconcile-clock` | — | Owner | Confirmed clock reconciliation at the expected config revision. | K |
+| `POST /api/v1/scans` | — | owner or project-scoped scan.request grant | Captured scope/depth/current target set/config_revision; no policy/budget expansion; durable 202 job | K |
+| `GET/HEAD /api/v1/search` | q, project_id, lifecycle, versions, kind, cursor, limit, document_purpose | scoped authenticated | Title/text/region/topic/source results with eligibility filtering before counts/snippets | - |
+| `GET /api/v1/session` | — | authenticated | Owner/device/session identity, nullable expiry and current credential scope; no bearer secret echoed | - |
+| `DELETE /api/v1/session` | — | current authenticated session | Revoke current session and streams; clear its remembered client credential | N |
+| `GET /api/v1/sessions` | — | owner | Revocable device/session list, no raw secrets | - |
+| `DELETE /api/v1/sessions/{id}` | — | owner | Revoke exact device/session and protected streams | N |
+| `GET/HEAD /api/v1/source-captures/{id}` | cursor | Current source authority | Capture metadata and read page. | - |
+| `GET/HEAD /api/v1/source-captures/{id}/diff` | other, cursor | Current source authority | Compare two persisted captures. | - |
+| `GET/HEAD /api/v1/source-captures/{id}/reads` | cursor | Current source authority | Capture metadata and read page. | - |
+| `GET/HEAD /api/v1/source-reads/{id}` | — | Current source authority | Verified exact bytes from an authorized source. | - |
+| `GET/HEAD /api/v1/status` | — | owner | Redacted service, provider (`enabled`, `available`, `reason: "ai_disabled"\|"feature_not_ready"\|"status_not_observed"`), backup and retention status, closed `scheduler` status (`available: false, paused: false, reason: "ai_disabled"\|"feature_not_ready"` when AI or scheduler is off; `{available: true, paused: boolean, reason: "recovery_hold_pending_review"\|null, last_checked_at, next_due_at, schedules, recent_coalesced, unchecked_windows}` when enabled), staging byte/count summary and pending-upload link, available actions and actionable unavailable reason | - |
+| `GET/HEAD /api/v1/topic-assignments` | document_id, version_id, page_path, region_id, cursor, limit | owner, exact document/version/page/region filters | Existing assignments including owner pin/rejection state and each ETag | - |
+| `PUT /api/v1/topic-assignments/{id}` | — | owner + individual If-Match | Set pinned/accepted-or-rejected decision; record rejection fingerprint and prevent silent AI override | K |
+| `GET/HEAD /api/v1/trash` | project_id, cursor, limit | Owner | Trash page with purge eligibility. | - |
+| `POST /api/v1/uploads` | — | owner or exact scope-by-purpose authority from import workflow | Create bound result/context/body/metadata staging; the canonical purpose/target table governs draft-only versus publication preparation | K |
+| `GET /api/v1/uploads` | cursor, state, unadopted | owner | Cursor pending-upload discovery, including uploads whose originating workflow credential is gone; state/unadopted filters and actual bytes/activity/target/reuse/pins | - |
+| `GET /api/v1/uploads/{id}` | — | owner or originating workflow principal, with current target scope | Confirmed staging state/checkpoints, reusable/unavailable_reason and cursor-linked entry/pin progress; no publication | - |
+| `POST /api/v1/uploads/{id}/abandon` | — | owner or originating workflow principal, with current purpose/target scope | Stop further transfer/seal acceptance, retain existing adopted references and protect active/unknown work before reclaiming unreferenced staging | K |
+| `POST /api/v1/uploads/{id}/complete` | — | owner or originating workflow principal, with current purpose/target scope | Seal an exact end-of-input checkpoint; expose sealing progress or sealed result and retain resumable open state on a recoverable failure | K |
+| `GET /api/v1/uploads/{id}/entries` | cursor | same current upload authority | Cursor entry identity/kind and accepted progress; no whole-inventory requirement | - |
+| `PUT /api/v1/uploads/{id}/entries` | path, kind | owner or originating workflow principal, with current purpose/target scope | Stream regular-file bytes/chunks, archive transport bytes or typed directory/link entry data; resumable exact path/offset identity; file chunks carry the byte offset in `Haeryong-Upload-Offset` | N |
+| `GET /api/v1/uploads/{id}/pins` | cursor | same current upload authority | Cursor pin/adoption references and reasons preventing reclamation, without secret material | - |
+| `GET /api/v1/uploads/{id}/ranges` | path, cursor | same current upload authority | Cursor accepted byte ranges for exact paths, optionally filtered by path, bound to the confirmed checkpoint | - |
+| `GET/HEAD /api/v1/versions/{id}` | — | scoped authenticated | Normalized metadata summary, immutable manifest/inventory references, actual source basis, default page and personal-state links; no requirement to inline the full directory | - |
+| `GET/HEAD /api/v1/versions/{id}/annotations` | cursor, limit | owner | Anchors/notes with each individual ETag | - |
+| `POST /api/v1/versions/{id}/annotations` | — | owner | New version/page/region note with inline text/context or immutable body/context references; no total note/state size cap | K |
+| `GET/HEAD /api/v1/versions/{id}/assessments` | target_set_id, scope_kind, page_path, region_id, cursor, limit | authorized version/target scope | Published history, target_set_id and version/page/region scope filters, typed coverage and selected applicable summary; no unknown or zero-unit scope is silently aligned | - |
+| `GET/HEAD /api/v1/versions/{id}/assessments/coverage` | coverage_set_id, attempt_run_id, scan_job_id, cursor, limit | authorized version/target scope | Cursor fixed required-unit tuples, outcome/reason/discrepancy and contributing assessment_id/target_set_id; counts derive from these records | - |
+| `GET/HEAD /api/v1/versions/{id}/backlinks` | page_path, region_id, cursor, limit | scoped authenticated | Incoming canonical edges with visibility filtering | - |
+| `GET/HEAD /api/v1/versions/{id}/file` | path, resolve_link | owner or current version.read scope | Stream an immutable regular file or return typed directory/link metadata; resolve_link=true explicitly resolves in-version links and reports exact requested/resolved paths and target validator | - |
+| `GET/HEAD /api/v1/versions/{id}/files` | directory, kind, cursor, limit | owner or current version.read scope | Cursor listing/stream of exact file/page/directory/link entries, byte sizes, media/preview metadata and digests | - |
+| `POST /api/v1/versions/{id}/indexes/rebuild` | — | owner | Exact-version same-revision replacement jobs; kind search/references/all; no job resume | K |
+| `GET/HEAD /api/v1/versions/{id}/indexes/validate` | kind | owner | Read-only deterministic derived-index comparison; honest consistent/inconsistent/incomplete result | - |
+| `GET/HEAD /api/v1/versions/{id}/metadata` | kind | owner or current version.read scope | Stream exact normalized or explicitly supplied metadata; absent supplied metadata is explicit, not an injected payload file | - |
+| `GET/HEAD /api/v1/versions/{id}/package` | — | owner or current package.export scope | Stream an exact version's directory archive as an attachment, preserving payload paths/bytes; optional service metadata is separate | - |
+| `GET/HEAD /api/v1/versions/{id}/page-position` | page | owner | Exact page's position/navigation state and its individual validator/create precondition | - |
+| `PUT /api/v1/versions/{id}/page-position` | page | owner + individual/create precondition | Save {page_query,page_fragment,position} for this page only; does not move the last-opened pointer | K |
+| `POST /api/v1/versions/{id}/questions` | — | owner, remembered/default or explicit source mode and exact page/context | Records pinned/current choice, page/region, requested targets/read set and durable job; 202 with question_id/job_id; missing source cannot count as verified | K |
+| `GET/HEAD /api/v1/versions/{id}/questions` | cursor | owner | Saved question summaries, exact context, job state and latest completed answer identity | - |
+| `GET/HEAD /api/v1/versions/{id}/reader-preference` | — | owner | Version-specific personal preferred default page and individual validator/create precondition | - |
+| `PUT /api/v1/versions/{id}/reader-preference` | — | owner + individual/create precondition | Save {default_page:path-or-null}; null clears the personal override without editing immutable metadata | K |
+| `GET/HEAD /api/v1/versions/{id}/reading-position` | — | owner | Version's last-opened page/navigation pointer and first/last-opened times, with its own validator/create precondition | - |
+| `PUT /api/v1/versions/{id}/reading-position` | — | owner + individual/create precondition | Save {page_path,page_query,page_fragment,opened}; pointer/observation only, no per-page position or review transition | K |
+| `GET/HEAD /api/v1/versions/{id}/references` | cursor, limit | scoped authenticated | Source-only cursor collection of persisted declarations and guarded live resolution states | - |
+| `GET/HEAD /api/v1/versions/{id}/references/resolve` | reference_id, page_path, region_id | scoped authenticated | One immutable query-form ID, optional bound source page_path/region_id; exact authorized target or minimal historical gone | - |
+| `GET/HEAD /api/v1/versions/{id}/related` | page_path, region_id, cursor, limit | scoped authenticated | Separate overlays with rationale, origin, current decision and individual validators | - |
+| `GET/HEAD /api/v1/versions/{id}/render-bootstrap` | page_path | authenticated host with version.read scope | Small selected-version/default-page/loader context; no whole-directory envelope or owner bearer. Local callers retain loopback delivery. Supported mapped private HTTPS ingress reports renderer_available=true and delivery=private_renderer_origin; unsupported or unmapped remote ingress reports renderer_available=false with renderer_unavailable_reason=renderer_remote_ingress and attachment fallback. Availability describes configured construction, not successful reservation or reachability | - |
+| `POST /api/v1/versions/{id}/render-sessions` | — | owner or current version.read for the exact version/project | Reserve/reuse the immutable sticky origin and return 201 with an ephemeral one-use form-POST handoff. Supported mapped private HTTPS ingress uses its exact configured delivery origin and upstream. Unsupported/unmapped remote ingress refuses 503 FEATURE_NOT_READY, details.reason=renderer_remote_ingress, retryable=false before construction, operation reservation or listener; no Retry-After or owner logout | K |
+| `POST /api/v1/versions/{id}/render-sessions/{session_id}/close` | — | current principal owning that known session | Idempotent terminal close, including after document visibility changes and from remote ingress; never release its origin reservation | N |
+| `POST /api/v1/versions/{id}/render-sessions/{session_id}/renew` | — | same current originating principal and exact known session | Reauthorize a live local or supported mapped private HTTPS selection under current owner, version and route authority; return 200 for a current session. Lease expiry alone is not logout; explicit close is terminal. Unsupported/unmapped remote ingress refuses the same 503 FEATURE_NOT_READY construction denial | N |
+| `GET/HEAD /api/v1/versions/{id}/review` | — | owner | State, exists, revision/etag or explicit create precondition | - |
+| `PUT /api/v1/versions/{id}/review` | — | owner + individual precondition | Body {action, state}; explicit start/complete/reopen/clear for exact version, with history | K |
+| `GET/HEAD /api/v1/versions/{id}/review/history` | cursor, limit | owner | Cursor history of exact-version explicit transitions; no page completion telemetry | - |
+| `GET/HEAD /api/v1/versions/{id}/source-evidence` | evidence_id | same evidence-view authority | Lossless single-item alias for arbitrary nonempty Unicode local IDs; HEAD has the same authority and an empty body | - |
+| `POST /api/v1/versions/{id}/source-evidence-verifications` | evidence_id | owner with source authority, or current version.read + source.read scopes | Explicit bounded exact-target check; optional expected digest/excerpt, separate durable result, no AI dispatch or provenance rewrite | K |
+| `GET /api/v1/versions/{id}/source-evidence-verifications` | evidence_id, cursor, limit | same evidence-view authority | Canonical lossless history locator with optional cursor/limit; implemented without a new source read | - |
+| `GET/HEAD /api/v1/versions/{id}/source-evidence/{evidence_id}` | — | owner or version.read; exact source bytes require current source authority | Immutable authored capture_status plus separate service_verification/history and currently authorized excerpt or typed unavailable state | - |
+| `GET /api/v1/versions/{id}/source-evidence/{evidence_id}/verifications` | cursor, limit | same evidence-view authority | Cursor verification history, no new source check | - |
+| `POST /api/v1/versions/{id}/source-evidence/{evidence_id}/verifications` | — | Owner or current version.read and source.read | Path-form exact-target check. | K |
+| `POST /api/v1/versions/{id}/source-observations` | — | owner only | Explicit current Git observation; durable run, fixed coverage and target-bound structural triggers; additive provisional route | K |
+
+### Protected local control
+
+| Method and full path | Query | Principal / precondition | Result and semantics | Retry identity |
+| --- | --- | --- | --- | --- |
+| `POST /local/v1/authoring` | — | Protected local control and owner bearer | Submit exact local authoring work. | K |
+| `POST /local/v1/copy-requests` | — | Protected local control and authorized caller | Submit a backup or portable export request. | K |
+| `GET /local/v1/identity` | — | Protected local control | Read verified daemon identity. | - |
+| `GET /local/v1/pairings` | — | Protected local bootstrap | Read pending pairings. | - |
+| `POST /local/v1/pairings/{id}/approve` | — | Protected local bootstrap | Approve the exact pairing request. | K |
+| `POST /local/v1/pairings/{id}/reject` | — | Protected local bootstrap | Reject the exact pairing request. | K |
+| `POST /local/v1/stop` | — | Protected local control | Request graceful service stop. | N |
+| `POST /local/v1/workflow-grants` | — | Protected workflow issuance | Issue the exact scoped workflow grant. | K |
+| `GET /local/v1/workflow-grants/{id}` | — | Protected known-grant read | Read exact grant state. | - |
+| `POST /local/v1/workflow-grants/{id}/revoke` | — | Protected known-grant control | Revoke the exact grant. | N |
+
+### Infrastructure outside the manifest
+
+`GET /health/live` is public root liveness and returns bare JSON. Browser CORS
+`OPTIONS` preflight, the trusted SPA and its static assets, and the isolated
+renderer `/__haeryong/*` handoff, loader and payload routes are infrastructure.
+The auth router's `futureRoutes` fallback reports capability unavailability
+when an implementing handler is absent. It contributes no product operation.
+
+The [wire mode notes](../testing/cockpit-operation-contract.md#wire-modes) cover
+bodyless replies, raw streams and endpoints with alternate native shapes.
 
 One-time source/provider setup and local filesystem operations may use the owner CLI; their remembered configuration is reused for routine work. Service installation, coherent backup/restore and portable-export execution run where the daemon's local files are accessible, without a mandatory new remote endpoint or a separate Haeryong administrator identity. Import/content/source-read endpoints address explicit logical resources rather than arbitrary server paths. One package download is the complete selected directory version, not a full backup. Included source material follows the configured read/export scope.
 

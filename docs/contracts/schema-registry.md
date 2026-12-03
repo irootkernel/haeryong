@@ -261,6 +261,57 @@ A hash mismatch in a submitted package is a 422 package-validation issue. A stor
 
 Adapter status quota_unavailable means quota telemetry is unknown, not that execution is forbidden or allowance unlimited. quota_exhausted maps to PROVIDER_QUOTA_EXHAUSTED. auth_required, unsupported_version and provider_error map to PROVIDER_UNAVAILABLE with their distinct provider reason; they are not an owner-session 401. source_unavailable maps to SOURCE_UNAVAILABLE/REVISION_UNAVAILABLE as appropriate. paused is a job state/reason with explicit resume requirements, not a fabricated successful answer. An accepted job reports these reasons in its persisted outcome rather than changing its original 202 creation receipt.
 
+### R3-10 error branch audit
+
+The `errors[]` array in [operation-manifest.json](../../tests/contracts/operation-manifest.json)
+is the sole static table. Each of the 40 registered codes has one row.
+Literal `(code, http_status, retryable)` equality applies to codes with a
+single native HTTP error-envelope tuple. Existing variants share a row with
+the canonical registry HTTP status, `retryable: false`, and a non-`retry`
+action class. The retry flag on a protected local-control error can be absent
+because that protocol uses a different envelope. See the
+[writer-by-writer audit](../testing/cockpit-operation-contract.md#r3-10-go-error-audit)
+for the checked inputs and writers.
+
+| Code | Existing tuples or other representation | Static decision |
+| --- | --- | --- |
+| `SERVICE_RECOVERING` | 503/true in default HTTP helper and query-timeout branches, 503/false for the render repair fallback and settled source/SQLite restart receipts. Local control uses 503 without a flag. | 503/false, `operator_repair` |
+| `FILE_ACCESS_ERROR` | 503/true in version, upload and source I/O helpers, 503/false in settled exact verification and source observation failures. | 503/false, `operator_repair` |
+| `RESOURCE_EXHAUSTED` | 503/true in version, upload and source helper exhaustion, 503/false in a settled managed capture failure. | 503/false, `operator_repair` |
+| `PRECONDITION_REQUIRED` | 428/false for the normal missing sentinel, other header overrides and finding decisions, 428/true in the source adapter's typed missing-header override. Local control uses 428 without a flag. | 428/false, `refresh` |
+| `INVALID_REQUEST` | 400/false in request decoding, query and Review checks and exact source receipts. Version and draft file delivery can emit 500/false when `http.ServeContent` cannot size a seeker. | 400/false, `fix_request` |
+| `ORIGIN_REJECTED` | 403/false in auth, imports and scans. The protected copy error switch falls back to 503 without a flag if passed the origin sentinel. Its direct forwarded-header rejection is bare 403. | 403/false, `denied` |
+| `CONTENT_INTEGRITY_ERROR` | HTTP product helpers emit 503/true. The protected workflow error is 503 without a flag. Query 503 normalization produces `SERVICE_RECOVERING` under its own code. | 503/true, `operator_repair` |
+| `TRANSFER_INTERRUPTED` | HTTP helpers emit 503/true. The import worker may store the same code in a job failure string, without an HTTP status or retry bit. Detached source interruption settles under `SERVICE_RECOVERING`. | 503/true, `retry` |
+
+Gul classifies by code **and** status. An alternate status becomes
+`UNKNOWN_TOOL_ERROR` / `operator_repair`. A flag mismatch disables retries.
+Only a static `retry` class with matching positive native evidence yields
+remote `retryable: true`. Haeryong keeps its original native status and body.
+
+The selected `schema.json` interpreter maps 29 codes in `error_http`. The
+11 registry-only codes in that map comparison are `DESTINATION_CONFLICT`,
+`PROVIDER_OUTCOME_UNKNOWN`, `REVISION_UNAVAILABLE`, `TARGET_GONE`,
+`RANGE_NOT_SATISFIABLE`, `VIEWER_PROFILE_UNSUPPORTED`, `BUDGET_EXHAUSTED`,
+`PROVIDER_QUOTA_EXHAUSTED`, `PROVIDER_UNAVAILABLE`, `RESOURCE_EXHAUSTED`
+and `TRANSFER_INTERRUPTED`. This pre-existing selection gap leaves the schema
+bytes and the interpreter's scope intact.
+
+### Cockpit response sensitivity
+
+[response-sensitivity.json](../../tests/contracts/response-sensitivity.json)
+selects the maximum projection for each remote read. Paths inside each
+success DTO name individual leaves, including array members. Gul §11
+requires a matching server-side allowlist per tool, read ID and schema.
+Unlisted projections and fields are denied. User/provider text stays
+untrusted and escaped. Named content follows its separate authorization and
+delivery boundary. Configuration host paths, destinations and external base
+URL, `status.listener`, receipt `result_metadata`, private error details
+including `principal_id`, and raw source-evidence `source` metadata stay on
+the Mac. Projected remote errors carry only `code`, `class` and
+`retryable`. [Response sensitivity evidence](../testing/cockpit-operation-contract.md#response-sensitivity)
+links the reviewed Library DTOs and the Gul router handoff.
+
 ## Browser route registry
 
 These are content-free trusted-shell routes, not API routes. Metadata loads only after the bearer-session check. A version that does not belong to the route's document returns nondisclosing NOT_FOUND; never replace it with latest. Remembered local and remote owner sessions use the same model; the browser origin selects its own stored credential. API routing refers to this registry; UI screen documentation describes these same routes.
@@ -345,6 +396,37 @@ shared by the packaged CLI's `version --json` field `product_api` and the
 matching companion's compatibility check. The route prefix remains `/api/v1`.
 The physical SQLite schema revision, package version and protected local-control
 identifier are reported separately.
+
+### Aquarium native envelope and digest
+
+The planned I1 describe declaration uses `envelope: "haeryong.v1"`, the
+pinned Gul `ProfileHaeryong` identifier. Ordinary native JSON successes
+carry `data` and `request_id`, with `error` absent or null. Native error
+envelopes carry `error: {code, message, retryable, details}` and usually
+`request_id`. Configuration failures include `data: null` and some
+retained error bodies omit the request ID. Capture reads can return
+`{data, error: null}` without a request ID. This declaration identifies
+existing wire behavior. The body carries no new schema discriminator.
+No `/api/v2` is planned. See the
+[wire modes](../testing/cockpit-operation-contract.md#wire-modes).
+
+For R1-19 the contract kind is `json-schema-2020-12`, logical root
+`tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
+The SHA-256 digest covers the original entrypoint bytes, including
+whitespace and the final newline. The current digest is
+`sha256:df72f0f7ed9583786f1c3105210d56642723c1ac5146173ed5a40200f4612fac`.
+Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
+64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
+bundle, including a one-file bundle. Haeryong selects the single-file
+form. `operation-manifest.json`, including its `errors[]`, gets its own
+SHA-256 pin over original bytes. The selected-fixture manifest records
+individual file digests and remains separate from both describe pins.
+
+`Describe.capabilities[]` advertises each supported, enabled native
+`features.<key>` as the literal string `"features.<key>"`. An entry's
+`requires` is one exact capability string. Absent or disabled flags are
+omitted from the advertised array. TASK-014-02 owns the describe and
+operation routes.
 
 ## Selected current upload shapes (TASK-002-04)
 

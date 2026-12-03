@@ -2,7 +2,7 @@
 id: "EPIC-014"
 type: "epic"
 title: "Cockpit service profile for Gul"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-013"]
 completion_requires: ["TASK-014-01","TASK-014-02","TASK-014-03","TASK-014-04","TASK-014-05"]
 ---
@@ -22,10 +22,11 @@ This Epic is additive. The trusted web UI on the management listener, Browser
 Connect pairing, the CLI, the owned skill and the Companion keep working
 unchanged. [EPIC-015](EPIC-015.md) owns their later retirement.
 
-This is an adopted implementation plan, not a delivered capability. All member
-assertions are unexecuted. Registration changes no runtime feature, listener,
+TASK-014-01 is complete under delegated member acceptance (contracts, ADR-010,
+operation manifest, static error table and response sensitivity vectors only);
+TASK-014-02 through TASK-014-05 remain planned. No runtime feature, listener,
 route, configuration schema, SQLite schema, owned-skill version or personal
-Review. AI remains off by default.
+Review has changed yet. AI remains off by default.
 
 ## Detailed SOT
 
@@ -39,8 +40,8 @@ The cross-tool interfaces are defined outside this repository:
 
 - Repository: Gul (`irootkernel/gul`)
 - Document: `docs/aquarium-interfaces/README.md`
-- Version: "Aquarium interface set v1"
-- Commit: `a53dd0f35e14e687559f7a7f0cc8e32e719ea712`
+- Version: "Aquarium interface set v1", revision 1.4.0
+- Commit: `057ea9ca09c8bb7669deb51ec293d7725afe6006`
 
 That document is normative for the shared shapes I1 through I7. This Epic owns
 only what Haeryong implements and how its existing contracts map onto them.
@@ -143,6 +144,18 @@ Every operation the socket serves has exactly one manifest entry.
 | `admin_config` | Configuration plans and commits, project registration, source observation, index rebuild, retention clock reconcile |
 | `local_only` | Everything under `/local/v1`, and CLI commands that take a host path |
 
+TASK-014-01 records these refinements to the original class table in the
+[operation contract](../testing/cockpit-operation-contract.md):
+
+- Gul §5.2 governs the Mac-local `GET/HEAD /api/v1/providers` exception.
+  An authenticated active probe can use the provider network, so its class
+  is `read_with_effect`.
+- The cockpit principal ceiling keeps `/api/v1/auth/pairings` and its
+  subroutes `local_only`.
+- `PUT /api/v1/versions/{id}/reader-preference` belongs to the remote
+  reading-positions actions. `POST /api/v1/documents/{id}/lifecycle-plans`
+  creates the plan required to confirm a remote trash or purge commit.
+
 Render-session open is an action. The first open of a version reserves its
 renderer origin permanently, so a client must never prefetch it.
 
@@ -161,7 +174,9 @@ it from its class, and [Remote scope](#remote-scope) lists the approved set.
 The error table is static. It lists each registered code with its HTTP status,
 an action class from the shared vocabulary and whether it is retryable, and
 that flag agrees with the flag in the error body. Error responses keep their
-current shape.
+current shape. [R3-10](../contracts/schema-registry.md#r3-10-error-branch-audit)
+records literal equality for single-branch HTTP codes and conservative
+static reconciliation for pre-existing retryable or HTTP-status variants.
 
 ### Cockpit principal
 
@@ -309,6 +324,19 @@ The manifest marks which operations Gul may route from a remote browser:
   exposure. Gul forwards a plan and its commit only after the user confirms
   with step-up on the Mac, and Haeryong carries the change out itself. Gul
   manages no Haeryong process.
+
+### Gul E21 router handoff
+
+- Gate remote lifecycle commit on the returned `plan_id` and its server-returned
+  `operation`. Forward only trash or purge through that remote flow after Gul
+  step-up. Display the actual `impact` and commit only the plan the user saw.
+- Keep `admin_config` plan and commit Mac-local, using the corresponding
+  manifest confirm link, server-returned impact and step-up. The implementing
+  service retains the cockpit ceiling, including its shell-origin refusal.
+- Enable remote provider spending only when the manifest marks the operation
+  remote, `features.ai` is present and Master's Mac-local Settings permission is
+  on. The setting defaults to `false`. The pinned router currently refuses
+  `cost: "provider"` remotely. E21 owns this narrower, explicit opt-in.
 
 ### Reuse of accepted mechanisms
 

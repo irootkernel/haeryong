@@ -65,6 +65,16 @@
       "sha256": "d90877cda36fcff75d6724a1774c79d8c4b37e96fba902890050b13f1ddf890b"
     },
     {
+      "path": "tests/contracts/operation-manifest.json",
+      "bytes": 71396,
+      "sha256": "7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c"
+    },
+    {
+      "path": "tests/contracts/response-sensitivity.json",
+      "bytes": 34237,
+      "sha256": "7f9af552220102cef914fb0c393eb5e7b09d0e454e10e517b68c7ab6ce357592"
+    },
+    {
       "path": "tests/contracts/run.py",
       "bytes": 613,
       "sha256": "931462a34f49231e830b67f2e4a5ece29c5e8941a0f18bb20be30a2d541f4e55"
@@ -88,6 +98,11 @@
       "path": "tests/contracts/test_backlink_contracts.py",
       "bytes": 2172,
       "sha256": "3789bfed3fa3eae74fc9c647d6250f834b16c55d969472a4a5cf6656feed8174"
+    },
+    {
+      "path": "tests/contracts/test_cockpit_contract.py",
+      "bytes": 24951,
+      "sha256": "82af3f4ba02f9fb79a0dd8cb5b06fa56823e420ad709218fe32fd0fbcedb2e2d"
     },
     {
       "path": "tests/contracts/test_contracts.py",

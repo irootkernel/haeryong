@@ -1,0 +1,2912 @@
+{
+  "schema": "aquarium.operation-manifest/v1",
+  "tool": "haeryong",
+  "api": "/api/v1",
+  "operations": [
+    {
+      "id": "get-annotations-id",
+      "method": "GET",
+      "path": "/api/v1/annotations/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-annotations-id",
+      "method": "HEAD",
+      "path": "/api/v1/annotations/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "patch-annotations-id",
+      "method": "PATCH",
+      "path": "/api/v1/annotations/{id}",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "delete-annotations-id",
+      "method": "DELETE",
+      "path": "/api/v1/annotations/{id}",
+      "class": "destructive",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "get-annotations-id-body",
+      "method": "GET",
+      "path": "/api/v1/annotations/{id}/body",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "stream"
+    },
+    {
+      "id": "head-annotations-id-body",
+      "method": "HEAD",
+      "path": "/api/v1/annotations/{id}/body",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-annotations-id-context",
+      "method": "GET",
+      "path": "/api/v1/annotations/{id}/context",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "stream"
+    },
+    {
+      "id": "head-annotations-id-context",
+      "method": "HEAD",
+      "path": "/api/v1/annotations/{id}/context",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-annotations-id-history",
+      "method": "GET",
+      "path": "/api/v1/annotations/{id}/history",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-annotations-id-history",
+      "method": "HEAD",
+      "path": "/api/v1/annotations/{id}/history",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-answers-id",
+      "method": "GET",
+      "path": "/api/v1/answers/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-answers-id",
+      "method": "HEAD",
+      "path": "/api/v1/answers/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-answers-id-body",
+      "method": "GET",
+      "path": "/api/v1/answers/{id}/body",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "stream"
+    },
+    {
+      "id": "head-answers-id-body",
+      "method": "HEAD",
+      "path": "/api/v1/answers/{id}/body",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-answers-id-citations-index-source",
+      "method": "GET",
+      "path": "/api/v1/answers/{id}/citations/{index}/source",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "stream",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-answers-id-citations-index-source",
+      "method": "HEAD",
+      "path": "/api/v1/answers/{id}/citations/{index}/source",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "post-auth-pairings",
+      "method": "POST",
+      "path": "/api/v1/auth/pairings",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "none",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-auth-pairings",
+      "method": "GET",
+      "path": "/api/v1/auth/pairings",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-auth-pairings-id-approve",
+      "method": "POST",
+      "path": "/api/v1/auth/pairings/{id}/approve",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-auth-pairings-id-poll",
+      "method": "POST",
+      "path": "/api/v1/auth/pairings/{id}/poll",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "none",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "post-auth-pairings-id-reject",
+      "method": "POST",
+      "path": "/api/v1/auth/pairings/{id}/reject",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-local-v1-authoring",
+      "method": "POST",
+      "path": "/local/v1/authoring",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "library-capabilities",
+      "method": "GET",
+      "path": "/api/v1/capabilities",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-capabilities-head",
+      "method": "HEAD",
+      "path": "/api/v1/capabilities",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-configuration",
+      "method": "GET",
+      "path": "/api/v1/configuration",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-configuration",
+      "method": "HEAD",
+      "path": "/api/v1/configuration",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "configuration-plan-create",
+      "method": "POST",
+      "path": "/api/v1/configuration/plans",
+      "class": "admin_config",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-optional",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "body",
+          "name": "expected_config_revision"
+        }
+      ]
+    },
+    {
+      "id": "configuration-plan-commit",
+      "method": "POST",
+      "path": "/api/v1/configuration/plans/{id}/commit",
+      "class": "admin_config",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "natural",
+      "outcome_lookup": "operation-outcome",
+      "confirm": {
+        "plan": "configuration-plan-create",
+        "impact_field": "impact"
+      },
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "body",
+          "name": "expected_config_revision"
+        },
+        {
+          "in": "body",
+          "name": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "context-create",
+      "method": "POST",
+      "path": "/api/v1/contexts",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "stream",
+      "response": "json",
+      "operation": "context-create",
+      "shape": {
+        "content_type": "application/json"
+      },
+      "preconditions": [
+        {
+          "in": "query",
+          "name": "version_id"
+        }
+      ]
+    },
+    {
+      "id": "get-contexts-id",
+      "method": "GET",
+      "path": "/api/v1/contexts/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "stream",
+      "response_headers": [
+        "ETag",
+        "Haeryong-Context-Verified"
+      ],
+      "request_headers": [
+        "Haeryong-Context-Binding",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "post-local-v1-copy-requests",
+      "method": "POST",
+      "path": "/local/v1/copy-requests",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "library-documents",
+      "method": "GET",
+      "path": "/api/v1/documents",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-documents-head",
+      "method": "HEAD",
+      "path": "/api/v1/documents",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "library-document",
+      "method": "GET",
+      "path": "/api/v1/documents/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "library-document-head",
+      "method": "HEAD",
+      "path": "/api/v1/documents/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "lifecycle-plan-create",
+      "method": "POST",
+      "path": "/api/v1/documents/{id}/lifecycle-plans",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.lifecycle",
+      "idempotency": "key-optional",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "library-revisit",
+      "method": "GET",
+      "path": "/api/v1/documents/{id}/revisit",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.revisit",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "library-revisit-head",
+      "method": "HEAD",
+      "path": "/api/v1/documents/{id}/revisit",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.revisit",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "put-documents-id-revisit",
+      "method": "PUT",
+      "path": "/api/v1/documents/{id}/revisit",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.revisit",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "request_headers": [
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "library-versions",
+      "method": "GET",
+      "path": "/api/v1/documents/{id}/versions",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-versions-head",
+      "method": "HEAD",
+      "path": "/api/v1/documents/{id}/versions",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-drafts",
+      "method": "GET",
+      "path": "/api/v1/drafts",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-drafts",
+      "method": "HEAD",
+      "path": "/api/v1/drafts",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-drafts-id",
+      "method": "GET",
+      "path": "/api/v1/drafts/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-drafts-id",
+      "method": "HEAD",
+      "path": "/api/v1/drafts/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "patch-drafts-id",
+      "method": "PATCH",
+      "path": "/api/v1/drafts/{id}",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.drafts",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "get-drafts-id-file",
+      "method": "GET",
+      "path": "/api/v1/drafts/{id}/file",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "stream",
+      "response_headers": [
+        "ETag",
+        "Content-Range",
+        "Accept-Ranges",
+        "Last-Modified",
+        "Repr-Digest",
+        "Content-Digest"
+      ],
+      "request_headers": [
+        "Range",
+        "If-Range",
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "head-drafts-id-file",
+      "method": "HEAD",
+      "path": "/api/v1/drafts/{id}/file",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag",
+        "Content-Range",
+        "Accept-Ranges",
+        "Last-Modified",
+        "Repr-Digest",
+        "Content-Digest"
+      ],
+      "request_headers": [
+        "Range",
+        "If-Range",
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "get-drafts-id-files",
+      "method": "GET",
+      "path": "/api/v1/drafts/{id}/files",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-drafts-id-files",
+      "method": "HEAD",
+      "path": "/api/v1/drafts/{id}/files",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "get-drafts-id-history",
+      "method": "GET",
+      "path": "/api/v1/drafts/{id}/history",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-drafts-id-history",
+      "method": "HEAD",
+      "path": "/api/v1/drafts/{id}/history",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-drafts-id-publish",
+      "method": "POST",
+      "path": "/api/v1/drafts/{id}/publish",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.drafts",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-drafts-id-render-sessions",
+      "method": "POST",
+      "path": "/api/v1/drafts/{id}/render-sessions",
+      "class": "action",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.drafts",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "principal_bound": true,
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "delete-drafts-id-render-sessions-session_id",
+      "method": "DELETE",
+      "path": "/api/v1/drafts/{id}/render-sessions/{session_id}",
+      "class": "action",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.drafts",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-drafts-id-render-sessions-session_id-renew",
+      "method": "POST",
+      "path": "/api/v1/drafts/{id}/render-sessions/{session_id}/renew",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.drafts",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-drafts-id-retry",
+      "method": "POST",
+      "path": "/api/v1/drafts/{id}/retry",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.ai",
+      "cost": "provider",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "events",
+      "method": "GET",
+      "path": "/api/v1/events",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "blocking": true,
+      "body": "none",
+      "response": "stream",
+      "request_headers": [
+        "Last-Event-ID"
+      ]
+    },
+    {
+      "id": "post-findings-id-decisions",
+      "method": "POST",
+      "path": "/api/v1/findings/{id}/decisions",
+      "class": "action",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.scans",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-generations",
+      "method": "POST",
+      "path": "/api/v1/generations",
+      "class": "action",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.ai",
+      "cost": "provider",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-local-v1-identity",
+      "method": "GET",
+      "path": "/local/v1/identity",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-imports",
+      "method": "POST",
+      "path": "/api/v1/imports",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "requires": "features.atomic_import"
+    },
+    {
+      "id": "get-jobs",
+      "method": "GET",
+      "path": "/api/v1/jobs",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "get-jobs-id",
+      "method": "GET",
+      "path": "/api/v1/jobs/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-jobs-id",
+      "method": "HEAD",
+      "path": "/api/v1/jobs/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "post-jobs-id-cancel",
+      "method": "POST",
+      "path": "/api/v1/jobs/{id}/cancel",
+      "class": "action",
+      "remote": true,
+      "actor": "either",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-jobs-id-findings",
+      "method": "GET",
+      "path": "/api/v1/jobs/{id}/findings",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-jobs-id-findings",
+      "method": "HEAD",
+      "path": "/api/v1/jobs/{id}/findings",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-jobs-id-items",
+      "method": "GET",
+      "path": "/api/v1/jobs/{id}/items",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-jobs-id-items",
+      "method": "HEAD",
+      "path": "/api/v1/jobs/{id}/items",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-jobs-id-maintenance-report",
+      "method": "GET",
+      "path": "/api/v1/jobs/{id}/maintenance-report",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-jobs-id-maintenance-report",
+      "method": "HEAD",
+      "path": "/api/v1/jobs/{id}/maintenance-report",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-jobs-id-members",
+      "method": "GET",
+      "path": "/api/v1/jobs/{id}/members",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-jobs-id-members",
+      "method": "HEAD",
+      "path": "/api/v1/jobs/{id}/members",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.scans",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-jobs-id-resume",
+      "method": "POST",
+      "path": "/api/v1/jobs/{id}/resume",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.ai",
+      "cost": "provider",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "get-lifecycle-plans-id",
+      "method": "GET",
+      "path": "/api/v1/lifecycle-plans/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.lifecycle",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-lifecycle-plans-id",
+      "method": "HEAD",
+      "path": "/api/v1/lifecycle-plans/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.lifecycle",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "lifecycle-plan-commit",
+      "method": "POST",
+      "path": "/api/v1/lifecycle-plans/{id}/commit",
+      "class": "destructive",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.lifecycle",
+      "idempotency": "natural",
+      "outcome_lookup": "operation-outcome",
+      "confirm": {
+        "plan": "lifecycle-plan-create",
+        "impact_field": "impact"
+      },
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "body",
+          "name": "plan_id"
+        },
+        {
+          "in": "body",
+          "name": "expected_revision"
+        },
+        {
+          "in": "body",
+          "name": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "operation-outcome",
+      "method": "GET",
+      "path": "/api/v1/operations/{operation_id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-overlays-id-undo",
+      "method": "POST",
+      "path": "/api/v1/overlays/{id}/undo",
+      "class": "action",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.management_overlays",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-packages-validate",
+      "method": "POST",
+      "path": "/api/v1/packages/validate",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "idempotency": "key-optional",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-local-v1-pairings",
+      "method": "GET",
+      "path": "/local/v1/pairings",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-local-v1-pairings-id-approve",
+      "method": "POST",
+      "path": "/local/v1/pairings/{id}/approve",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-local-v1-pairings-id-reject",
+      "method": "POST",
+      "path": "/local/v1/pairings/{id}/reject",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "library-projects",
+      "method": "GET",
+      "path": "/api/v1/projects",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-projects-head",
+      "method": "HEAD",
+      "path": "/api/v1/projects",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-projects",
+      "method": "POST",
+      "path": "/api/v1/projects",
+      "class": "admin_config",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "post-projects-id-source-captures",
+      "method": "POST",
+      "path": "/api/v1/projects/{id}/source-captures",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-projects-id-source-reads",
+      "method": "GET",
+      "path": "/api/v1/projects/{id}/source-reads",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-projects-id-source-reads",
+      "method": "HEAD",
+      "path": "/api/v1/projects/{id}/source-reads",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-projects-id-sources",
+      "method": "GET",
+      "path": "/api/v1/projects/{id}/sources",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-projects-id-sources",
+      "method": "HEAD",
+      "path": "/api/v1/projects/{id}/sources",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-providers",
+      "method": "GET",
+      "path": "/api/v1/providers",
+      "class": "read_with_effect",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.provider",
+      "effects": [
+        "active-probe",
+        "provider-network"
+      ],
+      "idempotency": "none",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-providers",
+      "method": "HEAD",
+      "path": "/api/v1/providers",
+      "class": "read_with_effect",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.provider",
+      "effects": [
+        "active-probe",
+        "provider-network"
+      ],
+      "idempotency": "none",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-questions-id",
+      "method": "GET",
+      "path": "/api/v1/questions/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-questions-id",
+      "method": "HEAD",
+      "path": "/api/v1/questions/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-questions-id-answers",
+      "method": "GET",
+      "path": "/api/v1/questions/{id}/answers",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-questions-id-answers",
+      "method": "HEAD",
+      "path": "/api/v1/questions/{id}/answers",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-questions-id-context",
+      "method": "GET",
+      "path": "/api/v1/questions/{id}/context",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "stream"
+    },
+    {
+      "id": "head-questions-id-context",
+      "method": "HEAD",
+      "path": "/api/v1/questions/{id}/context",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-questions-id-text",
+      "method": "GET",
+      "path": "/api/v1/questions/{id}/text",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "stream"
+    },
+    {
+      "id": "head-questions-id-text",
+      "method": "HEAD",
+      "path": "/api/v1/questions/{id}/text",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-retention-audit",
+      "method": "GET",
+      "path": "/api/v1/retention/audit",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-retention-audit",
+      "method": "HEAD",
+      "path": "/api/v1/retention/audit",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-retention-eligibility",
+      "method": "GET",
+      "path": "/api/v1/retention/eligibility",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-retention-eligibility",
+      "method": "HEAD",
+      "path": "/api/v1/retention/eligibility",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-retention-reconcile-clock",
+      "method": "POST",
+      "path": "/api/v1/retention/reconcile-clock",
+      "class": "admin_config",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "body",
+          "name": "expected_config_revision"
+        },
+        {
+          "in": "body",
+          "name": "confirmed"
+        }
+      ]
+    },
+    {
+      "id": "post-scans",
+      "method": "POST",
+      "path": "/api/v1/scans",
+      "class": "action",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.ai",
+      "cost": "provider",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "library-search",
+      "method": "GET",
+      "path": "/api/v1/search",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.search",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-search-head",
+      "method": "HEAD",
+      "path": "/api/v1/search",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.search",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-session",
+      "method": "GET",
+      "path": "/api/v1/session",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "delete-session",
+      "method": "DELETE",
+      "path": "/api/v1/session",
+      "class": "destructive",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-sessions",
+      "method": "GET",
+      "path": "/api/v1/sessions",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "delete-sessions-id",
+      "method": "DELETE",
+      "path": "/api/v1/sessions/{id}",
+      "class": "destructive",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-source-captures-id",
+      "method": "GET",
+      "path": "/api/v1/source-captures/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-source-captures-id",
+      "method": "HEAD",
+      "path": "/api/v1/source-captures/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-source-captures-id-diff",
+      "method": "GET",
+      "path": "/api/v1/source-captures/{id}/diff",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-source-captures-id-diff",
+      "method": "HEAD",
+      "path": "/api/v1/source-captures/{id}/diff",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-source-captures-id-reads",
+      "method": "GET",
+      "path": "/api/v1/source-captures/{id}/reads",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-source-captures-id-reads",
+      "method": "HEAD",
+      "path": "/api/v1/source-captures/{id}/reads",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-source-reads-id",
+      "method": "GET",
+      "path": "/api/v1/source-reads/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "stream",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-source-reads-id",
+      "method": "HEAD",
+      "path": "/api/v1/source-reads/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "library-status",
+      "method": "GET",
+      "path": "/api/v1/status",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-status-head",
+      "method": "HEAD",
+      "path": "/api/v1/status",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-local-v1-stop",
+      "method": "POST",
+      "path": "/local/v1/stop",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "none",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "get-topic-assignments",
+      "method": "GET",
+      "path": "/api/v1/topic-assignments",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.management_overlays",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-topic-assignments",
+      "method": "HEAD",
+      "path": "/api/v1/topic-assignments",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.management_overlays",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "put-topic-assignments-id",
+      "method": "PUT",
+      "path": "/api/v1/topic-assignments/{id}",
+      "class": "action",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.management_overlays",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "get-trash",
+      "method": "GET",
+      "path": "/api/v1/trash",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.lifecycle",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-trash",
+      "method": "HEAD",
+      "path": "/api/v1/trash",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.lifecycle",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-uploads",
+      "method": "POST",
+      "path": "/api/v1/uploads",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.resumable_uploads",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-uploads",
+      "method": "GET",
+      "path": "/api/v1/uploads",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.resumable_uploads",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "get-uploads-id",
+      "method": "GET",
+      "path": "/api/v1/uploads/{id}",
+      "class": "read",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.resumable_uploads",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "post-uploads-id-abandon",
+      "method": "POST",
+      "path": "/api/v1/uploads/{id}/abandon",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.resumable_uploads",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "post-uploads-id-complete",
+      "method": "POST",
+      "path": "/api/v1/uploads/{id}/complete",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.resumable_uploads",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "body",
+          "name": "checkpoint"
+        }
+      ]
+    },
+    {
+      "id": "get-uploads-id-entries",
+      "method": "GET",
+      "path": "/api/v1/uploads/{id}/entries",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.resumable_uploads",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "upload-entry-put",
+      "method": "PUT",
+      "path": "/api/v1/uploads/{id}/entries",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.resumable_uploads",
+      "idempotency": "natural",
+      "body": "stream",
+      "response": "json",
+      "operation": "upload-entry-put",
+      "shape": {
+        "content_type": "application/octet-stream"
+      },
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "Haeryong-Upload-Offset"
+        },
+        {
+          "in": "header",
+          "name": "Haeryong-Upload-Chunk-SHA256"
+        }
+      ],
+      "request_headers": [
+        "Haeryong-Upload-Offset",
+        "Haeryong-Upload-Chunk-SHA256",
+        "Haeryong-Upload-Length",
+        "Haeryong-Upload-Final"
+      ]
+    },
+    {
+      "id": "get-uploads-id-pins",
+      "method": "GET",
+      "path": "/api/v1/uploads/{id}/pins",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.resumable_uploads",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "get-uploads-id-ranges",
+      "method": "GET",
+      "path": "/api/v1/uploads/{id}/ranges",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.resumable_uploads",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-version",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "library-version-head",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "library-annotations",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/annotations",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-annotations-head",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/annotations",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-versions-id-annotations",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/annotations",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.annotations",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-versions-id-assessments",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/assessments",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-assessments",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/assessments",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-assessments-coverage",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/assessments/coverage",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-assessments-coverage",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/assessments/coverage",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-backlinks",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/backlinks",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.backlinks",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-backlinks",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/backlinks",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.backlinks",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "library-file",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/file",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.streamed_files",
+      "body": "none",
+      "response": "stream",
+      "response_headers": [
+        "ETag",
+        "Content-Range",
+        "Accept-Ranges",
+        "Last-Modified",
+        "Repr-Digest",
+        "Content-Digest",
+        "Haeryong-Requested-Path",
+        "Haeryong-Resolved-Path"
+      ],
+      "request_headers": [
+        "Range",
+        "If-Range",
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "library-file-head",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/file",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.streamed_files",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag",
+        "Content-Range",
+        "Accept-Ranges",
+        "Last-Modified",
+        "Repr-Digest",
+        "Content-Digest",
+        "Haeryong-Requested-Path",
+        "Haeryong-Resolved-Path"
+      ],
+      "request_headers": [
+        "Range",
+        "If-Range",
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "library-files",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/files",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.cursor_files",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-files-head",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/files",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.cursor_files",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-versions-id-indexes-rebuild",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/indexes/rebuild",
+      "class": "admin_config",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-versions-id-indexes-validate",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/indexes/validate",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-indexes-validate",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/indexes/validate",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-metadata",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/metadata",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "stream",
+      "response_headers": [
+        "ETag",
+        "Content-Range",
+        "Accept-Ranges",
+        "Last-Modified",
+        "Repr-Digest",
+        "Content-Digest"
+      ],
+      "request_headers": [
+        "Range",
+        "If-Range",
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "head-versions-id-metadata",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/metadata",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag",
+        "Content-Range",
+        "Accept-Ranges",
+        "Last-Modified",
+        "Repr-Digest",
+        "Content-Digest"
+      ],
+      "request_headers": [
+        "Range",
+        "If-Range",
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "get-versions-id-package",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/package",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "stream"
+    },
+    {
+      "id": "head-versions-id-package",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/package",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-page-position",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/page-position",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-versions-id-page-position",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/page-position",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "put-versions-id-page-position",
+      "method": "PUT",
+      "path": "/api/v1/versions/{id}/page-position",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "request_headers": [
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "post-versions-id-questions",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/questions",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.ai",
+      "cost": "provider",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-versions-id-questions",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/questions",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-questions",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/questions",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.questions",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-reader-preference",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/reader-preference",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-versions-id-reader-preference",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/reader-preference",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "put-versions-id-reader-preference",
+      "method": "PUT",
+      "path": "/api/v1/versions/{id}/reader-preference",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "request_headers": [
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "get-versions-id-reading-position",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/reading-position",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "head-versions-id-reading-position",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/reading-position",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "put-versions-id-reading-position",
+      "method": "PUT",
+      "path": "/api/v1/versions/{id}/reading-position",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "request_headers": [
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "get-versions-id-references",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/references",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.references",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-references",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/references",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.references",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-references-resolve",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/references/resolve",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.references",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-references-resolve",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/references/resolve",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.references",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-related",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/related",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.management_overlays",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-related",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/related",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.management_overlays",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-render-bootstrap",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/render-bootstrap",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-render-bootstrap",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/render-bootstrap",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-versions-id-render-sessions",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/render-sessions",
+      "class": "action",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.renderer",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "none",
+      "response": "json",
+      "principal_bound": true
+    },
+    {
+      "id": "post-versions-id-render-sessions-session_id-close",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/render-sessions/{session_id}/close",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.renderer",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-versions-id-render-sessions-session_id-renew",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/render-sessions/{session_id}/renew",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.renderer",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "library-review",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/review",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.review",
+      "body": "none",
+      "response": "json",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "library-review-head",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/review",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.review",
+      "body": "none",
+      "response": "none",
+      "response_headers": [
+        "ETag"
+      ]
+    },
+    {
+      "id": "put-versions-id-review",
+      "method": "PUT",
+      "path": "/api/v1/versions/{id}/review",
+      "class": "action",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.review",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "request_headers": [
+        "If-Match",
+        "If-None-Match"
+      ]
+    },
+    {
+      "id": "get-versions-id-review-history",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/review/history",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.review",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-review-history",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/review/history",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.review",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-source-evidence",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/source-evidence",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-source-evidence",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/source-evidence",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "post-versions-id-source-evidence-verifications",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/source-evidence-verifications",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-versions-id-source-evidence-verifications",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/source-evidence-verifications",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "get-versions-id-source-evidence-evidence_id",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/source-evidence/{evidence_id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-versions-id-source-evidence-evidence_id",
+      "method": "HEAD",
+      "path": "/api/v1/versions/{id}/source-evidence/{evidence_id}",
+      "class": "read",
+      "remote": true,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-versions-id-source-evidence-evidence_id-verifications",
+      "method": "GET",
+      "path": "/api/v1/versions/{id}/source-evidence/{evidence_id}/verifications",
+      "class": "read",
+      "remote": true,
+      "actor": "user",
+      "requires": "features.source_verification",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-versions-id-source-evidence-evidence_id-verifications",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/source-evidence/{evidence_id}/verifications",
+      "class": "action",
+      "remote": false,
+      "actor": "either",
+      "requires": "features.source_verification",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "post-versions-id-source-observations",
+      "method": "POST",
+      "path": "/api/v1/versions/{id}/source-observations",
+      "class": "admin_config",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.source_verification",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "post-local-v1-workflow-grants",
+      "method": "POST",
+      "path": "/local/v1/workflow-grants",
+      "class": "local_only",
+      "remote": false,
+      "actor": "either",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "get-local-v1-workflow-grants-id",
+      "method": "GET",
+      "path": "/local/v1/workflow-grants/{id}",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "post-local-v1-workflow-grants-id-revoke",
+      "method": "POST",
+      "path": "/local/v1/workflow-grants/{id}/revoke",
+      "class": "local_only",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "body": "json",
+      "response": "json"
+    }
+  ],
+  "errors": [
+    {
+      "code": "INVALID_REQUEST",
+      "http_status": 400,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "UNSUPPORTED_SCHEMA",
+      "http_status": 400,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "INVALID_ENUM",
+      "http_status": 400,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "INVALID_STATE_SCHEMA",
+      "http_status": 400,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "AUTH_REQUIRED",
+      "http_status": 401,
+      "action_class": "denied",
+      "retryable": false
+    },
+    {
+      "code": "SESSION_EXPIRED",
+      "http_status": 401,
+      "action_class": "denied",
+      "retryable": false
+    },
+    {
+      "code": "SESSION_REVOKED",
+      "http_status": 401,
+      "action_class": "denied",
+      "retryable": false
+    },
+    {
+      "code": "FORBIDDEN",
+      "http_status": 403,
+      "action_class": "denied",
+      "retryable": false
+    },
+    {
+      "code": "ORIGIN_REJECTED",
+      "http_status": 403,
+      "action_class": "denied",
+      "retryable": false
+    },
+    {
+      "code": "NOT_FOUND",
+      "http_status": 404,
+      "action_class": "target_missing",
+      "retryable": false
+    },
+    {
+      "code": "VERSION_CONFLICT",
+      "http_status": 409,
+      "action_class": "refresh",
+      "retryable": false
+    },
+    {
+      "code": "OPERATION_CONFLICT",
+      "http_status": 409,
+      "action_class": "reconcile",
+      "retryable": false
+    },
+    {
+      "code": "STALE_PLAN",
+      "http_status": 409,
+      "action_class": "refresh",
+      "retryable": false
+    },
+    {
+      "code": "INVALID_TRANSITION",
+      "http_status": 409,
+      "action_class": "refresh",
+      "retryable": false
+    },
+    {
+      "code": "INPUT_CHANGED",
+      "http_status": 409,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "DESTINATION_CONFLICT",
+      "http_status": 409,
+      "action_class": "reconcile",
+      "retryable": false
+    },
+    {
+      "code": "IMMUTABLE_VERSION_CONFLICT",
+      "http_status": 409,
+      "action_class": "reconcile",
+      "retryable": false
+    },
+    {
+      "code": "PROVIDER_OUTCOME_UNKNOWN",
+      "http_status": 409,
+      "action_class": "reconcile",
+      "retryable": false
+    },
+    {
+      "code": "OPERATION_RECONCILIATION_REQUIRED",
+      "http_status": 409,
+      "action_class": "reconcile",
+      "retryable": false
+    },
+    {
+      "code": "SOURCE_UNAVAILABLE",
+      "http_status": 409,
+      "action_class": "unavailable",
+      "retryable": false
+    },
+    {
+      "code": "REVISION_UNAVAILABLE",
+      "http_status": 409,
+      "action_class": "unavailable",
+      "retryable": false
+    },
+    {
+      "code": "TARGET_GONE",
+      "http_status": 410,
+      "action_class": "target_missing",
+      "retryable": false
+    },
+    {
+      "code": "PRECONDITION_FAILED",
+      "http_status": 412,
+      "action_class": "refresh",
+      "retryable": false
+    },
+    {
+      "code": "PRECONDITION_REQUIRED",
+      "http_status": 428,
+      "action_class": "refresh",
+      "retryable": false
+    },
+    {
+      "code": "RANGE_NOT_SATISFIABLE",
+      "http_status": 416,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "PACKAGE_INVALID",
+      "http_status": 422,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "UNSAFE_PATH",
+      "http_status": 422,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "HASH_MISMATCH",
+      "http_status": 422,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "INVALID_EVIDENCE",
+      "http_status": 422,
+      "action_class": "fix_request",
+      "retryable": false
+    },
+    {
+      "code": "VIEWER_PROFILE_UNSUPPORTED",
+      "http_status": 422,
+      "action_class": "target_incompatible",
+      "retryable": false
+    },
+    {
+      "code": "RESOURCE_EXHAUSTED",
+      "http_status": 503,
+      "action_class": "operator_repair",
+      "retryable": false
+    },
+    {
+      "code": "TRANSFER_INTERRUPTED",
+      "http_status": 503,
+      "action_class": "retry",
+      "retryable": true
+    },
+    {
+      "code": "FILE_ACCESS_ERROR",
+      "http_status": 503,
+      "action_class": "operator_repair",
+      "retryable": false
+    },
+    {
+      "code": "RATE_LIMITED",
+      "http_status": 429,
+      "action_class": "retry",
+      "retryable": true
+    },
+    {
+      "code": "BUDGET_EXHAUSTED",
+      "http_status": 429,
+      "action_class": "unavailable",
+      "retryable": false
+    },
+    {
+      "code": "PROVIDER_QUOTA_EXHAUSTED",
+      "http_status": 429,
+      "action_class": "unavailable",
+      "retryable": false
+    },
+    {
+      "code": "FEATURE_NOT_READY",
+      "http_status": 503,
+      "action_class": "unavailable",
+      "retryable": false
+    },
+    {
+      "code": "PROVIDER_UNAVAILABLE",
+      "http_status": 503,
+      "action_class": "unavailable",
+      "retryable": false
+    },
+    {
+      "code": "SERVICE_RECOVERING",
+      "http_status": 503,
+      "action_class": "operator_repair",
+      "retryable": false
+    },
+    {
+      "code": "CONTENT_INTEGRITY_ERROR",
+      "http_status": 503,
+      "action_class": "operator_repair",
+      "retryable": true
+    }
+  ]
+}

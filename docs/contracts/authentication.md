@@ -18,6 +18,27 @@ At first explicit initialization, create `library_id` and a local control creden
 
 The unauthenticated listener may serve the trusted connect screen and liveness, but no project list, private title, provider account, document counts or private assets. A loopback address, missing Origin or proxy-looking header does not create an owner session.
 
+## Planned cockpit socket credential
+
+The single exception to the local-peer rule is a verified same-UID peer on
+Haeryong's owner-only Unix-domain socket, using literal `Host: localhost`.
+The socket peer acts as the owner under the cockpit manifest class ceiling.
+This credential uses no bearer or device session. Its cockpit principal
+shares the owner's `principal_id` and the same receipt namespace. Every
+lookup or replay checks the current ceiling and resource authority.
+
+Reject `/local/v1`, pairing approval and other pairing routes, workflow
+grants, backup/export/restore, stop, and shell-origin configuration plan
+create, commit and replay through the cockpit principal. Gul handles
+authenticated browser origin and step-up at its own boundary. A loopback
+TCP address, missing Origin, forwarded headers and advisory `Aquarium-*`
+headers grant no identity or scope. Restore invalidates cockpit delivery
+sessions and event cursors as well as the existing restore-bound authority.
+
+This credential and its authorization checks are planned in
+[TASK-014-02](../tasks/EPIC-014/TASK-014-02.md) under
+[ADR-010](../adr/ADR-010.md).
+
 ## Pairing sequence
 
 1. Browser POSTs a pairing request with a bounded device label. The service creates an opaque request ID, human comparison code and 256-bit random polling secret. The proposed request expiry is 5 minutes within configurable bounds. This pending-request secret stays in memory and never enters a URL.

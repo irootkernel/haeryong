@@ -579,3 +579,23 @@ where this amendment says otherwise.
 [EPIC-014](epics/EPIC-014.md) owns the service profile and
 [EPIC-015](epics/EPIC-015.md) owns the retirement. Gul's own repository owns
 its implementation, its schedule and the shared specification.
+
+## Owner amendment 2026-12-03: Gul interface revision and cockpit policy
+
+Master adopted Aquarium interface set v1, revision 1.4.0, at Gul commit
+`057ea9ca09c8bb7669deb51ec293d7725afe6006` for EPIC-014. The
+[shared specification](epics/EPIC-014.md#shared-specification) governs the
+service profile and [ADR-010](adr/ADR-010.md) records Haeryong's proposal.
+
+- **Spec item 5.** Gul's Mac-local shell is `http://127.0.0.1:17425`.
+  Gul-dev uses port `17426`. Remote shell access uses Tailnet Serve HTTPS.
+- **Spec item 10 (R1-01).** Master accepts the residual cookie-scope risk of
+  the same Tailnet hostname on separate ports. A host-only shell cookie can
+  still accompany a renderer-port request. Gul enforces its exact Origin and
+  Sec-Fetch checks, and the renderer serves content without treating the Gul
+  cookie as authority. TASK-014-03 and Gul E20-T2 own the delivery checks.
+- **Spec item 13 (R2-07).** The five provider-spending entries carry
+  `cost: "provider"`, `requires: "features.ai"` and per-operation remote
+  eligibility. Gul's separate Mac-local Settings permission defaults to
+  `false` and is required for a remote dispatch. Haeryong's `ai.enabled`
+  selects service capability. Gul E21 owns the remote spending enforcement.
