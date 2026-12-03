@@ -12,12 +12,61 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
+	"haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/search"
+	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
+
+var _ = It("T-014-02 fences cockpit search with current owner authority without a device session", Label("persistence"), func() {
+	_, writer := profile(GinkgoT())
+	store := openStore(GinkgoT(), writer, nil)
+	core := auth.New(store)
+	instance, err := service.NewID()
+	Expect(err).NotTo(HaveOccurred())
+	core.CockpitInstance = instance
+	core.CockpitAllows = func(method, path string) bool { return method == "GET" && path == "/api/v1/search" }
+	requestID, err := service.NewID()
+	Expect(err).NotTo(HaveOccurred())
+	cockpitCtx, err := core.AdmitCockpit(ctx, domain.CockpitRequestAudit{
+		RequestID: requestID, Method: "GET", OperationName: "library-search", ContextSource: "local_host",
+	})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(store.Write(cockpitCtx, func(tx app.WriteTx) error {
+		actor, err := core.AuthenticateRequestWrite(cockpitCtx, tx, "", domain.Request{Method: "GET", Target: "/api/v1/search"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(actor.ID).To(Equal(instance))
+		_, err = tx.SessionByID(instance)
+		Expect(err).To(MatchError(domain.ErrNotFound))
+
+		config, err := tx.Configuration()
+		Expect(err).NotTo(HaveOccurred())
+		stamp, err := tx.SearchAuthorityStamp(actor)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(stamp).To(MatchJSON(jsonBytes([]any{actor.PrincipalID, actor.LibraryID, actor.AuthEpoch, config.Revision})))
+		current, err := core.SearchAuthorityCurrent(tx, actor, stamp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(current).To(BeTrue())
+
+		Expect(tx.SetConfiguration(config, config.Revision)).To(Succeed())
+		current, err = core.SearchAuthorityCurrent(tx, actor, stamp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(current).To(BeFalse())
+
+		stamp, err = tx.SearchAuthorityStamp(actor)
+		Expect(err).NotTo(HaveOccurred())
+		nextEpoch, err := service.NewID()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(tx.(*writeTx).exec("UPDATE libraries SET auth_epoch=? WHERE singleton=1", nextEpoch)).To(Succeed())
+		current, err = core.SearchAuthorityCurrent(tx, actor, stamp)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(current).To(BeFalse())
+		return nil
+	})).To(Succeed())
+})
 
 // Barriers run after a committed native transaction. No production test hook,
 // wall-clock approximation or SQL cursor escapes the single connection gate.

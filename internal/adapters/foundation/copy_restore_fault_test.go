@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var _ = It("Copies protected restore resumes each durable switch boundary and rolls back health failure with matched identity", Label("persistence"), func() {
+var _ = It("T-014-02-08 Copies protected restore resumes each durable switch boundary with protected cockpit audit rows", Label("persistence"), func() {
 	ctx := context.Background()
 	f := newFixture(GinkgoT(), nil)
 	a := auth.New(f.s)
@@ -33,6 +33,24 @@ var _ = It("Copies protected restore resumes each durable switch boundary and ro
 	Expect(e).NotTo(HaveOccurred())
 	session, e := a.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
 	Expect(e).NotTo(HaveOccurred())
+	a.CockpitInstance = "fixture-instance"
+	a.CockpitAllows = func(string, string) bool { return true }
+	auditID, e := service.NewID()
+	Expect(e).NotTo(HaveOccurred())
+	privateRef := "gul:syntheticPrivate123"
+	_, e = a.AdmitCockpit(ctx, domain.CockpitRequestAudit{
+		RequestID: auditID, Method: "GET", OperationName: "get-status",
+		ContextSource: "aquarium", PrincipalRef: &privateRef,
+	})
+	Expect(e).NotTo(HaveOccurred())
+	assertAudit := func(path string) {
+		db, err := sql.Open("sqlite", path)
+		Expect(err).NotTo(HaveOccurred())
+		defer db.Close()
+		var actual string
+		Expect(db.QueryRow("SELECT principal_ref FROM cockpit_request_audit WHERE request_id=?", auditID).Scan(&actual)).To(Succeed())
+		Expect(actual).To(Equal(privateRef))
+	}
 	f.publish("exact held immutable source bytes", "held-source")
 	destination := filepath.Join(GinkgoT().TempDir(), "backups")
 	operation, e = service.NewID()
@@ -53,6 +71,7 @@ var _ = It("Copies protected restore resumes each durable switch boundary and ro
 	}
 	Expect(done).To(BeTrue())
 	input := filepath.Join(destination, accepted.ID)
+	assertAudit(filepath.Join(input, "database.sqlite"))
 	for _, phase := range []string{"staged_bytes", "protected_database", "switch_record", "old_renamed", "new_renamed", "profile_bound", "health", "destination_ddl"} {
 		selection := service.Selection{Profile: "restore-test", DataDir: filepath.Join(GinkgoT().TempDir(), "destination")}
 		prior, e := service.Initialize(selection)
@@ -136,6 +155,7 @@ var _ = It("Copies protected restore resumes each durable switch boundary and ro
 		resumed, e := ApplyRestore(ctx, selection, plan.ID, config.Validate)
 		Expect(e).NotTo(HaveOccurred())
 		Expect(resumed["state"]).To(Equal("complete"))
+		assertAudit(filepath.Join(selection.DataDir, "storage", "library.sqlite"))
 		again, e := ApplyRestore(ctx, selection, plan.ID, config.Validate)
 		Expect(e).NotTo(HaveOccurred())
 		Expect(again).To(Equal(resumed))

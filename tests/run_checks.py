@@ -551,6 +551,8 @@ def main():
     work = root / args.stage
     work.mkdir(mode=0o700)
     (work / "tmp").mkdir(mode=0o700)
+    # Reports and normal scratch keep the run root. Daemon fixtures allocate
+    # their socket-bearing profiles separately when the physical path is long.
     env["TMPDIR"] = str(work / "tmp")
     env["HAERYONG_DOCS_TEST_TMP_ROOT"] = str(work / "tmp")
     env["HAERYONG_REQUIRED_TEST_STAGE"] = args.stage

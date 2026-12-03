@@ -37,7 +37,7 @@ One loopback listener and an optional private HTTPS proxy use the same per-devic
 
 The registry owns workflow scope names, including project.read, version.read, source.read, package.export, context.write, import.publish, generation.request, draft.write, draft.publish, scan.request, job.read and job.cancel. A listed scope is always limited to the captured project/resource/job set and current policy. The application derives the needed subset from the owner's requested workflow and remembered selections; it is not a new interactive grant step. The server allocates a stable workflow_binding_id/principal_id independent of credentials and mutable selections. Owner-authenticated local CLI/IPC, exposed by auth grant create/revoke and reusable by the trusted workflow launcher, issues/rotates/revokes credentials for that binding; no remote issuance route is required. Owner-only actions remain unavailable to workflow credentials. First local bootstrap acts as the library owner only for its documented enrollment/recovery flow; an arbitrary local peer or polling secret is not that principal.
 
-The [planned cockpit socket credential](authentication.md#planned-cockpit-socket-credential)
+The [cockpit socket credential](authentication.md#cockpit-socket-credential)
 is the single same-UID exception to the local-peer rule. The existing TCP,
 Origin and forwarded-header rules apply to the current listener. See
 [the native envelope and digest](schema-registry.md#aquarium-native-envelope-and-digest)
@@ -204,6 +204,24 @@ Retry identities are defined in the [retry matrix](#preconditions-receipts-and-r
 renderer `/__haeryong/*` handoff, loader and payload routes are infrastructure.
 The auth router's `futureRoutes` fallback reports capability unavailability
 when an implementing handler is absent. It contributes no product operation.
+
+The peer-verified socket serves two infrastructure GETs with literal
+`Host: localhost`. `GET /aquarium/v1/describe` returns the bare
+`aquarium.describe/v1` document with the current instance, `peer_check: "uid"`,
+the selected API, contract pin, manifest URL, tool-level SSE source and its
+`resync.required` event. The registry defines the capability projection.
+`GET /aquarium/v1/operations` returns the raw embedded operation manifest
+including `errors[]` in its original byte representation. Discovery is
+socket-only. See the [contract pins](schema-registry.md#aquarium-native-envelope-and-digest).
+
+Admitted socket requests receive one server-generated ID. JSON envelopes use
+that value in `request_id`. The `Haeryong-Request-Id` response header carries
+the same ID on raw and bodyless responses, streams, and stored failure
+replays. A stored source failure retains its original body bytes. An audit
+commit failure returns typed `503 SERVICE_RECOVERING` before dispatch. The
+authenticated `/api/v1/status` response includes `listener.cockpit` with
+`{path, state}`, where state is `listening` or `unavailable`.
+
 
 The [wire mode notes](../testing/cockpit-operation-contract.md#wire-modes) cover
 bodyless replies, raw streams and endpoints with alternate native shapes.

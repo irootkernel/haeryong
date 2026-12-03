@@ -1465,7 +1465,7 @@ func (c *Coordinator) RunSweep(ctx context.Context, j domain.Job, run domain.Ret
 			if ferr := c.faultAt("diagnostic_before_trim"); ferr != nil {
 				return ferr
 			}
-			var evDeleted, lastSeq, auditDeleted int64
+			var evDeleted, lastSeq, auditDeleted, cockpitDeleted int64
 			var stoppedRun, haltedRun bool
 			var txConfigRev int64
 			var txPublish func()
@@ -1500,11 +1500,24 @@ func (c *Coordinator) RunSweep(ctx context.Context, j domain.Job, run domain.Ret
 				if err != nil {
 					return err
 				}
+				cockpitDeleted, err = tx.TrimCockpitRequestAudit(cutoff, 64)
+				if err != nil {
+					return err
+				}
 				if evDeleted > 0 {
 					if err := tx.AppendRetentionAudit(domain.RetentionAuditEntry{
 						JobID: &jid, RunConfigRevision: liveEval.ConfigRevision, Category: "diagnostic_data",
 						TargetKind: "event_prefix", TargetID: "events", Outcome: "trimmed", Reason: "contiguous_event_prefix_trimmed",
 						Detail: mustJSON(map[string]any{"deleted_count": evDeleted, "last_deleted_sequence": lastSeq}), CreatedAt: freshWall.Format(time.RFC3339Nano),
+					}); err != nil {
+						return err
+					}
+				}
+				if cockpitDeleted > 0 {
+					if err := tx.AppendRetentionAudit(domain.RetentionAuditEntry{
+						JobID: &jid, RunConfigRevision: liveEval.ConfigRevision, Category: "diagnostic_data",
+						TargetKind: "cockpit_request_audit", TargetID: "cockpit_request_audit", Outcome: "trimmed", Reason: "aged_cockpit_request_audit_trimmed",
+						Detail: mustJSON(map[string]any{"deleted_count": cockpitDeleted}), CreatedAt: freshWall.Format(time.RFC3339Nano),
 					}); err != nil {
 						return err
 					}
@@ -1533,8 +1546,8 @@ func (c *Coordinator) RunSweep(ctx context.Context, j domain.Job, run domain.Ret
 				summary.CategoryRevisions["diagnostic_data"] = txConfigRev
 			}
 			summary.EventsTrimmed += evDeleted
-			summary.AuditTrimmed += auditDeleted
-			stopped, err := persistCursor("complete", "", map[string]any{"events_trimmed": evDeleted, "audit_trimmed": auditDeleted})
+			summary.AuditTrimmed += auditDeleted + cockpitDeleted
+			stopped, err := persistCursor("complete", "", map[string]any{"events_trimmed": evDeleted, "audit_trimmed": auditDeleted + cockpitDeleted})
 			if err != nil || stopped {
 				return err
 			}

@@ -32,6 +32,7 @@ type Store interface {
 // Each callback is a short serialized write transaction. Files are streamed and
 // synced before entry; only atomic publication/directory sync may run inside it.
 type WriteTx interface {
+	PutCockpitRequestAudit(domain.CockpitRequestAudit) error
 	AuthoringTx
 	AssessmentTx
 	ScanTx
@@ -260,6 +261,7 @@ type RetentionTx interface {
 	TrimCompletedRetentionRunDetail(cutoff, wallNow time.Time, limit int) ([]string, error)
 	TrimDiagnosticEventsPrefix(cutoff, wallNow time.Time, limit int) (int64, int64, error)
 	TrimRetentionAudit(cutoff, wallNow time.Time, limit int) (int64, error)
+	TrimCockpitRequestAudit(cutoff time.Time, limit int) (int64, error)
 	CountRetentionEligibility(wallNow time.Time, policy domain.RetentionPolicy) (domain.RetentionEligibilityCounts, error)
 	ProbeRetentionDueWork(wallNow time.Time, policy domain.RetentionPolicy, cursor domain.RetentionDueProbeCursor, pageLimit int) (domain.RetentionDueProbeResult, error)
 	AuthoringWorksForProtectedTrees() ([]domain.ProtectedTreeDBRow, error)

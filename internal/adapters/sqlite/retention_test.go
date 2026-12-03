@@ -179,11 +179,11 @@ var _ = Describe("T00905 SQLite Retention Persistence, Migration, Trimming & Clo
 		Expect(tx.Commit()).To(Succeed())
 		Expect(db.Close()).To(Succeed())
 
-		// Open store at revision 29 -> migration + legacy confirmation backfill runs!
+		// Open the current store, applying revision 29 and its legacy confirmation backfill.
 		s := openStore(GinkgoT(), writer, nil)
 		h, err := s.Health(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(h.Library.SchemaRevision).To(Equal(29))
+		Expect(h.Library.SchemaRevision).To(Equal(SchemaRevision))
 
 		var eval domain.ConfirmedRetentionEvaluation
 		Expect(s.Write(ctx, func(tx app.WriteTx) error {

@@ -78,7 +78,7 @@ func (s *Service) OpenDraftWithIngress(ctx context.Context, token, key, id, page
 }
 
 func (s *Service) draftAuthorityCurrent(tx app.WriteTx, current snapshot) error {
-	if err := s.auth.DraftDeliveryAuthorityCurrent(tx, current.authorityKind, current.ownerSession, current.principalID, current.binding.DraftID); err != nil {
+	if err := s.auth.DraftDeliveryAuthorityCurrent(tx, current.authorityKind, current.authorityID, current.principalID, current.binding.DraftID); err != nil {
 		return err
 	}
 	d, err := app.DraftCandidate(tx, current.binding.DraftID, current.binding.DraftRevision)

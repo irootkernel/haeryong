@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"haeryong.local/haeryong/internal/adapters/cockpit"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/recovery"
@@ -38,6 +39,8 @@ type HTTP struct {
 	Auth              *appauth.Service
 	Copies            *recovery.Service
 	Product           func(string) (http.Handler, error)
+	Cockpit           func(service.Profile, service.Identity, http.Handler) (http.Handler, error)
+	socket            *cockpit.Endpoint
 	// BeforeDrain ends accepted application work before waiting for handlers.
 	BeforeDrain    func()
 	server         *http.Server
@@ -129,16 +132,21 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 		}
 	}
 	expectedHost := listener.Addr().String()
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		h.requestMu.Lock()
-		if h.closing {
+	track := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.requestMu.Lock()
+			if h.closing {
+				h.requestMu.Unlock()
+				w.WriteHeader(503)
+				return
+			}
+			h.active.Add(1)
 			h.requestMu.Unlock()
-			w.WriteHeader(503)
-			return
-		}
-		h.active.Add(1)
-		h.requestMu.Unlock()
-		defer h.active.Done()
+			defer h.active.Done()
+			next.ServeHTTP(w, r)
+		})
+	}
+	handler := track(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// Control is not a browser API. Reject browser origins and alternate Host
 		// values even if they can reach loopback; no proxy/forwarded trust exists.
@@ -158,12 +166,27 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			return
 		}
 		mux.ServeHTTP(w, r)
-	})
+	}))
 	requests, cancelRequests := context.WithCancel(ctx)
+	h.done = make(chan error, 2)
+	if id.Storage.Ready && h.Cockpit != nil {
+		socketHandler, err := h.Cockpit(p, id, product)
+		if err == nil {
+			var socket *cockpit.Listener
+			socket, err = cockpit.Listen(requests, p.DataDir)
+			if err == nil {
+				h.socket = cockpit.NewEndpoint(requests, socket, track(socketHandler))
+				h.socket.Start(h.done)
+			}
+		}
+		if err != nil {
+			cancelRequests()
+			return id, errors.Join(err, listener.Close())
+		}
+	}
 	h.cancelRequests = cancelRequests
 	h.listener = listener
 	h.server = &http.Server{Handler: handler, BaseContext: func(net.Listener) context.Context { return requests }, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 5 * time.Second}
-	h.done = make(chan error, 1)
 	go func() {
 		err := h.server.Serve(listener)
 		if errors.Is(err, http.ErrServerClosed) {
@@ -172,6 +195,13 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 		h.done <- err
 	}()
 	return id, nil
+}
+
+func (h *HTTP) CockpitStatus(p service.Profile) domain.CockpitStatus {
+	if h.socket != nil {
+		return h.socket.Status()
+	}
+	return domain.CockpitStatus{Path: cockpit.Path(p.DataDir), State: "unavailable"}
 }
 
 func (h *HTTP) Done() <-chan error { return h.done }
@@ -191,7 +221,13 @@ func (h *HTTP) Close(ctx context.Context) error {
 	if err != nil {
 		err = errors.Join(err, h.server.Close())
 	}
+	if h.socket != nil {
+		err = errors.Join(err, h.socket.Shutdown(ctx))
+	}
 	h.active.Wait()
+	if h.socket != nil {
+		err = errors.Join(err, h.socket.Release())
+	}
 	return err
 }
 

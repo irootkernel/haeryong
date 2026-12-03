@@ -123,6 +123,19 @@ func (t *writeTx) ProbeRetentionDueWork(wallNow time.Time, policy domain.Retenti
 			if !finite {
 				continue
 			}
+			// The age index can answer whether there is an eligible audit row
+			// without walking the protected event/audit cursors.
+			var cockpitDue bool
+			if err := t.tx.QueryRowContext(t.ctx, `SELECT EXISTS(SELECT 1 FROM cockpit_request_audit WHERE recorded_at_ms<=?)`, wallNow.Add(-dur).UnixMilli()).Scan(&cockpitDue); err != nil {
+				return res, err
+			}
+			if cockpitDue {
+				res.ScannedRows++
+				res.HasDue = true
+				res.DueCategory = "diagnostic_data"
+				res.DueKey = "cockpit_request_audit"
+				return res, nil
+			}
 			evStep := step / 2
 			if evStep < 1 {
 				evStep = 1

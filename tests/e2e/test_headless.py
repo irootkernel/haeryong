@@ -15,7 +15,7 @@ import urllib.parse
 
 import pytest
 
-from .harness import PrivateClient, Product, Proxy, digest, operation, port, write_json
+from .harness import PrivateClient, Product, Proxy, check_socket_path, digest, operation, port, write_json
 
 pytestmark = pytest.mark.e2e
 
@@ -108,6 +108,7 @@ def test_init_is_explicit_alias_excludes_writer_and_stop_releases_it(binaries, t
         product.start()
         alias = tmp_path / "alias"
         alias.symlink_to(product.data_dir, target_is_directory=True)
+        check_socket_path(alias)
         result = subprocess.run([product.binary, "daemon", "run", "--profile", product.profile,
                                  "--data-dir", str(alias), "--port", str(port()), "--json"],
                                 capture_output=True, timeout=10)

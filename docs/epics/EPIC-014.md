@@ -22,11 +22,12 @@ This Epic is additive. The trusted web UI on the management listener, Browser
 Connect pairing, the CLI, the owned skill and the Companion keep working
 unchanged. [EPIC-015](EPIC-015.md) owns their later retirement.
 
-TASK-014-01 is complete under delegated member acceptance (contracts, ADR-010,
-operation manifest, static error table and response sensitivity vectors only);
-TASK-014-02 through TASK-014-05 remain planned. No runtime feature, listener,
-route, configuration schema, SQLite schema, owned-skill version or personal
-Review has changed yet. AI remains off by default.
+TASK-014-01 and TASK-014-02 are complete under delegated member acceptance
+(contracts, ADR-010, operation manifest, owner-only Unix socket listener,
+cockpit principal, discovery routes, and SQLite rev 30 client-context audit);
+TASK-014-03 through TASK-014-05 remain planned. The renderer shell-origin
+registry, consumable host transport and entity `context_refs` are not yet
+delivered. AI remains off by default.
 
 ## Detailed SOT
 

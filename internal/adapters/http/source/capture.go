@@ -30,17 +30,17 @@ func (h *handler) capture(w http.ResponseWriter, r *http.Request, token string) 
 	p := route(r)
 	q, e := url.ParseQuery(r.URL.RawQuery)
 	if e != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	if len(p) == 3 && p[0] == "projects" && p[2] == "source-reads" {
 		if len(q["source_id"]) != 1 || q.Get("source_id") == "" || len(q["cursor"]) > 1 || len(q) > 2 || len(q) == 2 && len(q["cursor"]) != 1 {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		out, e := h.core.RetainedReads(r.Context(), token, p[1], q.Get("source_id"), q.Get("cursor"))
 		if e != nil {
-			fail(w, e)
+			fail(w, r, e)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -52,38 +52,38 @@ func (h *handler) capture(w http.ResponseWriter, r *http.Request, token string) 
 	}
 	if len(p) == 3 && p[0] == "projects" {
 		if len(q) != 0 {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		key, e := operationKey(r)
 		if e != nil {
-			fail(w, e)
+			fail(w, r, e)
 			return
 		}
 		media, _, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if e != nil || media != "application/json" {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		var input core.CaptureRequest
 		decoder := json.NewDecoder(r.Body)
 		decoder.DisallowUnknownFields()
 		if e = decoder.Decode(&input); e != nil {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		var extra any
 		if decoder.Decode(&extra) != io.EOF {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		response, e := h.core.Capture(r.Context(), token, key, p[1], input)
-		durable(w, response, e)
+		durable(w, r, response, e)
 		return
 	}
 	if len(p) == 2 && p[0] == "source-reads" {
 		if len(q) != 0 {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		started := false
@@ -110,19 +110,19 @@ func (h *handler) capture(w http.ResponseWriter, r *http.Request, token string) 
 			if started {
 				panic(http.ErrAbortHandler)
 			}
-			fail(w, e)
+			fail(w, r, e)
 		}
 		return
 	}
 	if len(p) >= 2 && p[0] == "source-captures" {
 		if len(p) == 3 && p[2] == "diff" {
 			if len(q["other"]) != 1 || q.Get("other") == "" || len(q) > 2 || len(q["cursor"]) > 1 || (len(q) == 2 && len(q["cursor"]) != 1) {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 			out, e := h.core.CompareCaptures(r.Context(), token, p[1], q.Get("other"), q.Get("cursor"))
 			if e != nil {
-				fail(w, e)
+				fail(w, r, e)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
@@ -130,18 +130,18 @@ func (h *handler) capture(w http.ResponseWriter, r *http.Request, token string) 
 			return
 		}
 		if len(p) > 3 || len(p) == 3 && p[2] != "reads" {
-			fail(w, domain.ErrNotFound)
+			fail(w, r, domain.ErrNotFound)
 			return
 		}
 		for k, v := range q {
 			if k != "cursor" || len(v) != 1 {
-				fail(w, session.ErrInvalid)
+				fail(w, r, session.ErrInvalid)
 				return
 			}
 		}
 		out, e := h.core.CaptureView(r.Context(), token, p[1], q.Get("cursor"))
 		if e != nil {
-			fail(w, e)
+			fail(w, r, e)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -151,5 +151,5 @@ func (h *handler) capture(w http.ResponseWriter, r *http.Request, token string) 
 		}
 		return
 	}
-	fail(w, domain.ErrNotFound)
+	fail(w, r, domain.ErrNotFound)
 }

@@ -86,6 +86,9 @@ func (s *Service) Create(ctx context.Context, token, key string, input CreateReq
 	if e != nil {
 		return domain.Response{}, e
 	}
+	if device.Cockpit {
+		device.ID = ""
+	}
 	return app.Execute(ctx, s.Store, s.Auth.Authority(token), r, func() ([]byte, error) {
 		id, e := service.NewID()
 		return encoded(map[string]string{"upload_id": id, "created_at": s.now()}), e

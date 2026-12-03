@@ -18,7 +18,7 @@ At first explicit initialization, create `library_id` and a local control creden
 
 The unauthenticated listener may serve the trusted connect screen and liveness, but no project list, private title, provider account, document counts or private assets. A loopback address, missing Origin or proxy-looking header does not create an owner session.
 
-## Planned cockpit socket credential
+## Cockpit socket credential
 
 The single exception to the local-peer rule is a verified same-UID peer on
 Haeryong's owner-only Unix-domain socket, using literal `Host: localhost`.
@@ -27,17 +27,28 @@ This credential uses no bearer or device session. Its cockpit principal
 shares the owner's `principal_id` and the same receipt namespace. Every
 lookup or replay checks the current ceiling and resource authority.
 
-Reject `/local/v1`, pairing approval and other pairing routes, workflow
-grants, backup/export/restore, stop, and shell-origin configuration plan
-create, commit and replay through the cockpit principal. Gul handles
+The socket dispatches registered `/api/v1` operations permitted by the
+manifest ceiling and two discovery reads. Operations classified as
+`local_only` are refused. Pairing, workflow grants, backup,
+export, restore, stop and every `/local/v1` route are refused. `GET /api/v1/session`
+and `DELETE /api/v1/session` return `403 FORBIDDEN` because they require a
+current device. The same ceiling applies to the original method and path of
+every receipt including accepted and reconciling receipts. Query values remain
+part of the original request for retry identity and resource authorization.
+Shell-origin configuration is owned by TASK-014-03. Gul handles
 authenticated browser origin and step-up at its own boundary. A loopback
 TCP address, missing Origin, forwarded headers and advisory `Aquarium-*`
 headers grant no identity or scope. Restore invalidates cockpit delivery
 sessions and event cursors as well as the existing restore-bound authority.
 
-This credential and its authorization checks are planned in
-[TASK-014-02](../tasks/EPIC-014/TASK-014-02.md) under
-[ADR-010](../adr/ADR-010.md).
+A cockpit request binds the owner, library and auth epoch to the current daemon
+instance. A saved delivery checks that same tuple and the existing resource and
+runtime-generation fences. New cockpit context records use the daemon instance
+as their originating session. After restart, a fresh-use proof for that context
+returns `412 PRECONDITION_FAILED`; an authorized recovery read still works.
+Completed inline-context receipts retain their original normalization across
+restart and across socket/TCP retries. [TASK-014-02](../tasks/EPIC-014/TASK-014-02.md)
+implements this boundary under [ADR-010](../adr/ADR-010.md).
 
 ## Pairing sequence
 
@@ -201,3 +212,10 @@ advancing `last_seen_at`. Valid passive reads still enforce revocation,
 `auth_epoch`, configured idle expiry and absolute expiry. Interactive owner
 reads and mutations omit the header and continue to update `last_seen_at`. See
 [multi-device reconciliation evidence](../testing/multi-device-reconciliation.md).
+
+On the cockpit socket, `Aquarium-Passive-Read: 1` is a passive alias on
+manifest-class `read` operations. Each header is validated individually. If
+both are present, both must be valid. A malformed value, duplicate or
+occurrence on a write returns `400 INVALID_REQUEST`. The Aquarium alias also
+returns that error outside the manifest `read` class. A cockpit request has no
+device idle window. TCP retains the existing Haeryong header behavior.

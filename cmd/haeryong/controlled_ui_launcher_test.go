@@ -55,6 +55,7 @@ import (
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/skills"
+	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
 var controlledRoot = flag.String("controlled-root", "", "new private fixture root; no existing profile")
@@ -652,7 +653,7 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 	if e = controlledWrite(filepath.Join(root, "control.json"), controlledControl{Default: controlledPhase{Phase: "hold", Output: "generated"}}); e != nil {
 		t.Fatal(e)
 	}
-	selection := service.Selection{Profile: "controlled", DataDir: filepath.Join(root, "profile")}
+	selection := service.Selection{Profile: "controlled", DataDir: profilepath.Private(t, filepath.Join(root, "profile"))}
 	if _, e = service.Initialize(selection); e != nil {
 		t.Fatal(e)
 	}
@@ -684,7 +685,7 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 		origin = url
 		cfgCore.RuntimeEndpoint = url
 		cfgCore.ListenerOverride = true
-		path, owned, e := skills.Materialize(filepath.Join(root, "profile", "storage", "owned-skills"))
+		path, owned, e := skills.Materialize(filepath.Join(selection.DataDir, "storage", "owned-skills"))
 		if e != nil {
 			return nil, e
 		}
@@ -697,6 +698,7 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 		reader := httpv1.New(queries, renderer, func() (string, string) { return origin, "" })
 		return productHandler(a.auth, url, cfg.Value, productRoutes{httpscans.New(scans), httpimports.NewQuestions(imports, gen, nil, reader.DraftPreviewHandler(imports)), reader, httpconfig.New(cfgCore)})
 	}}
+	configureCockpit(endpoint, a.auth, cfgCore, queries, renderer)
 	listener, e := net.Listen("tcp", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
@@ -1244,6 +1246,9 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 		t.Fatal(e)
 	}
 	profileDir := filepath.Join(root, "profile")
+	if err := profilepath.Check(profileDir); err != nil {
+		t.Fatal(err)
+	}
 	markerPath := filepath.Join(root, "task09-marker.json")
 	manifestPath := filepath.Join(root, "task09-manifest.json")
 	readyPath := filepath.Join(root, "ready.json")
@@ -1396,6 +1401,7 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 			httpconfig.New(cfgCore),
 		})
 	}}
+	configureCockpit(endpoint, a.auth, cfgCore, queries, renderer)
 
 	coordinator := &work.ProviderCoordinator{
 		Store:  a.store,

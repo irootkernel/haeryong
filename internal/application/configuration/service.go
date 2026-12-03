@@ -38,6 +38,7 @@ type Service struct {
 	Now                        func() time.Time
 	Restart                    func()
 	RuntimeEndpoint            string
+	Cockpit                    func() domain.CockpitStatus
 	ListenerOverride           bool
 	RestoreReviewID            string
 	RestoreCleanupJobs         []string

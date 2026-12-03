@@ -1177,3 +1177,17 @@ maintenance and provider lanes:
   be revived via `ReviewRecovery` and are disposed to `cancelled` with audit
   `skipped`/`restored_non_revival`. See
   [retention execution evidence](../testing/retention-execution.md).
+
+
+## Cockpit event transport (TASK-014-02)
+
+The verified socket uses the existing `GET /api/v1/events` SSE and poll
+contract. A socket subscription carries the owner's current authority for
+the daemon instance and uses the same library/epoch/sequence cursors as TCP.
+Its ingress audit commits before streaming and releases the writer before
+delivery. The stream header `Haeryong-Request-Id` joins the private audit row.
+Each frame still checks current authority.
+
+Protected restore rotates the stream epoch. A supplied cursor in the old epoch
+gets `resync.required` with `reason: "epoch_changed"` and a `resume_cursor`
+for the new epoch and current head, even if its sequence exceeds the new head.

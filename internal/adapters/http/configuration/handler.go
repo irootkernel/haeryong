@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	app "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/retention"
 	"haeryong.local/haeryong/internal/application/service"
@@ -32,7 +34,7 @@ func (*Handler) Handles(r *http.Request) bool {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	requestID, _ := service.NewID()
+	requestID := requestmeta.ID(r, func() string { id, _ := service.NewID(); return id })
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -73,12 +75,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(status, map[string]any{"data": nil, "error": map[string]any{"code": code, "message": code, "retryable": status == 503, "details": detail}, "request_id": requestID})
 	}
-	tokens := r.Header.Values("Authorization")
-	if len(tokens) != 1 || !strings.HasPrefix(tokens[0], "Bearer ") {
-		fail(sec.ErrRequired)
-		return
+	token := ""
+	if !appauth.IsCockpit(r.Context()) {
+		tokens := r.Header.Values("Authorization")
+		if len(tokens) != 1 || !strings.HasPrefix(tokens[0], "Bearer ") {
+			fail(sec.ErrRequired)
+			return
+		}
+		token = strings.TrimPrefix(tokens[0], "Bearer ")
 	}
-	token := strings.TrimPrefix(tokens[0], "Bearer ")
 	// Authentication and owner authority precede control parsing and receipt lookup.
 	view, e := h.Core.Read(r.Context(), token)
 	if e != nil {
@@ -218,7 +223,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			writeJSON(http.StatusOK, map[string]any{"data": map[string]any{"library_id": health.Library.ID, "schema_revision": health.Library.SchemaRevision, "runtime_generation": health.Library.RuntimeGeneration, "storage": map[string]any{"state": "ready", "journal": health.Journal, "foreign_keys": health.ForeignKeys, "staging_bytes": staging.Bytes, "pending_upload_count": staging.PendingUploads, "pending_uploads_url": staging.PendingUploadsURL}, "source": source, "config_revision": view.ConfigRevision, "listener": map[string]any{"endpoint": h.Core.RuntimeEndpoint, "ephemeral_override": h.Core.ListenerOverride, "configured": configured.Network.Listener}, "provider": provider, "scheduler": scheduler, "backup": backup, "retention": retentionStatus}, "request_id": requestID})
+			cockpit := domain.CockpitStatus{State: "unavailable"}
+			if h.Core.Cockpit != nil {
+				cockpit = h.Core.Cockpit()
+			}
+			writeJSON(http.StatusOK, map[string]any{"data": map[string]any{"library_id": health.Library.ID, "schema_revision": health.Library.SchemaRevision, "runtime_generation": health.Library.RuntimeGeneration, "storage": map[string]any{"state": "ready", "journal": health.Journal, "foreign_keys": health.ForeignKeys, "staging_bytes": staging.Bytes, "pending_upload_count": staging.PendingUploads, "pending_uploads_url": staging.PendingUploadsURL}, "source": source, "config_revision": view.ConfigRevision, "listener": map[string]any{"endpoint": h.Core.RuntimeEndpoint, "ephemeral_override": h.Core.ListenerOverride, "configured": configured.Network.Listener, "cockpit": cockpit}, "provider": provider, "scheduler": scheduler, "backup": backup, "retention": retentionStatus}, "request_id": requestID})
 			return nil
 		})
 		if e != nil {

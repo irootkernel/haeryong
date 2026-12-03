@@ -1175,6 +1175,33 @@ func (t *writeTx) CountRetentionEligibility(wallNow time.Time, policy domain.Ret
 
 	// 4. Diagnostic data (contiguous events prefix + trimmable retention_audit)
 	diagDur, diagFinite := parseRetentionDuration(policy.DiagnosticData)
+	var cockpitTotal int
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM cockpit_request_audit`).Scan(&cockpitTotal); err != nil {
+		return out, err
+	}
+	if !diagFinite {
+		out.DiagnosticIneligible += cockpitTotal
+		if cockpitTotal > 0 {
+			out.DiagnosticReasons["category_indefinite"] += cockpitTotal
+		}
+	} else {
+		var eligible, future int
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM cockpit_request_audit WHERE recorded_at_ms<=?`, wallNow.Add(-diagDur).UnixMilli()).Scan(&eligible); err != nil {
+			return out, err
+		}
+		if err := t.tx.QueryRowContext(t.ctx, `SELECT count(*) FROM cockpit_request_audit WHERE recorded_at_ms>?`, wallNow.UnixMilli()).Scan(&future); err != nil {
+			return out, err
+		}
+		within := cockpitTotal - eligible - future
+		out.DiagnosticEligible += eligible
+		out.DiagnosticIneligible += within + future
+		if within > 0 {
+			out.DiagnosticReasons["within_retention_window"] += within
+		}
+		if future > 0 {
+			out.DiagnosticReasons["future_timestamp"] += future
+		}
+	}
 	var currentMaxSeq int64
 	if err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(max(sequence),0) FROM events WHERE stream_epoch=?`, lib.StreamEpoch).Scan(&currentMaxSeq); err != nil {
 		return out, err

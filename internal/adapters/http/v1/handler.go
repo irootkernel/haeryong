@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/query"
@@ -58,6 +59,9 @@ func (h *Handler) endpoints() (local, external string) {
 }
 
 func (h *Handler) ingressRemote(r *http.Request) bool {
+	if appauth.IsCockpit(r.Context()) {
+		return false
+	}
 	if h.Endpoints == nil || r == nil {
 		return false
 	}
@@ -166,6 +170,9 @@ func (h *Handler) Handles(r *http.Request) bool {
 	return false
 }
 func bearer(r *http.Request) (string, error) {
+	if appauth.IsCockpit(r.Context()) {
+		return "", nil
+	}
 	values := r.Header.Values("Authorization")
 	if len(values) == 0 {
 		return "", sec.ErrRequired
@@ -910,7 +917,7 @@ func (w *deliveryWriter) Write(p []byte) (int, error) {
 }
 
 func respond(w http.ResponseWriter, r *http.Request, status int, data any) {
-	id, _ := service.NewID()
+	id := requestmeta.ID(r, func() string { id, _ := service.NewID(); return id })
 	b, _ := json.Marshal(map[string]any{"data": data, "request_id": id})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
@@ -1056,7 +1063,7 @@ func failureCode(w http.ResponseWriter, r *http.Request, status int, code string
 	if details == nil {
 		details = map[string]any{}
 	}
-	id, _ := service.NewID()
+	id := requestmeta.ID(r, func() string { id, _ := service.NewID(); return id })
 	b, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": code, "retryable": retryable, "details": details}, "request_id": id})
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))

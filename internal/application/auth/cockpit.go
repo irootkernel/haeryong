@@ -1,0 +1,74 @@
+package auth
+
+import (
+	"context"
+	"strings"
+
+	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/domain"
+	sec "haeryong.local/haeryong/internal/security/session"
+)
+
+type cockpitKey struct{}
+
+type cockpitBinding struct {
+	instance, principal, library, epoch string
+}
+
+func IsCockpit(ctx context.Context) bool {
+	_, ok := ctx.Value(cockpitKey{}).(cockpitBinding)
+	return ok
+}
+
+// AdmitCockpit is called by the peer-verified socket ingress after issuing a
+// server request ID. Commit the private audit before admitting any effects.
+func (s *Service) AdmitCockpit(ctx context.Context, audit domain.CockpitRequestAudit) (context.Context, error) {
+	if s.CockpitInstance == "" || s.CockpitAllows == nil {
+		return ctx, domain.ErrDenied
+	}
+	var binding cockpitBinding
+	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		state, err := tx.AuthState()
+		if err != nil {
+			return err
+		}
+		binding = cockpitBinding{s.CockpitInstance, state.OwnerID, state.LibraryID, state.AuthEpoch}
+		audit.PrincipalID = binding.principal
+		audit.RecordedAtMS = s.now().UnixMilli()
+		return tx.PutCockpitRequestAudit(audit)
+	})
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, cockpitKey{}, binding), nil
+}
+
+func (s *Service) authenticateCockpit(tx app.WriteTx, b cockpitBinding) (domain.Session, error) {
+	state, err := tx.AuthState()
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if b.instance != s.CockpitInstance || b.principal != state.OwnerID || b.library != state.LibraryID || b.epoch != state.AuthEpoch {
+		return domain.Session{}, sec.ErrRevoked
+	}
+	return domain.Session{
+		ID: b.instance, PrincipalID: b.principal, LibraryID: b.library, AuthEpoch: b.epoch,
+		Cockpit: true, Scope: domain.CredentialScope{Kind: "owner"},
+	}, nil
+}
+
+func (s *Service) cockpitCeiling(ctx context.Context, r domain.Request) error {
+	if IsCockpit(ctx) && (s.CockpitAllows == nil || !s.CockpitAllows(r.Method, strings.SplitN(r.Target, "?", 2)[0])) {
+		return domain.ErrDenied
+	}
+	return nil
+}
+
+// DeliveryAuthority keeps the original session ID for page-context freshness
+// while binding a cockpit delivery to the exact authority that created it.
+func DeliveryAuthority(writer domain.Session) (kind, id string) {
+	if writer.Cockpit {
+		return "cockpit", writer.ID + ":" + writer.LibraryID + ":" + writer.AuthEpoch
+	}
+	return writer.Scope.Kind, writer.ID
+}

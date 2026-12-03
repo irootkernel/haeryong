@@ -206,6 +206,16 @@ before acting. An open Master question is recorded and not decided here.
 - R3-09 and R1-32 use [explicit operation-level sensitivity allowlists](../testing/cockpit-operation-contract.md#response-sensitivity).
 - R3-10 uses the [native error branch audit and one conservative static row per code](../contracts/schema-registry.md#r3-10-error-branch-audit).
 
+### TASK-014-02 resolutions
+
+- R1-10 and R2-12 keep the interim Gul bearer scoped by operator use to the
+  registered loopback Library read. The credential itself holds full Haeryong
+  owner authority. At Gul E21-T1 cutover, revoke the exact paired device session
+  and remove the local bearer from Gul.
+- R3-15 displays `unavailable` after a socket failure. The socket cutover has
+  no credential fallback. The [transition procedure](../operations/security.md#cockpit-socket-and-gul-transition)
+  records the operator boundary. Gul owns its E21-T1 client behavior.
+
 ## Verification and downstream handoff
 
 Map every original assertion to production behavior, focused checks and

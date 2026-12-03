@@ -484,7 +484,13 @@ the data and LaunchAgent and recover the original selection before retrying.
 On non-macOS targets, install,
 start and uninstall report unavailability (exit 5).
 
-`service status` reports the daemon's authenticated runtime identity.
+`service status` reports the daemon's authenticated runtime identity with
+`cockpit: {path, state}`. It verifies the protected local-control identity,
+then checks the Unix peer UID and the instance in socket discovery. Recovery
+mode or a failed socket probe reports `unavailable`. Credential-based
+`haeryong status` includes the corresponding authenticated product value
+under `listener.cockpit`. The raw protected local-control identity schema
+retains its original fields. See the [socket transition and permissions](../operations/security.md#cockpit-socket-and-gul-transition).
 An installed but stopped agent has no live identity. In a verifiable login
 domain, uninstall succeeds idempotently when the selected profile has neither
 an installed plist nor a loaded job. It requires a readable initialized

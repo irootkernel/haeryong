@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"haeryong.local/haeryong/internal/adapters/cockpit"
 	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/adapters/foundation"
@@ -401,6 +402,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					httpconfig.New(configurationCore),
 				})
 			}}
+			configureCockpit(endpoint, core, configurationCore, queries, renderFacade)
 			runner := service.Runner{Selection: opt.selection, Port: opt.port, Storage: store, Endpoint: endpoint, Work: func(workCtx context.Context) error {
 				return dispatcher.Run(workCtx)
 			}, CloseDependents: renderFacade.Shutdown, ListenerPort: func(ctx context.Context) (int, error) {
@@ -473,7 +475,17 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			}
 			return err
 		}
-		return emit(actual)
+		if command == "doctor" {
+			return emit(actual)
+		}
+		socket := domain.CockpitStatus{Path: cockpit.Path(p.DataDir), State: "unavailable"}
+		if actual.Storage.Ready {
+			socket = cockpit.Status(ctx, p.DataDir, actual.InstanceID)
+		}
+		return emit(struct {
+			service.Identity
+			Cockpit domain.CockpitStatus `json:"cockpit"`
+		}{actual, socket})
 	case "service install", "service start", "service uninstall":
 		if opt.endpoint != "" || len(opt.flags) != 0 && !(command == "service install" && len(opt.flags) == 1 && selectedBinary != "") {
 			return invalid("OS service management takes only local profile selection, JSON and installation options")
@@ -557,7 +569,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		var op *net.OpError
 		if errors.As(err, &op) && errors.Is(err, syscall.EADDRINUSE) {
 			code = 4
-			if strings.Join(opt.command, " ") == "daemon run" && op.Op == "listen" {
+			if strings.Join(opt.command, " ") == "daemon run" && op.Op == "listen" && op.Net == "tcp4" {
 				err = fmt.Errorf("%w; preserve the existing listener; run haeryong daemon run with an explicit unused --port and the same --profile/--data-dir selection for temporary recovery, then review the persisted network.listener through configuration", err)
 			}
 		}

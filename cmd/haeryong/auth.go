@@ -13,6 +13,8 @@ import (
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
+	"haeryong.local/haeryong/internal/application/query"
+	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -208,4 +210,17 @@ func bootstrapCommand(ctx context.Context, opt options, emit func(any) error, in
 		return err
 	}
 	return emit(out)
+}
+
+func configureCockpit(endpoint *localcontrol.HTTP, core *appauth.Service, configuration *appconfig.Service, queries *query.Service, renderer *render.Lazy) {
+	endpoint.Cockpit = func(p service.Profile, id service.Identity, product http.Handler) (http.Handler, error) {
+		configuration.Cockpit = func() domain.CockpitStatus { return endpoint.CockpitStatus(p) }
+		return httpauth.NewCockpit(core, product, id.InstanceID, binaryVersion, func() map[string]bool {
+			features := queries.Features()
+			if !renderer.Unavailable() {
+				features["html_js_v1"], features["multi_page_loader"], features["renderer"] = true, true, true
+			}
+			return features
+		})
+	}
 }

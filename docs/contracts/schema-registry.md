@@ -419,12 +419,16 @@ Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
-SHA-256 pin over original bytes. The selected-fixture manifest records
+SHA-256 pin over original bytes. The current manifest digest is
+`sha256:7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c`.
+The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
 `Describe.capabilities[]` advertises each supported, enabled native
 `features.<key>` as the literal string `"features.<key>"`. An entry's
-`requires` is one exact capability string. Absent or disabled flags are
+`requires` is one exact capability string. The socket serves these strings in sorted order, with `required_headers: []`
+and `content_origins: []` until TASK-014-03 publishes renderer origins.
+Absent or disabled flags are
 omitted from the advertised array. TASK-014-02 owns the describe and
 operation routes.
 

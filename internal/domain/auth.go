@@ -27,6 +27,7 @@ type Session struct {
 	TokenHash         string          `json:"-"`
 	AuthEpoch         string          `json:"-"`
 	MutationProjectID string          `json:"-"`
+	Cockpit           bool            `json:"-"`
 	Revoked           bool            `json:"-"`
 }
 type Pairing struct {
@@ -91,4 +92,17 @@ type ScopedCredential struct {
 	ExpiresAt         *time.Time
 	Revoked           bool
 	Revision          int64
+}
+
+// CockpitRequestAudit is private ingress metadata. Client values are advisory.
+type CockpitRequestAudit struct {
+	RequestID, PrincipalID, Method, OperationName, ContextSource string
+	RecordedAtMS                                                 int64
+	Client, Actor, ActorVia, PrincipalRef, ClientRequestID       *string
+	DeclaredOrigin, AuthStrength, StepUpAt, ContextRefsJSON      *string
+}
+
+type CockpitStatus struct {
+	Path  string `json:"path"`
+	State string `json:"state"`
 }

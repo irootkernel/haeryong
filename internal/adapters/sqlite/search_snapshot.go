@@ -18,10 +18,14 @@ func (t *writeTx) SearchReadStamp(o domain.SearchSelection) (string, error) {
 func (t *writeTx) SearchAuthorityStamp(record domain.Session) (string, error) {
 	var stamp string
 	var err error
-	if record.Scope.Kind == "owner" {
+	switch {
+	case record.Cockpit:
+		err = t.tx.QueryRowContext(t.ctx, `SELECT json_array(o.principal_id,l.library_id,l.auth_epoch,(SELECT max(config_revision) FROM config_revisions))
+ FROM libraries l,auth_owner o WHERE l.singleton=1 AND o.singleton=1`).Scan(&stamp)
+	case record.Scope.Kind == "owner":
 		err = t.tx.QueryRowContext(t.ctx, `SELECT json_array(s.revoked,s.auth_epoch,s.principal_id,s.library_id,s.token_hash,s.created_at,l.auth_epoch,l.library_id,o.principal_id,(SELECT max(config_revision) FROM config_revisions))
  FROM device_sessions s,libraries l,auth_owner o WHERE s.session_id=? AND l.singleton=1 AND o.singleton=1`, record.ID).Scan(&stamp)
-	} else {
+	default:
 		err = t.tx.QueryRowContext(t.ctx, `SELECT json_array(c.revision,c.revoked,c.auth_epoch,c.expires_at,l.auth_epoch,p.revision,p.active,(SELECT max(config_revision) FROM config_revisions),
  (SELECT coalesce(json_group_array(json_array(j.key,j.value,r.permissions_revision)),'[]') FROM json_each(c.permissions) j LEFT JOIN projects r ON r.project_id=j.key))
  FROM scoped_credentials c JOIN workflow_principals p ON p.principal_id=c.principal_id CROSS JOIN libraries l WHERE c.credential_id=? AND l.singleton=1`, record.ID).Scan(&stamp)

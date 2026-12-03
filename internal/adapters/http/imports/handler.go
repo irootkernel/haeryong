@@ -10,6 +10,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	"net/url"
 	"os"
 	"regexp"
@@ -60,7 +62,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else {
 		r = r.WithContext(ctx)
 	}
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	token := ""
+	if !appauth.IsCockpit(r.Context()) {
+		token = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
 	if _, err := h.core.Auth.Authenticate(r.Context(), token); err != nil {
 		fail(w, r, err)
 		return
@@ -105,7 +110,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, err)
 			return
 		}
-		err = h.core.Auth.Guard(r.Context(), token, func() error { respond(w, 200, value); return nil })
+		err = h.core.Auth.Guard(r.Context(), token, func() error { respond(w, r, 200, value); return nil })
 		if err != nil {
 			fail(w, r, err)
 		}
@@ -485,11 +490,11 @@ func only(q url.Values, keys ...string) bool {
 	}
 	return true
 }
-func respond(w http.ResponseWriter, status int, value any) {
+func respond(w http.ResponseWriter, r *http.Request, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if status != 204 {
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": value, "request_id": requestID()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": value, "request_id": requestmeta.ID(r, requestID)})
 	}
 }
 func requestID() string {
@@ -509,7 +514,7 @@ func durable(w http.ResponseWriter, r *http.Request, value domain.Response, err 
 			w.Header().Set(key, value)
 		}
 	}
-	respond(w, value.Status, json.RawMessage(value.Body))
+	respond(w, r, value.Status, json.RawMessage(value.Body))
 }
 func fail(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, retryable := 503, "SERVICE_RECOVERING", true
@@ -553,7 +558,7 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 	if retryable {
 		w.Header().Set("Retry-After", "2")
 	}
-	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": http.StatusText(status), "retryable": retryable, "details": details}, "request_id": requestID()})
+	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": http.StatusText(status), "retryable": retryable, "details": details}, "request_id": requestmeta.ID(r, requestID)})
 	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))

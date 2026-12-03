@@ -70,7 +70,7 @@ type cockpitErrorBranch = struct {
 var _ = DescribeTable("Cockpit source error mapping",
 	func(err error, code string, branch ...cockpitErrorBranch) {
 		w := httptest.NewRecorder()
-		fail(w, err)
+		fail(w, httptest.NewRequest("POST", "/api/v1/projects", nil), err)
 		assertCockpitError(w.Code, w.Body.Bytes(), code, branch...)
 	},
 	Label("unit"),

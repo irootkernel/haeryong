@@ -17,6 +17,7 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
 type fixture struct {
@@ -33,7 +34,7 @@ type fixture struct {
 
 func newFixture(t GinkgoTInterface) *fixture {
 	GinkgoHelper()
-	f := &fixture{ctx: context.Background(), selection: service.Selection{Profile: "foundation", DataDir: filepath.Join(t.TempDir(), "library")}}
+	f := &fixture{ctx: context.Background(), selection: service.Selection{Profile: "foundation", DataDir: profilepath.Private(t, filepath.Join(t.TempDir(), "library"))}}
 	{
 		_, err := service.Initialize(f.selection)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })

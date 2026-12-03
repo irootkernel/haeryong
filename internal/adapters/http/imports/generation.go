@@ -101,7 +101,7 @@ func (h *handler) generationRoutes(w http.ResponseWriter, r *http.Request, token
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				w.WriteHeader(200)
 			} else {
-				respond(w, 200, value)
+				respond(w, r, 200, value)
 			}
 			return nil
 		})

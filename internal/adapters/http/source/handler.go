@@ -8,9 +8,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	"io"
 	"mime"
 	"net/http"
+
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	"net/url"
 	"os"
 	"regexp"
@@ -91,9 +94,12 @@ func operationKey(r *http.Request) (string, error) {
 }
 
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	token := ""
+	if !appauth.IsCockpit(r.Context()) {
+		token = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	}
 	if _, err := h.core.Auth.Authenticate(r.Context(), token); err != nil {
-		fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	if captureRoute(r) {
@@ -101,24 +107,24 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method != http.MethodPost || !h.Handles(r) {
-		fail(w, domain.ErrNotFound)
+		fail(w, r, domain.ErrNotFound)
 		return
 	}
 	p := route(r)
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	for _, values := range query {
 		if len(values) != 1 {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 	}
 	key, err := operationKey(r)
 	if err != nil {
-		fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	if len(p) == 1 && p[0] == "projects" {
@@ -126,7 +132,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// any non-empty query, including an empty-named value.
 		for name := range query {
 			_ = name
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		h.register(w, r, token, key)
@@ -137,7 +143,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// the route accepts no query parameters.
 		for name := range query {
 			_ = name
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		h.observe(w, r, token, key, p[1])
@@ -147,7 +153,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	allowed := map[string]bool{"evidence_id": true}
 	for name := range query {
 		if !allowed[name] {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 	}
@@ -155,7 +161,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(p) == 3 {
 		values := query["evidence_id"]
 		if len(values) != 1 || values[0] == "" {
-			fail(w, session.ErrInvalid)
+			fail(w, r, session.ErrInvalid)
 			return
 		}
 		versionID, evidenceID = p[1], values[0]
@@ -167,65 +173,65 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *handler) register(w http.ResponseWriter, r *http.Request, token, key string) {
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 	if err != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	var fields map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil || len(fields) != 1 {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	var body struct {
 		Name string `json:"name"`
 	}
 	if _, ok := fields["name"]; !ok || json.Unmarshal(raw, &body) != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	response, err := h.core.Register(r.Context(), token, key, body.Name)
-	durable(w, response, err)
+	durable(w, r, response, err)
 }
 
 func (h *handler) verify(w http.ResponseWriter, r *http.Request, token, key, versionID, evidenceID string) {
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, core.MaxInlineExcerpt+(1<<20)))
 	if err != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	response, err := h.core.Verify(r.Context(), token, versionID, evidenceID, key, raw)
-	durable(w, response, err)
+	durable(w, r, response, err)
 }
 
 // observe serves the owner-only observation POST: `{}` or
 // `{source_ids?, scope?}` on one staged receipt-backed run.
 func (h *handler) observe(w http.ResponseWriter, r *http.Request, token, key, versionID string) {
 	if media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || media != "application/json" {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 	if err != nil {
-		fail(w, session.ErrInvalid)
+		fail(w, r, session.ErrInvalid)
 		return
 	}
 	response, err := h.core.Observe(r.Context(), token, versionID, key, raw)
-	durable(w, response, err)
+	durable(w, r, response, err)
 }
 
-func respond(w http.ResponseWriter, status int, value any) {
+func respond(w http.ResponseWriter, r *http.Request, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if status != 204 {
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": value, "request_id": requestID()})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": value, "request_id": requestmeta.ID(r, requestID)})
 	}
 }
 
@@ -240,21 +246,24 @@ func requestID() string {
 // durable writes receipt-backed responses. Successes use the ordinary data
 // envelope; a failure status carries the stored top-level error envelope
 // exactly as recorded — never wrapped under data (C11) — including replays.
-func durable(w http.ResponseWriter, value domain.Response, err error) {
+func durable(w http.ResponseWriter, r *http.Request, value domain.Response, err error) {
 	if err != nil {
-		fail(w, err)
+		fail(w, r, err)
 		return
 	}
 	if value.Status >= 400 {
+		if id := requestmeta.ID(r, func() string { return "" }); id != "" {
+			w.Header().Set(requestmeta.RequestIDHeader, id)
+		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(value.Status)
-		_ = json.NewEncoder(w).Encode(json.RawMessage(value.Body))
+		_, _ = w.Write(value.Body)
 		return
 	}
-	respond(w, value.Status, json.RawMessage(value.Body))
+	respond(w, r, value.Status, json.RawMessage(value.Body))
 }
 
-func fail(w http.ResponseWriter, err error) {
+func fail(w http.ResponseWriter, r *http.Request, err error) {
 	status, code, retryable := 503, "SERVICE_RECOVERING", true
 	for _, item := range []struct {
 		err    error
@@ -288,5 +297,5 @@ func fail(w http.ResponseWriter, err error) {
 		details["missing"] = string(header)
 	}
 	message := http.StatusText(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": requestID()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": requestmeta.ID(r, requestID)})
 }

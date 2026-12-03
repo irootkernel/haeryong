@@ -319,6 +319,10 @@ func (s *Service) Version(ctx context.Context, token, id string) (Version, error
 	})
 	return out, err
 }
+func (s *Service) Features() map[string]bool {
+	return map[string]bool{"document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && s.ProviderStatus != nil, "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}
+}
+
 func (s *Service) Capabilities(ctx context.Context, token string) (map[string]any, error) {
 	out := map[string]any{}
 	err := s.read(ctx, token, "/api/v1/capabilities", func(tx app.WriteTx) error {
@@ -326,7 +330,7 @@ func (s *Service) Capabilities(ctx context.Context, token string) (map[string]an
 		if err != nil {
 			return err
 		}
-		out = map[string]any{"library_id": l.ID, "api_version": domain.ProductAPIVersion, "runtime_generation": l.RuntimeGeneration, "stream_epoch": l.StreamEpoch, "unfiled_project_id": l.UnfiledProjectID, "features": map[string]bool{"document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && s.ProviderStatus != nil, "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}}
+		out = map[string]any{"library_id": l.ID, "api_version": domain.ProductAPIVersion, "runtime_generation": l.RuntimeGeneration, "stream_epoch": l.StreamEpoch, "unfiled_project_id": l.UnfiledProjectID, "features": s.Features()}
 		return nil
 	})
 	return out, err

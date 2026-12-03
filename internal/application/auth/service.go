@@ -24,6 +24,10 @@ type Service struct {
 	Store      app.Store
 	Now        func() time.Time
 	AIDisabled bool
+	// Set once before the daemon begins serving. The transport supplies its
+	// manifest ceiling without introducing an adapter dependency.
+	CockpitInstance string
+	CockpitAllows   func(method, path string) bool
 }
 
 func New(store app.Store) *Service { return &Service{Store: store, Now: time.Now} }
@@ -85,7 +89,10 @@ func (s *Service) CreatePairing(ctx context.Context, origin, label, client strin
 	}
 	return out, nil
 }
-func (s *Service) authenticateTx(tx app.WriteTx, token string, touch bool) (domain.Session, error) {
+func (s *Service) authenticateTx(ctx context.Context, tx app.WriteTx, token string, touch bool) (domain.Session, error) {
+	if binding, ok := ctx.Value(cockpitKey{}).(cockpitBinding); ok {
+		return s.authenticateCockpit(tx, binding)
+	}
 	if !sec.ValidSecret(token) {
 		return domain.Session{}, sec.ErrRequired
 	}
@@ -155,7 +162,7 @@ func (s *Service) AuthenticatePassive(ctx context.Context, token string) (domain
 func (s *Service) checkSession(ctx context.Context, token string, touch bool) (domain.Session, error) {
 	touch = touch && !IsPassiveRead(ctx)
 	var record domain.Session
-	err := s.Store.Write(ctx, func(tx app.WriteTx) error { var e error; record, e = s.authenticateTx(tx, token, touch); return e })
+	err := s.Store.Write(ctx, func(tx app.WriteTx) error { var e error; record, e = s.authenticateTx(ctx, tx, token, touch); return e })
 	return record, err
 }
 func (s *Service) Poll(ctx context.Context, id, secret, origin string) (domain.PairingPoll, error) {
@@ -241,7 +248,7 @@ func (s *Service) pairings(ctx context.Context, token string, bootstrap bool) ([
 	out := []domain.Pairing{}
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		if !bootstrap {
-			if record, e := s.authenticateTx(tx, token, !IsPassiveRead(ctx)); e != nil {
+			if record, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx)); e != nil {
 				return e
 			} else if record.Scope.Kind != "owner" {
 				return domain.ErrDenied
@@ -344,7 +351,7 @@ func (s *Service) decide(ctx context.Context, token string, d domain.PairingDeci
 func (s *Service) Sessions(ctx context.Context, token string) ([]domain.Session, error) {
 	out := []domain.Session{}
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		if record, e := s.authenticateTx(tx, token, !IsPassiveRead(ctx)); e != nil {
+		if record, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx)); e != nil {
 			return e
 		} else if record.Scope.Kind != "owner" {
 			return domain.ErrDenied
@@ -371,7 +378,7 @@ func (s *Service) Sessions(ctx context.Context, token string) ([]domain.Session,
 func (s *Service) Revoke(ctx context.Context, token, id string) (domain.Session, error) {
 	var out domain.Session
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		actor, e := s.authenticateTx(tx, token, true)
+		actor, e := s.authenticateTx(ctx, tx, token, true)
 		if e != nil {
 			return e
 		}
@@ -446,12 +453,15 @@ func (s *Service) Health(ctx context.Context, token string) (domain.Health, erro
 func (s *Service) Operation(ctx context.Context, token, id string) (domain.Receipt, error) {
 	var out domain.Receipt
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		a, e := s.authenticateTx(tx, token, !IsPassiveRead(ctx))
+		a, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx))
 		if e != nil {
 			return e
 		}
 		out, e = tx.Receipt(domain.OperationKey{PrincipalID: a.PrincipalID, OperationID: id})
 		if e != nil {
+			return e
+		}
+		if e = s.cockpitCeiling(ctx, out.Original); e != nil {
 			return e
 		}
 		if e = authorizeScope(tx, a, out.Original); e != nil {
@@ -480,7 +490,7 @@ func (s *Service) Operation(ctx context.Context, token, id string) (domain.Recei
 func (s *Service) Job(ctx context.Context, token, id string) (domain.Job, error) {
 	var out domain.Job
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		record, e := s.authenticateTx(tx, token, !IsPassiveRead(ctx))
+		record, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx))
 		if e != nil {
 			return e
 		}
@@ -498,7 +508,7 @@ func (s *Service) Job(ctx context.Context, token, id string) (domain.Job, error)
 func (s *Service) Jobs(ctx context.Context, token string) ([]domain.Job, error) {
 	var out []domain.Job
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		record, e := s.authenticateTx(tx, token, !IsPassiveRead(ctx))
+		record, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx))
 		if e != nil {
 			return e
 		}
@@ -534,7 +544,7 @@ func (s *Service) Jobs(ctx context.Context, token string) ([]domain.Job, error) 
 func (s *Service) Events(ctx context.Context, token, epoch string, after int64) ([]domain.Event, error) {
 	var out []domain.Event
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		record, e := s.authenticateTx(tx, token, false)
+		record, e := s.authenticateTx(ctx, tx, token, false)
 		if e != nil {
 			return e
 		}
@@ -637,7 +647,7 @@ func (s *Service) CancelJob(ctx context.Context, token, id, operationID string) 
 	}
 	r := domain.Request{Key: domain.OperationKey{PrincipalID: record.PrincipalID, OperationID: operationID}, Method: "POST", Target: "/api/v1/jobs/" + id + "/cancel", Body: []byte(`{}`)}
 	return app.Execute(ctx, s.Store, s.Authority(token), r, nil, func(tx app.WriteTx, _ domain.Receipt) (domain.Response, error) {
-		current, err := s.authenticateTx(tx, token, false)
+		current, err := s.authenticateTx(ctx, tx, token, false)
 		if err != nil {
 			return domain.Response{}, err
 		}
@@ -676,7 +686,7 @@ func (a *Authority) Authorize(ctx context.Context, r domain.Request) error {
 	if record.PrincipalID != r.Key.PrincipalID {
 		return domain.ErrDenied
 	}
-	return nil
+	return a.Service.cockpitCeiling(ctx, r)
 }
 func (a *Authority) AuthorizeWrite(ctx context.Context, tx app.WriteTx, r domain.Request) error {
 	if a.Bootstrap {
@@ -689,12 +699,15 @@ func (a *Authority) AuthorizeWrite(ctx context.Context, tx app.WriteTx, r domain
 		}
 		return nil
 	}
-	record, err := a.Service.authenticateTx(tx, a.Token, false)
+	record, err := a.Service.authenticateTx(ctx, tx, a.Token, false)
 	if err != nil {
 		return err
 	}
 	if record.PrincipalID != r.Key.PrincipalID {
 		return domain.ErrDenied
+	}
+	if err := a.Service.cockpitCeiling(ctx, r); err != nil {
+		return err
 	}
 	return authorizeAuthenticated(tx, record, r)
 }
@@ -707,6 +720,9 @@ func (s *Service) AuthenticateRequestWrite(ctx context.Context, tx app.WriteTx, 
 		return record, err
 	}
 	r.Key.PrincipalID = record.PrincipalID
+	if err := s.cockpitCeiling(ctx, r); err != nil {
+		return record, err
+	}
 	return record, authorizeAuthenticated(tx, record, r)
 }
 func authorizeAuthenticated(tx app.WriteTx, record domain.Session, r domain.Request) error {
@@ -758,7 +774,7 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 		var record domain.Session
 		if !a.Bootstrap {
 			var err error
-			record, err = a.Service.authenticateTx(tx, a.Token, false)
+			record, err = a.Service.authenticateTx(ctx, tx, a.Token, false)
 			if err != nil {
 				return err
 			}
@@ -932,7 +948,7 @@ func (s *Service) EventHead(ctx context.Context, token string) (string, int64, e
 	var epoch string
 	var head int64
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		if _, e := s.authenticateTx(tx, token, false); e != nil {
+		if _, e := s.authenticateTx(ctx, tx, token, false); e != nil {
 			return e
 		}
 		var e error
@@ -946,7 +962,7 @@ func (s *Service) EventHead(ctx context.Context, token string) (string, int64, e
 // batch is a cursor convenience, not a grant lasting until the batch is drained.
 func (s *Service) FilterEvent(ctx context.Context, token string, event domain.Event) (domain.Event, error) {
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		record, e := s.authenticateTx(tx, token, false)
+		record, e := s.authenticateTx(ctx, tx, token, false)
 		if e != nil {
 			return e
 		}
@@ -1059,7 +1075,7 @@ var pairingValidator = regexp.MustCompile(`^"pairing-[0-9a-f]{8}-[0-9a-f]{4}-[0-
 // AuthenticateWrite supplies current bearer checks inside a caller-owned typed
 // writer transaction without recursively acquiring the Store mutex.
 func (s *Service) AuthenticateWrite(ctx context.Context, tx app.WriteTx, token string) (domain.Session, error) {
-	return s.authenticateTx(tx, token, false)
+	return s.authenticateTx(ctx, tx, token, false)
 }
 
 // DeliveryAuthorityCurrent rechecks a remembered render-delivery authority
@@ -1103,6 +1119,11 @@ func (s *Service) deliveryScopeCurrent(tx app.WriteTx, kind, authorityID, princi
 	}
 	scope := domain.CredentialScope{}
 	switch kind {
+	case "cockpit":
+		if s.CockpitInstance == "" || principalID != state.OwnerID || authorityID != s.CockpitInstance+":"+state.LibraryID+":"+state.AuthEpoch {
+			return domain.CredentialScope{}, sec.ErrRevoked
+		}
+		scope.Kind = "owner"
 	case "owner":
 		scope.Kind = "owner"
 		record, err := tx.SessionByID(authorityID)

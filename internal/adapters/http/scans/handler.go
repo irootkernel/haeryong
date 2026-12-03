@@ -7,6 +7,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -80,6 +82,9 @@ func operationKey(r *http.Request) (string, error) {
 }
 
 func bearer(r *http.Request) (string, error) {
+	if appauth.IsCockpit(r.Context()) {
+		return "", nil
+	}
 	values := r.Header.Values("Authorization")
 	if len(values) == 0 {
 		return "", session.ErrRequired
@@ -298,7 +303,7 @@ func respond(w http.ResponseWriter, r *http.Request, status int, value any) {
 	if status != http.StatusNoContent && r.Method != http.MethodHead {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"data":       value,
-			"request_id": requestID(),
+			"request_id": requestmeta.ID(r, requestID),
 		})
 	}
 }
@@ -368,7 +373,7 @@ func fail(w http.ResponseWriter, r *http.Request, err error) {
 			"retryable": retryable,
 			"details":   details,
 		},
-		"request_id": requestID(),
+		"request_id": requestmeta.ID(r, requestID),
 	})
 	body = append(body, '\n')
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")

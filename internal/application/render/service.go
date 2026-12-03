@@ -141,6 +141,7 @@ type delivery struct {
 	remote          bool
 	OwnerSession    string
 	authorityKind   string
+	authorityID     string
 	PrincipalID     string
 	Generation      string
 	TrashGeneration int64
@@ -163,6 +164,7 @@ type snapshot struct {
 	remote          bool
 	ownerSession    string
 	authorityKind   string
+	authorityID     string
 	principalID     string
 	generation      string
 	trashGeneration int64
@@ -188,6 +190,7 @@ func (d *delivery) copy() snapshot {
 		remote:          d.remote,
 		ownerSession:    d.OwnerSession,
 		authorityKind:   d.authorityKind,
+		authorityID:     d.authorityID,
 		principalID:     d.PrincipalID,
 		generation:      d.Generation,
 		leaseExpires:    d.LeaseExpires,
@@ -946,7 +949,7 @@ func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) author
 		if current.binding.DraftID != "" {
 			err = s.draftAuthorityCurrent(tx, current)
 		} else {
-			err = s.auth.DeliveryAuthorityCurrent(ctx, tx, current.authorityKind, current.ownerSession, current.principalID, current.binding.VersionID)
+			err = s.auth.DeliveryAuthorityCurrent(ctx, tx, current.authorityKind, current.authorityID, current.principalID, current.binding.VersionID)
 		}
 		if err == nil && current.binding.DraftID == "" {
 			d, e := tx.LifecycleDocument(current.binding.DocumentID)
@@ -1051,6 +1054,7 @@ func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOr
 	if deliveryOrigin == "" {
 		deliveryOrigin = binding.Origin
 	}
+	authorityKind, authorityID := appauth.DeliveryAuthority(writer)
 	session := &delivery{
 		ID:              id,
 		cookieName:      "hyr_view_" + binding.VersionID + "_" + id,
@@ -1062,7 +1066,8 @@ func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOr
 		upstreamOrigin:  upstreamOrigin,
 		remote:          remote,
 		OwnerSession:    writer.ID,
-		authorityKind:   writer.Scope.Kind,
+		authorityKind:   authorityKind,
+		authorityID:     authorityID,
 		PrincipalID:     writer.PrincipalID,
 		Generation:      generation,
 		TrashGeneration: trashGeneration,

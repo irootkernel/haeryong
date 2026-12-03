@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/domain"
@@ -151,6 +152,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", h.csp)
+	if appauth.IsCockpit(r.Context()) {
+		h.serveAPI(w, r, "")
+		return
+	}
 	if !h.hosts[r.Host] {
 		fail(w, r, session.ErrOrigin)
 		return
@@ -232,6 +237,10 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write(body)
 		return
 	}
+	h.serveAPI(w, r, origin)
+}
+
+func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, origin string) {
 	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		fail(w, r, domain.ErrNotFound)
 		return
@@ -263,7 +272,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, identity))
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && r.Header.Get("Sec-Fetch-Site") != "" {
+	if !appauth.IsCockpit(r.Context()) && r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && r.Header.Get("Sec-Fetch-Site") != "" {
 		fail(w, r, session.ErrOrigin)
 		return
 	}
@@ -579,6 +588,9 @@ func (h *handler) private(w http.ResponseWriter, r *http.Request, token string, 
 }
 
 func bearer(r *http.Request) string {
+	if appauth.IsCockpit(r.Context()) {
+		return ""
+	}
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 || !strings.HasPrefix(values[0], "Bearer ") {
 		return ""
@@ -698,7 +710,7 @@ func respond(w http.ResponseWriter, r *http.Request, status int, value any, err 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	if status != 204 {
-		json.NewEncoder(w).Encode(map[string]any{"data": value, "request_id": requestID()})
+		json.NewEncoder(w).Encode(map[string]any{"data": value, "request_id": requestmeta.ID(r, requestID)})
 	}
 }
 func durable(w http.ResponseWriter, r *http.Request, response domain.Response, err error) {
@@ -791,7 +803,7 @@ func failWithAI(w http.ResponseWriter, r *http.Request, err error, aiDisabled bo
 			message = "This capability is not implemented yet."
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": requestID()})
+	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": requestmeta.ID(r, requestID)})
 	body = append(body, '\n')
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
@@ -948,8 +960,7 @@ func eventCursor(r *http.Request, currentEpoch string, head int64) (string, int6
 	}
 	if epoch != currentEpoch {
 		resync = "epoch_changed"
-	}
-	if after > head {
+	} else if after > head {
 		resync = "future_cursor"
 	}
 	if resync != "" {

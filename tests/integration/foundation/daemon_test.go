@@ -22,6 +22,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
 type productionDaemon struct {
@@ -33,6 +34,7 @@ type productionDaemon struct {
 
 func startProductionDaemon(t GinkgoTInterface, binary string, selection service.Selection, port int) *productionDaemon {
 	GinkgoHelper()
+	Expect(profilepath.Check(selection.DataDir)).To(Succeed())
 	command := exec.Command(binary, "daemon", "run", "--profile", selection.Profile, "--data-dir", selection.DataDir, "--port", fmt.Sprint(port), "--json")
 	stdout, err := command.StdoutPipe()
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })

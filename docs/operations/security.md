@@ -105,3 +105,33 @@ policy preview) for security policy, source scope and document Trash/Restore
 without a separate administrative credential, while generated frames remain
 denied management access. See
 [private device session evidence](../testing/private-device-sessions.md).
+
+
+## Cockpit socket and Gul transition
+
+The daemon uses the fixed physical path `<profile>/cockpit/api.sock`.
+The selected profile and cockpit directory must be real current-UID directories
+with mode `0700`. The socket uses mode `0600`. Darwin permits paths up to 103
+bytes and Linux up to 107 bytes. A path, type, ownership or permission violation
+fails startup visibly. Recovery with unavailable product storage starts only the
+existing protected loopback service.
+
+The daemon owns an exclusive nonblocking lock on `api.sock.lock` for the
+socket lifetime. It records the bound device and inode and flushes the lock
+record. It reclaims a stale path only under the lock after matching the recorded
+socket identity, receiving a kernel connection refusal and rechecking the same
+inode. A live/foreign collision fails without changing the path. Shutdown
+cancels streams, drains both listeners and removes only the socket inode
+owned by this daemon. Every accepted connection must report the daemon's UID
+through kernel peer credentials.
+
+The interim Gul bearer is a full, revocable Haeryong owner credential. Use it
+only for Gul's registered read-only Library operation over the designated
+loopback connection. At the Gul E21-T1 socket transition, revoke that exact
+device session and remove Gul's local bearer. A later socket failure is reported
+as `unavailable`. The transition never falls back to the interim bearer.
+
+Cockpit client attribution is advisory. The audit table stores valid fields,
+including `principal_ref`, under the profile's storage permissions. Logs,
+events and published evidence omit the principal ref, raw headers, request URLs,
+bodies and credentials. The diagnostic-data retention policy governs expiry.

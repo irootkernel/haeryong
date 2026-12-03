@@ -957,3 +957,23 @@ authentic owner `operation_receipts` matching `configuration_plans` and
 `config_revisions.actor == auth_owner.principal_id`; legacy `NULL` timestamps
 are never backfilled. See
 [retention execution evidence](testing/retention-execution.md).
+
+
+## Cockpit request audit (TASK-014-02, schema revision 30)
+
+`cockpit_request_audit` records the server `request_id` as its primary key,
+the nonnegative `recorded_at_ms`, owner `principal_id`, HTTP method,
+manifest `operation_name` (or a bounded infrastructure/unrouted name) and
+`context_source` (`local_host` or `aquarium`). Validated advisory values occupy
+nullable text columns `client`, `actor`, `actor_via`, `principal_ref`,
+`client_request_id`, `declared_origin`, `auth_strength`, `step_up_at` and
+`context_refs_json`. The last column is a valid JSON array and belongs to
+request auditing. Entity correlation refs belong to TASK-014-05.
+
+The age index orders `(recorded_at_ms, request_id)` for bounded trimming
+under `retention.diagnostic_data`. The audit insert is a short transaction
+before dispatch and produces no outbox event. No public operation reads these
+rows. Coherent full backups include the table and protected restore retains
+it; scoped exports omit it. Revision 30 adds the table and index to the live
+revision 29 profile with the normal pre-migration snapshot and failure
+rollback protocol.

@@ -7,13 +7,17 @@ import json
 import os
 from pathlib import Path
 import queue
+import shutil
 import signal
 import socket
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import urllib.parse
 import uuid
+import weakref
 
 
 def operation():
@@ -41,13 +45,35 @@ class PrivateClient(dict):
         return "<test-owned client; credential fields redacted>"
 
 
+def check_socket_path(data_dir):
+    path = Path(data_dir).resolve() / "cockpit" / "api.sock"
+    limit = 103 if sys.platform == "darwin" else 107
+    if len(os.fsencode(path)) > limit:
+        raise ValueError(f"cockpit socket path exceeds {limit} bytes: {path}")
+
+
+def socket_safe_root(root, profile_name):
+    try:
+        check_socket_path(root / profile_name)
+    except ValueError:
+        scratch = Path(tempfile.mkdtemp(prefix="hy-profile-", dir="/tmp")).resolve()
+        return scratch, scratch
+    return root, None
+
+
 class Product:
-    def __init__(self, binary, root):
+    def __init__(self, binary, root, *, data_dir=None):
         self.binary = str(binary)
         self.root = Path(root).resolve()
         assert self.root.is_dir() and not self.root.is_symlink()
         self.profile = "e2e-" + uuid.uuid4().hex
-        self.data_dir = self.root / "library"
+        self._profile_scratch = None
+        if data_dir is None:
+            parent, scratch = socket_safe_root(self.root, "library")
+            if scratch is not None:
+                self._profile_scratch = weakref.finalize(self, shutil.rmtree, scratch)
+            data_dir = parent / "library"
+        self.data_dir = data_dir
         self.address = port()
         self.endpoint = f"http://127.0.0.1:{self.address}"
         self.process = None
@@ -59,6 +85,8 @@ class Product:
         return ["--profile", self.profile, "--data-dir", str(self.data_dir), "--json"]
 
     def cli(self, args, *, client=None, code=0, stdin=None, timeout=30, ndjson=False):
+        if args[:2] == ["daemon", "run"]:
+            check_socket_path(self.data_dir)
         flags = client["flags"] if client else self.local_flags
         result = subprocess.run(
             [self.binary, *args, *flags],
@@ -86,7 +114,7 @@ class Product:
 
     def start(self, *, configured=False, provider_binary=None):
         assert self.process is None
-        assert self.data_dir.is_relative_to(self.root)
+        check_socket_path(self.data_dir)
         assert not self.data_dir.is_symlink()
         self.process = subprocess.Popen(
             [self.binary, "daemon", "run", *([] if configured else ["--port", str(self.address)]), *(["--provider-binary", str(provider_binary)] if provider_binary else []), *self.local_flags],
@@ -139,6 +167,8 @@ class Product:
             self.reader.join(timeout=5)
             self.process.stdout.close()
             self.process = None
+        if self._profile_scratch is not None:
+            self._profile_scratch()
 
     def request(self, method, path, *, client=None, body=None, headers=None, raw=False):
         connection = http.client.HTTPConnection("127.0.0.1", self.address, timeout=30)
@@ -452,7 +482,8 @@ class Task09ControlledRunner:
         os.chmod(self.root, 0o700)
         self.repo_root = Path(repo_root).resolve() if repo_root else Path(__file__).resolve().parents[2]
         self.runner_binary = self.root / "haeryong-task09-controlled.test"
-        self.run_dir = self.root / "controlled-run"
+        self.run_dir, scratch = socket_safe_root(self.root / "controlled-run", "profile")
+        self._run_scratch = weakref.finalize(self, shutil.rmtree, scratch) if scratch is not None else None
         self.process = None
         self.ready = None
         self.product = None
@@ -477,6 +508,7 @@ class Task09ControlledRunner:
     def start(self, mode="fresh", timeout=30):
         assert self.process is None
         self.build()
+        check_socket_path(self.run_dir / "profile")
         ready_path = self.run_dir / "ready.json"
         run_env = os.environ | {"HAERYONG_TEST_STATE_DIR": os.environ.get("HAERYONG_TEST_STATE_DIR") or str(self.root / "app-state")}
         self.process = subprocess.Popen(
@@ -525,9 +557,8 @@ class Task09ControlledRunner:
             assert info["instance_id"] != prev["instance_id"]
         self.instances.append(info)
         self.ready = info
-        app = Product(self.cli_binary, self.root)
+        app = Product(self.cli_binary, self.root, data_dir=Path(info["profile_dir"]))
         app.profile = info["profile"]
-        app.data_dir = Path(info["profile_dir"])
         app.address = parsed.port
         app.endpoint = info["endpoint"]
         caller = self.root / f"caller-{len(self.instances)}"
@@ -605,7 +636,6 @@ class Task09ControlledRunner:
             try:
                 if self.process.poll() is None and self.ready and not Path(self.ready["stop_file"]).exists():
                     self.stop(kill=False, timeout=10)
-                    return
             except BaseException:
                 pass
             if self.process is not None:
@@ -615,3 +645,5 @@ class Task09ControlledRunner:
                 if self.process.stdout:
                     self.process.stdout.close()
                 self.process = None
+        if self._run_scratch is not None:
+            self._run_scratch()

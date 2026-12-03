@@ -74,6 +74,13 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 		return err
 	}
 	defer func() { result = errors.Join(result, writer.Close()) }()
+	selectedPath, err := r.Selection.path()
+	if err != nil {
+		return err
+	}
+	if err := privateDir(selectedPath); err != nil {
+		return err
+	}
 	if r.ValidateProfile != nil {
 		if err := r.ValidateProfile(ctx, writer.Profile); err != nil {
 			return err

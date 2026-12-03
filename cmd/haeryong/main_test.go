@@ -17,6 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
 var testBinary string
@@ -54,7 +55,7 @@ func cliTimeout(t GinkgoTInterface, timeout time.Duration, expected int, args ..
 
 func selection(t GinkgoTInterface) service.Selection {
 	GinkgoHelper()
-	return service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
+	return service.Selection{Profile: "test", DataDir: profilepath.Private(t, filepath.Join(t.TempDir(), "library"))}
 }
 func initProfile(t GinkgoTInterface, s service.Selection) service.Profile {
 	GinkgoHelper()
@@ -86,6 +87,7 @@ type daemon struct {
 
 func startDaemon(t GinkgoTInterface, s service.Selection, port int, extra ...string) *daemon {
 	GinkgoHelper()
+	Expect(profilepath.Check(s.DataDir)).To(Succeed())
 	args := append([]string{"daemon", "run", "--port", fmt.Sprint(port)}, profileArgs(s)...)
 	args = append(args, extra...)
 	cmd := exec.Command(testBinary, args...)
