@@ -48,7 +48,7 @@ export function primaryNavItems(features?: CapabilitiesFeatures): NavItem[] {
   return items;
 }
 
-export function settingsHubItems(features?: CapabilitiesFeatures): SettingsHubItem[] {
+export function settingsHubItems(features?: CapabilitiesFeatures, host = false): SettingsHubItem[] {
   const items: SettingsHubItem[] = [
     {
       path: "/settings/backup",
@@ -94,10 +94,12 @@ export function settingsHubItems(features?: CapabilitiesFeatures): SettingsHubIt
       description: "정기 정비 일정, 점검 깊이, 작업 예산 및 자동 적용 정책 설정",
     });
   }
-  return items;
+  return host ? items.filter(item => hostSettingsPath(item.path)) : items;
 }
 
-export function otherSettingsLinks(features?: CapabilitiesFeatures, excludePath?: string): SettingsNavLink[] {
+const hostSettingsPath = (path: string) => path !== "/connect" && path !== "/settings/sessions";
+
+export function otherSettingsLinks(features?: CapabilitiesFeatures, excludePath?: string, host = false): SettingsNavLink[] {
   const scansEnabled = featureEnabled(features, "scans");
   const all: SettingsNavLink[] = [
     { path: "/settings", label: "설정 홈" },
@@ -110,7 +112,7 @@ export function otherSettingsLinks(features?: CapabilitiesFeatures, excludePath?
     { path: "/settings/backup", label: "백업 및 내보내기" },
     { path: "/settings/storage", label: "저장 공간" },
   ];
-  return excludePath ? all.filter((item) => item.path !== excludePath) : all;
+  return all.filter(item => item.path !== excludePath && (!host || hostSettingsPath(item.path)));
 }
 
 export function libraryCapabilities(features?: CapabilitiesFeatures): {

@@ -1,0 +1,13 @@
+{
+  "build_sha256": "sha256:c299906fed2f448ed40a9fbd5bdfc72de2d1f58e35a22b815caf55327fca5a03",
+  "files": {
+    "index.d.ts": "3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736",
+    "index.mjs": "3dfbddb502964bcd8f0f706fb2d073b00cda522213fa66d0502945736c931ba0",
+    "screens.css": "16caa5c1917673f81189eb8ae1c8caf7978e6f0420ad5520129985cfeaffdd8f",
+    "screens.json": "35958aa974920790aedd98598262a24bd27c04527a90228083ca0fab626232bf"
+  },
+  "inputs_digest": "b6ee80c0d489325b7eec8df63028f6754bda903023d4117202d8403dc35b9998",
+  "interface_sha256": "sha256:3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736",
+  "kind": "haeryong-consumable/v1",
+  "version": "1.0.0"
+}

@@ -161,7 +161,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
     const libraryId = controller.state.capabilities?.library_id;
     if (!session || !libraryId) return;
     try {
-      const bucket = new BrowserJournalStore().load(journalAuthority(libraryId, session.principal_id));
+      const bucket = new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined).load(journalAuthority(libraryId, session.principal_id));
       const resumable = bucket.records.find(
         (record) =>
           !record.stagingOnly && record.importKey === bucket.active &&
@@ -443,7 +443,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
       const authority = controller.captureDispatchAuthority();
       const flowGuard = () => controller.requireVerifiedDispatch(authority);
       cancelRef.current = false;
-      const store = new BrowserJournalStore();
+      const store = new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined);
       engineRef.current = new TransferEngine(client, store);
       try {
         controller.requireVerifiedDispatch(authority);
@@ -491,7 +491,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
     if (needsInput && !planned) return;
     const authority = controller.captureDispatchAuthority();
     const flowGuard = () => controller.requireVerifiedDispatch(authority);
-    engineRef.current = engineRef.current ?? new TransferEngine(client, new BrowserJournalStore());
+    engineRef.current = engineRef.current ?? new TransferEngine(client, new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined));
     cancelRef.current = false;
     try {
       const engine = engineRef.current;
@@ -642,7 +642,7 @@ export function ImportControl({ controller, projects, documents, preselected, on
     if (!journal) return;
     const needsInput = journal.phase === "prepared" || journal.phase === "transferring" || journal.phase === "transfer-cancelled";
     if (needsInput && !planned) return;
-    engineRef.current = engineRef.current ?? new TransferEngine(client, new BrowserJournalStore());
+    engineRef.current = engineRef.current ?? new TransferEngine(client, new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined));
     const authority = controller.captureDispatchAuthority();
     const flowGuard = () => controller.requireVerifiedDispatch(authority);
     cancelRef.current = false;

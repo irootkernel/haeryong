@@ -1,0 +1,330 @@
+/* Haeryong trusted shell. Design tokens follow docs/ui/design-system.md
+   (proposal values; measured contrast stays with TASK-003-06). System
+   Korean-capable typography, 16px/1.7 reading baseline, 4/8/12/16/24/32
+   spacing, 8px control radius. No proprietary fonts, no inline styles. */
+[data-haeryong-mount] {
+  color-scheme: light dark;
+  --canvas: #f5f6f8;
+  --surface: #ffffff;
+  --surface-muted: #eef1f5;
+  --text-primary: #172033;
+  --text-secondary: #526070;
+  --border: #d8dee7;
+  --accent: #175cd3;
+  --accent-contrast: #ffffff;
+  --warning-text: #854d0e;
+  --warning-surface: #fef6e7;
+  --danger-text: #b42318;
+  --danger-surface: #fdeceb;
+  --focus-ring: #175cd3;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  font-size: 16px;
+  line-height: 1.7;
+}
+@media (prefers-color-scheme: dark) {
+  [data-haeryong-mount] {
+    --canvas: #111827;
+    --surface: #1f2937;
+    --surface-muted: #263244;
+    --text-primary: #f3f4f6;
+    --text-secondary: #c3cbd5;
+    --border: #475569;
+    --accent: #93c5fd;
+    --accent-contrast: #111827;
+    --warning-text: #fde68a;
+    --warning-surface: #3a2e10;
+    --danger-text: #fca5a5;
+    --danger-surface: #3b1512;
+    --focus-ring: #93c5fd;
+  }
+}
+[data-haeryong-mount], [data-haeryong-mount] * { box-sizing: border-box; }
+[data-haeryong-mount] { margin: 0; padding: 0; }
+[data-haeryong-mount] { background: var(--canvas); color: var(--text-primary); }
+[data-haeryong-mount] { min-height: 100vh; }
+[data-haeryong-mount] button, [data-haeryong-mount] input, [data-haeryong-mount] select, [data-haeryong-mount] textarea { font: inherit; color: inherit; }
+[data-haeryong-mount] a { color: var(--accent); }
+[data-haeryong-mount] :focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+[data-haeryong-mount] .shell { display: flex; min-height: 100vh; }
+[data-haeryong-mount] .shell-sidebar { width: 224px; flex: 0 0 auto; background: var(--surface); border-right: 1px solid var(--border); padding: max(16px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); display: flex; flex-direction: column; gap: 4px; }
+[data-haeryong-mount] .shell-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+[data-haeryong-mount] .shell-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: max(12px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 12px max(24px, env(safe-area-inset-left)); background: var(--surface); border-bottom: 1px solid var(--border); }
+[data-haeryong-mount] .shell-brand { font-weight: 700; font-size: 1.05rem; margin: 0; }
+[data-haeryong-mount] .service-indicator { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: 0.875rem; }
+[data-haeryong-mount] .service-state { padding: 2px 10px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
+[data-haeryong-mount] .service-state[data-state="verified"] { color: var(--accent); border-color: var(--accent); }
+[data-haeryong-mount] .service-state[data-state="degraded"], [data-haeryong-mount] .service-state[data-state="checking"] { color: var(--warning-text); border-color: var(--warning-text); }
+[data-haeryong-mount] .service-state[data-state="incompatible"] { color: var(--danger-text); border-color: var(--danger-text); }
+[data-haeryong-mount] .shell-content { padding: 24px max(24px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) 24px; flex: 1 1 auto; min-width: 0; }
+
+[data-haeryong-mount] .nav-group-label { font-size: 0.75rem; letter-spacing: 0.08em; color: var(--text-secondary); margin: 12px 8px 4px; }
+[data-haeryong-mount] .nav-link { display: block; padding: 8px 12px; border-radius: 8px; text-decoration: none; color: var(--text-primary); min-width: 44px; min-height: 44px; line-height: 1.4; }
+[data-haeryong-mount] .nav-link:hover { background: var(--surface-muted); }
+[data-haeryong-mount] .nav-link[aria-current="page"] { background: var(--surface-muted); color: var(--accent); font-weight: 600; }
+
+[data-haeryong-mount] .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; max-width: 720px; }
+[data-haeryong-mount] .panel + .panel { margin-top: 16px; }
+[data-haeryong-mount] .panel h1, [data-haeryong-mount] .panel h2 { margin: 0 0 12px; line-height: 1.3; }
+[data-haeryong-mount] .panel h1 { font-size: 1.35rem; }
+[data-haeryong-mount] .panel h2 { font-size: 1.1rem; }
+[data-haeryong-mount] .hint { color: var(--text-secondary); font-size: 0.875rem; }
+[data-haeryong-mount] .muted-code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85rem; background: var(--surface-muted); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; word-break: break-all; }
+
+[data-haeryong-mount] .banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: max(12px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 12px max(24px, env(safe-area-inset-left)); font-size: 0.9rem; }
+[data-haeryong-mount] .banner[data-tone="warning"] { background: var(--warning-surface); color: var(--warning-text); }
+[data-haeryong-mount] .banner[data-tone="danger"] { background: var(--danger-surface); color: var(--danger-text); }
+[data-haeryong-mount] .banner p { margin: 0; }
+
+[data-haeryong-mount] button { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 16px; min-height: 44px; cursor: pointer; }
+/* Semantic link actions (exact-version Library 읽기) keep the same 44px
+   reachable target and button-like box while preserving href semantics. */
+[data-haeryong-mount] a.action-link { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-primary); text-decoration: none; }
+[data-haeryong-mount] a.action-link:hover { background: var(--surface-muted); }
+[data-haeryong-mount] button:hover:not(:disabled) { background: var(--surface-muted); }
+[data-haeryong-mount] button:disabled { color: var(--text-secondary); cursor: not-allowed; opacity: 0.6; }
+[data-haeryong-mount] button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-contrast); }
+[data-haeryong-mount] button.primary:hover:not(:disabled) { filter: brightness(1.05); }
+[data-haeryong-mount] input[type="text"], [data-haeryong-mount] input[type="search"], [data-haeryong-mount] input[type="number"], [data-haeryong-mount] input:not([type]) { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-height: 44px; width: 100%; max-width: 100%; box-sizing: border-box; }
+[data-haeryong-mount] textarea { max-width: 100%; box-sizing: border-box; }
+[data-haeryong-mount] summary { min-height: 44px; min-width: 44px; padding: 8px 12px; cursor: pointer; box-sizing: border-box; }
+/* Selects opt out of system appearance so the shared 44px control floor is a
+   real box on every client: measured 23px before in the native viewer and
+   ~45px after this change. A currentColor gradient draws the themed chevron
+   in both color schemes; semantics, values and selection stay unchanged. */
+[data-haeryong-mount] select { appearance: none; -webkit-appearance: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; padding-right: 2.25rem; min-height: 44px; max-width: 100%; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
+  background-position: calc(100% - 1.05rem) calc(50% + 2px), calc(100% - 0.7rem) calc(50% + 2px);
+  background-size: 0.35rem 0.35rem, 0.35rem 0.35rem; background-repeat: no-repeat; }
+[data-haeryong-mount] input[type="file"] { max-width: 100%; }
+[data-haeryong-mount] input[type="file"]::file-selector-button { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-height: 44px; cursor: pointer; }
+[data-haeryong-mount] label.field { display: block; margin: 12px 0; }
+[data-haeryong-mount] label.field > span { display: block; font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 4px; }
+[data-haeryong-mount] label.choice { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 8px 0; }
+[data-haeryong-mount] label.choice input { width: 18px; height: 18px; }
+
+[data-haeryong-mount] .form-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+[data-haeryong-mount] .settings-hub-row { align-items: center; }
+
+[data-haeryong-mount] .drop-zone { border: 1px dashed var(--border); border-radius: 8px; padding: 24px; text-align: center; color: var(--text-secondary); margin: 12px 0; }
+
+[data-haeryong-mount] .document-list { list-style: none; margin: 8px 0 0; padding: 0; }
+
+[data-haeryong-mount] .document-list li { padding: 12px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+
+[data-haeryong-mount] .home-section { margin: 16px 0; }
+[data-haeryong-mount] .status { min-height: 1.7em; margin: 8px 0; }
+[data-haeryong-mount] .status[role="status"], [data-haeryong-mount] .status[role="alert"] { font-size: 0.9rem; }
+[data-haeryong-mount] .code-display { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.6rem; letter-spacing: 0.25em; background: var(--surface-muted); border: 1px solid var(--border); border-radius: 8px; padding: 12px 20px; margin: 12px 0; }
+[data-haeryong-mount] .data-readout { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; background: var(--surface-muted); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin: 8px 0 0; max-height: 320px; overflow: auto; }
+[data-haeryong-mount] .device-list { list-style: none; margin: 8px 0 0; padding: 0; }
+[data-haeryong-mount] .device-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+[data-haeryong-mount] .device-list li:last-child { border-bottom: none; }
+[data-haeryong-mount] .unknown-note { color: var(--warning-text); font-size: 0.875rem; }
+[data-haeryong-mount] .placeholder-note { color: var(--text-secondary); }
+[data-haeryong-mount] .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+
+[data-haeryong-mount] .narrow-only { display: none; }
+@media (min-width: 768px) and (max-width: 1279px) {
+  /* Tablet: compact navigation rail; the reader stays primary. */
+  [data-haeryong-mount] .shell-sidebar { width: 72px; flex: 0 0 auto; padding: max(12px, env(safe-area-inset-top)) 8px max(12px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); }
+  [data-haeryong-mount] .nav-group-label { display: none; }
+  [data-haeryong-mount] .nav-link { padding: 10px 6px; text-align: center; }
+  [data-haeryong-mount] .shell-content { padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) 16px; }
+}
+@media (max-width: 767px) {
+  [data-haeryong-mount] .shell { flex-direction: column; }
+  [data-haeryong-mount] .shell-sidebar { width: auto; flex-direction: row; flex-wrap: wrap; border-right: none; border-bottom: 1px solid var(--border); padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left)); }
+  [data-haeryong-mount] .nav-group-label { display: none; }
+  [data-haeryong-mount] .nav-link { padding: 6px 10px; }
+  [data-haeryong-mount] .shell-content { padding: 16px max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  [data-haeryong-mount] .shell-header { flex-wrap: wrap; }
+  [data-haeryong-mount] .service-indicator { min-width: 0; flex-wrap: wrap; }
+  [data-haeryong-mount] .panel { min-width: 0; overflow-wrap: anywhere; }
+  [data-haeryong-mount] .narrow-only { display: inline-block; }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* No host chrome transitions are defined; any future one must stop here. */
+  [data-haeryong-mount], [data-haeryong-mount] *, [data-haeryong-mount] *::before, [data-haeryong-mount] *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Reader host chrome stays outside the unprivileged document. */
+[data-haeryong-mount] .reader-header { display: flex; align-items: start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+[data-haeryong-mount] .reader-header h1 { margin-bottom: .25rem; }
+[data-haeryong-mount] .reader-body { display: grid; grid-template-columns: minmax(10rem, 16rem) minmax(0, 1fr); gap: 1rem; align-items: start; }
+[data-haeryong-mount] .reader-side { overflow-wrap: anywhere; max-height: 75vh; overflow: auto; padding: 1rem; background: var(--surface, #fff); border: 1px solid var(--line, #ddd); border-radius: .75rem; }
+[data-haeryong-mount] .reader-side h2 { font-size: 1rem; }
+[data-haeryong-mount] .reader-side h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
+[data-haeryong-mount] .reader-side ul { padding-left: 1.25rem; }
+[data-haeryong-mount] .reader-side li { margin-bottom: .5rem; }
+[data-haeryong-mount] .reader-side li a, [data-haeryong-mount] .reader-side li button.link { min-height: 44px; display: inline-flex; align-items: center; }
+[data-haeryong-mount] .reader-side li a[aria-current="page"] { font-weight: 700; color: var(--accent); }
+[data-haeryong-mount] .reader-content { min-width: 0; }
+[data-haeryong-mount] .reader-actions, [data-haeryong-mount] .reader-secondary-actions { margin-bottom: 1rem; }
+[data-haeryong-mount] .reader-context { min-width: 0; overflow-wrap: anywhere; }
+[data-haeryong-mount] .region-outline { margin-bottom: 1rem; padding: .75rem; background: var(--surface-muted); border: 1px solid var(--border); border-radius: .5rem; }
+[data-haeryong-mount] .region-outline h3 { margin: 0 0 .5rem; font-size: .95rem; }
+[data-haeryong-mount] .region-outline ul { list-style: none; margin: 0; padding: 0; }
+[data-haeryong-mount] .region-outline li + li { margin-top: .25rem; }
+[data-haeryong-mount] .region-outline button.link { min-height: 44px; display: flex; width: 100%; text-align: left; align-items: center; }
+[data-haeryong-mount] .region-outline button.link[data-selected="true"] { font-weight: 700; color: var(--accent); }
+[data-haeryong-mount] .region-outline .hint { margin: .5rem 0 0; }
+
+[data-haeryong-mount] .version-header { margin: .25rem 0; }
+[data-haeryong-mount] .version-header p { margin: 0; }
+[data-haeryong-mount] .version-sources { margin: .25rem 0 0; padding-left: 1.25rem; }
+[data-haeryong-mount] .reader-evidence { margin-top: 0; }
+[data-haeryong-mount] .source-panel { padding: 1rem; background: var(--surface, #fff); border: 1px solid var(--line, #ddd); border-radius: .75rem; overflow-wrap: anywhere; }
+[data-haeryong-mount] .source-panel h2 { font-size: 1.05rem; }
+[data-haeryong-mount] .source-panel h3 { font-size: 1rem; }
+[data-haeryong-mount] .source-panel h4 { font-size: .95rem; }
+[data-haeryong-mount] .evidence-region { margin-bottom: .75rem; }
+[data-haeryong-mount] .evidence-region[data-selected="true"] { outline: 2px solid var(--accent, #476b8a); border-radius: .35rem; padding: .25rem; }
+[data-haeryong-mount] .evidence-row { margin-bottom: .5rem; }
+[data-haeryong-mount] .evidence-detail { margin: .25rem 0 .5rem 1rem; padding-left: .75rem; border-left: 2px solid var(--line, #ddd); }
+[data-haeryong-mount] .assessment-block { margin-top: 1rem; }
+
+[data-haeryong-mount] .reader-frame { display: block; width: 100%; height: max(10rem, calc(100dvh - 13rem)); border: 1px solid var(--line, #ddd); border-radius: .5rem; background: white; }
+
+@media (min-width: 768px) {
+  /* Non-modal open dialogs must be ordinary IN-FLOW grid items: the UA
+     default (absolute/fit-content/margin:auto) would pull the Files column
+     out of the grid and shrink columns. Phone keeps :modal fixed sheets. */
+  [data-haeryong-mount] dialog.reader-side { position: static; margin: 0; width: auto; min-width: 0; max-width: none; height: auto; }
+  /* S1: EXPLICIT stable slots. Implicit placement can transiently drop the
+     Reader into Files' column while media changes apply before a persistent
+     dialog's real modal<->column transition, driving the unintended narrow
+     intermediate width. Fixed slots keep each child in its own track. */
+  [data-haeryong-mount] dialog.reader-side { grid-column: 1; grid-row: 1; }
+  [data-haeryong-mount] .reader-content { grid-column: 2; grid-row: 1; }
+}
+@media (min-width: 1280px) {
+  /* Declared wide layout: Files side, flexible reader and the 340px Context
+     * column whenever the Context dialog is open; closed keeps two columns. */
+  [data-haeryong-mount] .reader-body:has(dialog.reader-context[open]) { grid-template-columns: minmax(10rem, 16rem) minmax(0, 1fr) min(340px, 30vw); }
+  [data-haeryong-mount] dialog.reader-context { position: static; margin: 0; width: auto; min-width: 0; max-width: none; height: auto; max-height: 75vh; overflow: auto; padding: 1rem; background: var(--surface, #fff); border: 1px solid var(--line, #ddd); border-radius: .75rem; }
+  [data-haeryong-mount] dialog.reader-context { grid-column: 3; grid-row: 1; }
+}
+@media (min-width: 768px) and (max-width: 1279px) {
+  /* Tablet: the Context dialog overlays the reader (modal, background inert). */
+  [data-haeryong-mount] dialog.reader-context:modal { position: fixed; top: 0; right: 0; bottom: 0; left: auto; width: min(340px, 92vw); height: 100dvh; max-height: none; margin: 0; z-index: 30; overflow: auto; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); background: var(--surface, #fff); border-left: 1px solid var(--border); border-radius: 0; box-shadow: -8px 0 24px rgb(0 0 0 / .18); }
+  [data-haeryong-mount] dialog.reader-context:modal::backdrop { background: rgb(0 0 0 / .25); }
+}
+@media (max-width: 767px) {
+  /* Phone: one reading column; Files and Context become full-height sheets.
+     The Reader holds the single column's explicit slot (S1). */
+  [data-haeryong-mount] .reader-body { grid-template-columns: minmax(0, 1fr); }
+  [data-haeryong-mount] .reader-content { grid-column: 1; grid-row: 1; }
+  [data-haeryong-mount] .reader-actions { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; background: var(--canvas); padding: .5rem 0; border-bottom: 1px solid var(--border); }
+  [data-haeryong-mount] dialog.reader-side:modal { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-height: none; margin: 0; z-index: 40; overflow: auto; border-radius: 0; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+  [data-haeryong-mount] dialog.reader-side:modal::backdrop { background: rgb(0 0 0 / .3); }
+  [data-haeryong-mount] dialog.reader-context:modal { position: fixed; inset: 0; width: 100vw; height: 100dvh; max-height: none; margin: 0; z-index: 40; overflow: auto; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); background: var(--surface, #fff); border-radius: 0; }
+  [data-haeryong-mount] dialog.reader-context:modal::backdrop { background: rgb(0 0 0 / .3); }
+  [data-haeryong-mount] .reader-frame { height: max(10rem, calc(100dvh - 15rem)); }
+}
+
+/* Project source settings use the shared form controls and touch sizing. */
+[data-haeryong-mount] .source-settings fieldset { min-width: 0; margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: 8px; }
+[data-haeryong-mount] .source-settings label { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+[data-haeryong-mount] .source-settings input, [data-haeryong-mount] .source-settings select { width: 100%; min-width: 0; }
+
+[data-haeryong-mount] .evidence-excerpt { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 100%; }
+[data-haeryong-mount] .source-settings-panel { overflow-wrap: anywhere; }
+
+[data-haeryong-mount] .library-search-form { margin-block: 1rem; align-items: end; }
+[data-haeryong-mount] .library-search-form input { min-width: 12rem; }
+[data-haeryong-mount] .library-search-results li { overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  [data-haeryong-mount] .library-search-form { flex-direction: column; align-items: stretch; }
+  [data-haeryong-mount] .library-search-form label, [data-haeryong-mount] .library-search-form input, [data-haeryong-mount] .library-search-form select { width: 100%; min-width: 0; }
+  [data-haeryong-mount] .library-search-form button, [data-haeryong-mount] .library-search-results button, [data-haeryong-mount] .library-search-results .action-link { min-height: 44px; }
+}
+
+/* S05 keeps exact paths readable on narrow hosts; table scrolling is local. */
+[data-haeryong-mount] .versions-screen { overflow-wrap: anywhere; min-width: 0; }
+[data-haeryong-mount] .versions-screen table { display: block; overflow-x: auto; max-width: 100%; }
+[data-haeryong-mount] .versions-screen td, [data-haeryong-mount] .versions-screen th { padding: .6rem; text-align: left; vertical-align: top; min-width: 10rem; }
+[data-haeryong-mount] .versions-screen pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-haeryong-mount] .versions-texts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem; }
+[data-haeryong-mount] .versions-screen select, [data-haeryong-mount] .reader-secondary-actions input, [data-haeryong-mount] .reader-actions input { max-width: 100%; }
+
+/* Saved note controls remain separate, readable rows in the narrow Reader Sheet. */
+[data-haeryong-mount] .notes-panel, [data-haeryong-mount] .annotation-editor { display: grid; gap: 1rem; min-width: 0; }
+[data-haeryong-mount] .notes-panel label { display: flex; flex-direction: column; align-items: flex-start; gap: .5rem; }
+[data-haeryong-mount] .notes-panel textarea { width: 100%; min-height: 6rem; box-sizing: border-box; }
+[data-haeryong-mount] .note-entry { border-top: 1px solid var(--border, #d4d8e0); padding-top: 1rem; min-width: 0; }
+[data-haeryong-mount] .note-entry p, [data-haeryong-mount] .note-entry blockquote { overflow-wrap: anywhere; }
+[data-haeryong-mount] .note-markdown pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Host-only lifecycle impact; every item remains reachable on narrow screens. */
+[data-haeryong-mount] .lifecycle-control button,[data-haeryong-mount] .lifecycle-control summary{min-width:44px;min-height:44px;padding:10px 14px;cursor:pointer}
+[data-haeryong-mount] .lifecycle-dialog{max-width:min(700px,calc(100vw - 24px));max-height:calc(100dvh - 32px);overflow:auto;padding:max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));border:1px solid var(--border);border-radius:8px}
+[data-haeryong-mount] .lifecycle-dialog li{overflow-wrap:anywhere;margin-block:8px}[data-haeryong-mount] .lifecycle-dialog dl>div{display:flex;gap:16px}[data-haeryong-mount] .lifecycle-dialog dd{margin:0}
+@media(max-width:767px){[data-haeryong-mount] .lifecycle-dialog{width:calc(100vw - 16px);max-height:calc(100dvh - 16px);padding:max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left))}}
+
+[data-haeryong-mount] .backup-screen { min-width: 0; overflow-wrap: anywhere; }
+[data-haeryong-mount] .backup-screen pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-haeryong-mount] .backup-screen button { min-height: 44px; }
+[data-haeryong-mount] .note-confirmation { overflow-wrap: anywhere; max-width: min(36rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+[data-haeryong-mount] .note-confirmation button { white-space: normal; }
+
+
+/* Complete revision-bound text; geometry limits the viewport, never content. */
+[data-haeryong-mount] .note-context { min-width: 0; }
+[data-haeryong-mount] .note-context-text { box-sizing: border-box; width: 100%; min-width: 0; height: clamp(6rem, 35dvh, 20rem); margin-block: 1rem; padding: .5rem; contain: size layout; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; border: 1px solid var(--border); }
+[data-haeryong-mount] .note-context-text > span { display: inline; unicode-bidi: normal; }
+[data-haeryong-mount] .note-context-text:focus-visible { outline: 2px solid var(--accent, #2558d6); outline-offset: 2px; }
+[data-haeryong-mount] .note-context-controls { display: flex; flex-wrap: wrap; gap: .5rem; }
+[data-haeryong-mount] .note-context-controls button { min-width: 44px; min-height: 44px; }
+
+/* Generation uses the existing modal sheet and ordinary shared controls. */
+[data-haeryong-mount] .generation-sheet { width: min(54rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: auto; padding: max(1.25rem, env(safe-area-inset-top)) max(1.25rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1.25rem, env(safe-area-inset-left)); border: 1px solid var(--border); border-radius: 1rem; background:var(--surface); color:var(--text-primary); }
+[data-haeryong-mount] .generation-sheet::backdrop { background: rgb(0 0 0 / .45); }
+[data-haeryong-mount] .generation-sheet header { display:flex; justify-content:space-between; align-items:center; gap:1rem; }
+[data-haeryong-mount] .generation-sheet label { display:flex; flex-direction:column; gap:.4rem; margin-block:.7rem; min-width:0; }
+[data-haeryong-mount] .generation-sheet input, [data-haeryong-mount] .generation-sheet textarea, [data-haeryong-mount] .generation-sheet select { min-height:44px; max-width:100%; width:100%; box-sizing:border-box; }
+[data-haeryong-mount] .generation-sheet input[type="text"], [data-haeryong-mount] .generation-sheet input[type="search"], [data-haeryong-mount] .generation-sheet textarea { background:var(--surface); color:var(--text-primary); border:1px solid var(--border); border-radius:8px; padding:8px 12px; }
+[data-haeryong-mount] .generation-sheet button, [data-haeryong-mount] .generation-sheet .action-link { min-height:44px; }
+[data-haeryong-mount] .generation-sheet button { margin:.25rem; }
+[data-haeryong-mount] .generation-sheet fieldset { min-width:0; margin-block:1rem; }
+[data-haeryong-mount] .generation-sheet p, [data-haeryong-mount] .generation-sheet li { overflow-wrap:anywhere; }
+
+/* Exact draft identities must remain readable in the narrow shared sheet. */
+[data-haeryong-mount] .draft-choice { text-align: left; white-space: normal; overflow-wrap: anywhere; }
+[data-haeryong-mount] .draft-target { overflow-wrap: anywhere; }
+[data-haeryong-mount] .draft-target dd { margin-inline-start: 0; margin-block-end: 0.5rem; }
+
+/* Ask keeps the captured scope and complete saved context readable in the
+   shared narrow Reader panel. The complete text remains scrollable. */
+[data-haeryong-mount] .ask-panel, [data-haeryong-mount] .ask-panel fieldset { min-width: 0; }
+[data-haeryong-mount] .ask-panel p, [data-haeryong-mount] .ask-panel label { overflow-wrap: anywhere; }
+[data-haeryong-mount] .ask-panel input[type="text"], [data-haeryong-mount] .ask-panel textarea { box-sizing: border-box; width: 100%; min-height: 44px; background: var(--surface); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+[data-haeryong-mount] .ask-panel textarea { min-height: 6rem; resize: vertical; }
+[data-haeryong-mount] .ask-panel select { width: 100%; }
+
+[data-haeryong-mount] .management-detail { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; }
+[data-haeryong-mount] .maintenance-screen, [data-haeryong-mount] .maintenance-group, [data-haeryong-mount] .maintenance-finding { min-width: 0; overflow-wrap: anywhere; }
+[data-haeryong-mount] .maintenance-group { margin-top: 24px; }
+[data-haeryong-mount] .maintenance-finding { border: 1px solid var(--border); border-radius: 8px; margin-block: 16px; padding: 16px; }
+[data-haeryong-mount] .maintenance-facts { margin-block: 12px; }
+[data-haeryong-mount] .maintenance-facts > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; border-bottom: 1px solid var(--border); padding-block: 8px; }
+[data-haeryong-mount] .maintenance-facts dt, [data-haeryong-mount] .maintenance-facts dd { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+[data-haeryong-mount] .maintenance-facts dt { color: var(--text-secondary); }
+[data-haeryong-mount] .maintenance-prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+[data-haeryong-mount] .maintenance-scan-dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 24px; background: var(--surface); color: var(--text-primary); }
+[data-haeryong-mount] .maintenance-scan-dialog::backdrop { background: rgb(0 0 0 / .45); }
+@media (max-width: 600px) {
+  [data-haeryong-mount] .maintenance-facts > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  [data-haeryong-mount] .maintenance-finding { padding: 12px; }
+  [data-haeryong-mount] .maintenance-scan-dialog { padding: 16px; }
+}
+[data-haeryong-mount] [data-management-links] li { overflow-wrap: anywhere; margin-block: 1rem; }
+
+/* Shared Maintenance and draft controls remain usable in short compact viewports. */
+[data-haeryong-mount] .maintenance-screen,[data-haeryong-mount] .maintenance-finding,[data-haeryong-mount] .draft-preview {min-width:0;overflow-wrap:anywhere}
+[data-haeryong-mount] .maintenance-screen button,[data-haeryong-mount] .generation-sheet button,[data-haeryong-mount] .maintenance-screen select,[data-haeryong-mount] .generation-sheet select {min-height:44px;touch-action:manipulation}
+[data-haeryong-mount] .maintenance-screen .form-row,[data-haeryong-mount] .generation-sheet .form-row {flex-wrap:wrap;gap:.5rem}
+[data-haeryong-mount] .maintenance-screen fieldset,[data-haeryong-mount] .maintenance-screen .form-row > label {min-inline-size:0;max-inline-size:100%}
+[data-haeryong-mount] .draft-preview .reader-frame {width:100%;min-height:40vh}
+[data-haeryong-mount] .maintenance-facts dd,[data-haeryong-mount] .draft-target dd {min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:600px){[data-haeryong-mount] .maintenance-screen details {max-width:100%}[data-haeryong-mount] .generation-sheet {max-height:100dvh;overflow:auto;padding-bottom:calc(1rem + env(safe-area-inset-bottom))}[data-haeryong-mount] .maintenance-screen .draft-target {display:block}}

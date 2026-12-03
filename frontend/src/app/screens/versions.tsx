@@ -6,7 +6,7 @@ import { reviewLabel } from "./review-operations.ts";
 import { useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
 import type { DocumentView, FileEntryView, VersionView } from "../../client/types.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { pinnedReaderURL } from "../routes.ts";
 import { ImportControl } from "./import-control.tsx";
 import { DownloadPanel } from "./download-panel.tsx";
@@ -19,6 +19,8 @@ import { showVersionSemanticAssessment } from "./viewer-visibility.ts";
 
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 export function VersionsScreen({ controller, documentId }: { controller: ShellController; documentId: string }) {
+  const navigation = useNavigation();
+  const { href, navigate } = navigation;
   const [reviews,setReviews]=useState<Record<string,ReviewView>>({});
   const reviewEnabled=controller.state.capabilities?.features.review===true;
   const [doc, setDoc] = useState<DocumentView | null>(null), [versions, setVersions] = useState<VersionView[]>([]);
@@ -36,8 +38,7 @@ export function VersionsScreen({ controller, documentId }: { controller: ShellCo
     const selected=defaultPair(all,query.get("from_version"),query.get("to_version"),detail.latest_version_id,reviewEnabled?detail.last_reviewed_version_id??null:null);
     if(selected&&(!query.has("from_version")||!query.has("to_version"))){
       query.set("from_version",selected[0]);query.set("to_version",selected[1]);
-      history.replaceState(history.state,"",`/documents/${documentId}/versions?${query}`);
-      window.dispatchEvent(new PopStateEvent("popstate"));
+      navigation.replace(href(`/documents/${documentId}/versions?${query}`), history.state);
     }
     setPair(current=>current??selected);setLoaded(true);
   };
@@ -141,13 +142,12 @@ export function VersionsScreen({ controller, documentId }: { controller: ShellCo
   const change = (which: number, value: string) => {
     const next = [...pair!] as [string, string]; next[which] = value;
     const query = new URLSearchParams({ from_version: next[0], to_version: next[1] });
-    history.replaceState({ ...history.state, haeryongReaderContext: crypto.randomUUID() }, "", `/documents/${documentId}/versions?${query}`);
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    navigation.replace(href(`/documents/${documentId}/versions?${query}`), { ...history.state, haeryongReaderContext: crypto.randomUUID() });
   };
   return <section className="panel versions-screen" aria-label="버전 및 변경">
     <h1>버전 및 변경 — {doc?.title ?? "문서 확인 중"}</h1>
     <div className="form-row">
-      {referringPage(history.state?.haeryongVersionsReturn?.source, owner) && <button id="versions-return" onClick={() => action(() => { returnFromVersions(owner); })}>읽던 페이지로 돌아가기</button>}
+      {referringPage(history.state?.haeryongVersionsReturn?.source, owner, navigation) && <button id="versions-return" onClick={() => action(() => { returnFromVersions(owner, navigation); })}>읽던 페이지로 돌아가기</button>}
       <button id="versions-open-latest" onClick={() => action(async guard => { const current = await client.documentDetail(documentId); guard(); if (current.latest_version_id) navigate(pinnedReaderURL(documentId, current.latest_version_id)); })}>최신 버전 열기</button>
       <button disabled={!doc} onClick={() => setImportOpen(value => !value)}>새 버전 가져오기</button>
     </div>
@@ -157,7 +157,7 @@ export function VersionsScreen({ controller, documentId }: { controller: ShellCo
     {issue && <div role="alert"><p>비교를 사용할 수 없습니다: {issue}</p><button onClick={() => action(() => setRefresh(n => n + 1))}>버전 이력 다시 불러오기</button></div>}
     {!loaded && !issue && <p role="status">버전 이력 확인 중… {versions.length}건(미완료)</p>}
     <h2>정확한 버전 이력</h2>
-    <ul>{versions.map(version => <li key={version.version_id}><a href={pinnedReaderURL(documentId, version.version_id)} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(event.currentTarget.getAttribute("href")!); }}>{version.sequence} · {version.title_snapshot} · {version.version_id}</a> · 출처 {version.source_basis}{reviewEnabled ? <span data-review-version={version.version_id}> · 내 검토: {exactReview(reviews,version.version_id) ? reviewLabel(exactReview(reviews,version.version_id)!) : "확인 중"}{exactReview(reviews,version.version_id)?.value.reviewed_at ? ` · ${exactReview(reviews,version.version_id)!.value.reviewed_at}` : ""}</span> : null}{version.version_id === doc?.latest_version_id ? " · 최신 버전" : ""}</li>)}</ul>
+    <ul>{versions.map(version => <li key={version.version_id}><a href={href(pinnedReaderURL(documentId, version.version_id))} onClick={event => { if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(pinnedReaderURL(documentId, version.version_id)); }}>{version.sequence} · {version.title_snapshot} · {version.version_id}</a> · 출처 {version.source_basis}{reviewEnabled ? <span data-review-version={version.version_id}> · 내 검토: {exactReview(reviews,version.version_id) ? reviewLabel(exactReview(reviews,version.version_id)!) : "확인 중"}{exactReview(reviews,version.version_id)?.value.reviewed_at ? ` · ${exactReview(reviews,version.version_id)!.value.reviewed_at}` : ""}</span> : null}{version.version_id === doc?.latest_version_id ? " · 최신 버전" : ""}</li>)}</ul>
     {loaded && !pair && <p>발행된 버전이 없습니다.</p>}
     {loaded && pair && <>
       <div className="form-row">{["이전 비교 버전", "대상 비교 버전"].map((label, i) => <label className="field" key={label}>{label}<select id={i === 0 ? "versions-from" : "versions-to"} value={pair[i]} onChange={event => { const value = event.target.value; action(() => change(i, value)); }}>{versions.map(v => <option key={v.version_id} value={v.version_id}>{v.sequence} · {v.title_snapshot} · {v.version_id}</option>)}</select></label>)}</div>
@@ -177,6 +177,7 @@ function useMetadata(controller: ShellController, version: VersionView): Compari
   return box;
 }
 function VersionComparison({ controller, documentId, before, after }: { controller: ShellController; documentId: string; before: VersionView; after: VersionView }) {
+  const { href } = useNavigation();
   const mergeRef = useRef<FileComparison | null>(null);
   const [rows, setRows] = useState<FileDifference[]>([]), [count, setCount] = useState(0), [busy, setBusy] = useState(false), [complete, setComplete] = useState(false), [error, setError] = useState<string | null>(null);
   const [download, setDownload] = useState<{ version: string; path: string } | null>(null);
@@ -204,7 +205,7 @@ function VersionComparison({ controller, documentId, before, after }: { controll
     <p id="versions-progress" role="status">{complete ? "비교 완료 · 두 버전의 모든 경로 확인" : "비교 미완료"} · 확인한 경로 {count}개{busy ? " · 나머지 경로 확인 중…" : ""} · 지금 표시하는 묶음 {rows.length}개</p>
     {error && <p role="alert">파일 비교 페이지 오류: {error}</p>}
     {!complete && <button id="versions-more" disabled={busy} onClick={() => void load()}>{error ? "실패한 지점부터 다시 시도" : "다음 비교 경로"}</button>}
-    <table aria-label="파일 차이"><thead><tr><th>경로 / 변화</th><th>이전 버전</th><th>대상 버전</th></tr></thead><tbody>{rows.map(row => <tr key={row.path}><th scope="row">{row.path} · {row.change}</th>{[row.before, row.after].map((entry, i) => <td key={i}>{entry ? <><p>{entry.kind} · {entry.bytes_sha256 ?? entry.link_target ?? "디렉터리"}</p>{entry.kind === "file" && <><a href={pinnedReaderURL(documentId, i === 0 ? before.version_id : after.version_id, entry.path)}>정확한 파일 열기</a><button onClick={() => setPreviews(previous => previous.map((value, index) => index === i ? { version: i === 0 ? before.version_id : after.version_id, entry, generation: (value?.generation ?? 0) + 1 } : value))}>텍스트 보기 · {i === 0 ? "이전" : "대상"}</button><button onClick={() => setDownload({ version: i === 0 ? before.version_id : after.version_id, path: entry.path })}>원본 내려받기</button></>}</> : "없음(다른 버전으로 대체하지 않음)"}</td>)}</tr>)}</tbody></table>
+    <table aria-label="파일 차이"><thead><tr><th>경로 / 변화</th><th>이전 버전</th><th>대상 버전</th></tr></thead><tbody>{rows.map(row => <tr key={row.path}><th scope="row">{row.path} · {row.change}</th>{[row.before, row.after].map((entry, i) => <td key={i}>{entry ? <><p>{entry.kind} · {entry.bytes_sha256 ?? entry.link_target ?? "디렉터리"}</p>{entry.kind === "file" && <><a href={href(pinnedReaderURL(documentId, i === 0 ? before.version_id : after.version_id, entry.path))}>정확한 파일 열기</a><button onClick={() => setPreviews(previous => previous.map((value, index) => index === i ? { version: i === 0 ? before.version_id : after.version_id, entry, generation: (value?.generation ?? 0) + 1 } : value))}>텍스트 보기 · {i === 0 ? "이전" : "대상"}</button><button onClick={() => setDownload({ version: i === 0 ? before.version_id : after.version_id, path: entry.path })}>원본 내려받기</button></>}</> : "없음(다른 버전으로 대체하지 않음)"}</td>)}</tr>)}</tbody></table>
     <div className="versions-texts">{previews.map((preview, i) => preview && <TextPreview key={JSON.stringify([i, preview.version, preview.entry.path, preview.generation])} controller={controller} version={preview.version} entry={preview.entry} />)}</div>
     {download && <DownloadPanel key={JSON.stringify([download.version, download.path])} controller={controller} versionId={download.version} filePath={download.path} />}
     <h3>문서 메타데이터 / 페이지별 영역 차이</h3>

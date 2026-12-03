@@ -37,7 +37,7 @@ scope is in [purpose discovery](../docs/testing/purpose-discovery.md).
   separate verification entrypoint, excluded from the production bundle.
 - `src/client/` — `HaeryongClient` contract, browser HTTP transport, narrow
   `NativePort` boundary (the production desktop binding ships with TASK-003-05),
-  credential stores, and the connection state machine.
+  the host-supplied transport, credential stores, and the connection state machine.
 - `check_build.py` — validation/regeneration entrypoint (see below).
 - `src/viewer/` — unprivileged page loader, immutable incremental snapshot,
   active-page channel, trusted host context transfer, render-session lifetime
@@ -59,13 +59,13 @@ if `node_modules` is absent.
 
 ```sh
 python3 -B frontend/check_build.py              # typecheck, unit tests, scratch builds,
-                                                # native/browser bundle separation, drift check
-python3 -B frontend/check_build.py --regenerate # rebuild committed internal/webassets/dist + manifest
+                                                # native/browser bundle separation, consumable drift check
+python3 -B frontend/check_build.py --regenerate # rebuild committed dist and consumable bundles
 ```
 
 `--regenerate` is the only mode that writes into the repository. Run it after
-any frontend source change and commit sources and `dist` together in the same
-task commit: the canonical Go test in `internal/webassets` recomputes the
+any frontend source change and commit the sources, `dist` and
+`consumable/` together in the same task commit. The canonical Go test in `internal/webassets` recomputes the
 recorded input digest without Node, so `make test` fails if sources and the
 committed bundle drift apart.
 
@@ -84,6 +84,64 @@ management credential or native bridge. See the current
 [Reader implementation record](../docs/testing/reader-viewer.md) for scope and
 unfinished acceptance work.
 
+## Host-mounted screens and viewer
+
+Use [consumable/](consumable/) from the pinned Haeryong release. The release
+carries one self-contained `index.mjs`, the TypeScript ABI in `index.d.ts`,
+mount-scoped `screens.css`, the screen capability inventory in `screens.json`,
+and a digest manifest. Load `screens.css` in the host document. When packaging
+for TypeScript, point the consumer's type entry at `index.d.ts` and its ESM
+entry at `index.mjs`.
+
+```js
+import { mountHaeryongScreens } from "./consumable/index.mjs";
+
+const screens = mountHaeryongScreens(container, {
+  transport,
+  shellOrigin: location.origin,
+  routeBase: "/cockpit",
+  readerRoute: "/cockpit/library/view?document_id={document_id}&version_id={version_id}",
+  readerPathAlias: "/cockpit/library/route/{document_id}/{version_id}",
+});
+
+screens.navigate("/library");
+// On host teardown:
+screens.unmount();
+```
+
+`mountHaeryongViewer` takes the same host options plus `documentId`,
+`versionId` and optional `page`, `pageQuery` and `pageFragment`. It owns a
+separate React root. Both mounts keep the host document title unless
+`pageTitle` is supplied. The viewer uses the same bootstrap, handoff POST,
+renewable lease and isolated page channel as the shared Reader.
+
+The host supplies `request`, `events` and `identity` as defined in
+[host-contract.d.ts](src/client/host-contract.d.ts). Preserve the request body,
+conditions and idempotency headers, response status and headers, response
+streams, cancellation signals, and the SSE cursor. Passive GET and HEAD
+requests use the host's passive read or `Aquarium-Passive-Read: 1`.
+`HostIdentity` supplies a stable, secret-free `journalScopeId` for the confirmed
+library/principal/scope. During a mount, temporary intents use in-memory
+journals. Saved Review, Notes and reading position reload from the service.
+The host owns authentication and its sign-in surface.
+
+Register the exact shell origin and the path alias with Haeryong. Serve the
+host shell at both the Reader route and its alias so the existing loader and
+server redirect can return a popup with its exact page, query and fragment.
+For a path template, the alias defaults to that path. Forward the established
+shell origin, scope and principal reference at the render lifecycle boundary.
+A host that knows its remote ingress has no suitable renderer can report
+`renderer_unavailable_reason` in capabilities. Metadata, personal state and
+file streams remain available according to their own authority.
+
+The declaration hash is pinned by version in
+[screens-interface-lock.json](screens-interface-lock.json). An ABI change
+requires adding a new version and declaration SHA-256 while retaining prior
+entries. `check_build.py` validates the lock before either verification or
+regeneration. `--prepared-output-dir` retains the separately built browser,
+native and consumable outputs for the Coordinator. The K2 digest and fixture
+selection are recorded in [the consumable screens evidence](../docs/testing/consumable-screens.md).
+
 ## Daily scripts
 
 - `npm run typecheck` — `tsc --noEmit`.
@@ -96,7 +154,7 @@ unfinished acceptance work.
 ## Authority-era contract (summary)
 
 The controller binds the transport credential and starts an authority era on
-credential, library or runtime-generation changes only. Routine
+credential, confirmed host identity, library or runtime-generation changes. Routine
 same-authority rechecks keep the current era so in-flight writes are not
 discarded, keep the mounted screen state, and record uncertain writes
 (original K operation identity or natural `session_id` target) until a

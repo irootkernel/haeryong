@@ -1,3 +1,4 @@
+import { ApiError } from "../client/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ShellController } from "../client/controller.ts";
 import type { ContextClient } from "../client/context-types.ts";
@@ -16,6 +17,7 @@ export interface ViewerProps {
   owner: string;
   context: string;
   reload: number;
+  logicalRoute?: string;
   initialRegion?: string;
   onChannelReady?(page: ReaderPageContext): void;
   onChannelClosed?(): void;
@@ -86,7 +88,7 @@ export function IsolatedViewer(props: ViewerProps) {
   const lease = useMemo(() => {
     const captured = props.controller.captureDispatchAuthority();
     return new RenderSessionLease({
-      client: props.controller.client, owner: props.owner, version: props.versionId, context: props.context, storage: localStorage,
+      client: props.controller.client, owner: props.owner, version: props.versionId, context: props.context, storage: props.controller.journalStorage,
       guard: () => props.controller.requireVerifiedDispatch(captured),
       failure: (error) => retireDelivery.current?.(error),
       notice: (notice) => setWaiting(notice.message),
@@ -156,7 +158,7 @@ export function IsolatedViewer(props: ViewerProps) {
         const pageGuard = () => { guard(); if (own !== generation) throw new Error("이전 페이지 연결입니다."); };
         const capturedPage: ReaderPageContext = { versionId: props.versionId, pagePath: page, context: props.context, reload: props.reload, renderGeneration: loaded.render_instance_id as string };
         const contextClient = client as unknown as ContextClient;
-        const identity = { libraryId: controller.state.capabilities!.library_id, principalId: controller.state.session!.principal_id, sessionId: controller.state.session!.session_id };
+        const identity = { libraryId: controller.state.capabilities!.library_id, principalId: controller.state.session!.principal_id, sessionId: controller.journalScopeId! };
         let restoreRegion = props.restore && page === initial.page ? props.initialRegion ?? null : null;
         const beginSnapshots = () => {
           if (poll) clearInterval(poll);
@@ -173,7 +175,7 @@ export function IsolatedViewer(props: ViewerProps) {
           frame: frame.current!.contentWindow!, origin: origin!,
           page: { document_id: props.documentId, version_id: props.versionId, page_path: page },
           guard: pageGuard,
-          contexts: (binding, boundGuard) => new ContextTransferHost(contextClient, new BrowserContextJournal(localStorage), identity, binding, boundGuard, freshContextVerifier(contextClient)),
+          contexts: (binding, boundGuard) => new ContextTransferHost(contextClient, new BrowserContextJournal(controller.journalStorage), identity, binding, boundGuard, freshContextVerifier(contextClient)),
           ready(payload) {
             pageGuard(); setLoaded(true); observe({ ...payload, page_path: page });
             if (Number.isFinite(payload.scroll_x) && Number.isFinite(payload.scroll_y)) lastPosition = JSON.stringify([payload.scroll_x, payload.scroll_y, current.query, current.fragment]);
@@ -192,7 +194,8 @@ export function IsolatedViewer(props: ViewerProps) {
             referenceConfig.current();
             callbacks.current.onChannelReady?.(capturedPage);
             const publicOrigin = client.publicOrigin;
-            if (publicOrigin) next.route(new URL(`/documents/${props.documentId}/versions/${props.versionId}`, publicOrigin).href);
+            if (props.logicalRoute) next.route(props.logicalRoute);
+            else if (publicOrigin) next.route(new URL(`/documents/${props.documentId}/versions/${props.versionId}`, publicOrigin).href);
             if (props.restore && page === initial.page) {
               // A return entry retains both its selected region and exact scroll.
               // Focus the initial region first, then restore the saved position.
@@ -290,7 +293,9 @@ export function IsolatedViewer(props: ViewerProps) {
     const fail = (error: unknown, revoked: boolean) => {
       if (!active) return;
       dispose();
-      setLoaded(false); setFailure(message(error));
+      const unavailable = controller.hostMode && error instanceof ApiError && error.status === 503;
+      const reason = unavailable && typeof error.details.reason === "string" ? error.details.reason : message(error);
+      setLoaded(false); setFailure(unavailable ? "렌더러를 사용할 수 없습니다: " + reason : reason);
       if (revoked) callbacks.current.onDeliveryRevoked?.({ versionId: props.versionId, context: props.context, reload: props.reload });
     };
     retireDelivery.current = error => fail(error, renderDeliveryRefused(error));
@@ -309,7 +314,7 @@ export function IsolatedViewer(props: ViewerProps) {
       handoff.submit();
     }).catch((error) => fail(error, renderDeliveryRefused(error)));
     return () => { dispose(); retireDelivery.current = null; };
-  }, [props.controller, props.owner, props.context, props.documentId, props.versionId, props.reload, props.personal, initial, retry, lease]);
+  }, [props.controller, props.owner, props.context, props.documentId, props.versionId, props.reload, props.personal, props.logicalRoute, initial, retry, lease]);
 
   return <section className="reader-content" aria-label="결과 뷰어">
     {failure && <div className="banner" role="alert"><p>페이지 연결을 확인하지 못했습니다: {failure}</p><button disabled={closing} onClick={() => void reopen()}>{closing ? "이전 연결을 닫는 중…" : "다시 열기"}</button></div>}
@@ -328,7 +333,7 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
  const retire=useRef<()=>void>(()=>{}),identity=draftCandidateIdentity(draft);
  const lease=useMemo(()=>{
   const authority=controller.captureDispatchAuthority();
-  return new RenderSessionLease({client:draftSessionClient(controller.client,draft,pagePath),version:identity,owner:JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,controller.state.session?.session_id]),context:"draft:"+pagePath,storage:localStorage,guard:()=>controller.requireVerifiedDispatch(authority),failure:error=>{retire.current();setFailure(message(error));void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));},closed:status=>callbacks.current.onNotice(status==="confirmed-closed"?"미리보기 종료 응답 204 확인 · origin 소유는 영구 보존":"미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),notice:notice=>callbacks.current.onNotice(notice.message)});
+  return new RenderSessionLease({client:draftSessionClient(controller.client,draft,pagePath),version:identity,owner:JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,controller.journalScopeId]),context:"draft:"+pagePath,storage:controller.journalStorage,guard:()=>controller.requireVerifiedDispatch(authority),failure:error=>{retire.current();setFailure(message(error));void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));},closed:status=>callbacks.current.onNotice(status==="confirmed-closed"?"미리보기 종료 응답 204 확인 · origin 소유는 영구 보존":"미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),notice:notice=>callbacks.current.onNotice(notice.message)});
  },[controller,identity,pagePath]);
  useReviewInvalidation(controller,true,()=>lease.revalidate());
  useEffect(()=>{

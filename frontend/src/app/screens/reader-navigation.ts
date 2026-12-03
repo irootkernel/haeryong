@@ -1,12 +1,53 @@
 import { ApiError } from "../../client/types.ts";
-import type { HaeryongClient, ReferenceView } from "../../client/types.ts";
-import { parseRoute, safeReturn, regionFromHash } from "../routes.ts";
+import type { HaeryongClient, ReferenceView, RenderBootstrapView } from "../../client/types.ts";
+import { regionFromHash } from "../routes.ts";
+
+import { browserNavigation } from "../navigation.ts";
+import type { Navigation } from "../navigation.ts";
 
 export interface RegionIntent { regionId: string }
 export function parseRegionIntent(hash: string): RegionIntent | null {
   const regionId = regionFromHash(hash);
   return regionId === null ? null : { regionId };
 }
+
+/** Decode the page selection from either form of the Reader URL. */
+export function readerRouteSelection(url: URL) {
+  return {
+    page: url.searchParams.get("page"),
+    pageQuery: url.searchParams.get("page_query") ?? "",
+    pageFragment: url.searchParams.get("page_fragment") ?? "",
+    regionIntent: parseRegionIntent(url.hash),
+  };
+}
+
+/** Explicit pages win. Without one, use the personal preference and then
+ * let the service select the published default or the directory listing. */
+export async function initialReaderBootstrap(
+  client: Pick<HaeryongClient, "renderBootstrap">,
+  versionId: string,
+  page: string | null,
+  readPreference: () => Promise<string | null>,
+  guard: () => void,
+): Promise<RenderBootstrapView> {
+  if (page === null) {
+    const preferred = await readPreference();
+    guard();
+    if (preferred !== null) {
+      try {
+        const bootstrap = await client.renderBootstrap(versionId, preferred);
+        guard();
+        if (bootstrap.selected_page !== null) return bootstrap;
+      } catch (error) {
+        if (!(error instanceof ApiError && [404, 422].includes(error.status))) throw error;
+      }
+    }
+  }
+  const bootstrap = await client.renderBootstrap(versionId, page ?? undefined);
+  guard();
+  return bootstrap;
+}
+
 export interface ReaderPageContext {
   versionId: string; pagePath: string; context: string; reload: number; renderGeneration: string;
 }
@@ -44,32 +85,30 @@ export interface ReaderPosition { scroll_x: number; scroll_y: number }
 export interface ReferenceActivation extends ReaderPageContext {
   referenceId: string; position: ReaderPosition; guard(): void;
 }
-const readerRoute = (url: string): boolean => safeReturn(url) === url && parseRoute(new URL(url, location.origin).pathname)?.screen === "reader";
 export interface ReferringPage { owner: string; url: string; context: string; position: ReaderPosition }
-export function referringPage(value: unknown, owner: string): ReferringPage | null {
+export function referringPage(value: unknown, owner: string, navigation: Navigation = browserNavigation): ReferringPage | null {
   if (!value || typeof value !== "object") return null;
   const item = value as ReferringPage;
-  return item.owner === owner && typeof item.url === "string" && readerRoute(item.url)
+  return item.owner === owner && typeof item.url === "string" && navigation.isReader(item.url)
     && typeof item.context === "string" && item.context !== ""
     && item.position && Number.isFinite(item.position.scroll_x) && Number.isFinite(item.position.scroll_y)
     ? { owner, url: item.url, context: item.context, position: { scroll_x: item.position.scroll_x, scroll_y: item.position.scroll_y } } : null;
 }
-export function pushReference(url: string, owner: string, position: ReaderPosition): void {
-  if (!readerRoute(url)) throw new Error("참조가 올바른 Reader 경로를 제공하지 않았습니다.");
-  const source = referringPage({ owner, url: location.pathname + location.search + location.hash, context: history.state?.haeryongReaderContext, position }, owner);
+export function pushReference(url: string, owner: string, position: ReaderPosition, navigation: Navigation = browserNavigation): void {
+  url = navigation.href(url);
+  if (!navigation.isReader(url)) throw new Error("참조가 올바른 Reader 경로를 제공하지 않았습니다.");
+  const source = referringPage({ owner, url: location.pathname + location.search + location.hash, context: history.state?.haeryongReaderContext, position }, owner, navigation);
   if (!source) throw new Error("참조 페이지의 복귀 경로를 확인하지 못했습니다.");
-  history.replaceState({ ...history.state, haeryongReaderPosition: source }, "", source.url);
+  navigation.replace(source.url, { ...history.state, haeryongReaderPosition: source }, false);
   // A nested click replaces the immediate return context, never serializes it.
-  history.pushState({ haeryongReaderContext: crypto.randomUUID(), haeryongReferenceReturn: source }, "", url);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  navigation.push(url, { haeryongReaderContext: crypto.randomUUID(), haeryongReferenceReturn: source });
 }
-export function returnToReferringPage(owner: string): boolean {
-  const source = referringPage(history.state?.haeryongReferenceReturn, owner);
+export function returnToReferringPage(owner: string, navigation: Navigation = browserNavigation): boolean {
+  const source = referringPage(history.state?.haeryongReferenceReturn, owner, navigation);
   if (!source) return false;
   // Child navigations share session history, so the source need not be the
   // preceding entry. Recreate the saved host context through one explicit route.
-  history.pushState({ haeryongReaderContext: source.context, haeryongReaderPosition: source }, "", source.url);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  navigation.push(source.url, { haeryongReaderContext: source.context, haeryongReaderPosition: source });
   return true;
 }
 
@@ -117,7 +156,7 @@ export class ReaderReferences {
         this.options.notice("참조 대상을 열 수 없습니다. 현재 페이지는 계속 읽을 수 있습니다."); return;
       }
       const path = `/documents/${result.target.document_id}/versions/${result.target.version_id}`;
-      if (!readerRoute(result.reader_url) || new URL(result.reader_url, location.origin).pathname !== path) throw new Error("참조 경로를 확인하지 못했습니다.");
+      if (!browserNavigation.isReader(result.reader_url) || new URL(result.reader_url, location.origin).pathname !== path) throw new Error("참조 경로를 확인하지 못했습니다.");
       this.options.navigate(result.reader_url, event.position);
     } catch (error) {
       try { guard(); } catch { return; }

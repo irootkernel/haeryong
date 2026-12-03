@@ -11,7 +11,7 @@ import { ApiError, StaleResponseError } from "../../client/types.ts";
 import { PendingSourceWriteError, reconcileSourceWrite } from "../../client/source-operations.ts";
 import { resolveWriteIntent } from "../../client/source-write-intents.ts";
 import type { ConfigurationIntent } from "../../client/source-write-intents.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { useReviewInvalidation } from "./review-refresh.ts";
 import {
   PROTECTED_TREE_LABELS,
@@ -37,6 +37,7 @@ function errorText(e: unknown): string {
 }
 
 export function RetentionPolicySettings({ controller }: { controller: ShellController }) {
+  const { href, navigate } = useNavigation();
   const [view, setView] = useState<ConfigurationView | null>(null);
   const [eligibility, setEligibility] = useState<RetentionEligibilityReport | null>(null);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -432,6 +433,7 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
     } catch (e) {
       if (mounted.current && clockOwn === clockGeneration.current) {
         if (e instanceof PendingSourceWriteError || e instanceof StaleResponseError) {
+          if (controller.hostMode && auth?.nonce !== controller.authorityGeneration) return;
           controller.setPendingClockReconcile(record);
           setPendingClock(record);
           setClockError("시계 이상 확인 요청의 응답을 확인하지 못했습니다. 새 요청을 보내지 말고 동일 요청 결과를 확인하세요.");
@@ -819,11 +821,11 @@ export function RetentionPolicySettings({ controller }: { controller: ShellContr
       )}
 
       <nav aria-label="다른 설정" className="form-row">
-        {otherSettingsLinks(controller.state.capabilities?.features, "/settings/retention").map((item) => (
+        {otherSettingsLinks(controller.state.capabilities?.features, "/settings/retention", controller.hostMode).map((item) => (
           <a
             className="action-link"
             key={item.path}
-            href={item.path}
+            href={href(item.path)}
             onClick={(event) => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
 import { ApiError, StaleResponseError } from "../../client/types.ts";
 import type { DocumentView, FileEntryView, ListPage, ProjectView } from "../../client/types.ts";
-import { navigate, useShellRoute } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { Sheet } from "../sheet.tsx";
 import { accumulateDocuments, countLabel, featureEnabled, filterFromSearch, filterToSearch, refreshLoadedDocumentPages } from "./library-data.ts";
 import type { DocumentAccumulation, LibraryFilter } from "./library-data.ts";
@@ -28,6 +28,7 @@ const freshnessLabels: Record<string,string> = {not_assessed:"미평가",reasses
 
 interface LibraryScreenProps {
   controller: ShellController;
+  url: string;
 }
 
 interface InventoryState {
@@ -40,10 +41,10 @@ type FileEntryState =
   | { kind: "loaded"; files: FileEntryView[]; exhausted: boolean; cursor: string | null; loadingMore?: boolean; error?: string }
   | { kind: "error"; message: string };
 
-export function LibraryScreen({ controller }: LibraryScreenProps) {
+export function LibraryScreen({ controller, url }: LibraryScreenProps) {
+  const { href, navigate } = useNavigation();
   const client = controller.client;
   const discovery = controller.state.capabilities?.features.purpose_discovery === true;
-  const { url } = useShellRoute();
   const [searchRun, setSearchRun] = useState(0);
   const [projects, setProjects] = useState<ProjectView[]>([]);
   const [accumulation, setAccumulation] = useState<DocumentAccumulation>({ documents: [], exhausted: false });
@@ -186,7 +187,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
         }
         return;
       }
-      const currentFilter = filterFromSearch(location.search);
+      const currentFilter = filterFromSearch(url.slice(url.indexOf("?")));
       const req = requestRef.current + 1;
       requestRef.current = req;
       const targetPages = loadedPagesRef.current;
@@ -233,7 +234,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
     setGenerationOpen(false);
     setDraftsOpen(false);
     setLoading(false);
-    void loadPage(filterFromSearch(location.search), null);
+    void loadPage(filterFromSearch(url.slice(url.indexOf("?"))), null);
     // epochRef is the guard; loadPage/filter re-derived fresh above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [epoch]);
@@ -249,7 +250,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
   // A transfer may finish after the owner changes filters or uses Back.
   // Refresh the current URL context, rather than the render that started it.
   const refreshPublished = useCallback(() => {
-    void loadPage(filterFromSearch(location.search), null);
+    void loadPage(filterFromSearch(url.slice(url.indexOf("?"))), null);
   }, [loadPage]);
 
   const openInventory = useCallback(
@@ -372,7 +373,7 @@ export function LibraryScreen({ controller }: LibraryScreenProps) {
                   </div>
                   <div className="form-row">
                     {readableVersion(document,discovery) ? (
-                      <a className="action-link" data-testid="library-read" href={`/documents/${document.document_id}/versions/${readableVersion(document,discovery)}`}
+                      <a className="action-link" data-testid="library-read" href={href(`/documents/${document.document_id}/versions/${readableVersion(document,discovery)}`)}
                          onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(`/documents/${document.document_id}/versions/${readableVersion(document,discovery)}`); }}>
                         결과 읽기
                       </a>

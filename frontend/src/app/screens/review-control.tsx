@@ -65,7 +65,7 @@ export function ReviewControl({ controller, versionId, owner, versionLabel }: { 
     if (enabled) {
       try {
         const namespace = JSON.stringify([controller.state.capabilities?.library_id, controller.state.session?.principal_id, versionId]);
-        operations.current = new ReviewOperations(controller.client, versionId, reviewJournal(localStorage, namespace), controller.state.capabilities?.runtime_generation ?? "");
+        operations.current = new ReviewOperations(controller.client, versionId, reviewJournal(controller.journalStorage, namespace), controller.state.capabilities?.runtime_generation ?? "");
       } catch (error) { setIssue(errorText(error)); }
     }
     return () => {

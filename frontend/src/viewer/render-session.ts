@@ -1,5 +1,5 @@
 import type { HaeryongClient, RenderSessionView, DraftView } from "../client/types.ts";
-import { ApiError } from "../client/types.ts";
+import { ApiError, HostMountClosedError } from "../client/types.ts";
 
 /** A refused delivery closes the host Reader; a transport failure only retires its frame. */
 export const renderDeliveryRefused = (error: unknown): boolean => error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status);
@@ -104,6 +104,9 @@ class Retirement {
       await this.actor.client.renderSessionClose(view.version_id, view.session_id);
       this.closeStatus = "confirmed-closed";
     } catch (error) {
+      // A destroyed standalone mount cannot send Close. Its server lease
+      // expires independently, so release the captured local retirement.
+      if (error instanceof HostMountClosedError) this.#release();
       if (!unavailable(error)) { this.closeStatus = "unconfirmed-failure"; throw error; }
       this.closeStatus = "observed-unavailable";
     }

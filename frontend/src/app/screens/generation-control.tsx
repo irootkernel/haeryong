@@ -1,3 +1,5 @@
+import { useNavigation } from "../router.tsx";
+import { BrowserJournalStore } from "../../client/transfer.ts";
 import {StaleResponseError} from "../../client/types.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
@@ -49,11 +51,12 @@ function SavedGenerationScope({record,projects,documents,controller}:{record:Gen
 }
 
 export function GenerationControl({controller,projects,initialProjectId,onClose,binding}:{controller:ShellController;projects:ProjectView[];initialProjectId:string;onClose:()=>void;binding?:FindingGenerationBinding}) {
+ const { href } = useNavigation();
  const client=controller.client;
  const canWrite=controller.state.phase==="verified"&&controller.state.session?.scope.kind==="owner"&&controller.state.capabilities?.features.generation===true;
  const library=controller.state.capabilities?.library_id??"",principal=controller.state.session?.principal_id??"";
- const journal=useMemo(()=>new BrowserGenerationJournal(`${library}:${principal}`),[library,principal]);
- const submission=useMemo(()=>new GenerationSubmission(client,journal,library,principal,undefined,undefined,()=>controller.state.capabilities?.runtime_generation??""),[client,journal,library,principal,controller]);
+ const journal=useMemo(()=>new BrowserGenerationJournal(`${library}:${principal}`,controller.journalStorage),[library,principal]);
+ const submission=useMemo(()=>new GenerationSubmission(client,journal,library,principal,new BrowserJournalStore("haeryong.generation-uploads.v1",controller.journalStorage),undefined,()=>controller.state.capabilities?.runtime_generation??""),[client,journal,library,principal,controller]);
  const boundTarget=binding?findingGenerationTarget(binding):null;
  const [project,setProject]=useState(boundTarget?.project_id??initialProjectId);
  const [selectedDraftId,setSelectedDraftId]=useState<string|undefined>();
@@ -323,7 +326,7 @@ export function GenerationControl({controller,projects,initialProjectId,onClose,
    <section aria-label="기존 설명 선택"><h3>관련 설명 찾기</h3>
     <label className="field"><span>검색 프로젝트</span><select value={searchPending?"__project_pending__":searchProject} onChange={e=>{searchRun.current++;setSearchOverride(e.target.value);setHits([]);setSearchCursor(null);}}>{searchPending?<option value="__project_pending__" disabled>현재 프로젝트 읽는 중</option>:null}<option value="">모든 접근 가능한 프로젝트</option>{projects.map(p=><option key={p.project_id} value={p.project_id}>{p.name}</option>)}</select></label>
     <label className="field"><span>검색어</span><input type="search" value={query} onChange={e=>{searchRun.current++;setQuery(e.target.value);setHits([]);setSearchCursor(null);}}/></label><button type="button" disabled={!query.trim()||busy||searchPending} onClick={()=>void search()}>설명 검색</button>
-    <ul>{(hitsScope===searchProject?hits:[]).map((hit,index)=><li key={`${hit.version_id}:${hit.page_path}:${index}`}><strong>{hit.title}</strong> · {hit.page_path}<p>{hit.snippet}</p><a href={`/documents/${hit.document_id}/versions/${hit.version_id}?page=${encodeURIComponent(hit.page_path??"")}`} target="_blank" rel="noopener noreferrer">선택한 설명 읽기</a><button type="button" disabled={busy} onClick={()=>void perform(async control=>{const reference=await pinGenerationContext(client,hit);guard(control);setReferences(old=>old.some(item=>JSON.stringify(item.reference)===JSON.stringify(reference))?old:[...old,{label:`${hit.title} · ${hit.page_path}`,reference}]);})}>이 버전 참고</button></li>)}</ul>
+    <ul>{(hitsScope===searchProject?hits:[]).map((hit,index)=><li key={`${hit.version_id}:${hit.page_path}:${index}`}><strong>{hit.title}</strong> · {hit.page_path}<p>{hit.snippet}</p><a href={href(`/documents/${hit.document_id}/versions/${hit.version_id}?page=${encodeURIComponent(hit.page_path??"")}`)} target="_blank" rel="noopener noreferrer">선택한 설명 읽기</a><button type="button" disabled={busy} onClick={()=>void perform(async control=>{const reference=await pinGenerationContext(client,hit);guard(control);setReferences(old=>old.some(item=>JSON.stringify(item.reference)===JSON.stringify(reference))?old:[...old,{label:`${hit.title} · ${hit.page_path}`,reference}]);})}>이 버전 참고</button></li>)}</ul>
     {hitsScope===searchProject&&searchCursor?<button type="button" onClick={()=>void search(true)}>검색 결과 더 보기</button>:null}
     <ul>{references.map((item,index)=><li key={JSON.stringify(item.reference)}>{item.label}<button type="button" disabled={busy} onClick={()=>setReferences(old=>old.filter((_,i)=>i!==index))}>참고 제외</button></li>)}</ul>
     <p className="hint">선택한 페이지의 고정 버전과 실제 바이트를 전달합니다. 이 생성 환경에서 라이브러리 전체 자동 검색을 했다는 뜻은 아닙니다.</p>

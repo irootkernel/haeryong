@@ -3,7 +3,7 @@ import type { ShellController } from "../../client/controller.ts";
 import type { FindingView, ManagementEffect, ScanDepth, ScanRequest } from "../../client/types.ts";
 import { FindingActionState, effectChoices, findingChoices, reassessmentRequest } from "./finding-actions-state.ts";
 import { freshnessProposal, scopeLabel, findingScope } from "./maintenance-state.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 
 function useActions(controller: ShellController, slot: string, onChanged: () => void | Promise<void>, onDenied?: () => void) {
   const [model] = useState(() => new FindingActionState(controller, slot));
@@ -31,6 +31,7 @@ function useActions(controller: ShellController, slot: string, onChanged: () => 
   return model;
 }
 function Outcome({ model, showRequest = true }: { model: FindingActionState; showRequest?: boolean }) {
+  const { navigate } = useNavigation();
   const intent = model.intent;
   return <>
     {model.error && <p role="alert">{model.error}</p>}

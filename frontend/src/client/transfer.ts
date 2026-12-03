@@ -242,14 +242,18 @@ interface JournalBucket {
 /** localStorage-backed journal; any unavailable storage blocks dispatch. */
 export class BrowserJournalStore implements JournalStore {
   readonly namespace:string;
-  constructor(namespace="haeryong.import-journal.v1") {this.namespace=namespace;}
+  readonly #storage?: Pick<Storage, "getItem" | "setItem">;
+  constructor(namespace="haeryong.import-journal.v1", storage?: Pick<Storage, "getItem" | "setItem">) {
+    this.namespace=namespace;
+    this.#storage=storage;
+  }
   #key(authority: string): string {
     return `${this.namespace}:${authority}`;
   }
   #read(authority: string): JournalBucket {
     let raw: string | null | undefined;
     try {
-      raw = globalThis.localStorage?.getItem(this.#key(authority));
+      raw = (this.#storage ?? globalThis.localStorage)?.getItem(this.#key(authority));
     } catch (cause) {
       throw new JournalReadError(cause);
     }
@@ -263,7 +267,7 @@ export class BrowserJournalStore implements JournalStore {
   }
   #write(authority: string, bucket: JournalBucket): void {
     try {
-      const storage = globalThis.localStorage;
+      const storage = this.#storage ?? globalThis.localStorage;
       if (!storage) throw new Error("localStorage unavailable");
       storage.setItem(this.#key(authority), JSON.stringify(bucket));
     } catch (cause) {

@@ -25,6 +25,98 @@ export interface ShellRoute {
 
 export const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
+const READER_TEMPLATE = "/documents/{document_id}/versions/{version_id}";
+const DOCUMENT_TOKEN = "{document_id}";
+const VERSION_TOKEN = "{version_id}";
+const READ_IDS = new RegExp("^" + UUID + "$");
+const readerPath = (documentId: string, versionId: string) =>
+  READER_TEMPLATE.replace(DOCUMENT_TOKEN, documentId).replace(VERSION_TOKEN, versionId);
+
+/** Translate between the shared registry and the host's URL space. */
+export function hostRoutes(options: { shellOrigin: string; routeBase?: string; readerRoute?: string; readerPathAlias?: string }) {
+  const origin = new URL(options.shellOrigin);
+  if (origin.origin !== options.shellOrigin || !["http:", "https:"].includes(origin.protocol)) {
+    throw new Error("shellOrigin must be an exact HTTP(S) origin");
+  }
+  const routeBase = options.routeBase ?? "/";
+  const base = routeBase.replace(/\/+$/, "");
+  const inBase = (path: string) => base === "" || path === base || path.startsWith(base + "/");
+  const local = (value: string) => {
+    const url = new URL(value, origin);
+    if (!value.startsWith("/") || value.startsWith("//") || value.includes("\\") || url.origin !== origin.origin) {
+      throw new Error("Expected a shell-relative path");
+    }
+    return url;
+  };
+  if (local(routeBase).pathname !== routeBase || (base && local(base).pathname !== base)) throw new Error("Invalid routeBase");
+  const prefix = (path: string) => path === "/" && base ? base : base + path;
+  const template = (value: string) => {
+    const url = local(value);
+    if (url.hash) throw new Error("Reader templates cannot contain fragments");
+    const [path, query] = value.split("?", 2);
+    return (base && inBase(path!) ? path : prefix(path!)) + (query === undefined ? "" : "?" + query);
+  };
+  const reader = template(options.readerRoute ?? READER_TEMPLATE);
+  const queryReader = reader.includes("?");
+  const alias = template(options.readerPathAlias ?? (queryReader ? READER_TEMPLATE : reader));
+  const fill = (route: string, documentId: string, versionId: string) =>
+    route.replace(DOCUMENT_TOKEN, documentId).replace(VERSION_TOKEN, versionId);
+  const literal = (text: string) => text.replace(/[.*+?^$${}()|[\]\\]/g, "\\$&");
+  const pathMatch = (value: string) => {
+    if (value.includes("?") || value.split(DOCUMENT_TOKEN).length !== 2 ||
+      value.split(VERSION_TOKEN).length !== 2 || local(fill(value, "doc", "ver")).pathname !== fill(value, "doc", "ver")) {
+      throw new Error("Expected a Reader path with both ID placeholders");
+    }
+    const pattern = literal(value)
+      .replace(literal(DOCUMENT_TOKEN), "(?<documentId>" + UUID + ")")
+      .replace(literal(VERSION_TOKEN), "(?<versionId>" + UUID + ")");
+    return new RegExp("^" + pattern + "$");
+  };
+  const aliasMatch = pathMatch(alias);
+  const readerMatch = queryReader ? null : pathMatch(reader);
+  const [queryPath, queryTemplate] = reader.split("?", 2);
+  if (queryReader) {
+    const params = new URLSearchParams(queryTemplate);
+    if (params.size !== 2 || params.get("document_id") !== DOCUMENT_TOKEN || params.get("version_id") !== VERSION_TOKEN ||
+      local(queryPath!).pathname !== queryPath) {
+      throw new Error("Reader query template must contain document_id and version_id placeholders");
+    }
+  }
+  const buildReader = (documentId: string, versionId: string, search = "", hash = "") => {
+    const url = local(fill(reader, documentId, versionId));
+    for (const [key, value] of new URLSearchParams(search)) {
+      if (["page", "page_query", "page_fragment"].includes(key)) url.searchParams.set(key, value);
+    }
+    return url.pathname + url.search + hash;
+  };
+  const href = (value: string) => {
+    const url = local(value);
+    const canonical = DOCUMENT_VERSIONS.exec(url.pathname);
+    return canonical?.[3]
+      ? buildReader(canonical[1]!, canonical[3], url.search, url.hash)
+      : prefix(url.pathname) + url.search + url.hash;
+  };
+  const read = (value: string) => {
+    const url = local(value);
+    if (!inBase(url.pathname)) return null;
+    const path = url.pathname.slice(base.length) || "/";
+    const canonical = DOCUMENT_VERSIONS.exec(path);
+    const canonicalIds = canonical?.[3] ? { documentId: canonical[1], versionId: canonical[3] } : null;
+    const pathIds = (readerMatch?.exec(url.pathname) ?? aliasMatch.exec(url.pathname))?.groups ?? canonicalIds;
+    const queryIds = queryReader && url.pathname === queryPath
+      ? { documentId: url.searchParams.get("document_id"), versionId: url.searchParams.get("version_id") } : null;
+    const ids = pathIds ?? queryIds;
+    if (ids?.documentId && ids.versionId && READ_IDS.test(ids.documentId) && READ_IDS.test(ids.versionId)) {
+      return { route: parseRoute(readerPath(ids.documentId, ids.versionId)), url: buildReader(ids.documentId, ids.versionId, url.search, url.hash) };
+    }
+    const route = parseRoute(path);
+    return { route: route?.screen === "connect" || (route?.screen === "settings" && route.section === "sessions") ? null : route,
+      url: url.pathname + url.search + url.hash };
+  };
+  const logicalRoute = (documentId: string, versionId: string) => origin.origin + fill(alias, documentId, versionId);
+  return { read, href, logicalRoute };
+}
+
 const PROJECT_DETAIL = new RegExp(`^/projects/(${UUID})(/sources)?$`);
 const DOCUMENT_VERSIONS = new RegExp(`^/documents/(${UUID})/versions(/(${UUID}))?$`);
 const MAINTENANCE_JOB = new RegExp(`^/maintenance/jobs/(${UUID})$`);

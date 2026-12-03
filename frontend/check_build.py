@@ -18,7 +18,7 @@ frontend sources without regenerating dist fails `make test`.
 
 Shared input-set rule (keep in sync with internal/webassets/webassets_test.go):
 frontend/index.html, package.json, package-lock.json, tsconfig.json,
-vite.config.ts, vite.native.config.ts, vite.loader.config.ts and every file under frontend/src/.
+the Vite configs, screens-interface-lock.json and every file under frontend/src/.
 """
 import argparse
 import hashlib
@@ -35,6 +35,9 @@ FRONTEND = Path(__file__).resolve().parent
 ROOT = FRONTEND.parent
 DIST = ROOT / "internal" / "webassets" / "dist"
 MANIFEST_NAME = "assets.manifest.json"
+CONSUMABLE = FRONTEND / "consumable"
+SCREENS_FILES = {"index.mjs", "index.d.ts", "screens.css", "screens.json"}
+INTERFACE_LOCK = "screens-interface-lock.json"
 NATIVE_MARKER = "HAEYONG_NATIVE_TRANSPORT_BOUND"
 FORBIDDEN_BROWSER_MARKERS = [
     "wails",
@@ -43,8 +46,10 @@ FORBIDDEN_BROWSER_MARKERS = [
     "NATIVE_TRANSPORT_NOT_IMPLEMENTED",
     NATIVE_MARKER,
     "haeryongNativeCall",
+    "cockpit_screens_host",
+    "HAERYONG_COCKPIT_SCREENS_FIXTURE",
 ]
-FIXED_INPUTS = ["index.html", "native.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts", "vite.native.config.ts", "vite.loader.config.ts"]
+FIXED_INPUTS = ["index.html", "native.html", "package.json", "package-lock.json", "tsconfig.json", "vite.config.ts", "vite.native.config.ts", "vite.loader.config.ts", "vite.screens.config.ts", INTERFACE_LOCK]
 
 
 def scratch_root():
@@ -105,14 +110,75 @@ def run(command, timeout):
     return result
 
 
+def screens_interface():
+    lock = json.loads((FRONTEND / INTERFACE_LOCK).read_bytes())
+    version = lock["version"]
+    interfaces = lock["interfaces"]
+    if version not in interfaces or any(
+        not re.fullmatch(r"\d+\.\d+\.\d+", key) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+        for key, digest in interfaces.items()
+    ):
+        raise SystemExit("invalid screens interface lock")
+    prior = CONSUMABLE / "manifest.json"
+    if prior.is_file():
+        previous = json.loads(prior.read_bytes())
+        if interfaces.get(previous["version"]) != previous["interface_sha256"]:
+            raise SystemExit("screens interface lock must preserve the prior version and digest")
+    digest = "sha256:" + file_digest(FRONTEND, "src/client/host-contract.d.ts")
+    if interfaces[version] != digest:
+        raise SystemExit(f"screens ABI drift at {version}; bump the version and append the declaration digest")
+    return version, digest
+
+
+def screens_manifest(root, interface):
+    actual = {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    if actual - {"manifest.json"} != SCREENS_FILES:
+        raise SystemExit("unexpected consumable file inventory")
+    if (root / "index.d.ts").read_bytes() != (FRONTEND / "src/client/host-contract.d.ts").read_bytes():
+        raise SystemExit("consumable declaration differs from host-contract.d.ts")
+    esm = (root / "index.mjs").read_text()
+    if (re.search(r"(^|[;{}\n])\s*import(?:\s|['\"{*])|\bimport\s*\(|\bexport\s*(?:\{[^}]*\}|\*[^;\n]*)\s*from\s*['\"]", esm)
+            or any(marker in esm for marker in [*FORBIDDEN_BROWSER_MARKERS, "NativeHaeryongClient"])):
+        raise SystemExit("consumable contains an import or a native/fixture marker")
+    # Vite emits the entry's public names in a trailing ESM export list.
+    export_list = re.search(r"(?:^|\n)export\s*\{([^{}]*)\}\s*;?\s*\Z", esm)
+    exports = {binding.split()[-1] for binding in export_list[1].split(",") if binding.strip()} if export_list else set()
+    missing = {"mountHaeryongScreens", "mountHaeryongViewer"} - exports
+    if missing:
+        raise SystemExit("consumable missing exports: " + ", ".join(sorted(missing)))
+    files = {name: file_digest(root, name) for name in sorted(SCREENS_FILES)}
+    build = hashlib.sha256()
+    for name, digest in files.items():
+        build.update(f"{name}\0{digest}\n".encode())
+    version, interface_digest = interface
+    return {
+        "kind": "haeryong-consumable/v1",
+        "version": version,
+        "interface_sha256": interface_digest,
+        "build_sha256": "sha256:" + build.hexdigest(),
+        "inputs_digest": inputs_digest(),
+        "files": files,
+    }
+
+
+def build_screens(target, interface):
+    run([str(FRONTEND / "node_modules" / ".bin" / "vite"), "build", "--config", "vite.screens.config.ts",
+         "--outDir", str(target), "--emptyOutDir"], 300)
+    manifest = screens_manifest(target, interface)
+    (target / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    return manifest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--regenerate", action="store_true", help="rebuild internal/webassets/dist and its manifest")
-    parser.add_argument("--prepared-output-dir", type=Path, help="retain verification browser/native bundles in a new absolute private directory")
+    parser.add_argument("--prepared-output-dir", type=Path, help="retain verification browser/native/consumable bundles in a new absolute private directory")
     args = parser.parse_args()
 
     if args.prepared_output_dir and (args.regenerate or not args.prepared_output_dir.is_absolute() or args.prepared_output_dir.exists()):
         parser.error("--prepared-output-dir requires verification and a new absolute directory")
+
+    interface = screens_interface()
 
     if not (FRONTEND / "node_modules" / ".bin" / "vite").exists():
         raise SystemExit(
@@ -121,7 +187,7 @@ def main():
         )
 
     run([str(FRONTEND / "node_modules" / ".bin" / "tsc"), "--noEmit"], 300)
-    run(["node", "--test", "src/app/screens/finding-actions-state.test.ts", "src/client/finding-actions.test.ts", "src/app/screens/maintenance-state.test.ts", "src/app/screens/management-links-row.test.ts", "src/app/screens/management-presentation.test.ts", "src/app/screens/action-policy-state.test.ts", "src/app/screens/retention-policy-state.test.ts", "src/app/screens/security-policy.test.ts", "src/client/questions-review.test.ts", "src/app/screens/backup-state.test.ts", "src/client/lifecycle.test.ts", "src/client/annotations.test.ts", "src/app/screens/notes-operations.test.ts", "src/app/screens/safe-markdown.test.ts", "src/client/review.test.ts", "src/app/screens/review-operations.test.ts", "src/app/screens/review-summary.test.ts", "src/app/screens/versions-data.test.ts", "src/app/screens/links-navigation.test.ts", "src/client/backlinks.test.ts", "src/client/references.test.ts", "src/client/generation-recovery.test.ts", "src/app/screens/reader-navigation.test.ts", "src/client/search.test.ts", "src/app/screens/search-state.test.ts", "src/client/controller.test.ts", "src/client/native.test.ts", "src/client/http.test.ts", "src/client/transfer.test.ts", "src/client/download.test.ts", "src/client/native-fs.test.ts", "src/app/reader-context.test.ts", "src/app/router.test.ts", "src/app/screens/library.test.ts", "src/viewer/snapshot.test.ts", "src/viewer/context-transfer.test.ts", "src/viewer/channel.test.ts", "src/viewer/loader.test.ts", "src/app/screens/personal-cas.test.ts", "src/app/screens/personal-operations.test.ts", "src/app/screens/evidence-view.test.ts", "src/app/screens/source-queries.test.ts", "src/app/screens/source-configuration.test.ts", "src/app/screens/source-presentation.test.ts", "src/viewer/render-session.test.ts", "src/client/native-wire.test.ts", "src/app/screens/ai-off.test.ts"], 180)
+    run(["node", "--test", "src/app/screens/finding-actions-state.test.ts", "src/client/finding-actions.test.ts", "src/app/screens/maintenance-state.test.ts", "src/app/screens/management-links-row.test.ts", "src/app/screens/management-presentation.test.ts", "src/app/screens/action-policy-state.test.ts", "src/app/screens/retention-policy-state.test.ts", "src/app/screens/security-policy.test.ts", "src/client/questions-review.test.ts", "src/app/screens/backup-state.test.ts", "src/client/lifecycle.test.ts", "src/client/annotations.test.ts", "src/app/screens/notes-operations.test.ts", "src/app/screens/safe-markdown.test.ts", "src/client/review.test.ts", "src/app/screens/review-operations.test.ts", "src/app/screens/review-summary.test.ts", "src/app/screens/versions-data.test.ts", "src/app/screens/links-navigation.test.ts", "src/client/backlinks.test.ts", "src/client/references.test.ts", "src/client/generation-recovery.test.ts", "src/app/screens/reader-navigation.test.ts", "src/client/search.test.ts", "src/app/screens/search-state.test.ts", "src/client/controller.test.ts", "src/client/native.test.ts", "src/client/http.test.ts", "src/client/transfer.test.ts", "src/client/download.test.ts", "src/client/native-fs.test.ts", "src/app/reader-context.test.ts", "src/app/router.test.ts", "src/app/screens/library.test.ts", "src/viewer/snapshot.test.ts", "src/viewer/context-transfer.test.ts", "src/viewer/channel.test.ts", "src/viewer/loader.test.ts", "src/app/screens/personal-cas.test.ts", "src/app/screens/personal-operations.test.ts", "src/app/screens/evidence-view.test.ts", "src/app/screens/source-queries.test.ts", "src/app/screens/source-configuration.test.ts", "src/app/screens/source-presentation.test.ts", "src/viewer/render-session.test.ts", "src/client/native-wire.test.ts", "src/app/screens/ai-off.test.ts", "src/client/host.test.ts", "src/app/host-routing.test.ts"], 180)
 
     keep_scratch = None
     try:
@@ -130,6 +196,8 @@ def main():
             run([str(FRONTEND / "node_modules" / ".bin" / "vite"), "build", "--config", "vite.loader.config.ts"], 300)
             manifest = dist_manifest(DIST)
             (DIST / MANIFEST_NAME).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+            screens = build_screens(CONSUMABLE, interface)
+            print(f"regenerated consumable {screens['version']} {screens['build_sha256']}")
             print(f"regenerated {DIST} ({len(manifest['files'])} files, inputs {manifest['inputs_digest'][:12]})")
             return 0
         if args.prepared_output_dir:
@@ -153,6 +221,12 @@ def main():
             ],
             300,
         )
+
+        screens = build_screens(keep_scratch / "consumable", interface)
+        if (screens != screens_manifest(CONSUMABLE, interface)
+                or (keep_scratch / "consumable/manifest.json").read_bytes() != (CONSUMABLE / "manifest.json").read_bytes()):
+            raise SystemExit("committed consumable drifted from a fresh build; regenerate with matching sources")
+        print(f"verified consumable {screens['version']} {screens['build_sha256']}")
 
         for path in browser.rglob("*"):
             if path.is_file() and path.suffix in {".js", ".html", ".css"}:

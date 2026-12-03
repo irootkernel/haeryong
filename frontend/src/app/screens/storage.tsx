@@ -82,9 +82,9 @@ export function StorageScreen({ controller }: StorageScreenProps) {
   const epochRef = useRef(epoch);
 
   const engine = useCallback(() => {
-    engineRef.current = engineRef.current ?? new TransferEngine(client, new BrowserJournalStore());
+    engineRef.current = engineRef.current ?? new TransferEngine(client, new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined));
     return engineRef.current;
-  }, [client]);
+  }, [client, controller]);
 
   const reload = useCallback(
     async (nextCursor: string | null) => {
@@ -96,7 +96,7 @@ export function StorageScreen({ controller }: StorageScreenProps) {
         if (request !== reloadRequest.current) return;
         setUploads((previous) => (nextCursor === null ? page.items : [...previous, ...page.items]));
         setCursor(page.next_cursor);
-        const store = new BrowserJournalStore();
+        const store = new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined);
         const session = controller.state.session;
         if (session) {
           const authority = journalAuthority(controller.state.capabilities?.library_id ?? "", session.principal_id);
@@ -146,7 +146,7 @@ export function StorageScreen({ controller }: StorageScreenProps) {
         if(req!==reloadRequest.current||summary!==summaryRequest.current){if(ev?.resync)throw new StaleResponseError();return;}
         setUploads(page.items);
         setCursor(page.next_cursor);
-        const store = new BrowserJournalStore();
+        const store = new BrowserJournalStore(undefined, controller.hostMode ? controller.journalStorage : undefined);
         const session = controller.state.session;
         if (session) {
           const authority = journalAuthority(controller.state.capabilities?.library_id ?? "", session.principal_id);

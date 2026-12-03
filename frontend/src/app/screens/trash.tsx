@@ -5,8 +5,9 @@ import type {TrashItem} from "../../client/types.ts";
 import {LifecycleControl,stateLabels} from "./lifecycle-control.tsx";
 import {PurgeProgress} from "./purge-progress.tsx";
 import {useReviewInvalidation} from "./review-refresh.ts";
-import {navigate} from "../router.tsx";
+import {useNavigation} from "../router.tsx";
 export function TrashScreen({controller}:{controller:ShellController}){
+  const { navigate } = useNavigation();
  const [items,setItems]=useState<TrashItem[]>([]),[cursor,setCursor]=useState<string|null>(null),[busy,setBusy]=useState(false),[issue,setIssue]=useState(""),[refresh,setRefresh]=useState(0);
  const reads=useRef(0),mounted=useRef(true);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;reads.current++;};},[]);

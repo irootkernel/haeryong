@@ -1,0 +1,103 @@
+{
+  "kind": "haeryong-screens/v1",
+  "screens": {
+    "home": {
+      "required": [],
+      "optional": [
+        "scans",
+        "revisit",
+        "review"
+      ]
+    },
+    "library": {
+      "required": [],
+      "optional": [
+        "search",
+        "purpose_discovery",
+        "review",
+        "generation",
+        "drafts",
+        "scans",
+        "document_purpose"
+      ]
+    },
+    "projects": {
+      "required": [],
+      "optional": [
+        "scans",
+        "ai"
+      ]
+    },
+    "sources": {
+      "required": [],
+      "optional": [
+        "scans",
+        "ai"
+      ]
+    },
+    "reader": {
+      "required": [],
+      "optional": [
+        "source_verification",
+        "references",
+        "backlinks",
+        "review",
+        "annotations",
+        "questions",
+        "revisit",
+        "lifecycle",
+        "document_purpose",
+        "management_overlays",
+        "scans"
+      ]
+    },
+    "viewer": {
+      "required": [],
+      "optional": [],
+      "renderer_required_for_page_delivery": true
+    },
+    "versions": {
+      "required": [],
+      "optional": [
+        "review",
+        "scans"
+      ]
+    },
+    "maintenance": {
+      "required": [
+        "scans"
+      ],
+      "optional": [
+        "generation",
+        "drafts",
+        "management_overlays"
+      ]
+    },
+    "job": {
+      "required": [
+        "scans"
+      ],
+      "optional": [
+        "generation",
+        "drafts",
+        "management_overlays"
+      ]
+    },
+    "trash": {
+      "required": [
+        "lifecycle"
+      ],
+      "optional": []
+    },
+    "settings": {
+      "required": [],
+      "optional": [
+        "ai",
+        "provider",
+        "scans",
+        "generation",
+        "questions"
+      ]
+    }
+  }
+}

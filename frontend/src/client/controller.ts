@@ -6,7 +6,7 @@
 //   incompatible    - service contract (api_version/library identity) not understood
 // Writes are only offered in `verified`. Responses from an earlier
 // credential/library/generation run are discarded, never applied.
-import type { Capabilities, CredentialAware, DaemonDiscovery, DaemonStartOffer, DeviceSession, EventStreamResync, HaeryongClient, NativePairingCreated, NativePairingPoll, OperationView, PairingAdoption, PairingCreated, PairingDecisionRequest, PairingPoll, PairingView, SessionInfo } from "./types.ts";
+import type { Capabilities, CredentialAware, DaemonDiscovery, DaemonStartOffer, DeviceSession, EventStreamResync, HaeryongClient, NativePairingCreated, NativePairingPoll, OperationView, PairingAdoption, PairingCreated, PairingDecisionRequest, PairingPoll, PairingView, ShellIdentity } from "./types.ts";
 import { ApiError, DispatchBlockedError, NetworkError, StaleResponseError, SUPPORTED_API_VERSION, UncertainResponseError } from "./types.ts";
 import { SourceWriteIntents } from "./source-write-intents.ts";
 import type { CredentialStore } from "./store.ts";
@@ -64,7 +64,7 @@ export function nativeDaemonStateLabel(state: string): string {
 export interface ShellState {
   phase: ShellPhase;
   /** Current confirmed session (verified) or last confirmed snapshot (degraded). */
-  session: SessionInfo | null;
+  session: ShellIdentity | null;
   capabilities: Capabilities | null;
   memoryOnly: boolean;
   storageAvailable: boolean;
@@ -169,6 +169,26 @@ export interface PendingClockReconcile {
   anomalyReason: string;
 }
 
+function hostAuthorityKey(identity: ShellIdentity): string {
+  const { library_id, principal_id, scope } = identity;
+  return JSON.stringify([
+    library_id, principal_id, "journalScopeId" in identity ? identity.journalScopeId : null,
+    scope.kind, [...new Set(scope.actions)].sort(), [...new Set(scope.project_ids)].sort(),
+  ]);
+}
+
+function memoryJournalStorage(): Storage {
+  const entries = new Map<string, string>();
+  return {
+    get length() { return entries.size; },
+    key: index => [...entries.keys()][index] ?? null,
+    clear: () => entries.clear(),
+    getItem: key => entries.get(key) ?? null,
+    setItem: (key, value) => { entries.set(key, value); },
+    removeItem: key => { entries.delete(key); },
+  };
+}
+
 export class ShellController {
   readonly #sourceWrites = new Map<string, SourceWriteIntents>();
   readonly #clockReconciles = new Map<string, PendingClockReconcile>();
@@ -182,6 +202,7 @@ export class ShellController {
   #listeners = new Set<(state: ShellState) => void>();
   #state: ShellState;
   #token = "";
+  #hostStorage = memoryJournalStorage();
   #nativeAttachment: string | null = null;
   #run = 0;
   #generation = "";
@@ -245,19 +266,32 @@ export class ShellController {
     this.#recheckIntervalMs = options.recheckIntervalMs ?? 4000;
     // Native startup must await the Go-held session before declaring an
     // authentication loss. Otherwise a reload becomes a new Connect entry.
-    const checkingNativeSession = typeof client.attachSession === "function";
+    const checkingSession = typeof client.attachSession === "function" || this.hostMode;
     this.#state = {
-      phase: checkingNativeSession ? "checking" : "unauthenticated",
+      phase: checkingSession ? "checking" : "unauthenticated",
       session: null,
       capabilities: null,
       memoryOnly: false,
       storageAvailable: store.storageAvailable,
-      notice: checkingNativeSession ? NOTICE.checking : NOTICE.unauthenticated,
+      notice: checkingSession ? NOTICE.checking : NOTICE.unauthenticated,
       cleanupAlerts: [],
       pendingDecision: null,
       pendingRevokes: [],
       localCleanupPending: false,
     };
+  }
+
+  get authorityGeneration(): number { return this.#authority; }
+
+  get hostMode(): boolean { return typeof this.#client.hostIdentity === "function"; }
+
+  get journalStorage(): Storage {
+    return this.hostMode ? this.#hostStorage : localStorage;
+  }
+
+  get journalScopeId(): string | undefined {
+    const identity = this.#state.session;
+    return identity && "journalScopeId" in identity ? identity.journalScopeId : identity?.session_id;
   }
 
   get state(): ShellState {
@@ -471,6 +505,7 @@ export class ShellController {
   }
 
   hasCredential(): boolean {
+    if (this.hostMode) return false;
     return this.#nativeAttachment !== null || this.#token !== "" || this.#store.read() !== null;
   }
 
@@ -621,11 +656,23 @@ export class ShellController {
     for (const listener of this.#listeners) listener(this.#state);
   }
 
+  #clearHostRecovery(): void {
+    // In-flight journal writers retain their previous storage reference.
+    this.#hostStorage.clear();
+    this.#hostStorage = memoryJournalStorage();
+    this.#sourceWrites.clear();
+    this.#clockReconciles.clear();
+    this.#policyRecovery.clear();
+    this.#activePolicyCommitKey = "";
+    this.#unauthenticatedPolicyNotice = null;
+  }
+
   #clearCredential(notice: string, keepNativeTransport = false): void {
     const native = this.#nativeAttachment !== null;
     this.#nativeAttachment = null;
     this.#token = "";
-    this.#store.clear();
+    if (this.hostMode) this.#clearHostRecovery();
+    else this.#store.clear();
     this.#generation = "";
     this.#streamEpoch = "";
     this.#libraryId = "";
@@ -637,7 +684,7 @@ export class ShellController {
     // cleared authority must be invalidated before anything else rebinds.
     let disposal: Promise<void> | undefined;
     if (!native || !keepNativeTransport) {
-      this.#client.setCredential("");
+      if (!this.hostMode) this.#client.setCredential("");
       this.#client.invalidate();
       if (native) disposal = this.#client.disposeSession?.();
     }
@@ -695,7 +742,7 @@ export class ShellController {
       return;
     }
     if (error instanceof ApiError) {
-      if (error.status === 401) {
+      if (error.status === 401 || (this.hostMode && error.status === 403)) {
         const prevAuthority = this.#authority;
         if (this.#activePolicyCommitKey !== "") {
           const activeRecord = this.#policyRecovery.get(this.#activePolicyCommitKey);
@@ -822,8 +869,9 @@ export class ShellController {
     }
     if (this.#attaching && this.#nativeAttachment === null) return;
     const native = this.#nativeAttachment !== null;
-    const token = native ? "" : this.#token || this.#store.read() || "";
-    if (!native && !token) {
+    const host = this.hostMode;
+    const token = native || host ? "" : this.#token || this.#store.read() || "";
+    if (!native && !host && !token) {
       this.#run += 1;
       this.#clearEventsAndGeneration();
       this.#apply({
@@ -835,12 +883,12 @@ export class ShellController {
       });
       return;
     }
-    const remembered = native || this.#store.read() === token;
+    const remembered = native || host || this.#store.read() === token;
     this.#token = token;
     // The transport authority era changes only when the bound credential
     // actually changes. Routine same-authority rechecks keep the current era
     // so in-flight writes are not discarded mid-flight.
-    const rebinding = !native && token !== this.#boundCredential;
+    const rebinding = !host && !native && token !== this.#boundCredential;
     if (rebinding) {
       this.#client.setCredential(token);
       this.#client.invalidate();
@@ -861,14 +909,25 @@ export class ShellController {
       this.#apply({ phase: "checking", notice: NOTICE.checking });
     }
     const activeClient = passive ? this.passiveClient : this.#client;
-    let session: SessionInfo;
+    let session: ShellIdentity;
     try {
-      session = await activeClient.currentSession();
+      session = await (activeClient.hostIdentity ? activeClient.hostIdentity() : activeClient.currentSession());
     } catch (error) {
       this.#failure(error, run);
       return;
     }
     if (run !== this.#run) return;
+    const previous = this.#state.session;
+    if (host && previous !== null && hostAuthorityKey(previous) !== hostAuthorityKey(session)) {
+      // Retire the previous authority as soon as the host reports its change.
+      // The replacement becomes usable only after the capabilities check.
+      this.#client.invalidate();
+      this.#clearHostRecovery();
+      this.#clearEventsAndGeneration();
+      this.#authority += 1;
+      this.#readGeneration += 1;
+      this.#apply({ phase: "checking", session: null, capabilities: null, notice: NOTICE.checking, cleanupAlerts: [] });
+    }
     let capabilities: Capabilities;
     try {
       capabilities = await activeClient.capabilities();
@@ -880,6 +939,12 @@ export class ShellController {
     if (capabilities.api_version !== SUPPORTED_API_VERSION || capabilities.library_id !== session.library_id) {
       this.#retireResync();
       this.#closeEvents();
+      if (host && this.#state.session !== null) {
+        this.#client.invalidate();
+        this.#clearHostRecovery();
+        this.#readGeneration += 1;
+        this.#authority += 1;
+      }
       this.#apply({
         phase: "incompatible",
         session: null,
@@ -900,6 +965,7 @@ export class ShellController {
       this.#retireResync();
     }
     if (libraryChanged) {
+      if (host) this.#clearHostRecovery();
       this.#authority += 1;
       this.#closeEvents();
       this.#apply({ cleanupAlerts: [] });
@@ -918,7 +984,7 @@ export class ShellController {
       session,
       capabilities,
       memoryOnly: !remembered,
-      notice: generationChanged ? NOTICE.generationChanged : remembered ? NOTICE.verifiedRemembered : NOTICE.verifiedMemory,
+      notice: generationChanged ? NOTICE.generationChanged : host ? "호스트 연결을 확인했습니다." : remembered ? NOTICE.verifiedRemembered : NOTICE.verifiedMemory,
       // A runtime-generation boundary retires shown cleanup alerts with the
       // rest of the previous generation's confirmed data.
       ...(generationChanged ? { cleanupAlerts: [] } : {}),
@@ -1337,8 +1403,9 @@ export class ShellController {
   /** Periodic recheck used while a retained credential is unconfirmed. */
   start(): void {
     if (this.#timer !== null) return;
+    if (this.hostMode) void this.verify();
     this.#timer = setInterval(() => {
-      if (this.#state.phase === "checking" || !this.hasCredential()) return;
+      if (this.#state.phase === "checking" || (!this.hostMode && !this.hasCredential())) return;
       void this.recheck(true);
     }, this.#recheckIntervalMs);
   }

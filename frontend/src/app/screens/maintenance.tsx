@@ -6,7 +6,7 @@ import { FindingActions, MaintenanceRecovery } from "./finding-actions.tsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
 import type { FindingKind, FindingStatus, FindingView, JobView, ScanDepth, ScanRequest } from "../../client/types.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { assessmentDetailUnits, compareWithOverlay, deriveCoverageSummary, renderAssessmentText } from "./evidence-view.ts";
 import { FreshnessSummary } from "./source-panel.tsx";
 import { useReviewInvalidation } from "./review-refresh.ts";
@@ -19,6 +19,7 @@ export function MaintenanceScreen({ controller, jobId }: { controller: ShellCont
 }
 
 function MaintenanceSelection({ controller, jobId }: { controller: ShellController; jobId?: string }) {
+  const { navigate } = useNavigation();
   const [model] = useState(() => new MaintenanceState(controller, jobId));
   const [snap, setSnap] = useState(() => model.snapshot());
   const [binding,setBinding]=useState<FindingGenerationBinding|null>(null);
@@ -252,6 +253,7 @@ function JobReport({ job, controller, onChanged }: { job: JobView; controller: S
 }
 
 function FindingCard({ finding, job, controller, onChanged, onDenied, onCreate, onDraft }: { finding: FindingView; job: JobView | null; controller: ShellController; onChanged(): void | Promise<void>; onDenied(): void;onCreate(finding:FindingView):void;onDraft(id:string):void }) {
+  const { navigate } = useNavigation();
   const [historyOpen, setHistoryOpen] = useState(false);
   const proposal = object(finding.proposal), assessment = freshnessProposal(finding);
   const scope = assessment ? assessment.scope as FindingScope : null;
@@ -321,6 +323,7 @@ function PublishedFreshness({ controller, versionId, targetSetId, scope }: { con
 }
 
 function ScanDialog({ controller, model, onClose }: { controller: ShellController; model: MaintenanceState; onClose(): void }) {
+  const { navigate } = useNavigation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [snap, setSnap] = useState(() => model.snapshot());
   const [selected, setSelected] = useState<string[]>([]);

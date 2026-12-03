@@ -16,7 +16,7 @@ import { BrowserJournalStore, TransferEngine, journalAuthority, journalKey, plan
 import type { PlannedInput } from "../../client/transfer.ts";
 import { planFromNativeSource, verifyNativeSourceStable } from "../../client/native-fs.ts";
 import type { NativeFsClient } from "../../client/native-fs.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { refreshDraftMountedState, draftStateLabel, readDraftLinkedJob } from "./generation-context.ts";
 import { useReviewInvalidation } from "./review-refresh.ts";
 import { draftCapabilities } from "./viewer-visibility.ts";
@@ -24,11 +24,14 @@ import { draftCapabilities } from "./viewer-visibility.ts";
 const text=(error:unknown)=>error instanceof ApiError&&(error.status===412||error.status===409&&error.code==="VERSION_CONFLICT")?draftRefusalText(error):error instanceof Error?error.message:String(error);
 
 export function DraftControl({controller,projects,initialDraftId,scanJobId}:{controller:ShellController;projects:ProjectView[];initialDraftId?:string;scanJobId?:string}) {
+  const { navigate } = useNavigation();
  const client=controller.client,library=controller.state.capabilities?.library_id??"",principal=controller.state.session?.principal_id??"";
  const metadataEnabled=controller.state.capabilities?.features.document_purpose===true;
  const { canWrite, canRetryGeneration } = draftCapabilities(controller.state.phase, controller.state.session?.scope.kind, controller.state.capabilities?.features);
  const prefix=`haeryong.draft-action.v1:${library}:${principal}:`;
- const [store]=useState(()=>new BrowserJournalStore("haeryong.draft-uploads.v1"));
+ const [hostJournal]=useState(()=>controller.hostMode ? controller.journalStorage : undefined);
+ const journal=()=>hostJournal ?? controller.journalStorage;
+ const [store]=useState(()=>new BrowserJournalStore("haeryong.draft-uploads.v1",hostJournal));
  const [engine]=useState(()=>new TransferEngine(client,store));
  const [project,setProject]=useState(""),[rows,setRows]=useState<DraftView[]>([]),[cursor,setCursor]=useState<string|null>(null),[selected,setSelected]=useState<DraftView|null>(null);
  const [linkedJob,setLinkedJob]=useState<JobView|null>(null);
@@ -81,8 +84,8 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
   void client.draftList(project||undefined,undefined,scanJobId).then(page=>{if(live&&read===reads.current.project&&actionSeq.current===act&&controller.isCurrentReadAuthority(auth,readGen)){setRows(page.items);setCursor(page.next_cursor);}}).catch(e=>{if(live&&read===reads.current.project&&actionSeq.current===act&&controller.isCurrentReadAuthority(auth,readGen))setError(text(e));});
   return()=>{live=false;};
  },[client,controller,project,scanJobId]);
- const readPending=(id:string):PendingDraft|null=>{const raw=localStorage.getItem(prefix+id);if(raw===null)return null;const record=JSON.parse(raw) as PendingDraft;if(record.draftId!==id || !record.key || !record.etag)throw new Error("초안 복구 기록을 확인해 주세요.");return record;};
- const save=(record:PendingDraft)=>{localStorage.setItem(prefix+record.draftId,JSON.stringify(record));if(alive.current&&controller.isCurrentDispatchAuthority(actionAuthority.current)&&record.runtimeGeneration===actionAuthority.current?.runtimeGeneration)setPending(structuredClone(record));};
+ const readPending=(id:string):PendingDraft|null=>{const raw=journal().getItem(prefix+id);if(raw===null)return null;const record=JSON.parse(raw) as PendingDraft;if(record.draftId!==id || !record.key || !record.etag)throw new Error("초안 복구 기록을 확인해 주세요.");return record;};
+ const save=(record:PendingDraft)=>{journal().setItem(prefix+record.draftId,JSON.stringify(record));if(alive.current&&controller.isCurrentDispatchAuthority(actionAuthority.current)&&record.runtimeGeneration===actionAuthority.current?.runtimeGeneration)setPending(structuredClone(record));};
  useReviewInvalidation(
   controller,
   true,
@@ -209,7 +212,7 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
    const current=await client.draftGet(record.draftId);guard(control);controller.requireVerifiedDispatch(authority);
    // Retain the old exact key/body/validator as history before releasing the
    // active slot. This explicit decision does not rebase or retry that request.
-   acknowledgeDraftRefusal(localStorage,prefix,record);setPending(null);setSelected(current);setInput(null);
+   acknowledgeDraftRefusal(journal(),prefix,record);setPending(null);setSelected(current);setInput(null);
    setRows(old=>old.map(row=>row.draft_id===current.draft_id?current:row));
    setNotice("원래 거부를 확인했습니다. 현재 초안에서 새 동작을 선택하세요. 기준 변경은 새 연결 생성이 필요합니다.");
   });
@@ -218,7 +221,7 @@ export function DraftControl({controller,projects,initialDraftId,scanJobId}:{con
   // Clear only after a durable receipt and current read both succeed. A lost
   // response/reload preserves its exact K and the validator the owner selected.
   const current=await client.draftGet(record.draftId);currentGuard();
-  localStorage.removeItem(prefix+record.draftId);setPending(null);setSelected(current);setRows(old=>old.map(row=>row.draft_id===current.draft_id?current:row));setNotice(`${draftStateLabel(current.state)} · 원래 작업 결과 확인됨`);
+  journal().removeItem(prefix+record.draftId);setPending(null);setSelected(current);setRows(old=>old.map(row=>row.draft_id===current.draft_id?current:row));setNotice(`${draftStateLabel(current.state)} · 원래 작업 결과 확인됨`);
  };
  const loadFiles=async(control:DraftActionControl,more=false)=>{
   if(!selected||selected.state!=="ready")return;guard(control);

@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
 import type { HaeryongClient, SearchRequest, ProjectView, PurposeFilter } from "../../client/types.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { indexReasonText, LibrarySearchSession, matchingPageURL, searchStatus, searchURL } from "./search-state.ts";
 import { PurposeMetadata } from "./purpose-metadata.tsx";
 import type { SearchViewState } from "./search-state.ts";
 
 export function LibrarySearchForm({ request, projectId, lifecycle, documentPurpose, onSearch }: { documentPurpose?: PurposeFilter; onSearch: () => void; request: SearchRequest | null; projectId: string; lifecycle: SearchRequest["lifecycle"] }) {
+  const { navigate } = useNavigation();
   const [text, setText] = useState(request?.q ?? "");
   const [versions, setVersions] = useState<SearchRequest["versions"]>(request?.versions ?? "latest");
   const [kind, setKind] = useState<SearchRequest["kind"]>(request?.kind);
@@ -26,6 +27,7 @@ export function LibrarySearchForm({ request, projectId, lifecycle, documentPurpo
 }
 
 export function LibrarySearch({ client, request, controller, projects=[] }: { client: HaeryongClient; request: SearchRequest; controller?: ShellController; projects?:ProjectView[] }) {
+  const { href, navigate } = useNavigation();
   const [state, setState] = useState<SearchViewState>({ loading: true, page: null, error: null, reset: false, accessLost: false });
   const session = useRef<LibrarySearchSession | null>(null);
   useEffect(() => {
@@ -112,7 +114,7 @@ export function LibrarySearch({ client, request, controller, projects=[] }: { cl
         {hit.source_id !== null ? <p>출처 {hit.source_id}</p> : null}
         {hit.snippet !== null ? <p>{hit.snippet}</p> : null}
         {hit.kind === "attachment" ? <p>첨부 파일: 정확한 버전의 페이지·파일 목록에서 내려받으세요.</p> : null}
-        <a className="action-link" href={matchingPageURL(hit)} onClick={event => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(matchingPageURL(hit)); }}>{hit.kind === "attachment" ? "파일이 포함된 버전 열기" : hit.page_path === null ? "일치하는 버전 열기" : "일치하는 페이지 열기"}</a>
+        <a className="action-link" href={href(matchingPageURL(hit))} onClick={event => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(matchingPageURL(hit)); }}>{hit.kind === "attachment" ? "파일이 포함된 버전 열기" : hit.page_path === null ? "일치하는 버전 열기" : "일치하는 페이지 열기"}</a>
       </li>)}</ul>
       <p>불러온 검색 항목 {page.items.length}개</p>
       {page.next_cursor ? <button type="button" disabled={state.loading} onClick={() => void session.current?.more()}>검색 결과 더 보기</button> : null}

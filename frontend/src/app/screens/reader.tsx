@@ -24,10 +24,10 @@ import { SourcePanel } from "./source-panel.tsx";
 import { acceptRegionFocusResult, acceptRegionSelection, isSuppliedMetadataAbsent, parseSuppliedMetadata, readStream, regionRequestStale, regionSelectionMatches, regionsOfPage, verifyMetadataBytes, type MetadataState } from "./evidence-view.ts";
 import { featureEnabled } from "./library-data.ts";
 import { readerContextTabs } from "./viewer-visibility.ts";
-import { ReaderReferences, readerChannelReady, HostRegionFocus, regionFocusMatches, pushReference, referringPage, returnToReferringPage, type ReaderPageContext, type RegionIntent } from "./reader-navigation.ts";
+import { initialReaderBootstrap, ReaderReferences, readerChannelReady, HostRegionFocus, regionFocusMatches, pushReference, referringPage, returnToReferringPage, type ReaderPageContext, type RegionIntent } from "./reader-navigation.ts";
 import { restoreVersionsFocus } from "./deep-links.ts";
 import { ReaderVersionActions } from "./reader-version-actions.tsx";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 
 interface ReaderProps {
   controller: ShellController;
@@ -82,7 +82,7 @@ export function ReaderScreen(props: ReaderProps) {
   const state = props.controller.state, authority = props.controller.captureDispatchAuthority();
   const confirmedNonce = useRef(authority?.nonce);
   if (authority !== null) confirmedNonce.current = authority.nonce;
-  const owner = JSON.stringify([state.capabilities?.library_id, state.session?.principal_id, state.session?.session_id]);
+  const owner = JSON.stringify([state.capabilities?.library_id, state.session?.principal_id, props.controller.journalScopeId]);
   // Keep unsent drafts mounted through a same-authority outage. This retained
   // nonce is only a mount key; dispatch still requires verified authority.
   // A replaced credential or daemon generation creates a new Reader.
@@ -90,23 +90,26 @@ export function ReaderScreen(props: ReaderProps) {
   return <ReaderOwner key={epoch + ":" + props.documentId} {...props} owner={owner} epoch={epoch} />;
 }
 
+export function readerPersonal(controller: ShellController, owner: string): PersonalOperations {
+  const authority = controller.captureDispatchAuthority();
+  return new PersonalOperations(
+    controller.client,
+    new BrowserPersonalJournal(controller.journalStorage, owner),
+    () => controller.requireVerifiedDispatch(authority),
+    {
+      generation: () => controller.state.capabilities?.runtime_generation ?? "",
+      readGeneration: () => controller.readGeneration,
+      passiveClient: controller.passiveClient,
+    },
+  );
+}
+
 function ReaderOwner(props: ReaderProps & { owner: string; epoch: string }) {
   const { controller, owner } = props;
-  const client = controller.client;
   const [result] = useState(() => {
     try {
-      const authority = controller.captureDispatchAuthority();
       return {
-        personal: new PersonalOperations(
-          client,
-          new BrowserPersonalJournal(localStorage, owner),
-          () => controller.requireVerifiedDispatch(authority),
-          {
-            generation: () => controller.state.capabilities?.runtime_generation ?? "",
-            readGeneration: () => controller.readGeneration,
-            passiveClient: controller.passiveClient,
-          },
-        ),
+        personal: readerPersonal(controller, owner),
         error: null,
       };
     } catch (error) { return { personal: null, error: errorText(error) }; }
@@ -117,6 +120,8 @@ function ReaderOwner(props: ReaderProps & { owner: string; epoch: string }) {
 
 function ReaderContent(props: ReaderProps & { owner: string; epoch: string; personal: PersonalOperations }) {
   const { controller, documentId, versionId, owner, epoch, personal } = props;
+  const navigation = useNavigation();
+  const { href, navigate } = navigation;
   const client = controller.client;
  const [lifecycleBlocked,setLifecycleBlocked]=useState(false);const visibilityEra=useRef(0);
   useSyncExternalStore(personal.subscribe, personal.revision);
@@ -193,9 +198,9 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
         const channel = channelRef.current, route = referenceRoute.current;
         return channel && live.current && channel.versionId === route.versionId && channel.pagePath === route.page && channel.context === route.context && channel.reload === route.reload ? channel : null;
       },
-      navigate: (url, position) => pushReference(url, referenceOwner, position), notice: setNotice,
+      navigate: (url, position) => pushReference(url, referenceOwner, position, navigation), notice: setNotice,
     });
-  }, [client, controller, referenceOwner]);
+  }, [client, controller, referenceOwner, navigation]);
   const referencesEnabled = featureEnabled(controller.state.capabilities?.features, "references");
   references.enable(referencesEnabled);
   // The route identity a host-side flow must still match after its awaits.
@@ -314,25 +319,16 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       guard();
       const version = await client.versionDetail(versionId);
       guard(); if (version.document_id !== documentId) throw new Error("문서와 버전이 일치하지 않습니다.");
-      let selected = props.page;
-      if (selected === null) {
+      const bootstrap = await initialReaderBootstrap(client, versionId, props.page, async () => {
         const preference = await personal.read(target("reader-preference"));
-        guard();
-        const preferred = preference.exists ? (preference.value as { default_page: string | null }).default_page : null;
-        if (preferred !== null) {
-          try {
-            const boot = await client.renderBootstrap(versionId, preferred);
-            guard(); if (boot.selected_page !== null) selected = boot.selected_page;
-          } catch (error) { if (!(error instanceof ApiError && [404, 422].includes(error.status))) throw error; }
-        }
-      }
-      const bootstrap = await client.renderBootstrap(versionId, selected ?? undefined);
+        return preference.exists ? (preference.value as { default_page: string | null }).default_page : null;
+      }, guard);
       guard();
       const location = bootstrap.selected_page === null ? null : { page: bootstrap.selected_page, query: props.pageQuery, fragment: props.pageFragment };
-      const retained = referringPage(history.state?.haeryongReaderPosition, referenceOwner);
+      const retained = referringPage(history.state?.haeryongReaderPosition, referenceOwner, navigation);
       const currentURL = locationHash();
       const restore = restoreRef.current?.context === context ? restoreRef.current.position
-        : location !== null && retained?.context === context && retained.url === readerURL(documentId, versionId, location) + currentURL ? retained.position : undefined;
+        : location !== null && retained?.context === context && retained.url === href(readerURL(documentId, versionId, location)) + currentURL ? retained.position : undefined;
       const next: Selection = { context, bootstrap, location, restore };
       frameSelection.current = next; locationRef.current = location;
       setSelection(next);
@@ -366,8 +362,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     const changedPage = locationRef.current?.page !== location.page;
     locationRef.current = location;
     if (changedPage) setRegionSelection(null);
-    history.replaceState(history.state, "", readerURL(documentId, versionId, location) + (changedPage ? "" : locationHash()));
-    window.dispatchEvent(new PopStateEvent("popstate"));
+    navigation.replace(href(readerURL(documentId, versionId, location)) + (changedPage ? "" : locationHash()), history.state);
   };
   const captureRegion = (event: ReaderPageContext & { regionId: string }) => {
     if (event.context !== context || event.reload !== reload || event.renderGeneration !== channelRef.current?.renderGeneration) return;
@@ -433,8 +428,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       const location = { page, query: value.page_query, fragment: value.page_fragment };
       const nextContext = crypto.randomUUID();
       restoreRef.current = { context: nextContext, position: position.exists ? (position.value as PagePositionValue).position : undefined };
-      history.pushState({ haeryongReaderContext: nextContext }, "", readerURL(documentId, versionId, location));
-      window.dispatchEvent(new PopStateEvent("popstate"));
+      navigation.push(href(readerURL(documentId, versionId, location)), { haeryongReaderContext: nextContext });
     } catch (error) { setNotice(errorText(error)); }
   };
   const setDefault = async (clear = false) => {
@@ -465,7 +459,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     // page's explicit ready callback. The outline path keeps modal-close rules.
     hashFocus.flush(channelReady, id => selectRegion({ id }));
   }, [routeRegion, versionId, currentPage, context, reload, channelReady]);
-  const returnContext = referringPage(history.state?.haeryongReferenceReturn, referenceOwner);
+  const returnContext = referringPage(history.state?.haeryongReferenceReturn, referenceOwner, navigation);
   const navigationContext = JSON.stringify([epoch, documentId, versionId, currentPage, regionId, context, reload, props.pageQuery, props.pageFragment]);
   useEffect(() => { references.bind(navigationContext); return () => references.bind(null); }, [references, navigationContext]);
   const linksContext = contextVisible && contextTab === "links" ? navigationContext : null;
@@ -548,8 +542,10 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       if(ev?.resync)throw e;
     }
   });
-  if(lifecycleBlocked)return <section role="alert"><h1>이 문서를 더 이상 표시할 수 없습니다.</h1><p>문서 상태 또는 접근 권한이 바뀌어 페이지를 닫았습니다.</p><a href="/trash">휴지통 열기</a><a href="/library">서재 열기</a></section>;
+  if(lifecycleBlocked)return <section role="alert"><h1>이 문서를 더 이상 표시할 수 없습니다.</h1><p>문서 상태 또는 접근 권한이 바뀌어 페이지를 닫았습니다.</p><a href={href("/trash")}>휴지통 열기</a><a href={href("/library")}>서재 열기</a></section>;
   const visibleContextTabs = readerContextTabs(controller.state.capabilities?.features, contextTab);
+  const rendererReason = controller.hostMode ? controller.state.capabilities?.renderer_unavailable_reason ?? selection?.bootstrap.renderer_unavailable_reason : selection?.bootstrap.renderer_unavailable_reason;
+  const rendererAvailable = selection?.bootstrap.renderer_available === true && (!controller.hostMode || !rendererReason);
   return <div className="reader">
     <header className="reader-header"><div><h1>{currentVersion?.title_snapshot ?? docInfo?.document.title ?? "결과 읽기"}</h1><p className="muted-code">{versionId}</p>
         <VersionHeader purposeMetadataEnabled={controller.state.capabilities?.features.document_purpose===true} currentProject={currentDocInfo?.projects.find(p=>p.project_id===currentDocInfo.document.project_id)?.name} projectId={currentDocInfo?.document.project_id} version={currentVersion} pagePath={currentPage} metadata={suppliedMeta} />
@@ -560,7 +556,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       const saved = currentPage ? await personal.read(target("page-position", currentPage)) : null;
       const position = saved?.exists ? (saved.value as PagePositionValue).position : null;
       return { scroll_x: Number(position?.scroll_x) || 0, scroll_y: Number(position?.scroll_y) || 0 };
-    }} />{returnContext && <button onClick={() => { controller.requireVerifiedDispatch(controller.captureDispatchAuthority()); returnToReferringPage(referenceOwner); }}>참조한 페이지로 돌아가기</button>}<button onClick={() => void continueReading()}>이어서 읽기</button><button disabled={!selection?.location} onClick={() => void setDefault().catch((error) => setNotice(errorText(error)))}>기본 페이지로 지정</button><button onClick={() => void setDefault(true).catch((error) => setNotice(errorText(error)))}>기본 페이지 설정 해제</button><button disabled={!currentDocInfo} onClick={() => setImportOpen(true)}>새 버전 가져오기</button></div>
+    }} />{returnContext && <button onClick={() => { controller.requireVerifiedDispatch(controller.captureDispatchAuthority()); returnToReferringPage(referenceOwner, navigation); }}>참조한 페이지로 돌아가기</button>}<button onClick={() => void continueReading()}>이어서 읽기</button><button disabled={!selection?.location} onClick={() => void setDefault().catch((error) => setNotice(errorText(error)))}>기본 페이지로 지정</button><button onClick={() => void setDefault(true).catch((error) => setNotice(errorText(error)))}>기본 페이지 설정 해제</button><button disabled={!currentDocInfo} onClick={() => setImportOpen(true)}>새 버전 가져오기</button></div>
     <ReviewControl key={JSON.stringify([referenceOwner,versionId])} controller={controller} versionId={versionId} owner={referenceOwner} versionLabel={currentVersion?`v${currentVersion.sequence}`:undefined} />
     <LifecycleControl controller={controller} documentId={documentId} lifecycle={currentDocInfo?.document.lifecycle??"active"} onChanged={result=>{if(result.lifecycle==="trash"){closeProtectedReader();}else{setDetailGeneration(n=>n+1);}}}/>
     <RevisitControl key={JSON.stringify([referenceOwner,documentId])} controller={controller} documentId={documentId} />
@@ -572,16 +568,16 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     </div>)}
     {detailIssue && <div className="banner" data-tone="warning" role="alert"><p>문서 정보를 불러오지 못했습니다: {detailIssue}</p><button onClick={() => setDetailGeneration((value) => value + 1)}>문서 정보 다시 불러오기</button></div>}
     {issue && <div className="banner" role="alert"><p>페이지를 열지 못했습니다: {issue}</p><button onClick={() => { frameSelection.current = null; setReload((value) => value + 1); }}>다시 불러오기</button></div>}
-    {selection && !selection.bootstrap.renderer_available && <div className="banner" role="alert"><p>렌더러를 사용할 수 없습니다: {selection.bootstrap.renderer_unavailable_reason}</p><p>페이지와 원본 파일은 아래 목록에서 확인할 수 있습니다.</p></div>}
+    {selection && !rendererAvailable && <div className="banner" role="alert"><p>렌더러를 사용할 수 없습니다: {rendererReason}</p><p>페이지와 원본 파일은 아래 목록에서 확인할 수 있습니다.</p></div>}
     <div className="reader-body"><Sheet id="reader-files-panel" openerId="reader-files-toggle" className="reader-side" closeOnEscape={phoneLayout} open={filesVisible} modal={filesModal} label="페이지 및 파일 목록" onClose={() => setFilesOpen(false)}><h2>페이지 및 파일</h2>
       <label className="field" htmlFor="reader-files-filter"><span>불러온 항목 필터</span><input id="reader-files-filter" type="text" value={filesFilter} onChange={(event) => setFilesFilter(event.target.value)} placeholder="페이지·파일 이름으로 좁히기" /></label>
       {files.cursor !== null && filesFilter.trim() !== "" && <p className="hint" role="note">필터는 지금까지 불러온 항목에만 적용됩니다. ‘더 불러오기’로 나머지 항목을 먼저 확인하세요.</p>}
       {phoneLayout && <button onClick={() => setFilesOpen(false)}>파일 목록 닫기</button>}
-      <h3>페이지</h3><ul>{files.items.filter((item) => item.kind === "file" && html(item.path) && filterMatches(item, filesFilter)).map((item) => <li key={item.path}><a aria-current={item.path === currentPage ? "page" : undefined} href={readerURL(documentId, versionId, { page: item.path, query: "", fragment: "" })} onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(readerURL(documentId, versionId, { page: item.path, query: "", fragment: "" })); if (filesModal) setFilesOpen(false); }}>{item.path}</a></li>)}</ul>
+      <h3>페이지</h3><ul>{files.items.filter((item) => item.kind === "file" && html(item.path) && filterMatches(item, filesFilter)).map((item) => <li key={item.path}><a aria-current={item.path === currentPage ? "page" : undefined} href={href(readerURL(documentId, versionId, { page: item.path, query: "", fragment: "" }))} onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(readerURL(documentId, versionId, { page: item.path, query: "", fragment: "" })); if (filesModal) setFilesOpen(false); }}>{item.path}</a></li>)}</ul>
       <h3>파일</h3><ul>{files.items.filter((item) => !(item.kind === "file" && html(item.path)) && filterMatches(item, filesFilter)).map((item) => <li key={item.path}>{item.kind === "file" ? <button className="link" onClick={() => { setDownload({ versionId, path: item.path }); setFilesOpen(false); }}>{item.path}</button> : <span>{item.path} ({item.kind})</span>}</li>)}</ul>
       {files.issue && <div role="alert"><p>파일 목록 오류: {files.issue}</p><button onClick={() => { if (files.cursor) void more(); else { const own = ++filesGeneration.current; setFiles((old) => ({ ...old, busy: true })); void client.versionFiles(versionId).then((page) => { if (own === filesGeneration.current) setFiles({ items: page.items, cursor: page.next_cursor, busy: false, issue: null }); }).catch((error) => { if (own === filesGeneration.current) setFiles((old) => ({ ...old, busy: false, issue: errorText(error) })); }); } }}>목록 다시 불러오기</button></div>}{files.busy && <p role="status">목록을 불러오는 중…</p>}{files.cursor && <button disabled={files.busy} onClick={() => void more()}>더 불러오기</button>}
     </Sheet>
-    {selection?.bootstrap.renderer_available && selection.location && context !== null && selection.context === context ? <IsolatedViewer key={JSON.stringify([versionId, selection.context, reload])} controller={controller} owner={owner} context={selection.context} documentId={documentId} versionId={versionId} initial={selection.location} restore={selection.restore} initialRegion={routeRegion ?? undefined} reload={reload} personal={personal}
+    {rendererAvailable && selection?.location && context !== null && selection.context === context ? <IsolatedViewer key={JSON.stringify([versionId, selection.context, reload])} controller={controller} logicalRoute={navigation.logicalRoute(documentId, versionId)} owner={owner} context={selection.context} documentId={documentId} versionId={versionId} initial={selection.location} restore={selection.restore} initialRegion={routeRegion ?? undefined} reload={reload} personal={personal}
       onChannelReady={(page) => {
         const route = referenceRoute.current;
         if (!readerChannelReady(page, { versionId: route.versionId, context: route.context ?? "", reload: route.reload })) return;
@@ -625,7 +621,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
             const position = saved?.exists ? (saved.value as PagePositionValue).position : null;
             return { scroll_x: Number(position?.scroll_x) || 0, scroll_y: Number(position?.scroll_y) || 0 };
           },
-          navigate: position => pushReference(url, referenceOwner, position),
+          navigate: position => pushReference(url, referenceOwner, position, navigation),
         });
       }} /></div>}
     </Sheet>

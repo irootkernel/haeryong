@@ -3,6 +3,8 @@
 // origin /api/v1 and the native implementation forwards named operations
 // through a narrow desktop port (TASK-003-05). No Wails import lives here.
 
+import type { HostIdentity } from "./host-contract.d.ts";
+
 export const SUPPORTED_API_VERSION = "1.0";
 export const SESSION_STORAGE_KEY = "haeryong.owner-session.v1";
 
@@ -26,6 +28,9 @@ export interface SessionInfo {
   etag: string;
   scope: CredentialScope;
 }
+
+/** Host authority has no device-session metadata. */
+export type ShellIdentity = SessionInfo | (HostIdentity & Partial<Record<Exclude<keyof SessionInfo, keyof HostIdentity>, never>>);
 
 export interface PairingView {
   pairing_id: string;
@@ -1002,6 +1007,11 @@ export class NetworkError extends Error {
   }
 }
 
+/** A destroyed host mount has no transport for further work. */
+export class HostMountClosedError extends DOMException {
+  constructor() { super("The host mount is closed", "AbortError"); }
+}
+
 /** A response from an earlier credential/generation era; never applied. */
 export class StaleResponseError extends Error {
   constructor() {
@@ -1314,6 +1324,7 @@ export interface HaeryongClient {
   pollPairing(pairingId: string, pollingSecret?: string): Promise<PairingPoll | NativePairingPoll>;
   decidePairing(request: PairingDecisionRequest): Promise<DecisionResult>;
   currentSession(): Promise<SessionInfo>;
+  hostIdentity?(): Promise<HostIdentity>;
   capabilities(): Promise<Capabilities>;
   providerStatus(): Promise<ProviderStatus>;
   listSessions(): Promise<DeviceSession[]>;

@@ -13,8 +13,8 @@ export function RevisitControl({controller,documentId}:{controller:ShellControll
   const [view,setView]=useState<RevisitView|null>(null),[pending,setPending]=useState<Intent|null>(null),[issue,setIssue]=useState(""),[busy,setBusy]=useState(false),[refresh,setRefresh]=useState(0);const life=useRef(0),viewRead=useRef(0);
   const key="haeryong.revisit.v1:"+JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,documentId]);
   const guardFor=()=>{const authority=controller.captureDispatchAuthority(),n=life.current;return()=>{controller.requireVerifiedDispatch(authority);if(n!==life.current)throw Error("이전 Revisit 화면입니다.");};};
-  const journal=async(expected:Intent|null,next:Intent|null)=>{if(!navigator.locks)throw Error("Revisit 저장 잠금을 사용할 수 없습니다.");await navigator.locks.request(key,()=>{if(localStorage.getItem(key)!==(expected?JSON.stringify(expected):null))throw Error("다른 창의 Revisit 요청을 먼저 확인하세요.");if(next)localStorage.setItem(key,JSON.stringify(next));else localStorage.removeItem(key);});setPending(next);};
-  useEffect(()=>{life.current++;setView(null);setIssue("");try{const raw=localStorage.getItem(key);const intent=raw?JSON.parse(raw) as Intent:null;if(intent&&(intent.document!==documentId||typeof intent.key!=="string"||typeof intent.flag!=="boolean"||!intent.condition))throw Error("Revisit 복구 기록을 확인할 수 없습니다.");setPending(intent);}catch(e){setIssue(String(e));}return()=>{life.current++;};},[key,documentId]);
+  const journal=async(expected:Intent|null,next:Intent|null)=>{if(!navigator.locks)throw Error("Revisit 저장 잠금을 사용할 수 없습니다.");const storage=controller.journalStorage;await navigator.locks.request(key,()=>{if(storage.getItem(key)!==(expected?JSON.stringify(expected):null))throw Error("다른 창의 Revisit 요청을 먼저 확인하세요.");if(next)storage.setItem(key,JSON.stringify(next));else storage.removeItem(key);});setPending(next);};
+  useEffect(()=>{life.current++;setView(null);setIssue("");try{const raw=controller.journalStorage.getItem(key);const intent=raw?JSON.parse(raw) as Intent:null;if(intent&&(intent.document!==documentId||typeof intent.key!=="string"||typeof intent.flag!=="boolean"||!intent.condition))throw Error("Revisit 복구 기록을 확인할 수 없습니다.");setPending(intent);}catch(e){setIssue(String(e));}return()=>{life.current++;};},[key,documentId]);
   useEffect(()=>{if(!enabled)return;let active=true;const authority=controller.captureDispatchAuthority(),readGen=controller.readGeneration,n=life.current,viewRun=++viewRead.current;void controller.client.revisitGet(documentId).then(v=>{if(active&&viewRead.current===viewRun&&n===life.current&&controller.isCurrentReadAuthority(authority,readGen)){if(v.document_id!==documentId)throw Error("Revisit 응답 문서가 일치하지 않습니다.");setView(v);}}).catch(e=>{if(active&&viewRead.current===viewRun&&n===life.current&&controller.isCurrentReadAuthority(authority,readGen))setIssue(String(e));});return()=>{active=false;};},[controller,documentId,enabled,refresh,key]);
   useReviewInvalidation(
     controller,
@@ -170,7 +170,7 @@ export function RevisitControl({controller,documentId}:{controller:ShellControll
       try{
         guard();
         setIssue(String(e));
-        const currentRaw=localStorage.getItem(key);
+        const currentRaw=controller.journalStorage.getItem(key);
         const currentIntent=currentRaw?JSON.parse(currentRaw) as Intent:null;
         if(currentIntent&&definitiveNoteRejection(e)){
           await journal(currentIntent,{...currentIntent,rejected:true});

@@ -4,7 +4,7 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 262 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 263 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ This inventory covers 262 other files: all Markdown documents and Python documen
 | `epics/EPIC-011.md` | 26308 | `e7bf9c9dd29e08027197fa87ed71140b341c3cec318f08b38cdcc63d819e88bc` |
 | `epics/EPIC-012.md` | 20549 | `04fe8415aad3dfdbd7f9cf2e2cbc95fa5253c09263bd1d3e1ecb8cd61a5ec62d` |
 | `epics/EPIC-013.md` | 20610 | `8a9095a030ebb67e03a25ba0b86acac4c4cd9344812d7a5de86a8265d2d4da27` |
-| `epics/EPIC-014.md` | 21721 | `7c69d5223479d8be1f4b7afb2998f61abb7aa7fb1e8834182a9065a0bab30065` |
+| `epics/EPIC-014.md` | 21845 | `48861464299b1254c3c8a618db4547e86bcedd5354b659c06134eaf1919f9ba8` |
 | `epics/EPIC-015.md` | 11580 | `2bd11dd6cb8e943f32bb1b894a88c58ff0d1dedc19369de6184ea585307bec2c` |
 | `epics/README.md` | 4924 | `dc9b7cc8b8540927904cd97e9d7c1f98cbf66cdafb539789ae38e217cf1b7971` |
 | `examples/package-example.md` | 12479 | `01bcf8a022d02db4073d019407268b94d55a49e1f1687584704220f54b599e90` |
@@ -160,7 +160,7 @@ This inventory covers 262 other files: all Markdown documents and Python documen
 | `tasks/EPIC-014/TASK-014-01.md` | 5433 | `49a10d07fc3f1e49a75d149d0cffdc284765f52c010ea6f4d2b9ec8bd39df769` |
 | `tasks/EPIC-014/TASK-014-02.md` | 5853 | `b5eaefb484c537cf1b00ee1d6314cd1500bd40ffcffbf500709c9178a7545077` |
 | `tasks/EPIC-014/TASK-014-03.md` | 6483 | `654191004616600d008445ced80d4d0f236f70617d1616b9affb5a9dd0beeadb` |
-| `tasks/EPIC-014/TASK-014-04.md` | 4124 | `1f1e397fcbe25443107134c0995710b108d877a79d8f0db466924d494fb86fe5` |
+| `tasks/EPIC-014/TASK-014-04.md` | 4509 | `7a3dbdb6c2f695b5a0ddef4f3a2b9ad39602ea4fbf21ca0fbb37b056b1078611` |
 | `tasks/EPIC-014/TASK-014-05.md` | 7172 | `b66ae36a3a06e1436f5be1cc287b9d1bc13540ffe0b3de5f711fc2240d0ea26f` |
 | `tasks/EPIC-015/TASK-015-01.md` | 3963 | `5ad9aa083dda5932ee2ebf2bafd346da08c8889d8f39204eeb93f970799d9788` |
 | `tasks/EPIC-015/TASK-015-02.md` | 4676 | `f938c5d88f318a6deeb304f85ccbb7ecbe935c1b322ee32c837e01f2950d8789` |
@@ -185,6 +185,7 @@ This inventory covers 262 other files: all Markdown documents and Python documen
 | `testing/cockpit-renderer.md` | 10499 | `a9ad9166ff029dfe51d66c2dae9a64cc5bb47c22d54b9a284ceb0e73df1f5a6b` |
 | `testing/cockpit-socket-principal.md` | 8146 | `0ee062f9dcf46aaa9c3e8cffefa4804682d0b09b2db4330c17afde427aaaf1be` |
 | `testing/companion-stack-diagram.md` | 17026 | `96ec9b163915916629e4686207c9e5361c1b02bde1e064fe11926976992c7c2a` |
+| `testing/consumable-screens.md` | 10154 | `0135c27bc7306fa5d34df6ee495ef4a198cbc7c3ae3e007e2af4dd717a3b28fd` |
 | `testing/contract-cases.md` | 21971 | `f13f540ec0d7e088c7c8858f14d76af7c8b252ed4c560eb4b36b1868508a3ba1` |
 | `testing/contract-freeze.md` | 20707 | `8de4e1701a044078341ca7285cc54481a2f3218cb0bed7017b6ae601c608385b` |
 | `testing/contract-ui-actions.md` | 14017 | `c51b2a4e509b4e86a353c7f827f45383fbc93e0390e32d10e12a0b13e36db6c2` |

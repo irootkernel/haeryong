@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import type { ShellController } from "../../client/controller.ts";
 import type { ProviderState } from "../../client/types.ts";
 import {
@@ -43,6 +43,7 @@ const RESTART_TIMEOUT_MESSAGE =
   "데몬 재시작이 아직 확인되지 않았습니다. '연결 상태 다시 확인'을 누르거나 데몬 상태를 확인하세요.";
 
 export function ProviderScreen({ controller, initialProbeAllowed }: { controller: ShellController; initialProbeAllowed: boolean }) {
+  const { href, navigate } = useNavigation();
   const verified = controller.state.phase === "verified";
   const isOwner = controller.state.session?.scope.kind === "owner";
   const features = controller.state.capabilities?.features;
@@ -238,7 +239,7 @@ export function ProviderScreen({ controller, initialProbeAllowed }: { controller
   const toggleNeedsConfirmation =
     toggleState.plan?.impact.requires_confirmation === true ||
     toggleState.plan?.impact.controlled_restart_required === true;
-  const navLinks = otherSettingsLinks(features, "/settings/ai");
+  const navLinks = otherSettingsLinks(features, "/settings/ai", controller.hostMode);
 
   const toggleLiveAnnouncement =
     toggleState.phase === "loading"
@@ -412,7 +413,7 @@ export function ProviderScreen({ controller, initialProbeAllowed }: { controller
 
     <nav aria-label="다른 설정" className="form-row">
       {navLinks.map((item) =>
-        <a className="action-link" key={item.path} href={item.path} onClick={event => {
+        <a className="action-link" key={item.path} href={href(item.path)} onClick={event => {
           if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
           event.preventDefault();
           navigate(item.path);

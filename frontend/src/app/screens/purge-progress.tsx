@@ -8,12 +8,12 @@ import {canDismissPurgeJob,dismissPurgeJob,lookupPurgeJobs,purgeJobsKey,purgeJob
 import {useReviewInvalidation} from "./review-refresh.ts";
 const key=(c:ShellController)=>purgeJobsKey(c.state.capabilities?.library_id,c.state.session?.principal_id);
 export function rememberPurgeJob(controller:ShellController,id:string):void {
- rememberPurgeJobId(localStorage,key(controller),id);
+ rememberPurgeJobId(controller.journalStorage,key(controller),id);
 }
 export async function finishLifecycleRequest(controller:ShellController,journalKey:string,intent:LifecycleIntent,result:LifecycleResult,guard:()=>void):Promise<void>{
  if(!navigator.locks)throw Error("수명주기 요청 저장 잠금을 사용할 수 없습니다.");
  // Serialize the shared job bucket as well as the exact per-document journal.
- await navigator.locks.request(key(controller),()=>navigator.locks.request(journalKey,()=>{guard();finishLifecycleJournal(localStorage,journalKey,intent,result,id=>rememberPurgeJob(controller,id));}));
+ await navigator.locks.request(key(controller),()=>navigator.locks.request(journalKey,()=>{guard();finishLifecycleJournal(controller.journalStorage,journalKey,intent,result,id=>rememberPurgeJob(controller,id));}));
 }
 export function PurgeProgress({controller,refresh}:{controller:ShellController;refresh:number}){
  const [snapshot,setSnapshot]=useState<{rows:PurgeJobRow[];authority:ReturnType<ShellController["captureDispatchAuthority"]>}|null>(null),[issue,setIssue]=useState(""),[pending,setPending]=useState<string[]>([]),[retry,setRetry]=useState(0);
@@ -22,7 +22,7 @@ export function PurgeProgress({controller,refresh}:{controller:ShellController;r
  const dismiss=async(row:PurgeJobRow)=>{if(!snapshot)return;const authority=snapshot.authority,storageKey=key(controller);try{
   controller.requireVerifiedDispatch(authority);
   if(!navigator.locks)throw Error("삭제 작업 저장 잠금을 사용할 수 없습니다.");
-  await navigator.locks.request(storageKey,()=>{controller.requireVerifiedDispatch(authority);if(!mounted.current)throw Error("이전 삭제 작업 화면입니다.");dismissPurgeJob(localStorage,storageKey,row);});
+  await navigator.locks.request(storageKey,()=>{controller.requireVerifiedDispatch(authority);if(!mounted.current)throw Error("이전 삭제 작업 화면입니다.");dismissPurgeJob(controller.journalStorage,storageKey,row);});
   if(mounted.current)setRetry(n=>n+1);
  }catch(e){if(mounted.current)setIssue(String(e));}};
  const runLoad=useCallback(async(passive:boolean,resync=false,expectedReadGen?:number):Promise<void>=>{
@@ -41,7 +41,7 @@ export function PurgeProgress({controller,refresh}:{controller:ShellController;r
    const library=controller.state.capabilities?.library_id,owner=controller.state.session?.principal_id;
    if(!library||!owner)return;
    const unresolved:string[]=[];let failedReads=false;
-   for(const row of pendingLifecycleJournals(localStorage,library,owner)){
+   for(const row of pendingLifecycleJournals(controller.journalStorage,library,owner)){
     try{
      const receipt=await reader.operation(row.intent.body.plan_id);
      if(!canAdopt())return;
@@ -53,9 +53,9 @@ export function PurgeProgress({controller,refresh}:{controller:ShellController;r
    }
    if(!canAdopt())return;
    setPending(unresolved);
-   const rows=await lookupPurgeJobs(reader,rememberedPurgeJobs(localStorage,key(controller)));
+   const rows=await lookupPurgeJobs(reader,rememberedPurgeJobs(controller.journalStorage,key(controller)));
    if(!canAdopt())return;
-   const current=rememberedPurgeJobs(localStorage,key(controller)),visible=rows.filter(row=>current.includes(row.id));
+   const current=rememberedPurgeJobs(controller.journalStorage,key(controller)),visible=rows.filter(row=>current.includes(row.id));
    setSnapshot({rows:visible,authority});setIssue("");
    if(resync&&(failedReads||visible.some(row=>row.kind==="retry"))){
     throw Error("영구 삭제 또는 수명주기 작업 상태를 아직 확인하지 못했습니다.");

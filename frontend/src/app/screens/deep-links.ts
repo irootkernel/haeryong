@@ -1,5 +1,7 @@
 import type { ConfigurationView } from "../../client/types.ts";
 import { safeReturn } from "../routes.ts";
+import { browserNavigation } from "../navigation.ts";
+import type { Navigation } from "../navigation.ts";
 import { referringPage, type ReaderPosition } from "./reader-navigation.ts";
 
 /** Only the authenticated configuration/attachment chooses the transport base. */
@@ -13,19 +15,18 @@ export function copiedLink(configuration: ConfigurationView, publicOrigin: strin
   if (safeReturn(route) !== route) throw Error("복사할 읽기 경로가 올바르지 않습니다.");
   return { url: parsed.origin + route, localOnly: !remote };
 }
-export function openVersions(documentId: string, versionId: string, owner: string, position: ReaderPosition, sourceURL = location.pathname + location.search + location.hash): void {
-  const source = referringPage({ owner, url: sourceURL, context: history.state?.haeryongReaderContext, position }, owner);
+export function openVersions(documentId: string, versionId: string, owner: string, position: ReaderPosition, sourceURL = location.pathname + location.search + location.hash, navigation: Navigation = browserNavigation): void {
+  const source = referringPage({ owner, url: sourceURL, context: history.state?.haeryongReaderContext, position }, owner, navigation);
   if (!source) throw Error("읽기 복귀 문맥을 확인하지 못했습니다.");
-  history.replaceState({ ...history.state, haeryongReaderPosition: source }, "", source.url);
-  history.pushState({ haeryongReaderContext: crypto.randomUUID(), haeryongVersionsReturn: { source, referenceReturn: history.state?.haeryongReferenceReturn } }, "", `/documents/${documentId}/versions?${new URLSearchParams({ from_version: versionId })}`);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  navigation.replace(source.url, { ...history.state, haeryongReaderPosition: source }, false);
+  const url = navigation.href(`/documents/${documentId}/versions?${new URLSearchParams({ from_version: versionId })}`);
+  navigation.push(url, { haeryongReaderContext: crypto.randomUUID(), haeryongVersionsReturn: { source, referenceReturn: history.state?.haeryongReferenceReturn } });
 }
-export function returnFromVersions(owner: string): boolean {
+export function returnFromVersions(owner: string, navigation: Navigation = browserNavigation): boolean {
   const value = history.state?.haeryongVersionsReturn;
-  const source = referringPage(value?.source, owner);
+  const source = referringPage(value?.source, owner, navigation);
   if (!source) return false;
-  history.pushState({ haeryongReaderContext: source.context, haeryongReaderPosition: source, haeryongReferenceReturn: referringPage(value.referenceReturn, owner), haeryongVersionsFocus: true }, "", source.url);
-  window.dispatchEvent(new PopStateEvent("popstate"));
+  navigation.push(source.url, { haeryongReaderContext: source.context, haeryongReaderPosition: source, haeryongReferenceReturn: referringPage(value.referenceReturn, owner, navigation), haeryongVersionsFocus: true });
   return true;
 }
 

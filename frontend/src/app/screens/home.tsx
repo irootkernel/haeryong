@@ -6,12 +6,13 @@ import {accumulateDocuments,homeSectionsUnavailable} from "./library-data.ts";
 import {homeSectionGuidance} from "./viewer-visibility.ts";
 import {reviewTarget} from "./review-summary.ts";
 import {useReviewInvalidation} from "./review-refresh.ts";
-import {navigate} from "../router.tsx";
+import {useNavigation} from "../router.tsx";
 import {pinnedReaderURL} from "../routes.ts";
 
 type HomeKind=ReviewFilter|"revisit";
 const STATE_LABELS={unreviewed:"미검토",reviewing:"검토 중",reviewed:"검토 완료"};
 function HomeSection({controller,kind,title}:{controller:ShellController;kind:HomeKind;title:string}){
+  const { href } = useNavigation();
   const [rows,setRows]=useState<DocumentView[]>([]);
   const [cursor,setCursor]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
@@ -101,7 +102,7 @@ function HomeSection({controller,kind,title}:{controller:ShellController;kind:Ho
     <ul>{rows.map(row=>{
       const version=kind==="revisit"?row.latest_version_id:reviewTarget(row,kind);
       return <li key={row.document_id}>
-        {version?<a href={pinnedReaderURL(row.document_id,version)}>{row.title}</a>:row.title}
+        {version?<a href={href(pinnedReaderURL(row.document_id,version))}>{row.title}</a>:row.title}
         <p>{kind==="reviewing"?"검토 중인 버전":kind==="revisit"?"다시 볼 문서 · 최신 버전":"검토한 이후 업데이트됨 · 최신 버전"} · 최신 버전의 내 검토: {row.review_state?STATE_LABELS[row.review_state]:"확인 불가"}</p>
         <p className="hint">{homeSectionGuidance(controller.state.capabilities?.features)}</p>
       </li>;
@@ -112,10 +113,11 @@ function HomeSection({controller,kind,title}:{controller:ShellController;kind:Ho
 }
 
 export function HomeScreen({controller}:{controller:ShellController}){
+  const { navigate } = useNavigation();
   const state=controller.state;
   return <section className="panel">
     <h1>홈</h1>
-    <p className="hint" data-testid="home-session">{state.session?`${state.session.device_label}로 연결됨 · 라이브러리 ${state.capabilities?.library_id??""}`:"연결 정보를 확인하는 중입니다."}</p>
+    <p className="hint" data-testid="home-session">{controller.hostMode ? "호스트에서 연결됨" : state.session?`${state.session.device_label}로 연결됨 · 라이브러리 ${state.capabilities?.library_id??""}`:"연결 정보를 확인하는 중입니다."}</p>
     <HomeSection controller={controller} kind="reviewing" title="검토 이어가기"/>
     <HomeSection controller={controller} kind="updated_since_review" title="검토한 이후 업데이트됨"/>
     <HomeSection controller={controller} kind="revisit" title="다시 볼 문서"/>

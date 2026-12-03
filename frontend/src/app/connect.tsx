@@ -451,7 +451,7 @@ function DegradedTools({ state }: { state: ShellState }) {
       </div>
       {state.session && (
         <p className="hint">
-          {CONNECT_COPY.lastConfirmed}: {state.session.device_label} ({state.session.session_id.slice(0, 8)})
+          {CONNECT_COPY.lastConfirmed}: {state.session.device_label} ({state.session.session_id?.slice(0, 8)})
         </p>
       )}
       {(state.pendingDecision || state.pendingRevokes.length > 0) && (
@@ -655,7 +655,7 @@ function OwnerTools({ controller, state }: { controller: ShellController; state:
     <div>
       <h2>{CONNECT_COPY.ownerHeading}</h2>
       <p className="hint">
-        {state.session?.device_label} · 세션 <span className="muted-code">{state.session?.session_id.slice(0, 8)}</span> ·
+        {state.session?.device_label} · 세션 <span className="muted-code">{state.session?.session_id?.slice(0, 8)}</span> ·
         서재 <span className="muted-code">{state.capabilities?.library_id.slice(0, 8)}</span>
       </p>
       <div className="form-row">

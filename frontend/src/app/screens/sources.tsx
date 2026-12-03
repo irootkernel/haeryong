@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ShellController } from "../../client/controller.ts";
 import {StaleResponseError} from "../../client/types.ts";
 import type { ProjectSourceView, ProjectView, SourceMapping } from "../../client/types.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { featureEnabled } from "./library-data.ts";
 import { useReviewInvalidation } from "./review-refresh.ts";
 import { ProjectRegistrationFlow, SourceConfigurationFlow, sourceConfirmation, sourcesForPreview } from "./source-configuration.ts";
@@ -17,6 +17,7 @@ async function collect<T>(read: (cursor?: string) => Promise<{ items: T[]; next_
 }
 
 export function ProjectsScreen({ controller }: { controller: ShellController }) {
+  const { navigate } = useNavigation();
   const reads=useRef(0),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;reads.current++;};},[]);
   const [projects, setProjects] = useState<ProjectView[]>([]);
@@ -70,6 +71,7 @@ export function ProjectsScreen({ controller }: { controller: ShellController }) 
 }
 
 export function SourcesScreen({ controller, projectId }: { controller: ShellController; projectId: string }) {
+  const { navigate } = useNavigation();
   const reads=useRef(0),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;reads.current++;};},[]);
   const [rows, setRows] = useState<ProjectSourceView[]>([]);
@@ -119,6 +121,7 @@ export function SourcesScreen({ controller, projectId }: { controller: ShellCont
 const emptySource = (): SourceMapping => ({ source_id: crypto.randomUUID(), kind: "git", root_path: "", repo_id: null, retention_mode: "reference_only", provider_ids: [] });
 
 export function SourceSettings({ controller, projectId }: { controller: ShellController; projectId: string }) {
+  const { navigate } = useNavigation();
   const [flow] = useState(() => new SourceConfigurationFlow(controller.client, projectId, controller));
   const [state, setState] = useState(flow.snapshot);
   const [sources, setSources] = useState<SourceMapping[]>([]);

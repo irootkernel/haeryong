@@ -9,7 +9,7 @@ import { ApiError, StaleResponseError } from "../../client/types.ts";
 import { PendingSourceWriteError, reconcileSourceWrite } from "../../client/source-operations.ts";
 import { resolveWriteIntent } from "../../client/source-write-intents.ts";
 import type { ConfigurationIntent } from "../../client/source-write-intents.ts";
-import { navigate } from "../router.tsx";
+import { useNavigation } from "../router.tsx";
 import { useReviewInvalidation } from "./review-refresh.ts";
 import { otherSettingsLinks } from "./viewer-visibility.ts";
 import {
@@ -55,6 +55,7 @@ export function ActionPolicySettings({
   controller: ShellController;
   projectId?: string;
 }) {
+  const { href, navigate } = useNavigation();
   const [view, setView] = useState<ConfigurationView | null>(null);
   const [draft, setDraft] = useState<ActionPolicyDraft | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -965,11 +966,11 @@ export function ActionPolicySettings({
       )}
 
       <nav aria-label="다른 설정" className="form-row">
-        {otherSettingsLinks(controller.state.capabilities?.features, "/settings/maintenance").map((item) => (
+        {otherSettingsLinks(controller.state.capabilities?.features, "/settings/maintenance", controller.hostMode).map((item) => (
           <a
             className="action-link"
             key={item.path}
-            href={item.path}
+            href={href(item.path)}
             onClick={(event) => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();

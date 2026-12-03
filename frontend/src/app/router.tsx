@@ -1,20 +1,14 @@
 // React history subscription over the shared canonical route registry.
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { readerContext } from "./reader-context.ts";
 import { parseRoute } from "./routes.ts";
-import type { ShellRoute } from "./routes.ts";
+import { browserNavigation } from "./navigation.ts";
+import type { Navigation, RouteState } from "./navigation.ts";
 export { parseRoute, safeReturn } from "./routes.ts";
 export type { ScreenId, ShellRoute } from "./routes.ts";
 
-export function navigate(to: string): void {
-  history.pushState({ haeryongReaderContext: crypto.randomUUID() }, "", to);
-  window.dispatchEvent(new PopStateEvent("popstate"));
-}
-
-export interface RouteState {
-  url: string;
-  route: ShellRoute | null;
-}
+export { navigate } from "./navigation.ts";
+export type { RouteState } from "./navigation.ts";
 
 export function useShellRoute(): RouteState {
   const [state, setState] = useState<RouteState>(() => ({
@@ -54,3 +48,6 @@ export function useShellRoute(): RouteState {
   }, []);
   return state;
 }
+
+export const NavigationContext = createContext<Navigation>(browserNavigation);
+export function useNavigation(): Navigation { return useContext(NavigationContext); }

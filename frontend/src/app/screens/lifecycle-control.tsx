@@ -24,8 +24,8 @@ export function LifecycleControl({controller,documentId,lifecycle,onChanged}:{co
  const enabled=controller.state.capabilities?.features.lifecycle===true&&controller.state.session?.scope.kind==="owner";
  const storageKey=lifecycleJournalKey(controller.state.capabilities?.library_id,controller.state.session?.principal_id,documentId);
  const generation=controller.state.capabilities?.runtime_generation??"";
- const persist=async(expected:LifecycleIntent|null,value:LifecycleIntent|null)=>{if(!navigator.locks)throw Error("수명주기 요청 저장 잠금을 사용할 수 없습니다.");await navigator.locks.request(storageKey,()=>updateLifecycleJournal(localStorage,storageKey,expected,value));setIntent(value);};
- useEffect(()=>{try{const raw=localStorage.getItem(storageKey);if(raw){const saved=JSON.parse(raw) as LifecycleIntent;if(typeof saved.body?.plan_id!=="string"||saved.body.confirmed!==true||!Number.isInteger(saved.body.expected_revision)||typeof saved.generation!=="string")throw Error("수명주기 요청 복구 기록을 확인할 수 없습니다.");setIntent(saved);setAction(saved.operation);setOpen(true);}}catch(e){setIssue(String(e));}},[storageKey]);
+ const persist=async(expected:LifecycleIntent|null,value:LifecycleIntent|null)=>{if(!navigator.locks)throw Error("수명주기 요청 저장 잠금을 사용할 수 없습니다.");const storage=controller.journalStorage;await navigator.locks.request(storageKey,()=>updateLifecycleJournal(storage,storageKey,expected,value));setIntent(value);};
+ useEffect(()=>{try{const raw=controller.journalStorage.getItem(storageKey);if(raw){const saved=JSON.parse(raw) as LifecycleIntent;if(typeof saved.body?.plan_id!=="string"||saved.body.confirmed!==true||!Number.isInteger(saved.body.expected_revision)||typeof saved.generation!=="string")throw Error("수명주기 요청 복구 기록을 확인할 수 없습니다.");setIntent(saved);setAction(saved.operation);setOpen(true);}}catch(e){setIssue(String(e));}},[storageKey]);
  const guardFor=()=>{const authority=controller.captureDispatchAuthority();return()=>{controller.requireVerifiedDispatch(authority);if(!active.current)throw Error("이전 수명주기 화면입니다.");};};
  const prepare=async(next:LifecycleAction)=>{
   const guard=guardFor();setAction(next);setOpen(true);setIssue("");setBusy(true);setPlan(null);
