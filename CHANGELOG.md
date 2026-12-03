@@ -4,8 +4,7 @@
 
 ### Added
 
-- Record bounded Aquarium context refs on imports, published versions and jobs. Expose exact document and job filters, local Git refs and capability-gated admission.
-
+- Add the offline Gul cockpit service profile (EPIC-014): owner-only Unix domain socket listener, cockpit principal and discovery routes (`/aquarium/v1/describe`, `/aquarium/v1/operations`), classified operation manifest with static error table and `unlisted: deny` remote response-sensitivity rules, renderer shell-origin registry (`content_origins` and `principal-ended` close), host client transport seam with reproducible consumable screen/viewer build `1.0.0` (`frontend/consumable/`), and bounded correlation `context_refs` on imports, versions and jobs with exact document/job filters, local §7.3 Git refs and capability-gated admission while keeping the trusted web UI, Browser Connect pairing, CLI and frozen Companion intact.
 - Declare the optional `stack-diagram` (`caru-ini/stack-diagram`, `skills/stack-diagram`) authoring-host companion skill in `compatibility.json` (`companion_skills` under `haeryong-macos-distribution/v1`) without bundling external skill files or modifying `~/.agents/skills/` or `~/.claude/skills/`.
 
 ### Changed

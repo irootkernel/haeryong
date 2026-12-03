@@ -2,7 +2,7 @@
 id: "EPIC-014"
 type: "epic"
 title: "Cockpit service profile for Gul"
-status: "in_progress"
+status: "done"
 depends_on: ["EPIC-013"]
 completion_requires: ["TASK-014-01","TASK-014-02","TASK-014-03","TASK-014-04","TASK-014-05"]
 ---
@@ -22,17 +22,18 @@ This Epic is additive. The trusted web UI on the management listener, Browser
 Connect pairing, the CLI, the owned skill and the Companion keep working
 unchanged. [EPIC-015](EPIC-015.md) owns their later retirement.
 
-TASK-014-01 through TASK-014-05 are complete under delegated member acceptance
+TASK-014-01 through TASK-014-05 are complete (`7491800`, `ec4b233`, `6d302d2`,
+`4bab904`, `93391df`), delivering the complete offline Gul cockpit service profile
 (contracts, ADR-010, operation manifest, owner-only Unix socket listener,
 cockpit principal, discovery routes, SQLite rev 30 client-context audit and
 rev 31 `context_refs` storage, renderer shell-origin registry, `content_origins`
 publication, principal-ended close, host client transport seam, reproducible
 consumable screen/viewer build `1.0.0` at `frontend/consumable/`, pure-Go §7.3
 Git/path ref derivation, exact-match context-ref filters, owned skill `1.4.0`,
-and the assembled offline Epic gate record). Independent Epic integration
-validation and Master's overall acceptance remain required to close `EPIC-014`
-and pin the final Gul Gate K2 producer commit revision. AI remains off by
-default.
+and the assembled offline Epic gate and Gul Gate K2 producer delivery record).
+This closeout is completed under actual Master overall acceptance on 2026-12-03; AI remains off
+by default and the shared [execution dossier](../todo/TODO-EPIC-014-gul-cockpit.md)
+is retained for [EPIC-015](EPIC-015.md).
 
 ## Detailed SOT
 
@@ -406,3 +407,18 @@ their own scoped authorization at execution time. Gul's repository owns its
 implementation, schedule and the shared specification; this Epic owns only what
 Haeryong provides. Physical second-device and mobile qualification remain
 outside this Epic.
+
+## Canonical Outcomes
+
+- **Member commits (`fd7823b..93391df`)**:
+  - [TASK-014-01](../tasks/EPIC-014/TASK-014-01.md) (`74918007261869b7d07c3f8d1a468ba096298783`): contracts, ADR-010, operation manifest (`cost: "provider"`, `requires: "features.ai"`, static `errors[]`), and `response-sensitivity.json` (`unlisted: deny`).
+  - [TASK-014-02](../tasks/EPIC-014/TASK-014-02.md) (`ec4b23361134305d4b819a00d88fdd50f9db8b91`): owner-only Unix socket listener, cockpit principal, `/aquarium/v1/describe` and `/aquarium/v1/operations`, joint receipt namespace, and SQLite rev 30 client-context audit.
+  - [TASK-014-03](../tasks/EPIC-014/TASK-014-03.md) (`6d302d2fcede314998305dbbcfda9a28f430df4a`): renderer shell-origin registry, `content_origins` publication, origin ledger, and `principal-ended` close.
+  - [TASK-014-04](../tasks/EPIC-014/TASK-014-04.md) (`4bab904f6b8634a73201867157b8a30308bc5b3f`): `HostHaeryongClient` seam and reproducible consumable screen/viewer build `1.0.0` at `frontend/consumable/`.
+  - [TASK-014-05](../tasks/EPIC-014/TASK-014-05.md) (`93391dff79d65f6f696c8c6758d0d7abbe864d09`): SQLite rev 31 `context_refs`, bounded explicit/ambient merge, daemon/child env scrubbing, pure-Go §7.3 Git/path ref derivation, exact-match filters, owned skill `1.4.0`, and the assembled offline gate.
+- **Gul Gate K2 producer delivery** (independently reproduced from `93391dff79d65f6f696c8c6758d0d7abbe864d09`, recorded in [epic-014-cockpit-gate.md](../testing/epic-014-cockpit-gate.md#gul-gate-k2-producer-delivery)):
+  - Haeryong Git revision: `93391dff79d65f6f696c8c6758d0d7abbe864d09`
+  - R1-19 machine contract digest (`tests/contracts/schema.json`): `sha256:d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f`
+  - Operation manifest & static error table digest (`tests/contracts/operation-manifest.json`): `sha256:cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c`
+  - Consumable screen & viewer build: `frontend/consumable/`, version `1.0.0`, `build_sha256` `sha256:c299906fed2f448ed40a9fbd5bdfc72de2d1f58e35a22b815caf55327fca5a03`, `interface_sha256` `sha256:3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736`
+- **Retained boundaries**: Trusted web UI, Browser Connect pairing, CLI, owned skill `1.4.0` and frozen Companion remain additive and regression-free; AI remains off by default; Node-free canonical gates remain preserved; actual Gul observation remains outside `EPIC-014` under [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md); and [TODO-EPIC-014-gul-cockpit.md](../todo/TODO-EPIC-014-gul-cockpit.md) is retained for [EPIC-015](EPIC-015.md).
