@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,6 +45,7 @@ func callerCheckout(ctx context.Context) (string, error) {
 	}
 	command := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel")
 	command.Dir = cwd
+	command.Env = contextrefs.WithoutEnv(command.Environ())
 	output, e := command.Output()
 	if e == nil {
 		cwd = strings.TrimSpace(string(output))
@@ -56,6 +58,7 @@ func callerCheckout(ctx context.Context) (string, error) {
 		// storage variants) before considering a standalone directory.
 		discovery := exec.CommandContext(ctx, "git", "rev-parse", "--absolute-git-dir")
 		discovery.Dir = cwd
+		discovery.Env = contextrefs.WithoutEnv(discovery.Environ())
 		if discovery.Run() == nil {
 			return "", invalid("caller checkout cannot be established")
 		}
@@ -85,6 +88,7 @@ func callerCheckout(ctx context.Context) (string, error) {
 		// nonrepository: validate the effective config without parsing stderr.
 		config := exec.CommandContext(ctx, "git", "config", "--list", "--null")
 		config.Dir = cwd
+		config.Env = contextrefs.WithoutEnv(config.Environ())
 		if config.Run() != nil {
 			return "", invalid("caller checkout cannot be established")
 		}
@@ -256,6 +260,15 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 		if e = json.Unmarshal(journal.FinalBody, &original); e != nil {
 			return e
 		}
+		switch original.Request.Action {
+		case "submit":
+			original.Request.ContextRefs, e = gateContextRefs(ctx, api, original.Request.ContextRefs, journal.ContextRefsAmbientOnly)
+		case "generate":
+			original.Generation, e = gateContextBody(ctx, api, original.Generation, journal.ContextRefsAmbientOnly)
+		}
+		if e != nil {
+			return e
+		}
 		raw, e := localcontrol.AuthoringCall(ctx, p, id, credential.Token, key, original)
 		if e != nil {
 			return e
@@ -294,9 +307,19 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 		invocation.Request.Precondition = &saved.Precondition
 		invocation.Request.WorkID = saved.WorkID
 	}
+	var ambientOnly bool
 	if in.Action == "submit" {
 		if invocation.Request.Precondition == nil {
 			return invalid("submit requires --input saved-open.json")
+		}
+		refs, ambient, e := cliContextRefs(ctx, nil)
+		if e != nil {
+			return e
+		}
+		ambientOnly = ambient
+		refs, e = gateContextRefs(ctx, api, refs, ambientOnly)
+		if e != nil {
+			return e
 		}
 		show := invocation
 		show.Request.Action = "show"
@@ -312,6 +335,7 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 		if e != nil {
 			return invalid("issued working tree unavailable")
 		}
+		invocation.Request.ContextRefs = refs
 		invocation.Request.SubmittedDigest = digest
 	}
 	if in.Action == "generate" {
@@ -319,14 +343,17 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 		if e != nil {
 			return invalid("readable generation request file required")
 		}
-		invocation.Generation = raw
+		invocation.Generation, ambientOnly, e = prepareContextBody(ctx, api, raw)
+		if e != nil {
+			return e
+		}
 	}
 	if in.Action != "show" {
 		raw, e := json.Marshal(invocation)
 		if e != nil {
 			return e
 		}
-		journal = transfer.Journal{OperationID: key, Purpose: "mutation", Identity: identity, Method: "POST", Target: "/local/v1/authoring", FinalBody: raw, Phase: "dispatch", Authoring: &transfer.AuthoringLaunch{Selectors: selectors}}
+		journal = transfer.Journal{OperationID: key, ContextRefsAmbientOnly: ambientOnly, Purpose: "mutation", Identity: identity, Method: "POST", Target: "/local/v1/authoring", FinalBody: raw, Phase: "dispatch", Authoring: &transfer.AuthoringLaunch{Selectors: selectors}}
 		if e = state.Save(journal); e != nil {
 			return e
 		}

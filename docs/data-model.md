@@ -977,3 +977,13 @@ rows. Coherent full backups include the table and protected restore retains
 it; scoped exports omit it. Revision 30 adds the table and index to the live
 revision 29 profile with the normal pre-migration snapshot and failure
 rollback protocol.
+
+## Correlation attribution (TASK-014-05, schema revision 31)
+
+`import_intents`, `document_versions` and `jobs` hold a JSON array in the
+`context_refs` column, with `NOT NULL DEFAULT '[]'`. Existing records acquire
+empty arrays without rewriting content identity, job scope or operation
+receipts. Draft refs live with the same candidate revision in `drafts.value`
+and `draft_history`. Source and render context objects retain their own schemas.
+Backup preserves ordered arrays in the frozen database. Export metadata
+includes the elected versions' arrays via `export-index.json`.

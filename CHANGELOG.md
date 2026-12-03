@@ -4,11 +4,13 @@
 
 ### Added
 
+- Record bounded Aquarium context refs on imports, published versions and jobs. Expose exact document and job filters, local Git refs and capability-gated admission.
+
 - Declare the optional `stack-diagram` (`caru-ini/stack-diagram`, `skills/stack-diagram`) authoring-host companion skill in `compatibility.json` (`companion_skills` under `haeryong-macos-distribution/v1`) without bundling external skill files or modifying `~/.agents/skills/` or `~/.claude/skills/`.
 
 ### Changed
 
-- Upgrade the bundled `use-haeryong` skill to v1.3.0 (`metadata.companion_skills: "stack-diagram"`) with guidance for self-contained HTML architecture diagrams, evidence labels, and graceful fallback while keeping historical `1.0.0` job continuation intact.
+- Upgrade the bundled `use-haeryong` skill to v1.4.0 (`metadata.companion_skills: "stack-diagram"`) with context-ref guidance and the existing self-contained architecture diagram workflow. Previously admitted jobs retain their pinned skill bytes.
 
 ## v0.1.0 - 2026-11-28
 

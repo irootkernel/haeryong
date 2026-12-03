@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 
 	"haeryong.local/haeryong/internal/application/referencecodec"
@@ -67,7 +68,7 @@ func copyShape(raw []byte, t reflect.Type) error {
 				name = f.Name
 			}
 			fields[name] = f
-			if !strings.Contains(f.Tag.Get("json"), ",omitempty") {
+			if !slices.Contains(tag[1:], "omitempty") && !slices.Contains(tag[1:], "omitzero") {
 				required[name] = true
 			}
 		}

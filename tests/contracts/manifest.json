@@ -61,18 +61,18 @@
     },
     {
       "path": "tests/contracts/contract.py",
-      "bytes": 53640,
-      "sha256": "d90877cda36fcff75d6724a1774c79d8c4b37e96fba902890050b13f1ddf890b"
+      "bytes": 54232,
+      "sha256": "19a0dec5d245a8ae42e83a91bde61593227c0e786e169e9bd39cebd39ba66099"
     },
     {
       "path": "tests/contracts/operation-manifest.json",
-      "bytes": 71799,
-      "sha256": "f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809"
+      "bytes": 72079,
+      "sha256": "cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c"
     },
     {
       "path": "tests/contracts/response-sensitivity.json",
-      "bytes": 34237,
-      "sha256": "7f9af552220102cef914fb0c393eb5e7b09d0e454e10e517b68c7ab6ce357592"
+      "bytes": 34382,
+      "sha256": "6d0a1bb716a40152ec3dca816e91cd6260c1a971b7ecfd624b170b82ee1e0a6c"
     },
     {
       "path": "tests/contracts/run.py",
@@ -81,8 +81,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 283024,
-      "sha256": "45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0"
+      "bytes": 288194,
+      "sha256": "d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",
@@ -101,8 +101,8 @@
     },
     {
       "path": "tests/contracts/test_cockpit_contract.py",
-      "bytes": 25316,
-      "sha256": "c49e0853110b2bdec6c6a84b1c9d35cb840a90f16f6109a49b3fc63805d7cb5c"
+      "bytes": 27493,
+      "sha256": "8959ead5a84921946a116e7d3344de70afa3928f72bfd091d9ead35d0f9df2bd"
     },
     {
       "path": "tests/contracts/test_contracts.py",

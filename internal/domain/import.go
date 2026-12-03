@@ -1,6 +1,9 @@
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
+)
 
 // BodyReference names complete sealed request bytes. The handle remains bound
 // to its operation/action target; content digest and size define byte identity.
@@ -19,6 +22,7 @@ type UploadEntry struct {
 	Hash                           string
 }
 type ImportIntent struct {
+	ContextRefs                                                                                                                                        contextrefs.Refs `json:"-"`
 	DocumentPurpose, ProjectNameSnapshot                                                                                                               string
 	ExplanationReferences                                                                                                                              []GenerationReference `json:",omitempty"`
 	JobID, PrincipalID, UploadID, ContentSetID, PayloadSHA, MetadataHash, ProjectID, DocumentID, VersionID, BaseVersionID, Title, CreatedAt, AuthEpoch string

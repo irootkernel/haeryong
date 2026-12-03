@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -275,7 +276,7 @@ func (job launchdProfile) read(ctx context.Context) (*launchAgent, error) {
 		return nil, invalidLaunchAgent()
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(contextrefs.WithoutEnv(os.Environ()), "LC_ALL=C")
 	cmd.Stdin = f
 	data, err := cmd.Output()
 	if err != nil {
@@ -341,7 +342,7 @@ func (e launchctlError) Unwrap() error { return e.err }
 
 func launchctl(ctx context.Context, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "/bin/launchctl", args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.Env = append(contextrefs.WithoutEnv(os.Environ()), "LC_ALL=C")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var exit *exec.ExitError
@@ -473,6 +474,7 @@ func writeLaunchAgent(ctx context.Context, path string, agent launchAgent) error
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "-")
+	cmd.Env = contextrefs.WithoutEnv(cmd.Environ())
 	cmd.Stdin = bytes.NewReader(data)
 	xml, err := cmd.Output()
 	if err != nil {

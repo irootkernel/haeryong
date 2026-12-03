@@ -14,7 +14,9 @@ func CopySelectionPage(ctx context.Context, path, id, after string) ([]domain.Co
 		return nil, e
 	}
 	defer db.Close()
-	rows, e := db.QueryContext(ctx, `SELECT document_id,version_id,content_set_id,payload_sha,manifest_sha,metadata_sha FROM copy_versions WHERE set_id=? AND version_id>? ORDER BY version_id LIMIT 64`, id, after)
+	rows, e := db.QueryContext(ctx, `SELECT c.document_id,c.version_id,c.content_set_id,c.payload_sha,c.manifest_sha,c.metadata_sha,v.context_refs
+		FROM copy_versions c JOIN document_versions v ON v.version_id=c.version_id
+		WHERE c.set_id=? AND c.version_id>? ORDER BY c.version_id LIMIT 64`, id, after)
 	if e != nil {
 		return nil, e
 	}
@@ -22,7 +24,7 @@ func CopySelectionPage(ctx context.Context, path, id, after string) ([]domain.Co
 	out := []domain.CopyVersion{}
 	for rows.Next() {
 		var v domain.CopyVersion
-		if e = rows.Scan(&v.DocumentID, &v.VersionID, &v.ContentSetID, &v.PayloadSHA, &v.ManifestSHA, &v.MetadataSHA); e != nil {
+		if e = rows.Scan(&v.DocumentID, &v.VersionID, &v.ContentSetID, &v.PayloadSHA, &v.ManifestSHA, &v.MetadataSHA, &v.ContextRefs); e != nil {
 			return nil, e
 		}
 		out = append(out, v)

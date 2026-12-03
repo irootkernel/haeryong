@@ -32,33 +32,22 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 			return invalid("strong predecessor draft If-Match required")
 		}
 	}
-	selected, state, e := selectedClient(ctx, opt)
-	if e != nil {
-		return e
-	}
-	identity, e := selected.Identity(ctx)
-	if e != nil {
-		return productError(e)
-	}
 	path, e := filepath.Abs(opt.flags["request-file"])
 	if e != nil {
 		return e
 	}
 	intent := clientstate.CommandIntent{Method: "POST", Target: target, SourcePath: path, ProjectID: opt.flags["project"], ExpectedRevision: explicit}
-	key := opt.flags["operation-id"]
-	if key == "" {
-		key, e = service.NewID()
-		if e != nil {
-			return e
-		}
-		key, e = state.UseCommandPending(ctx, identity, intent, key)
-		if e != nil {
-			return e
-		}
+	var request generation.Request
+	prepare := func(state *clientstate.Store, identity transfer.Identity) error {
+		var err error
+		request, err = readGenerationRequest(ctx, state, identity, path, opt.flags["project"])
+		return err
 	}
-	if !operationID.MatchString(key) {
-		return invalid("canonical operation ID required")
+	launch, e := prepareRequestFileLaunch(ctx, opt, intent, prepare)
+	if e != nil {
+		return e
 	}
+	selected, state, identity, key := launch.api, launch.state, launch.identity, launch.key
 	defer func() {
 		var recorded *recordedCommandError
 		if resultErr != nil && !errors.As(resultErr, &recorded) {
@@ -75,7 +64,13 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	// Release only after the complete frozen preparation journal has been saved.
 	j, e := state.Load(key)
 	if errors.Is(e, domain.ErrNotFound) {
-		j, e = captureGenerationRequest(ctx, selected, state, identity, path, opt.flags["project"], key, target, explicit)
+		e = nil
+		if !request.DocumentPresent {
+			e = prepare(state, identity)
+		}
+		if e == nil {
+			j, e = captureGenerationRequest(ctx, selected, state, identity, request, path, opt.flags["project"], key, target, explicit)
+		}
 	} else if e == nil {
 		if j.Purpose != "generation" || j.Target != target || explicit != "" && j.Preconditions["If-Match"] != explicit || j.Generation == nil || j.Generation.SourcePath != path || j.Generation.ExplicitProject != opt.flags["project"] || j.Generation.Launcher.LibraryID != identity.LibraryID || (j.Generation.Launcher.PrincipalID != identity.PrincipalID && j.Identity.PrincipalID != identity.PrincipalID) {
 			e = transfer.ErrIntent
@@ -84,6 +79,12 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	if e != nil {
 		_ = release()
 		return productError(e)
+	}
+	if j.FinalBody == nil {
+		if _, e = gateContextBody(ctx, selected, j.Generation.Request, j.ContextRefsAmbientOnly); e != nil {
+			_ = release()
+			return e
+		}
 	}
 	api, e := generationDispatchClient(ctx, opt, selected, state, &j)
 	if e != nil {
@@ -154,7 +155,7 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 		return e
 	}
 	if j.Response == nil {
-		response, id, e := mutationConditions(ctx, api, state, key, "POST", j.Target, json.RawMessage(j.FinalBody), j.Preconditions)
+		response, id, e := dispatchContextMutation(ctx, api, state, j)
 		if e != nil {
 			return afterDefinitive(recordedError(productError(e), response, id, nil), id, acknowledge)
 		}
@@ -162,11 +163,10 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	}
 	return followGeneration(ctx, api, state, j, intent, opt.flags["operation-id"] == "", emit)
 }
-func captureGenerationRequest(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, path, explicitProject, key string, destination ...string) (transfer.Journal, error) {
-	var j transfer.Journal
+func readGenerationRequest(ctx context.Context, state *clientstate.Store, identity transfer.Identity, path, explicitProject string) (generation.Request, error) {
 	selection, e := state.Association()
 	if e != nil && !errors.Is(e, domain.ErrNotFound) {
-		return j, e
+		return generation.Request{}, e
 	}
 	if explicitProject != "" {
 		selection = transfer.Selection{ProjectID: explicitProject}
@@ -179,15 +179,31 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 	}
 	file, e := os.Open(path)
 	if e != nil {
-		return j, e
+		return generation.Request{}, e
 	}
 	request, e := generation.DecodeRequestWithTarget(file, selection.ProjectID, selection.DocumentID)
 	closeErr := file.Close()
 	if e != nil {
-		return j, e
+		return generation.Request{}, invalid("invalid generation request file")
 	}
 	if closeErr != nil {
-		return j, closeErr
+		return generation.Request{}, closeErr
+	}
+	if _, e = requestFileRefs(ctx, request.ContextRefs); e != nil {
+		return generation.Request{}, e
+	}
+	return request, nil
+}
+
+func captureGenerationRequest(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, request generation.Request, path, explicitProject, key, target, match string) (transfer.Journal, error) {
+	var j transfer.Journal
+	refs, ambientOnly, e := cliContextRefs(ctx, request.ContextRefs)
+	if e != nil {
+		return j, e
+	}
+	request.ContextRefs, e = gateContextRefs(ctx, api, refs, ambientOnly)
+	if e != nil {
+		return j, e
 	}
 	if request.ProjectID == "" || explicitProject != "" && request.ProjectID != explicitProject {
 		return j, transfer.ErrIntent
@@ -213,12 +229,9 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 	} else if request.BaseVersionID != nil {
 		return j, transfer.ErrIntent
 	}
-	j = transfer.Journal{OperationID: key, Purpose: "generation", Method: "POST", Target: "/api/v1/generations", Identity: identity, Selection: transfer.Selection{ProjectID: request.ProjectID, DocumentID: request.DocumentID}, BaseVersionID: request.BaseVersionID, Phase: "capturing", Generation: &transfer.GenerationLaunch{SourcePath: path, ExplicitProject: explicitProject, Launcher: identity}}
-	if len(destination) > 0 {
-		j.Target = destination[0]
-	}
+	j = transfer.Journal{OperationID: key, ContextRefsAmbientOnly: ambientOnly, Purpose: "generation", Method: "POST", Target: target, Identity: identity, Selection: transfer.Selection{ProjectID: request.ProjectID, DocumentID: request.DocumentID}, BaseVersionID: request.BaseVersionID, Phase: "capturing", Generation: &transfer.GenerationLaunch{SourcePath: path, ExplicitProject: explicitProject, Launcher: identity}}
 	if j.Target != "/api/v1/generations" {
-		if len(destination) != 2 || request.FindingID == "" {
+		if request.FindingID == "" {
 			return j, transfer.ErrIntent
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(j.Target, "/api/v1/drafts/"), "/retry")
@@ -232,7 +245,7 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 		if predecessor.Lineage == nil || predecessor.Lineage.FindingID != request.FindingID || (predecessor.State != "failed" && predecessor.State != "rejected") {
 			return j, transfer.ErrIntent
 		}
-		etag := destination[1]
+		etag := match
 		if etag == "" {
 			etag = predecessor.ETag
 		}

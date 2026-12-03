@@ -325,7 +325,7 @@ and [current renderer check scope](../../docs/testing/cockpit-renderer.md).
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
 | [`config-default.json`](config-default.json) | 1406 | `87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b` |
-| [`schema.json`](schema.json) | 283024 | `45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0` |
-| [`operation-manifest.json`](operation-manifest.json) | 71799 | `f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809` |
-| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 25316 | `c49e0853110b2bdec6c6a84b1c9d35cb840a90f16f6109a49b3fc63805d7cb5c` |
-| [`response-sensitivity.json`](response-sensitivity.json) | 34237 | `7f9af552220102cef914fb0c393eb5e7b09d0e454e10e517b68c7ab6ce357592` |
+| [`schema.json`](schema.json) | 288194 | `d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f` |
+| [`operation-manifest.json`](operation-manifest.json) | 72079 | `cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c` |
+| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 27493 | `8959ead5a84921946a116e7d3344de70afa3928f72bfd091d9ead35d0f9df2bd` |
+| [`response-sensitivity.json`](response-sensitivity.json) | 34382 | `6d0a1bb716a40152ec3dca816e91cd6260c1a971b7ecfd624b170b82ee1e0a6c` |

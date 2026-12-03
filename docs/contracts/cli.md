@@ -747,3 +747,31 @@ haeryong retention reconcile-clock --expected-config-revision N --confirm [--ope
 `--confirm` and persists durable operation-key recovery through the same
 `POST /api/v1/retention/reconcile-clock` endpoint as HTTP and native clients.
 See [retention execution evidence](../testing/retention-execution.md).
+
+## Aquarium correlation refs
+
+`haeryong context refs [--json]` reads the caller's Git checkout and returns the
+repo and worktree refs, in that order. Both identifiers hash the OS-canonical
+absolute directory path under Aquarium §7.3. Outside a Git worktree the result
+is `[]`. Git and filesystem errors have path-free diagnostics.
+
+`import`, `authoring submit`, `generate`, `authoring generate`, `drafts retry`,
+`ask` and `scan` accept repeated `--context-ref REF`. Explicit CLI flags come
+first, followed by request-file refs and then `AQUARIUM_CONTEXT`. The CLI
+deduplicates in that order. An explicit carrier accepts at most 16 entries
+before deduplication. With an unsupported service, explicit refs exit 2 before
+request preparation or dispatch. Ambient-only refs can be omitted with one
+diagnostic. The CLI checks `features.context_refs` before a send, including
+redispatch of a saved request, and can still read an existing receipt.
+
+The optional environment value is a UTF-8 JSON object with integer `v: 1` and a
+`refs` array, at most 4,096 bytes. A bad envelope is ignored. Invalid entries
+and extra unique entries beyond the remaining slots are discarded individually.
+The CLI reports one stderr warning in text mode or one top-level `warnings`
+entry in JSON mode. Uploads, seals, saved context prep and the internal authoring
+`show` carry no correlation refs.
+
+`documents list --context-ref REF` and `jobs list --context-ref REF` send the
+singular exact-match list filter `?context_ref=`. These list flags take one ref.
+The singular body field `context_ref` remains the existing immutable saved
+context handle. The plural `context_refs` body field holds correlation refs.

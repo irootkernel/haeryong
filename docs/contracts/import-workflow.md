@@ -188,3 +188,12 @@ missing optional enrichment is a valid ordinary directory.
 ## Purpose and project snapshot admission (TASK-011-01)
 
 The first accepted import normalization captures the selected project name and resolves optional `document.purpose`. A supplied purpose is semantic through the existing supplied-metadata digest; an omitted existing-document purpose inherits the captured published base. Receipt replay uses that original normalization. A distinct new operation captures the then-current name. Generated summaries/manifests retain these values without changing payload or supplied metadata bytes. Draft replacement retains its originating operation's project-name snapshot and, without explicit replacement metadata, its current candidate purpose. An explicit replacement purpose uses that replacement request's own metadata identity. Publication reuses the saved candidate and original target guards. See [metadata evidence](../testing/document-purpose.md).
+
+## Import correlation
+
+An import admission can carry `context_refs` under the
+[shared contract](schema-registry.md#aquarium-correlation-refs). The accepted
+intent and its job keep the first accepted refs. Atomic publication associates
+the same array with the immutable version. An explicit-version deduplication
+returns the refs already stored on that version. Replays keep their admitted
+refs and apply current entitlement checks.

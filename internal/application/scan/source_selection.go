@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
 	"os"
 	"os/exec"
@@ -1535,7 +1536,7 @@ func gitCommitExists(ctx context.Context, rootPath, rev string) bool {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "git", "-C", filepath.Clean(rootPath), "cat-file", "-e", rev+"^{commit}")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(contextrefs.WithoutEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
 	return cmd.Run() == nil
 }
 
@@ -1549,7 +1550,7 @@ func gitResolveRef(ctx context.Context, rootPath, ref string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(cctx, "git", "-C", filepath.Clean(rootPath), "rev-parse", "--verify", ref+"^{commit}")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = append(contextrefs.WithoutEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"regexp"
 	"time"
@@ -37,13 +38,16 @@ func AwaitOperation(ctx context.Context, api interface {
 }
 
 type Service struct {
-	API   API
-	State State
-	NewID func() (string, error)
+	API               API
+	State             State
+	ImportContextRefs func(Journal) (contextrefs.Refs, bool, error)
+	NewID             func() (string, error)
 }
 
-func New(api API, state State) *Service { return &Service{api, state, service.NewID} }
-func encoded(v any) []byte              { b, _ := json.Marshal(v); return b }
+func New(api API, state State) *Service {
+	return &Service{API: api, State: state, NewID: service.NewID}
+}
+func encoded(v any) []byte { b, _ := json.Marshal(v); return b }
 func (s *Service) keys() (Preparation, error) {
 	u, e := s.NewID()
 	if e != nil {
@@ -121,7 +125,7 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 			if j.Purpose == "validate" {
 				response, e = s.API.Validate(ctx, j.OperationID, j.FinalBody)
 			} else {
-				response, e = s.API.Import(ctx, j.OperationID, j.FinalBody)
+				response, e = s.dispatchImport(ctx, j)
 			}
 			if e != nil {
 				if response.Status >= 400 {
@@ -140,6 +144,14 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 		}
 
 	} else if errors.Is(e, domain.ErrNotFound) {
+		var refs contextrefs.Refs
+		var ambientOnly bool
+		if s.ImportContextRefs != nil && !input.Validate {
+			refs, ambientOnly, e = s.ImportContextRefs(j)
+			if e != nil {
+				return j, e
+			}
+		}
 		selected, err := s.State.Association()
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return j, err
@@ -191,7 +203,7 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 		if e != nil {
 			return j, e
 		}
-		j = Journal{OperationID: id, Purpose: "import", Identity: identity, Selection: selected, BaseVersionID: base, VersionID: input.VersionID, Result: result, Phase: "capturing"}
+		j = Journal{OperationID: id, ContextRefs: refs, ContextRefsAmbientOnly: ambientOnly, Purpose: "import", Identity: identity, Selection: selected, BaseVersionID: base, VersionID: input.VersionID, Result: result, Phase: "capturing"}
 		if input.Validate {
 			j.Purpose = "validate"
 		}
@@ -210,6 +222,12 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 		}
 	} else {
 		return j, e
+	}
+	if s.ImportContextRefs != nil && j.Purpose == "import" {
+		j.ContextRefs, j.ContextRefsAmbientOnly, e = s.ImportContextRefs(j)
+		if e != nil {
+			return j, e
+		}
 	}
 	if j.Result.Snapshot.ID == "" {
 		snapshot, e := s.State.Capture(ctx, input.Path)
@@ -253,6 +271,9 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 	if j.FinalBody == nil {
 		body := map[string]any{"upload_id": j.Result.UploadID}
 		if j.Purpose == "import" {
+			if len(j.ContextRefs) != 0 {
+				body[contextrefs.Field] = j.ContextRefs
+			}
 			body["project_id"] = j.Selection.ProjectID
 			body["document_id"] = j.Selection.DocumentID
 			body["base_version_id"] = j.BaseVersionID
@@ -273,7 +294,7 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 	if j.Purpose == "validate" {
 		response, e = s.API.Validate(ctx, j.OperationID, j.FinalBody)
 	} else {
-		response, e = s.API.Import(ctx, j.OperationID, j.FinalBody)
+		response, e = s.dispatchImport(ctx, j)
 	}
 	if e != nil {
 		if response.Status >= 400 {
@@ -290,6 +311,24 @@ func (s *Service) Run(ctx context.Context, input Input) (Journal, error) {
 	e = s.State.Save(j)
 	return j, e
 }
+func (s *Service) dispatchImport(ctx context.Context, j Journal) (domain.Response, error) {
+	body := j.FinalBody
+	if s.ImportContextRefs != nil {
+		fields, _, present, err := contextrefs.SplitObject(body)
+		if err != nil {
+			return domain.Response{}, ErrInvalid
+		}
+		refs, _, err := s.ImportContextRefs(j)
+		if err != nil {
+			return domain.Response{}, err
+		}
+		if present && len(refs) == 0 {
+			body = encoded(fields)
+		}
+	}
+	return s.API.Import(ctx, j.OperationID, body)
+}
+
 func (s *Service) prepare(ctx context.Context, j *Journal, p *Preparation, purpose string, target []byte) error {
 	if p.UploadID == "" {
 		if p.Phase == "create_dispatch" {

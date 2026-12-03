@@ -726,7 +726,15 @@ var _ = It("Copies backup manifest tree and inventory mutation classes reject in
 	Expect(e).NotTo(HaveOccurred())
 	var original map[string]any
 	Expect(json.Unmarshal(manifest, &original)).To(Succeed())
-	for field, value := range map[string]any{"format_version": 2, "schema_revision": 99, "migration_sha256": "bad", "set_id": key(GinkgoT()), "library_id": key(GinkgoT()), "origin_profile_id": key(GinkgoT()), "database_sha256": "bad", "inventory_sha256": "bad", "object_count": 0} {
+	for _, change := range []struct {
+		field string
+		value any
+	}{
+		{"format_version", 2}, {"schema_revision", 30}, {"schema_revision", 99}, {"migration_sha256", "bad"},
+		{"set_id", key(GinkgoT())}, {"library_id", key(GinkgoT())}, {"origin_profile_id", key(GinkgoT())},
+		{"database_sha256", "bad"}, {"inventory_sha256", "bad"}, {"object_count", 0},
+	} {
+		field, value := change.field, change.value
 		var changed map[string]any
 		Expect(json.Unmarshal(manifest, &changed)).To(Succeed())
 		changed[field] = value

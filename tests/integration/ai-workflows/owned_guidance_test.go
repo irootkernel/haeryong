@@ -15,6 +15,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/application/generation"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/skills"
 )
@@ -36,6 +37,7 @@ def send(v):sys.stdout.write(json.dumps(v)+'\n');sys.stdout.flush()
 def full():return {'id':'old-turn','status':'completed','itemsView':'full','items':[{'type':'agentMessage','phase':'final_answer','text':'Offline historical guidance fixture complete.'}]}
 for line in sys.stdin:
  r=json.loads(line);m=r['method'];p=r.get('params',{});v={}
+ assert 'AQUARIUM_CONTEXT' not in os.environ
  if m=='initialized':continue
  if m=='initialize':v={'userAgent':'controlled-offline-guidance'}
  if m=='account/read':v={'requiresOpenaiAuth':True,'account':{'type':'chatgpt'}}
@@ -62,6 +64,7 @@ for line in sys.stdin:
     if isinstance(value,dict) and value.get('consumer')=='managed-generation':contexts.append(value)
   assert len(contexts)==1 and contexts[0]['skill_version']=='1.0.0' and contexts[0]['skill_sha256']==expected
   assert 'document_purpose' not in contexts[0]
+  assert 'aq:gaori:run:skill-upgrade' not in json.dumps(p)
   with open(sys.argv[0]+'.execute-count','a') as f:f.write('execute\n')
   out=os.path.join(cwd,'result');os.makedirs(os.path.join(out,'nested'));os.makedirs(os.path.join(out,'empty'))
   files={'read.html':b'<a href="nested/next.html">next</a><section id="runtime-choice">controlled</section><script src="app.js"></script>','nested/next.html':b'<a href="../read.html">back</a>','app.js':b'globalThis.controlled=true','blob.bin':bytes([0,255,128,10])}
@@ -117,7 +120,7 @@ var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance 
 	DeferCleanup(w.close)
 	w.bootstrap()
 	project := w.project("historical guidance")
-	request := generation.Request{ProjectID: project, DocumentPresent: true, Intent: "publish", Prompt: "Retain this ordinary full directory without inventing source evidence.", ProviderID: "codex"}
+	request := generation.Request{ContextRefs: contextrefs.Refs{"aq:gaori:run:skill-upgrade"}, ProjectID: project, DocumentPresent: true, Intent: "publish", Prompt: "Retain this ordinary full directory without inventing source evidence.", ProviderID: "codex"}
 	key := id()
 	accepted, e := w.generation.Start(w.ctx, w.owner, key, request)
 	Expect(e).NotTo(HaveOccurred())
@@ -126,11 +129,12 @@ var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance 
 	before := generationScope(w, job)
 	Expect(*before.Invocation.Generation).To(Equal(domain.GenerationInvocation{SkillPath: oldPath, SkillSHA: oldSHA, SkillVersion: "1.0.0", Intent: "publish"}))
 
+	GinkgoT().Setenv(contextrefs.Env, "provider-child-isolation-marker")
 	driver, countPath := oldGuidancePeer(w, oldSHA)
 	first := w.coordinator(driver)
 	preparationFailure := errors.New("controlled saved-result interruption before importer preparation")
 	first.Prepare = func(context.Context, domain.ProviderAttempt) error { return preparationFailure }
-	Expect(errors.Is(first.Process(w.ctx, job), preparationFailure)).To(BeTrue())
+	Expect(first.Process(w.ctx, job)).To(MatchError(preparationFailure))
 	Expect(errors.Is(first.StopProviders(), preparationFailure)).To(BeTrue())
 	saved := attempt(w, job)
 	Expect(saved.State).To(Equal("result_saved"))
@@ -156,7 +160,7 @@ var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance 
 	w.open() // Actual current packaging materialization and normal store reopen.
 	current, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	Expect(current.Version).To(Equal("1.3.0"))
+	Expect(current.Version).To(Equal("1.4.0"))
 	Expect(current.SHA256).NotTo(Equal(oldSHA))
 	Expect(w.generation.Skill.SkillSHA).To(Equal(current.SHA256))
 	Expect(w.generation.Skill.SkillPath).NotTo(Equal(oldPath))

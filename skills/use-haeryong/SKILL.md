@@ -2,7 +2,7 @@
 name: use-haeryong
 description: Author, save, update, and publish source-grounded Haeryong plans, result reports, decision requests, investigations, and explanations as complete multi-page HTML/CSS/JS result directories through local drafting/import or optional managed generation.
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
   companion_skills: "stack-diagram"
 ---
 
@@ -77,6 +77,14 @@ Review the plan in Plan Mode and obtain explicit approval of the selected artifa
 Record the actual host/version/mode transition, approval, tools, local-channel access, selected profile/destination and source-project nonmutation boundary. Unsupported or unknown authority blocks the affected route; an app-server run, fixture or standalone-only invocation cannot certify actual Aquarium/interactive support. No permitted route means the assertion remains blocked, not waived. Keep strict Plan-mode refusal separate from successful execution-mode observations.
 
 ## Source and context
+
+Pass known Aquarium correlation refs on supported admissions. Use repeated
+`--context-ref` with `authoring submit`, `authoring generate`, `import`,
+`generate`, `drafts retry`, `ask` or `scan`. A direct request can include the
+`context_refs` array when the service advertises `features.context_refs`.
+`haeryong context refs --json` supplies the current Git repo and worktree refs
+where available. Pass identifiers you actually know and keep them out of
+prompts, authored metadata and saved context. They provide correlation only.
 
 Reuse the owner's selected project, exact source revisions, disclosure scope and provider configuration. Read relevant supplied source; previous material is context, not independent source proof. Unchanged approved scope needs no repeated permission request. Report missing/denied inputs; an expanded source or billing scope needs the normal owner decision. Preserve normal owner tools, instructions, hooks and plugins without claiming application scope creates an OS sandbox.
 

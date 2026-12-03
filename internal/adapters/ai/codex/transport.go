@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
 	"os"
 	"os/exec"
@@ -469,7 +470,7 @@ func decodeAcceptedTurn(response envelope) (turn, error) {
 
 func subscriptionEnvironment() []string {
 	environment := []string{}
-	for _, entry := range os.Environ() {
+	for _, entry := range contextrefs.WithoutEnv(os.Environ()) {
 		name, _, _ := strings.Cut(entry, "=")
 		switch name {
 		case "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_ADMIN_KEY", "AZURE_OPENAI_API_KEY", "OPENAI_BASE_URL":

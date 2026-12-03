@@ -53,6 +53,31 @@ func openCopy(path string) (*sql.DB, error) {
 	}
 	return db, e
 }
+
+// UpgradeStagedCopyDatabase only applies to the service-owned in-flight
+// snapshot. Published backup verification never upgrades caller input.
+func UpgradeStagedCopyDatabase(ctx context.Context, path, libraryID, profileID string) error {
+	db, err := openCopy(path)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var revision int
+	var library, profile string
+	if err = db.QueryRowContext(ctx, "SELECT schema_revision,library_id,profile_id FROM libraries WHERE singleton=1").Scan(&revision, &library, &profile); err != nil {
+		return err
+	}
+	if library != libraryID || profile != profileID || (revision != 30 && revision != SchemaRevision) {
+		return domain.ErrContentIntegrity
+	}
+	if revision == SchemaRevision {
+		return nil
+	}
+	// The frozen snapshot's object set and copy progress are unaffected by the
+	// additive migration. Avoid reopening it as a live profile.
+	return (&Store{db: db}).migrate(ctx, service.Profile{LibraryID: libraryID, ProfileID: profileID})
+}
+
 func CheckCopyDatabase(ctx context.Context, path string) error {
 	db, e := openCopy(path)
 	if e != nil {

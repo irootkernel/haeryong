@@ -1,6 +1,9 @@
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
+)
 
 // CopyRequest is a host-local owner request, never an arbitrary file API.
 type CopyRequest struct {
@@ -61,17 +64,18 @@ type CopySet struct {
 }
 
 type CopyVersion struct {
-	DocumentID      string  `json:"document_id"`
-	VersionID       string  `json:"version_id"`
-	ContentSetID    string  `json:"-"`
-	PayloadSHA      string  `json:"payload_sha256"`
-	ManifestSHA     string  `json:"manifest_sha256"`
-	MetadataSHA     string  `json:"supplied_metadata_sha256,omitempty"`
-	PayloadRoot     string  `json:"payload_root"`
-	InventoryPath   string  `json:"inventory_path"`
-	MetadataRoot    *string `json:"metadata_root"`
-	RecordsSHA      string  `json:"records_sha256,omitempty"`
-	DependenciesSHA string  `json:"dependencies_sha256,omitempty"`
+	ContextRefs     contextrefs.Refs `json:"context_refs,omitzero"`
+	DocumentID      string           `json:"document_id"`
+	VersionID       string           `json:"version_id"`
+	ContentSetID    string           `json:"-"`
+	PayloadSHA      string           `json:"payload_sha256"`
+	ManifestSHA     string           `json:"manifest_sha256"`
+	MetadataSHA     string           `json:"supplied_metadata_sha256,omitempty"`
+	PayloadRoot     string           `json:"payload_root"`
+	InventoryPath   string           `json:"inventory_path"`
+	MetadataRoot    *string          `json:"metadata_root"`
+	RecordsSHA      string           `json:"records_sha256,omitempty"`
+	DependenciesSHA string           `json:"dependencies_sha256,omitempty"`
 }
 
 type BackupStatus struct {

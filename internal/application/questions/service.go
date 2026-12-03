@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"reflect"
 	"time"
 
@@ -36,6 +37,7 @@ func New(store app.Store, a *auth.Service, sources *source.Service, identity Ide
 }
 
 type Request struct {
+	ContextRefs    contextrefs.Refs      `json:"context_refs,omitempty"`
 	Question       string                `json:"question,omitempty"`
 	BodyRef        *domain.BodyReference `json:"body_ref,omitempty"`
 	PagePath       *string               `json:"page_path"`
@@ -114,6 +116,11 @@ func admissionResponse(response domain.Response, err error) (domain.Response, er
 func encode(value any) []byte { b, _ := json.Marshal(value); return b }
 
 func (s *Service) Start(ctx context.Context, token, key, version string, input Request) (domain.Response, error) {
+	refs, err := contextrefs.ForAdmission(ctx, input.ContextRefs)
+	if err != nil {
+		return domain.Response{}, sec.ErrInvalid
+	}
+	input.ContextRefs = nil
 	actor, e := s.Auth.Authenticate(ctx, token)
 	if e != nil {
 		return domain.Response{}, e
@@ -272,7 +279,7 @@ func (s *Service) Start(ctx context.Context, token, key, version string, input R
 				return domain.Response{}, e
 			}
 		}
-		job := domain.Job{ID: q.JobID, Kind: "question", Scope: encode(n.Scope), ConfigRevision: n.ConfigRevision, Permissions: map[string]int64{q.ProjectID: n.PermissionsRevision}}
+		job := domain.Job{ID: q.JobID, ContextRefs: refs, Kind: "question", Scope: encode(n.Scope), ConfigRevision: n.ConfigRevision, Permissions: map[string]int64{q.ProjectID: n.PermissionsRevision}}
 		if e := tx.CreateJob(job); e != nil {
 			return domain.Response{}, e
 		}

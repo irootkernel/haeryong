@@ -182,7 +182,7 @@ func validateCommandFlags(opt options) error {
 		}
 	case "documents":
 		if verb == "list" {
-			add("project lifecycle review revisit document-purpose cursor limit")
+			add("project lifecycle review revisit document-purpose cursor limit context-ref")
 		}
 		if verb == "show" {
 			add("version")
@@ -195,6 +195,9 @@ func validateCommandFlags(opt options) error {
 			add("name operation-id")
 		}
 	case "jobs":
+		if verb == "list" {
+			add("context-ref")
+		}
 		if verb == "resume" {
 			add("decision expected-attempt-generation if-match operation-id")
 		}

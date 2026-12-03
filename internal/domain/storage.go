@@ -4,6 +4,7 @@ package domain
 import (
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 )
 
 var (
@@ -81,6 +82,7 @@ type Document struct {
 	Revision                                         int64
 }
 type Version struct {
+	ContextRefs                                                                    contextrefs.Refs `json:"-"`
 	DocumentPurpose, ProjectNameSnapshot                                           string
 	ID, DocumentID, ContentSetID, BaseVersionID, Title, ViewerProfile, SourceBasis string
 	Sequence                                                                       int64
@@ -115,6 +117,7 @@ type Configuration struct {
 }
 
 type Job struct {
+	ContextRefs       contextrefs.Refs        `json:"context_refs"`
 	ProviderAttempts  *ProviderAttemptSummary `json:"provider_attempts,omitempty"`
 	ProjectionETag    string                  `json:"-"`
 	Revision          int64                   `json:"revision"`

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
 )
@@ -101,24 +102,26 @@ type AuthoringLaunch struct {
 	Selectors json.RawMessage `json:"selectors"`
 }
 type Journal struct {
-	Authoring     *AuthoringLaunch  `json:"authoring,omitempty"`
-	Question      *QuestionLaunch   `json:"question,omitempty"`
-	Draft         *DraftLaunch      `json:"draft,omitempty"`
-	Generation    *GenerationLaunch `json:"generation,omitempty"`
-	Preconditions map[string]string `json:"preconditions,omitempty"`
-	Method        string            `json:"method,omitempty"`
-	Target        string            `json:"target,omitempty"`
-	OperationID   string            `json:"operation_id"`
-	Purpose       string            `json:"purpose"`
-	Identity      Identity          `json:"service"`
-	Selection     Selection         `json:"selection"`
-	BaseVersionID *string           `json:"base_version_id"`
-	VersionID     string            `json:"version_id,omitempty"`
-	Result        Preparation       `json:"result"`
-	Metadata      *Preparation      `json:"metadata,omitempty"`
-	Phase         string            `json:"dispatch_phase"`
-	FinalBody     json.RawMessage   `json:"final_request,omitempty"`
-	Response      *domain.Response  `json:"response,omitempty"`
+	ContextRefs            contextrefs.Refs  `json:"context_refs,omitempty"`
+	ContextRefsAmbientOnly bool              `json:"context_refs_ambient_only,omitempty"`
+	Authoring              *AuthoringLaunch  `json:"authoring,omitempty"`
+	Question               *QuestionLaunch   `json:"question,omitempty"`
+	Draft                  *DraftLaunch      `json:"draft,omitempty"`
+	Generation             *GenerationLaunch `json:"generation,omitempty"`
+	Preconditions          map[string]string `json:"preconditions,omitempty"`
+	Method                 string            `json:"method,omitempty"`
+	Target                 string            `json:"target,omitempty"`
+	OperationID            string            `json:"operation_id"`
+	Purpose                string            `json:"purpose"`
+	Identity               Identity          `json:"service"`
+	Selection              Selection         `json:"selection"`
+	BaseVersionID          *string           `json:"base_version_id"`
+	VersionID              string            `json:"version_id,omitempty"`
+	Result                 Preparation       `json:"result"`
+	Metadata               *Preparation      `json:"metadata,omitempty"`
+	Phase                  string            `json:"dispatch_phase"`
+	FinalBody              json.RawMessage   `json:"final_request,omitempty"`
+	Response               *domain.Response  `json:"response,omitempty"`
 }
 type QuestionLaunch struct {
 	SourcePath     string          `json:"source_path"`

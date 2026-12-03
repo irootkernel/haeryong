@@ -93,7 +93,7 @@
     {
       "id": "library-capabilities",
       "mode": "projected-json",
-      "allow_fields": ["library_id", "api_version", "runtime_generation", "stream_epoch", "unfiled_project_id", "features.ai", "features.drafts", "features.provider", "features.generation", "features.questions", "features.scans", "features.scheduler", "features.management_overlays", "features.document_purpose", "features.purpose_discovery", "features.resumable_uploads", "features.atomic_import", "features.cursor_files", "features.streamed_files", "features.byte_ranges", "features.source_verification", "features.html_js_v1", "features.multi_page_loader", "features.renderer", "features.preview", "features.search", "features.references", "features.backlinks", "features.review", "features.annotations", "features.revisit", "features.lifecycle", "features.purge", "features.backup"],
+      "allow_fields": ["library_id", "api_version", "runtime_generation", "stream_epoch", "unfiled_project_id", "features.ai", "features.drafts", "features.provider", "features.generation", "features.questions", "features.scans", "features.scheduler", "features.management_overlays", "features.document_purpose", "features.purpose_discovery", "features.resumable_uploads", "features.atomic_import", "features.cursor_files", "features.streamed_files", "features.byte_ranges", "features.source_verification", "features.html_js_v1", "features.multi_page_loader", "features.renderer", "features.preview", "features.search", "features.references", "features.backlinks", "features.review", "features.annotations", "features.revisit", "features.lifecycle", "features.purge", "features.backup", "features.context_refs"],
       "allow_headers": []
     },
     {
@@ -112,7 +112,7 @@
     {
       "id": "library-documents",
       "mode": "projected-json",
-      "allow_fields": ["next_cursor", "items[].document_id", "items[].project_id", "items[].title", "items[].lifecycle", "items[].latest_version_id", "items[].revision", "items[].updated_at", "items[].document_purpose", "items[].project_name_snapshot", "items[].purpose_version_id", "items[].review_state", "items[].revisit", "items[].reviewed_at", "items[].last_reviewed_version_id", "items[].updated_since_review", "items[].continue_review_version_id", "items[].etag"],
+      "allow_fields": ["next_cursor", "items[].document_id", "items[].project_id", "items[].title", "items[].lifecycle", "items[].latest_version_id", "items[].revision", "items[].updated_at", "items[].document_purpose", "items[].project_name_snapshot", "items[].purpose_version_id", "items[].review_state", "items[].revisit", "items[].reviewed_at", "items[].last_reviewed_version_id", "items[].updated_since_review", "items[].continue_review_version_id", "items[].etag", "items[].context_refs"],
       "allow_headers": []
     },
     {
@@ -124,7 +124,7 @@
     {
       "id": "library-document",
       "mode": "projected-json",
-      "allow_fields": ["document_id", "project_id", "title", "lifecycle", "latest_version_id", "revision", "updated_at", "document_purpose", "project_name_snapshot", "purpose_version_id", "review_state", "revisit", "reviewed_at", "last_reviewed_version_id", "updated_since_review", "continue_review_version_id", "etag"],
+      "allow_fields": ["document_id", "project_id", "title", "lifecycle", "latest_version_id", "revision", "updated_at", "document_purpose", "project_name_snapshot", "purpose_version_id", "review_state", "revisit", "reviewed_at", "last_reviewed_version_id", "updated_since_review", "continue_review_version_id", "etag", "context_refs"],
       "allow_headers": ["ETag"]
     },
     {
@@ -148,7 +148,7 @@
     {
       "id": "library-versions",
       "mode": "projected-json",
-      "allow_fields": ["next_cursor", "items[].version_id", "items[].document_id", "items[].sequence", "items[].base_version_id", "items[].title_snapshot", "items[].viewer_profile", "items[].source_basis", "items[].payload_sha256", "items[].manifest_sha256", "items[].supplied_metadata_sha256", "items[].document_purpose", "items[].project_name_snapshot", "items[].etag", "items[].default_page"],
+      "allow_fields": ["next_cursor", "items[].version_id", "items[].document_id", "items[].sequence", "items[].base_version_id", "items[].title_snapshot", "items[].viewer_profile", "items[].source_basis", "items[].payload_sha256", "items[].manifest_sha256", "items[].supplied_metadata_sha256", "items[].document_purpose", "items[].project_name_snapshot", "items[].etag", "items[].default_page", "items[].context_refs"],
       "allow_headers": []
     },
     {
@@ -227,13 +227,13 @@
     {
       "id": "get-jobs",
       "mode": "projected-json",
-      "allow_fields": ["next_cursor", "items[].job_id", "items[].kind", "items[].state", "items[].revision", "items[].created_at", "items[].updated_at"],
+      "allow_fields": ["next_cursor", "items[].job_id", "items[].kind", "items[].state", "items[].revision", "items[].created_at", "items[].updated_at", "items[].context_refs"],
       "allow_headers": []
     },
     {
       "id": "get-jobs-id",
       "mode": "projected-json",
-      "allow_fields": ["job_id", "kind", "state", "revision", "created_at", "updated_at"],
+      "allow_fields": ["job_id", "kind", "state", "revision", "created_at", "updated_at", "context_refs"],
       "allow_headers": ["ETag"]
     },
     {
@@ -506,7 +506,7 @@
     {
       "id": "library-version",
       "mode": "projected-json",
-      "allow_fields": ["version_id", "document_id", "sequence", "base_version_id", "title_snapshot", "viewer_profile", "source_basis", "payload_sha256", "manifest_sha256", "supplied_metadata_sha256", "document_purpose", "project_name_snapshot", "etag", "default_page"],
+      "allow_fields": ["version_id", "document_id", "sequence", "base_version_id", "title_snapshot", "viewer_profile", "source_basis", "payload_sha256", "manifest_sha256", "supplied_metadata_sha256", "document_purpose", "project_name_snapshot", "etag", "default_page", "context_refs"],
       "allow_headers": ["ETag"]
     },
     {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"strings"
@@ -19,7 +20,10 @@ type ResumeJobRequest struct {
 
 func JobETag(j domain.Job) string {
 	j = redactProviderInvocation(j)
-	b, _ := json.Marshal(j)
+	b, _ := json.Marshal(struct {
+		domain.Job
+		ContextRefs contextrefs.Refs `json:"context_refs,omitempty"`
+	}{Job: j})
 	h := sha256.Sum256(b)
 	return fmt.Sprintf(`"job-%s-%x"`, j.ID, h[:])
 }
@@ -51,6 +55,7 @@ func projectProviderJob(tx app.WriteTx, actor domain.Session, j domain.Job) (dom
 		return j, domain.ErrNotFound
 	}
 	j.ProjectionETag = JobETag(j)
+	j.ContextRefs = contextrefs.Refs{}
 	j.Scope = json.RawMessage(`{}`)
 	j.Result = nil
 	j.Permissions = nil

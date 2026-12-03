@@ -25,14 +25,28 @@ import (
 type Store struct{ Root string }
 
 func New(root string) (*Store, error) {
+	return openState(root, true)
+}
+
+// OpenReadOnly checks existing state paths without creating caller state.
+func OpenReadOnly(root string) (*Store, error) {
+	return openState(root, false)
+}
+
+func openState(root string, create bool) (*Store, error) {
 	root, e := filepath.Abs(root)
 	if e != nil {
 		return nil, e
 	}
-	if e = os.MkdirAll(root, 0700); e != nil {
-		return nil, e
+	if create {
+		if e = os.MkdirAll(root, 0700); e != nil {
+			return nil, e
+		}
 	}
 	info, e := os.Lstat(root)
+	if !create && errors.Is(e, os.ErrNotExist) {
+		return &Store{root}, nil
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -41,10 +55,15 @@ func New(root string) (*Store, error) {
 	}
 	for _, name := range []string{"journals", "locks", "snapshots", "pending"} {
 		path := filepath.Join(root, name)
-		if e = os.Mkdir(path, 0700); e != nil && !errors.Is(e, os.ErrExist) {
-			return nil, e
+		if create {
+			if e = os.Mkdir(path, 0700); e != nil && !errors.Is(e, os.ErrExist) {
+				return nil, e
+			}
 		}
 		info, e = os.Lstat(path)
+		if !create && errors.Is(e, os.ErrNotExist) {
+			continue
+		}
 		if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 			return nil, fmt.Errorf("unsafe caller state directory")
 		}

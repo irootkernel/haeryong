@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"regexp"
 	"strconv"
 	"strings"
@@ -432,6 +433,7 @@ type FindingPage struct {
 }
 
 type ScanRequest struct {
+	ContextRefs             contextrefs.Refs     `json:"context_refs,omitempty"`
 	Scope                   string               `json:"scope,omitempty"`
 	ProjectID               string               `json:"project_id,omitempty"`
 	ProjectIDs              []string             `json:"project_ids,omitempty"`

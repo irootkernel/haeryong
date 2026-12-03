@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"sort"
 	"strings"
 	"sync"
@@ -100,6 +101,21 @@ func normalizeIDSlice(single string, multi []string) []string {
 }
 
 func (s *Service) StartScan(ctx context.Context, token, key string, rawBody []byte, req domain.ScanRequest) (domain.Response, error) {
+	if len(rawBody) != 0 {
+		fields, bodyRefs, present, err := contextrefs.SplitObject(rawBody)
+		if err != nil {
+			return domain.Response{}, sec.ErrInvalid
+		}
+		if present {
+			req.ContextRefs = bodyRefs
+			rawBody, _ = json.Marshal(fields)
+		}
+	}
+	refs, err := contextrefs.ForAdmission(ctx, req.ContextRefs)
+	if err != nil {
+		return domain.Response{}, sec.ErrInvalid
+	}
+	req.ContextRefs = nil
 	actor, err := s.Auth.Authenticate(ctx, token)
 	if err != nil {
 		return domain.Response{}, err
@@ -317,6 +333,7 @@ func (s *Service) StartScan(ctx context.Context, token, key string, rawBody []by
 				"scope_hash":          scopeHash,
 			})
 			job := domain.Job{
+				ContextRefs:    refs,
 				ID:             jobID,
 				Kind:           "scan",
 				Scope:          scopeMeta,

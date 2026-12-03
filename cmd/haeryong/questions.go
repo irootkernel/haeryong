@@ -30,14 +30,6 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 	if len(opt.command) != 1 || !operationID.MatchString(opt.flags["version"]) || opt.flags["request-file"] == "" {
 		return invalid("ask requires --version ID --request-file PATH")
 	}
-	api, state, e := selectedClient(ctx, opt)
-	if e != nil {
-		return e
-	}
-	identity, e := api.Identity(ctx)
-	if e != nil {
-		return productError(e)
-	}
 	path, e := filepath.Abs(opt.flags["request-file"])
 	if e != nil {
 		return e
@@ -47,21 +39,20 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 	// mutable Reader/default state or a newly edited request file.
 	selectionJSON, _ := json.Marshal(map[string]string{"page": opt.flags["page"], "region": opt.flags["region"], "source_mode": opt.flags["source-mode"]})
 	intent := clientstate.CommandIntent{Method: "POST", Target: target, SourcePath: path, QuestionSelectors: string(selectionJSON)}
-	k := opt.flags["operation-id"]
-	automatic := k == ""
-	if automatic {
-		k, e = service.NewID()
-		if e != nil {
-			return e
-		}
-		k, e = state.UseCommandPending(ctx, identity, intent, k)
-		if e != nil {
-			return e
-		}
+	automatic := opt.flags["operation-id"] == ""
+	var request questions.Request
+	prepared := false
+	prepare := func(*clientstate.Store, transfer.Identity) error {
+		var err error
+		request, err = readQuestionRequest(ctx, path)
+		prepared = err == nil
+		return err
 	}
-	if !operationID.MatchString(k) {
-		return invalid("canonical operation ID required")
+	launch, e := prepareRequestFileLaunch(ctx, opt, intent, prepare)
+	if e != nil {
+		return e
 	}
+	api, state, identity, k := launch.api, launch.state, launch.identity, launch.key
 	defer func() {
 		var recorded *recordedCommandError
 		if resultErr != nil && !errors.As(resultErr, &recorded) {
@@ -74,7 +65,13 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 	}
 	j, e := state.Load(k)
 	if errors.Is(e, domain.ErrNotFound) {
-		j, e = captureQuestion(ctx, api, state, identity, opt, path, target, k)
+		e = nil
+		if !prepared {
+			e = prepare(state, identity)
+		}
+		if e == nil {
+			j, e = captureQuestion(ctx, api, state, identity, request, opt, path, target, k)
+		}
 	} else if e == nil {
 		if j.Purpose != "question" || j.Question == nil || j.Question.SourcePath != path || j.Question.Selectors != string(selectionJSON) || j.Target != target || j.Identity.LibraryID != identity.LibraryID || j.Identity.PrincipalID != identity.PrincipalID {
 			e = transfer.ErrIntent
@@ -114,6 +111,10 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 		}
 	}
 	if j.Response == nil && j.FinalBody == nil {
+		if _, e = gateContextBody(ctx, api, j.Question.Request, j.ContextRefsAmbientOnly); e != nil {
+			_ = unlock()
+			return e
+		}
 		var request questions.Request
 		e = json.Unmarshal(j.Question.Request, &request)
 		if e != nil {
@@ -191,7 +192,7 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 		return e
 	}
 	if j.Response == nil {
-		response, id, e := mutationConditions(ctx, api, state, k, "POST", target, json.RawMessage(j.FinalBody), nil)
+		response, id, e := dispatchContextMutation(ctx, api, state, j)
 		if e != nil {
 			return afterDefinitive(recordedError(productError(e), response, id, nil), id, acknowledge)
 		}
@@ -200,16 +201,30 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 	return followQuestion(ctx, api, state, j, intent, automatic, emit)
 }
 
-func captureQuestion(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, opt options, path, target, k string) (transfer.Journal, error) {
+func readQuestionRequest(ctx context.Context, path string) (questions.Request, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return questions.Request{}, err
+	}
+	request, err := questions.DecodeCLIRequest(file)
+	if err = errors.Join(err, file.Close()); err != nil {
+		return questions.Request{}, invalid("invalid question request file")
+	}
+	if _, err = requestFileRefs(ctx, request.ContextRefs); err != nil {
+		return questions.Request{}, err
+	}
+	return request, nil
+}
+
+func captureQuestion(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, request questions.Request, opt options, path, target, k string) (transfer.Journal, error) {
 	var j transfer.Journal
-	file, e := os.Open(path)
+	refs, ambientOnly, e := cliContextRefs(ctx, request.ContextRefs)
 	if e != nil {
 		return j, e
 	}
-	request, e := questions.DecodeCLIRequest(file)
-	e = errors.Join(e, file.Close())
+	request.ContextRefs, e = gateContextRefs(ctx, api, refs, ambientOnly)
 	if e != nil {
-		return j, commandError{2, e}
+		return j, e
 	}
 	if page := opt.flags["page"]; page != "" {
 		if request.PagePath != nil && *request.PagePath != page {
@@ -239,7 +254,7 @@ func captureQuestion(ctx context.Context, api *client.Client, state *clientstate
 		return j, e
 	}
 	selectors, _ := json.Marshal(map[string]string{"page": opt.flags["page"], "region": opt.flags["region"], "source_mode": opt.flags["source-mode"]})
-	j = transfer.Journal{OperationID: k, Purpose: "question", Method: "POST", Target: target, Identity: identity, VersionID: opt.flags["version"], Phase: "capturing", Question: &transfer.QuestionLaunch{SourcePath: path, Launcher: identity, SourcesPresent: request.SourcesPresent, Selectors: string(selectors)}}
+	j = transfer.Journal{OperationID: k, ContextRefsAmbientOnly: ambientOnly, Purpose: "question", Method: "POST", Target: target, Identity: identity, VersionID: opt.flags["version"], Phase: "capturing", Question: &transfer.QuestionLaunch{SourcePath: path, Launcher: identity, SourcesPresent: request.SourcesPresent, Selectors: string(selectors)}}
 	if request.DisplayState != nil {
 		snapshot, e := captureQuestionBytes(ctx, state, request.DisplayState, "question display state")
 		if e != nil {

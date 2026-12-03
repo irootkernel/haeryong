@@ -3,7 +3,9 @@ package questions
 import (
 	"bytes"
 	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
+	"strings"
 	"unicode/utf8"
 
 	"haeryong.local/haeryong/internal/domain"
@@ -109,6 +111,9 @@ func decodeRequest(r io.Reader, defaults bool) (Request, error) {
 		}
 	}
 	for name, value := range fields {
+		if name != contextrefs.Field && strings.EqualFold(name, contextrefs.Field) {
+			return input, sec.ErrInvalid
+		}
 		if value == nil && name != "page_path" && name != "region_id" {
 			return input, sec.ErrInvalid
 		}

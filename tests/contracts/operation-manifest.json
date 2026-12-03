@@ -822,7 +822,8 @@
         }
       ],
       "request_headers": [
-        "If-Match"
+        "If-Match",
+        "Aquarium-Context"
       ]
     },
     {
@@ -873,7 +874,10 @@
       "idempotency": "key-required",
       "outcome_lookup": "operation-outcome",
       "body": "json",
-      "response": "json"
+      "response": "json",
+      "request_headers": [
+        "Aquarium-Context"
+      ]
     },
     {
       "id": "get-local-v1-identity",
@@ -896,7 +900,10 @@
       "outcome_lookup": "operation-outcome",
       "body": "json",
       "response": "json",
-      "requires": "features.atomic_import"
+      "requires": "features.atomic_import",
+      "request_headers": [
+        "Aquarium-Context"
+      ]
     },
     {
       "id": "get-jobs",
@@ -1485,7 +1492,10 @@
       "idempotency": "key-required",
       "outcome_lookup": "operation-outcome",
       "body": "json",
-      "response": "json"
+      "response": "json",
+      "request_headers": [
+        "Aquarium-Context"
+      ]
     },
     {
       "id": "library-search",
@@ -2230,7 +2240,10 @@
       "idempotency": "key-required",
       "outcome_lookup": "operation-outcome",
       "body": "json",
-      "response": "json"
+      "response": "json",
+      "request_headers": [
+        "Aquarium-Context"
+      ]
     },
     {
       "id": "get-versions-id-questions",

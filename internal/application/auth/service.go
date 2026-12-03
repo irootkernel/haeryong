@@ -7,8 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -517,7 +519,14 @@ func (s *Service) Job(ctx context.Context, token, id string) (domain.Job, error)
 	})
 	return out, err
 }
-func (s *Service) Jobs(ctx context.Context, token string) ([]domain.Job, error) {
+func (s *Service) Jobs(ctx context.Context, token string, filters ...string) ([]domain.Job, error) {
+	ref := ""
+	if len(filters) > 0 {
+		ref = filters[0]
+		if !contextrefs.Valid(ref) {
+			return nil, sec.ErrInvalid
+		}
+	}
 	var out []domain.Job
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		record, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx))
@@ -547,7 +556,9 @@ func (s *Service) Jobs(ctx context.Context, token string) ([]domain.Job, error) 
 			if e != nil {
 				return e
 			}
-			out = append(out, j)
+			if ref == "" || slices.Contains(j.ContextRefs, ref) {
+				out = append(out, j)
+			}
 		}
 		return nil
 	})
@@ -811,7 +822,9 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 				// The receipt keeps its operation-time snapshot and opaque validator.
 				// Current authority may mask it further, never restore hidden fields.
 				job = redactProviderInvocation(job)
+				job.ContextRefs = job.ContextRefs.Array()
 				if projected.ProjectionETag != "" {
+					job.ContextRefs = contextrefs.Refs{}
 					job.Scope = json.RawMessage(`{}`)
 					job.Result = nil
 					job.Permissions = nil
@@ -887,6 +900,28 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 				return err
 			}
 		}
+		if r.Method == "POST" && r.Target == "/api/v1/imports" &&
+			(response.Status == 200 && data.VersionID != "" || response.Status == 202 && data.JobID != "") {
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(response.Body, &fields); err != nil {
+				return err
+			}
+			_, hasRefs := fields[contextrefs.Field]
+			readable := true
+			if response.Status == 200 {
+				readable, err = CanReadVersion(tx, record, data.VersionID)
+				if err != nil {
+					return err
+				}
+			}
+			if !hasRefs || !readable {
+				fields[contextrefs.Field] = json.RawMessage(`[]`)
+				response.Body, err = json.Marshal(fields)
+				if err != nil {
+					return err
+				}
+			}
+		}
 		if data.DocumentID != "" {
 			return visibleTarget(tx, "/api/v1/documents/"+data.DocumentID)
 		}
@@ -899,6 +934,19 @@ func (a *Authority) Filter(ctx context.Context, r domain.Request, response domai
 }
 
 var canonicalID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// CanReadVersion applies the captured scope and current version visibility.
+func CanReadVersion(tx app.WriteTx, actor domain.Session, versionID string) (bool, error) {
+	target := "/api/v1/versions/" + versionID
+	err := authorizeScope(tx, actor, domain.Request{Method: "GET", Target: target})
+	if err == nil {
+		err = visibleTarget(tx, target)
+	}
+	if errors.Is(err, domain.ErrDenied) || errors.Is(err, domain.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
 
 func visibleTarget(tx app.WriteTx, target string) error {
 	return visibleTargetMasking(tx, target, true)

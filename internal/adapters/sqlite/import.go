@@ -244,12 +244,12 @@ func (t *writeTx) PutUploadObject(id, hash string) error {
 	return t.exec("UPDATE uploads SET sealed_object_hash=? WHERE upload_id=?", hash, id)
 }
 func (t *writeTx) PutImportIntent(i domain.ImportIntent) error {
-	return t.exec("INSERT INTO import_intents VALUES(?,?)", i.JobID, jsonBytes(i))
+	return t.exec("INSERT INTO import_intents(job_id,value,context_refs) VALUES(?,?,?)", i.JobID, jsonBytes(i), string(jsonBytes(i.ContextRefs.Array())))
 }
 func (t *writeTx) ImportIntent(id string) (domain.ImportIntent, error) {
 	var i domain.ImportIntent
 	var b []byte
-	err := t.tx.QueryRowContext(t.ctx, "SELECT value FROM import_intents WHERE job_id=?", id).Scan(&b)
+	err := t.tx.QueryRowContext(t.ctx, "SELECT value,context_refs FROM import_intents WHERE job_id=?", id).Scan(&b, &i.ContextRefs)
 	if err != nil {
 		return i, notFound(err)
 	}
@@ -359,6 +359,7 @@ func (t *writeTx) FinalizeImport(i domain.ImportIntent, v domain.Version) error 
 			return err
 		}
 	}
+	v.ContextRefs = i.ContextRefs
 	if err := t.PutVersion(v); err != nil {
 		return err
 	}

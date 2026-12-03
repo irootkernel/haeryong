@@ -164,6 +164,12 @@ func referencePriorRows(db *sql.DB) map[string]string {
 			// Compare every original schema7/8 column; revision 12 defaults are checked separately.
 			columns = "document_id,project_id,title,lifecycle,latest_version_id,revision,updated_at"
 		}
+		if name == "import_intents" {
+			columns = "job_id,value"
+		}
+		if name == "jobs" {
+			columns = "job_id,kind,state,attempt_generation,cancel_requested,parent_id,upload_id,error,scope,config_revision,permissions_revisions,deadline,revision,result"
+		}
 		if name == "document_versions" {
 			columns = "version_id,document_id,sequence,base_version_id,content_set_id,title_snapshot,default_page,viewer_profile,source_basis,metadata,payload_sha256,manifest_sha256,supplied_metadata_hash"
 		}

@@ -73,24 +73,39 @@ func (s *Store) UseCommandPending(ctx context.Context, identity transfer.Identit
 		return "", e
 	}
 	defer release()
-	var saved struct {
-		ID string `json:"operation_id"`
-	}
-	e = s.read(filepath.Join("pending", key+".json"), &saved)
+	saved, e := s.commandPending(key)
 	if e == nil {
-		if !validID(saved.ID) {
-			return "", fmt.Errorf("invalid pending operation identity")
-		}
-		return saved.ID, nil
+		return saved, nil
 	}
 	if !errors.Is(e, domain.ErrNotFound) {
 		return "", e
 	}
-	saved.ID = candidate
-	if e = s.write(filepath.Join("pending", key+".json"), saved); e != nil {
+	if e = s.write(filepath.Join("pending", key+".json"), map[string]string{"operation_id": candidate}); e != nil {
 		return "", e
 	}
 	return candidate, nil
+}
+
+// CommandPending reads the durable command index without acquiring a write lock.
+func (s *Store) CommandPending(identity transfer.Identity, intent CommandIntent) (string, error) {
+	key, err := commandKey(identity, intent)
+	if err != nil {
+		return "", err
+	}
+	return s.commandPending(key)
+}
+
+func (s *Store) commandPending(key string) (string, error) {
+	var saved struct {
+		ID string `json:"operation_id"`
+	}
+	if err := s.read(filepath.Join("pending", key+".json"), &saved); err != nil {
+		return "", err
+	}
+	if !validID(saved.ID) {
+		return "", fmt.Errorf("invalid pending operation identity")
+	}
+	return saved.ID, nil
 }
 
 // FinishCommandPending removes only the acknowledged command's own index.

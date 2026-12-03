@@ -35,7 +35,7 @@ def parse_skill_frontmatter(path):
     return frontmatter, hashlib.sha256(raw).hexdigest()
 
 
-def synthetic_artifact_metadata(skill_version="1.3.0", skill_sha256=None):
+def synthetic_artifact_metadata(skill_version="1.4.0", skill_sha256=None):
     return {
         "binary": "0.1.1-rc.1",
         "source_revision": "candidate:" + ("b" * 64),
@@ -44,7 +44,7 @@ def synthetic_artifact_metadata(skill_version="1.3.0", skill_sha256=None):
         "local_control_api": "v1",
         "product_api": "v1",
         "package": "1.0",
-        "sqlite_schema_revision": "29",
+        "sqlite_schema_revision": "31",
         "skill": skill_version,
         "skill_sha256": skill_sha256 or ("a" * 64),
         "codex_version": "0.164.0",
@@ -58,7 +58,7 @@ def test_owned_skill_frontmatter_matches_companion_skills_declaration():
     metadata = frontmatter.get("metadata")
     assert isinstance(metadata, dict)
     assert frontmatter.get("name") == "use-haeryong"
-    assert metadata.get("version") == "1.3.0"
+    assert metadata.get("version") == "1.4.0"
 
     raw_companions = metadata.get("companion_skills", "")
     assert isinstance(raw_companions, str)
@@ -85,7 +85,7 @@ def test_owned_skill_frontmatter_matches_companion_skills_declaration():
 def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bundled_skill():
     module = load_build_macos()
     artifact = synthetic_artifact_metadata(
-        skill_version="1.3.0",
+        skill_version="1.4.0",
         skill_sha256="0123456789abcdef" * 4,
     )
     manifest = module.compatibility_manifest(
@@ -149,7 +149,7 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
     # Mutating returned structures must not leak into subsequent calls or inputs.
     manifest["companion_skills"][0]["purposes"].append("mutated")
     manifest["artifact_metadata"]["skill"] = "9.9.9"
-    assert artifact["skill"] == "1.3.0"
+    assert artifact["skill"] == "1.4.0"
     second = module.compatibility_manifest(
         artifact_metadata=artifact,
         source_commit="1" * 40,

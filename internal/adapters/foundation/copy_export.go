@@ -141,7 +141,11 @@ func emitExportFile(ctx context.Context, out *exportOutput, name, source string)
 	return out.entry(ctx, name, domain.Entry{Kind: "file", Hash: hash, Size: size}, source)
 }
 
-func (s *Store) finishExport(ctx context.Context, set domain.CopySet, job domain.Job) (result error) {
+func (s *Store) finishExport(ctx context.Context, set domain.CopySet, job domain.Job) error {
+	return s.finishExportIndex(ctx, set, job, false)
+}
+
+func (s *Store) finishExportIndex(ctx context.Context, set domain.CopySet, job domain.Job, legacy bool) (result error) {
 	if set.PublicationReady && (set.ExpectedIndexSHA == "" || set.ExpectedOutputSHA == "" || set.Request.MetadataDestination != "" && set.ExpectedMetadataSHA == "") {
 		return domain.ErrContentIntegrity
 	}
@@ -256,6 +260,13 @@ func (s *Store) finishExport(ctx context.Context, set domain.CopySet, job domain
 			break
 		}
 		for _, v := range versions {
+			v.ContextRefs = v.ContextRefs.Array()
+			if legacy {
+				if len(v.ContextRefs) != 0 {
+					return domain.ErrContentIntegrity
+				}
+				v.ContextRefs = nil
+			}
 			if e = s.exportCurrent(ctx, set, v, job.AttemptGeneration); e != nil {
 				return e
 			}
@@ -369,6 +380,25 @@ func (s *Store) finishExport(ctx context.Context, set domain.CopySet, job domain
 	}
 	if e = index.Close(); e != nil {
 		return e
+	}
+	if set.ExpectedIndexSHA != "" {
+		indexSHA, _, e := copyHashContext(ctx, filepath.Join(metadata, "export-index.json"))
+		if e != nil {
+			return e
+		}
+		if set.ExpectedIndexSHA != indexSHA {
+			if legacy {
+				return domain.ErrContentIntegrity
+			}
+			// Recreate the rev 30 spelling only if it matches the frozen
+			// index checksum. Output and sidecar receipts stay strict below.
+			e = out.close()
+			closed = true
+			if e != nil {
+				return e
+			}
+			return s.finishExportIndex(ctx, set, job, true)
+		}
 	}
 	if envelope && set.Request.MetadataDestination == "" {
 		if e = emitExportFile(ctx, out, "export-index.json", filepath.Join(metadata, "export-index.json")); e != nil {

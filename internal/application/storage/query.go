@@ -12,7 +12,7 @@ type QueryReadTx interface {
 	QueryDocument(id string) (domain.QueryDocument, error)
 	QueryDocumentMetadata(scope domain.CredentialScope, document string) (domain.Version, error)
 	QueryProjects(scope domain.CredentialScope, afterUpdated, afterID string, limit int) ([]domain.QueryProject, error)
-	QueryDocuments(scope domain.CredentialScope, project, lifecycle, purpose, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error)
+	QueryDocuments(scope domain.CredentialScope, project, lifecycle, purpose, afterUpdated, afterID string, limit int, refFilter ...string) ([]domain.QueryDocument, error)
 	QueryVersions(scope domain.CredentialScope, document string, afterSequence int64, limit int) ([]domain.Version, error)
 	QueryEntry(contentSet, path string) (domain.Entry, error)
 	QueryEntries(contentSet, after, directory, kind string, limit int) ([]domain.Entry, error)

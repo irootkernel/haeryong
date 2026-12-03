@@ -108,3 +108,19 @@ var _ = It("TestValidationClosedInputAndImportOmissionMarkers", Label("unit"), f
 	Expect(err == nil).To(BeFalse(), func() string { return fmt.Sprint("validation accepted hidden publication fields") })
 
 })
+
+var _ = It("T-014-05-03 import correlation array is bounded and rejects null and duplicate decoded keys", Label("unit"), func() {
+	const base = `{"upload_id":"fixture","document_id":null,`
+	for _, fragment := range []string{
+		`"context_refs":null`, `"context_refs":[null]`, `"context_refs":["bad"]`,
+		`"context_refs":[],"context\u005frefs":[]`,
+		`"context_refs":[` + strings.TrimSuffix(strings.Repeat(`"aq:gul:session:one",`, 17), ",") + `]`,
+	} {
+		_, _, err := importInput(strings.NewReader(base+fragment+"}"), false)
+		Expect(err).To(HaveOccurred())
+	}
+	input, cleanup, err := importInput(strings.NewReader(base+`"context_refs":["aq:gul:session:one"]}`), false)
+	Expect(err).NotTo(HaveOccurred())
+	defer cleanup()
+	Expect([]string(input.ContextRefs)).To(Equal([]string{"aq:gul:session:one"}))
+})

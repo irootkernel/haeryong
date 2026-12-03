@@ -292,6 +292,9 @@ func (s *Store) ProcessCopy(ctx context.Context, id string) (result error) {
 		if e = os.Chmod(set.Snapshot, 0600); e != nil {
 			return e
 		}
+		if e = sqlite.UpgradeStagedCopyDatabase(ctx, set.Snapshot, set.LibraryID, s.CopyProfile().ProfileID); e != nil {
+			return e
+		}
 		if e = sqlite.CheckCopyDatabase(ctx, set.Snapshot); e != nil {
 			return e
 		}
@@ -328,6 +331,22 @@ func (s *Store) ProcessCopy(ctx context.Context, id string) (result error) {
 		}
 		return nil
 	}
+	if set.Stage != "copying" && set.Stage != "finalizing" && set.Stage != "publishing" {
+		return domain.ErrTransition
+	}
+	if set.Kind == "backup" {
+		final := filepath.Join(set.Destination, set.ID)
+		if _, err := os.Lstat(final); err == nil {
+			m, err := VerifyBackup(ctx, final)
+			if err != nil {
+				return err
+			}
+			return s.completeBackup(ctx, set, job, m, false)
+		}
+	}
+	if e = sqlite.UpgradeStagedCopyDatabase(ctx, set.Snapshot, set.LibraryID, s.CopyProfile().ProfileID); e != nil {
+		return e
+	}
 	if set.Kind == "export" && set.Request.RetainedSources && set.RetainedReadIDs == nil {
 		// Resume resolves the same frozen snapshot, never a current selection.
 		set.RetainedReadIDs, e = sqlite.CopyRetainedReads(ctx, set.Snapshot, set.ID)
@@ -343,21 +362,8 @@ func (s *Store) ProcessCopy(ctx context.Context, id string) (result error) {
 			return e
 		}
 	}
-	if set.Stage != "copying" && set.Stage != "finalizing" && set.Stage != "publishing" {
-		return domain.ErrTransition
-	}
 	if set.Kind == "export" && set.Stage == "publishing" {
 		return s.finishExport(ctx, set, job)
-	}
-	if set.Kind == "backup" {
-		final := filepath.Join(set.Destination, set.ID)
-		if _, err := os.Lstat(final); err == nil {
-			m, err := VerifyBackup(ctx, final)
-			if err != nil {
-				return err
-			}
-			return s.completeBackup(ctx, set, job, m, false)
-		}
 	}
 	objects, e := sqlite.CopyObjectPage(ctx, set.Snapshot, set.AfterHash, scope...)
 	if e != nil {

@@ -1,6 +1,7 @@
 package importer_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"database/sql"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -72,14 +74,16 @@ var _ = It("T011P01 import admission freezes every purpose and project name thro
 		}
 		upload := f.sealed(GinkgoT(), nil, "complete unchanged purpose payload")
 		key := keyUUID()
+		refs := contextrefs.Refs{"aq:gaori:run:second", "aq:gul:session:first"}
 		request := func() importer.ImportRequest {
-			return importer.ImportRequest{UploadID: upload, DocumentPresent: true, Metadata: purposeMetadata(supplied)}
+			return importer.ImportRequest{ContextRefs: refs, UploadID: upload, DocumentPresent: true, Metadata: purposeMetadata(supplied)}
 		}
 		response, err := f.core.Import(ctx, f.token, key, request())
 		Expect(err).NotTo(HaveOccurred())
 		job := decoded(GinkgoT(), response)["job_id"]
 		var intent domain.ImportIntent
 		Expect(f.store.Write(ctx, func(tx app.WriteTx) error { var err error; intent, err = tx.ImportIntent(job); return err })).To(Succeed())
+		Expect(intent.ContextRefs).To(Equal(refs))
 		Expect(intent.DocumentPurpose).To(Equal(purpose))
 		Expect(intent.ProjectNameSnapshot).To(Equal(selected.Name))
 		receipt, err := f.store.Receipt(ctx, domain.OperationKey{PrincipalID: intent.PrincipalID, OperationID: key})
@@ -104,6 +108,7 @@ var _ = It("T011P01 import admission freezes every purpose and project name thro
 		Expect(f.core.Process(ctx, job)).To(Succeed())
 		v, err := f.store.Version(ctx, intent.VersionID)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(v.ContextRefs).To(Equal(refs))
 		Expect(v.DocumentPurpose).To(Equal(purpose))
 		Expect(v.ProjectNameSnapshot).To(Equal(selected.Name))
 		before := v
@@ -122,6 +127,28 @@ var _ = It("T011P01 import admission freezes every purpose and project name thro
 		Expect(view.ProjectNameSnapshot).To(Equal(selected.Name))
 		destination := filepath.Join(GinkgoT().TempDir(), "export")
 		questionCopy(f, domain.CopyRequest{Action: "export.create", VersionID: v.ID, Format: "directory", Destination: destination, Records: []string{"references"}})
+		indexBytes, err := os.ReadFile(filepath.Join(destination, "export-index.json"))
+		Expect(err).NotTo(HaveOccurred())
+		var exported struct {
+			Versions []domain.CopyVersion `json:"versions"`
+		}
+		Expect(json.Unmarshal(indexBytes, &exported)).To(Succeed())
+		Expect(exported.Versions).To(HaveLen(1))
+		Expect(exported.Versions[0].ContextRefs).To(Equal(refs))
+		if index == 0 {
+			zipPath := filepath.Join(GinkgoT().TempDir(), "export.zip")
+			questionCopy(f, domain.CopyRequest{Action: "export.create", VersionID: v.ID, Format: "zip",
+				Destination: zipPath, Records: []string{"references"}})
+			z, err := zip.OpenReader(zipPath)
+			Expect(err).NotTo(HaveOccurred())
+			indexFile, err := z.Open("export-index.json")
+			Expect(err).NotTo(HaveOccurred())
+			zipped, err := io.ReadAll(indexFile)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(indexFile.Close()).To(Succeed())
+			Expect(z.Close()).To(Succeed())
+			Expect(zipped).To(MatchJSON(indexBytes))
+		}
 		raw, err := os.ReadFile(filepath.Join(destination, "metadata", "versions", v.ID, "manifest.json"))
 		Expect(err).NotTo(HaveOccurred())
 		// The public field names deliberately differ from private Go storage names.

@@ -4,7 +4,7 @@ Haeryong keeps complete, versioned plan, result report, decision request, invest
 
 ## Install and connect
 
-The selected initial distribution is macOS ARM64, with the headless `haeryong` binary, a per-user LaunchAgent and your local browser (`http://127.0.0.1:9270`) as the primary release path. Verify the outer archive checksum and the extracted package checksums before running the executable. The package compatibility manifest (`compatibility.json`) records the exact supported binaries, toolchain, bundled portable skill (`skills/use-haeryong/SKILL.md` v1.3.0), and optional authoring-host companion skills (`companion_skills`, declaring `caru-ini/stack-diagram` with `bundled: false` and `installed_by_haeryong: false`). AI is off by default; to opt in later, [select the pinned provider and enable AI](docs/user/operator-guide.md#configure-codex-before-ai-work).
+The selected initial distribution is macOS ARM64, with the headless `haeryong` binary, a per-user LaunchAgent and your local browser (`http://127.0.0.1:9270`) as the primary release path. Verify the outer archive checksum and the extracted package checksums before running the executable. The package compatibility manifest (`compatibility.json`) records the exact supported binaries, toolchain, bundled portable skill (`skills/use-haeryong/SKILL.md` v1.4.0), and optional authoring-host companion skills (`companion_skills`, declaring `caru-ini/stack-diagram` with `bundled: false` and `installed_by_haeryong: false`). AI is off by default; to opt in later, [select the pinned provider and enable AI](docs/user/operator-guide.md#configure-codex-before-ai-work).
 
 ```sh
 ./haeryong version --json

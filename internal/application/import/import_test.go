@@ -106,9 +106,15 @@ func key(t GinkgoTInterface) string {
 }
 func decoded(t GinkgoTInterface, r domain.Response) map[string]string {
 	GinkgoHelper()
-	var out map[string]string
-	Expect(json.Unmarshal(r.Body, &out) != nil).To(BeFalse(), func() string { return fmt.Sprint("bad response") })
-
+	var values map[string]json.RawMessage
+	Expect(json.Unmarshal(r.Body, &values)).To(Succeed())
+	delete(values, "context_refs")
+	out := make(map[string]string, len(values))
+	for name, raw := range values {
+		var value string
+		Expect(json.Unmarshal(raw, &value)).To(Succeed())
+		out[name] = value
+	}
 	return out
 }
 func (f *fixture) pendingSeal(t GinkgoTInterface, doc *string, content string) (string, string, domain.Checkpoint) {

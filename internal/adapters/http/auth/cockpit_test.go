@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -17,8 +18,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/cockpit"
+	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	importer "haeryong.local/haeryong/internal/application/import"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -177,4 +181,84 @@ var _ = It("T-014-02-07 reports the old epoch even when the sequence exceeds the
 	Expect(seq).To(Equal(int64(12)))
 	Expect(reason).To(Equal("epoch_changed"))
 	Expect(bootstrap).To(BeFalse())
+})
+
+var _ = It("T-014-05-03 audits invalid context headers before rejecting and passes a bounded valid carrier", Label("unit"), func() {
+	store := &auditStore{}
+	core := appauth.New(store)
+	var called int
+	handler, err := NewCockpit(core, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Expect(store.tx.last.RequestID).NotTo(BeEmpty())
+		refs, err := contextrefs.ForAdmission(r.Context(), contextrefs.Refs{"aq:gul:session:body"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(refs).To(Equal(contextrefs.Refs{"aq:gul:session:body", "aq:gul:session:header"}))
+		called++
+		w.WriteHeader(http.StatusNoContent)
+	}), "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+	for _, headers := range [][]string{
+		{"aq:gul:session:one", "aq:gul:session:two"},
+		{strings.Repeat("x", 4097)},
+		{strings.TrimSuffix(strings.Repeat("aq:gul:session:a,", 17), ",")},
+		{"aq:gul:session:one,  aq:gul:session:two"},
+		{""},
+	} {
+		req := httptest.NewRequest("POST", "http://localhost/api/v1/imports", nil)
+		req.Header[contextrefs.Header] = headers
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusBadRequest))
+		Expect(rec.Body.String()).To(ContainSubstring("INVALID_REQUEST"))
+		Expect(store.tx.last.RequestID).To(Equal(rec.Header().Get("Haeryong-Request-Id")))
+		Expect(called).To(BeZero())
+	}
+	req := httptest.NewRequest("POST", "http://localhost/api/v1/imports", nil)
+	req.Header.Set(contextrefs.Header, "aq:gul:session:header, aq:gul:session:body")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	Expect(rec.Code).To(Equal(http.StatusNoContent))
+	Expect(called).To(Equal(1))
+})
+
+var _ = It("T-014-05-03 accepts a 4096-byte context header independently of its longer JSON representation", Label("unit"), func() {
+	prefix := "aq:" + strings.Repeat("t", 32) + ":" + strings.Repeat("k", 32) + ":"
+	refs := contextrefs.Refs{}
+	for i := range 16 {
+		refs = append(refs, prefix+string(rune('a'+i))+strings.Repeat("b", 186))
+	}
+	refs[0] = refs[0][:241]
+	header := strings.Join(refs, ",")
+	Expect(header).To(HaveLen(4096))
+	parsed, err := contextrefs.ParseHeader([]string{header})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(parsed).To(Equal(refs))
+	_, err = contextrefs.ParseHeader([]string{strings.Replace(header, ",", "x,", 1)})
+	Expect(err).To(HaveOccurred())
+	_, err = contextrefs.ForAdmission(contextrefs.WithHeader(context.Background(), parsed), contextrefs.Refs{"aq:gul:session:extra"})
+	Expect(err).To(HaveOccurred())
+})
+
+var _ = It("T-014-05-03 rejects a seventeenth explicit ref even when the socket header repeats a body ref", Label("unit"), func() {
+	store := &auditStore{}
+	core := appauth.New(store)
+	product := httpimports.New(&importer.Service{Auth: core})
+	handler, err := NewCockpit(core, product, "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+	refs := contextrefs.Refs{}
+	for i := range 16 {
+		refs = append(refs, "aq:gul:session:"+string(rune('a'+i)))
+	}
+	raw, err := json.Marshal(map[string]any{
+		"upload_id": "00000000-0000-0000-0000-000000000001", "document_id": nil, "context_refs": refs,
+	})
+	Expect(err).NotTo(HaveOccurred())
+	req := httptest.NewRequest("POST", "http://localhost/api/v1/imports", strings.NewReader(string(raw)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Idempotency-Key", "00000000-0000-0000-0000-000000000002")
+	req.Header.Set(contextrefs.Header, refs[0])
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	Expect(rec.Code).To(Equal(http.StatusBadRequest))
+	Expect(rec.Body.String()).To(ContainSubstring("INVALID_REQUEST"))
+	Expect(store.tx.last.RequestID).To(Equal(rec.Header().Get("Haeryong-Request-Id")))
 })

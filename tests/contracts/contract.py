@@ -151,12 +151,19 @@ def validate(name, value, code='INVALID_REQUEST'):
         if isinstance(target, dict) and target.get('action') not in choices:
             fail(field='/target/action', reason='unknown action-specific target')
     def walk(rule, data, at):
-        allowed = {'$ref', 'anyOf', 'oneOf', 'type', 'properties', 'required',
+        allowed = {'$ref', 'anyOf', 'oneOf', 'not', 'type', 'properties', 'required',
                    'additionalProperties', 'items', 'enum', 'minLength',
-                   'minimum', 'maximum', 'maxLength', 'minItems', 'pattern', 'format'}
+                   'minimum', 'maximum', 'maxLength', 'minItems', 'maxItems', 'pattern', 'format'}
         assert set(rule) <= allowed, set(rule) - allowed
         if '$ref' in rule:
-            return walk(SCHEMA['$defs'][rule['$ref'].split('/')[-1]], data, at)
+            walk(SCHEMA['$defs'][rule['$ref'].split('/')[-1]], data, at)
+        if 'not' in rule:
+            try:
+                walk(rule['not'], data, at)
+            except ContractError:
+                pass
+            else:
+                fail(code, at, 'value matches excluded schema')
         for union in ('anyOf', 'oneOf'):
             if union in rule:
                 successes, errors = 0, []
@@ -167,7 +174,9 @@ def validate(name, value, code='INVALID_REQUEST'):
                     except ContractError as error:
                         errors.append(error)
                 if successes and (union == 'anyOf' or successes == 1):
-                    return
+                    continue
+                if successes:
+                    fail(code, at, 'union mismatch')
                 # Prefer the discriminator-matching closed variant's field error.
                 if isinstance(data, dict):
                     for candidate in rule[union]:
@@ -184,8 +193,10 @@ def validate(name, value, code='INVALID_REQUEST'):
         if rule.get('type') == 'number':
             if type(data) not in (int, float) or (type(data) is float and not math.isfinite(data)):
                 fail(code, at, 'expected finite JSON number')
-        elif 'type' in rule and type(data) is not types[rule['type']]:
-            fail(code, at, 'expected ' + rule['type'])
+        elif 'type' in rule:
+            names = rule['type'] if isinstance(rule['type'], list) else [rule['type']]
+            if all(type(data) is not types[name] for name in names):
+                fail(code, at, 'expected ' + ' or '.join(names))
         if 'enum' in rule and not any(type(data) is type(v) and data == v for v in rule['enum']):
             fail('INVALID_ENUM' if code == 'INVALID_REQUEST' else code, at, 'unknown value')
         if isinstance(data, dict):
@@ -202,6 +213,8 @@ def validate(name, value, code='INVALID_REQUEST'):
                     walk(rule['additionalProperties'], item, at + '/' + key)
         if isinstance(data, list) and len(data) < rule.get('minItems', 0):
             fail(code, at, 'array has too few selected items')
+        if isinstance(data, list) and len(data) > rule.get('maxItems', len(data)):
+            fail(code, at, 'array has too many selected items')
         if isinstance(data, list) and 'items' in rule:
             for i, item in enumerate(data):
                 walk(rule['items'], item, at + '/' + str(i))

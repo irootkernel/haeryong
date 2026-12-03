@@ -228,8 +228,10 @@ func (s *Service) reviewedDocument(ctx context.Context, tx app.WriteTx, token st
 	if err != nil {
 		return out, err
 	}
+	out.ContextRefs = out.ContextRefs.Array()
 	metadata, e := tx.QueryDocumentMetadata(actor.Scope, d.ID)
 	if e == nil {
+		out.ContextRefs = metadata.ContextRefs.Array()
 		out.DocumentPurpose, out.ProjectNameSnapshot, out.PurposeVersionID = metadata.DocumentPurpose, metadata.ProjectNameSnapshot, metadata.ID
 	} else if !errors.Is(e, domain.ErrNotFound) {
 		return out, e
@@ -247,7 +249,7 @@ func (s *Service) reviewedDocument(ctx context.Context, tx app.WriteTx, token st
 	}
 
 	out.ETag = ""
-	out.ETag = validator(out)
+	out.ETag = documentETag(out)
 	return out, nil
 }
 
@@ -288,7 +290,7 @@ func (s *Service) documentFreshness(ctx context.Context, token string, out *Docu
 		if !hasContext {
 			out.Freshness = nil
 			out.ETag = ""
-			out.ETag = validator(*out)
+			out.ETag = documentETag(*out)
 			return nil
 		}
 		view, e := s.Assessments(ctx, token, *versionID, AssessmentQuery{})
@@ -298,6 +300,6 @@ func (s *Service) documentFreshness(ctx context.Context, token string, out *Docu
 		out.Freshness = view["applicable"]
 	}
 	out.ETag = ""
-	out.ETag = validator(*out)
+	out.ETag = documentETag(*out)
 	return nil
 }

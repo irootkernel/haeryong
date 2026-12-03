@@ -228,7 +228,7 @@ Upstream commit/version pinning for companion skills belongs to downstream globa
 | Field | Type | Required | Rule |
 | --- | --- | --- | --- |
 | `path` | relative POSIX path | Yes | Archive-relative path of the bundled skill (`"skills/use-haeryong/SKILL.md"`). |
-| `version` | string | Yes | Exact bundled skill version matching `haeryong version --json` `skill` (currently `"1.3.0"`). |
+| `version` | string | Yes | Exact bundled skill version matching `haeryong version --json` `skill` (currently `"1.4.0"`). |
 | `sha256` | string (hex SHA-256) | Yes | Lowercase SHA-256 digest of the bundled `SKILL.md` bytes, matching `haeryong version --json` `skill_sha256` and `SHA256SUMS`. |
 
 `companion_skills[]` entry fields:
@@ -253,7 +253,7 @@ Excerpt; other `haeryong-macos-distribution/v1` fields (`artifact_metadata`, `so
   "schema": "haeryong-macos-distribution/v1",
   "bundled_skill": {
     "path": "skills/use-haeryong/SKILL.md",
-    "version": "1.3.0",
+    "version": "1.4.0",
     "sha256": "<skill_sha256>"
   },
   "companion_skills": [

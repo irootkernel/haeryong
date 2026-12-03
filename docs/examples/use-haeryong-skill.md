@@ -1,7 +1,7 @@
 # Purpose-aware Haeryong authoring examples
 
 The one active [owned guidance](../../skills/use-haeryong/SKILL.md) is version
-**1.3.0** (`metadata.companion_skills: "stack-diagram"`). Its embedded descriptor, portable archive copy (bundled byte-identically
+**1.4.0** (`metadata.companion_skills: "stack-diagram"`). Its embedded descriptor, portable archive copy (bundled byte-identically
 into both macOS ARM64 release archives without modifying `~/.agents/skills/`),
 optional AI-ON private SHA-addressed materialization, and `haeryong version --json`
 identify the same exact bytes. Under the default AI-OFF release baseline

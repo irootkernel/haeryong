@@ -17,6 +17,7 @@ import (
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/skills"
 )
@@ -80,7 +81,8 @@ var _ = Describe("Task01102 managed authoring", Label("persistence"), func() {
 			Expect(e).To(Succeed())
 			gen := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: pathSkill, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 			admissionPrecondition := f.view.Precondition
-			in := generation.Request{ProjectID: f.project, DocumentID: nil, DocumentPresent: true, BasePresent: true, Intent: "draft", Prompt: "controlled complete directory", ProviderID: "codex", Sources: source.CaptureRequest{Selections: []source.CaptureSelection{}}, WorkspaceUpdate: &admissionPrecondition}
+			originalRefs := contextrefs.Refs{"aq:dolgorae:session:original"}
+			in := generation.Request{ContextRefs: originalRefs, ProjectID: f.project, DocumentID: nil, DocumentPresent: true, BasePresent: true, Intent: "draft", Prompt: "controlled complete directory", ProviderID: "codex", Sources: source.CaptureRequest{Selections: []source.CaptureSelection{}}, WorkspaceUpdate: &admissionPrecondition}
 			in.ValidateWorkspace = func(c context.Context, tx app.WriteTx, p *domain.WorkspaceUpdate) error {
 				_, e := importer.CaptureWorkspaceUpdate(c, tx, f.token, f.a, p)
 				return e
@@ -157,8 +159,48 @@ var _ = Describe("Task01102 managed authoring", Label("persistence"), func() {
 				Expect(e).To(Succeed())
 				Expect(replay.Body).To(Equal(response.Body))
 				Expect(filepath.Join(path, "later-edit.txt")).To(BeAnExistingFile())
-				_, e = f.core.PublishDraft(ctx, f.token, key(GinkgoT()), draft.ID, draft.ETag)
+				var materialized importer.AuthoringView
+				Expect(json.Unmarshal(response.Body, &materialized)).To(Succeed())
+				opened, e := f.a.Request(ctx, f.token, key(GinkgoT()), f.checkout,
+					importer.AuthoringRequest{Action: "open", WorkID: f.view.WorkID, Precondition: &materialized.Precondition})
 				Expect(e).To(Succeed())
+				Expect(json.Unmarshal(opened.Body, &materialized)).To(Succeed())
+				digest, e := importer.AuthoringDigest(ctx, path)
+				Expect(e).To(Succeed())
+				replacementRefs := contextrefs.Refs{"aq:gul:session:replacement", "aq:gaori:run:later"}
+				submitKey := key(GinkgoT())
+				submit := importer.AuthoringRequest{Action: "submit", WorkID: f.view.WorkID,
+					Precondition: &materialized.Precondition, SubmittedDigest: digest, ContextRefs: replacementRefs}
+				submitted, e := f.a.Request(ctx, f.token, submitKey, f.checkout, submit)
+				Expect(e).To(Succeed())
+				submit.ContextRefs = originalRefs
+				replayed, e := f.a.Request(ctx, f.token, submitKey, f.checkout, submit)
+				Expect(e).To(Succeed())
+				Expect(replayed.Body).To(Equal(submitted.Body))
+				Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+					current, e := tx.Draft(draft.ID)
+					Expect(e).NotTo(HaveOccurred())
+					Expect(current.ContextRefs).To(Equal(replacementRefs))
+					history, e := tx.DraftHistory(draft.ID, 0, 20)
+					Expect(e).NotTo(HaveOccurred())
+					Expect(history[0].ContextRefs).To(Equal(originalRefs))
+					Expect(history[len(history)-1].ContextRefs).To(Equal(replacementRefs))
+					return nil
+				})).To(Succeed())
+				current, e := f.core.Draft(ctx, f.token, draft.ID)
+				Expect(e).To(Succeed())
+				_, e = f.core.PublishDraft(ctx, f.token, key(GinkgoT()), current.ID, current.ETag)
+				Expect(e).To(Succeed())
+				current, e = f.core.Draft(ctx, f.token, draft.ID)
+				Expect(e).To(Succeed())
+				Expect(current.PublishedVersionID).NotTo(BeNil())
+				published, e := f.store.Version(ctx, *current.PublishedVersionID)
+				Expect(e).To(Succeed())
+				Expect(published.ContextRefs).To(Equal(replacementRefs))
+				original, e := f.store.Job(ctx, accepted.Job)
+				Expect(e).To(Succeed())
+				Expect(original.ContextRefs).To(Equal(originalRefs))
+				Expect(string(original.Scope)).NotTo(ContainSubstring(originalRefs[0]))
 				Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 					binding, e = tx.AuthoringWork(f.view.WorkID)
 					Expect(binding.DocumentID).NotTo(BeNil())

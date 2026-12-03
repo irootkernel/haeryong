@@ -8,6 +8,7 @@ import (
 func draftImport(tx app.WriteTx, d domain.Draft) (domain.ImportIntent, error) {
 	if d.Origin == "local_authoring" {
 		local, e := app.LocalCandidateIntent(tx, d)
+		local.Import.ContextRefs = d.ContextRefs
 		return local.Import, e
 	}
 	if d.Origin != "" {
@@ -17,7 +18,9 @@ func draftImport(tx app.WriteTx, d domain.Draft) (domain.ImportIntent, error) {
 	if e != nil {
 		return domain.ImportIntent{}, e
 	}
-	return generationImport(g), nil
+	i := generationImport(g)
+	i.ContextRefs = d.ContextRefs
+	return i, nil
 }
 func draftAuthoringWork(tx app.WriteTx, d domain.Draft) (string, error) {
 	if d.Origin == "local_authoring" {

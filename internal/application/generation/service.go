@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"time"
 
 	"haeryong.local/haeryong/internal/application/auth"
@@ -35,6 +36,7 @@ func New(store app.Store, a *auth.Service, sources *source.Service, skill domain
 }
 
 type Request struct {
+	ContextRefs contextrefs.Refs `json:"context_refs,omitempty"`
 	// WorkspaceUpdate and its validator are trusted local admission only.
 	PrepareWorkspace  func(context.Context) error                                                                  `json:"-"`
 	WorkspaceUpdate   *domain.WorkspaceUpdate                                                                      `json:"-"`
@@ -79,6 +81,14 @@ type normalization struct {
 }
 
 func (s *Service) Start(ctx context.Context, token, key string, input Request) (domain.Response, error) {
+	refs, err := contextrefs.ForAdmission(ctx, input.ContextRefs)
+	if err != nil {
+		return domain.Response{}, sec.ErrInvalid
+	}
+	input.ContextRefs = nil
+	if input.scanID != "" {
+		refs = nil
+	}
 	gate := generationAccess{s: s, token: token, key: key, input: input}
 	actor, e := gate.authenticate(ctx)
 	if e != nil {
@@ -327,7 +337,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 			return domain.Response{}, e
 		}
 		g := n.Intent
-		j := domain.Job{ID: g.JobID, Kind: "generation", Scope: encode(n.Scope), ConfigRevision: n.ConfigRevision, Permissions: map[string]int64{g.ProjectID: n.PermissionsRevision}}
+		j := domain.Job{ID: g.JobID, ContextRefs: refs, Kind: "generation", Scope: encode(n.Scope), ConfigRevision: n.ConfigRevision, Permissions: map[string]int64{g.ProjectID: n.PermissionsRevision}}
 		if g.Link != nil && g.Link.AdmissionKind == "scan_policy" {
 			j.ParentID = g.Link.ScanJobID
 		}
@@ -358,7 +368,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 				return domain.Response{}, e
 			}
 		}
-		d := domain.Draft{DocumentPurpose: g.DocumentPurpose, ProjectNameSnapshot: g.ProjectNameSnapshot, ID: g.DraftID, ProjectID: g.ProjectID, JobID: g.JobID, ProposedVersionID: g.VersionID, DocumentID: g.DocumentID, BaseVersionID: g.BaseVersionID, AllocatedDocumentID: g.AllocatedDocumentID, State: "preparing", Intent: g.Intent, CreatedAt: g.CreatedAt, UpdatedAt: g.CreatedAt}
+		d := domain.Draft{ContextRefs: refs, DocumentPurpose: g.DocumentPurpose, ProjectNameSnapshot: g.ProjectNameSnapshot, ID: g.DraftID, ProjectID: g.ProjectID, JobID: g.JobID, ProposedVersionID: g.VersionID, DocumentID: g.DocumentID, BaseVersionID: g.BaseVersionID, AllocatedDocumentID: g.AllocatedDocumentID, State: "preparing", Intent: g.Intent, CreatedAt: g.CreatedAt, UpdatedAt: g.CreatedAt}
 		if g.Link != nil {
 			lineage := g.Link.DraftLineage
 			d.Lineage = &lineage

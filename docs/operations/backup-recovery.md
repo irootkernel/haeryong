@@ -130,11 +130,13 @@ protected pending their owning Task; DF-03 synchronous read-drain behavior is un
 
 ## Implemented host-local copy and recovery (TASK-005-05)
 
-The current daemon uses SQLite revision 30 and version-1 backup/export formats.
+The current daemon uses SQLite revision 31 and version-1 backup/export formats.
 Protected restore requires the exact schema revision and migration fingerprint.
-Revision 30 includes cockpit request audit rows in a coherent full backup and
-excludes them from scoped exports. The current binary refuses revision 29
-backups. The initial revision 29 distribution refused pre-revision-29 backups
+Full backups preserve cockpit request audit rows and ordered correlation refs.
+Scoped exports include the selected versions' refs in the export index. The
+current binary refuses backups from revision 30 and earlier. In-flight revision
+30 staging snapshots receive the additive migration at resume. The initial
+revision 29 distribution refused pre-revision-29 backups
 before replacing storage. Database migration of a live profile and restore of an older backup
 use distinct admission rules. See the [executed release migration and backup
 matrix](../testing/release-recovery-qualification.md#named-migration-and-backup-matrix).

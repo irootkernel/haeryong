@@ -9,6 +9,7 @@ import (
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"net/url"
 	"strconv"
@@ -90,8 +91,14 @@ func project(p domain.QueryProject) Project {
 }
 func document(d domain.QueryDocument) Document {
 	out := Document{ID: d.ID, ProjectID: d.ProjectID, Title: d.Title, Lifecycle: d.Lifecycle, LatestVersionID: nullable(d.LatestVersionID), Revision: d.Revision, UpdatedAt: d.UpdatedAt, VersionsURL: "/api/v1/documents/" + d.ID + "/versions"}
-	out.ETag = validator(out)
+	out.ETag = documentETag(out)
 	return out
+}
+func documentETag(d Document) string {
+	return validator(struct {
+		Document
+		ContextRefs contextrefs.Refs `json:"context_refs,omitempty"`
+	}{Document: d})
 }
 func version(v domain.Version) Version {
 	base := "/api/v1/versions/" + v.ID
@@ -100,7 +107,11 @@ func version(v domain.Version) Version {
 		u := base + "/metadata?kind=supplied"
 		out.SuppliedMetadataURL = &u
 	}
-	out.ETag = validator(out)
+	out.ETag = validator(struct {
+		Version
+		ContextRefs contextrefs.Refs `json:"context_refs,omitempty"`
+	}{Version: out})
+	out.ContextRefs = v.ContextRefs.Array()
 	return out
 }
 
@@ -161,6 +172,9 @@ func (s *Service) cursorStart(ctx context.Context, token string, tx app.WriteTx,
 	if o.Purpose != "" {
 		binding = append(binding, "purpose", o.Purpose)
 	}
+	if o.ContextRef != "" {
+		binding = append(binding, "context_ref", o.ContextRef)
+	}
 	b := validator(binding)
 	c := cursor{Binding: b}
 	if o.Cursor != "" {
@@ -202,6 +216,9 @@ func (s *Service) Projects(ctx context.Context, token string, o Options) (List[P
 }
 func (s *Service) Documents(ctx context.Context, token string, o Options) (List[Document], error) {
 	out := List[Document]{Items: []Document{}}
+	if o.ContextRef != "" && !contextrefs.Valid(o.ContextRef) {
+		return out, &Error{"invalid_context_ref"}
+	}
 	if !domain.ValidPurposeFilter(o.Purpose) {
 		return out, &Error{"invalid_document_purpose"}
 	}
@@ -234,12 +251,12 @@ func (s *Service) Documents(ctx context.Context, token string, o Options) (List[
 				return domain.ErrDenied
 			}
 			if o.Revisit != "" {
-				rows, err = tx.QueryRevisitDocuments(actor.PrincipalID, o.Project, o.Lifecycle, o.Review, o.Revisit, o.Purpose, c.After, c.Key, n+1)
+				rows, err = tx.QueryRevisitDocuments(actor.PrincipalID, o.Project, o.Lifecycle, o.Review, o.Revisit, o.Purpose, c.After, c.Key, n+1, o.ContextRef)
 			} else {
-				rows, err = tx.QueryReviewDocuments(actor.PrincipalID, o.Project, o.Lifecycle, o.Review, o.Purpose, c.After, c.Key, n+1)
+				rows, err = tx.QueryReviewDocuments(actor.PrincipalID, o.Project, o.Lifecycle, o.Review, o.Purpose, c.After, c.Key, n+1, o.ContextRef)
 			}
 		} else {
-			rows, err = tx.QueryDocuments(scope, o.Project, o.Lifecycle, o.Purpose, c.After, c.Key, n+1)
+			rows, err = tx.QueryDocuments(scope, o.Project, o.Lifecycle, o.Purpose, c.After, c.Key, n+1, o.ContextRef)
 		}
 		if err != nil {
 			return err
@@ -320,7 +337,7 @@ func (s *Service) Version(ctx context.Context, token, id string) (Version, error
 	return out, err
 }
 func (s *Service) Features() map[string]bool {
-	return map[string]bool{"document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && s.ProviderStatus != nil, "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}
+	return map[string]bool{"context_refs": true, "document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && s.ProviderStatus != nil, "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}
 }
 
 func (s *Service) Capabilities(ctx context.Context, token string) (map[string]any, error) {

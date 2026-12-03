@@ -4,6 +4,7 @@ package query
 
 import (
 	"context"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
 )
@@ -13,6 +14,7 @@ type Bytes interface {
 }
 type Options struct {
 	Cursor, Project, Lifecycle, Directory, Kind, Review, Revisit, Purpose string
+	ContextRef                                                            string
 	Limit                                                                 int
 	ScanJobID                                                             string
 }
@@ -30,10 +32,11 @@ type Project struct {
 	ETag                string `json:"etag"`
 }
 type Document struct {
-	DocumentPurpose     string `json:"document_purpose,omitempty"`
-	ProjectNameSnapshot string `json:"project_name_snapshot,omitempty"`
-	PurposeVersionID    string `json:"purpose_version_id,omitempty"`
-	Freshness           any    `json:"freshness"`
+	ContextRefs         contextrefs.Refs `json:"context_refs"`
+	DocumentPurpose     string           `json:"document_purpose,omitempty"`
+	ProjectNameSnapshot string           `json:"project_name_snapshot,omitempty"`
+	PurposeVersionID    string           `json:"purpose_version_id,omitempty"`
+	Freshness           any              `json:"freshness"`
 	domain.ReviewSummary
 	Revisit         *bool   `json:"revisit"`
 	ID              string  `json:"document_id"`
@@ -47,24 +50,25 @@ type Document struct {
 	ETag            string  `json:"etag"`
 }
 type Version struct {
-	DocumentPurpose     string  `json:"document_purpose,omitempty"`
-	ProjectNameSnapshot string  `json:"project_name_snapshot,omitempty"`
-	ID                  string  `json:"version_id"`
-	DocumentID          string  `json:"document_id"`
-	Sequence            int64   `json:"sequence"`
-	BaseVersionID       *string `json:"base_version_id"`
-	Title               string  `json:"title_snapshot"`
-	DefaultPage         *string `json:"default_page"`
-	ViewerProfile       string  `json:"viewer_profile"`
-	SourceBasis         string  `json:"source_basis"`
-	PayloadSHA          string  `json:"payload_sha256"`
-	ManifestSHA         string  `json:"manifest_sha256"`
-	SuppliedMetadataSHA *string `json:"supplied_metadata_sha256"`
-	ManifestURL         string  `json:"manifest_url"`
-	SuppliedMetadataURL *string `json:"supplied_metadata_url"`
-	FilesURL            string  `json:"files_url"`
-	BootstrapURL        string  `json:"render_bootstrap_url"`
-	ETag                string  `json:"etag"`
+	ContextRefs         contextrefs.Refs `json:"context_refs"`
+	DocumentPurpose     string           `json:"document_purpose,omitempty"`
+	ProjectNameSnapshot string           `json:"project_name_snapshot,omitempty"`
+	ID                  string           `json:"version_id"`
+	DocumentID          string           `json:"document_id"`
+	Sequence            int64            `json:"sequence"`
+	BaseVersionID       *string          `json:"base_version_id"`
+	Title               string           `json:"title_snapshot"`
+	DefaultPage         *string          `json:"default_page"`
+	ViewerProfile       string           `json:"viewer_profile"`
+	SourceBasis         string           `json:"source_basis"`
+	PayloadSHA          string           `json:"payload_sha256"`
+	ManifestSHA         string           `json:"manifest_sha256"`
+	SuppliedMetadataSHA *string          `json:"supplied_metadata_sha256"`
+	ManifestURL         string           `json:"manifest_url"`
+	SuppliedMetadataURL *string          `json:"supplied_metadata_url"`
+	FilesURL            string           `json:"files_url"`
+	BootstrapURL        string           `json:"render_bootstrap_url"`
+	ETag                string           `json:"etag"`
 }
 type File struct {
 	Path       string  `json:"path"`

@@ -2,9 +2,9 @@ package auth
 
 import (
 	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"net/http"
 	"regexp"
-	"strings"
 	"time"
 
 	"haeryong.local/haeryong/internal/domain"
@@ -14,7 +14,6 @@ var clientPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}/[A-Za-z0-9][A-Za-z
 var actorViaPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 var principalRefPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}:[A-Za-z0-9_-]{16,128}$`)
 var clientRequestPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16,64}$`)
-var contextRefPattern = regexp.MustCompile(`^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$`)
 
 func parseClientContext(headers http.Header) domain.CockpitRequestAudit {
 	out := domain.CockpitRequestAudit{ContextSource: "local_host"}
@@ -52,26 +51,11 @@ func parseClientContext(headers http.Header) domain.CockpitRequestAudit {
 		at, err := time.Parse(format, s)
 		return out.AuthStrength != nil && *out.AuthStrength == "step-up" && err == nil && at.Format(format) == s
 	})
-	if raw := read("Context"); raw != "" && len(raw) <= 4096 {
-		refs := strings.Split(raw, ",")
-		if len(refs) <= 16 {
-			valid := true
-			for i, ref := range refs {
-				if i != 0 {
-					ref = strings.TrimPrefix(ref, " ")
-				}
-				if len(ref) > 256 || !contextRefPattern.MatchString(ref) {
-					valid = false
-					break
-				}
-				refs[i] = ref
-			}
-			if valid {
-				encoded, _ := json.Marshal(refs)
-				value := string(encoded)
-				out.ContextRefsJSON = &value
-			}
-		}
+	read("Context")
+	if refs, err := contextrefs.ParseHeader(headers.Values(contextrefs.Header)); err == nil && refs != nil {
+		encoded, _ := json.Marshal(refs)
+		value := string(encoded)
+		out.ContextRefsJSON = &value
 	}
 	// I2 markers without a stored column still identify a client header set.
 	read("Shell-Origin")

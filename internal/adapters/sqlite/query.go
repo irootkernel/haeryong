@@ -48,10 +48,11 @@ func (t *writeTx) QueryProjects(scope domain.CredentialScope, afterUpdated, afte
 	return out, rows.Err()
 }
 
-func (t *writeTx) QueryDocuments(scope domain.CredentialScope, project, lifecycle, purpose, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error) {
+func (t *writeTx) QueryDocuments(scope domain.CredentialScope, project, lifecycle, purpose, afterUpdated, afterID string, limit int, refFilter ...string) ([]domain.QueryDocument, error) {
+	ref := firstContextRef(refFilter)
 	owner, read, projects, _ := scopeValues(scope)
-	args := append(visibleVersionArgs(scope), owner, read, projects, project, project, lifecycle, lifecycle, purpose, purpose, purpose, afterUpdated, afterID, batch(limit))
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT d.document_id,d.project_id,d.title,d.lifecycle,coalesce(d.latest_version_id,''),d.revision,d.updated_at FROM documents d JOIN projects p ON p.project_id=d.project_id `+visibleVersionJoin+` WHERE (? OR (? AND d.project_id IN (SELECT value FROM json_each(?)))) AND d.lifecycle NOT IN ('trash','purged') AND (?='' OR d.project_id=?) AND (?='' OR d.lifecycle=?) AND `+documentPurposePredicate+` AND (d.updated_at,d.document_id)>(?,?) ORDER BY d.updated_at COLLATE BINARY,d.document_id COLLATE BINARY LIMIT ?`, args...)
+	args := append(visibleVersionArgs(scope), owner, read, projects, project, project, lifecycle, lifecycle, purpose, purpose, purpose, ref, ref, afterUpdated, afterID, batch(limit))
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT d.document_id,d.project_id,d.title,d.lifecycle,coalesce(d.latest_version_id,''),d.revision,d.updated_at FROM documents d JOIN projects p ON p.project_id=d.project_id `+visibleVersionJoin+` WHERE (? OR (? AND d.project_id IN (SELECT value FROM json_each(?)))) AND p.lifecycle NOT IN ('trash','purged') AND d.lifecycle NOT IN ('trash','purged') AND (?='' OR d.project_id=?) AND (?='' OR d.lifecycle=?) AND `+documentPurposePredicate+` AND `+contextRefPredicate+` AND (d.updated_at,d.document_id)>(?,?) ORDER BY d.updated_at COLLATE BINARY,d.document_id COLLATE BINARY LIMIT ?`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +76,7 @@ func (t *writeTx) QueryVersions(scope domain.CredentialScope, document string, a
 			read = true
 		}
 	}
-	rows, err := t.tx.QueryContext(t.ctx, "SELECT v.version_id,v.document_id,v.content_set_id,coalesce(v.base_version_id,''),v.title_snapshot,v.viewer_profile,v.source_basis,v.sequence,v.default_page,v.metadata,v.payload_sha256,v.manifest_sha256,coalesce(v.supplied_metadata_hash,''),coalesce(v.document_purpose,''),coalesce(v.project_name_snapshot,'') FROM document_versions v JOIN documents d ON d.document_id=v.document_id WHERE (? OR (? AND v.version_id IN (SELECT value FROM json_each(?)) AND d.project_id IN (SELECT value FROM json_each(?)))) AND v.document_id=? AND d.lifecycle NOT IN ('trash','purged') AND v.sequence>? ORDER BY v.sequence LIMIT ?", owner, read, versions, projects, document, afterSequence, batch(limit))
+	rows, err := t.tx.QueryContext(t.ctx, "SELECT v.version_id,v.document_id,v.content_set_id,coalesce(v.base_version_id,''),v.title_snapshot,v.viewer_profile,v.source_basis,v.sequence,v.default_page,v.metadata,v.payload_sha256,v.manifest_sha256,coalesce(v.supplied_metadata_hash,''),coalesce(v.document_purpose,''),coalesce(v.project_name_snapshot,''),v.context_refs FROM document_versions v JOIN documents d ON d.document_id=v.document_id WHERE (? OR (? AND v.version_id IN (SELECT value FROM json_each(?)) AND d.project_id IN (SELECT value FROM json_each(?)))) AND v.document_id=? AND d.lifecycle NOT IN ('trash','purged') AND v.sequence>? ORDER BY v.sequence LIMIT ?", owner, read, versions, projects, document, afterSequence, batch(limit))
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func (t *writeTx) QueryVersions(scope domain.CredentialScope, document string, a
 	out := []domain.Version{}
 	for rows.Next() {
 		var v domain.Version
-		if err := rows.Scan(&v.ID, &v.DocumentID, &v.ContentSetID, &v.BaseVersionID, &v.Title, &v.ViewerProfile, &v.SourceBasis, &v.Sequence, &v.DefaultPage, &v.Metadata, &v.PayloadSHA, &v.ManifestSHA, &v.MetadataHash, &v.DocumentPurpose, &v.ProjectNameSnapshot); err != nil {
+		if err := rows.Scan(&v.ID, &v.DocumentID, &v.ContentSetID, &v.BaseVersionID, &v.Title, &v.ViewerProfile, &v.SourceBasis, &v.Sequence, &v.DefaultPage, &v.Metadata, &v.PayloadSHA, &v.ManifestSHA, &v.MetadataHash, &v.DocumentPurpose, &v.ProjectNameSnapshot, &v.ContextRefs); err != nil {
 			return nil, err
 		}
 		out = append(out, v)

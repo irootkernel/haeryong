@@ -312,7 +312,9 @@ func (s *Service) ApplyGeneration(tx app.WriteTx, a domain.ProviderAttempt) erro
 			}
 			return tx.PauseProviderJob(j.ID, "VERSION_CONFLICT")
 		}
-		if e = tx.FinalizeImport(generationImport(g), v); e != nil {
+		i := generationImport(g)
+		i.ContextRefs = d.ContextRefs
+		if e = tx.FinalizeImport(i, v); e != nil {
 			return e
 		}
 		d.State = "published"

@@ -323,6 +323,18 @@
     ]
   },
   "$defs": {
+    "context_refs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/correlation_ref"
+      }
+    },
+    "correlation_ref": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"
+    },
     "finding_id": {
       "type": "string",
       "minLength": 1,
@@ -444,6 +456,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "scope": {
           "enum": [
             "selected_projects",
@@ -1847,6 +1862,9 @@
     "import_request": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "upload_id": {
           "$ref": "#/$defs/id"
         },
@@ -3649,6 +3667,9 @@
     "query_document": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "document_purpose": {
           "type": "string",
           "enum": [
@@ -3797,6 +3818,9 @@
     "query_version": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "version_id": {
           "$ref": "#/$defs/id"
         },

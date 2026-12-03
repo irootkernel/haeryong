@@ -210,7 +210,7 @@ The peer-verified socket serves two infrastructure GETs with literal
 `Host: localhost`. `GET /aquarium/v1/describe` returns the bare
 `aquarium.describe/v1` document with the current instance, `peer_check: "uid"`,
 the selected API, contract pin, manifest URL, tool-level SSE source and its
-`resync.required` event. The registry defines the capability projection.
+`resync.required` event. The registry defines the capability projection and `native_ref_forms`.
 `GET /aquarium/v1/operations` returns the raw embedded operation manifest
 including `errors[]` in its original byte representation. Discovery is
 socket-only. See the [contract pins](schema-registry.md#aquarium-native-envelope-and-digest).
@@ -1609,3 +1609,14 @@ active:
   `status.scheduler` is masked by `{available: false, paused: false, reason: "ai_disabled", last_checked_at: null, next_due_at: null, schedules: [], recent_coalesced: [], unchecked_windows: []}`
   (with zero SQLite scheduler queries), while `status.retention` continues to
   report `paused: true, pause_reason: "recovery_hold_pending_review"`.
+
+## Correlation on admission and readback
+
+See the [array, header and filter wire rules](schema-registry.md#aquarium-correlation-refs).
+`features.context_refs` applies to the additive field. Existing operations
+retain their authorization, idempotency, precondition and feature gates.
+On the socket, strict context header validation follows request-ID allocation
+and audit admission. Import admission uses optional body `context_refs` and
+returns the stored array on a 202 or explicit-version 200. Document and Job
+lists accept one `?context_ref=` value. Retrieval of result bodies, provider
+inputs and saved context does not use the filter.

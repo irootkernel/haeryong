@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
 	"io/fs"
 	"os"
@@ -50,7 +51,7 @@ func New() *Reader { return &Reader{Binary: "git"} }
 // above the selected root even when the root itself is not a repository.
 func environment(ceiling string) []string {
 	env := []string{}
-	for _, entry := range os.Environ() {
+	for _, entry := range contextrefs.WithoutEnv(os.Environ()) {
 		if name, _, ok := strings.Cut(entry, "="); ok {
 			if strings.HasPrefix(name, "GIT_") {
 				continue

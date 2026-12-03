@@ -11,6 +11,7 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/transfer"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"net/url"
 	"os"
@@ -59,13 +60,24 @@ func selectedClient(ctx context.Context, opt options) (*client.Client, *clientst
 	if e != nil {
 		return nil, nil, e
 	}
+	api, e := credentialClient(opt, root)
+	if e != nil {
+		return nil, nil, e
+	}
+	if _, e = api.Identity(ctx); e != nil {
+		return nil, nil, productError(e)
+	}
+	return api, state, nil
+}
+
+func credentialClient(opt options, root string) (*client.Client, error) {
 	path := opt.flags["credential"]
 	if path == "" {
 		path = filepath.Join(root, "credential.json")
 	}
 	credential, e := client.LoadCredential(path)
 	if e != nil {
-		return nil, nil, commandError{3, e}
+		return nil, commandError{3, e}
 	}
 	endpoint := opt.endpoint
 	if endpoint == "" {
@@ -73,12 +85,9 @@ func selectedClient(ctx context.Context, opt options) (*client.Client, *clientst
 	}
 	api, e := client.New(endpoint, opt.selection.Profile, credential)
 	if e != nil {
-		return nil, nil, commandError{3, e}
+		return nil, commandError{3, e}
 	}
-	if _, e = api.Identity(ctx); e != nil {
-		return nil, nil, productError(e)
-	}
-	return api, state, nil
+	return api, nil
 }
 func productError(err error) error {
 	if err == nil {
@@ -118,6 +127,11 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 	api, state, e := selectedClient(ctx, opt)
 	if e != nil {
 		return e
+	}
+	if ref := opt.flags["context-ref"]; ref != "" {
+		if _, e := gateContextRefs(ctx, api, contextrefs.Refs{ref}, false); e != nil {
+			return e
+		}
 	}
 	call := func(method, path string, body any) error {
 		if method == "GET" {
@@ -206,7 +220,30 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 		if input.NewDocument && input.DocumentID != "" {
 			return invalid("--new-document and --document conflict")
 		}
-		journal, e := transfer.New(api, state).Run(ctx, input)
+		runner := transfer.New(api, state)
+		if !validate {
+			runner.ImportContextRefs = func(j transfer.Journal) (contextrefs.Refs, bool, error) {
+				if j.FinalBody != nil {
+					_, refs, _, err := contextrefs.SplitObject(j.FinalBody)
+					if err != nil {
+						return nil, false, invalid("invalid saved import context_refs")
+					}
+					refs, err = gateContextRefs(ctx, api, refs, j.ContextRefsAmbientOnly)
+					return refs, j.ContextRefsAmbientOnly, err
+				}
+				refs, ambientOnly := j.ContextRefs, j.ContextRefsAmbientOnly
+				if j.OperationID == "" {
+					var err error
+					refs, ambientOnly, err = cliContextRefs(ctx, nil)
+					if err != nil {
+						return nil, false, err
+					}
+				}
+				refs, err := gateContextRefs(ctx, api, refs, ambientOnly)
+				return refs, ambientOnly, err
+			}
+		}
+		journal, e := runner.Run(ctx, input)
 		if e != nil {
 			if journal.Response != nil && journal.Response.Status >= 400 {
 				return recordedError(productError(e), *journal.Response, journal.OperationID, func() error {
@@ -276,7 +313,7 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 	case "documents":
 		if len(args) == 2 && args[1] == "list" {
 			values := url.Values{}
-			for flag, key := range map[string]string{"project": "project_id", "lifecycle": "lifecycle", "review": "review", "revisit": "revisit", "document-purpose": "document_purpose", "cursor": "cursor", "limit": "limit"} {
+			for flag, key := range map[string]string{"project": "project_id", "lifecycle": "lifecycle", "review": "review", "revisit": "revisit", "document-purpose": "document_purpose", "context-ref": "context_ref", "cursor": "cursor", "limit": "limit"} {
 				if value, supplied := opt.flags[flag]; supplied {
 					values.Set(key, value)
 				}
@@ -331,6 +368,9 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return resumeProviderCLI(ctx, api, state, opt, emit)
 		}
 		if len(args) == 2 && args[1] == "list" {
+			if ref := opt.flags["context-ref"]; ref != "" {
+				return call("GET", "/api/v1/jobs?"+url.Values{"context_ref": {ref}}.Encode(), nil)
+			}
 			return call("GET", "/api/v1/jobs", nil)
 		}
 		if len(args) == 3 && args[1] == "show" {

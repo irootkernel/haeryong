@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/security/session"
 	"io"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -48,6 +50,9 @@ func decodeRequest(r io.Reader, defaults map[string]any) (Request, error) {
 		}
 	}
 	for key, v := range fields {
+		if key != contextrefs.Field && strings.EqualFold(key, contextrefs.Field) {
+			return input, session.ErrInvalid
+		}
 		if v == nil && key != "document_id" && key != "base_version_id" {
 			return input, session.ErrInvalid
 		}

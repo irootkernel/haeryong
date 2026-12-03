@@ -1,6 +1,9 @@
 package domain
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
+)
 
 // GenerationInvocation is constructed by trusted admission. The adapter derives
 // a fresh output directory from its private root and the actual attempt ID.
@@ -58,8 +61,9 @@ type GenerationReference struct {
 // Draft is a whole unpublished candidate. DocumentID preserves explicit new-
 // document intent; AllocatedDocumentID is private until publication.
 type Draft struct {
-	ContentOrigin                           string // Current saved bytes: local_authoring or owner_replacement; absent legacy means original producer.
-	Origin                                  string // Empty means the original managed generation origin.
+	ContextRefs                             contextrefs.Refs `json:"context_refs,omitempty"`
+	ContentOrigin                           string           // Current saved bytes: local_authoring or owner_replacement; absent legacy means original producer.
+	Origin                                  string           // Empty means the original managed generation origin.
 	DocumentPurpose, ProjectNameSnapshot    string
 	ID, ProjectID, JobID, ProposedVersionID string
 	DocumentID, BaseVersionID               *string

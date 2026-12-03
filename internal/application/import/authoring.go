@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
 	"io/fs"
 	"os"
@@ -29,6 +30,7 @@ type Authoring struct {
 	mu       sync.Mutex
 }
 type AuthoringRequest struct {
+	ContextRefs       contextrefs.Refs        `json:"context_refs,omitempty"`
 	Action            string                  `json:"action"`
 	ProjectID         string                  `json:"project_id,omitempty"`
 	WorkID            string                  `json:"work_id,omitempty"`
@@ -233,7 +235,7 @@ func (a *Authoring) currentWork(ctx context.Context, tx app.WriteTx, token strin
 func (a *Authoring) Request(ctx context.Context, token, key, checkout string, in AuthoringRequest) (domain.Response, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !idPattern.MatchString(key) {
+	if !idPattern.MatchString(key) || in.Action != "submit" && in.ContextRefs != nil {
 		return domain.Response{}, sec.ErrInvalid
 	}
 	if in.Precondition != nil {
@@ -595,6 +597,11 @@ func AuthoringDigest(ctx context.Context, path string) (string, error) {
 }
 
 func (a *Authoring) submit(ctx context.Context, token, key, checkout string, in AuthoringRequest) (domain.Response, error) {
+	refs, err := contextrefs.ForAdmission(ctx, in.ContextRefs)
+	if err != nil {
+		return domain.Response{}, sec.ErrInvalid
+	}
+	in.ContextRefs = nil
 	if in.Precondition == nil || !hashPattern.MatchString(in.SubmittedDigest) {
 		return domain.Response{}, sec.ErrInvalid
 	}
@@ -834,7 +841,7 @@ func (a *Authoring) submit(ctx context.Context, token, key, checkout string, in 
 				return domain.Response{}, e
 			}
 			d = domain.Draft{Origin: "local_authoring", ID: draft, ProjectID: w.ProjectID, DocumentID: w.DocumentID, BaseVersionID: w.BaseVersionID, AllocatedDocumentID: i.DocumentID, JobID: key, ProposedVersionID: v.ID, State: "preparing", Intent: "draft", CreatedAt: i.CreatedAt, UpdatedAt: i.CreatedAt, DocumentPurpose: i.DocumentPurpose, ProjectNameSnapshot: i.ProjectNameSnapshot}
-			if e = tx.CreateJob(domain.Job{ID: key, Kind: "local_authoring", Scope: encoded(map[string]any{"principal_id": actor.PrincipalID, "auth_epoch": actor.AuthEpoch, "credential_scope": actor.Scope}), ConfigRevision: scope.ConfigRevision, Permissions: map[string]int64{w.ProjectID: scope.Project.PermissionsRevision}}); e != nil {
+			if e = tx.CreateJob(domain.Job{ID: key, ContextRefs: refs, Kind: "local_authoring", Scope: encoded(map[string]any{"principal_id": actor.PrincipalID, "auth_epoch": actor.AuthEpoch, "credential_scope": actor.Scope}), ConfigRevision: scope.ConfigRevision, Permissions: map[string]int64{w.ProjectID: scope.Project.PermissionsRevision}}); e != nil {
 				return domain.Response{}, e
 			}
 			if e = tx.CreateDraft(d); e != nil {
@@ -848,6 +855,7 @@ func (a *Authoring) submit(ctx context.Context, token, key, checkout string, in 
 				return domain.Response{}, e
 			}
 		}
+		d.ContextRefs = refs
 		d.ContentOrigin = "local_authoring"
 		d.State = "ready"
 		d.ProposedVersionID = v.ID

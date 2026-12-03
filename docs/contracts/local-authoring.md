@@ -217,3 +217,12 @@ recovery trees under four explicit `indefinite_protected` classes—
 `GET /api/v1/status`. Retention sweeps never delete or truncate these trees;
 reclamation remains explicit owner authoring or recovery cleanup. See
 [retention execution evidence](../testing/retention-execution.md).
+
+## Candidate correlation
+
+A local Submit can carry `context_refs` under the
+[shared contract](schema-registry.md#aquarium-correlation-refs). The candidate's
+array is committed with its revision and history. After materializing a managed
+draft, a new local Submit records the replacement candidate's refs. Publishing
+that candidate uses its refs and the originating generation job retains its
+original admission refs. Local Show reads the selection without sending refs.

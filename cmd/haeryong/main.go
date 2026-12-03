@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/application/work"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
 	"net"
@@ -58,6 +59,7 @@ type options struct {
 	json            bool
 	command         []string
 	flags           map[string]string
+	contextRefs     contextrefs.Refs
 	noInput         bool
 }
 
@@ -73,6 +75,7 @@ func (e commandError) Unwrap() error { return e.err }
 func invalid(s string) error         { return commandError{2, errors.New(s)} }
 
 type envelope struct {
+	Warnings  []string   `json:"warnings,omitempty"`
 	Data      any        `json:"data"`
 	Error     *errorBody `json:"error"`
 	RequestID string     `json:"request_id"`
@@ -106,7 +109,7 @@ func parse(args []string) (options, error) {
 		}
 		switch key {
 		case "--" + managedProfileFlag:
-		case "--review", "--revisit", "--document-purpose", "--work", "--receipt", "--draft", "--impact", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions", "--category":
+		case "--context-ref", "--review", "--revisit", "--document-purpose", "--work", "--receipt", "--draft", "--impact", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions", "--category":
 		default:
 			return opt, invalid("unsupported flag: " + key)
 		}
@@ -121,6 +124,8 @@ func parse(args []string) (options, error) {
 			return opt, invalid("empty flag value: " + key)
 		}
 		switch key {
+		case "--context-ref":
+			opt.contextRefs = append(opt.contextRefs, value)
 		case "--profile":
 			opt.selection.Profile = value
 			opt.profileSelected = true
@@ -152,6 +157,13 @@ func parse(args []string) (options, error) {
 }
 
 func execute(ctx context.Context, opt options, emit func(any) error) error {
+	if opt.contextRefs.Validate() != nil {
+		return invalid("invalid --context-ref")
+	}
+	if e := scopeContextRefFlags(opt); e != nil {
+		return e
+	}
+	ctx = context.WithValue(ctx, contextRefOptionsKey{}, opt.contextRefs)
 	command := strings.Join(opt.command, " ")
 	managedProfileID := opt.flags[managedProfileFlag]
 	if managedProfileID != "" && command != "daemon run" {
@@ -216,6 +228,19 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 		return bootstrapCommand(ctx, opt, emit, os.Stdin)
 	}
 	switch command {
+	case "context refs":
+		if len(opt.flags) != 0 || opt.profileSelected || opt.endpoint != "" {
+			return invalid("context refs accepts no profile or request flags")
+		}
+		cwd, e := os.Getwd()
+		if e != nil {
+			return invalid("working directory unavailable")
+		}
+		refs, e := gitContextRefs(ctx, cwd)
+		if e != nil {
+			return e
+		}
+		return emit(refs)
 	case "version":
 		return emitVersion(emit)
 	case "init":
@@ -225,6 +250,9 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 		}
 		return emit(map[string]string{"library_id": p.LibraryID, "profile_id": p.ProfileID, "profile": p.Name, "data_dir": p.DataDir})
 	case "daemon run":
+		if err := os.Unsetenv(contextrefs.Env); err != nil {
+			return err
+		}
 		var historicalDiagnostic error
 		var endedRenderPrincipals render.PrincipalEnds
 		for {
@@ -549,10 +577,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 5
 	}
 	opt, err := parse(args)
+	var warnings []string
+	ctx = context.WithValue(ctx, contextRefWarningKey{}, func() {
+		if len(warnings) == 0 {
+			warnings = []string{contextWarning}
+			if !opt.json {
+				fmt.Fprintln(stderr, "Warning: "+contextWarning)
+			}
+		}
+	})
 	emit := func(data any) error {
 		// Both modes encode local data safely; --json guarantees the envelope contract.
 		if opt.json {
-			return json.NewEncoder(stdout).Encode(envelope{Data: data, RequestID: requestID})
+			return json.NewEncoder(stdout).Encode(envelope{Warnings: warnings, Data: data, RequestID: requestID})
 		}
 		return json.NewEncoder(stdout).Encode(data)
 	}
@@ -591,7 +628,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var emitted error
 	if opt.json {
-		emitted = json.NewEncoder(stdout).Encode(envelope{Data: data, Error: &errorBody{Code: map[int]string{2: "INVALID_INPUT", 3: "DENIED", 4: "CONFLICT", 5: "UNAVAILABLE", 6: "RECONCILIATION_REQUIRED"}[code], Message: err.Error()}, RequestID: requestID})
+		emitted = json.NewEncoder(stdout).Encode(envelope{Warnings: warnings, Data: data, Error: &errorBody{Code: map[int]string{2: "INVALID_INPUT", 3: "DENIED", 4: "CONFLICT", 5: "UNAVAILABLE", 6: "RECONCILIATION_REQUIRED"}[code], Message: err.Error()}, RequestID: requestID})
 	}
 	_, diagnosticError := fmt.Fprintln(stderr, err)
 	if recorded != nil && emitted == nil && diagnosticError == nil && recorded.acknowledge != nil {

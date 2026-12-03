@@ -29,9 +29,9 @@ var _ = It("T-014-02-08 upgrades a populated revision 29 profile losslessly afte
 	})).To(Succeed())
 	before, err := s.Health(ctx)
 	Expect(err).NotTo(HaveOccurred())
-	// Reverse only revision 30's additive DDL, keeping the original migration
+	// Reverse revisions 30 and 31's additive DDL, keeping the original migration
 	// checksums and actual persisted owner/session, receipt and event records.
-	_, err = s.db.Exec(`DROP TABLE cockpit_request_audit; DELETE FROM schema_migrations WHERE revision=30; UPDATE libraries SET schema_revision=29; PRAGMA user_version=29`)
+	_, err = s.db.Exec(dropContextRefsSchema + `DROP TABLE cockpit_request_audit; DELETE FROM schema_migrations WHERE revision>=30; UPDATE libraries SET schema_revision=29; PRAGMA user_version=29`)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(s.validateTables(ctx, 29)).To(Succeed())
 	Expect(s.Close()).To(Succeed())
@@ -67,7 +67,7 @@ var _ = It("T-014-02-08 upgrades a populated revision 29 profile losslessly afte
 	receipt, err := s.Receipt(ctx, request.Key)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(string(receipt.Response.Body)).To(Equal(`{"name":"kept"}`))
-	Expect(s.validateTables(ctx, 30)).To(Succeed())
+	Expect(s.validateTables(ctx, SchemaRevision)).To(Succeed())
 })
 
 var _ = It("T-014-02-06 retains protected audit rows across restart without events and ages them through diagnostic data", Label("persistence"), func() {

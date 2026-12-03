@@ -81,7 +81,7 @@ func importInput(body io.Reader, validation bool) (input importer.ImportRequest,
 		} else {
 			var raw bytes.Buffer
 			switch key {
-			case "upload_id", "document_id", "project_id", "version_id", "base_version_id", "metadata_ref":
+			case "upload_id", "document_id", "project_id", "version_id", "base_version_id", "metadata_ref", "context_refs":
 			default:
 				err = session.ErrInvalid
 				return
@@ -105,6 +105,11 @@ func importInput(body io.Reader, validation bool) (input importer.ImportRequest,
 					return
 				}
 				input.MetadataRef = &reference
+			} else if key == "context_refs" {
+				if json.Unmarshal(data, &input.ContextRefs) != nil {
+					err = session.ErrInvalid
+					return
+				}
 			} else {
 				var value string
 				null := bytes.Equal(data, []byte("null"))

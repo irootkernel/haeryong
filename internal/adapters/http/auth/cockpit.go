@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
 	"net/http"
 	"sort"
@@ -99,6 +100,7 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			"instance_id": instance, "peer_check": "uid", "manifest": cockpit.ManifestPath,
 			"api": []map[string]string{{"base": "/api/v1", "contract": "json-schema-2020-12",
 				"digest": schemaDigest, "envelope": "haeryong.v1"}},
+			"native_ref_forms": []string{"aq:haeryong:document:<uuid>", "aq:haeryong:version:<uuid>", "aq:haeryong:job:<uuid>", "aq:haeryong:draft:<uuid>", "aq:haeryong:question:<uuid>"},
 			"events":           []map[string]string{{"mode": "sse", "scope": "tool", "path": "/api/v1/events", "resync_event": "resync.required"}},
 			"required_headers": []string{}, "capabilities": capabilities, "content_origins": origins, "content_origin_bindings": bindings,
 		})
@@ -148,6 +150,12 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			fail(w, r, session.ErrUnavailable)
 			return
 		}
+		refs, err := contextrefs.ParseHeader(r.Header.Values(contextrefs.Header))
+		if err != nil {
+			fail(w, r, session.ErrInvalid)
+			return
+		}
+		ctx = contextrefs.WithHeader(ctx, refs)
 		if !allowed && discovery == nil {
 			fail(w, r, domain.ErrDenied)
 			return

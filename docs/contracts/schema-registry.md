@@ -414,13 +414,13 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0`.
+`sha256:d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
 SHA-256 pin over original bytes. The current manifest digest is
-`sha256:f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809`.
+`sha256:cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c`.
 The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
@@ -1362,7 +1362,7 @@ and answer ownership. The typed provider invocation has mutually exclusive
 provider-attempt, result, receipt and resume state machines in read-only mode.
 
 The closed creation object is
-`{question?|body_ref?,page_path,region_id,page_query?,page_fragment?,source_mode?,context_ref?|display_state?,provider_id?,model?,effort?,source_selection?}`.
+`{question?|body_ref?,page_path,region_id,page_query?,page_fragment?,source_mode?,context_ref?|display_state?,provider_id?,model?,effort?,source_selection?,context_refs?}`.
 Exactly one text selector is present. HTTP requires explicit nullable
 page_path/region_id; region requires its exact page. Inline display_state and
 context_ref are mutually exclusive. Empty/null/unknown selectors do not select
@@ -1741,3 +1741,33 @@ Under the [2026-11-26 owner amendment](../decisions.md#owner-amendment-2026-11-2
   - `GET /api/v1/status` `data.provider` when `AIEnabled == true` without wired transport: `{enabled: true, available: false, reason: "feature_not_ready", generation_available: false, question_available: false}`.
   - `GET /api/v1/status` `data.provider` when `AIEnabled == true` with wired transport (zero host Codex probe): `{enabled: true, transport_available: true, available: null, reason: "status_not_observed", status_url: "/api/v1/providers", generation_available: boolean, question_available: boolean}`.
   - `POST /api/v1/configuration/plans` `data.impact.ai`: `{enabled: boolean, changed: boolean}`.
+
+## Aquarium correlation refs
+
+`context_refs` is an optional array on Import, Generation, Draft Retry,
+Question and Scan admissions and the trusted local authoring Submit request.
+A ref matches the pinned Aquarium I5 grammar and is at most 256 bytes.
+Each carrier accepts at most 16 entries before deduplication. On the socket,
+`Aquarium-Context` is one header containing comma-separated refs with an
+optional single space after each comma. The raw header limit is 4,096 bytes.
+After peer admission and request audit, invalid header/body fields fail with
+`400 INVALID_REQUEST` before domain reservation. The closed body rejects null,
+non-string entries and duplicate keys. The combined explicit body and header
+count is at most 16 before deduplication. Body refs precede header refs.
+
+`features.context_refs` advertises support. Describe enumerates
+`aq:haeryong:document:<uuid>`, `aq:haeryong:version:<uuid>`,
+`aq:haeryong:job:<uuid>`, `aq:haeryong:draft:<uuid>` and
+`aq:haeryong:question:<uuid>` in `native_ref_forms`. Reference syntax grants no
+authority and never triggers a lookup. Import, Document, Version and Job
+projections return ordered arrays, including empty arrays on legacy rows and
+hidden-target status-only jobs. A same-key replay retains its first record.
+Version deduplication, fingerprints, normalized manifests, context objects,
+provider inputs and opaque validators exclude refs.
+
+The singular `context_ref` inside a Question or Note body remains the immutable
+saved context handle. The singular `?context_ref=` on Document and Job lists
+matches one correlation ref exactly. Documents use the latest version visible
+to the caller under current permission and lifecycle, including Review and
+Revisit results. The filter applies before the page limit and binds the cursor.
+Jobs apply the filter after projection for the current caller.

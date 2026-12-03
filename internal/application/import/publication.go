@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"strconv"
@@ -80,6 +82,11 @@ func (s *Service) metadata(ctx context.Context, token, key string, input ImportR
 	})
 }
 func (s *Service) Import(ctx context.Context, token, key string, input ImportRequest) (domain.Response, error) {
+	refs, err := contextrefs.ForAdmission(ctx, input.ContextRefs)
+	if err != nil {
+		return domain.Response{}, sec.ErrInvalid
+	}
+	input.ContextRefs = nil
 	record, e := s.Auth.Authenticate(ctx, token)
 	if e != nil {
 		return domain.Response{}, e
@@ -343,7 +350,19 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 				if old.DocumentID != n.DocumentID || old.PayloadSHA != payload || old.MetadataHash != metadata.Hash {
 					return domain.Response{}, ErrImmutableConflict
 				}
-				return domain.Response{Status: 200, Body: encoded(map[string]string{"version_id": old.ID, "document_id": old.DocumentID})}, nil
+				current, err := s.Auth.AuthenticateWrite(ctx, tx, token)
+				if err != nil {
+					return domain.Response{}, err
+				}
+				readable, err := appauth.CanReadVersion(tx, current, old.ID)
+				if err != nil {
+					return domain.Response{}, err
+				}
+				var versionRefs contextrefs.Refs
+				if readable {
+					versionRefs = old.ContextRefs
+				}
+				return domain.Response{Status: 200, Body: encoded(map[string]any{"version_id": old.ID, "document_id": old.DocumentID, "context_refs": versionRefs.Array()})}, nil
 			}
 			if !errors.Is(err, domain.ErrNotFound) {
 				return domain.Response{}, err
@@ -361,8 +380,8 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 		if e != nil {
 			return domain.Response{}, e
 		}
-		intent := domain.ImportIntent{DocumentPurpose: n.DocumentPurpose, ProjectNameSnapshot: n.ProjectNameSnapshot, JobID: job, PrincipalID: r.Key.PrincipalID, UploadID: u.ID, ContentSetID: u.ContentSetID, PayloadSHA: payload, MetadataHash: metadata.Hash, ProjectID: n.ProjectID, DocumentID: n.DocumentID, VersionID: n.VersionID, BaseVersionID: value(n.BaseVersionID), Title: n.Title, CreatedAt: n.CreatedAt, AuthEpoch: library.AuthEpoch, NewDocument: input.DocumentID == nil, DocumentRevision: revision, PermissionsRevision: scope.Project.PermissionsRevision, ConfigRevision: scope.ConfigRevision, Normalization: receipt.Normalization}
-		if e := tx.CreateJob(domain.Job{ID: job, Kind: "import", UploadID: u.ID, Scope: encoded(map[string]any{"principal_id": r.Key.PrincipalID, "auth_epoch": library.AuthEpoch, "purpose": "result", "target": json.RawMessage(u.Target), "credential_scope": record.Scope}), ConfigRevision: scope.ConfigRevision, Permissions: map[string]int64{n.ProjectID: scope.Project.PermissionsRevision}}); e != nil {
+		intent := domain.ImportIntent{ContextRefs: refs, DocumentPurpose: n.DocumentPurpose, ProjectNameSnapshot: n.ProjectNameSnapshot, JobID: job, PrincipalID: r.Key.PrincipalID, UploadID: u.ID, ContentSetID: u.ContentSetID, PayloadSHA: payload, MetadataHash: metadata.Hash, ProjectID: n.ProjectID, DocumentID: n.DocumentID, VersionID: n.VersionID, BaseVersionID: value(n.BaseVersionID), Title: n.Title, CreatedAt: n.CreatedAt, AuthEpoch: library.AuthEpoch, NewDocument: input.DocumentID == nil, DocumentRevision: revision, PermissionsRevision: scope.Project.PermissionsRevision, ConfigRevision: scope.ConfigRevision, Normalization: receipt.Normalization}
+		if e := tx.CreateJob(domain.Job{ID: job, ContextRefs: refs, Kind: "import", UploadID: u.ID, Scope: encoded(map[string]any{"principal_id": r.Key.PrincipalID, "auth_epoch": library.AuthEpoch, "purpose": "result", "target": json.RawMessage(u.Target), "credential_scope": record.Scope}), ConfigRevision: scope.ConfigRevision, Permissions: map[string]int64{n.ProjectID: scope.Project.PermissionsRevision}}); e != nil {
 			return domain.Response{}, e
 		}
 		if preparation != "" {
@@ -381,7 +400,7 @@ func (s *Service) Import(ctx context.Context, token, key string, input ImportReq
 				return domain.Response{}, e
 			}
 		}
-		return domain.Response{Status: 202, Body: encoded(map[string]string{"operation_id": key, "job_id": job})}, nil
+		return domain.Response{Status: 202, Body: encoded(map[string]any{"operation_id": key, "job_id": job, "context_refs": refs.Array()})}, nil
 	})
 }
 func value(p *string) string {

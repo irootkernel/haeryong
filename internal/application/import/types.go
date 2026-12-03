@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
 )
@@ -35,6 +36,7 @@ type Chunk struct {
 	Final                        bool
 }
 type ImportRequest struct {
+	ContextRefs          contextrefs.Refs `json:"-"`
 	UploadID             string
 	DocumentID           *string
 	DocumentPresent      bool

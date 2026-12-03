@@ -323,6 +323,231 @@
     ]
   },
   "$defs": {
+    "context_ref_capability": {
+      "type": "object",
+      "properties": {
+        "features": {
+          "type": "object",
+          "properties": {
+            "context_refs": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "context_refs"
+          ]
+        }
+      },
+      "required": [
+        "features"
+      ]
+    },
+    "job_context_projection": {
+      "type": "object",
+      "properties": {
+        "job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        }
+      },
+      "required": [
+        "job_id",
+        "context_refs"
+      ]
+    },
+    "import_deduplicated": {
+      "type": "object",
+      "properties": {
+        "document_id": {
+          "$ref": "#/$defs/id"
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        },
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        }
+      },
+      "required": [
+        "document_id",
+        "version_id",
+        "context_refs"
+      ],
+      "additionalProperties": false
+    },
+    "import_accepted": {
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "$ref": "#/$defs/id"
+        },
+        "job_id": {
+          "$ref": "#/$defs/id"
+        },
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        }
+      },
+      "required": [
+        "operation_id",
+        "job_id",
+        "context_refs"
+      ],
+      "additionalProperties": false
+    },
+    "question_sources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "source_intent": {
+          "enum": [
+            "historical",
+            "moving_target"
+          ]
+        },
+        "source_mode": {
+          "enum": [
+            "pinned",
+            "current"
+          ]
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "selections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/generation_source_selection"
+          }
+        },
+        "version_id": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "question_request": {
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string"
+        },
+        "body_ref": {
+          "$ref": "#/$defs/generation_body_ref"
+        },
+        "page_path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "region_id": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "page_query": {
+          "type": "string"
+        },
+        "page_fragment": {
+          "type": "string"
+        },
+        "source_mode": {
+          "enum": [
+            "pinned",
+            "current"
+          ]
+        },
+        "context_ref": {
+          "$ref": "#/$defs/id"
+        },
+        "display_state": {
+          "not": {
+            "type": "null"
+          }
+        },
+        "provider_id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "source_selection": {
+          "$ref": "#/$defs/question_sources"
+        },
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        }
+      },
+      "required": [
+        "page_path",
+        "region_id"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "question"
+          ]
+        },
+        {
+          "required": [
+            "body_ref"
+          ]
+        }
+      ],
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "context_ref",
+              "display_state"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "page_path": {
+                "type": "null"
+              },
+              "region_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "page_path",
+              "region_id"
+            ]
+          }
+        ]
+      }
+    },
+    "context_refs": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "#/$defs/correlation_ref"
+      }
+    },
+    "correlation_ref": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^aq:[a-z][a-z0-9]{0,31}:[a-z][a-z0-9-]{0,31}:[A-Za-z0-9][A-Za-z0-9._-]{0,186}$"
+    },
+    "context_ref_filter": {
+      "$ref": "#/$defs/correlation_ref"
+    },
     "finding_id": {
       "type": "string",
       "minLength": 1,
@@ -1524,6 +1749,9 @@
     "import_request": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "upload_id": {
           "$ref": "#/$defs/id"
         },
@@ -3326,6 +3554,9 @@
     "query_document": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "document_purpose": {
           "type": "string",
           "enum": [
@@ -3474,6 +3705,9 @@
     "query_version": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "version_id": {
           "$ref": "#/$defs/id"
         },
@@ -9380,6 +9614,9 @@
     "copy_version": {
       "type": "object",
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "document_id": {
           "$ref": "#/$defs/id"
         },
@@ -10134,6 +10371,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "scope": {
           "enum": [
             "selected_projects",
@@ -11869,6 +12109,9 @@
         "source_selection"
       ],
       "properties": {
+        "context_refs": {
+          "$ref": "#/$defs/context_refs"
+        },
         "project_id": {
           "$ref": "#/$defs/id"
         },

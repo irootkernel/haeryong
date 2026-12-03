@@ -7,5 +7,5 @@ type ReviewTx interface {
 	SaveReview(domain.Review, domain.ReviewEvent) error
 	ReviewHistory(owner, version string, after int64, limit int) ([]domain.ReviewEvent, error)
 	ReviewSummary(owner, document string) (domain.ReviewSummary, error)
-	QueryReviewDocuments(owner, project, lifecycle, review, purpose, afterUpdated, afterID string, limit int) ([]domain.QueryDocument, error)
+	QueryReviewDocuments(owner, project, lifecycle, review, purpose, afterUpdated, afterID string, limit int, refFilter ...string) ([]domain.QueryDocument, error)
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"encoding/hex"
 	"encoding/json"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"io"
 	"net"
 	"net/http"
@@ -87,6 +88,16 @@ func (h *HTTP) authoring(w http.ResponseWriter, r *http.Request, p service.Profi
 	decoder := json.NewDecoder(strings.NewReader(string(body)))
 	decoder.DisallowUnknownFields()
 	if decoder.Decode(&in) != nil || decoder.Decode(new(any)) != io.EOF {
+		respond(workflowFailure(domain.ErrInvalidTarget))
+		return
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(body, &fields) != nil {
+		respond(workflowFailure(domain.ErrInvalidTarget))
+		return
+	}
+	_, _, hasRefs, refsErr := contextrefs.SplitObject(fields["request"])
+	if refsErr != nil || hasRefs && in.Request.Action != "submit" {
 		respond(workflowFailure(domain.ErrInvalidTarget))
 		return
 	}

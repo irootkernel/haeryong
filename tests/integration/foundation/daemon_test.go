@@ -228,10 +228,12 @@ var _ = It("TestActualProductionDaemonRecoversAcceptedClientExitAndSurvivesSIGKI
 	Expect(restarted.id.InstanceID == firstInstance || restarted.id.LibraryID != health.Library.ID).To(BeFalse(), func() string { return fmt.Sprint("production restart instance/library identity is dishonest") })
 
 	body, _ := json.Marshal(map[string]any{"upload_id": upload, "document_id": nil, "version_id": version})
-	var replay map[string]string
+	var replay struct {
+		JobID string `json:"job_id"`
+	}
 	{
 		status := daemonJSON(t, restarted.id.Endpoint, f.token, "POST", "/api/v1/imports", operation, body, &replay)
-		Expect(status != 202 || replay["job_id"] != job).To(BeFalse(), func() string { return fmt.Sprint("production restart did not replay the original accepted job") })
+		Expect(status != 202 || replay.JobID != job).To(BeFalse(), func() string { return fmt.Sprint("production restart did not replay the original accepted job") })
 	}
 
 	restarted.kill(t)

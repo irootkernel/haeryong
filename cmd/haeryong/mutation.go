@@ -9,6 +9,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/transfer"
+	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"maps"
 	"regexp"
@@ -57,9 +58,10 @@ func mutationDispatch(ctx context.Context, api *client.Client, state *clientstat
 	if e != nil {
 		return domain.Response{}, id, e
 	}
+	withRefs := method == "POST" && target == "/api/v1/scans"
 	journal, e := state.Load(id)
 	if e == nil {
-		if journal.Identity.LibraryID != identity.LibraryID || journal.Identity.PrincipalID != identity.PrincipalID || journal.Method != method || journal.Target != target || !bytes.Equal(journal.FinalBody, input) || !maps.Equal(journal.Preconditions, conditions) {
+		if journal.Identity.LibraryID != identity.LibraryID || journal.Identity.PrincipalID != identity.PrincipalID || journal.Method != method || journal.Target != target || !sameMutationBody(journal.FinalBody, input, withRefs) || !maps.Equal(journal.Preconditions, conditions) {
 			return domain.Response{}, id, transfer.ErrIntent
 		}
 		result, e := transfer.AwaitOperation(ctx, api, id)
@@ -82,7 +84,14 @@ func mutationDispatch(ctx context.Context, api *client.Client, state *clientstat
 			return domain.Response{}, id, transfer.ErrReconcile
 		}
 	} else if errors.Is(e, domain.ErrNotFound) {
-		journal = transfer.Journal{OperationID: id, Purpose: "mutation", Identity: identity, Method: method, Target: target, FinalBody: input, Preconditions: maps.Clone(conditions), Phase: "dispatch"}
+		var ambientOnly bool
+		if withRefs {
+			input, ambientOnly, e = prepareContextBody(ctx, api, input)
+			if e != nil {
+				return domain.Response{}, id, e
+			}
+		}
+		journal = transfer.Journal{OperationID: id, ContextRefsAmbientOnly: ambientOnly, Purpose: "mutation", Identity: identity, Method: method, Target: target, FinalBody: input, Preconditions: maps.Clone(conditions), Phase: "dispatch"}
 		if e = state.Save(journal); e != nil {
 			return domain.Response{}, id, e
 		}
@@ -93,7 +102,14 @@ func mutationDispatch(ctx context.Context, api *client.Client, state *clientstat
 	if send != nil {
 		result, e = send(id, journal.FinalBody)
 	} else {
-		result, e = api.JSONHeaders(ctx, method, target, id, json.RawMessage(journal.FinalBody), nil, journal.Preconditions)
+		raw := journal.FinalBody
+		if withRefs {
+			raw, e = gateContextBody(ctx, api, raw, journal.ContextRefsAmbientOnly)
+			if e != nil {
+				return domain.Response{}, id, e
+			}
+		}
+		result, e = api.JSONHeaders(ctx, method, target, id, raw, nil, journal.Preconditions)
 	}
 	if e != nil {
 		// Only a terminal receipt supplies a failed response. A direct API
@@ -111,6 +127,17 @@ func mutationDispatch(ctx context.Context, api *client.Client, state *clientstat
 	journal.Phase = "accepted"
 	e = state.Save(journal)
 	return result, id, e
+}
+
+func sameMutationBody(saved, input []byte, withRefs bool) bool {
+	if !withRefs {
+		return bytes.Equal(saved, input)
+	}
+	left, _, _, e := contextrefs.SplitObject(saved)
+	right, _, _, other := contextrefs.SplitObject(input)
+	return e == nil && other == nil && maps.EqualFunc(left, right, func(a, b json.RawMessage) bool {
+		return bytes.Equal(a, b)
+	})
 }
 
 func finishMutation(ctx context.Context, state *clientstate.Store, intent clientstate.CommandIntent, id string) error {

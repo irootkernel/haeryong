@@ -516,3 +516,48 @@ func TestHaeryongCockpitVectors(t *testing.T) {
     }
 }
 '''
+
+
+def test_correlation_refs_are_additive_and_closed():
+    import contract as c
+
+    schema = vector("schema.json")["$defs"]
+    paths = {
+        "/api/v1/imports", "/api/v1/generations", "/api/v1/drafts/{id}/retry",
+        "/api/v1/versions/{id}/questions", "/api/v1/scans",
+    }
+    ops = vector("operation-manifest.json")["operations"]
+    assert {o["path"] for o in ops if "Aquarium-Context" in o.get("request_headers", [])} == paths
+    assert next(o for o in ops if o["path"] == "/api/v1/imports")["remote"] is False
+    for shape in ("import_request", "generation_request", "scan_request", "question_request",
+                  "query_document", "query_version", "copy_version", "job_context_projection",
+                  "import_accepted", "import_deduplicated"):
+        assert schema[shape]["properties"]["context_refs"] == {"$ref": "#/$defs/context_refs"}
+    assert "context_refs" not in schema["context_target"]["properties"]
+    assert "context_ref" in schema["question_request"]["properties"]
+    ref = "aq:gul:session:proof"
+    c.validate("context_refs", [ref, ref])
+    c.validate("context_ref_filter", ref)
+    for bad in (None, [None], [1], ["aq:GUL:session:proof"], [ref] * 17):
+        with pytest.raises(c.ContractError):
+            c.validate("context_refs", bad)
+
+
+def test_question_request_excludes_incompatible_context_and_anchor_pairs():
+    import contract as c
+
+    version = "00000000-0000-0000-0000-000000000001"
+    whole = {"question": "Explain the observed record", "page_path": None, "region_id": None,
+             "source_selection": {"version_id": version, "selections": []}}
+    c.validate("question_request", whole)
+    c.validate("question_request", {**whole, "page_path": "page.html", "region_id": "summary"})
+    c.validate("question_request", {**whole, "display_state": {"selection": "an excerpt"}})
+    for incompatible in (
+        {"region_id": "summary"},
+        {"context_ref": version, "display_state": {}},
+        {"display_state": None},
+        {"context_refs": None},
+        {"extra": True},
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate("question_request", {**whole, **incompatible})

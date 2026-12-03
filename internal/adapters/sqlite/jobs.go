@@ -18,7 +18,7 @@ import (
 func jobRow(ctx context.Context, q rowReader, id string) (domain.Job, error) {
 	j := domain.Job{ID: id}
 	var permissions, result []byte
-	err := q.QueryRowContext(ctx, "SELECT kind,state,attempt_generation,cancel_requested,coalesce(parent_id,''),coalesce(upload_id,''),error,scope,config_revision,permissions_revisions,coalesce(deadline,''),revision,result FROM jobs WHERE job_id=?", id).Scan(&j.Kind, &j.State, &j.AttemptGeneration, &j.CancelRequested, &j.ParentID, &j.UploadID, &j.Error, &j.Scope, &j.ConfigRevision, &permissions, &j.Deadline, &j.Revision, &result)
+	err := q.QueryRowContext(ctx, "SELECT kind,state,attempt_generation,cancel_requested,coalesce(parent_id,''),coalesce(upload_id,''),error,scope,config_revision,permissions_revisions,coalesce(deadline,''),revision,result,context_refs FROM jobs WHERE job_id=?", id).Scan(&j.Kind, &j.State, &j.AttemptGeneration, &j.CancelRequested, &j.ParentID, &j.UploadID, &j.Error, &j.Scope, &j.ConfigRevision, &permissions, &j.Deadline, &j.Revision, &result, &j.ContextRefs)
 	if err != nil {
 		return j, notFound(err)
 	}
@@ -118,7 +118,7 @@ func (t *writeTx) CreateJob(j domain.Job) error {
 			return err
 		}
 	}
-	if err := t.exec("INSERT INTO jobs(job_id,kind,state,attempt_generation,cancel_requested,parent_id,upload_id,error,scope,config_revision,permissions_revisions,deadline) VALUES(?,?,?,?,0,?,?,?,?,?,?,?)", j.ID, j.Kind, j.State, j.AttemptGeneration, nullable(j.ParentID), nullable(j.UploadID), j.Error, j.Scope, j.ConfigRevision, jsonBytes(j.Permissions), nullable(j.Deadline)); err != nil {
+	if err := t.exec("INSERT INTO jobs(job_id,kind,state,attempt_generation,cancel_requested,parent_id,upload_id,error,scope,config_revision,permissions_revisions,deadline,context_refs) VALUES(?,?,?,?,0,?,?,?,?,?,?,?,?)", j.ID, j.Kind, j.State, j.AttemptGeneration, nullable(j.ParentID), nullable(j.UploadID), j.Error, j.Scope, j.ConfigRevision, jsonBytes(j.Permissions), nullable(j.Deadline), string(jsonBytes(j.ContextRefs.Array()))); err != nil {
 		return err
 	}
 	return t.jobUpdated(j.ID)

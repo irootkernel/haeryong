@@ -28,8 +28,8 @@ PRINCIPAL_END = "/api/v1/render-delivery/principal-end"
 CONFIGURATION = "/api/v1/configuration"
 PLANS = CONFIGURATION + "/plans"
 READER_ROUTE = "/cockpit/library/route/{document_id}/{version_id}"
-SCHEMA_PIN = "45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0"
-MANIFEST_PIN = "f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809"
+SCHEMA_PIN = "d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f"
+MANIFEST_PIN = "cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c"
 I2 = {
     "Aquarium-Client": "gul/1.4.0", "Aquarium-Actor": "user", "Aquarium-Actor-Via": "gul",
     "Aquarium-Principal-Ref": "gul:syntheticCockpit123",
@@ -239,6 +239,7 @@ def test_describe_exact_bytes_flags_and_no_ai(renderer_product):
     describe = json.loads(advertised[1])
     active = call(product, "GET", "/api/v1/capabilities")[1]["data"]["features"]
     assert hashlib.sha256((CONTRACTS / "schema.json").read_bytes()).hexdigest() == SCHEMA_PIN
+    assert active["context_refs"] is True
     assert describe == {
         "schema": "aquarium.describe/v1", "tool": "haeryong", "peer_check": "uid",
         "tool_version": product.cli(["version"])["data"]["binary"],
@@ -247,6 +248,7 @@ def test_describe_exact_bytes_flags_and_no_ai(renderer_product):
                  "envelope": "haeryong.v1"}],
         "events": [{"mode": "sse", "scope": "tool", "path": "/api/v1/events", "resync_event": "resync.required"}],
         "required_headers": [], "content_origins": expected_local,
+        "native_ref_forms": [f"aq:haeryong:{kind}:<uuid>" for kind in ("document", "version", "job", "draft", "question")],
         "content_origin_bindings": {"local": expected_local, "upstream": [], "remote": []},
         "capabilities": sorted("features." + key for key, enabled in active.items() if enabled),
     }

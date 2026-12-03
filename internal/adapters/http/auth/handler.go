@@ -4,7 +4,6 @@ package auth
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -357,7 +356,12 @@ func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, origin string
 		}
 		h.private(w, r, token, func() { respond(w, r, 200, data, nil) })
 	case path == "jobs" && r.Method == http.MethodGet:
-		value, err := h.core.Jobs(r.Context(), token)
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(q["context_ref"]) > 1 || q.Has("context_ref") && q.Get("context_ref") == "" {
+			fail(w, r, session.ErrInvalid)
+			return
+		}
+		value, err := h.core.Jobs(r.Context(), token, q["context_ref"]...)
 		items := make([]map[string]any, 0, len(value))
 		for _, job := range value {
 			items = append(items, jobWire(job))
@@ -744,11 +748,11 @@ func durable(w http.ResponseWriter, r *http.Request, response domain.Response, e
 	respond(w, r, response.Status, body, nil)
 }
 func jobWire(job domain.Job) map[string]any {
+	job.ContextRefs = job.ContextRefs.Array()
 	bytes, _ := json.Marshal(job)
-	digest := sha256.Sum256(bytes)
 	var value map[string]any
 	_ = json.Unmarshal(bytes, &value)
-	value["etag"] = fmt.Sprintf(`"job-%s-%x"`, job.ID, digest[:])
+	value["etag"] = appauth.JobETag(job)
 	if job.ProjectionETag != "" {
 		value["etag"] = job.ProjectionETag
 	}
