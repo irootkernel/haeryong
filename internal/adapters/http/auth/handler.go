@@ -24,6 +24,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
+	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/internal/webassets"
@@ -159,6 +160,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.hosts[r.Host] {
 		fail(w, r, session.ErrOrigin)
 		return
+	}
+	for origin := range h.hostOrigins[r.Host] {
+		if strings.HasPrefix(origin, "https://") {
+			r = r.WithContext(appauth.WithRemoteManagement(r.Context()))
+			break
+		}
 	}
 	origin := r.Header.Get("Origin")
 	if origin != "" && (!h.origins[origin] || !h.hostOrigins[r.Host][origin] || len(r.Header.Values("Origin")) != 1) {
@@ -781,12 +788,23 @@ func failWithAI(w http.ResponseWriter, r *http.Request, err error, aiDisabled bo
 			break
 		}
 	}
+	details := map[string]any{}
+	var renderer *render.Error
+	if errors.As(err, &renderer) {
+		switch renderer.Reason {
+		case render.ReasonUnknownSession:
+			status, code, retryable = http.StatusNotFound, "NOT_FOUND", false
+			details["reason"] = renderer.Reason
+		case render.ReasonClosedSession, render.ReasonStaleSession, render.ReasonDeniedDelivery:
+			status, code, retryable = http.StatusConflict, "INVALID_TRANSITION", false
+			details["reason"] = renderer.Reason
+		}
+	}
 	if status == 429 || (status == 503 && code != "FEATURE_NOT_READY") {
 		w.Header().Set("Retry-After", "2")
 		retryable = true
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	details := map[string]any{}
 	var missing missingHeader
 	if errors.As(err, &missing) {
 		details["missing"] = string(missing)

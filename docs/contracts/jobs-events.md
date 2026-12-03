@@ -1191,3 +1191,18 @@ Each frame still checks current authority.
 Protected restore rotates the stream epoch. A supplied cursor in the old epoch
 gets `resync.required` with `reason: "epoch_changed"` and a `resume_cursor`
 for the new epoch and current head, even if its sequence exceeds the new head.
+
+## Cockpit renderer discovery changes (TASK-014-03)
+
+Describe publishes sorted, unique `content_origins` and typed
+`content_origin_bindings` (`local`, `upstream`, `remote`). The projection
+includes eligible local pool slots and valid sticky local reservations in the
+current library. Upstream and remote rows identify the exact mapped version.
+A removed alias remains permanently reserved and drops out of Describe.
+
+Configuration commits emit the existing `policy.changed` event. Changes to
+an announced renderer ledger record emit `resource.invalidated` with resource
+type `renderer_origin_binding`. Re-read Describe on these events,
+`resync.required`, reconnect and immediately before Open to account for
+changes made by another process. Rebuild frame and form policy from the
+current result and retire any invalid selection.

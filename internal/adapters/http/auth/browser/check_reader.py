@@ -14,6 +14,7 @@ parser.add_argument('--notes-only',action='store_true',help='Bounded TASK-005-02
 parser.add_argument('--offline-notes-only',action='store_true',help='Bounded TASK-009-06 real offline-daemon disconnected/unsaved Notes proof; zero model calls')
 parser.add_argument('--review-only',action='store_true',help='Bounded TASK-005-01 Review/Home/Versions proof; no external CDN')
 parser.add_argument('--maintenance-budget-controlled',action='store_true',help='Bounded TASK-009-03 controlled maintenance budget, unknown quota, and Reader/Review usability proof')
+parser.add_argument('--cockpit-compatibility-only', action='store_true', help='Offline TASK-014-03 legacy Haeryong Reader lifecycle')
 parser.add_argument('--companion-diagram-only',action='store_true',help='Bounded TASK-013-03 companion stack-diagram isolated Reader, blocked-egress, G-VIEW, and throwaway-HOME non-mutation proof; outside make test')
 parser.add_argument('--diagram-html',type=pathlib.Path,help='Self-contained diagram HTML file for --companion-diagram-only (required for real-stack-diagram and fallback-inline-svg; forbidden for synthetic)')
 parser.add_argument('--fixture-label',choices=['synthetic','real-stack-diagram','fallback-inline-svg'],help='Explicit provenance label for --companion-diagram-only receipts')
@@ -22,6 +23,8 @@ parser.add_argument('--screenshot',type=pathlib.Path,help='Optional private rend
 args=parser.parse_args()
 if not args.companion_diagram_only and (args.diagram_html is not None or args.fixture_label is not None or args.document_purpose is not None):
  parser.error('--diagram-html, --fixture-label, and --document-purpose require --companion-diagram-only')
+if args.cockpit_compatibility_only and any((args.provider_only,args.ai_disconnected_only,args.backup_only,args.lifecycle_only,args.notes_only,args.offline_notes_only,args.review_only,args.maintenance_budget_controlled,args.companion_diagram_only)):
+ parser.error('--cockpit-compatibility-only is a standalone selection')
 if args.companion_diagram_only:
  conflicting_modes=[flag for flag,enabled in (('--provider-only',args.provider_only),('--ai-disconnected-only',args.ai_disconnected_only),('--backup-only',args.backup_only),('--lifecycle-only',args.lifecycle_only),('--notes-only',args.notes_only),('--offline-notes-only',args.offline_notes_only),('--review-only',args.review_only),('--maintenance-budget-controlled',args.maintenance_budget_controlled)) if enabled]
  if conflicting_modes:
@@ -43,11 +46,11 @@ base=args.scratch_root.resolve(strict=True) if args.scratch_root else (volume/'t
 os.umask(0o077);work=pathlib.Path(tempfile.mkdtemp(prefix='h3r-',dir=base)).resolve()
 env=os.environ|{'TMPDIR':str(work),'HAERYONG_TEST_STATE_DIR':str(work/'app-state'),'PYTHONDONTWRITEBYTECODE':'1'}
 os.environ['HAERYONG_TEST_STATE_DIR']=env['HAERYONG_TEST_STATE_DIR']
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled or args.companion_diagram_only:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled or args.companion_diagram_only or args.cockpit_compatibility_only:env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']=str(work/'sockets')
 spec=importlib.util.spec_from_file_location('h',REPO/'tests/e2e/harness.py');h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 cli=str(args.browser_cli.resolve(strict=True))
 session=work.name;product=None;controlled_runner=None;opened=False
-if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled or args.companion_diagram_only:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
+if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only or args.maintenance_budget_controlled or args.companion_diagram_only or args.cockpit_compatibility_only:pathlib.Path(env['PLAYWRIGHT_DAEMON_SOCKETS_DIR']).mkdir(mode=0o700)
 proof={'scope':__doc__,'runtime':str(work),'complete':False,'cases':[],'driver_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest()}
 def fingerprints():
  paths=sorted([p for folder in ['cmd','internal'] for p in (REPO/folder).rglob('*.go') if not p.name.endswith('_test.go')]+[REPO/'go.mod',REPO/'go.sum']+[p for p in (REPO/'internal/webassets/dist').rglob('*') if p.is_file()])
@@ -414,6 +417,9 @@ try:
   if args.ai_disconnected_only or args.provider_only or args.review_only or args.notes_only or args.offline_notes_only or args.lifecycle_only or args.backup_only:
    first="<h1 id='review-fixture'>Review fixture</h1><h2 id='retry'>Page-local note anchor</h2><p>Labelled synthetic AI minor-change assessment, no Review authority.</p><a id='next' href='nested/둘째.html'>next</a><div style='height:2600px'></div>"
    second="<h1 id='second-review-page'>Second Review page</h1>"
+  if args.cockpit_compatibility_only:
+   first = """<!doctype html><meta charset=utf-8><h1 id=heading>Offline compatibility fixture</h1>
+   <a id=popup target=_blank href="nested/둘째.html?popup=offline#part">Open second page</a>"""
   (source/'first.html').write_text(first);(source/'nested/둘째.html').write_text(second)
   (source/'module.js').write_text('export const value="module-running";');(source/'worker.js').write_text('postMessage("worker-running")');(source/'attachment.bin').write_bytes(bytes(range(256))*100)
   _,_,published=product.import_tree(owner,source)
@@ -437,6 +443,35 @@ try:
   route=product.endpoint+f'/documents/{document}/versions/{version}?'+urllib.parse.urlencode({'page':'first.html','page_query':'scenario=1','page_fragment':''})
  if args.maintenance_budget_controlled or args.companion_diagram_only:
   pass
+ elif args.cockpit_compatibility_only:
+  prefix=product.endpoint+f'/api/v1/versions/{version}/render-sessions'
+  expected_href=route.split('?',1)[0]+'?'+urllib.parse.urlencode({
+   'page':'nested/둘째.html','page_query':'popup=offline','page_fragment':'part',
+  })
+  actual=js("""async page => {
+    const {route,prefix,expectedHref} = INPUT;
+    const requestURL = r => r.url().split('?')[0];
+    const matches = (r, url) => r.request().method() === 'POST' && requestURL(r) === url;
+    const opened = page.waitForResponse(r => matches(r, prefix));
+    const renewed = page.waitForResponse(r => r.request().method() === 'POST' && requestURL(r).startsWith(prefix + '/') && requestURL(r).endsWith('/renew'));
+    await page.goto(route);
+    const open = await opened;
+    const session = (await open.json()).data;
+    const renew = await renewed;
+    if (!matches(renew, prefix + '/' + session.session_id + '/renew')) throw Error('wrong renewed session');
+    await page.frameLocator('iframe').locator('#heading').waitFor();
+    const popped = page.waitForEvent('popup');
+    await page.frameLocator('iframe').locator('#popup').click();
+    const popup = await popped;
+    await popup.waitForURL(expectedHref);
+    await popup.close();
+    const closed = page.waitForResponse(r => matches(r, prefix + '/' + session.session_id + '/close'));
+    await page.locator('a[href="/library"]').first().click();
+    const close = await closed;
+    return {open:open.status(),renew:renew.status(),close:close.status(),redirect:expectedHref};
+  }""".replace('INPUT',json.dumps({'route':route,'prefix':prefix,'expectedHref':expected_href})))
+  assert [actual[name] for name in ('open','renew','close')]==[201,200,204]
+  proof['cases'].append({'kind':'TASK-014-03 offline Haeryong-owned browser lifecycle','actual':actual})
  elif args.offline_notes_only:
   draft_text='Offline daemon unsaved draft 🌊'
   prep=js("""async page=>{

@@ -2257,6 +2257,19 @@
     "config": {
       "type": "object",
       "properties": {
+        "shell_origins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "origin": {"type": "string", "minLength": 1},
+              "scope": {"enum": ["local", "remote"]},
+              "reader_route_template": {"type": "string", "minLength": 1}
+            },
+            "required": ["origin", "scope", "reader_route_template"],
+            "additionalProperties": false
+          }
+        },
         "schema_version": {
           "enum": [
             "1.0"

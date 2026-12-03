@@ -1,10 +1,14 @@
 package renderer
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
+	"sync"
 	"time"
+
+	"haeryong.local/haeryong/internal/application/render"
 )
 
 // protectedWriter bounds each socket write and rechecks current authority
@@ -12,10 +16,11 @@ import (
 // error before commitment can replace stale representation headers safely.
 type protectedWriter struct {
 	http.ResponseWriter
-	check   func() error
-	status  int
-	started bool
-	err     error
+	check    func() error
+	deadline func() error
+	status   int
+	started  bool
+	err      error
 }
 
 func (w *protectedWriter) WriteHeader(status int) {
@@ -38,7 +43,13 @@ func (w *protectedWriter) guard() error {
 		w.err = err
 		return err
 	}
-	err := http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(5 * time.Second))
+	setDeadline := w.deadline
+	if setDeadline == nil {
+		setDeadline = func() error {
+			return http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now().Add(5 * time.Second))
+		}
+	}
+	err := setDeadline()
 	if err != nil && !errors.Is(err, http.ErrNotSupported) {
 		w.err = err
 		return err
@@ -80,7 +91,88 @@ func (w *protectedWriter) Write(value []byte) (int, error) {
 }
 
 func clearContentHeaders(w http.ResponseWriter) {
-	for _, name := range []string{"Content-Length", "Content-Type", "Content-Encoding", "ETag", "Haeryong-Derivative", "Haeryong-Content-Digest", "Haeryong-Payload-Digest", "Haeryong-Page-Path", "Haeryong-Resolved-Path"} {
+	for _, name := range []string{"Content-Length", "Content-Type", "Content-Encoding", "ETag", "Haeryong-Derivative", "Haeryong-Content-Digest", "Haeryong-Payload-Digest", "Haeryong-Page-Path", "Haeryong-Resolved-Path", "Content-Security-Policy"} {
 		w.Header().Del(name)
+	}
+}
+
+func (h *Handler) writeDeliveryResponse(w http.ResponseWriter, r *http.Request, delivery *render.DeliveryView, status int, body []byte) error {
+	writer, _, stop := h.streamWriter(w, r, delivery)
+	defer stop()
+	return writeProtectedResponse(writer, r.Method, status, body)
+}
+
+// Finish the bounded response while the lifetime fence is still registered.
+// net/http can buffer headers and short bodies until the handler returns.
+func writeProtectedResponse(w *protectedWriter, method string, status int, body []byte) error {
+	w.WriteHeader(status)
+	if method != http.MethodHead && status != http.StatusNotModified && w.err == nil {
+		_, _ = w.Write(body)
+	}
+	if w.err == nil && w.guard() == nil {
+		if err := http.NewResponseController(w.ResponseWriter).Flush(); !errors.Is(err, http.ErrNotSupported) {
+			w.err = err
+		}
+	}
+	if w.err != nil {
+		if w.started {
+			panic(http.ErrAbortHandler)
+		}
+		clearContentHeaders(w.ResponseWriter)
+	}
+	return w.err
+}
+
+// streamWriter links an external session's lifetime to this request. The
+// same mutex orders deadline shortenings and normal writes' deadline setup.
+func (h *Handler) streamWriter(w http.ResponseWriter, r *http.Request, delivery *render.DeliveryView) (*protectedWriter, *http.Request, func()) {
+	ctx := r.Context()
+	writer := &protectedWriter{ResponseWriter: w}
+	writer.check = func() error {
+		return h.Core.GuardDelivery(ctx, h.Binding.VersionID, delivery.ID)
+	}
+	if delivery.Lifetime == nil {
+		return writer, r, func() {}
+	}
+	var stop func()
+	ctx, writer.deadline, stop = fenceDeliveryWrite(ctx, w, delivery.Lifetime, func() (time.Time, error) {
+		return h.Core.DeliveryWriteDeadline(h.Binding.VersionID, delivery.ID)
+	})
+	return writer, r.WithContext(ctx), stop
+}
+
+func fenceDeliveryWrite(ctx context.Context, w http.ResponseWriter, lifetime context.Context, leaseDeadline func() (time.Time, error)) (context.Context, func() error, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	controller := http.NewResponseController(w)
+	var deadlineMu sync.Mutex
+	done := make(chan struct{})
+	stop := context.AfterFunc(lifetime, func() {
+		defer close(done)
+		deadlineMu.Lock()
+		defer deadlineMu.Unlock()
+		cancel()
+		_ = controller.SetWriteDeadline(time.Now())
+	})
+	setDeadline := func() error {
+		deadlineMu.Lock()
+		defer deadlineMu.Unlock()
+		if err := lifetime.Err(); err != nil {
+			return err
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		lease, err := leaseDeadline()
+		if err != nil {
+			return err
+		}
+		if lease.Before(deadline) {
+			deadline = lease
+		}
+		return controller.SetWriteDeadline(deadline)
+	}
+	return ctx, setDeadline, func() {
+		if !stop() {
+			<-done
+		}
+		cancel()
 	}
 }

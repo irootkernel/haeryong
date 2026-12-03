@@ -106,29 +106,29 @@ func (s *Service) draftAuthorityCurrent(tx app.WriteTx, current snapshot) error 
 	return nil
 }
 
-func (s *Service) draftControlChannel(ctx context.Context, token, id, sessionID string) (string, error) {
+func (s *Service) draftControlChannel(ctx context.Context, token, id, sessionID string, ingress Ingress) (string, error) {
 	current := s.snapshot(sessionID)
 	if current.ID == "" || current.binding.DraftID != id {
 		return "", &Error{Reason: ReasonUnknownSession}
 	}
-	if _, err := s.controlKnownSession(ctx, token, current.binding.VersionID, sessionID); err != nil {
+	if _, err := s.controlKnownSession(ctx, token, current.binding.VersionID, sessionID, ingress); err != nil {
 		return "", err
 	}
 	return current.binding.VersionID, nil
 }
 func (s *Service) RenewDraftWithIngress(ctx context.Context, token, id, sessionID string, ingress Ingress) (domain.Response, error) {
-	channel, err := s.draftControlChannel(ctx, token, id, sessionID)
-	if err != nil {
-		return domain.Response{}, err
-	}
-	return s.RenewWithIngress(ctx, token, channel, sessionID, ingress)
+	return s.renew(ctx, token, "", id, sessionID, ingress)
 }
 func (s *Service) CloseDraft(ctx context.Context, token, id, sessionID string) (domain.Response, error) {
-	channel, err := s.draftControlChannel(ctx, token, id, sessionID)
+	return s.CloseDraftWithIngress(ctx, token, id, sessionID, Ingress{})
+}
+
+func (s *Service) CloseDraftWithIngress(ctx context.Context, token, id, sessionID string, ingress Ingress) (domain.Response, error) {
+	channel, err := s.draftControlChannel(ctx, token, id, sessionID, ingress)
 	if err != nil {
 		return domain.Response{}, err
 	}
-	return s.Close(ctx, token, channel, sessionID)
+	return s.CloseWithIngress(ctx, token, channel, sessionID, ingress)
 }
 func (s *Service) contentVersion(tx app.WriteTx, id string) (domain.Version, error) {
 	binding, found := s.BindingFor(id)

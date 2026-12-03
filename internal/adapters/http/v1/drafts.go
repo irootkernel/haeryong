@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/domain"
@@ -89,11 +90,10 @@ func (h *Handler) DraftPreviewHandler(drafts *importer.Service) http.Handler {
 			failure(w, r, err)
 			return
 		}
-		remote := h.ingressRemote(r)
-		local, external := h.endpoints()
-		ingress := render.Ingress{Remote: remote, ParentOrigin: local}
-		if remote {
-			ingress.ParentOrigin = external
+		ingress, err := h.renderIngress(r)
+		if err != nil {
+			failure(w, r, err)
+			return
 		}
 		if h.Render == nil {
 			failure(w, r, &render.Error{Reason: render.ReasonUnsupportedAccount})
@@ -144,12 +144,19 @@ func (h *Handler) DraftPreviewHandler(drafts *importer.Service) http.Handler {
 				return
 			}
 			core := h.Render.Peek()
+			if len(p) == 5 && appauth.IsCockpit(r.Context()) {
+				core, err = h.Render.Get()
+				if err != nil {
+					failure(w, r, err)
+					return
+				}
+			}
 			if core == nil {
 				failure(w, r, &render.Error{Reason: render.ReasonUnknownSession})
 				return
 			}
 			if len(p) == 4 {
-				response, err = core.CloseDraft(r.Context(), token, p[1], p[3])
+				response, err = core.CloseDraftWithIngress(r.Context(), token, p[1], p[3], ingress)
 			} else {
 				response, err = core.RenewDraftWithIngress(r.Context(), token, p[1], p[3], ingress)
 			}

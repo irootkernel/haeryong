@@ -102,10 +102,13 @@ func (h *Handler) SetRemoteEndpoint(origin, parent string) {
 	canonicalOrigin, canonicalHost, _, originOK := appconfig.CanonicalOrigin(origin)
 	canonicalParent, _, _, parentOK := appconfig.CanonicalOrigin(parent)
 	rawHost := ""
-	if originOK && strings.HasPrefix(canonicalOrigin, "https://") && parentOK && strings.HasPrefix(canonicalParent, "https://") {
+	if originOK && strings.HasPrefix(canonicalOrigin, "https://") {
 		if u, err := url.Parse(origin); err == nil {
 			rawHost = u.Host
 		}
+	}
+	if !parentOK || !strings.HasPrefix(canonicalParent, "https://") {
+		parent, canonicalParent = "", ""
 	}
 	h.endpointMu.Lock()
 	if rawHost == "" {
@@ -222,9 +225,13 @@ func (h *Handler) topLevelNavigation(r *http.Request) bool {
 	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
 		return false
 	}
+	if h.hasLegacyCookie(r) {
+		return false
+	}
 	for _, cookie := range r.Cookies() {
-		if strings.HasPrefix(cookie.Name, "hyr_view_"+h.Binding.VersionID+"_") {
-			return false
+		if strings.HasPrefix(cookie.Name, "hyr_ext_"+h.Binding.VersionID+"_") {
+			site := r.Header.Get("Sec-Fetch-Site")
+			return site == "" || site == "none"
 		}
 	}
 	return true
@@ -237,13 +244,25 @@ func (h *Handler) topLevelNavigation(r *http.Request) bool {
 // server, and page_query/page_fragment names are never reinterpreted as
 // host parameters — they may be legitimate artifact query names.
 func (h *Handler) redirectDocument(w http.ResponseWriter, r *http.Request, endpoint endpointContext) bool {
+	var external *render.DeliveryView
+	slots := h.externalCookies(r, endpoint)
+	if len(slots) != 0 || h.Core.HasExternalDelivery(h.Binding.VersionID, endpoint.deliveryOrigin) {
+		delivery, err := h.selectBrowserDelivery(w, r, endpoint, slots)
+		if err != nil || delivery == nil {
+			http.Error(w, "delivery denied", http.StatusForbidden)
+			return true
+		}
+		if delivery.Shell.Origin != "" {
+			external = delivery
+		}
+	}
 	base := ""
 	if endpoint.remote {
 		base = endpoint.parentOrigin
 	} else if h.PublicReaderBase != nil {
 		base = h.PublicReaderBase()
 	}
-	if base == "" {
+	if base == "" && external == nil {
 		return false
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/")
@@ -259,7 +278,11 @@ func (h *Handler) redirectDocument(w http.ResponseWriter, r *http.Request, endpo
 	// Canonical identity from the verified stored metadata: the resolved
 	// page path (exact, NFC/symlink resolved) and its document, never the
 	// request's percent-encoded spelling.
-	route, err := json.Marshal(base + "/documents/" + content.DocumentID + "/versions/" + h.Binding.VersionID)
+	target := base + "/documents/" + content.DocumentID + "/versions/" + h.Binding.VersionID
+	if external != nil {
+		target = external.Shell.ReaderURL(content.DocumentID, h.Binding.VersionID)
+	}
+	route, err := json.Marshal(target)
 	if err != nil {
 		http.Error(w, "reader route unavailable", http.StatusServiceUnavailable)
 		return true
@@ -274,11 +297,16 @@ func (h *Handler) redirectDocument(w http.ResponseWriter, r *http.Request, endpo
 	// The page owns its location: the raw artifact query moves to the host
 	// page_query parameter exactly once, and the artifact hash moves to
 	// page_fragment once. No parameter name is parsed or reinterpreted.
-	fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Haeryong Reader</title><script>`+
+	body := fmt.Sprintf(`<!doctype html><meta charset="utf-8"><title>Haeryong Reader</title><script>`+
 		`((base,page)=>{const q=new URLSearchParams();q.set("page",page);`+
 		`if(location.search.length>1)q.set("page_query",location.search.slice(1));`+
 		`if(location.hash.length>1)q.set("page_fragment",location.hash.slice(1));`+
 		`location.replace(base+"?"+q.toString());})(%s,%s)</script>`, route, page)
+	if external == nil {
+		_, _ = io.WriteString(w, body)
+	} else if err := h.writeDeliveryResponse(w, r, external, http.StatusOK, []byte(body)); err != nil {
+		http.Error(w, "delivery denied", http.StatusForbidden)
+	}
 	return true
 }
 
@@ -286,32 +314,96 @@ func (h *Handler) redirectDocument(w http.ResponseWriter, r *http.Request, endpo
 // authority. A definitively invalid or expired cookie is cleared; a
 // transient owner check is retryable.
 func (h *Handler) authorize(w http.ResponseWriter, r *http.Request, endpoint endpointContext) *render.DeliveryView {
+	delivery, err := h.selectBrowserDelivery(w, r, endpoint, h.externalCookies(r, endpoint))
+	if delivery != nil {
+		return delivery
+	}
+	var typed *render.Error
+	if errors.As(err, &typed) {
+		switch typed.Reason {
+		case render.ReasonCookieSlot:
+			http.Error(w, "delivery denied", http.StatusForbidden)
+			return nil
+		case render.ReasonTransientOwner:
+			w.Header().Set("Retry-After", "1")
+			http.Error(w, "owner check retryable", http.StatusServiceUnavailable)
+			return nil
+		}
+	}
+	http.Error(w, "delivery denied", http.StatusUnauthorized)
+	return nil
+}
+
+// Select only currently authorized external slots. Stale slots can remain
+// until the next handoff without masking a valid legacy cookie.
+func (h *Handler) selectBrowserDelivery(w http.ResponseWriter, r *http.Request, endpoint endpointContext, slots []render.CookieSlot) (*render.DeliveryView, error) {
+	var external *render.DeliveryView
+	for _, slot := range slots {
+		delivery, err := h.cookieDelivery(r, endpoint, slot)
+		var typed *render.Error
+		if errors.As(err, &typed) && typed.Reason == render.ReasonTransientOwner {
+			return nil, err
+		}
+		if delivery == nil {
+			continue
+		}
+		if external != nil || h.hasLegacyCookie(r) {
+			return nil, &render.Error{Reason: render.ReasonCookieSlot}
+		}
+		external = delivery
+	}
+	if external != nil {
+		return external, nil
+	}
+	return h.legacyDelivery(w, r, endpoint)
+}
+
+func (h *Handler) externalCookies(r *http.Request, endpoint endpointContext) []render.CookieSlot {
+	prefix := render.ExternalCookiePrefix(h.Binding.VersionID, endpoint.deliveryOrigin)
+	var slots []render.CookieSlot
+	for _, cookie := range r.Cookies() {
+		if strings.HasPrefix(cookie.Name, prefix) {
+			slots = append(slots, render.CookieSlot{Name: cookie.Name, Value: cookie.Value})
+		}
+	}
+	return slots
+}
+
+func (h *Handler) hasLegacyCookie(r *http.Request) bool {
+	prefix := "hyr_view_" + h.Binding.VersionID + "_"
+	for _, cookie := range r.Cookies() {
+		if strings.HasPrefix(cookie.Name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Handler) cookieDelivery(r *http.Request, endpoint endpointContext, slot render.CookieSlot) (*render.DeliveryView, error) {
+	id, secret, ok := strings.Cut(slot.Value, ".")
+	if !ok {
+		return nil, nil
+	}
+	return h.Core.AuthorizeNamedDelivery(r.Context(), h.Binding.VersionID, endpoint.deliveryOrigin, id, secret, slot.Name)
+}
+
+func (h *Handler) legacyDelivery(w http.ResponseWriter, r *http.Request, endpoint endpointContext) (*render.DeliveryView, error) {
 	prefix := "hyr_view_" + h.Binding.VersionID + "_"
 	for _, cookie := range r.Cookies() {
 		if !strings.HasPrefix(cookie.Name, prefix) {
 			continue
 		}
-		id, secret, ok := strings.Cut(cookie.Value, ".")
-		if !ok {
-			h.clearCookie(w, cookie.Name, endpoint.remote)
-			continue
-		}
-		delivery, err := h.Core.AuthorizeDelivery(r.Context(), h.Binding.VersionID, endpoint.deliveryOrigin, id, secret)
-		if err == nil {
-			return delivery
+		delivery, err := h.cookieDelivery(r, endpoint, render.CookieSlot{Name: cookie.Name, Value: cookie.Value})
+		if delivery != nil {
+			return delivery, nil
 		}
 		var typed *render.Error
 		if errors.As(err, &typed) && typed.Reason == render.ReasonTransientOwner {
-			w.Header().Set("Retry-After", "1")
-			http.Error(w, "owner check retryable", http.StatusServiceUnavailable)
-			return nil
+			return nil, err
 		}
-		// Definitive denial: the narrow cookie never authorized this
-		// request, so it is cleared before the honest denial.
 		h.clearCookie(w, cookie.Name, endpoint.remote)
 	}
-	http.Error(w, "delivery denied", http.StatusUnauthorized)
-	return nil
+	return nil, nil
 }
 
 func (h *Handler) clearCookie(w http.ResponseWriter, name string, secure bool) {
@@ -350,9 +442,9 @@ func (h *Handler) handoff(w http.ResponseWriter, r *http.Request, endpoint endpo
 		http.Error(w, "handoff is a form POST", http.StatusMethodNotAllowed)
 		return
 	}
-	if !validHandoffOrigin(r, endpoint) {
-		http.Error(w, "invalid handoff origin", http.StatusForbidden)
-		return
+	parent := ""
+	if values := r.Header.Values("Origin"); len(values) == 1 {
+		parent = values[0]
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
 	if err := r.ParseForm(); err != nil {
@@ -364,12 +456,21 @@ func (h *Handler) handoff(w http.ResponseWriter, r *http.Request, endpoint endpo
 		http.Error(w, "handoff requires the one-use secret", http.StatusBadRequest)
 		return
 	}
-	delivery, err := h.Core.ConsumeHandoff(r.Context(), h.Binding.VersionID, endpoint.deliveryOrigin, secret)
+	delivery, evict, err := h.Core.ConsumeBrowserHandoff(r.Context(), h.Binding.VersionID, endpoint.deliveryOrigin, secret, parent, validHandoffOrigin(r, endpoint), h.externalCookies(r, endpoint))
 	if err != nil {
+		var refusal *render.Error
+		if errors.As(err, &refusal) && (refusal.Reason == render.ReasonHandoffOrigin || refusal.Reason == render.ReasonCookieSlot) {
+			http.Error(w, "handoff denied", http.StatusForbidden)
+			return
+		}
 		var typed *render.Error
 		if errors.As(err, &typed) && typed.Reason == render.ReasonTransientOwner {
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "owner check retryable", http.StatusServiceUnavailable)
+			return
+		}
+		if !validHandoffOrigin(r, endpoint) {
+			http.Error(w, "handoff denied", http.StatusForbidden)
 			return
 		}
 		http.Error(w, "delivery denied", http.StatusUnauthorized)
@@ -379,6 +480,14 @@ func (h *Handler) handoff(w http.ResponseWriter, r *http.Request, endpoint endpo
 	if !ok {
 		http.Error(w, "delivery denied", http.StatusUnauthorized)
 		return
+	}
+	for _, staleName := range evict {
+		if staleName != name {
+			h.clearCookie(w, staleName, endpoint.remote)
+		}
+	}
+	if delivery.Shell.Origin != "" {
+		w.Header().Set("Content-Security-Policy", "frame-ancestors "+delivery.Shell.Origin)
 	}
 	http.SetCookie(w, &http.Cookie{Name: name, Value: value, Path: "/", HttpOnly: true, Secure: endpoint.remote, SameSite: http.SameSiteStrictMode})
 	target := render.SanitizeHandoffTarget(r.URL.Query().Get("page"))
@@ -392,10 +501,6 @@ func (h *Handler) handoff(w http.ResponseWriter, r *http.Request, endpoint endpo
 
 // loader serves the automatic integration loader with its strong validator.
 func (h *Handler) loader(w http.ResponseWriter, r *http.Request, delivery *render.DeliveryView) {
-	if err := h.Core.GuardDelivery(r.Context(), h.Binding.VersionID, delivery.ID); err != nil {
-		h.fail(w, r, err)
-		return
-	}
 	script, err := webassets.RendererLoader()
 	if err != nil {
 		http.Error(w, "renderer integration unavailable", http.StatusServiceUnavailable)
@@ -404,18 +509,15 @@ func (h *Handler) loader(w http.ResponseWriter, r *http.Request, delivery *rende
 	digest := sha256.Sum256(script)
 	etag := `"sha256-` + hex.EncodeToString(digest[:]) + `"`
 	w.Header().Set("ETag", etag)
-	if matchNone(r.Header.Get("If-None-Match"), etag) {
-		w.WriteHeader(http.StatusNotModified)
-		return
+	status := http.StatusNotModified
+	if !matchNone(r.Header.Get("If-None-Match"), etag) {
+		status = http.StatusOK
+		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(script)))
 	}
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	w.Header().Set("Content-Length", strconv.Itoa(len(script)))
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
-		return
+	if err := h.writeDeliveryResponse(w, r, delivery, status, script); err != nil {
+		h.fail(w, r, err)
 	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(script)
 }
 
 // serve streams one resolved entry. HTML pages are served as the loader
@@ -431,22 +533,20 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, delivery *render
 		return
 	}
 	if content.Kind != "file" {
-		if err := h.Core.GuardDelivery(r.Context(), h.Binding.VersionID, delivery.ID); err != nil {
-			h.fail(w, r, err)
-			return
-		}
-		h.metadata(w, r, content)
+		h.metadata(w, r, delivery, content)
 		return
 	}
-	writer := &protectedWriter{ResponseWriter: w, check: func() error {
-		return h.Core.GuardDelivery(r.Context(), h.Binding.VersionID, delivery.ID)
-	}}
+	writer, r, stop := h.streamWriter(w, r, delivery)
+	defer stop()
 	err = h.Core.ReadVersionContent(r.Context(), delivery.ID, h.Binding.VersionID, content, func(handle io.ReadSeeker) error {
 		media := contentMediaType(content.Path)
 		etag := "\"sha256-" + content.Hash + "\""
 		representation := handle
 		integrated := false
 		if content.HTML {
+			if delivery.Shell.Origin != "" {
+				w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' "+delivery.Shell.Origin)
+			}
 			// The delivered page is a derivative; stored/exported bytes are
 			// never rewritten. Derivative identity = content digest + exact
 			// page path + renderer version. A malformed encoding prefix
@@ -500,7 +600,7 @@ func (h *Handler) serve(w http.ResponseWriter, r *http.Request, delivery *render
 
 // metadata answers a directory or symlink request with typed JSON metadata,
 // never a filesystem listing outside the version.
-func (h *Handler) metadata(w http.ResponseWriter, r *http.Request, content render.ResolvedContent) {
+func (h *Handler) metadata(w http.ResponseWriter, r *http.Request, delivery *render.DeliveryView, content render.ResolvedContent) {
 	body, err := json.Marshal(map[string]any{"path": content.Path, "kind": content.Kind})
 	if err != nil {
 		http.Error(w, "metadata error", http.StatusInternalServerError)
@@ -508,12 +608,9 @@ func (h *Handler) metadata(w http.ResponseWriter, r *http.Request, content rende
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
-	if r.Method == http.MethodHead {
-		w.WriteHeader(http.StatusOK)
-		return
+	if err := h.writeDeliveryResponse(w, r, delivery, http.StatusOK, body); err != nil {
+		h.fail(w, r, err)
 	}
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
 }
 
 // fail maps typed renderer conditions to honest plain responses; renderer

@@ -23,7 +23,16 @@ assert not args.existing_records or args.stages=='evidence','saved campaign sele
 STAGES=set(args.stages.split(','))
 ALL_STAGES={'selfcheck','app','seed','restart','crash','evidence','search','references'}
 assert sys.platform=='darwin','this check requires the existing native macOS Wails harness'
-assert STAGES and STAGES<=ALL_STAGES|{'corpus','reference-corpus','versions','owner-records','sources','providers','settings','maintenance-budget-controlled'},STAGES
+assert STAGES and STAGES<=ALL_STAGES|{'corpus','reference-corpus','versions','owner-records','sources','providers','settings','maintenance-budget-controlled','cockpit-compatibility'},STAGES
+if 'cockpit-compatibility' in STAGES:
+    if STAGES!={'cockpit-compatibility'} or args.prepared_native_dist is None:
+        parser.error('cockpit-compatibility is standalone and requires --prepared-native-dist')
+    native_dist=args.prepared_native_dist.resolve()
+    if not (native_dist/'native.html').is_file() or not any(
+        b'HAEYONG_NATIVE_TRANSPORT_BOUND' in asset.read_bytes()
+        for asset in (native_dist/'assets').rglob('*.js')
+    ):
+        parser.error('--prepared-native-dist must point to the prepared dist-native bundle with native.html and its native transport, as produced by frontend/check_build.py --prepared-output-dir')
 assert 'providers' not in STAGES or STAGES=={'providers'},'providers is a standalone zero-inference status campaign'
 assert 'sources' not in STAGES or STAGES=={'sources'},'sources is an explicit standalone settings campaign'
 assert 'owner-records' not in STAGES or STAGES=={'owner-records'},'owner-records is an explicit standalone local campaign'
@@ -943,6 +952,18 @@ for(let i=0;i<8;i++){try{window.webkit.messageHandlers.external.postMessage(JSON
 for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
 (async()=>{try{await __nativeCapture;window.open('first.html?popup=native#part','_blank','noopener');}catch(e){window.__nativeCaptureError=window.__nativeCaptureError||String(e);}})();
 </script>"""
+        if 'cockpit-compatibility' in STAGES:
+            first = """<!doctype html><meta charset=utf-8><h1 id=heading>Native offline compatibility</h1>
+<script type="module">
+const deadline = Date.now()+15000;
+while (Date.now()<deadline) {
+    if (window.__haeryong?.state) {
+        try { await window.__haeryong.state({selection:'native offline Reader',text:'Offline Reader context'}); break; }
+        catch(e) { if (e.message !== 'Page channel is not ready') throw e; }
+    }
+    await new Promise(resolve => setTimeout(resolve,100));
+}
+</script>"""
         (source/'first.html').write_text(first)
         (source/'module.js').write_text('export const value="module-running";')
         (source/'worker.js').write_text('postMessage("worker-running")')
@@ -1541,6 +1562,46 @@ for(let i=0;i<6;i++){try{await fetch('wails://denied/'+i);}catch(e){}}
         proof['cases'].append({'kind':'TASK-009-01/02 native Maintenance & Retention policy configuration and controlled-seeded post-restart schedule/coalesced/paused presentation (not natural elapsed wall-clock stop timing)','input_method':'trusted-host DOM value/events/click; browser owns OS keyboard/touch proof','schedule_seed_mode':'controlled_sqlite_seeded_due_advance_and_inserted_paused_coalesced_records','probe_rows':[r['name'] for r in rows],'restart_probe_rows':[r['name'] for r in restart_rows],'operations':sorted(operations|restart_operations),'daemon_restarted':True})
         if STAGES=={'settings'}:
             proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'standalone Policy settings campaign'} for s in sorted(ALL_STAGES)]
+
+    if 'cockpit-compatibility' in STAGES:
+        probe=work/'cockpit-compatibility.js'
+        probe.write_text("""
+        const deadline=Date.now()+30000;
+        let ready=false;
+        let observed;
+        while(Date.now()<deadline){
+          observed={
+            transportBound:window.__haeryongNativeTransport==='HAEYONG_NATIVE_TRANSPORT_BOUND',
+            ownerVerified:!!document.querySelector('.service-state[data-state="verified"]'),
+            frameMounted:!!document.querySelector('iframe[title="결과 뷰어"]'),
+            contextConfirmed:[...document.querySelectorAll('[role="status"]')].some(e=>e.textContent.includes('페이지 context를 확인했습니다.'))
+          };
+          ready=Object.values(observed).every(Boolean);
+          if(ready)break;
+          await new Promise(r=>setTimeout(r,200));
+        }
+        await window.haeryongNativeCall(701101,[{Rows:[
+          {name:'offline.reader.ready',status:ready?'pass':'fail',detail:observed},
+          {name:'page.done',status:'pass',detail:{}}
+        ]}]);
+        """)
+        route=f'/documents/{document}/versions/{version}?page=first.html'
+        app=launch(['--reader','--reader-port','9271','--reader-path',route,'--reader-probe',str(probe),'--reader-close-on-done'],'75s')
+        rows=final_report(app.pid,65)
+        proof['cockpit_compatibility_probe_rows']=rows
+        assert rows and all(r['status']=='pass' for r in rows), 'offline native Reader did not complete'
+        assert app.wait(timeout=20)==0,'offline native Reader failed to exit'
+        reported=receipts(app.pid)
+        opened={r['session_id'] for r in reported if r['event']=='renderSessionOpen' and r['version_id']==version}
+        assert len(opened)==1,'expected one opened native delivery'
+        session=next(iter(opened))
+        network=json.loads((state/f'native-network-observations-{app.pid}.json').read_text())
+        prefix=f'/api/v1/versions/{version}/render-sessions'
+        statuses={r['path']:r['status'] for r in network if r['method']=='POST' and r['path'].startswith(prefix)}
+        observed=[statuses.get(p) for p in (prefix,f'{prefix}/{session}/renew',f'{prefix}/{session}/close')]
+        assert observed==[201,200,204],f'offline native lifecycle statuses {observed}'
+        proof['cases'].append({'kind':'TASK-014-03 offline Companion Reader lifecycle','http_statuses':observed})
+        proof['excluded_stages']=[{'stage':s,'status':'not_run','reason':'offline cockpit compatibility selection'} for s in sorted(ALL_STAGES)]
 
     # 1) selfcheck through the same typed ReaderService binding and guard.
     if 'selfcheck' in STAGES:

@@ -112,6 +112,9 @@ func route(r *http.Request) []string {
 	return parts
 }
 func (h *Handler) Handles(r *http.Request) bool {
+	if r.Method == http.MethodPost && r.URL.Path == "/api/v1/render-delivery/principal-end" {
+		return true
+	}
 	p := route(r)
 	if len(p) == 0 {
 		return false
@@ -218,6 +221,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !h.Handles(r) {
 		failure(w, r, domain.ErrNotFound)
+		return
+	}
+	if r.URL.Path == "/api/v1/render-delivery/principal-end" {
+		h.endRenderPrincipal(w, r)
 		return
 	}
 	if managementRoute(p) {
@@ -500,12 +507,13 @@ func (h *Handler) renderSession(w http.ResponseWriter, r *http.Request, token st
 			return
 		}
 	}
-	remote := h.ingressRemote(r)
-	localOrigin, externalOrigin := h.endpoints()
-	ingress := render.Ingress{Remote: remote, ParentOrigin: localOrigin}
-	if remote {
-		ingress.ParentOrigin = externalOrigin
+	ingress, ingressErr := h.renderIngress(r)
+	if ingressErr != nil {
+		failure(w, r, ingressErr)
+		return
 	}
+	localOrigin, externalOrigin := h.endpoints()
+	remote := ingress.Remote && !appauth.IsCockpit(r.Context())
 	var response domain.Response
 	var err error
 	switch {
@@ -538,14 +546,14 @@ func (h *Handler) renderSession(w http.ResponseWriter, r *http.Request, token st
 				existing = h.Render.Peek()
 			}
 			principalID, supported, authErr := h.Core.AuthorizeRemoteRenderSession(r.Context(), token, p[1], localOrigin, externalOrigin, func(principalID string) bool {
-				return existing != nil && existing.OwnsSession(principalID, p[1], p[3])
+				return existing != nil && existing.MatchesControlIngress(r.Context(), p[3], ingress) && existing.OwnsSession(principalID, p[1], p[3])
 			})
 			if authErr != nil {
 				failure(w, r, authErr)
 				return
 			}
 			if !supported {
-				if existing != nil {
+				if existing != nil && existing.MatchesControlIngress(r.Context(), p[3], ingress) {
 					existing.TerminateRemoteSession(principalID, p[1], p[3])
 				}
 				failure(w, r, &render.Error{Reason: render.ReasonRemoteIngress})
@@ -582,7 +590,7 @@ func (h *Handler) renderSession(w http.ResponseWriter, r *http.Request, token st
 			failure(w, r, getErr)
 			return
 		}
-		response, err = core.Close(r.Context(), token, p[1], p[3])
+		response, err = core.CloseWithIngress(r.Context(), token, p[1], p[3], ingress)
 	default:
 		failure(w, r, domain.ErrNotFound)
 		return
@@ -1015,6 +1023,8 @@ func failure(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.As(err, &renderer) {
 		details["reason"] = renderer.Reason
 		switch renderer.Reason {
+		case render.ReasonShellUnregistered, render.ReasonShellScope, render.ReasonPrincipalEnded:
+			status, code = 403, "FORBIDDEN"
 		case render.ReasonUnknownSession:
 			status, code = 404, "NOT_FOUND"
 		case render.ReasonClosedSession, render.ReasonStaleSession, render.ReasonDeniedDelivery:

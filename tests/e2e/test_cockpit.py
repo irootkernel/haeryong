@@ -16,16 +16,20 @@ import pytest
 from tests.contracts.test_cockpit_contract import (
     CONTRACTS, GUL_REVISION, STREAMS, endpoint_catalog,
 )
-from .harness import Product, operation
-from .test_ai_off_viewer import AI_CAPABILITY_KEYS, ai_off_product
+from .harness import Product, operation, port
+from .test_ai_off_viewer import AI_CAPABILITY_KEYS
 from .test_copies import copy_cli
 from .test_search import ready as wait_for_search_index
 
 pytestmark = pytest.mark.e2e
 DESCRIBE = "/aquarium/v1/describe"
 OPERATIONS = "/aquarium/v1/operations"
-SCHEMA_PIN = "df72f0f7ed9583786f1c3105210d56642723c1ac5146173ed5a40200f4612fac"
-MANIFEST_PIN = "7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c"
+PRINCIPAL_END = "/api/v1/render-delivery/principal-end"
+CONFIGURATION = "/api/v1/configuration"
+PLANS = CONFIGURATION + "/plans"
+READER_ROUTE = "/cockpit/library/route/{document_id}/{version_id}"
+SCHEMA_PIN = "45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0"
+MANIFEST_PIN = "f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809"
 I2 = {
     "Aquarium-Client": "gul/1.4.0", "Aquarium-Actor": "user", "Aquarium-Actor-Via": "gul",
     "Aquarium-Principal-Ref": "gul:syntheticCockpit123",
@@ -106,7 +110,9 @@ def import_example(product, owner, tmp_path):
     return product.import_tree(owner, path)[2]
 
 
-def test_socket_read_precondition_write_receipt_and_resumed_event_parity(product, owner, tmp_path):
+def test_socket_read_precondition_write_receipt_and_resumed_event_parity(renderer_product, tmp_path):
+    product = renderer_product
+    owner = product.owner()
     published = import_example(product, owner, tmp_path)
     version = published["version_id"]
     wait_for_search_index(product, owner, version)
@@ -164,7 +170,9 @@ def test_socket_read_precondition_write_receipt_and_resumed_event_parity(product
         assert status == 409 and failure["error"]["code"] == "OPERATION_CONFLICT"
 
 
-def test_socket_ceiling_host_origin_and_passive_reads(product, owner):
+def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
+    product = renderer_product
+    owner = product.owner()
     assert product.request("GET", "/api/v1/projects", headers=I2)[0] == 401
     for headers in ({}, I2):
         for method, path in (
@@ -215,8 +223,11 @@ def test_socket_ceiling_host_origin_and_passive_reads(product, owner):
     )["last_seen_at"] == before["last_seen_at"]
 
 
-def test_describe_exact_bytes_flags_and_no_ai(ai_off_product):
-    product = ai_off_product
+def test_describe_exact_bytes_flags_and_no_ai(renderer_product):
+    product = renderer_product
+    owner = product.owner()
+    pool = product.data("GET", CONFIGURATION, client=owner)["configuration"]["network"]["renderer_pool"]
+    expected_local = sorted(f"http://127.0.0.1:{p}" for p in range(pool["base_port"], pool["base_port"] + pool["count"]))
     status, raw, _ = call(product, "GET", OPERATIONS, raw=True)
     assert status == 200
     assert raw == (CONTRACTS / "operation-manifest.json").read_bytes()
@@ -235,7 +246,8 @@ def test_describe_exact_bytes_flags_and_no_ai(ai_off_product):
         "api": [{"base": "/api/v1", "contract": "json-schema-2020-12", "digest": "sha256:" + SCHEMA_PIN,
                  "envelope": "haeryong.v1"}],
         "events": [{"mode": "sse", "scope": "tool", "path": "/api/v1/events", "resync_event": "resync.required"}],
-        "required_headers": [], "content_origins": [],
+        "required_headers": [], "content_origins": expected_local,
+        "content_origin_bindings": {"local": expected_local, "upstream": [], "remote": []},
         "capabilities": sorted("features." + key for key, enabled in active.items() if enabled),
     }
     assert all("features." + key not in describe["capabilities"] for key in AI_CAPABILITY_KEYS)
@@ -244,7 +256,6 @@ def test_describe_exact_bytes_flags_and_no_ai(ai_off_product):
         status, failure, _ = call(product, method, path)
         assert status == 503 and failure["error"]["code"] == "FEATURE_NOT_READY"
         assert failure["error"]["details"]["reason"] == "ai_disabled"
-    assert not product.canary_marker.exists()
     assert not (product.data_dir / "storage" / "owned-skills").exists()
 
 
@@ -271,6 +282,326 @@ def renderer_product(cockpit_renderer_binary, tmp_path, monkeypatch):
         yield value
     finally:
         value.close()
+
+
+def shell_entry(origin, scope="local", route=READER_ROUTE):
+    return {"origin": origin, "scope": scope, "reader_route_template": route}
+
+
+def render_headers(shell, ref=I2["Aquarium-Principal-Ref"]):
+    return {"Aquarium-Shell-Origin": shell["origin"], "Aquarium-Origin": shell["scope"],
+            "Aquarium-Principal-Ref": ref}
+
+
+def configuration_request(product, owner, changes):
+    return {"scope": {"kind": "library"}, "changes": changes, "expected_config_revision":
+            product.data("GET", CONFIGURATION, client=owner)["config_revision"]}
+
+
+def commit_request(plan):
+    return {"expected_config_revision": plan["base_config_revision"], "confirmed": True}
+
+
+def configure(product, owner, changes):
+    plan = product.data("POST", PLANS, client=owner, body=configuration_request(product, owner, changes),
+                        headers={"Idempotency-Key": operation()})
+    result = product.data("POST", f"{PLANS}/{plan['plan_id']}/commit", client=owner, body=commit_request(plan))
+    return plan, result
+
+
+def assert_refusal(response, status, code, reason=None):
+    assert response[0] == status, (response[0], response[1].get("error", {}).get("code"))
+    assert response[1]["error"]["code"] == code
+    if reason:
+        assert response[1]["error"]["details"]["reason"] == reason
+
+
+def socket_end(product, ref):
+    result = call(product, "POST", PRINCIPAL_END, headers={"Aquarium-Principal-Ref": ref}, raw=True)
+    assert result[:2] == (204, b"")
+
+
+def test_principal_end_rejects_loopback_tcp_bearer(renderer_product):
+    product = renderer_product
+    owner = product.owner()
+    assert_refusal(product.request("POST", PRINCIPAL_END, client=owner, headers=I2), 403, "FORBIDDEN")
+    for headers in ({}, {"Aquarium-Principal-Ref": "invalid"}):
+        assert_refusal(call(product, "POST", PRINCIPAL_END, headers=headers), 400, "INVALID_REQUEST")
+    conn = UnixHTTPConnection(cockpit_path(product))
+    try:
+        conn.putrequest("POST", PRINCIPAL_END)
+        conn.putheader("Aquarium-Principal-Ref", I2["Aquarium-Principal-Ref"])
+        conn.putheader("Aquarium-Principal-Ref", I2["Aquarium-Principal-Ref"])
+        conn.endheaders()
+        assert conn.getresponse().status == 400
+    finally:
+        conn.close()
+    for _ in range(2):
+        socket_end(product, I2["Aquarium-Principal-Ref"])
+
+
+def test_shell_registry_local_authority_plan_commit_and_receipt_replays(renderer_product, tmp_path):
+    product = renderer_product
+    owner = product.owner()
+    ordinary = configuration_request(product, owner, {"security": {"remember_device_default": False}})
+    status, result, _ = call(product, "POST", PLANS, body=ordinary, headers={"Idempotency-Key": operation()})
+    assert status == 200
+    plan = result["data"]
+    assert "shell_origins" not in plan["impact"]
+    assert call(product, "POST", f"{PLANS}/{plan['plan_id']}/commit", body=commit_request(plan))[0] == 200
+
+    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    changes = {"shell_origins": [shell], "security": {"remember_device_default": True}}
+    before = product.data("GET", CONFIGURATION, client=owner)
+    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
+    mixed = configuration_request(product, owner, changes)
+    key, alias = operation(), operation()
+    headers = {"Idempotency-Key": key}
+    assert_refusal(call(product, "POST", PLANS, body=mixed, headers=headers), 403, "FORBIDDEN")
+    assert call(product, "GET", f"/api/v1/operations/{key}")[0] == 404
+    assert product.data("GET", CONFIGURATION, client=owner) == before
+
+    local_plan = product.data("POST", PLANS, client=owner, body=mixed, headers=headers)
+    assert local_plan["impact"]["shell_origins"] == {"before": [], "after": [shell]}
+    assert_refusal(call(product, "POST", PLANS, body=mixed, headers=headers), 403, "FORBIDDEN")
+    route = f"{PLANS}/{local_plan['plan_id']}/commit"
+    body = commit_request(local_plan)
+    alias_header = {"Idempotency-Key": alias}
+    assert_refusal(call(product, "POST", route, body=body, headers=alias_header), 403, "FORBIDDEN")
+    assert product.request("GET", f"/api/v1/operations/{alias}", client=owner)[0] == 404
+    assert product.request("GET", f"/api/v1/operations/{local_plan['plan_id']}", client=owner)[0] == 404
+    assert product.data("GET", CONFIGURATION, client=owner) == before
+    events = product.data("GET", "/api/v1/events?transport=poll", client=owner, headers={"Last-Event-ID": cursor})
+    assert events["next_cursor"] == cursor
+
+    applied = product.data("POST", route, client=owner, body=body, headers=alias_header)
+    assert product.data("GET", CONFIGURATION, client=owner)["configuration"]["shell_origins"] == [shell]
+    assert product.data("POST", route, client=owner, body=body) == applied
+    for saved in ({}, alias_header):
+        assert_refusal(call(product, "POST", route, body=body, headers=saved), 403, "FORBIDDEN")
+    for receipt in (key, alias, local_plan["plan_id"]):
+        assert_refusal(call(product, "GET", f"/api/v1/operations/{receipt}"), 403, "FORBIDDEN")
+
+    # Apply the exact same registry delta via local CLI after returning to the
+    # original registry through the same browser-facing local management API.
+    configure(product, owner, {"shell_origins": []})
+    changes_path = tmp_path / "registry.json"
+    changes_path.write_text(json.dumps(changes), encoding="utf-8")
+    cli_plan = product.cli(["config", "plan", str(changes_path)], client=owner)["data"]["result"]
+    assert cli_plan["impact"]["shell_origins"] == {"before": [], "after": [shell]}
+    product.cli(["config", "apply", cli_plan["plan_id"], "--expected-config-revision",
+                 str(cli_plan["base_config_revision"]), "--confirmed"], client=owner)
+    assert product.data("GET", CONFIGURATION, client=owner)["configuration"]["shell_origins"] == [shell]
+
+
+def test_external_open_admission_receipts_and_principal_fence(renderer_product, tmp_path):
+    product = renderer_product
+    owner = product.owner()
+    published = import_example(product, owner, tmp_path)
+    version = published["version_id"]
+    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    configure(product, owner, {"shell_origins": [shell]})
+    route = f"/api/v1/versions/{version}/render-sessions"
+    ledger = tmp_path / "app-state" / "origin-state" / "ledger.json"
+    assert not ledger.exists()
+    key = operation()
+    headers = render_headers(shell) | {"Idempotency-Key": key}
+    for fields, status, code, reason in (
+        ({}, 400, "INVALID_REQUEST", None),
+        (headers | {"Aquarium-Shell-Origin": shell["origin"] + "/evil"}, 400, "INVALID_REQUEST", None),
+        (headers | {"Aquarium-Shell-Origin": shell["origin"] + ", " + shell["origin"]}, 400, "INVALID_REQUEST", None),
+        (headers | {"Aquarium-Shell-Origin": "http://127.0.0.1:17300"}, 403, "FORBIDDEN", "shell_origin_unregistered"),
+        (headers | {"Aquarium-Origin": "remote"}, 403, "FORBIDDEN", "shell_origin_scope_mismatch"),
+    ):
+        assert_refusal(call(product, "POST", route, headers=fields | {"Idempotency-Key": key}), status, code, reason)
+        assert not ledger.exists()
+        assert call(product, "GET", f"/api/v1/operations/{key}")[0] == 404
+    conn = UnixHTTPConnection(cockpit_path(product))
+    try:
+        conn.putrequest("POST", route)
+        for name, value in headers.items():
+            conn.putheader(name, value)
+        conn.putheader("Aquarium-Shell-Origin", shell["origin"])
+        conn.endheaders()
+        invalid = conn.getresponse()
+        assert invalid.status == 400
+        assert json.loads(invalid.read())["error"]["code"] == "INVALID_REQUEST"
+    finally:
+        conn.close()
+    assert not ledger.exists()
+    ref = headers["Aquarium-Principal-Ref"]
+    disconnected = render_headers(shell, "gul:fixtureDisconnected123")
+    socket_end(product, disconnected["Aquarium-Principal-Ref"])
+    assert_refusal(call(product, "POST", route, headers=disconnected | {"Idempotency-Key": key}),
+                   403, "FORBIDDEN", "render_principal_ended")
+    assert not ledger.exists()
+
+    status, result, _ = call(product, "POST", route, headers=headers)
+    assert status == 201
+    selected = result["data"]
+    rendered = ledger.read_bytes()
+    renew = route + "/" + selected["session_id"] + "/renew"
+    wrong = render_headers(shell, "gul:fixtureOtherPrincipal123")
+    assert_refusal(call(product, "POST", renew, headers=headers | {"Aquarium-Origin": "remote"}),
+                   403, "FORBIDDEN", "shell_origin_scope_mismatch")
+    unregistered = shell_entry("http://127.0.0.1:17300")
+    assert_refusal(call(product, "POST", renew, headers=render_headers(unregistered)),
+                   403, "FORBIDDEN", "shell_origin_unregistered")
+    assert call(product, "POST", renew, headers=wrong)[0] == 404
+    assert call(product, "POST", renew, headers=headers)[0] == 200
+    assert call(product, "GET", f"/api/v1/operations/{key}", headers=wrong)[0] == 403
+    assert call(product, "GET", f"/api/v1/operations/{key}", headers=headers)[1]["data"]["result_metadata"] == selected
+    assert call(product, "POST", route, headers=headers)[1]["data"] == selected
+    socket_end(product, ref)
+    socket_end(product, ref)
+    assert ledger.read_bytes() == rendered
+    assert_refusal(call(product, "POST", route, headers=headers), 403, "FORBIDDEN", "render_principal_ended")
+    assert call(product, "POST", renew, headers=headers)[0] == 409
+    assert_refusal(call(product, "GET", f"/api/v1/operations/{key}", headers=headers),
+                   409, "INVALID_TRANSITION", "render_session_closed")
+    status, replacement, _ = call(product, "POST", route, headers=wrong | {"Idempotency-Key": operation()})
+    assert status == 201
+    replacement_renew = route + "/" + replacement["data"]["session_id"] + "/renew"
+    configure(product, owner, {"shell_origins": []})
+    assert_refusal(call(product, "POST", replacement_renew, headers=wrong),
+                   403, "FORBIDDEN", "shell_origin_unregistered")
+
+
+def wait_for_restart(product, previous):
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        try:
+            status = product.cli(["service", "status"])["data"]
+        except (AssertionError, KeyError, TypeError):
+            time.sleep(0.1)
+            continue
+        if status.get("instance_id") not in (None, previous) and status.get("storage", {}).get("ready"):
+            product.identities.append(status)
+            return
+        time.sleep(0.1)
+    pytest.fail("controlled configuration restart did not become ready")
+
+
+def set_network(product, owner, tmp_path, changes):
+    current = product.cli(["service", "status"])["data"]["instance_id"]
+    path = tmp_path / (operation() + ".json")
+    path.write_text(json.dumps(changes), encoding="utf-8")
+    plan = product.cli(["config", "plan", str(path)], client=owner)["data"]["result"]
+    product.cli(["config", "apply", plan["plan_id"], "--expected-config-revision",
+                 str(plan["base_config_revision"]), "--confirmed"], client=owner)
+    wait_for_restart(product, current)
+
+
+def test_describe_projects_active_mapping_and_sticky_ledger_without_allowlisting_renderer(renderer_product, tmp_path):
+    product = renderer_product
+    owner = product.owner()
+    published = import_example(product, owner, tmp_path)
+    version = published["version_id"]
+    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    remote_shell = shell_entry("https://fixture-renderer.test", "remote")
+    configure(product, owner, {"shell_origins": [shell, remote_shell]})
+    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
+    route = f"/api/v1/versions/{version}/render-sessions"
+    status, opened, _ = call(product, "POST", route, headers=render_headers(shell) | {"Idempotency-Key": operation()})
+    assert status == 201
+    sticky = opened["data"]["render_origin"]
+    sticky_port = urllib.parse.urlsplit(sticky).port
+    ledger_event = {"type": "renderer_origin_binding", "id": version}
+    event(product, cursor, expected="resource.invalidated", resource=ledger_event)
+    shell_port = urllib.parse.urlsplit(shell["origin"]).port
+    new_port = port()
+    while new_port in (sticky_port, shell_port, product.address):
+        new_port = port()
+    mapped_origin = "https://fixture-renderer.test:17427"
+    mapping = {"version_id": version, "origin": mapped_origin, "upstream": sticky, "reassignable": False}
+    wrong_port = port()
+    while wrong_port in (sticky_port, shell_port, new_port, product.address):
+        wrong_port = port()
+    local = sorted([sticky, f"http://127.0.0.1:{new_port}"])
+    bindings = {"local": local, "upstream": [{"version_id": version, "origin": sticky}],
+                "remote": [{"version_id": version, "origin": mapped_origin}]}
+    def assert_describe(origins, by_kind):
+        status, raw, _ = call(product, "GET", DESCRIBE, raw=True)
+        assert status == 200
+        data = json.loads(raw)
+        assert data["content_origins"] == sorted(origins)
+        assert data["content_origin_bindings"] == by_kind
+
+    mismatched = mapping | {"upstream": f"http://127.0.0.1:{wrong_port}"}
+    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": new_port, "count": 1},
+                                                       "renderer_mappings": [mismatched]}})
+    assert_describe(local, {"local": local, "upstream": [], "remote": []})
+    key = operation()
+    assert_refusal(call(product, "POST", route, headers=render_headers(remote_shell) | {"Idempotency-Key": key}),
+                   503, "FEATURE_NOT_READY", "renderer_remote_ingress")
+    assert call(product, "GET", f"/api/v1/operations/{key}")[0] == 404
+    download = f"/api/v1/versions/{version}/file?path=first.html"
+    status, payload, headers = product.request("GET", download, client=owner, raw=True)
+    assert status == 200 and b"<h1>First</h1>" in payload
+    assert next(value for name, value in headers.items() if name.lower() == "content-disposition").startswith("attachment")
+    set_network(product, owner, tmp_path, {"network": {"renderer_mappings": [mapping]}})
+    assert_describe(local + [mapped_origin], bindings)
+    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
+    assert call(product, "POST", route, headers=render_headers(remote_shell) | {"Idempotency-Key": operation()})[0] == 201
+    event(product, cursor, expected="resource.invalidated", resource=ledger_event)
+    assert_describe(local + [mapped_origin], bindings)
+    set_network(product, owner, tmp_path, {"network": {"renderer_mappings": []}})
+    assert_describe(local, {"local": local, "upstream": [], "remote": []})
+    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
+    configure(product, owner, {"shell_origins": [shell]})
+    event(product, cursor, expected="policy.changed", resource={"type": "configuration", "id": "library"})
+    for origin in local + [mapped_origin]:
+        host = urllib.parse.urlsplit(origin).netloc
+        for method, path, headers in (
+            ("GET", "/api/v1/projects", {"Host": host}),
+            ("GET", "/api/v1/projects", {"Origin": origin}),
+            ("OPTIONS", "/api/v1/projects", {"Origin": origin, "Access-Control-Request-Method": "GET"}),
+            ("POST", "/api/v1/auth/pairings", {"Origin": origin}),
+        ):
+            status, _, fields = product.request(method, path, client=owner, headers=headers, raw=True)
+            assert status == 403
+            assert not any(k.lower() == "access-control-allow-origin" for k in fields)
+    invalid_registry = configuration_request(product, owner, {"shell_origins": [shell_entry(mapped_origin, "remote")]})
+    assert_refusal(product.request("POST", PLANS, client=owner, body=invalid_registry), 400, "INVALID_REQUEST")
+
+
+def test_two_live_external_cookies_make_top_level_inert(renderer_product, tmp_path):
+    product = renderer_product
+    owner = product.owner()
+    target = import_example(product, owner, tmp_path)
+    shells = [shell_entry(f"http://127.0.0.1:{p}") for p in range(17425, 17427)]
+    configure(product, owner, {"shell_origins": shells})
+    route = f"/api/v1/versions/{target['version_id']}/render-sessions"
+    cookies = []
+    for index, shell in enumerate(shells):
+        headers = render_headers(shell, f"gul:fixtureCookieRace{index:04d}")
+        status, response, _ = call(product, "POST", route, headers=headers | {"Idempotency-Key": operation()})
+        assert status == 201
+        opened = response["data"]
+        renderer = urllib.parse.urlsplit(opened["render_origin"])
+        conn = http.client.HTTPConnection(renderer.hostname, renderer.port, timeout=10)
+        try:
+            conn.request("POST", "/__haeryong/handoff?page=%2Ffirst.html",
+                         urllib.parse.urlencode({"secret": opened["handoff"]["secret"]}),
+                         {"Origin": shell["origin"], "Content-Type": "application/x-www-form-urlencoded"})
+            redeemed = conn.getresponse()
+            assert redeemed.status == 200
+            cookies.append(redeemed.getheader("Set-Cookie").split(";", 1)[0])
+            redeemed.read()
+        finally:
+            conn.close()
+
+    # Two simultaneous successful handoffs before the browser includes
+    # either cookie can produce this ambiguous jar.
+    conn = http.client.HTTPConnection(renderer.hostname, renderer.port, timeout=10)
+    try:
+        conn.request("GET", "/first.html?authored=1", headers={"Cookie": "; ".join(cookies),
+                     "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"})
+        denied = conn.getresponse()
+        assert denied.status == 403 and denied.getheader("Content-Type").startswith("text/plain")
+        assert denied.read() == b"delivery denied\n"
+    finally:
+        conn.close()
 
 
 def test_socket_restart_context_restore_events_delivery_and_status(renderer_product, tmp_path):
@@ -324,10 +655,13 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
 
     old_epoch = call(product, "GET", "/api/v1/capabilities")[1]["data"]["stream_epoch"]
     render_route = f"/api/v1/versions/{version}/render-sessions"
-    open_status, opened, _ = call(product, "POST", render_route, body={}, headers={"Idempotency-Key": operation()})
+    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    configure(product, owner, {"shell_origins": [shell]})
+    headers = render_headers(shell)
+    open_status, opened, _ = call(product, "POST", render_route, body={}, headers=headers | {"Idempotency-Key": operation()})
     assert open_status == 201
     renew = render_route + "/" + opened["data"]["session_id"] + "/renew"
-    assert call(product, "POST", renew, body={})[0] == 200
+    assert call(product, "POST", renew, body={}, headers=headers)[0] == 200
 
     export = tmp_path / "scoped.zip"
     plan = copy_cli(product, owner, ["export", "plan", "--document", published["document_id"],
@@ -350,7 +684,7 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
     plan = product.cli(["restore", "plan", "--input", str(destination / copied["set_id"])])["data"]
     product.cli(["restore", "apply", plan["plan_id"], "--confirm"])
     product.start()
-    assert call(product, "POST", renew, body={})[0] == 404
+    assert call(product, "POST", renew, body={}, headers=headers)[0] == 404
     resume, kind, frame = event(product, old_epoch + ":999999")
     assert kind == "resync.required" and frame["reason"] == "epoch_changed"
     assert frame["stream_epoch"] != old_epoch and frame["resume_cursor"] == resume
@@ -362,7 +696,7 @@ def test_pinned_gul_reads_live_discovery(tmp_path, request):
         if os.environ.get("HAERYONG_REQUIRED_TEST_STAGE") == "e2e":
             return  # The separate pinned compatibility run selects the checkout.
         pytest.skip("set HAERYONG_GUL_CONTRACT_SOURCE for the pinned consumer probe")
-    product = request.getfixturevalue("product")
+    product = request.getfixturevalue("renderer_product")
     gul = Path(source).resolve(strict=True)
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=gul, text=True).strip()
     assert revision == GUL_REVISION
@@ -396,6 +730,129 @@ def test_pinned_gul_reads_live_discovery(tmp_path, request):
         cwd=gul, env=env, capture_output=True, text=True, timeout=180, check=False,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+    supplemental = {
+        "internal/cockpit/serviceclient": GUL_PRINCIPAL_PROBE,
+        "internal/host": GUL_REDIRECT_PROBE,
+    }
+    replacements = {}
+    for pkg, code in supplemental.items():
+        fixture = tmp_path / (Path(pkg).name + "-probe.txt")
+        fixture.write_text(code, encoding="utf-8")
+        virtual = gul / pkg / "haeryong_t03_probe_test.go"
+        assert not virtual.exists()
+        replacements[str(virtual)] = str(fixture)
+    overlay.write_text(json.dumps({"Replace": replacements}), encoding="utf-8")
+    env["HAERYONG_COCKPIT_SOCKET"] = str(cockpit_path(product))
+    if receipt := os.environ.get("HAERYONG_COCKPIT_BROWSER_RECEIPT"):
+        browser = json.loads(Path(receipt).read_bytes())
+        assert browser["passed"] is True
+        env["HAERYONG_COCKPIT_LOGICAL_URL"] = browser["local_parent_lifecycle"]["redirect_url"]
+    result = subprocess.run(
+        ["go", "test", "-mod=readonly", "-count=1", "-overlay", str(overlay),
+         "-run", "^TestHaeryongT03", *("./" + pkg for pkg in supplemental)],
+        cwd=gul, env=env, capture_output=True, text=True, timeout=180, check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+GUL_PRINCIPAL_PROBE = """
+package serviceclient
+
+import (
+    "context"
+    "encoding/json"
+    "io"
+    "net/http"
+    "os"
+    "path/filepath"
+    "testing"
+
+    "github.com/google/uuid"
+    "github.com/rootkernel/gul/internal/cockpit/contracts"
+    "github.com/rootkernel/gul/internal/domain"
+)
+
+func TestHaeryongT03VerifiedPrincipalCleanup(t *testing.T) {
+    read := func(dir, file string) []byte {
+        t.Helper()
+        raw, err := os.ReadFile(filepath.Join(os.Getenv(dir), file))
+        if err != nil { t.Fatal(err) }
+        return raw
+    }
+    var operations []contracts.ContractOperation
+    if err := json.Unmarshal(read("HAERYONG_COCKPIT_RESPONSES", "index.json"), &operations); err != nil { t.Fatal(err) }
+    index := contracts.ManifestContract{
+        Tool: domain.ToolHaeryong, Base: "/api/v1", Kind: "json-schema-2020-12", Operations: operations,
+        Document: read("HAERYONG_COCKPIT_CONTRACTS", "schema.json"),
+    }
+    manifest, err := contracts.ReadManifest(read("HAERYONG_COCKPIT_RESPONSES", "manifest.json"), index)
+    if err != nil { t.Fatal(err) }
+    client, err := clientForEndpoint(domain.ToolHaeryong, Endpoint{Transport: UDS, SocketPath: os.Getenv("HAERYONG_COCKPIT_SOCKET")})
+    if err != nil { t.Fatal(err) }
+    defer client.CloseIdleConnections()
+    client.operations = map[string]contracts.Operation{}
+    client.errorProfile, client.operationErrors = contracts.ProfileHaeryong, manifest.Errors
+    for _, op := range manifest.Operations { client.operations[op.ID] = op }
+    id, err := client.PrincipalEndOperation()
+    if err != nil || id != "render-principal-end" || !client.AllowsPrincipalCleanup(id, "") {
+        t.Fatalf("principal end %q: %v", id, err)
+    }
+    const ref = "gul:offlinePinnedConsumer123"
+    ctx := context.Background()
+    terminal, err := client.CleanupPrincipal(ctx, id, ref, "", "", uuid.Nil)
+    if err != nil || terminal != "" { t.Fatalf("cleanup %q: %v", terminal, err) }
+    res, err := client.Do(ctx, id, Request{TrustedHeader: http.Header{PrincipalRefHeader: []string{ref}}})
+    if err != nil { t.Fatal(err) }
+    defer res.Body.Close()
+    raw, err := io.ReadAll(res.Body)
+    if err != nil || res.StatusCode != 204 || len(raw) != 0 { t.Fatal("duplicate cleanup must be empty 204") }
+}
+"""
+
+
+GUL_REDIRECT_PROBE = """
+package host
+
+import (
+    "net/http/httptest"
+    "net/url"
+    "os"
+    "strings"
+    "testing"
+)
+
+func TestHaeryongT03LogicalRedirect(t *testing.T) {
+    const page = "deep/둘째 +%.html"
+    const query = "page_query=authored%26value&x=a+b&x=%2F"
+    const fragment = "anchor=%ED%95%9C%23"
+    input := os.Getenv("HAERYONG_COCKPIT_LOGICAL_URL")
+    if input == "" {
+        q := url.Values{"page": {page}, "page_query": {query}, "page_fragment": {fragment}}
+        input = "http://127.0.0.1:17425/cockpit/library/route/fixture_doc/fixture_version?" + q.Encode()
+    }
+    req := httptest.NewRequest("GET", input, nil)
+    parts := strings.Split(strings.TrimPrefix(req.URL.Path, "/cockpit/library/route/"), "/")
+    if len(parts) != 2 { t.Fatalf("not a logical Reader route: %s", req.URL.Path) }
+    response := httptest.NewRecorder()
+    libraryLogicalRedirect(response, req)
+    destination, err := url.Parse(response.Header().Get("Location"))
+    if err != nil || response.Code != 303 || destination.Path != "/cockpit/library/view" {
+        t.Fatalf("logical redirect %d: %v", response.Code, err)
+    }
+    values := destination.Query()
+    want := map[string]string{
+        "document_id": parts[0], "version_id": parts[1], "page": page,
+        "page_query": query, "page_fragment": fragment,
+    }
+    if len(values) != len(want) { t.Fatalf("unexpected selection fields: %v", values) }
+    for key, value := range want {
+        if len(values[key]) != 1 || values.Get(key) != value {
+            t.Fatalf("selection %s: %q, expected %q", key, values[key], value)
+        }
+    }
+}
+"""
 
 
 GUL_SOCKET_PROBE = """

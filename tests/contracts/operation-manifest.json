@@ -2425,6 +2425,22 @@
       "response": "none"
     },
     {
+      "id": "render-principal-end",
+      "method": "POST",
+      "path": "/api/v1/render-delivery/principal-end",
+      "class": "action",
+      "actor": "user",
+      "remote": false,
+      "body": "none",
+      "response": "none",
+      "idempotency": "natural",
+      "preconditions": [],
+      "request_headers": [
+        "Aquarium-Principal-Ref"
+      ],
+      "principal_end": true
+    },
+    {
       "id": "post-versions-id-render-sessions",
       "method": "POST",
       "path": "/api/v1/versions/{id}/render-sessions",

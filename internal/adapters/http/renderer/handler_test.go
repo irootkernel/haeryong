@@ -1077,3 +1077,20 @@ var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser
 	_, err = f.core.OpenWithIngress(ctx, f.token, opKey, f.version, remoteIngress)
 	Expect(err).To(HaveOccurred())
 })
+
+var _ = It("keeps legacy Reader payload and top-level navigation usable with a stale external cookie", Label("persistence"), func() {
+	f := newFixture()
+	d := f.open()
+	status, _ := f.handoff(d)
+	Expect(status).To(Equal(http.StatusOK))
+	prefix := render.ExternalCookiePrefix(f.version, d.Origin)
+	headers := map[string]string{"Cookie": prefix + "previous-daemon=previous-daemon.valid"}
+	response, body := f.get(d, "/hello.html", headers)
+	Expect(response.StatusCode).To(Equal(http.StatusOK))
+	Expect(string(body)).To(ContainSubstring("Reader"))
+
+	headers["Sec-Fetch-Dest"], headers["Sec-Fetch-Mode"] = "document", "navigate"
+	response, body = f.get(d, "/hello.html", headers)
+	Expect(response.StatusCode).To(Equal(http.StatusOK))
+	Expect(string(body)).To(ContainSubstring(f.redirectBase + "/documents/"))
+})

@@ -51,8 +51,8 @@
     },
     {
       "path": "tests/contracts/config-default.json",
-      "bytes": 1383,
-      "sha256": "392f2506f19a02d1aee21bc789f674d9e3125651cb9e9091ad71451ba0844d87"
+      "bytes": 1406,
+      "sha256": "87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b"
     },
     {
       "path": "tests/contracts/conftest.py",
@@ -66,8 +66,8 @@
     },
     {
       "path": "tests/contracts/operation-manifest.json",
-      "bytes": 71396,
-      "sha256": "7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c"
+      "bytes": 71799,
+      "sha256": "f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809"
     },
     {
       "path": "tests/contracts/response-sensitivity.json",
@@ -81,8 +81,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 282553,
-      "sha256": "df72f0f7ed9583786f1c3105210d56642723c1ac5146173ed5a40200f4612fac"
+      "bytes": 283024,
+      "sha256": "45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",
@@ -101,8 +101,8 @@
     },
     {
       "path": "tests/contracts/test_cockpit_contract.py",
-      "bytes": 24951,
-      "sha256": "82af3f4ba02f9fb79a0dd8cb5b06fa56823e420ad709218fe32fd0fbcedb2e2d"
+      "bytes": 25316,
+      "sha256": "c49e0853110b2bdec6c6a84b1c9d35cb840a90f16f6109a49b3fc63805d7cb5c"
     },
     {
       "path": "tests/contracts/test_contracts.py",

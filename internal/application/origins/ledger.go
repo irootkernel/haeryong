@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,6 +60,24 @@ func cloneRecord(r Record) Record {
 // identity.
 func (r Record) SameTuple(other Record) bool {
 	return r.LibraryID == other.LibraryID && r.VersionID == other.VersionID && r.ContentSetID == other.ContentSetID && r.PayloadSHA256 == other.PayloadSHA256
+}
+
+// MappingAvailable applies the ledger's sticky ownership rules to a configured
+// HTTPS mapping without allocating its upstream or publishing its alias.
+func MappingAvailable(records []Record, libraryID, versionID string, port int, alias string) bool {
+	for _, record := range records {
+		own := record.LibraryID == libraryID && record.VersionID == versionID
+		if own {
+			if record.State != StateActive || record.Port != port {
+				return false
+			}
+			continue
+		}
+		if record.Port == port || alias != "" && slices.Contains(record.ExternalOrigins, alias) {
+			return false
+		}
+	}
+	return true
 }
 
 // Origin is the canonical browser origin string of a reserved port. Origins
@@ -282,7 +301,12 @@ func (m *Manager) Reserve(request Reservation, pool Pool, exclude func(port int)
 				return &Error{Reason: ReasonInvalidLedger}
 			}
 		}
-		if canonicalExternal != "" {
+		if request.PreferredPort != 0 {
+			if LegacyReserved(request.PreferredPort) || (exclude != nil && exclude(request.PreferredPort)) ||
+				!MappingAvailable(ledger.Records, request.LibraryID, request.VersionID, request.PreferredPort, canonicalExternal) {
+				return &Error{Reason: ReasonOriginConflict}
+			}
+		} else if canonicalExternal != "" {
 			for _, existing := range ledger.Records {
 				if existing.SameTuple(target) {
 					continue
@@ -294,21 +318,8 @@ func (m *Manager) Reserve(request Reservation, pool Pool, exclude func(port int)
 				}
 			}
 		}
-		if request.PreferredPort != 0 {
-			if LegacyReserved(request.PreferredPort) || (exclude != nil && exclude(request.PreferredPort)) {
-				return &Error{Reason: ReasonOriginConflict}
-			}
-			for _, existing := range ledger.Records {
-				if !existing.SameTuple(target) && existing.Port == request.PreferredPort {
-					return &Error{Reason: ReasonOriginConflict}
-				}
-			}
-		}
 		if sameIdx >= 0 {
 			existing := ledger.Records[sameIdx]
-			if request.PreferredPort != 0 && existing.Port != request.PreferredPort {
-				return &Error{Reason: ReasonOriginConflict}
-			}
 			if canonicalExternal != "" {
 				seen := false
 				for _, alias := range existing.ExternalOrigins {
@@ -1068,4 +1079,43 @@ func flockExclusive(file *os.File) error {
 			return err
 		}
 	}
+}
+
+// Records reads the last atomically published ownership snapshot. It never
+// creates directories, takes the write lock, repairs state or reserves ports.
+func (m *Manager) Records() ([]Record, error) {
+	for _, dir := range []string{m.base, m.stateDir()} {
+		info, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := m.validateExisting(dir, info); err != nil {
+			return nil, err
+		}
+	}
+	raw, hasMarker, err := m.readPrivateFile(m.markerPath())
+	if err != nil {
+		return nil, err
+	}
+	ledger, hasLedger, err := m.loadValidated()
+	if err != nil {
+		return nil, err
+	}
+	if !hasMarker && !hasLedger {
+		return nil, nil
+	}
+	marker, err := decodeMarker(raw)
+	if err != nil || !hasMarker {
+		return nil, &Error{Reason: ReasonCorruptState}
+	}
+	if !hasLedger && marker.State == MarkerInitializing {
+		return nil, nil
+	}
+	if !hasLedger || marker.LedgerID != ledger.LedgerID {
+		return nil, &Error{Reason: ReasonLostLedger}
+	}
+	return ledger.Records, nil
 }

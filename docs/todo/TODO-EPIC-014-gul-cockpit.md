@@ -216,6 +216,22 @@ before acting. An open Master question is recorded and not decided here.
   no credential fallback. The [transition procedure](../operations/security.md#cockpit-socket-and-gul-transition)
   records the operator boundary. Gul owns its E21-T1 client behavior.
 
+### TASK-014-03 resolutions
+
+- **R1-17:** Publish both the flat sorted origins and typed local, upstream and
+  remote bindings. Re-read Describe on policy or ledger invalidation, on
+  resync, on reconnect and before Open.
+- **R3 cookie and redirect:** Distinct external slots keep independent browser
+  contexts isolated. An authorized handoff can evict a known ended or expired
+  slot after login. Ambiguous top-level navigation ends in plain-text 403.
+  Only the Reader destination changes. The existing page, query and fragment
+  encoding remains aligned with Gul `057ea9ca`.
+- **R3 authority and evidence:** Principal End is socket-only and retains a
+  35-minute tombstone, with a regression for TCP bearer rejection. The
+  registry is local-only through plan, commit and stored receipt replay.
+  Current exact contract pins and the offline fixture-shell scope are linked
+  from [the C1 evidence record](../testing/cockpit-renderer.md).
+
 ## Verification and downstream handoff
 
 Map every original assertion to production behavior, focused checks and

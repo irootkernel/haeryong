@@ -236,7 +236,14 @@ def test_cockpit_classification_and_confirmation():
 
     renders = {pair: op for pair, op in ops.items() if "/render-sessions" in pair[1]}
     assert len(renders) == 6
-    assert not any(op.get("principal_end", False) for op in ops.values()), "TASK-014-03 owns principal_end"
+    cleanup = [op for op in ops.values() if op.get("principal_end", False)]
+    assert len(cleanup) == 1
+    assert cleanup[0] == {
+        "id": "render-principal-end", "method": "POST", "path": "/api/v1/render-delivery/principal-end",
+        "class": "action", "actor": "user", "remote": False, "body": "none", "response": "none",
+        "idempotency": "natural", "preconditions": [], "request_headers": ["Aquarium-Principal-Ref"],
+        "principal_end": True,
+    }
     for (method, path), op in renders.items():
         version = path.startswith("/api/v1/versions/")
         opens = path.endswith("/render-sessions")

@@ -40,6 +40,7 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/recovery"
+	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/retention"
 	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/service"
@@ -225,6 +226,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 		return emit(map[string]string{"library_id": p.LibraryID, "profile_id": p.ProfileID, "profile": p.Name, "data_dir": p.DataDir})
 	case "daemon run":
 		var historicalDiagnostic error
+		var endedRenderPrincipals render.PrincipalEnds
 		for {
 			var outputErr error
 			store := foundation.New(nil)
@@ -265,7 +267,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			sourceCore.Files = sourcefiles.ManagedFiles(profile.DataDir, profilesRoot, filepath.Join(defaultClient, "credential.json"))
 			var managementOrigin string
 			var externalOrigin string
-			renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin })
+			renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin }, &endedRenderPrincipals)
 			runCtx, cancelRun := context.WithCancel(ctx)
 			sourceCore.Lifetime = runCtx
 			var restart atomic.Bool
@@ -303,6 +305,10 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 				if err = appconfig.Validate(parsedConfig); err != nil {
 					return nil, err
 				}
+				if err = configurationCore.ValidateRuntimeOrigins(parsedConfig); err != nil {
+					return nil, err
+				}
+
 				externalOrigin = configuredExternalOrigin(configuration.Value)
 				aiEnabled := appconfig.AIEnabled(parsedConfig)
 

@@ -350,7 +350,7 @@ func Validate(value map[string]any) error {
 			}
 		}
 	}
-	return nil
+	return shellAuthorities(value, "", nil)
 }
 
 // Default renderer pool. The base starts at 9281: the G-VIEW spike fixture

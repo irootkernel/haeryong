@@ -219,3 +219,22 @@ both are present, both must be valid. A malformed value, duplicate or
 occurrence on a write returns `400 INVALID_REQUEST`. The Aquarium alias also
 returns that error outside the manifest `read` class. A cockpit request has no
 device idle window. TCP retains the existing Haeryong header behavior.
+
+### Cockpit renderer delivery
+
+On the verified cockpit socket, an Open or Renew for a version or draft
+requires one valid `Aquarium-Principal-Ref`, one `Aquarium-Shell-Origin` and one
+`Aquarium-Origin` (`local` or `remote`). Malformed, missing or repeated
+headers yield `400 INVALID_REQUEST`. An unregistered origin or scope mismatch
+yields `403 FORBIDDEN` with `shell_origin_unregistered` or
+`shell_origin_scope_mismatch`. Renew and Close use the exact stored delivery
+binding. Open fingerprints bind a domain-separated ref digest. Operation
+lookup and keyed replay of an Open also require that ref and live authority.
+
+`POST /api/v1/render-delivery/principal-end` accepts an empty body and one
+valid ref on the verified socket. It returns empty `204` on first, duplicate
+and unknown-ref cleanup. A loopback TCP bearer receives `403 FORBIDDEN`.
+Open and End are ordered for the ref. End cancels active delivery and unused
+handoffs. Its in-memory tombstone lasts at least 35 minutes and survives
+controlled reconfiguration within the same process. A retained receipt
+cannot revive delivery after tombstone expiry or a process restart.

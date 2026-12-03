@@ -463,3 +463,22 @@ The internal package bundles no owner credentials, no library data, no Codex/pro
 ## Local authoring operation
 
 Use the already initialized, running selected profile and its remembered owner with [the trusted local authoring commands](../contracts/local-authoring.md). Keep saved local selection JSON private. Save a complete candidate explicitly before relying on backup; direct offline edits are unsaved. Release the cooperating writer before managed update admission. A timeout does not release a writer; explicit owner takeover preserves current bytes and supersedes its lease without claiming process termination. After an independent publication advances a bound document, release the exact cooperating lease. A ready candidate at the old base stays inspectable and must be explicitly resolved (for example Reject) before reopen selects the latest saved version; no candidate is silently retargeted. Normal open/takeover refuses interrupted installs or missing issued roots; use explicit reopen for saved recovery. Loss of a historical checkout does not replace verification of the current invocation. After protected restore, old handles remain on the retained prior storage tree; explicit reopen reconstructs authorized saved material and issues a new lease. Under EPIC-009's shipped retention policy, open/conflicted roots and `storage/authoring-retained` displaced trees remain `indefinite_protected` across automatic retention sweeps and require explicit owner authoring or recovery cleanup. Do not clean them as abandoned native attempts. No authoring command starts a service, initializes access, relocates profiles or changes host permissions.
+
+## Register an external cockpit shell
+
+Register exact origins with Haeryong's local CLI or trusted local Settings
+Plan and Commit. For example, Gul.app uses `http://127.0.0.1:17425` and Gul-dev
+uses `http://127.0.0.1:17426`, both with scope `local` and Reader template
+`/cockpit/library/route/{document_id}/{version_id}`. For a private deployment,
+register the exact Tailnet Serve HTTPS shell origin with scope `remote`. Review
+the before and after registry in the plan and confirm locally.
+
+Configure an exact per-version mapping to a separate served HTTPS origin on
+that same hostname and to its exclusive loopback renderer upstream. Serve
+and forward the exact renderer Host. Leave the renderer and registry origins
+out of management Host, Origin, CORS and pairing entries. Local shell ports
+must be outside the renderer pool and its permanent reservations, and clear
+of the configured and actual management listener and the Companion. Historical
+renderer aliases stay reserved after removal. A cross-site or missing map
+leaves attachment access available. The fixture evidence uses a local HTTPS
+relay. [TASK-014-03 verification scope](../testing/cockpit-renderer.md)

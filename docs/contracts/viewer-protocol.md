@@ -257,3 +257,33 @@ it masks remote renderer features and refuses Open/renew before dispatch, while
 local companion-origin handoff remains supported. [Private ingress evidence](../testing/private-ingress.md)
 records actual Chrome/Serve web scope. It does not replace historical G-VIEW
 results or establish Wails, mobile, Service Worker replacement or Stage A proof.
+
+## Registered external shell (TASK-014-03)
+
+The external handoff consumes its one-use offer only from the registered
+origin captured by Open. Its HTML response declares that shell as its only
+frame ancestor. Authored HTML uses `frame-ancestors 'self' <shell-origin>` so
+same-version nested renderer frames can run under that shell. Each delivery
+binds a narrow HttpOnly cookie to its version and renderer origin. Different
+parents can consume the same version in separate browser contexts. A browser
+cookie jar with an active external delivery cannot redeem a different
+parent's offer for that version. A new authorized handoff can replace known
+ended or expired slots.
+
+An unambiguous external top-level navigation targets the session's registered
+Reader route. The redirect document retains the browser-owned `page`,
+`page_query` and `page_fragment` encoding. Ambiguous or ended selection
+returns inert plain-text `403`. The renderer does not promote an authored
+query or fragment to a management parameter. Shell credentials are never
+put in authored payloads or the Reader message channel.
+
+Remote external shells use an exact per-version HTTPS mapping on the same
+normalized hostname at a different origin. Missing and unsupported mappings
+preserve the attachment path and return `503 FEATURE_NOT_READY` with
+`renderer_remote_ingress` before reservation. The external path does not
+require enabling Haeryong remote management. The existing `SameSite=Strict`
+cookie remains in use. Another host-only cookie on the same HTTPS hostname
+does not authorize renderer content. Handoff, retrieval and stream guards
+recheck the current registered origin, scope and template together with
+version lifecycle and authority. External requests do not extend the lease.
+Each write is bounded by the earlier of five seconds and the lease deadline.

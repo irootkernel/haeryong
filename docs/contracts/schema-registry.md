@@ -414,23 +414,24 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:df72f0f7ed9583786f1c3105210d56642723c1ac5146173ed5a40200f4612fac`.
+`sha256:45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
 SHA-256 pin over original bytes. The current manifest digest is
-`sha256:7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c`.
+`sha256:f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809`.
 The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
 `Describe.capabilities[]` advertises each supported, enabled native
 `features.<key>` as the literal string `"features.<key>"`. An entry's
 `requires` is one exact capability string. The socket serves these strings in sorted order, with `required_headers: []`
-and `content_origins: []` until TASK-014-03 publishes renderer origins.
+and the TASK-014-03 flat `content_origins` plus typed `content_origin_bindings`.
 Absent or disabled flags are
 omitted from the advertised array. TASK-014-02 owns the describe and
-operation routes.
+operation routes. TASK-014-03 adds the optional top-level
+configuration registry and the socket-only principal cleanup action.
 
 ## Selected current upload shapes (TASK-002-04)
 

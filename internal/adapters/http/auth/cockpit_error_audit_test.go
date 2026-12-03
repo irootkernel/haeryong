@@ -8,6 +8,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
 )
@@ -87,6 +88,9 @@ var _ = DescribeTable("Cockpit auth error mapping",
 	Entry("origin rejected", session.ErrOrigin, "ORIGIN_REJECTED", cockpitErrorBranch{403, false}),
 	Entry("rate limited", session.ErrLimited, "RATE_LIMITED"),
 	Entry("transition rejected", domain.ErrTransition, "INVALID_TRANSITION"),
+	Entry("render receipt session closed", &render.Error{Reason: render.ReasonClosedSession}, "INVALID_TRANSITION"),
+	Entry("render receipt delivery revoked", &render.Error{Reason: render.ReasonDeniedDelivery}, "INVALID_TRANSITION"),
+	Entry("render receipt session absent", &render.Error{Reason: render.ReasonUnknownSession}, "NOT_FOUND"),
 	Entry("capability fallback", errFeatureNotReady, "FEATURE_NOT_READY"),
 	Entry("AI disabled", domain.ErrFeatureNotReady, "FEATURE_NOT_READY"),
 )

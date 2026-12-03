@@ -9,12 +9,14 @@ import (
 	"errors"
 	"fmt"
 	auth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -38,6 +40,7 @@ type Service struct {
 	Now                        func() time.Time
 	Restart                    func()
 	RuntimeEndpoint            string
+	OriginRecords              func() ([]origins.Record, error)
 	Cockpit                    func() domain.CockpitStatus
 	ListenerOverride           bool
 	RestoreReviewID            string
@@ -418,8 +421,9 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		return domain.Response{}, domain.ErrDenied
 	}
 	request := domain.Request{Key: domain.OperationKey{PrincipalID: record.PrincipalID, OperationID: key}, Method: "POST", Target: "/api/v1/configuration/plans", Body: original}
+	authority := registryPlanAuthority{s.Auth.Authority(token)}
 	if key != "" {
-		response, found, e := app.Replay(ctx, s.Store, s.Auth.Authority(token), request)
+		response, found, e := app.Replay(ctx, s.Store, authority, request)
 		if e != nil || found {
 			return response, e
 		}
@@ -485,7 +489,15 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	if e = Validate(next); e != nil {
 		return domain.Response{}, e
 	}
-	if e = s.validateEffectiveEndpoint(next); e != nil {
+	if e = s.validateRuntimeOriginChange(old, next); e != nil {
+		return domain.Response{}, e
+	}
+	before, after := ShellOrigins(old), ShellOrigins(next)
+	shellChanged := !slices.Equal(before, after)
+	if shellChanged && auth.RestrictedConfigurationIngress(ctx) {
+		return domain.Response{}, domain.ErrDenied
+	}
+	if e = normalizeShellOrigins(next); e != nil {
 		return domain.Response{}, e
 	}
 	knownProjects := map[string]bool{}
@@ -517,6 +529,9 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		},
 	}
 	exposure := s.exposureImpact(old, next)
+	if shellChanged {
+		impact["shell_origins"] = map[string]any{"before": before, "after": after}
+	}
 	impact["exposure"] = exposure
 	var lastVerifiedBackupAt any
 	if s.Backup != nil {
@@ -530,7 +545,7 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		"effective_timing": "next_job_or_phase_boundary",
 	}
 	impact["retention"] = retImpact
-	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0 || aiChanged
+	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0 || aiChanged || shellChanged
 	if old, next := networkPool(old), networkPool(next); old != next {
 		// A pool fully inside 9000..9999 is preferred; any other valid
 		// choice is accepted with an explicit preference note in the plan
@@ -553,13 +568,16 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		if live.Revision != current.Revision || current.Revision != input.ExpectedRevision {
 			return domain.Response{}, domain.ErrPrecondition
 		}
+		if e = s.validateRuntimeOriginChange(old, next); e != nil {
+			return domain.Response{}, e
+		}
 		if e = tx.PutConfigurationPlan(plan); e != nil {
 			return domain.Response{}, e
 		}
 		return domain.Response{Status: 200, Body: encoded(plan)}, nil
 	}
 	if key != "" {
-		return app.Execute(ctx, s.Store, s.Auth.Authority(token), request, nil, apply)
+		return app.Execute(ctx, s.Store, authority, request, nil, apply)
 	}
 	var response domain.Response
 	e = s.Store.Write(ctx, func(tx app.WriteTx) error {
@@ -584,6 +602,18 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 			return e
 		}
 		r := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: id}, Method: "POST", Target: "/api/v1/configuration/plans/" + id + "/commit", Body: encoded(input)}
+		if auth.RestrictedConfigurationIngress(ctx) {
+			plan, err := tx.ConfigurationPlan(id)
+			if err != nil {
+				return err
+			}
+			if plan.PrincipalID != actor.PrincipalID {
+				return domain.ErrNotFound
+			}
+			if err := guardRegistryPlan(plan); err != nil {
+				return err
+			}
+		}
 		receipt, existing, e := tx.ReserveOperation(r, nil)
 		if e != nil {
 			return e
@@ -626,7 +656,7 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 			if e = Validate(next); e != nil {
 				return e
 			}
-			if e = s.validateEffectiveEndpoint(next); e != nil {
+			if e = s.validateRuntimeOriginChange(old, next); e != nil {
 				return e
 			}
 			knownProjects := map[string]bool{}
@@ -698,6 +728,9 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 				return domain.ErrReconciliation
 			}
 			if e = tx.SetConfiguration(domain.Configuration{Value: plan.Effective, Actor: actor.PrincipalID}, current.Revision); e != nil {
+				return e
+			}
+			if e = AdvanceShellOriginGenerations(tx, ShellOrigins(old), ShellOrigins(next)); e != nil {
 				return e
 			}
 			nowStamp := tx.WallNow().Format(time.RFC3339Nano)

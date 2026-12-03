@@ -26,8 +26,10 @@ type Service struct {
 	AIDisabled bool
 	// Set once before the daemon begins serving. The transport supplies its
 	// manifest ceiling without introducing an adapter dependency.
-	CockpitInstance string
-	CockpitAllows   func(method, path string) bool
+	CockpitInstance           string
+	CockpitAllows             func(method, path string) bool
+	GuardConfigurationReceipt func(app.WriteTx, domain.Receipt) error
+	GuardRenderReceipt        func(context.Context, domain.Receipt) error
 }
 
 func New(store app.Store) *Service { return &Service{Store: store, Now: time.Now} }
@@ -464,6 +466,11 @@ func (s *Service) Operation(ctx context.Context, token, id string) (domain.Recei
 		if e = s.cockpitCeiling(ctx, out.Original); e != nil {
 			return e
 		}
+		if RestrictedConfigurationIngress(ctx) && s.GuardConfigurationReceipt != nil {
+			if e = s.GuardConfigurationReceipt(tx, out); e != nil {
+				return e
+			}
+		}
 		if e = authorizeScope(tx, a, out.Original); e != nil {
 			return e
 		}
@@ -477,6 +484,11 @@ func (s *Service) Operation(ctx context.Context, token, id string) (domain.Recei
 	})
 	if err != nil {
 		return out, err
+	}
+	if s.GuardRenderReceipt != nil {
+		if err := s.GuardRenderReceipt(ctx, out); err != nil {
+			return domain.Receipt{}, err
+		}
 	}
 	if out.Response != nil {
 		r, e := s.Authority(token).Filter(ctx, out.Original, *out.Response)

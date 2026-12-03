@@ -314,17 +314,18 @@ refreshes only the changed `schema.json` and `test_provider_contracts.py` byte
 counts and SHA256 digests. The 112 executed pure contract cases remain separate
 from runtime SQLite/dispatcher, E2E, browser and native Wails verification.
 
-## Cockpit operation contract (TASK-014-01)
+## Cockpit operation and renderer contract (TASK-014-01 and TASK-014-03)
 
-These three selected vectors extend the existing fixture digest domain.
-`schema.json` retains its registered bytes. Gul's separate R1-19 schema pin
-uses the raw single-file digest, and the operation manifest pin covers the
-manifest's exact bytes including `errors[]`. The
-[cockpit evidence](../../docs/testing/cockpit-operation-contract.md) records
-route, policy and envelope scope.
+The R1-19 schema pin covers the raw single-file schema. The operation
+manifest pin covers its exact bytes including `errors[]` and the one
+`render-principal-end` action. See the
+[historical TASK-014-01 evidence](../../docs/testing/cockpit-operation-contract.md)
+and [current renderer check scope](../../docs/testing/cockpit-renderer.md).
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
-| [`operation-manifest.json`](operation-manifest.json) | 71396 | `7638e47e7ceeb171944ec3bb7be1f2456fe4306913251ed26600deddca84ae4c` |
+| [`config-default.json`](config-default.json) | 1406 | `87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b` |
+| [`schema.json`](schema.json) | 283024 | `45ee7a751d256b6c8bb6b53668da62f864a54cbf79dcc31470c7bb09db6632b0` |
+| [`operation-manifest.json`](operation-manifest.json) | 71799 | `f69e53b15a0e77ad56ce4aabd4a338bb976c45b930007b32be49f87282789809` |
+| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 25316 | `c49e0853110b2bdec6c6a84b1c9d35cb840a90f16f6109a49b3fc63805d7cb5c` |
 | [`response-sensitivity.json`](response-sensitivity.json) | 34237 | `7f9af552220102cef914fb0c393eb5e7b09d0e454e10e517b68c7ab6ce357592` |
-| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 24951 | `82af3f4ba02f9fb79a0dd8cb5b06fa56823e420ad709218fe32fd0fbcedb2e2d` |

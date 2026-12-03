@@ -1,4 +1,5 @@
 {
+  "shell_origins": [],
   "schema_version": "1.0",
   "network": {
     "listener": {

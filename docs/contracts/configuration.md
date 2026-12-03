@@ -490,3 +490,25 @@ SQLite schema revision `29` or removing persisted AI records:
     without probing host Codex; when `SchedulerAvailable == true`,
     `status.scheduler` delegates to SQLite and exposes
     `{available: true, paused, reason: "recovery_hold_pending_review" | null, ...}`.
+
+## External renderer shell origins (TASK-014-03)
+
+`/shell_origins` is an optional library-level array, with an effective default
+of `[]`. Each closed entry requires `origin`, `scope` and
+`reader_route_template`. A local origin is HTTP on `127.0.0.1` with an explicit
+port. A remote origin is non-loopback HTTPS. The validator rejects userinfo,
+wildcards, paths, queries and fragments in origins and duplicate normalized
+origins. A Reader template is a same-origin absolute path with exactly one
+`{version_id}` segment and at most one `{document_id}` segment. Encoded
+separators, ambiguous paths and dot segments are refused.
+
+Use Haeryong's local configuration Plan and Commit on the CLI or trusted local
+web shell. The preview includes normalized `impact.shell_origins.before` and
+`after`. The cockpit socket and remote management ingress refuse a registry
+change before plan admission, before commit or receipt aliasing, at keyed
+plan replay and at operation outcome lookup. A plan that includes a registry
+change together with ordinary settings is refused in full. Ordinary settings
+retain the existing authority and receipt paths. Conflicts with configured and
+effective management endpoints (including a CLI port override), the Companion,
+the renderer pool, mappings and permanent ledger ownership are checked against
+the candidate configuration.

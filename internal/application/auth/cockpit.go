@@ -12,7 +12,7 @@ import (
 type cockpitKey struct{}
 
 type cockpitBinding struct {
-	instance, principal, library, epoch string
+	instance, principal, library, epoch, ref string
 }
 
 func IsCockpit(ctx context.Context) bool {
@@ -32,7 +32,10 @@ func (s *Service) AdmitCockpit(ctx context.Context, audit domain.CockpitRequestA
 		if err != nil {
 			return err
 		}
-		binding = cockpitBinding{s.CockpitInstance, state.OwnerID, state.LibraryID, state.AuthEpoch}
+		binding = cockpitBinding{instance: s.CockpitInstance, principal: state.OwnerID, library: state.LibraryID, epoch: state.AuthEpoch}
+		if audit.PrincipalRef != nil {
+			binding.ref = *audit.PrincipalRef
+		}
 		audit.PrincipalID = binding.principal
 		audit.RecordedAtMS = s.now().UnixMilli()
 		return tx.PutCockpitRequestAudit(audit)
@@ -71,4 +74,22 @@ func DeliveryAuthority(writer domain.Session) (kind, id string) {
 		return "cockpit", writer.ID + ":" + writer.LibraryID + ":" + writer.AuthEpoch
 	}
 	return writer.Scope.Kind, writer.ID
+}
+
+// CockpitPrincipalRef returns only the validated ref admitted by the
+// peer-verified edge. A request header by itself confers no authority.
+func CockpitPrincipalRef(ctx context.Context) string {
+	binding, _ := ctx.Value(cockpitKey{}).(cockpitBinding)
+	return binding.ref
+}
+
+type remoteManagementKey struct{}
+
+func WithRemoteManagement(ctx context.Context) context.Context {
+	return context.WithValue(ctx, remoteManagementKey{}, true)
+}
+
+func RestrictedConfigurationIngress(ctx context.Context) bool {
+	remote, _ := ctx.Value(remoteManagementKey{}).(bool)
+	return remote || IsCockpit(ctx)
 }

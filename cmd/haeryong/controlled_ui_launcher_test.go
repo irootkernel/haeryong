@@ -680,7 +680,7 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 	cfgCore.GenerationAvailable = true
 	cfgCore.ProviderTransportAvailable = true
 	var origin string
-	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin })
+	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin }, nil)
 	endpoint := &localcontrol.HTTP{Auth: a.auth, Product: func(url string) (http.Handler, error) {
 		origin = url
 		cfgCore.RuntimeEndpoint = url
@@ -1366,7 +1366,7 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 	sourceCore.Files = sourcefiles.ManagedFiles(profile.DataDir, filepath.Join(root, "profiles-root"), filepath.Join(root, "owner-credential.json"))
 
 	var origin string
-	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin })
+	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin }, nil)
 	runCtx, cancelRun := context.WithCancel(context.Background())
 	sourceCore.Lifetime = runCtx
 

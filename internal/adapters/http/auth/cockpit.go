@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/cockpit"
 	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
@@ -63,7 +65,7 @@ func (m cockpitManifest) match(method, path string) (manifestOperation, bool) {
 
 // NewCockpit mounts the same product stack after the verified socket edge.
 // Initialize the application's narrow ceiling before either listener serves.
-func NewCockpit(core *appauth.Service, product http.Handler, instance, version string, features func() map[string]bool) (http.Handler, error) {
+func NewCockpit(core *appauth.Service, product http.Handler, instance, version string, features func() map[string]bool, projectOrigins ...func(context.Context) ([]string, render.ContentOriginBindings, error)) (http.Handler, error) {
 	manifest, err := loadCockpitManifest()
 	if err != nil {
 		return nil, err
@@ -74,7 +76,7 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 		return ok
 	}
 	schemaDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(contracts.Schema)))
-	describe := func() string {
+	describe := func(ctx context.Context) (string, error) {
 		capabilities := []string{}
 		if features != nil {
 			for key, enabled := range features() {
@@ -84,15 +86,23 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			}
 		}
 		sort.Strings(capabilities)
+		origins, bindings := []string{}, render.EmptyContentOriginBindings()
+		if len(projectOrigins) != 0 {
+			var err error
+			origins, bindings, err = projectOrigins[0](ctx)
+			if err != nil {
+				return "", err
+			}
+		}
 		body, _ := json.Marshal(map[string]any{
 			"schema": "aquarium.describe/v1", "tool": "haeryong", "tool_version": version,
 			"instance_id": instance, "peer_check": "uid", "manifest": cockpit.ManifestPath,
 			"api": []map[string]string{{"base": "/api/v1", "contract": "json-schema-2020-12",
 				"digest": schemaDigest, "envelope": "haeryong.v1"}},
 			"events":           []map[string]string{{"mode": "sse", "scope": "tool", "path": "/api/v1/events", "resync_event": "resync.required"}},
-			"required_headers": []string{}, "capabilities": capabilities, "content_origins": []string{},
+			"required_headers": []string{}, "capabilities": capabilities, "content_origins": origins, "content_origin_bindings": bindings,
 		})
-		return string(body)
+		return string(body), nil
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -113,13 +123,13 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 		path := r.URL.EscapedPath()
 		op, allowed := manifest.match(r.Method, path)
 		name := "unrouted"
-		var discovery func() string
+		var discovery func(context.Context) (string, error)
 		if r.Method == http.MethodGet {
 			switch path {
 			case cockpit.DescribePath:
 				name, discovery = "aquarium-describe", describe
 			case cockpit.ManifestPath:
-				name, discovery = "aquarium-operations", func() string { return contracts.OperationManifest }
+				name, discovery = "aquarium-operations", func(context.Context) (string, error) { return contracts.OperationManifest, nil }
 			}
 		}
 		if allowed {
@@ -155,8 +165,13 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			return
 		}
 		if discovery != nil {
+			body, err := discovery(ctx)
+			if err != nil {
+				fail(w, r, session.ErrUnavailable)
+				return
+			}
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, discovery())
+			_, _ = io.WriteString(w, body)
 			return
 		}
 		product.ServeHTTP(w, r.WithContext(ctx))
