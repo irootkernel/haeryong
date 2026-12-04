@@ -55,12 +55,12 @@ Approved answers to Haeryong's questions:
 | Companion | Frozen now, retired in EPIC-015. |
 | UI code | A published screen build now, ownership transfer when EPIC-015 closes. |
 | First remote write scope | As listed in [EPIC-014](../epics/EPIC-014.md#remote-scope). |
-| Order | EPIC-013, then EPIC-014, then EPIC-012, then EPIC-015. |
+| Order | EPIC-013, then EPIC-014, then EPIC-016, then EPIC-012, then EPIC-015. |
 | Envelope | The v1 envelope as it is. |
 
 ## Ordered ownership and acceptance
 
-The dependency chain is EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-012, and
+The dependency chain is EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012, and
 EPIC-015 depends on EPIC-014 and EPIC-012. Within each
 Epic, execute the Tasks in dependency order: numeric order in EPIC-014, and
 TASK-015-05 first in EPIC-015, then TASK-015-01 through TASK-015-04.

@@ -599,3 +599,74 @@ service profile and [ADR-010](adr/ADR-010.md) records Haeryong's proposal.
   eligibility. Gul's separate Mac-local Settings permission defaults to
   `false` and is required for a remote dispatch. Haeryong's `ai.enabled`
   selects service capability. Gul E21 owns the remote spending enforcement.
+
+## Owner amendment 2026-12-05: Test pyramid restructuring, deduplication, and race-safe verification gate
+
+Master adopted [EPIC-016](epics/EPIC-016.md) after completed
+[EPIC-014](epics/EPIC-014.md) and ahead of planned [EPIC-012](epics/EPIC-012.md)
+and [EPIC-015](epics/EPIC-015.md) (`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`)
+to restructure Haeryong's headless test suite from an inverted `persistence`-heavy
+layout into a disciplined three-layer test pyramid (`unit > integration > e2e`)
+without losing behavioral coverage or runtime safety invariants. Its
+[execution dossier](todo/TODO-EPIC-016-test-pyramid.md) links the eight ordered
+Tasks and six-round independent plan-review resolutions.
+
+1. **Three-layer pyramid and `persistence` fold.** The separate `persistence`
+   stage is retired once upper-layer migrations complete (`TASK-016-06`).
+   Canonical `make test` runs four stages (`prepare`, `unit`, `integration`,
+   `e2e`), and `make test-e2e` runs pure black-box E2E only. Genuine SQLite,
+   filesystem, migration, and crash-recovery adapter tests move into Go
+   `integration` under explicit allowlisted paths (`internal/adapters/sqlite`,
+   `internal/adapters/foundation`, `tests/integration/...`, and genuine
+   spawned-binary/daemon-lock files in `cmd/haeryong`). Python `integration`
+   remains DB-free (`tests/contracts` and `docs/testing/test_validate_docs.py`).
+2. **Permanent three-tier structural guard.** Alongside existing legacy
+   `func Test` and `controlled_ui_launcher_test.go` checks, `prepare` enforces
+   (a) serial `ginkgo --dry-run --json-report` across all `go list ./...`
+   test-bearing packages (zero `persistence` labels; only `unit`, `integration`,
+   or approved `manual_references`/`manual_sc19`), (b) `go/parser` AST file-level
+   `unit` DB isolation covering direct imports, same-package `*_test.go`
+   DB-helper symbol references, DB-opening production entrypoints, and
+   subprocess helpers (with a closed 4-spec pre-DB allowlist recorded in the
+   audit ledger), and (c) `go list -test -deps` banning `modernc.org/sqlite`,
+   `internal/adapters/sqlite`, and `internal/adapters/foundation` in
+   `internal/application/...` and `internal/adapters/http/...` (excluding
+   `internal/adapters/http/auth/browser/cmd/fixture`).
+3. **Race detection preserved across all layers.** Go `unit` and `integration`
+   keep `--race` enabled by default, and `tests/e2e` and `cmd/haeryong` keep
+   `go build -race` enabled by default.
+4. **Bounded parallel execution and deterministic port isolation.** Go Ginkgo
+   runs with `--procs=min(4, cpu)` and Python `pytest-e2e` runs with
+   `pytest-xdist` (`-p xdist -n N --dist worksteal`, keeping
+   `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`, plus `filelock` in
+   `requirements-test.txt`). Disjoint per-worker port and 8-port renderer-pool
+   bands below macOS ephemeral port `49152` (`HAERYONG_TEST_PORT_BAND_OFFSET`
+   strictly in `{0, 4000, 8000}`, enforced `w < 4` and
+   `GinkgoParallelProcess() <= 4`) eliminate parallel port/renderer-pool TOCTOU
+   without altering production `--port` validation.
+5. **E2E natural wall-clock wait retirement (option a).** Multi-minute natural
+   wall-clock sleeps in E2E (`T00902` 122+ second stop wait in
+   `test_maintenance_workflow.py` and long deadline wait in
+   `test_stage_c_unattended.py`) are formally retired once deterministic
+   `FakeClock` Go `unit`/`integration` coverage is confirmed in the audit ledger.
+   Historical evidence documents (`scheduled-configuration.md`,
+   `unattended-operation.md`, `epic-harmony-verification-profile.md` vp-6) stay
+   preserved untouched as historical records.
+6. **Canonical F12 consolidation and controlled `write_json` reports.** Four
+   separate F12 imports consolidate into two parallel canonical F12 E2E cases
+   preserving CLI resume, streamed HTTP 3MiB checkpoint (`HAERYONG_TASK004_WORKLOAD_REPORT`
+   and `HAERYONG_TASK005_WORKLOAD_REPORT`), full export + receipt replay
+   equality, and `populated()` owner-record protected recovery across `SIGKILL`
+   backup interruption. `SC20`, `RF07-F12`, and `SC16` transition from
+   `record_testsuite_property` to controlled `write_json` (`O_EXCL`) reports
+   (`HAERYONG_SC20_REPORT`, `HAERYONG_RF07_F12_REPORT`, `HAERYONG_SC16_REPORT`).
+7. **Byte-identical `nomination.go` optimization and informational timing.**
+   `ProjectNominationBatchCards` optimization is strictly limited to
+   byte-for-byte output-identical caching (`CardPayloadDigest` unchanged), and
+   no SQLite template DB cloning is permitted. Elapsed wall-clock time remains
+   strictly informational and never an acceptance criterion per
+   [TESTING.md](../TESTING.md).
+
+Registration is planning only: no member has started, no test, runner,
+dependency, or `TESTING.md` stage changes until the implementing Tasks deliver,
+and AI remains off by default.

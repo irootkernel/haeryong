@@ -7,6 +7,7 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
+- [EPIC-016 test pyramid](TODO-EPIC-016-test-pyramid.md): temporary execution integration map; sole consumer EPIC-016.
 - [EPIC-012 wiki manager](TODO-EPIC-012-wiki-manager.md): temporary execution integration map; sole consumer EPIC-012.
 - [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
 

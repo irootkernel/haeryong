@@ -822,8 +822,8 @@ acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.
 The preceding records retain their historical timing and evidence limits. The
 [2026-11-28 owner amendment](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
 registers [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
-completed EPIC-010 (sequenced after EPIC-013 and EPIC-014 under the 2026-11-29
-amendments: `EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-012`). The Epic owns the session contract, the gate rule and the
+completed EPIC-010 (sequenced after EPIC-013, EPIC-014, and EPIC-016 under the 2026-11-29 and 2026-12-05
+amendments: `EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012`). The Epic owns the session contract, the gate rule and the
 interface Haeryong needs from Dolgorae; its
 [execution dossier](docs/todo/TODO-EPIC-012-wiki-manager.md) links the owners
 and open design decisions. Registration is planning only: no member has
@@ -839,8 +839,8 @@ and schedule.
 
 The [2026-11-29 owner amendment](docs/decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata)
 adopted [EPIC-013](docs/epics/EPIC-013.md#canonical-outcomes) after completed
-EPIC-010 and ahead of EPIC-014 and EPIC-012 (`EPIC-010 -> EPIC-013 -> EPIC-014 ->
-EPIC-012 -> EPIC-015`) for the `v0.1.1` cycle. `TASK-013-01` (`8a0b556`, refined
+EPIC-010 and ahead of EPIC-014, EPIC-016, and EPIC-012 (`EPIC-010 -> EPIC-013 -> EPIC-014 ->
+EPIC-016 -> EPIC-012 -> EPIC-015`) for the `v0.1.1` cycle. `TASK-013-01` (`8a0b556`, refined
 in `496b649`) delivered `skills/use-haeryong/SKILL.md` v1.3.0 (`117f6ccf...`,
 including interactive `$aquarium:dev-setup-global` install guidance and
 non-blocking inline SVG / locally pre-rendered Mermaid·PlantUML fallbacks) and
@@ -870,7 +870,7 @@ The preceding records retain their historical timing and evidence limits. The
 [2026-11-29 owner amendment](docs/decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement)
 registers [EPIC-014](docs/epics/EPIC-014.md) with five planned Tasks and
 [EPIC-015](docs/epics/EPIC-015.md) with five. The approved order is EPIC-013,
-EPIC-014, EPIC-012, EPIC-015. EPIC-014 is additive: an owner-only
+EPIC-014, EPIC-016, EPIC-012, EPIC-015. EPIC-014 is additive: an owner-only
 socket, a cockpit principal acting as the owner under a class ceiling, an
 operation manifest, a renderer shell-origin registry, a host client transport
 with a consumable screen build, and cross-tool context refs. EPIC-015 is
@@ -892,3 +892,16 @@ release and the parity preflight. A
 Gul installation, service startup, a network or proxy change and a release each
 need their own scoped authorization. Gul's repository owns its implementation,
 its schedule and the shared specification.
+
+## EPIC-016 test pyramid restructuring (planned)
+
+The [2026-12-05 owner amendment](docs/decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate)
+registers [EPIC-016](docs/epics/EPIC-016.md) with eight planned Tasks after
+completed EPIC-014 and ahead of planned EPIC-012 and EPIC-015
+(`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`). Its
+[execution dossier](docs/todo/TODO-EPIC-016-test-pyramid.md) links the member
+Tasks, six-round independent plan-review resolutions, three-tier structural
+guard contract, and cross-task boundaries. Registration is planning only: no
+member has started, no test runner, `Makefile` stage, `requirements-test.txt`
+dependency, or `TESTING.md` contract changes until the implementing Tasks
+deliver, and AI stays off by default.
