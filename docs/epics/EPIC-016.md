@@ -2,7 +2,7 @@
 id: "EPIC-016"
 type: "epic"
 title: "Test pyramid restructuring, deduplication, and race-safe verification gate"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-014"]
 completion_requires: ["TASK-016-01","TASK-016-02","TASK-016-03","TASK-016-04","TASK-016-05","TASK-016-06","TASK-016-07","TASK-016-08"]
 ---

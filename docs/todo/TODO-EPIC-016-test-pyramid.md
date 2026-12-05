@@ -10,11 +10,13 @@ and canonical Epic/Task frontmatter remain authoritative. Follow the
 [execution protocol](../execution-protocol.md) and the
 [2026-12-05 owner amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
 
-The Epic and all eight members remain `planned`; this dossier is no delivery,
-behavior change, or passed gate. All accepted `EPIC-001` through `EPIC-014`
-historical records retain their original qualifications and remain unmodified.
-Execution rechecks committed `EPIC-014` (`93391df` / closeout `1f612e7`) at
-entry.
+EPIC-016 is `in_progress`, `TASK-016-01` is `done` (accepted member delivery), and `TASK-016-02` through
+`TASK-016-08` remain `planned`. Only the `TASK-016-01` baseline audit ledger and
+lifecycle/manifest/gap-propagation metadata have been delivered; no Go source, Python test,
+runner, or verification-gate change has landed, and no Epic gate has passed. All
+accepted `EPIC-001` through `EPIC-014` historical records retain their original
+qualifications and remain unmodified. Execution rechecks committed `EPIC-014`
+(`93391df` / closeout `1f612e7`) at entry.
 
 ## Scope origin and approved review resolutions
 
@@ -61,11 +63,22 @@ Each linked Task owns its complete original observable assertion set; this map a
 | [Task02](../tasks/EPIC-016/TASK-016-02.md) | `nomination.go` byte-identical optimization + reference equivalence spec; worker port and 8-port renderer-pool bands (`{0, 4000, 8000}`, `w < 4`); `cmd/haeryong` `SynchronizedBeforeSuite`/`SynchronizedAfterSuite`; `ginkgo --procs=N` + `pytest-xdist --dist worksteal` + controller `conftest.py` + `filelock` shared builds; `write_json` `SC20`/`RF07-F12`/`SC16` reports; `TESTING.md` & `test_orchestration.py` updates | T-016-02-01 through T-016-02-07 |
 | [Task03](../tasks/EPIC-016/TASK-016-03.md) | Composable race-safe `internal/application/storage/storagetest` kit; migrate `internal/adapters/http/{auth,configuration,imports,renderer,source,v1}` to `integration`; split `http/auth/cockpit_test.go`; relocate real-DB/EXDEV HTTP specs (incl. `crossvolume_test.go` + `newHTTPFixture`) to `tests/integration/http/` retaining `Label("persistence")`; recalibrate `3×` `test-int` budget | T-016-03-01 through T-016-03-05 |
 | [Task04](../tasks/EPIC-016/TASK-016-04.md) | Rebalance `cmd/haeryong`, `localcontrol`, and `client`; move in-process CLI/flag/journal/retry specs to loopback `httptest` `integration`; split all mixed allowlist files (`source_cli_receipts_test.go`, `launchd_darwin_test.go`, `doctor_test.go` + any dry-run matches); retain genuine process/lock specs with `Label("persistence")`; recalibrate `3×` `test-int` budget | T-016-04-01 through T-016-04-04 |
-| [Task05](../tasks/EPIC-016/TASK-016-05.md) | Rebalance `internal/application/{auth,origins,import,query,source}` into Fake-backed `unit`; split the 5 mixed files (`questions`, `references`, `ledger`, `lifecycle`, `review`); relocate genuine SQLite/concurrency/crash specs to `internal/adapters/sqlite` or `tests/integration/<domain>` retaining `Label("persistence")`; deduplicate `sqlite`/`foundation`/`tests/integration/*`; recalibrate `3×` `test-unit` budget | T-016-05-01 through T-016-05-05 |
+| [Task05](../tasks/EPIC-016/TASK-016-05.md) | Rebalance `internal/application/{auth,origins,import,query,source}` into Fake-backed `unit`; split the 5 mixed files (`questions`, `references`, `ledger`, `lifecycle`, `review`); relocate genuine SQLite/concurrency/crash/JSON-ledger specs to `internal/adapters/sqlite` or `tests/integration/{application,origins,...}` retaining `Label("persistence")`; label the `3` unlabeled `freshness_test.go:444/:582` entries; deduplicate `sqlite`/`foundation`/`tests/integration/*`; recalibrate `3×` `test-unit` budget | T-016-05-01 through T-016-05-05 |
 | [Task06](../tasks/EPIC-016/TASK-016-06.md) | Atomic `persistence -> integration` fold across every leaf and `Describe`-level label; enable 3-tier structural guards preserving legacy `func Test`/`controlled_ui_launcher_test.go`; atomically update `Makefile`, `run_checks.py` (`3×` `integration` budget), `test_orchestration.py`, `.gaori/tester.yaml`, `TESTING.md`, `pytest.ini`, `AGENTS.md`, and add `docs/testing/epic-016-verification-profile.md` (vp-7, preserving vp-6) | T-016-06-01 through T-016-06-06 |
-| [Task07](../tasks/EPIC-016/TASK-016-07.md) | Slim `tests/e2e` to ~28–35 user happy-path and black-box-only cases keeping `-race` binary; two parallel canonical F12 E2Es preserving `TASK004`/`TASK005`/`populated()`/replay parity; retire wall-clock sleeps per 2026-12-05 amendment; grep-clean active normative docs for deleted/renamed E2E references | T-016-07-01 through T-016-07-05 |
+| [Task07](../tasks/EPIC-016/TASK-016-07.md) | Slim `tests/e2e` to ~28–35 user happy-path and black-box-only cases keeping `-race` binary (verifying all propagated Section 7.1 & Section 9.4 prerequisites before deletion); two parallel canonical F12 E2Es preserving `TASK004`/`TASK005`/`populated()`/replay parity; retire wall-clock sleeps per 2026-12-05 amendment; grep-clean active normative docs for deleted/renamed E2E references | T-016-07-01 through T-016-07-05 |
 | [Task08](../tasks/EPIC-016/TASK-016-08.md) | Run full 4-stage race-enabled `make test` and `make test KEEP_GOING=1` (2× consecutive parallel stability); recalibrate final `3×` budgets in `run_checks.py` and `.gaori/tester.yaml`; publish `docs/testing/epic-016-test-pyramid-gate.md`; sync `TESTING.md`, `traceability.md`, `AGENTS.md`, `roadmap.md`, `EPIC-016.md`, `MANIFEST.md`; pass `validate_docs.py` and close `EPIC-016` | T-016-08-01 through T-016-08-05 |
 | [Epic exit](../epics/EPIC-016.md#exit-gate) | All 8 Tasks `done`, independent assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
+
+## Baseline audit gaps propagated from TASK-016-01
+
+Every concrete `HEAD` gap or structural defect identified in [test-pyramid-audit.md](../testing/test-pyramid-audit.md) (Sections 1, 6, 7.1, 9.4) is bound to an explicit pre-deletion owner below (`docs/execution-protocol.md`):
+
+| Propagated audit item | Owning Task | Required resolution before downstream handoff / E2E deletion |
+| --- | --- | --- |
+| HTTP/cockpit/renderer Section 7.1 `HEAD` gaps | `TASK-016-03` | Cover shell CSP/`@vite`/JS `Content-Type` headers, `/health/live`, `POST /aquarium/v1/render/principal/end` TCP bearer `403`/headers, cockpit `shell_origins` `403`, dual live `hyr_view_*` cookies `403`, bidirectional `socket-first`/`TCP-first` same-key `201` replay / `409 OPERATION_CONFLICT`, and raw `Aquarium-Shell-Origin` header `400` (`/evil` suffix & duplicate values) in Go `integration` |
+| CLI & client-transfer Section 7.1 `HEAD` gaps | `TASK-016-04` | Cover `init`/`daemon run` preconditions, `!endpoint.json` after port collision & subsequent `haeryong status`, flags `args0`/`args3..7`, CLI `--port` parsing & warning, `auth pair`/`init --endpoint`, `service` preconditions, bare `auth grant`, `auth sessions`/`connect`, `import`/`scan`/`config plan` response loss, `retained_manifest_prefix` CLI exit `4`/journal/`404`, new `internal/application/transfer` `base_version_id` capture, `uploads --unadopted`, and `revisit show` |
+| `origins` TempDir ledger relocation, `freshness_test.go` unlabeled rows, & scan gap | `TASK-016-05` | Relocate `internal/application/origins/ledger_test.go`'s `25` TempDir JSON-ledger specs to `tests/integration/origins/` (`Label("persistence")` through `TASK-016-05`); label the `3` unlabeled `DescribeTable` entries at `freshness_test.go:444` (`:582`) `Label("persistence")`; cover `test_scans.py:432` full-scope AI-enabled/absent-provider composition |
+| Pre-deletion E2E case-by-case gate & `AQUARIUM_CONTEXT` env scrub | `TASK-016-07` | Verify every Section 7.1 `TASK-016-03..05` closure AND every non-Section-7.1 replacement case-by-case before deleting any E2E node; add black-box subprocess `AQUARIUM_CONTEXT` ambient scrubbing assertion (Section 9.4) |
 
 ## Cross-task entry and safety boundaries
 
