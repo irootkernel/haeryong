@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-var _ = It("Lifecycle real trash interrupts an active saved context stream without deleting adoption", Label("persistence"), func() {
+var _ = It("Lifecycle real trash interrupts an active saved context stream without deleting adoption", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	u := f.create()
 	f.put(u, "hello.html", "file", []byte("<p>stream lifecycle</p>"))

@@ -82,7 +82,7 @@ func seedNonAIDraft(t GinkgoTInterface, f *httpFixture, pageName, htmlBody strin
 	ctx := context.Background()
 	checkout, err := filepath.EvalSymlinks(t.TempDir())
 	Expect(err).NotTo(HaveOccurred())
-	authoring := &importer.Authoring{Core: f.core, Profile: f.writer.Profile, Instance: operation(t)}
+	authoring := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: operation(t)}
 	openResp, err := authoring.Request(ctx, f.token, operation(t), checkout, importer.AuthoringRequest{
 		Action:    "open",
 		ProjectID: f.project,
@@ -116,7 +116,7 @@ func seedNonAIDraft(t GinkgoTInterface, f *httpFixture, pageName, htmlBody strin
 	return submitted.Draft.ID
 }
 
-var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("persistence"), func() {
+var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("integration"), func() {
 	t := GinkgoT()
 	f := newHTTPFixture(t)
 

@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var _ = It("Annotations B-1 current-context stream stops on owner revocation", Label("persistence"), func() {
+var _ = It("Annotations B-1 current-context stream stops on owner revocation", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	u := f.create()
 	f.put(u, "hello.html", "file", []byte("<h1>Note context</h1>"))

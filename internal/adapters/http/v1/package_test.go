@@ -84,7 +84,7 @@ func (t *packageTree) expectedOrder() []string {
 	return paths
 }
 
-var _ = It("TestActualPackageArchivePreservesExactTreeBytesAndOrder", Label("persistence"), func() {
+var _ = It("TestActualPackageArchivePreservesExactTreeBytesAndOrder", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	tree := newPackageTree()
@@ -143,7 +143,7 @@ func mustOpen(file *zip.File) io.ReadCloser {
 	return body
 }
 
-var _ = It("TestActualPackageExportScopeAllowsExportOnlyAndDeniesReadonly", Label("persistence"), func() {
+var _ = It("TestActualPackageExportScopeAllowsExportOnlyAndDeniesReadonly", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	tree := newPackageTree()
@@ -191,7 +191,7 @@ func (b *failingBytes) Read(ctx context.Context, object domain.Object, pin domai
 	return b.inner.Read(ctx, object, pin, consume)
 }
 
-var _ = It("TestActualPackageMidStreamFailureAbortsConnectionNeverCleanEOF", Label("persistence"), func() {
+var _ = It("TestActualPackageMidStreamFailureAbortsConnectionNeverCleanEOF", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	// The first entry is large and incompressible so its compressed bytes
@@ -233,7 +233,7 @@ var _ = It("TestActualPackageMidStreamFailureAbortsConnectionNeverCleanEOF", Lab
 	Expect(len(body) == 0).To(BeFalse(), func() string { return "mid-stream abort produced no started archive bytes" })
 })
 
-var _ = It("TestActualZeroByteEOFFinalAfterRetainedRangesPreservesOriginalBytes", Label("persistence"), func() {
+var _ = It("TestActualZeroByteEOFFinalAfterRetainedRangesPreservesOriginalBytes", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	upload := f.create()
 	put := func(offset int, data []byte, final bool) []byte {
@@ -275,7 +275,7 @@ func (w *packageFaultWriter) Write(p []byte) (int, error) {
 	return w.body.Write(p)
 }
 
-var _ = It("TestPackageFirstWriteAndFlushErrorsAbortInsteadOfAppendingJSON", Label("persistence"), func() {
+var _ = It("TestPackageFirstWriteAndFlushErrorsAbortInsteadOfAppendingJSON", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	upload := f.create()
 	f.put(upload, "original.bin", "file", []byte("source bytes"))
@@ -314,7 +314,7 @@ func (w *packageRevokingWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
-var _ = It("TestActualPackageStreamStopsWhenItsOwnerSessionIsRevoked", Label("persistence"), func() {
+var _ = It("TestActualPackageStreamStopsWhenItsOwnerSessionIsRevoked", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	upload := f.create()
 	large := make([]byte, 256*1024)

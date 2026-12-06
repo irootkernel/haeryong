@@ -37,11 +37,11 @@ func rejectVerificationBodies(bodies []string) {
 	Expect(f.post("/api/v1/versions/"+f.version+"/source-evidence-verifications?evidence_id=simple", f.token, key, `{}`).Code).To(Equal(201))
 }
 
-var _ = It("rejects non-object verification requests before reservation", Label("persistence"), func() {
+var _ = It("rejects non-object verification requests before reservation", Label("integration"), func() {
 	rejectVerificationBodies([]string{`null`, `[]`, `"text"`, `42`, `false`})
 })
 
-var _ = It("rejects non-closed verification expectation references before reservation", Label("persistence"), func() {
+var _ = It("rejects non-closed verification expectation references before reservation", Label("integration"), func() {
 	rejectVerificationBodies([]string{
 		`{"expected_excerpt_ref":null}`,
 		`{"expected_excerpt_ref":[]}`,

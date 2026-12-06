@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var _ = It("C03HTTP owner auth/quota status leaves stored files and explicit personal Review usable", Label("persistence"), func() {
+var _ = It("C03HTTP owner auth/quota status leaves stored files and explicit personal Review usable", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	f.query.AIEnabled = true
 	upload := f.create()
@@ -54,7 +54,7 @@ var _ = It("C03HTTP owner auth/quota status leaves stored files and explicit per
 	}
 })
 
-var _ = It("C03HTTP rejects unauthorized/unsupported provider probes and revocation during the native-independent probe", Label("persistence"), func() {
+var _ = It("C03HTTP rejects unauthorized/unsupported provider probes and revocation during the native-independent probe", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	f.query.AIEnabled = true
 	calls := 0
@@ -95,7 +95,7 @@ var _ = It("C03HTTP rejects unauthorized/unsupported provider probes and revocat
 	Expect(calls).To(Equal(1))
 })
 
-var _ = It("C03HTTP AI disabled rejects GET and HEAD provider status with 503 FEATURE_NOT_READY without probing provider status", Label("persistence"), func() {
+var _ = It("C03HTTP AI disabled rejects GET and HEAD provider status with 503 FEATURE_NOT_READY without probing provider status", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	Expect(f.query.AIEnabled).To(BeFalse())
 	calls := 0
@@ -193,7 +193,7 @@ func (providerAvailabilityDriver) Reconcile(context.Context, domain.ProviderAtte
 	return work.ProviderOutcome{}, errors.New("unexpected lookup")
 }
 
-var _ = It("C03HTTP completed output remains durable and Dispatcher/Reader/Review stay available after audit or cleanup errors", Label("persistence"), func() {
+var _ = It("C03HTTP completed output remains durable and Dispatcher/Reader/Review stay available after audit or cleanup errors", Label("integration"), func() {
 	for _, failAudit := range []bool{true, false} {
 		f := newFixture(GinkgoT())
 		upload := f.create()

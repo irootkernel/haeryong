@@ -1,23 +1,15 @@
 package auth
 
 import (
-	"bufio"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/cockpit"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
@@ -109,51 +101,6 @@ var _ = It("T-014-02-03 and -06 audit by server request ID before dispatch and i
 	Expect(failed.Body.String()).To(ContainSubstring("SERVICE_RECOVERING"))
 	Expect(failed.Body.String()).NotTo(ContainSubstring("private error"))
 	Expect(calls).To(Equal(2))
-})
-
-var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the real cockpit socket", Label("persistence"), func() {
-	f := newFixture(GinkgoT())
-	ctx := context.Background()
-	handler, err := NewCockpit(appauth.New(f.store), http.NotFoundHandler(), "instance", "version", nil)
-	Expect(err).NotTo(HaveOccurred())
-	dir, err := os.MkdirTemp("/tmp", "hy-cockpit-options-")
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(os.RemoveAll, dir)
-	profile, err := filepath.EvalSymlinks(dir)
-	Expect(err).NotTo(HaveOccurred())
-	listener, err := cockpit.Listen(ctx, profile)
-	Expect(err).NotTo(HaveOccurred())
-	endpoint := cockpit.NewEndpoint(ctx, listener, handler)
-	DeferCleanup(endpoint.Release)
-	DeferCleanup(func() error {
-		shutdown, cancel := context.WithTimeout(ctx, time.Second)
-		defer cancel()
-		return endpoint.Shutdown(shutdown)
-	})
-	endpoint.Start(make(chan error, 1))
-	conn, err := net.DialTimeout("unix", cockpit.Path(profile), time.Second)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(conn.Close)
-	Expect(conn.SetDeadline(time.Now().Add(3 * time.Second))).To(Succeed())
-	_, err = io.WriteString(conn, "OPTIONS * HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
-	Expect(err).NotTo(HaveOccurred())
-	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	Expect(err).NotTo(HaveOccurred())
-	defer response.Body.Close()
-	Expect(response.StatusCode).To(Equal(http.StatusForbidden))
-	requestID := response.Header.Get("Haeryong-Request-Id")
-	Expect(requestID).NotTo(BeEmpty())
-	body, err := io.ReadAll(response.Body)
-	Expect(err).NotTo(HaveOccurred())
-	Expect(string(body)).To(ContainSubstring(`"request_id":"` + requestID + `"`))
-
-	db, err := sql.Open("sqlite", f.databasePath)
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
-	var method, operation, source string
-	Expect(db.QueryRow("SELECT method, operation_name, context_source FROM cockpit_request_audit WHERE request_id=?", requestID).
-		Scan(&method, &operation, &source)).To(Succeed())
-	Expect([]string{method, operation, source}).To(Equal([]string{"OPTIONS", "unrouted", "local_host"}))
 })
 
 var _ = It("T-014-02-06 drops invalid fields independently and bounds exact I2 syntax", Label("unit"), func() {

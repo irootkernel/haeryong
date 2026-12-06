@@ -16,28 +16,25 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 )
 
 type httpFixture struct {
 	t              GinkgoTInterface
-	selection      service.Selection
-	writer         *service.LockedProfile
-	store          *foundation.Store
-	closeStore     func() error
+	profile        service.Profile
+	store          *storagetest.MemoryStore
 	core           *importer.Service
 	auth           *appauth.Service
 	server         *httptest.Server
@@ -49,18 +46,14 @@ type httpFixture struct {
 
 func newHTTPFixture(t GinkgoTInterface) *httpFixture {
 	GinkgoHelper()
-	base := os.TempDir()
-	var volume, parent syscall.Stat_t
-	if syscall.Stat("/Volumes/RootKernel", &volume) == nil && syscall.Stat("/Volumes", &parent) == nil && volume.Dev != parent.Dev && syscall.Access("/Volumes/RootKernel", 2) == nil {
-		base = "/Volumes/RootKernel/tmp"
-	}
-	dir, err := os.MkdirTemp(base, "haeryong-task004-http-test-")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() { os.RemoveAll(dir) })
-	f := &httpFixture{t: t, selection: service.Selection{Profile: "imports", DataDir: filepath.Join(dir, "profile")}}
-	{
-		_, err := service.Initialize(f.selection)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	dataDir := filepath.Join(t.TempDir(), "profile")
+	Expect(os.MkdirAll(filepath.Join(dataDir, "storage"), 0700)).To(Succeed())
+	realDir, err := filepath.EvalSymlinks(dataDir)
+	Expect(err).NotTo(HaveOccurred())
+	f := &httpFixture{
+		t:       t,
+		profile: service.Profile{Name: "imports", DataDir: realDir},
+		store:   storagetest.New(),
 	}
 
 	f.open()
@@ -88,26 +81,13 @@ func operation(t GinkgoTInterface) string {
 }
 func (f *httpFixture) open() {
 	f.t.Helper()
-	var err error
-	f.writer, err = service.OpenWriter(f.selection)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err = f.writer.PrepareStorageBootstrap(nil); err != nil {
-		f.t.Fatal(err)
-	}
-	f.store = foundation.New(nil)
-	_, f.closeStore, err = f.store.Prepare(context.Background(), f.writer.Profile)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err = f.writer.MarkStorageReady(nil); err != nil {
-		f.t.Fatal(err)
-	}
 	health, err := f.store.Health(context.Background())
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	f.profile.ProfileID = health.Library.ProfileID
+	f.profile.LibraryID = health.Library.ID
+	f.profile.StorageState = "ready"
 	f.project = health.Library.UnfiledProjectID
 	if _, err := f.store.Project(context.Background(), f.project); err != nil {
 		if err := f.store.Write(context.Background(), func(tx appstorage.WriteTx) error {
@@ -161,18 +141,6 @@ func (f *httpFixture) close() {
 			f.t.Error("import worker failed to stop")
 		}
 		f.stop = nil
-	}
-	if f.closeStore != nil {
-		if err := f.closeStore(); err != nil {
-			f.t.Error(err)
-		}
-		f.closeStore = nil
-	}
-	if f.writer != nil {
-		if err := f.writer.Close(); err != nil {
-			f.t.Error(err)
-		}
-		f.writer = nil
 	}
 }
 func (f *httpFixture) restart() { f.close(); f.open() }
@@ -435,7 +403,7 @@ func (f *httpFixture) verify(version domain.Version, expected map[string]string,
 	}
 }
 
-var _ = It("TestActualAuthorizedResultDirectoryHTTPPublicationAndRestart", Label("persistence"), func() {
+var _ = It("TestActualAuthorizedResultDirectoryHTTPPublicationAndRestart", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -477,7 +445,7 @@ var _ = It("TestActualAuthorizedResultDirectoryHTTPPublicationAndRestart", Label
 	f.restart()
 	f.verify(version, expected, nil)
 })
-var _ = It("TestActualUploadChunkIdentityResumeAndPolicy", Label("persistence"), func() {
+var _ = It("TestActualUploadChunkIdentityResumeAndPolicy", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -511,7 +479,7 @@ var _ = It("TestActualUploadChunkIdentityResumeAndPolicy", Label("persistence"),
 	version := f.publish(id, operation(t))
 	f.verify(version, map[string]string{"nested/page.html": "firstlast", "empty.bin": ""}, map[string]string{"nested": "directory"})
 })
-var _ = It("TestActualZIPAndSingleFileTypedEntries", Label("persistence"), func() {
+var _ = It("TestActualZIPAndSingleFileTypedEntries", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, mode := range []string{"archive", "file"} {
@@ -570,7 +538,7 @@ var _ = It("TestActualZIPAndSingleFileTypedEntries", Label("persistence"), func(
 	}
 })
 
-var _ = It("TestImportsPassiveReadHeaderPreservesIdleAndRejectsInvalidUsage", Label("persistence"), func() {
+var _ = It("TestImportsPassiveReadHeaderPreservesIdleAndRejectsInvalidUsage", Label("integration"), func() {
 	t := GinkgoT()
 	f := newHTTPFixture(t)
 	uploadID := f.upload("file", "selected.html")

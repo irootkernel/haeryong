@@ -4,82 +4,40 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"os"
-	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"syscall"
-
 	"time"
 
-	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	storage "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/internal/webassets"
-	"regexp"
 )
 
 type fixture struct {
-	core         *appauth.Service
-	store        *foundation.Store
-	server       *httptest.Server
-	now          atomic.Int64
-	databasePath string
+	core   *appauth.Service
+	store  *storagetest.MemoryStore
+	server *httptest.Server
+	now    atomic.Int64
 }
 
 func newFixture(t GinkgoTInterface) *fixture {
 	GinkgoHelper()
-	base := os.TempDir()
-	var volume, parent syscall.Stat_t
-	if syscall.Stat("/Volumes/RootKernel", &volume) == nil && syscall.Stat("/Volumes", &parent) == nil && volume.Dev != parent.Dev && syscall.Access("/Volumes/RootKernel", 2) == nil {
-		base = "/Volumes/RootKernel/tmp"
-		{
-			err := os.MkdirAll(base, 0700)
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-		}
-
-	}
-	dir, err := os.MkdirTemp(base, "haeryong-task003-http-test-")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() { os.RemoveAll(dir) })
-	selection := service.Selection{Profile: "http", DataDir: filepath.Join(dir, "profile")}
-	{
-		_, err := service.Initialize(selection)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	writer, err := service.OpenWriter(selection)
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() { writer.Close() })
-	{
-		err := writer.PrepareStorageBootstrap(nil)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	store := foundation.New(nil)
-	_, closer, err := store.Prepare(context.Background(), writer.Profile)
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() { closer() })
-	{
-		err := writer.MarkStorageReady(nil)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	f := &fixture{store: store, core: appauth.New(store), databasePath: filepath.Join(writer.Profile.DataDir, "storage", "library.sqlite")}
+	store := storagetest.New()
+	f := &fixture{store: store, core: appauth.New(store)}
 	f.now.Store(time.Now().UnixNano())
 	f.core.Now = func() time.Time { return time.Unix(0, f.now.Load()) }
 	f.server = httptest.NewUnstartedServer(nil)
@@ -173,7 +131,7 @@ func (f *fixture) owner(t GinkgoTInterface) (string, domain.Session) {
 	return poll.Token, *poll.Session
 }
 
-var _ = It("TestProductionHostOriginAndHeaderBearerBoundary", Label("persistence"), func() {
+var _ = It("TestProductionHostOriginAndHeaderBearerBoundary", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -206,7 +164,7 @@ var _ = It("TestProductionHostOriginAndHeaderBearerBoundary", Label("persistence
 	Expect(status != 403).To(BeFalse(), func() string { return fmt.Sprintf("originless browser pairing HTTP%d", status) })
 
 })
-var _ = It("TestProductionPairingDecisionCASAndAuthFirstReplay", Label("persistence"), func() {
+var _ = It("TestProductionPairingDecisionCASAndAuthFirstReplay", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -252,7 +210,7 @@ var _ = It("TestProductionPairingDecisionCASAndAuthFirstReplay", Label("persiste
 
 	}
 })
-var _ = It("TestProductionApproveRejectRaceOneWinner", Label("persistence"), func() {
+var _ = It("TestProductionApproveRejectRaceOneWinner", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -273,7 +231,7 @@ var _ = It("TestProductionApproveRejectRaceOneWinner", Label("persistence"), fun
 	Expect(!((a == 200 && b == 412) || (a == 412 && b == 200))).To(BeFalse(), func() string { return fmt.Sprintf("decision race statuses%d,%d", a, b) })
 
 })
-var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("persistence"), func() {
+var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -297,11 +255,17 @@ var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("persisten
 	a, b := <-results, <-results
 	Expect(!((a == 200 && b == 409) || (a == 409 && b == 200))).To(BeFalse(), func() string { return fmt.Sprintf("single-use poll statuses%d,%d", a, b) })
 
+	// Anchor the active-stream cursor at the pre-revocation event head so
+	// BootstrapDecide's earlier pairing event (#1) is skipped deterministically
+	// instead of racing SQLite vs in-memory FilterEvent delivery speed before Revoke.
+	epoch, head, err := f.core.EventHead(context.Background(), token)
+	Expect(err).NotTo(HaveOccurred())
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	r, _ := http.NewRequestWithContext(ctx, "GET", f.server.URL+"/api/v1/events", nil)
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Origin", f.server.URL)
+	r.Header.Set("Last-Event-ID", fmt.Sprintf("%s:%d", epoch, head))
 	stream, err := http.DefaultClient.Do(r)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
@@ -317,8 +281,36 @@ var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("persisten
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("revoked stream did not terminate before deadline: %v", err) })
 	Expect(strings.Contains(string(bytes), "data:")).To(BeFalse(), func() string { return fmt.Sprint("revoked stream delivered private event payload") })
 
+	// Also verify cursorless bootstrap GET /api/v1/events (head == 0, no Last-Event-ID)
+	// delivers zero private events across session revocation and subsequent writes.
+	freshFixture := newFixture(t)
+	freshToken, freshOwner := freshFixture.store.AddOwnerSession("cursorless-owner", time.Unix(0, freshFixture.now.Load()))
+	freshCtx, freshCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer freshCancel()
+	freshReq, _ := http.NewRequestWithContext(freshCtx, "GET", freshFixture.server.URL+"/api/v1/events", nil)
+	freshReq.Header.Set("Authorization", "Bearer "+freshToken)
+	freshReq.Header.Set("Origin", freshFixture.server.URL)
+	freshStream, err := http.DefaultClient.Do(freshReq)
+	Expect(err).NotTo(HaveOccurred())
+	defer freshStream.Body.Close()
+	Expect(freshStream.StatusCode).To(Equal(200))
+	_, err = freshFixture.core.Revoke(context.Background(), freshToken, freshOwner.ID)
+	Expect(err).NotTo(HaveOccurred())
+	var headAfter int64
+	Expect(freshFixture.store.Write(context.Background(), func(tx storage.WriteTx) error {
+		if err := tx.AppendEvent("project", "p-after-revoke", "project.created", 1, nil); err != nil {
+			return err
+		}
+		_, headAfter, err = tx.EventHead()
+		return err
+	})).To(Succeed())
+	Expect(headAfter).To(BeNumerically(">=", int64(2)))
+	freshBytes, err := io.ReadAll(freshStream.Body)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(strings.Contains(string(freshBytes), "data:")).To(BeFalse(), "cursorless revoked stream delivered private event payload")
+
 })
-var _ = It("TestTrustedShellContainsNoPrivateAuthority", Label("persistence"), func() {
+var _ = It("TestTrustedShellContainsNoPrivateAuthority", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -345,7 +337,7 @@ var _ = It("TestTrustedShellContainsNoPrivateAuthority", Label("persistence"), f
 	}
 })
 
-var _ = It("TestShellServesCompiledAppOnRegistryRoutesWithDefaultsInjection", Label("persistence"), func() {
+var _ = It("TestShellServesCompiledAppOnRegistryRoutesWithDefaultsInjection", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -377,7 +369,7 @@ var _ = It("TestShellServesCompiledAppOnRegistryRoutesWithDefaultsInjection", La
 		Expect(status).To(Equal(404), func() string { return "unknown asset served: " + unknown })
 	}
 })
-var _ = It("TestStrictAuthenticationControlObjectsAndMutationHeaders", Label("persistence"), func() {
+var _ = It("TestStrictAuthenticationControlObjectsAndMutationHeaders", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -442,7 +434,7 @@ var _ = It("TestStrictAuthenticationControlObjectsAndMutationHeaders", Label("pe
 	Expect(!found).To(BeFalse(), func() string { return fmt.Sprint("pending request lost after malformed controls") })
 
 })
-var _ = It("TestProductionReceiptReplayRechecksCurrentVisibility", Label("persistence"), func() {
+var _ = It("TestProductionReceiptReplayRechecksCurrentVisibility", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -493,7 +485,7 @@ func firstSSEData(t GinkgoTInterface, r io.Reader) (string, map[string]any) {
 	return "", nil
 }
 
-var _ = It("TestProductionEventReplayWireAndResync", Label("persistence"), func() {
+var _ = It("TestProductionEventReplayWireAndResync", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -548,19 +540,15 @@ var _ = It("TestProductionEventReplayWireAndResync", Label("persistence"), func(
 
 // Rotate only the disposable fixture's stream namespace, retaining all rows.
 // The actual protected restore/review/reopen path is covered in query/copies_test.
-var _ = DescribeTable("Restored event replay and resync", Label("persistence"), func(mode, wantReason string) {
+var _ = DescribeTable("Restored event replay and resync", Label("integration"), func(mode, wantReason string) {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)
 	oldEpoch, oldHead, err := f.core.EventHead(context.Background(), token)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(oldHead).To(BeNumerically(">", 0))
-	db, err := sql.Open("sqlite", f.databasePath)
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
 	current := newOperation(t)
-	_, err = db.Exec("UPDATE libraries SET stream_epoch=?", current)
-	Expect(err).NotTo(HaveOccurred())
+	f.store.RotateStreamEpoch(current)
 	empty := mode == "empty" || strings.HasPrefix(mode, "empty-zero")
 	if strings.Contains(mode, "zero") {
 		status, _, data := f.request(t, "GET", "/api/v1/events?transport=poll", token, nil, nil)
@@ -590,8 +578,7 @@ var _ = DescribeTable("Restored event replay and resync", Label("persistence"), 
 		cursor = current + ":0"
 	}
 	if strings.HasPrefix(mode, "expired-zero") {
-		_, err = db.Exec("DELETE FROM events WHERE sequence=?", oldHead+1)
-		Expect(err).NotTo(HaveOccurred())
+		f.store.DeleteEvent(oldHead + 1)
 	}
 	switch mode {
 	case "empty":
@@ -604,12 +591,10 @@ var _ = DescribeTable("Restored event replay and resync", Label("persistence"), 
 	case "old-epoch":
 		cursor = fmt.Sprintf("%s:%d", oldEpoch, oldHead)
 	case "expired":
-		_, err = db.Exec("DELETE FROM events WHERE sequence=?", oldHead+1)
-		Expect(err).NotTo(HaveOccurred())
+		f.store.DeleteEvent(oldHead + 1)
 		cursor = fmt.Sprintf("%s:%d", current, oldHead+1)
 	case "gap":
-		_, err = db.Exec("DELETE FROM events WHERE sequence=?", oldHead+2)
-		Expect(err).NotTo(HaveOccurred())
+		f.store.DeleteEvent(oldHead + 2)
 	case "future":
 		cursor = fmt.Sprintf("%s:%d", current, head+1)
 	case "malformed":
@@ -687,8 +672,7 @@ var _ = DescribeTable("Restored event replay and resync", Label("persistence"), 
 		response.Body.Close()
 		cancel()
 	}
-	var retained int
-	Expect(db.QueryRow("SELECT count(*) FROM events WHERE stream_epoch=?", oldEpoch).Scan(&retained)).To(Succeed())
+	retained := f.store.EventCountForEpoch(oldEpoch)
 	Expect(retained).To(Equal(int(oldHead)), "delivery retains the original epoch history")
 }, Entry("cursorless current history", "current", ""),
 	Entry("valid current resume", "resume", ""),
@@ -708,21 +692,14 @@ var _ = DescribeTable("Restored event replay and resync", Label("persistence"), 
 
 // Publish the visible suffix atomically so the live reader cannot observe the
 // prefix before the fixture removes it. No timing-dependent deletion race.
-var _ = DescribeTable("Zero-position live event continuity", Label("persistence"), func(retainOld, losePrefix bool) {
+var _ = DescribeTable("Zero-position live event continuity", Label("integration"), func(retainOld, losePrefix bool) {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)
-	db, err := sql.Open("sqlite", f.databasePath)
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
 	current := newOperation(t)
-	_, err = db.Exec("UPDATE libraries SET stream_epoch=?", current)
-	Expect(err).NotTo(HaveOccurred())
+	f.store.RotateStreamEpoch(current)
 	if !retainOld {
-		_, err = db.Exec("DELETE FROM events")
-		Expect(err).NotTo(HaveOccurred())
-		_, err = db.Exec("DELETE FROM sqlite_sequence WHERE name='events'")
-		Expect(err).NotTo(HaveOccurred())
+		f.store.ResetEvents()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -738,18 +715,7 @@ var _ = DescribeTable("Zero-position live event continuity", Label("persistence"
 	line, err := reader.ReadString('\n')
 	Expect(err).NotTo(HaveOccurred())
 	Expect(line).To(Equal(": connected\n"))
-	tx, err := db.Begin()
-	Expect(err).NotTo(HaveOccurred())
-	defer tx.Rollback()
-	for _, id := range []string{"first", "last"} {
-		_, err = tx.Exec("INSERT INTO events(stream_epoch,resource_kind,resource_id,kind,revision) VALUES(?,'fixture',?,'resource.invalidated',1)", current, id)
-		Expect(err).NotTo(HaveOccurred())
-	}
-	if losePrefix {
-		_, err = tx.Exec("DELETE FROM events WHERE stream_epoch=? AND resource_id='first'", current)
-		Expect(err).NotTo(HaveOccurred())
-	}
-	Expect(tx.Commit()).To(Succeed())
+	f.store.AppendEventsAtomic(current, []string{"first", "last"}, losePrefix)
 	event, data := firstSSEData(t, reader)
 	Expect(data["stream_epoch"]).To(Equal(current))
 	if retainOld || losePrefix {
@@ -800,7 +766,7 @@ var _ = DescribeTable("Zero-position live event continuity", Label("persistence"
 	Entry("restored sequence origin is uncertain", true, false),
 	Entry("restored sequence prefix loss requires resync", true, true))
 
-var _ = It("TestPassiveEventStreamHonorsConfiguredIdleExpiry", Label("persistence"), func() {
+var _ = It("TestPassiveEventStreamHonorsConfiguredIdleExpiry", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -876,7 +842,7 @@ var _ = It("TestPassiveEventStreamHonorsConfiguredIdleExpiry", Label("persistenc
 	}
 
 })
-var _ = It("TestFutureCapabilitiesAndUnknownRoutesHaveDistinctErrors", Label("persistence"), func() {
+var _ = It("TestFutureCapabilitiesAndUnknownRoutesHaveDistinctErrors", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -962,7 +928,7 @@ func (w *delayedEventWriter) Write(data []byte) (int, error) {
 	return n, err
 }
 
-var _ = It("TestEventDeliveryRechecksLaterBatchTargetAfterDelayedWrite", Label("persistence"), func() {
+var _ = It("TestEventDeliveryRechecksLaterBatchTargetAfterDelayedWrite", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -1012,32 +978,7 @@ var _ = It("TestEventDeliveryRechecksLaterBatchTargetAfterDelayedWrite", Label("
 	// serialization lock; no product lifecycle endpoint or competing writer is
 	// asserted. The normal transaction has no read/write statement before this
 	// fixture update, and no DB transaction spans the blocked socket write.
-	uri := url.URL{Scheme: "file", Path: f.databasePath}
-	query := uri.Query()
-	query.Set("mode", "rw")
-	uri.RawQuery = query.Encode()
-	db, err := sql.Open("sqlite", uri.String())
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	{
-		err := f.store.Write(context.Background(), func(storage.WriteTx) error {
-			result, err := db.ExecContext(context.Background(), "UPDATE documents SET lifecycle='trash',revision=revision+1 WHERE document_id=? AND lifecycle='active'", hiddenID)
-			if err != nil {
-				return err
-			}
-			count, err := result.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if count != 1 {
-				return errors.New("fixture did not hide the actual document")
-			}
-			return nil
-		})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
+	Expect(f.store.SetDocumentLifecycle(hiddenID, "trash")).To(BeTrue(), "fixture did not hide the actual document")
 
 	document, err := f.store.Document(context.Background(), hiddenID)
 	Expect(err != nil || document.Lifecycle != "trash").To(BeFalse(), func() string {
@@ -1074,7 +1015,7 @@ var _ = It("TestEventDeliveryRechecksLaterBatchTargetAfterDelayedWrite", Label("
 	Expect(sequence != strconv.FormatInt(head+2, 10)).To(BeFalse(), func() string { return fmt.Sprintf("later event sequence was lost: %q", sequence) })
 
 })
-var _ = It("TestCommonListEnvelopesPreserveItemsAndValidators", Label("persistence"), func() {
+var _ = It("TestCommonListEnvelopesPreserveItemsAndValidators", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -1158,7 +1099,7 @@ func listMember(t GinkgoTInterface, body []byte, key, id string) map[string]any 
 	return nil
 }
 
-var _ = It("TestSessionValidatorsTrackTouchRevocationAndDerivedExpiry", Label("persistence"), func() {
+var _ = It("TestSessionValidatorsTrackTouchRevocationAndDerivedExpiry", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -1250,7 +1191,7 @@ var _ = It("TestSessionValidatorsTrackTouchRevocationAndDerivedExpiry", Label("p
 	Expect(revoked["state"] != "revoked" || revokeRevision <= expiredRevision || revokeETag == expiredETag).To(BeFalse(), func() string { return fmt.Sprint("session revocation lost durable revision/public validator") })
 
 })
-var _ = It("TestJobListSingleAndCancelValidatorsUseDurableRevision", Label("persistence"), func() {
+var _ = It("TestJobListSingleAndCancelValidatorsUseDurableRevision", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -1312,7 +1253,7 @@ var _ = It("TestJobListSingleAndCancelValidatorsUseDurableRevision", Label("pers
 
 })
 
-var _ = It("TestCORSRequestBindingAllowedResponseVerifiedExposedForFreshProof", Label("persistence"), func() {
+var _ = It("TestCORSRequestBindingAllowedResponseVerifiedExposedForFreshProof", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)
@@ -1341,7 +1282,7 @@ var _ = It("TestCORSRequestBindingAllowedResponseVerifiedExposedForFreshProof", 
 	Expect(rejected != 403).To(BeFalse(), func() string { return fmt.Sprintf("response marker accepted as request header HTTP%d", rejected) })
 })
 
-var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit443Policy", Label("persistence"), func() {
+var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit443Policy", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)
@@ -1437,7 +1378,7 @@ var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit4
 	}
 })
 
-var _ = It("TestPassiveReadHeaderPreservesIdleActivityAndRejectsInvalidUsage", Label("persistence"), func() {
+var _ = It("TestPassiveReadHeaderPreservesIdleActivityAndRejectsInvalidUsage", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, initial := f.owner(t)
@@ -1490,7 +1431,7 @@ type emptyScopedRouter struct{}
 func (emptyScopedRouter) Handles(*http.Request) bool                   { return false }
 func (emptyScopedRouter) ServeHTTP(http.ResponseWriter, *http.Request) {}
 
-var _ = It("TestFutureRoutesDisabledAIReadParityAndGetOnlyVerificationHead", Label("persistence"), func() {
+var _ = It("TestFutureRoutesDisabledAIReadParityAndGetOnlyVerificationHead", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)
@@ -1593,7 +1534,7 @@ var _ = It("TestFutureRoutesDisabledAIReadParityAndGetOnlyVerificationHead", Lab
 	Expect(status).To(Equal(http.StatusNotFound))
 })
 
-var _ = It("TestAIDisabledFallbackReasonAndResumeJobGuard", Label("persistence"), func() {
+var _ = It("TestAIDisabledFallbackReasonAndResumeJobGuard", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)

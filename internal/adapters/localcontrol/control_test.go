@@ -3,6 +3,7 @@ package localcontrol
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 var _ = It("TestReplayAndIdentityMismatchRejected", Label("integration"), func() {
@@ -104,4 +106,28 @@ var _ = It("TestLocalEndpointPortBoundaries", Label("integration"), func() {
 		}
 
 	}
+})
+
+var _ = It("T-016-03 GET /health/live returns 200 live JSON and rejects non-GET methods", Label("integration"), func() {
+	port := portband.MustPort(GinkgoT())
+	p := service.Profile{LibraryID: "library", ProfileID: "profile", ControlKey: strings.Repeat("ab", 32)}
+	id := service.Identity{LibraryID: p.LibraryID, ProfileID: p.ProfileID, InstanceID: "instance", API: service.APIVersion}
+	srv := &HTTP{}
+	started, err := srv.Start(context.Background(), p, id, port, func() {})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { Expect(srv.Close(context.Background())).To(Succeed()) })
+
+	resp, err := http.Get(started.Endpoint + "/health/live")
+	Expect(err).NotTo(HaveOccurred())
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(resp.StatusCode).To(Equal(http.StatusOK))
+	Expect(resp.Header.Get("Content-Type")).To(Equal("application/json"))
+	Expect(string(body)).To(Equal("{\"live\":true}\n"))
+
+	postResp, err := http.Post(started.Endpoint+"/health/live", "application/json", nil)
+	Expect(err).NotTo(HaveOccurred())
+	postResp.Body.Close()
+	Expect(postResp.StatusCode).To(Equal(http.StatusMethodNotAllowed))
 })

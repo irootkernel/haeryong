@@ -17,7 +17,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestHTTPUploadStrictKeysControlHeadersAndDigest", Label("persistence"), func() {
+var _ = It("TestHTTPUploadStrictKeysControlHeadersAndDigest", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -93,7 +93,7 @@ var _ = It("TestHTTPUploadStrictKeysControlHeadersAndDigest", Label("persistence
 	Expect(json.Unmarshal(data, &unavailable) != nil || unavailable.Error.Code != "FEATURE_NOT_READY").To(BeFalse(), func() string { return fmt.Sprint("delegation changed future capability semantics") })
 
 })
-var _ = It("TestOwnerDiscoversAndAbandonsAfterOriginatingSessionRevocation", Label("persistence"), func() {
+var _ = It("TestOwnerDiscoversAndAbandonsAfterOriginatingSessionRevocation", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -144,7 +144,7 @@ var _ = It("TestOwnerDiscoversAndAbandonsAfterOriginatingSessionRevocation", Lab
 	Expect(f.detail(id).State != "abandoned").To(BeFalse(), func() string { return fmt.Sprint("abandoned upload resurrected") })
 
 })
-var _ = It("TestUploadCompleteRequiresEveryFinalRangeAndCorruptZIPStaysUnpublished", Label("persistence"), func() {
+var _ = It("TestUploadCompleteRequiresEveryFinalRangeAndCorruptZIPStaysUnpublished", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -195,7 +195,7 @@ func waitJob(t GinkgoTInterface, f *httpFixture, id, state string) domain.Job {
 	return domain.Job{}
 }
 
-var _ = It("TestHTTPControlUnicodeNeverSilentlyReplacesNames", Label("persistence"), func() {
+var _ = It("TestHTTPControlUnicodeNeverSilentlyReplacesNames", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -219,7 +219,7 @@ var _ = It("TestHTTPControlUnicodeNeverSilentlyReplacesNames", Label("persistenc
 	status, _, data = f.put(created.ID, "alias", "symlink", []byte(`{"link_target":"\ud800"}`), 0, true)
 	requireStatus(t, status, 400, data)
 })
-var _ = It("TestHTTPUploadSelectionNamePresenceAndNullableSummary", Label("persistence"), func() {
+var _ = It("TestHTTPUploadSelectionNamePresenceAndNullableSummary", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)

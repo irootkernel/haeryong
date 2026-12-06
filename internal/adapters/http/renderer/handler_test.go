@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,7 +13,6 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -25,7 +23,6 @@ import (
 	. "github.com/onsi/gomega"
 	"golang.org/x/net/html"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/application/auth"
@@ -34,9 +31,9 @@ import (
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/testutil/portband"
-	_ "modernc.org/sqlite"
 )
 
 var ctx = context.Background()
@@ -87,32 +84,22 @@ func (s *faultStore) Write(c context.Context, f func(app.WriteTx) error) error {
 }
 
 type fixture struct {
-	store                                   *foundation.Store
-	control                                 *faultStore
-	auth                                    *auth.Service
-	core                                    *render.Service
-	token, version, document, dbPath, state string
-	now                                     atomic.Int64
-	client                                  *http.Client
-	bytes                                   query.Bytes
-	redirectBase                            string
+	store                           *storagetest.MemoryStore
+	control                         *faultStore
+	auth                            *auth.Service
+	coreAuth                        *auth.Service
+	core                            *render.Service
+	token, version, document, state string
+	now                             atomic.Int64
+	client                          *http.Client
+	bytes                           query.Bytes
+	redirectBase                    string
 }
 
 func newFixture() *fixture {
 	GinkgoHelper()
 	t := GinkgoT()
-	selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	w, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(w.Close()).To(Succeed()) })
-	Expect(w.PrepareStorageBootstrap(nil)).To(Succeed())
-	f := &fixture{store: foundation.New(nil), dbPath: filepath.Join(selection.DataDir, "storage", "library.sqlite"), state: filepath.Join(t.TempDir(), "app"), redirectBase: "http://127.0.0.1:9270"}
-	_, closeStore, err := f.store.Prepare(ctx, w.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(w.MarkStorageReady(nil)).To(Succeed())
+	f := &fixture{store: storagetest.New(), state: filepath.Join(t.TempDir(), "app"), redirectBase: "http://127.0.0.1:9270"}
 	f.auth = auth.New(f.store)
 	p, err := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "renderer fixture", "test")
 	Expect(err).NotTo(HaveOccurred())
@@ -209,7 +196,8 @@ func newFixture() *fixture {
 func (f *fixture) start() {
 	var core *render.Service
 	var err error
-	core, err = render.New(f.control, auth.New(f.control), f.bytes, render.Options{AppStateDir: f.state, Lease: time.Minute, Now: func() time.Time { return time.Unix(0, f.now.Load()) }, NewServer: func(origin string, binding render.Binding) render.Server {
+	f.coreAuth = auth.New(f.control)
+	core, err = render.New(f.control, f.coreAuth, f.bytes, render.Options{AppStateDir: f.state, Lease: time.Minute, Now: func() time.Time { return time.Unix(0, f.now.Load()) }, NewServer: func(origin string, binding render.Binding) render.Server {
 		server := httprenderer.New(core, origin, binding)
 		if f.redirectBase != "" {
 			base := f.redirectBase
@@ -261,14 +249,10 @@ func (f *fixture) get(d delivery, name string, headers map[string]string) (*http
 }
 
 func (f *fixture) lifecycle(value string) {
-	db, err := sql.Open("sqlite", "file:"+f.dbPath+"?mode=rw")
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
-	_, err = db.Exec("UPDATE documents SET lifecycle=? WHERE document_id=?", value, f.document)
-	Expect(err).NotTo(HaveOccurred())
+	Expect(f.store.SetDocumentLifecycle(f.document, value)).To(BeTrue())
 }
 
-var _ = It("round-trips an adjacent-CRLF page identity through the real socket and parser", Label("persistence"), func() {
+var _ = It("round-trips an adjacent-CRLF page identity through the real socket and parser", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	status, _ := f.handoff(d)
@@ -299,7 +283,7 @@ var _ = It("round-trips an adjacent-CRLF page identity through the real socket a
 	Expect(decoded).To(Equal(page), "real socket/parser normalized the adjacent CRLF page identity")
 })
 
-var _ = It("delivers actual verified pages, ranges and authored API-like filenames only under the narrow origin cookie", Label("persistence"), func() {
+var _ = It("delivers actual verified pages, ranges and authored API-like filenames only under the narrow origin cookie", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	status, landing := f.handoff(d)
@@ -344,7 +328,7 @@ var _ = It("delivers actual verified pages, ranges and authored API-like filenam
 	Expect(status).To(Equal(401))
 })
 
-var _ = It("preserves a transient handoff and active progress but expires idle delivery", Label("persistence"), func() {
+var _ = It("preserves a transient handoff and active progress but expires idle delivery", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	f.control.fail.Store(true)
@@ -375,7 +359,7 @@ var _ = It("preserves a transient handoff and active progress but expires idle d
 	Expect(status).To(Equal(200))
 })
 
-var _ = It("allows terminal close after trash and rebinds the sticky origin after shutdown without reviving old delivery", Label("persistence"), func() {
+var _ = It("allows terminal close after trash and rebinds the sticky origin after shutdown without reviving old delivery", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	status, _ := f.handoff(d)
@@ -418,7 +402,7 @@ func (r timedRead) Read(out []byte) (int, error) {
 	return r.ReadSeeker.Read(out)
 }
 
-var _ = It("keeps one progressing HTTP response alive beyond its initial lease", Label("persistence"), func() {
+var _ = It("keeps one progressing HTTP response alive beyond its initial lease", Label("integration"), func() {
 	f := newFixture()
 	Expect(f.core.Shutdown()).To(Succeed())
 	f.bytes = observedBytes{Bytes: f.store, wrap: func(_ context.Context, r io.ReadSeeker) io.ReadSeeker { return timedRead{ReadSeeker: r, now: &f.now} }}
@@ -433,7 +417,7 @@ var _ = It("keeps one progressing HTTP response alive beyond its initial lease",
 	Expect(time.Duration(f.now.Load() - started)).To(BeNumerically(">", time.Minute))
 })
 
-var _ = It("redeems a handoff at most once under concurrent requests and permits the reserved consumer to complete", Label("persistence"), func() {
+var _ = It("redeems a handoff at most once under concurrent requests and permits the reserved consumer to complete", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	gate := &writeGate{entered: make(chan struct{}), resume: make(chan struct{})}
@@ -488,56 +472,14 @@ func (r blockedRead) Read(out []byte) (int, error) {
 	return 0, r.ctx.Err()
 }
 
-var _ = It("drains an active verified read and releases its durable pin before renderer shutdown returns", Label("persistence"), func() {
-	f := newFixture()
-	Expect(f.core.Shutdown()).To(Succeed())
-	entered := make(chan struct{})
-	var once sync.Once
-	f.bytes = observedBytes{Bytes: f.store, wrap: func(c context.Context, r io.ReadSeeker) io.ReadSeeker {
-		return blockedRead{ReadSeeker: r, ctx: c, entered: entered, once: &once}
-	}}
-	f.start()
-	d := f.open()
-	status, _ := f.handoff(d)
-	Expect(status).To(Equal(200))
-	finished := make(chan error, 1)
-	go func() {
-		request, _ := http.NewRequest("GET", d.Origin+"/large.bin", nil)
-		request.Header.Set("Sec-Fetch-Site", "same-origin")
-		response, err := f.client.Do(request)
-		if response != nil {
-			_, readErr := io.Copy(io.Discard, response.Body)
-			response.Body.Close()
-			err = errors.Join(err, readErr)
-		}
-		finished <- err
-	}()
-	Eventually(entered, "2s").Should(BeClosed())
-	db, err := sql.Open("sqlite", "file:"+f.dbPath+"?mode=ro")
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
-	var pins int
-	Expect(db.QueryRow("SELECT count(*) FROM object_pins WHERE owner_kind='read'").Scan(&pins)).To(Succeed())
-	Expect(pins).To(Equal(1))
-	Expect(f.core.Shutdown()).To(Succeed())
-	Expect(db.QueryRow("SELECT count(*) FROM object_pins WHERE owner_kind='read'").Scan(&pins)).To(Succeed())
-	Expect(pins).To(BeZero())
-	Eventually(finished, "2s").Should(Receive())
-	f.bytes = f.store
-	f.start()
-	next := f.open()
-	Expect(next.Origin).To(Equal(d.Origin))
-})
-
-var _ = It("rejects corrupted HTML before delivering authored bytes or a success validator", Label("persistence"), func() {
+var _ = It("rejects corrupted HTML before delivering authored bytes or a success validator", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	status, _ := f.handoff(d)
 	Expect(status).To(Equal(200))
 	content, err := f.core.ResolveVersionContent(ctx, f.version, "hello.html")
 	Expect(err).NotTo(HaveOccurred())
-	objectPath := filepath.Join(filepath.Dir(f.dbPath), "objects", content.Hash)
-	Expect(os.WriteFile(objectPath, []byte(strings.Repeat("x", int(content.Size))), 0600)).To(Succeed())
+	f.store.CorruptObject(content.Hash, []byte(strings.Repeat("x", int(content.Size))))
 	response, body := f.get(d, "/hello.html", nil)
 	Expect(response.StatusCode).To(Equal(503))
 	Expect(string(body)).To(ContainSubstring("content integrity"))
@@ -546,7 +488,7 @@ var _ = It("rejects corrupted HTML before delivering authored bytes or a success
 	Expect(response.Header.Get("Haeryong-Content-Digest")).To(BeEmpty())
 })
 
-var _ = It("rejects hidden delivery renewal without logging out its valid owner and keeps closed sessions terminal", Label("persistence"), func() {
+var _ = It("rejects hidden delivery renewal without logging out its valid owner and keeps closed sessions terminal", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	lazy := render.NewLazy(func() (*render.Service, error) { return f.core, nil })
@@ -583,7 +525,7 @@ var _ = It("rejects hidden delivery renewal without logging out its valid owner 
 	Expect(request("POST", base+"/close", "").Code).To(Equal(204))
 })
 
-var _ = It("keeps known owned session close usable from remote ingress while denying renewal there", Label("persistence"), func() {
+var _ = It("keeps known owned session close usable from remote ingress while denying renewal there", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	lazy := render.NewLazy(func() (*render.Service, error) { return f.core, nil })
@@ -619,7 +561,7 @@ var _ = It("keeps known owned session close usable from remote ingress while den
 	Expect(response.Error.Details.Reason).To(Equal(render.ReasonRemoteIngress))
 })
 
-var _ = It("validates empty render control and operation key before constructing a renderer or creating state", Label("persistence"), func() {
+var _ = It("validates empty render control and operation key before constructing a renderer or creating state", Label("integration"), func() {
 	f := newFixture()
 	calls := 0
 	lazy := render.NewLazy(func() (*render.Service, error) { calls++; return f.core, nil })
@@ -640,7 +582,7 @@ var _ = It("validates empty render control and operation key before constructing
 	Expect(calls).To(BeZero())
 })
 
-var _ = It("joins concurrent shutdown callers until the active handler and its pin have actually drained", Label("persistence"), func() {
+var _ = It("joins concurrent shutdown callers until the active handler and its pin have actually drained", Label("integration"), func() {
 	f := newFixture()
 	Expect(f.core.Shutdown()).To(Succeed())
 	entered, canceled, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
@@ -685,7 +627,7 @@ var _ = It("joins concurrent shutdown callers until the active handler and its p
 // control, Unicode, space, literal plus/percent/ampersand and reserved
 // characters, on both HTML headers and the non-HTML resolved header, with
 // authored bytes unchanged.
-var _ = It("round-trips exact page identity headers over a real socket for CR/LF/Unicode/reserved filenames", Label("persistence"), func() {
+var _ = It("round-trips exact page identity headers over a real socket for CR/LF/Unicode/reserved filenames", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	f.handoff(d)
@@ -737,7 +679,7 @@ var _ = It("round-trips exact page identity headers over a real socket for CR/LF
 	}
 })
 
-var _ = It("keeps authored CSS/classic script encoding rules and original bytes over real HTTP", Label("persistence"), func() {
+var _ = It("keeps authored CSS/classic script encoding rules and original bytes over real HTTP", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	status, _ := f.handoff(d)
@@ -773,7 +715,7 @@ var _ = It("keeps authored CSS/classic script encoding rules and original bytes 
 // client-side. Headerless HTML navigation without a cookie redirects too,
 // while a headerless authenticated fetch with a delivery cookie and a
 // subresource (Sec-Fetch-Dest=script) keep ordinary delivery.
-var _ = It("redirects proven top-level navigations to the public Reader route", Label("persistence"), func() {
+var _ = It("redirects proven top-level navigations to the public Reader route", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	f.handoff(d)
@@ -824,7 +766,7 @@ var _ = It("redirects proven top-level navigations to the public Reader route", 
 	Expect(string(body)).To(ContainSubstring("authored"))
 })
 
-var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser origins, receipt preconditions and revocation", Label("persistence"), func() {
+var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser origins, receipt preconditions and revocation", Label("integration"), func() {
 	f := newFixture()
 	dLocal := f.open()
 	// Local handoff accepts CompanionUIOrigin, exact parent, Origin: null, and headerless POST,
@@ -1082,7 +1024,7 @@ var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser
 	Expect(err).To(HaveOccurred())
 })
 
-var _ = It("keeps legacy Reader payload and top-level navigation usable with a stale external cookie", Label("persistence"), func() {
+var _ = It("keeps legacy Reader payload and top-level navigation usable with a stale external cookie", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	status, _ := f.handoff(d)
@@ -1097,4 +1039,97 @@ var _ = It("keeps legacy Reader payload and top-level navigation usable with a s
 	response, body = f.get(d, "/hello.html", headers)
 	Expect(response.StatusCode).To(Equal(http.StatusOK))
 	Expect(string(body)).To(ContainSubstring(f.redirectBase + "/documents/"))
+})
+
+var _ = It("T-016-03 denies top-level GET with 403 delivery denied when two simultaneous valid external hyr_view cookies are presented", Label("integration"), func() {
+	f := newFixture()
+	p1 := portband.MustPort(GinkgoT())
+	p2 := portband.MustPort(GinkgoT(), p1)
+	shells := []string{
+		fmt.Sprintf("http://127.0.0.1:%d", p1),
+		fmt.Sprintf("http://127.0.0.1:%d", p2),
+	}
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		config, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var value map[string]any
+		if err = json.Unmarshal(config.Value, &value); err != nil {
+			return err
+		}
+		value["shell_origins"] = []any{
+			map[string]any{"origin": shells[0], "scope": "local", "reader_route_template": "/documents/{document_id}/versions/{version_id}"},
+			map[string]any{"origin": shells[1], "scope": "local", "reader_route_template": "/documents/{document_id}/versions/{version_id}"},
+		}
+		config.Value, err = json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		return tx.SetConfiguration(config, config.Revision)
+	})).To(Succeed())
+
+	f.coreAuth.CockpitInstance = "inst-renderer-cookie-race"
+	f.coreAuth.CockpitAllows = func(string, string) bool { return true }
+	var rawCookies []string
+	var rendererOrigin string
+	for idx, shell := range shells {
+		principalRef := fmt.Sprintf("gul:fixtureCookieRace%04d", idx)
+		cCtx, err := f.coreAuth.AdmitCockpit(ctx, domain.CockpitRequestAudit{
+			RequestID:     key(),
+			OperationName: "open-render-session",
+			Method:        http.MethodPost,
+			ContextSource: "aquarium",
+			PrincipalRef:  &principalRef,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		openResp, err := f.core.OpenWithIngress(cCtx, "", key(), f.version, render.Ingress{
+			ParentOrigin: shell,
+			ShellScope:   "local",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		var opened delivery
+		Expect(json.Unmarshal(openResp.Body, &opened)).To(Succeed())
+		rendererOrigin = opened.Origin
+
+		handoffReq, err := http.NewRequest(http.MethodPost, opened.Handoff.URL+"?page=%2Fhello.html", strings.NewReader(url.Values{"secret": {opened.Handoff.Secret}}.Encode()))
+		Expect(err).NotTo(HaveOccurred())
+		handoffReq.Header.Set("Origin", shell)
+		handoffReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		handoffResp, err := http.DefaultClient.Do(handoffReq)
+		Expect(err).NotTo(HaveOccurred())
+		_, _ = io.ReadAll(handoffResp.Body)
+		handoffResp.Body.Close()
+		Expect(handoffResp.StatusCode).To(Equal(http.StatusOK))
+		Expect(handoffResp.Cookies()).To(HaveLen(1))
+		rawCookies = append(rawCookies, handoffResp.Cookies()[0].Name+"="+handoffResp.Cookies()[0].Value)
+	}
+
+	// Control: a single valid external cookie delivers the authored page with 200.
+	singleReq, err := http.NewRequest(http.MethodGet, rendererOrigin+"/hello.html?authored=1", nil)
+	Expect(err).NotTo(HaveOccurred())
+	singleReq.Header.Set("Cookie", rawCookies[0])
+	singleReq.Header.Set("Sec-Fetch-Site", "none")
+	singleReq.Header.Set("Sec-Fetch-Mode", "navigate")
+	singleReq.Header.Set("Sec-Fetch-Dest", "document")
+	singleResp, err := http.DefaultClient.Do(singleReq)
+	Expect(err).NotTo(HaveOccurred())
+	_, _ = io.ReadAll(singleResp.Body)
+	singleResp.Body.Close()
+	Expect(singleResp.StatusCode).To(Equal(http.StatusOK))
+
+	ambiguousReq, err := http.NewRequest(http.MethodGet, rendererOrigin+"/hello.html?authored=1", nil)
+	Expect(err).NotTo(HaveOccurred())
+	ambiguousReq.Header.Set("Cookie", strings.Join(rawCookies, "; "))
+	ambiguousReq.Header.Set("Sec-Fetch-Site", "none")
+	ambiguousReq.Header.Set("Sec-Fetch-Mode", "navigate")
+	ambiguousReq.Header.Set("Sec-Fetch-Dest", "document")
+	deniedResp, err := http.DefaultClient.Do(ambiguousReq)
+	Expect(err).NotTo(HaveOccurred())
+	deniedBody, err := io.ReadAll(deniedResp.Body)
+	deniedResp.Body.Close()
+	Expect(err).NotTo(HaveOccurred())
+	Expect(deniedResp.StatusCode).To(Equal(http.StatusForbidden))
+	Expect(deniedResp.Header.Get("Content-Type")).To(HavePrefix("text/plain"))
+	Expect(string(deniedBody)).To(Equal("delivery denied\n"))
 })

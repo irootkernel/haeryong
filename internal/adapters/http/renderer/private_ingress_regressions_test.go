@@ -46,7 +46,7 @@ func privateNetwork(f *fixture, change func(map[string]any)) error {
 	})
 }
 
-var _ = It("refuses cold unmapped private controls without a constructor, origin files or receipts", Label("persistence"), func() {
+var _ = It("refuses cold unmapped private controls without a constructor, origin files or receipts", Label("integration"), func() {
 	f := newFixture()
 	const parent = "https://node.private:9443"
 	Expect(privateNetwork(f, func(network map[string]any) {
@@ -115,7 +115,7 @@ func (w routeTransitionWriter) Write(body []byte) (int, error) {
 	return n, err
 }
 
-var _ = It("stops private byte streaming at the next guarded write after route removal or disablement", Label("persistence"), func() {
+var _ = It("stops private byte streaming at the next guarded write after route removal or disablement", Label("integration"), func() {
 	for _, disable := range []bool{false, true} {
 		f := newFixture()
 		Expect(f.core.Shutdown()).To(Succeed())

@@ -16,14 +16,12 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpconfiguration "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
@@ -34,6 +32,7 @@ import (
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/testutil/portband"
 )
@@ -56,10 +55,8 @@ func (m routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 type fixture struct {
 	t              GinkgoTInterface
-	selection      service.Selection
-	writer         *service.LockedProfile
-	store          *foundation.Store
-	closeStore     func() error
+	dir            string
+	store          *storagetest.MemoryStore
 	auth           *appauth.Service
 	imports        *importer.Service
 	query          *query.Service
@@ -78,19 +75,7 @@ func id(t GinkgoTInterface) string {
 }
 func newFixture(t GinkgoTInterface) *fixture {
 	GinkgoHelper()
-	base := os.TempDir()
-	var volume, parent syscall.Stat_t
-	if syscall.Stat("/Volumes/RootKernel", &volume) == nil && syscall.Stat("/Volumes", &parent) == nil && volume.Dev != parent.Dev && syscall.Access("/Volumes/RootKernel", 2) == nil {
-		base = "/Volumes/RootKernel/tmp"
-	}
-	dir, err := os.MkdirTemp(base, "haeryong-task005-http-test-")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() { os.RemoveAll(dir) })
-	f := &fixture{t: t, selection: service.Selection{Profile: "query", DataDir: filepath.Join(dir, "profile")}}
-	{
-		_, err := service.Initialize(f.selection)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
+	f := &fixture{t: t, dir: t.TempDir(), store: storagetest.New()}
 
 	f.open()
 	DeferCleanup(f.close)
@@ -109,22 +94,6 @@ func newFixture(t GinkgoTInterface) *fixture {
 	return f
 }
 func (f *fixture) open() {
-	var err error
-	f.writer, err = service.OpenWriter(f.selection)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err = f.writer.PrepareStorageBootstrap(nil); err != nil {
-		f.t.Fatal(err)
-	}
-	f.store = foundation.New(nil)
-	_, f.closeStore, err = f.store.Prepare(context.Background(), f.writer.Profile)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	if err = f.writer.MarkStorageReady(nil); err != nil {
-		f.t.Fatal(err)
-	}
 	health, err := f.store.Health(context.Background())
 	if err != nil {
 		f.t.Fatal(err)
@@ -169,18 +138,6 @@ func (f *fixture) close() {
 			f.t.Error("worker did not stop")
 		}
 		f.stop = nil
-	}
-	if f.closeStore != nil {
-		if err := f.closeStore(); err != nil {
-			f.t.Error(err)
-		}
-		f.closeStore = nil
-	}
-	if f.writer != nil {
-		if err := f.writer.Close(); err != nil {
-			f.t.Error(err)
-		}
-		f.writer = nil
 	}
 }
 func (f *fixture) restart() { f.close(); f.open() }
@@ -313,7 +270,7 @@ func (f *fixture) wait(job string) domain.Job {
 	}
 }
 
-var _ = It("TestActualExistingDirectoryQueryCursorRangeAndRestart", Label("persistence"), func() {
+var _ = It("TestActualExistingDirectoryQueryCursorRangeAndRestart", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -429,7 +386,7 @@ var _ = It("TestActualExistingDirectoryQueryCursorRangeAndRestart", Label("persi
 // default visible value with EXPLICIT null revision/etag JSON keys (not
 // omitted) and the create precondition; a stored pointer carries the
 // once-encoded selected page-position link or an explicit null link.
-var _ = It("TestPersonalAbsentHTTPWireDefaultsAndPointerLink", Label("persistence"), func() {
+var _ = It("TestPersonalAbsentHTTPWireDefaultsAndPointerLink", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	upload := f.create()
@@ -487,7 +444,7 @@ var _ = It("TestPersonalAbsentHTTPWireDefaultsAndPointerLink", Label("persistenc
 	Expect(string(data)).To(ContainSubstring(`"page_position_url":null`), func() string { return string(data) })
 })
 
-var _ = It("TestSourceEvidenceVerificationHistoryServesPathFormAlias", Label("persistence"), func() {
+var _ = It("TestSourceEvidenceVerificationHistoryServesPathFormAlias", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	u := f.create()
@@ -513,7 +470,7 @@ var _ = It("TestSourceEvidenceVerificationHistoryServesPathFormAlias", Label("pe
 	Expect(recorder.Body.String()).NotTo(ContainSubstring("FEATURE_NOT_READY"))
 })
 
-var _ = It("TestAssessmentsRoutesServeCompositionAndCoverageValidation", Label("persistence"), func() {
+var _ = It("TestAssessmentsRoutesServeCompositionAndCoverageValidation", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	u := f.create()
@@ -588,14 +545,14 @@ func (noopRenderServer) Serve(l net.Listener) error {
 	return nil
 }
 
-var _ = It("TestPassiveCapabilitiesAndRenderSessionRenewHonorIdleExpiryWhileOwnerReadsTouch", Label("persistence"), func() {
+var _ = It("TestPassiveCapabilitiesAndRenderSessionRenewHonorIdleExpiryWhileOwnerReadsTouch", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	var now atomic.Int64
 	now.Store(time.Now().UnixNano())
 	f.auth.Now = func() time.Time { return time.Unix(0, now.Load()) }
 
-	appState := filepath.Join(filepath.Dir(f.selection.DataDir), "appstate")
+	appState := filepath.Join(f.dir, "appstate")
 	Expect(os.MkdirAll(appState, 0700)).To(Succeed())
 	lazy := render.NewLazy(func() (*render.Service, error) {
 		return render.New(f.store, f.auth, f.store, render.Options{
@@ -745,7 +702,7 @@ func (m configAndQueryRoutes) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOperationReceipt", Label("persistence"), func() {
+var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOperationReceipt", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	var now atomic.Int64
@@ -928,7 +885,7 @@ var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOpe
 	Expect(string(cfgAfter2)).To(ContainSubstring(`"session_absolute_seconds":1`))
 })
 
-var _ = It("TestV1PassiveReadHeaderPreservesIdleAndRejectsInvalidUsage", Label("persistence"), func() {
+var _ = It("TestV1PassiveReadHeaderPreservesIdleAndRejectsInvalidUsage", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	now := time.Now().UTC().Truncate(time.Second)

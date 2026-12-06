@@ -21,7 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("SCAP16 public exact source capture/status/read/HEAD/diff keep hostile HTML inert and enforce current scope before bytes or counts", Label("persistence"), func() {
+var _ = It("SCAP16 public exact source capture/status/read/HEAD/diff keep hostile HTML inert and enforce current scope before bytes or counts", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	f.buildEvidenceVersion(GinkgoT(), []string{"ev"}, strings.Repeat("a", 40))
 	root := GinkgoT().TempDir()
@@ -121,7 +121,7 @@ var _ = It("SCAP16 public exact source capture/status/read/HEAD/diff keep hostil
 	}
 })
 
-var _ = It("SCAP24 changed/missing exact source and corrupt stored bytes return canonical unavailable/integrity errors without payload", Label("persistence"), func() {
+var _ = It("SCAP24 changed/missing exact source and corrupt stored bytes return canonical unavailable/integrity errors without payload", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	health, e := f.store.Health(context.Background())
 	Expect(e).NotTo(HaveOccurred())
@@ -183,7 +183,7 @@ var _ = It("SCAP24 changed/missing exact source and corrupt stored bytes return 
 	configure("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "file"), body, 0600)).To(Succeed())
 	retained := capture()
-	Expect(os.WriteFile(filepath.Join(f.store.CopyProfile().DataDir, "storage", "objects", retained.Hash), []byte(strings.Repeat("x", len(body))), 0600)).To(Succeed())
+	f.store.CorruptObject(retained.Hash, []byte(strings.Repeat("x", len(body))))
 	status, code = read(retained.ID)
 	Expect(status).To(Equal(503))
 	Expect(code).To(Equal("CONTENT_INTEGRITY_ERROR"))
@@ -196,7 +196,7 @@ func sourceKey() string {
 	return id
 }
 
-var _ = It("SCAP41 public omitted modes use actual remembered defaults and explicit pinned keeps the old exact bytes", Label("persistence"), func() {
+var _ = It("SCAP41 public omitted modes use actual remembered defaults and explicit pinned keeps the old exact bytes", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	h, e := f.store.Health(context.Background())
 	Expect(e).NotTo(HaveOccurred())
@@ -273,7 +273,7 @@ var _ = It("SCAP41 public omitted modes use actual remembered defaults and expli
 	}
 })
 
-var _ = It("T4R1F5HTTP pinned files chooser enumerates existing capture metadata and submits exact retained path/read identity through strict HTTP", Label("persistence"), func() {
+var _ = It("T4R1F5HTTP pinned files chooser enumerates existing capture metadata and submits exact retained path/read identity through strict HTTP", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	ctx := context.Background()
 	health, e := f.store.Health(ctx)
@@ -375,7 +375,7 @@ var _ = It("T4R1F5HTTP pinned files chooser enumerates existing capture metadata
 	Expect(wrong.Body.String()).NotTo(ContainSubstring("current B"))
 })
 
-var _ = It("T4R1F5PAGE retained chooser keyset pages are complete and source/permission-bound without rereading files", Label("persistence"), func() {
+var _ = It("T4R1F5PAGE retained chooser keyset pages are complete and source/permission-bound without rereading files", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	authClock := time.Now().UTC().Add(time.Second)
 	f.auth.Now = func() time.Time { return authClock }

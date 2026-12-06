@@ -13,7 +13,7 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 )
 
-var _ = It("TestActualHTTPOpaquePurposeTransportAndSealedValidation", Label("persistence"), func() {
+var _ = It("TestActualHTTPOpaquePurposeTransportAndSealedValidation", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -71,7 +71,7 @@ var _ = It("TestActualHTTPOpaquePurposeTransportAndSealedValidation", Label("per
 		}()
 	}
 })
-var _ = It("TestHTTPListsUseSummaryAndCanonicalRangePinEnvelopes", Label("persistence"), func() {
+var _ = It("TestHTTPListsUseSummaryAndCanonicalRangePinEnvelopes", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)

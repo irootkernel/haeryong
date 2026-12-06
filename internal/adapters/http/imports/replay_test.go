@@ -10,7 +10,7 @@ import (
 	"net/http"
 )
 
-var _ = It("TestActualHTTPResponseLossReplaysOriginalImportWithoutDuplicatePublication", Label("persistence"), func() {
+var _ = It("TestActualHTTPResponseLossReplaysOriginalImportWithoutDuplicatePublication", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)

@@ -10,7 +10,7 @@ and canonical Epic/Task frontmatter remain authoritative. Follow the
 [execution protocol](../execution-protocol.md) and the
 [2026-12-05 owner amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
 
-EPIC-016 is `in_progress`, `TASK-016-01` and `TASK-016-02` are `done` (accepted member deliveries), and `TASK-016-03` through `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
+EPIC-016 is `in_progress`, `TASK-016-01`, `TASK-016-02`, and `TASK-016-03` are `done` (accepted member deliveries), and `TASK-016-04` through `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
 accepted `EPIC-001` through `EPIC-014` historical records retain their original
 qualifications and remain unmodified. Execution rechecks committed `EPIC-014`
 (`93391df` / closeout `1f612e7`) at entry.
@@ -72,7 +72,7 @@ Every concrete `HEAD` gap or structural defect identified in [test-pyramid-audit
 
 | Propagated audit item | Owning Task | Required resolution before downstream handoff / E2E deletion |
 | --- | --- | --- |
-| HTTP/cockpit/renderer Section 7.1 `HEAD` gaps | `TASK-016-03` | Cover shell CSP/`@vite`/JS `Content-Type` headers, `/health/live`, `POST /aquarium/v1/render/principal/end` TCP bearer `403`/headers, cockpit `shell_origins` `403`, dual live `hyr_view_*` cookies `403`, bidirectional `socket-first`/`TCP-first` same-key `201` replay / `409 OPERATION_CONFLICT`, and raw `Aquarium-Shell-Origin` header `400` (`/evil` suffix & duplicate values) in Go `integration` |
+| HTTP/cockpit/renderer Section 7.1 `HEAD` gaps | `TASK-016-03` | Cover shell CSP/`@vite`/JS `Content-Type` headers, `/health/live`, `POST /api/v1/render-delivery/principal-end` TCP bearer `403`/headers, cockpit `shell_origins` `403`, dual live `hyr_view_*` cookies `403`, bidirectional `socket-first`/`TCP-first` same-key `201` replay / `409 OPERATION_CONFLICT`, and raw `Aquarium-Shell-Origin` header `400` (`/evil` suffix & duplicate values) in Go `integration` |
 | CLI & client-transfer Section 7.1 `HEAD` gaps | `TASK-016-04` | Cover `init`/`daemon run` preconditions, `!endpoint.json` after port collision & subsequent `haeryong status`, flags `args0`/`args3..7`, CLI `--port` parsing & warning, `auth pair`/`init --endpoint`, `service` preconditions, bare `auth grant`, `auth sessions`/`connect`, `import`/`scan`/`config plan` response loss, `retained_manifest_prefix` CLI exit `4`/journal/`404`, new `internal/application/transfer` `base_version_id` capture, `uploads --unadopted`, and `revisit show` |
 | `origins` TempDir ledger relocation, `freshness_test.go` unlabeled rows, & scan gap | `TASK-016-05` | Relocate `internal/application/origins/ledger_test.go`'s `25` TempDir JSON-ledger specs to `tests/integration/origins/` (`Label("persistence")` through `TASK-016-05`); label the `3` unlabeled `DescribeTable` entries at `freshness_test.go:444` (`:582`) `Label("persistence")`; cover `test_scans.py:432` full-scope AI-enabled/absent-provider composition |
 | Pre-deletion E2E case-by-case gate & `AQUARIUM_CONTEXT` env scrub | `TASK-016-07` | Verify every Section 7.1 `TASK-016-03..05` closure AND every non-Section-7.1 replacement case-by-case before deleting any E2E node; add black-box subprocess `AQUARIUM_CONTEXT` ambient scrubbing assertion (Section 9.4) |

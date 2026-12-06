@@ -10,30 +10,19 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 )
 
-// ownerProfile prepares a real profile with one remembered owner session.
-func ownerProfile(t GinkgoTInterface) (*foundation.Store, *appauth.Service, string) {
+// ownerProfile prepares a race-safe in-memory store with one remembered owner session.
+func ownerProfile(t GinkgoTInterface) (*storagetest.MemoryStore, *appauth.Service, string) {
 	GinkgoHelper()
-	selection := service.Selection{Profile: "test", DataDir: t.TempDir() + "/library"}
-	_, e := service.Initialize(selection)
-	Expect(e).NotTo(HaveOccurred())
-	w, e := service.OpenWriter(selection)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { w.Close() })
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), w.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(state.Ready).To(BeTrue())
-	DeferCleanup(func() { _ = closeStore() })
-	Expect(w.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
 	auth := appauth.New(store)
 	auth.Now = func() time.Time { return time.Now() }
 	pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
@@ -48,14 +37,14 @@ func ownerProfile(t GinkgoTInterface) (*foundation.Store, *appauth.Service, stri
 
 // summaryFailingStore fails the recorded-observation summary read with an
 // ordinary storage error.
-type summaryFailingStore struct{ *foundation.Store }
+type summaryFailingStore struct{ *storagetest.MemoryStore }
 
 func (summaryFailingStore) SourceObservationSummaries(context.Context) ([]domain.SourceStatus, error) {
 	return nil, errors.New("database disk image is malformed")
 }
 
 // schedulerGuardStore counts Store.Write calls and intercepts tx.SchedulerStatus
-// queries to prove disabled scheduler paths touch SQLite zero times.
+// queries to prove disabled scheduler paths touch storage zero times.
 type schedulerGuardTx struct {
 	app.WriteTx
 	store *schedulerGuardStore
@@ -70,7 +59,7 @@ func (tx schedulerGuardTx) SchedulerStatus() (domain.SchedulerStatus, error) {
 }
 
 type schedulerGuardStore struct {
-	*foundation.Store
+	*storagetest.MemoryStore
 	writes           int
 	schedulerQueries int
 	failScheduler    bool
@@ -78,12 +67,12 @@ type schedulerGuardStore struct {
 
 func (s *schedulerGuardStore) Write(ctx context.Context, fn func(app.WriteTx) error) error {
 	s.writes++
-	return s.Store.Write(ctx, func(tx app.WriteTx) error {
+	return s.MemoryStore.Write(ctx, func(tx app.WriteTx) error {
 		return fn(schedulerGuardTx{WriteTx: tx, store: s})
 	})
 }
 
-var _ = Describe("status source section", Label("persistence"), func() {
+var _ = Describe("status source section", Label("integration"), func() {
 	t := GinkgoT()
 
 	// W3b L8: a storage error deriving the source section fails /status with
@@ -108,10 +97,10 @@ var _ = Describe("status source section", Label("persistence"), func() {
 	})
 })
 
-var _ = It("T5QSTATUS01 status reports honest AI-disabled, fail-closed, and enabled provider and scheduler states", Label("persistence"), func() {
+var _ = It("T5QSTATUS01 status reports honest AI-disabled, fail-closed, and enabled provider and scheduler states", Label("integration"), func() {
 	ctx := context.Background()
 	store, auth, token := ownerProfile(GinkgoT())
-	guarded := &schedulerGuardStore{Store: store, failScheduler: true}
+	guarded := &schedulerGuardStore{MemoryStore: store, failScheduler: true}
 	core := appconfig.New(guarded, auth, nil)
 	statusData := func() (map[string]any, map[string]any) {
 		r := httptest.NewRequest("GET", "/api/v1/status", nil)
@@ -261,7 +250,7 @@ var _ = It("T5QSTATUS01 status reports honest AI-disabled, fail-closed, and enab
 	Expect(guarded.schedulerQueries).To(Equal(1))
 })
 
-var _ = It("T1S1AICTRL01 configuration plan commit restart replay legacy and HTTP ai toggle", Label("persistence"), func() {
+var _ = It("T1S1AICTRL01 configuration plan commit restart replay legacy and HTTP ai toggle", Label("integration"), func() {
 	ctx := context.Background()
 	store, auth, token := ownerProfile(GinkgoT())
 	core := appconfig.New(store, auth, nil)

@@ -10,11 +10,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	app "haeryong.local/haeryong/internal/application/storage"
-	"os"
-	"path/filepath"
 )
 
-var _ = It("TestActualHTTPStoredCorruptionWithholdsFileAndMetadataAndReleasesPins", Label("persistence"), func() {
+var _ = It("TestActualHTTPStoredCorruptionWithholdsFileAndMetadataAndReleasesPins", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -32,9 +30,8 @@ var _ = It("TestActualHTTPStoredCorruptionWithholdsFileAndMetadataAndReleasesPin
 	// active transient read pins inspectable through the existing typed ledger.
 	carrier := f.create()
 	for _, test := range cases {
-		objectPath := filepath.Join(f.writer.Profile.DataDir, "storage", "objects", test.hash)
-		original, err := os.ReadFile(objectPath)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+		original, ok := f.store.RawBytes(test.hash)
+		Expect(ok).To(BeTrue())
 
 		f.put(carrier, test.name+".bin", "file", original)
 		func() {
@@ -43,18 +40,8 @@ var _ = It("TestActualHTTPStoredCorruptionWithholdsFileAndMetadataAndReleasesPin
 			if test.sizeMismatch {
 				corrupt = original[:len(original)/2]
 			}
-			{
-				err := os.WriteFile(objectPath, corrupt, 0600)
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			}
-
-			defer func() {
-				{
-					err := os.WriteFile(objectPath, original, 0600)
-					Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-				}
-
-			}()
+			f.store.CorruptObject(test.hash, corrupt)
+			defer f.store.CorruptObject(test.hash, original)
 			status, headers, data := f.request("GET", test.endpoint, nil, nil)
 			want(t, status, 503, data)
 			var response struct {

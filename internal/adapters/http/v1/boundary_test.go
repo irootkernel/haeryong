@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-var _ = It("TestActualHTTPCapabilitiesDistinguishTransfersFromUnimplementedRenderer", Label("persistence"), func() {
+var _ = It("TestActualHTTPCapabilitiesDistinguishTransfersFromUnimplementedRenderer", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -77,7 +77,7 @@ var _ = It("TestActualHTTPCapabilitiesDistinguishTransfersFromUnimplementedRende
 	}
 })
 
-var _ = It("reports only the wired renderer without initializing it and retains attachment fallback after a construction failure", Label("persistence"), func() {
+var _ = It("reports only the wired renderer without initializing it and retains attachment fallback after a construction failure", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	u := f.create()
@@ -119,7 +119,7 @@ var _ = It("reports only the wired renderer without initializing it and retains 
 		}
 	}
 })
-var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label("persistence"), func() {
+var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	u := f.create()
@@ -234,7 +234,7 @@ var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label
 	Expect(plainCaps.Reason).To(BeNil())
 })
 
-var _ = It("TestActualHTTPExactUnicodeLinksAndRangeValidators", Label("persistence"), func() {
+var _ = It("TestActualHTTPExactUnicodeLinksAndRangeValidators", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -369,7 +369,7 @@ var _ = It("TestActualHTTPExactUnicodeLinksAndRangeValidators", Label("persisten
 	status, _, data = f.request("GET", base+"/file?path=%ff", nil, nil)
 	want(t, status, 400, data)
 })
-var _ = It("TestActualHTTPTrustedOriginRangePreflight", Label("persistence"), func() {
+var _ = It("TestActualHTTPTrustedOriginRangePreflight", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -408,7 +408,7 @@ var _ = It("TestActualHTTPTrustedOriginRangePreflight", Label("persistence"), fu
 
 	}
 })
-var _ = It("preserves opaque authored evidence IDs across query and legacy reads", Label("persistence"), func() {
+var _ = It("preserves opaque authored evidence IDs across query and legacy reads", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	u := f.create()
@@ -475,7 +475,7 @@ var _ = It("preserves opaque authored evidence IDs across query and legacy reads
 	want(t, status, 404, body)
 })
 
-var _ = It("TestActualHTTPFullManifestMetadataAndItemValidators", Label("persistence"), func() {
+var _ = It("TestActualHTTPFullManifestMetadataAndItemValidators", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -576,7 +576,7 @@ func (f *fixture) workflow(scope domain.CredentialScope) (string, string) {
 	return token, principal
 }
 
-var _ = It("TestActualHTTPScopedQueriesFilterBeforePaginationAndBindCursor", Label("persistence"), func() {
+var _ = It("TestActualHTTPScopedQueriesFilterBeforePaginationAndBindCursor", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -713,7 +713,7 @@ func (b *blockedBytes) Read(ctx context.Context, obj domain.Object, pin domain.P
 	return b.Bytes.Read(ctx, obj, pin, func(handle io.ReadSeeker) error { return consume(&blockedRead{ReadSeeker: handle, parent: b}) })
 }
 
-var _ = It("TestActualHTTPRevocationDuringPinnedVerifiedFileDelivery", Label("persistence"), func() {
+var _ = It("TestActualHTTPRevocationDuringPinnedVerifiedFileDelivery", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

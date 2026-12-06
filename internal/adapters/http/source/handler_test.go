@@ -14,7 +14,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
@@ -22,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
@@ -32,7 +32,7 @@ type httpFixture struct {
 	handler    http.Handler
 	token      string
 	scoped     string
-	store      *foundation.Store
+	store      *storagetest.MemoryStore
 	project    string
 	version    string
 	coreReader *httpReader
@@ -40,18 +40,7 @@ type httpFixture struct {
 
 func newHTTPFixture(t GinkgoTInterface) *httpFixture {
 	GinkgoHelper()
-	selection := service.Selection{Profile: "test", DataDir: t.TempDir() + "/library"}
-	_, e := service.Initialize(selection)
-	Expect(e).NotTo(HaveOccurred())
-	w, e := service.OpenWriter(selection)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { w.Close() })
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), w.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(state.Ready).To(BeTrue())
-	DeferCleanup(func() { _ = closeStore() })
-	Expect(w.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
 	auth := appauth.New(store)
 	auth.Now = func() time.Time { return time.Now() }
 	pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
@@ -178,7 +167,7 @@ func decode(t GinkgoTInterface, body []byte) map[string]any {
 
 var httpRevision = strings.Repeat("a1b2c3d4", 5)
 
-var _ = Describe("source HTTP adapter", Label("persistence"), func() {
+var _ = Describe("source HTTP adapter", Label("integration"), func() {
 	t := GinkgoT()
 
 	It("registers projects over HTTP with replay and invalid-name rejection (C1)", func() {
@@ -338,7 +327,7 @@ func urlQueryEscape(v string) string {
 
 var _ = sec.ErrInvalid
 
-var _ = Describe("source HTTP adapter (W2c)", Label("persistence"), func() {
+var _ = Describe("source HTTP adapter (W2c)", Label("integration"), func() {
 	t := GinkgoT()
 
 	It("rejects an empty-named query parameter on POST /projects (E4)", func() {
@@ -382,7 +371,7 @@ func ownerPrincipalOf(f *httpFixture) string {
 	return record.PrincipalID
 }
 
-var _ = Describe("verification history paging across both forms (G12)", Label("persistence"), func() {
+var _ = Describe("verification history paging across both forms (G12)", Label("integration"), func() {
 	t := GinkgoT()
 	It("pages through the query alias and the path form with cursor and limit", func() {
 		f := newHTTPFixture(t)
@@ -419,7 +408,7 @@ func (f *httpFixture) get(t GinkgoTInterface, path string) *httptest.ResponseRec
 	return recorder
 }
 
-var _ = Describe("observation HTTP adapter", Label("persistence"), func() {
+var _ = Describe("observation HTTP adapter", Label("integration"), func() {
 	t := GinkgoT()
 
 	It("runs the owner-only observation POST with a durable receipt (M3)", func() {

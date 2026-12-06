@@ -10,7 +10,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("C1 Review HTTP preserves a reconciling receipt and returns its public error", Label("persistence"), func() {
+var _ = It("C1 Review HTTP preserves a reconciling receipt and returns its public error", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	upload := f.create()
 	f.put(upload, "hello.html", "file", []byte("<h1>Review</h1>"))

@@ -90,7 +90,7 @@ type r1HTTPView struct {
 	Next      *string                    `json:"next_cursor"`
 }
 
-var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained reference incomplete and current-policy facts without new reads", Label("persistence"), func() {
+var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained reference incomplete and current-policy facts without new reads", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	ctx := context.Background()
 	health, e := f.store.Health(ctx)

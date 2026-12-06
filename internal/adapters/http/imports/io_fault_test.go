@@ -8,42 +8,30 @@ import (
 	"errors"
 	"io"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"syscall"
 
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/contentstore"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestActualHTTPResourceFaultNeverAcknowledgesUndurableRange", Label("persistence"), func() {
+var _ = It("TestActualHTTPResourceFaultNeverAcknowledgesUndurableRange", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, test := range []struct {
-		name     string
-		boundary contentstore.Boundary
-		err      error
-		code     string
-	}{{"disk-full", contentstore.Write, syscall.ENOSPC, "RESOURCE_EXHAUSTED"}, {"file-sync-io", contentstore.FileSync, syscall.EIO, "FILE_ACCESS_ERROR"}} {
+		name string
+		err  error
+		code string
+	}{{"disk-full", syscall.ENOSPC, "RESOURCE_EXHAUSTED"}, {"file-sync-io", syscall.EIO, "FILE_ACCESS_ERROR"}} {
 		func() {
 			By(test.name)
 			f := newHTTPFixture(t)
 			id := f.upload("directory", "injected I/O failure")
-			original := f.store.Objects
-			injected, err := contentstore.New(filepath.Join(f.writer.Profile.DataDir, "storage"), contentstore.WithFault(func(boundary contentstore.Boundary) error {
-				if boundary == test.boundary {
-					return test.err
-				}
-				return nil
-			}))
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-			f.store.Objects = injected
-			defer func() { f.store.Objects = original; injected.Close() }()
+			f.store.SetWriteFault(func() error { return test.err })
+			defer f.store.SetWriteFault(nil)
 			status, _, data := f.put(id, "file", "file", []byte("never acknowledged"), 0, true)
 			requireStatus(t, status, 503, data)
 			var failure struct {
@@ -60,7 +48,7 @@ var _ = It("TestActualHTTPResourceFaultNeverAcknowledgesUndurableRange", Label("
 			}
 
 			hash := sha256.Sum256([]byte("never acknowledged"))
-			err = f.store.Write(context.Background(), func(tx app.WriteTx) error { _, err := tx.Object(hex.EncodeToString(hash[:])); return err })
+			err := f.store.Write(context.Background(), func(tx app.WriteTx) error { _, err := tx.Object(hex.EncodeToString(hash[:])); return err })
 			Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprint("failed flush created READY object") })
 
 		}()
@@ -77,7 +65,7 @@ func (r *interruptedBody) Read(p []byte) (int, error) {
 	return copy(p, "prefix"), nil
 }
 
-var _ = It("TestActualHandlerInterruptedBodyReportsRecoverableTransfer", Label("persistence"), func() {
+var _ = It("TestActualHandlerInterruptedBodyReportsRecoverableTransfer", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)

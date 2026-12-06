@@ -7,21 +7,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"syscall"
 	"time"
 
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/contentstore"
 	importer "haeryong.local/haeryong/internal/application/import"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	"strings"
 )
 
-var _ = It("TestActualHTTPMetadataReferenceAndInlineBytesShareReplayIdentity", Label("persistence"), func() {
+var _ = It("TestActualHTTPMetadataReferenceAndInlineBytesShareReplayIdentity", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -88,7 +86,7 @@ var _ = It("TestActualHTTPMetadataReferenceAndInlineBytesShareReplayIdentity", L
 	f.restart()
 	f.verify(version, map[string]string{"metadata.html": "<html>metadata</html>"}, nil)
 })
-var _ = It("TestActualHTTPMalformedMetadataHasFieldDiagnosticAndRetainsSealedPayload", Label("persistence"), func() {
+var _ = It("TestActualHTTPMalformedMetadataHasFieldDiagnosticAndRetainsSealedPayload", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -124,7 +122,7 @@ var
 // The negative fixtures follow tests/contracts/contract.py metadata(), including
 // collection-local uniqueness and exact retained source identity. They do not
 // require optional enrichment for ordinary payloads.
-_ = It("TestActualHTTPMetadataSemanticNegativesPreserveReusablePayload", Label("persistence"), func() {
+_ = It("TestActualHTTPMetadataSemanticNegativesPreserveReusablePayload", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -213,7 +211,7 @@ _ = It("TestActualHTTPMetadataSemanticNegativesPreserveReusablePayload", Label("
 	version := f.publish(id, operation(t))
 	f.verify(version, map[string]string{"evidence.html": string(payload)}, map[string]string{"assets": "directory"})
 })
-var _ = It("TestActualHTTPFailedImportMetadataReferenceReplayAfterAbandonAndGC", Label("persistence"), func() {
+var _ = It("TestActualHTTPFailedImportMetadataReferenceReplayAfterAbandonAndGC", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
@@ -262,22 +260,9 @@ var _ = It("TestActualHTTPFailedImportMetadataReferenceReplayAfterAbandonAndGC",
 	accepted := valueAs[struct {
 		ID string `json:"job_id"`
 	}](t, data)
-	original := f.store.Objects
-	injected, err := contentstore.New(filepath.Join(f.writer.Profile.DataDir, "storage"), contentstore.WithFault(func(boundary contentstore.Boundary) error {
-		if boundary == contentstore.Write {
-			return syscall.ENOSPC
-		}
-		return nil
-	}))
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	f.store.Objects = injected
+	f.store.SetWriteFault(func() error { return syscall.ENOSPC })
 	processErr := f.core.Process(context.Background(), accepted.ID)
-	f.store.Objects = original
-	{
-		err := injected.Close()
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
+	f.store.SetWriteFault(nil)
 	Expect(!errors.Is(processErr, syscall.ENOSPC)).To(BeFalse(), func() string { return fmt.Sprintf("actual generated-object write fault not reached: %v", processErr) })
 
 	waitJob(t, f, accepted.ID, "failed")

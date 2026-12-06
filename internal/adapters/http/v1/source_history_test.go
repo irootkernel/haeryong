@@ -8,7 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = It("keeps both source verification history aliases GET-only without changing other HEAD reads", Label("persistence"), func() {
+var _ = It("keeps both source verification history aliases GET-only without changing other HEAD reads", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	upload := f.create()
 	f.put(upload, "page.html", "file", []byte("<html>history</html>"))
