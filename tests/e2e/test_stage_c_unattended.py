@@ -12,13 +12,11 @@ import sqlite3
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 
 import pytest
 
-from .harness import PrivateClient, Task09ControlledRunner, operation
+from .harness import PrivateClient, Task09ControlledRunner, operation, port, port_range
 
 pytestmark = pytest.mark.e2e
 
@@ -316,8 +314,8 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         ext_host = "node.private.ts.net:9443"
         ext_origin = "https://" + ext_host
         render_origin = "https://node.private.ts.net:9444"
-        pool_base = 9281 if not (9281 <= app.address <= 9284) else 9285
-        upstream_port = 9291 if app.address != 9291 else 9292
+        pool_base = port_range(8, exclude=(app.address,))
+        upstream_port = port(exclude=(app.address, *range(pool_base, pool_base + 8)))
         mapping = {
             "version_id": ver_a,
             "origin": render_origin,
@@ -892,8 +890,14 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
             text=True, capture_output=True, timeout=15,
         )
         assert cli_offline.returncode != 0, "CLI status must refuse while daemon is killed"
-        with pytest.raises((urllib.error.URLError, OSError)):
-            urllib.request.urlopen(app.endpoint + "/api/v1/status", timeout=3)
+        parsed_offline = urllib.parse.urlsplit(app.endpoint)
+        offline_conn = http.client.HTTPConnection(parsed_offline.hostname, parsed_offline.port, timeout=3)
+        try:
+            with pytest.raises((http.client.HTTPException, OSError)):
+                offline_conn.request("GET", "/api/v1/status")
+                offline_conn.getresponse()
+        finally:
+            offline_conn.close()
 
         # Wait across BOTH tightened_max_run_seconds and persisted next_due_before while daemon is dead.
         deadline_target_dt = datetime.fromtimestamp(

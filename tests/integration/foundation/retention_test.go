@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/retention"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 func privateFoundationBackupDir(t GinkgoTInterface) string {
@@ -125,11 +125,7 @@ func buildProductionBinary(t GinkgoTInterface) string {
 
 func freeLocalPort(t GinkgoTInterface) int {
 	GinkgoHelper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	Expect(err).NotTo(HaveOccurred())
-	port := ln.Addr().(*net.TCPAddr).Port
-	Expect(ln.Close()).To(Succeed())
-	return port
+	return portband.MustPort(t)
 }
 
 var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unavailable Surfaces", Label("persistence"), func() {

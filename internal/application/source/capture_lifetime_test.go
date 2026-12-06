@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -22,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 var _ = It("SCAP42 real Runner protected stop and committed controlled restart settle cooperative accepted capture before writer release", Label("persistence"), func() {
@@ -95,10 +95,7 @@ var _ = It("SCAP42 real Runner protected stop and committed controlled restart s
 				_, _ = w.Write(response.Body)
 			}), nil
 		}}
-		listener, e := net.Listen("tcp4", "127.0.0.1:0")
-		Expect(e).NotTo(HaveOccurred())
-		port := listener.Addr().(*net.TCPAddr).Port
-		Expect(listener.Close()).To(Succeed())
+		port := portband.MustPort(GinkgoT())
 		runner := service.Runner{Selection: selection, Port: port, Storage: store, Endpoint: endpoint}
 		ready := make(chan service.Identity, 1)
 		done := make(chan error, 1)

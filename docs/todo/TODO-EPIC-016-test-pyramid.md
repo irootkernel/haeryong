@@ -10,10 +10,7 @@ and canonical Epic/Task frontmatter remain authoritative. Follow the
 [execution protocol](../execution-protocol.md) and the
 [2026-12-05 owner amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
 
-EPIC-016 is `in_progress`, `TASK-016-01` is `done` (accepted member delivery), and `TASK-016-02` through
-`TASK-016-08` remain `planned`. Only the `TASK-016-01` baseline audit ledger and
-lifecycle/manifest/gap-propagation metadata have been delivered; no Go source, Python test,
-runner, or verification-gate change has landed, and no Epic gate has passed. All
+EPIC-016 is `in_progress`, `TASK-016-01` and `TASK-016-02` are `done` (accepted member deliveries), and `TASK-016-03` through `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
 accepted `EPIC-001` through `EPIC-014` historical records retain their original
 qualifications and remain unmodified. Execution rechecks committed `EPIC-014`
 (`93391df` / closeout `1f612e7`) at entry.
@@ -85,7 +82,7 @@ Every concrete `HEAD` gap or structural defect identified in [test-pyramid-audit
 1. **Zero silent coverage drops**: before any test is deleted or demoted in Tasks 03–07, its replacement spec or verified duplicate counterpart must already exist, run, and be cross-referenced in `docs/testing/test-pyramid-audit.md`.
 2. **Intermediate green-gate invariant**: Tasks 03–05 keep relocated real-DB specs labeled `persistence` and recalibrate `3×` Go and Gaori budgets upon each Task's completion so `make test` remains green across every intermediate commit. Only Task06 folds `persistence` into `integration` atomically.
 3. **Preservation of historical evidence**: do not rewrite historical task evidence docs (`docs/testing/*.md`, including `scheduled-configuration.md`, `unattended-operation.md`, and `epic-harmony-verification-profile.md` vp-6) to match post-`EPIC-016` layouts; add new records (`test-pyramid-audit.md`, `epic-016-verification-profile.md`, `epic-016-test-pyramid-gate.md`) and update only active normative docs (`TESTING.md`, `AGENTS.md`, `pytest.ini`, `traceability.md`).
-4. **No production contract regression**: `EPIC-016` changes no HTTP route, CLI flag/exit code, SQLite schema revision, `CardPayloadDigest`, or `--port` validation (`1024–65535`). Only `nomination.go`'s internal caching path touches non-test Go code, gated by a strict byte-for-byte reference equivalence test.
+4. **No production contract regression**: `EPIC-016` changes no HTTP route, CLI flag/exit code, SQLite schema revision, `CardPayloadDigest`, or `--port` validation (`1024–65535`). Under Master's approved bounded `EPIC-016` code/test/doc remediation envelope, two narrowly scoped production Go changes are permitted in `TASK-016-02`: (a) `internal/application/scan/nomination.go` internal caching/additive sizing gated by a strict byte-for-byte reference equivalence test (`T-016-02-01`), and (b) `internal/adapters/localcontrol/copies.go`'s `SetWriteDeadline(time.Time{})` call—clearing the 5-second server control-handshake write timeout (analogous to `authoring.go:74` and `control.go:157`, plus explicit `!errors.Is(err, http.ErrNotSupported)` tolerance for `httptest.ResponseRecorder` unit-test harnesses) so concurrent 4-worker E2E backup/copy submissions honor `CopyCall`'s 30-second client timeout and `r.Context()` cancellation, covered by `deadline_test.go`.
 5. **Scoped authorization**: `make test-deps` (installing `pytest-xdist` and `filelock` into `.venv`), test runs, staging, commits, and pushes each retain their normal repository authorization. This registration grants none of them.
 
 ## Implementation choices left to owning Tasks

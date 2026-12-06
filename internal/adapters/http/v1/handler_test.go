@@ -35,6 +35,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 type routes struct {
@@ -622,6 +623,7 @@ var _ = It("TestPassiveCapabilitiesAndRenderSessionRenewHonorIdleExpiryWhileOwne
 	var config map[string]any
 	Expect(json.Unmarshal(configuration.Value, &config)).To(Succeed())
 	config["security"].(map[string]any)["session_idle_seconds"] = int64(3)
+	config["network"].(map[string]any)["renderer_pool"] = map[string]any{"base_port": portband.MustPort(t), "count": 1}
 	configuration.Value, err = json.Marshal(config)
 	Expect(err).NotTo(HaveOccurred())
 	configuration.Actor = "fixture"

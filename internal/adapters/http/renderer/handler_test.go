@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -36,6 +35,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	_ "modernc.org/sqlite"
 )
 
@@ -178,10 +178,7 @@ func newFixture() *fixture {
 	}
 	Expect(json.Unmarshal(finished.Result, &published)).To(Succeed())
 	f.document, f.version = published.Document, published.Version
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	Expect(err).NotTo(HaveOccurred())
-	port := listener.Addr().(*net.TCPAddr).Port
-	Expect(listener.Close()).To(Succeed())
+	port := portband.MustPort(GinkgoT())
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		config, err := tx.Configuration()
 		if err != nil {
@@ -863,11 +860,18 @@ var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser
 	Expect(err).NotTo(HaveOccurred())
 
 	// Shift renderer_pool away from the version's sticky local port and map that sticky upstream to a private HTTPS renderer origin.
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	Expect(err).NotTo(HaveOccurred())
-	shiftedPoolPort := listener.Addr().(*net.TCPAddr).Port
-	Expect(listener.Close()).To(Succeed())
 	upstreamOrigin := dLocal.Origin
+	upstreamParsed, err := url.Parse(upstreamOrigin)
+	Expect(err).NotTo(HaveOccurred())
+	var excludedPorts []int
+	if pStr := upstreamParsed.Port(); pStr != "" {
+		var p int
+		_, _ = fmt.Sscanf(pStr, "%d", &p)
+		if p > 0 {
+			excludedPorts = append(excludedPorts, p)
+		}
+	}
+	shiftedPoolPort := portband.MustPort(GinkgoT(), excludedPorts...)
 	remoteParent := "https://Node.Tailnet.ts.net:443"
 	remoteRenderer := "https://Node.Tailnet.ts.net:09291"
 

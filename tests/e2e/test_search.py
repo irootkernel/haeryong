@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 from pathlib import Path
 import subprocess
 import time
@@ -11,7 +12,7 @@ import urllib.parse
 
 import pytest
 
-from .harness import digest
+from .harness import digest, write_json
 from .test_search_jobs import derived_jobs
 
 pytestmark = pytest.mark.e2e
@@ -120,7 +121,7 @@ def test_search_SC02_maximum_expanded_boundary_through_public_service(product, o
 
 
 
-def test_search_SC16_independent_large_unique_boundaries_and_terminal_tail(product, owner, tmp_path, record_testsuite_property):
+def test_search_SC16_independent_large_unique_boundaries_and_terminal_tail(product, owner, tmp_path):
     generator = Path(__file__).parents[1] / "fixtures" / "search-large" / "generate.py"
     spec = importlib.util.spec_from_file_location("search_large", generator)
     module = importlib.util.module_from_spec(spec)
@@ -140,7 +141,9 @@ def test_search_SC16_independent_large_unique_boundaries_and_terminal_tail(produ
         assert result["index"]["state"] == "complete"
     status, payload, _ = product.request("GET", f"/api/v1/versions/{version}/file?path=large.html", client=owner, raw=True)
     assert status == 200 and hashlib.sha256(payload).hexdigest() == identity["sha256"]
-    record_testsuite_property("SC16", json.dumps(identity | {"index_and_import_seconds": time.monotonic() - started}))
+    sc16_report = identity | {"index_and_import_seconds": time.monotonic() - started}
+    if path := os.environ.get("HAERYONG_SC16_REPORT"):
+        write_json(path, sc16_report)
 
 
 def percentiles(values):

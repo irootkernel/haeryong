@@ -12,7 +12,6 @@ import (
 	query "haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -27,6 +26,7 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 type generationDriver struct {
@@ -349,13 +349,9 @@ var _ = It("GGEN21 generated publication and saved continuation retain a UUID wh
 	for _, resumed := range []bool{false, true} {
 		func() {
 			f := newFixture(GinkgoT())
-			// Use the existing renderer HTTP fixture pattern: a test-local single-port
-			// pool selected by an actual loopback :0 probe, never the owner's 9281 pool.
-			// Close-to-bind races remain real bind failures; no fallback or retry hides them.
-			probe, e := net.Listen("tcp", "127.0.0.1:0")
-			Expect(e).NotTo(HaveOccurred())
-			port := probe.Addr().(*net.TCPAddr).Port
-			Expect(probe.Close()).To(Succeed())
+			// Use a test-local single-port pool allocated from this worker's disjoint
+			// port band, never the owner's default 9281 pool.
+			port := portband.MustPort(GinkgoT())
 			Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 				configuration, e := tx.Configuration()
 				if e != nil {

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 type apiErrorEnvelope struct {
@@ -146,10 +146,7 @@ var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("persistenc
 	Expect(directRec.Body.Len()).To(BeZero())
 
 	// 3. NewDrafts(core, preview) serves the complete non-AI draft lifecycle (including isolated render-sessions) while failing AI routes closed.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	Expect(err).NotTo(HaveOccurred())
-	renderPort := ln.Addr().(*net.TCPAddr).Port
-	Expect(ln.Close()).To(Succeed())
+	renderPort := portband.MustPort(t)
 	Expect(f.store.Write(context.Background(), func(tx appstorage.WriteTx) error {
 		cfg, err := tx.Configuration()
 		if err != nil {
@@ -168,6 +165,7 @@ var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("persistenc
 	})).To(Succeed())
 
 	var renderCore *render.Service
+	var err error
 	renderCore, err = render.New(f.store, f.auth, f.store, render.Options{
 		AppStateDir: t.TempDir(),
 		Lease:       time.Minute,

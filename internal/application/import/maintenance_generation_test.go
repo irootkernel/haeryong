@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -25,6 +24,7 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	"haeryong.local/haeryong/skills"
 )
 
@@ -282,10 +282,7 @@ var _ = It("T806PREVIEW01 unpublished multi-page candidate uses isolated permane
 		Expect(string(body)).To(ContainSubstring("assets/app.js"))
 		return e
 	})).To(Succeed())
-	probe, e := net.Listen("tcp", "127.0.0.1:0")
-	Expect(e).NotTo(HaveOccurred())
-	port := probe.Addr().(*net.TCPAddr).Port
-	Expect(probe.Close()).To(Succeed())
+	port := portband.MustPort(GinkgoT())
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		cfg, e := tx.Configuration()
 		if e != nil {

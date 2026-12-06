@@ -81,7 +81,7 @@ var _ = It("GCLI05 draft CLI retains whole replacement, exact validators and phy
 	Expect(os.WriteFile(filepath.Join(tree, "attachment.bin"), []byte{0, 255, 1, 3}, 0600)).To(Succeed())
 	Expect(os.Symlink("nested/next.html", filepath.Join(tree, "alias.html"))).To(Succeed())
 	key, _ := service.NewID()
-	cliTimeout(t, 25*time.Second, 0, append([]string{"drafts", "replace", id, "--input", tree, "--operation-id", key}, flags...)...)
+	cliTimeout(t, 45*time.Second, 0, append([]string{"drafts", "replace", id, "--input", tree, "--operation-id", key}, flags...)...)
 	Expect(dropped.Load()).To(BeTrue())
 	var after importer.DraftView
 	_, e = api.JSON(ctx, "GET", "/api/v1/drafts/"+id, "", nil, &after)

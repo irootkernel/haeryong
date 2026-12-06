@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import re
 import shutil
 import signal
 import socket
@@ -19,15 +20,143 @@ import urllib.parse
 import uuid
 import weakref
 
+VALID_PORT_BAND_OFFSETS = (0, 4000, 8000)
+MAX_PARALLEL_WORKERS = 4
+PYTHON_PORT_BAND_BASE = 20000
+PORT_BAND_STRIDE = 1000
+EPHEMERAL_FLOOR = 49152
+
+_port_lock = threading.Lock()
+_port_cursors = {}
+
 
 def operation():
     return str(uuid.uuid4())
 
 
-def port():
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        return listener.getsockname()[1]
+def port_band_offset(raw=None):
+    if raw is None:
+        raw = os.environ.get("HAERYONG_TEST_PORT_BAND_OFFSET", "")
+    if raw == "":
+        return 0
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]+", raw):
+        raise ValueError(f"Invalid HAERYONG_TEST_PORT_BAND_OFFSET={raw!r}; expected one of {VALID_PORT_BAND_OFFSETS}")
+    value = int(raw)
+    if value not in VALID_PORT_BAND_OFFSETS:
+        raise ValueError(f"Invalid HAERYONG_TEST_PORT_BAND_OFFSET={value}; expected one of {VALID_PORT_BAND_OFFSETS}")
+    return value
+
+
+def worker_index(raw=None, count_raw=None):
+    if count_raw is None:
+        count_raw = os.environ.get("PYTEST_XDIST_WORKER_COUNT", "")
+    if count_raw != "":
+        if not isinstance(count_raw, str) or not re.fullmatch(r"[0-9]+", count_raw):
+            raise ValueError(f"Invalid PYTEST_XDIST_WORKER_COUNT={count_raw!r}")
+        count = int(count_raw)
+        if count < 1 or count > MAX_PARALLEL_WORKERS:
+            raise ValueError(f"PYTEST_XDIST_WORKER_COUNT={count} exceeds max parallel workers {MAX_PARALLEL_WORKERS}")
+    if raw is None:
+        raw = os.environ.get("PYTEST_XDIST_WORKER", "")
+    if raw in ("", "master"):
+        return 0
+    match = re.fullmatch(r"gw([0-9]+)", raw) if isinstance(raw, str) else None
+    if not match:
+        raise ValueError(f"Invalid PYTEST_XDIST_WORKER={raw!r}")
+    idx = int(match.group(1))
+    if idx >= MAX_PARALLEL_WORKERS:
+        raise ValueError(f"Worker index {idx} ({raw}) exceeds max parallel workers {MAX_PARALLEL_WORKERS}")
+    return idx
+
+
+def worker_port_band(offset=None, worker=None, worker_count=None):
+    off = port_band_offset() if offset is None else port_band_offset(str(offset))
+    w = worker_index() if (worker is None and worker_count is None) else worker_index(
+        "" if worker is None else worker,
+        "" if worker_count is None else str(worker_count),
+    )
+    start = PYTHON_PORT_BAND_BASE + off + w * PORT_BAND_STRIDE
+    end = start + PORT_BAND_STRIDE
+    if end > EPHEMERAL_FLOOR:
+        raise ValueError(f"Worker port band [{start}, {end}) reaches ephemeral floor {EPHEMERAL_FLOOR}")
+    return start, end
+
+
+def _probe_contiguous(base, count, excluded):
+    sockets = []
+    try:
+        for i in range(count):
+            candidate = base + i
+            if candidate in excluded:
+                return False
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            try:
+                sock.bind(("127.0.0.1", candidate))
+            except OSError:
+                sock.close()
+                return False
+            sockets.append(sock)
+        return True
+    finally:
+        for sock in sockets:
+            sock.close()
+
+
+def port_range(count=8, *, exclude=()):
+    if type(count) is not int or count < 1 or count > PORT_BAND_STRIDE:
+        raise ValueError(f"Invalid port_range count={count!r}; expected 1..{PORT_BAND_STRIDE}")
+    start, end = worker_port_band()
+    excluded = set(exclude)
+    max_slots = PORT_BAND_STRIDE - count + 1
+    key = (start, end)
+    with _port_lock:
+        cursor = _port_cursors.get(key, 0) % max_slots
+        for attempt in range(max_slots):
+            slot = (cursor + attempt) % max_slots
+            candidate = start + slot
+            if _probe_contiguous(candidate, count, excluded):
+                _port_cursors[key] = (slot + count) % PORT_BAND_STRIDE
+                return candidate
+    raise RuntimeError(f"No bindable contiguous {count}-port slice available in worker band [{start}, {end})")
+
+
+def port(*, exclude=()):
+    return port_range(1, exclude=exclude)
+
+
+def ensure_shared_artifact(shared_dir, name, builder):
+    """Build a shared test artifact once across xdist workers via FileLock + atomic rename + .ready."""
+    shared_dir = Path(shared_dir)
+    shared_dir.mkdir(parents=True, exist_ok=True)
+    target = shared_dir / name
+    ready = shared_dir / f"{name}.ready"
+    if ready.is_file() and target.exists():
+        return target
+    lock_path = shared_dir / f"{name}.lock"
+    from filelock import FileLock
+
+    with FileLock(str(lock_path)):
+        if ready.is_file() and target.exists():
+            return target
+        staging = shared_dir / f".{name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
+        try:
+            builder(staging, target)
+            if target.exists():
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                else:
+                    target.unlink()
+            os.replace(staging, target)
+            ready_tmp = shared_dir / f".{name}.ready.tmp.{os.getpid()}.{uuid.uuid4().hex}"
+            ready_tmp.write_text("ready\n", encoding="utf-8")
+            os.replace(ready_tmp, ready)
+        except BaseException:
+            if staging.is_dir() and not staging.is_symlink():
+                shutil.rmtree(staging, ignore_errors=True)
+            elif staging.exists():
+                staging.unlink(missing_ok=True)
+            raise
+    return target
 
 
 def write_json(path, value):
@@ -481,7 +610,8 @@ class Task09ControlledRunner:
         self.root.mkdir(parents=True, exist_ok=True)
         os.chmod(self.root, 0o700)
         self.repo_root = Path(repo_root).resolve() if repo_root else Path(__file__).resolve().parents[2]
-        self.runner_binary = self.root / "haeryong-task09-controlled.test"
+        self.shared_bin_dir = Path(cli_binary).resolve().parent
+        self.runner_binary = self.shared_bin_dir / "haeryong-task09-controlled.test"
         self.run_dir, scratch = socket_safe_root(self.root / "controlled-run", "profile")
         self._run_scratch = weakref.finalize(self, shutil.rmtree, scratch) if scratch is not None else None
         self.process = None
@@ -491,18 +621,20 @@ class Task09ControlledRunner:
         self.instances = []
 
     def build(self):
-        if self.runner_binary.exists():
-            return self.runner_binary
         env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly"}
-        subprocess.run(
-            ["go", "test", "-c", "-tags", "haeryong_controlled_ui,haeryong_test_state", "-o", str(self.runner_binary), "./cmd/haeryong"],
-            cwd=str(self.repo_root),
-            env=env,
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+
+        def compile_runner(staging, _target):
+            subprocess.run(
+                ["go", "test", "-c", "-tags", "haeryong_controlled_ui,haeryong_test_state", "-o", str(staging), "./cmd/haeryong"],
+                cwd=str(self.repo_root),
+                env=env,
+                check=True,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+
+        self.runner_binary = ensure_shared_artifact(self.shared_bin_dir, "haeryong-task09-controlled.test", compile_runner)
         return self.runner_binary
 
     def start(self, mode="fresh", timeout=30):

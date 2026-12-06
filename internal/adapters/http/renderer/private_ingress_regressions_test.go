@@ -24,6 +24,7 @@ import (
 	"haeryong.local/haeryong/internal/application/render"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 func privateNetwork(f *fixture, change func(map[string]any)) error {
@@ -151,10 +152,15 @@ var _ = It("stops private byte streaming at the next guarded write after route r
 		DeferCleanup(func() { Expect(core.Shutdown()).To(Succeed()) })
 		local := f.open()
 		const parent, remote = "https://node.private:9443", "https://node.private:9491"
-		pool := 9401
-		if strings.HasSuffix(local.Origin, ":9401") {
-			pool = 9402
+		var excluded []int
+		if parsed, pErr := url.Parse(local.Origin); pErr == nil && parsed.Port() != "" {
+			var p int
+			_, _ = fmt.Sscanf(parsed.Port(), "%d", &p)
+			if p > 0 {
+				excluded = append(excluded, p)
+			}
 		}
+		pool := portband.MustPort(GinkgoT(), excluded...)
 		Expect(privateNetwork(f, func(network map[string]any) {
 			network["renderer_pool"] = map[string]any{"base_port": pool, "count": 1}
 			network["remote_enabled"] = true

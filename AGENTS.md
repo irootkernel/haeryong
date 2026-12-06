@@ -893,15 +893,18 @@ Gul installation, service startup, a network or proxy change and a release each
 need their own scoped authorization. Gul's repository owns its implementation,
 its schedule and the shared specification.
 
-## EPIC-016 test pyramid restructuring (planned)
+## EPIC-016 test pyramid restructuring (`in_progress`)
 
 The [2026-12-05 owner amendment](docs/decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate)
-registers [EPIC-016](docs/epics/EPIC-016.md) with eight planned Tasks after
-completed EPIC-014 and ahead of planned EPIC-012 and EPIC-015
+registers [EPIC-016](docs/epics/EPIC-016.md) with eight Tasks after completed
+EPIC-014 and ahead of planned EPIC-012 and EPIC-015
 (`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`). Its
 [execution dossier](docs/todo/TODO-EPIC-016-test-pyramid.md) links the member
 Tasks, six-round independent plan-review resolutions, three-tier structural
-guard contract, and cross-task boundaries. Registration is planning only: no
-member has started, no test runner, `Makefile` stage, `requirements-test.txt`
-dependency, or `TESTING.md` contract changes until the implementing Tasks
-deliver, and AI stays off by default.
+guard contract, and cross-task boundaries. `TASK-016-01` (baseline audit ledger)
+and `TASK-016-02` (`nomination.go` optimization, Go/Python worker port-band
+isolation, `SynchronizedBeforeSuite`, parallel `ginkgo --procs=N` and E2E
+`pytest-xdist` with `pytest-xdist` + `filelock`, `write_json` reports, bounded
+`localcontrol/copies.go` deadline alignment, and synchronized `TESTING.md`)
+carry delivered member changes under `TASK-016-02` completion, while
+`TASK-016-03` through `TASK-016-08` remain planned and AI stays off by default.

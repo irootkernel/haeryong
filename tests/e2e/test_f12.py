@@ -31,7 +31,7 @@ def assert_download(root, expected):
     assert (root / "represented-empty").is_dir()
 
 
-def test_canonical_f12_response_loss_resume_cursor_range_download_and_restart(product, owner, canonical_f12, tmp_path, request, record_testsuite_property):
+def test_canonical_f12_response_loss_resume_cursor_range_download_and_restart(product, owner, canonical_f12, tmp_path, request):
     started = time.monotonic()
     deadline = started + 1800
     source = tmp_path / "large-result.zip"
@@ -132,12 +132,17 @@ def test_canonical_f12_response_loss_resume_cursor_range_download_and_restart(pr
         transfer_elapsed = time.monotonic() - started
         # The original transfer must finish within its 1800-second hang guard. Index
         # observation has its own guard and does not extend that transfer deadline.
-        record_testsuite_property("SC20", json.dumps(search_probe.finish(1200)))
+        sc20_report = search_probe.finish(1200)
+        if path := os.environ.get("HAERYONG_SC20_REPORT"):
+            write_json(path, sc20_report)
         reference_started = time.monotonic()
         reference_job = reference_ready(product, owner, version)
-        record_testsuite_property("RF07-F12", json.dumps({
+        rf07_report = {
             "elapsed_after_search_seconds": time.monotonic() - reference_started,
-            "progress": reference_job["result"], "same_production_backfill_processor": True}))
+            "progress": reference_job["result"], "same_production_backfill_processor": True,
+        }
+        if path := os.environ.get("HAERYONG_RF07_F12_REPORT"):
+            write_json(path, rf07_report)
     report = {"fixture": "Canonical F12 through actual CLI/daemon/public API", "archive_bytes": canonical_f12["archive_bytes"],
               "archive_sha256": archive_hash, "expanded_bytes": canonical_f12["expanded_bytes"],
               "files": expected, "represented_entries": len(entries), "elapsed_seconds": transfer_elapsed,

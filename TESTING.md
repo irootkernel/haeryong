@@ -137,9 +137,12 @@ not `make test-int` alone.
 Recovery/storage consumer specs use `unit`; a `persistence` filter does not cover
 them. Required final gates retain complete registered layers.
 
-Go leaf execution is `go tool ginkgo --race --fail-on-empty --fail-on-pending
---no-color --timeout=<budget> --label-filter=<layer> --json-report=<private-report>
-<packages>` using only packages containing that layer. The budget is `1000s` for
+Go leaf execution is `go tool ginkgo --race --procs=<N> --fail-on-empty
+--fail-on-pending --no-color --timeout=<budget> --label-filter=<layer>
+--output-dir=<work> --json-report=<private-report> <packages>` using only
+packages containing that layer, where `N = max(1, min(4, os.cpu_count() or 1))`
+is capped at `4` and recorded as `parallel_workers` alongside `port_band_offset`
+in each stage's `environment.json`. The budget is `1000s` for
 unit and integration and `8400s` for the additional persistence gate. Ginkgo uses
 one deadline for compilation and the complete selected package list, not that
 budget per package. The persistence bound rounds about three times the slowest
@@ -170,11 +173,26 @@ never an acceptance criterion.
 
 Python leaf execution is `python3 -B -m pytest -x --strict-config --strict-markers
 -W error --haeryong-progress <private-milestones> --basetemp <new-private-path>
---junitxml=<private-report> <suite-paths>`, with per-layer hang-guard budgets in
-`tests/run_checks.py` of `1800s` for `pytest-unit` and `pytest-integration` and
-`10800s` for `pytest-e2e` (raised from `5400s` under the `3×` slowest-passing-duration
-hang-guard policy as the E2E suite grew to 124 cases with the offline AI-OFF
-viewer suite).
+--junitxml=<private-report> <suite-paths>`, with `pytest-e2e` additionally
+enabling bounded work-stealing parallelism via `-p xdist -n <N> --dist worksteal`
+(`N = max(1, min(4, os.cpu_count() or 1))`, keeping `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`;
+`pytest-unit` and `pytest-integration`/`tests/contracts` remain serial). Under
+xdist, the root `conftest.py` controller aggregates progress milestones and
+required-stage completion across all workers while workers never open
+`--haeryong-progress`, and `tests/e2e/conftest.py` (with `harness.py`, `test_cockpit.py`) shares
+single-compiled `-race` binaries (`haeryong`, `f12`, cockpit renderer binary),
+the `go test -c` controlled runner binary, and `canonical_f12` under
+`tmp_path_factory.getbasetemp().parent / "haeryong-shared"` when running under
+xdist (`PYTEST_XDIST_WORKER` set; `getbasetemp() / "haeryong-shared"` for
+standalone non-xdist runs) via lazy-imported `filelock` + atomic rename +
+`.ready` sentinels without requiring the `worker_id` fixture (so standalone
+non-xdist `pytest --junitxml=...` runs with zero warnings, and manual browser
+drivers importing `tests/e2e/harness.py` without calling `ensure_shared_artifact`
+need no `filelock` dependency).
+Per-layer hang-guard budgets in `tests/run_checks.py` are `1800s` for `pytest-unit`
+and `pytest-integration` and `10800s` for `pytest-e2e` (raised from `5400s` under
+the `3×` slowest-passing-duration hang-guard policy as the E2E suite grew to 124
+cases with the offline AI-OFF viewer suite).
 Ambient `PYTEST_ADDOPTS` must be unset; it cannot replace a required run with
 collection-only or partial-selection behavior. The unit path is `tests/unit`; integration selects `tests/contracts` and the
 documentation-validator regression file; E2E selects `tests/e2e`. Each selected
@@ -191,7 +209,7 @@ strictly offline with zero live Codex calls.
 | Language/layer | Framework and dependency authority | Runner |
 | --- | --- | --- |
 | Go unit/integration/additional persistence | Ginkgo v2.33.0 and Gomega v1.43.1 pinned in root `go.mod` and `go.sum`; the Ginkgo CLI is a module-managed Go tool. Native `testing.T` remains only for suite bootstrap and the existing subprocess fixture dispatcher, not a second scenario runner. The separately selected controlled UI launcher has the narrow exception below. | Ginkgo CLI above; native Gomega assertions and Ginkgo specs |
-| Python unit/integration/E2E | `pytest>=9.1.1` and existing `PyYAML>=6.0.3` in `requirements-test.txt`; strict root `pytest.ini`; no Python lockfile or upper framework bound is introduced. | Native pytest collection, fixtures and assertions |
+| Python unit/integration/E2E | `pytest>=9.1.1`, `PyYAML>=6.0.3`, `pytest-xdist>=3.6.0` and `filelock>=3.16.0` in `requirements-test.txt`; strict root `pytest.ini`; no Python lockfile or upper framework bound is introduced. | Native pytest collection, fixtures and assertions (`-p xdist` for `e2e` only) |
 
 The layer inspector additionally permits only
 `cmd/haeryong/controlled_ui_launcher_test.go` with the exact build constraint
@@ -248,9 +266,22 @@ availability does not establish extraction correctness or remote CI execution.
 - Setup/seed: public `init`, normal migrations, public pairing creation and
   protected CLI approval create synthetic owner sessions. Public import/config
   commands create the scenario state. No production dataset is copied.
-- Ports and network: ephemeral loopback ports only, including disposable fault
-  proxies; no container, cloud resource, live provider or paid request. Network
-  configuration tests affect only their own disposable product profile.
+- Ports and network: worker-exclusive loopback port bands (`Python 20000 + offset + w*1000`
+  for `0 <= w < 4`, `Go 34000 + offset + (proc-1)*1000` for `1 <= proc <= 4`),
+  validated against `HAERYONG_TEST_PORT_BAND_OFFSET` in the closed set
+  `{0, 4000, 8000}` (default `0`; invalid offsets or worker counts `> 4` fail
+  immediately), covering single ports and contiguous 8-port renderer pool slices
+  while preserving restart port continuity and unchanged production `--port`
+  validation (`1024..65535`). Both worker bands (`20000..31999` and
+  `34000..45999`) sit strictly below macOS ephemeral port `49152` (so disposable
+  fault proxies and occupied-port fixtures holding `127.0.0.1:0` sockets are
+  strictly disjoint from worker bands on macOS; on Linux, where the default
+  ephemeral range begins at `32768`, worker allocators probe `net.Listen` /
+  `socket.bind` before returning ports inside `[34000, 46000)`). No container,
+  cloud resource, live provider or paid
+  request. Network configuration tests affect only their own disposable product
+  profile. Single-gate qualification remains one stage at a time; concurrent
+  invocations must select distinct offsets from `{0, 4000, 8000}`.
 - Credentials: no external credential environment variables are required.
   Synthetic session credentials are private test files and are redacted from
   fixture representations. Private raw logs/databases are not CI upload inputs.
@@ -271,11 +302,17 @@ completed call for every selected pytest item, rather than only collection.
 `$(PYTHON) -B tests/run_checks.py new-run` for this repository/user. Without it,
 each leaf creates its own unique root. On hosts with a mounted writable
 `/Volumes/RootKernel`, scratch uses that volume's `tmp`; otherwise it uses the
-normal system temporary parent. `TMPDIR`, `HAERYONG_DOCS_TEST_TMP_ROOT`,
-`HAERYONG_CONTRACT_REPORT`, `HAERYONG_TASK005_WORKLOAD_REPORT`,
-`HAERYONG_TASK004_WORKLOAD_REPORT`, `HAERYONG_TASK004_CROSSVOLUME_REPORT`,
-`HAERYONG_TASK006_CRASH_REPORT` and `HAERYONG_TASK006_REAL_INPUT_REPORT` are
-test-owned artifact locations, never credential values.
+normal system temporary parent. `TMPDIR` and `HAERYONG_DOCS_TEST_TMP_ROOT` are
+private test-owned scratch directories. Test-owned report artifacts (never
+credential values) are configured via `HAERYONG_CONTRACT_REPORT` (`pytest`
+`.open("x")` `O_EXCL` JSON), `HAERYONG_TASK004_CROSSVOLUME_REPORT` (Go `O_EXCL`
+JSON), `HAERYONG_TASK006_REAL_INPUT_REPORT` (Go `os.WriteFile` `0600` JSON),
+`HAERYONG_TASK006_CRASH_REPORT` (`O_APPEND` JSONL), and Python E2E `write_json`
+(`O_EXCL`, `0600`) reports `HAERYONG_TASK005_WORKLOAD_REPORT`,
+`HAERYONG_TASK004_WORKLOAD_REPORT`, `HAERYONG_SC20_REPORT`,
+`HAERYONG_RF07_F12_REPORT`, and `HAERYONG_SC16_REPORT`.
+`HAERYONG_TEST_PORT_BAND_OFFSET` selects the closed-set port-band offset
+(`0`, `4000`, or `8000`) for parallel worker isolation.
 
 Required toolchain/cache/compiler/port/mount-input failures fail the gate. The
 actual cross-filesystem regression cannot silently skip when its required input
@@ -285,10 +322,16 @@ execution authorization separate from approval of setup files.
 ## Language Diagnostics
 
 Use the exact root Go version with `GOTOOLCHAIN=local`, `GOPROXY=off`,
-`GOSUMDB=off` and readonly modules. Applicable native suites use race detection;
+`GOSUMDB=off` and readonly modules. Canonical Go suites execute via `go tool
+ginkgo --race --procs=N` (assigning disjoint `GinkgoParallelProcess` indices
+`1..N` capped at `4`, while unorchestrated `go test ./...` runs packages in
+parallel at `proc=1` and should use `-p 1` or canonical `ginkgo` to avoid
+cross-package portband probing overlap; `tests/run_checks.py` accepts `null`
+unlabeled parent entries in Ginkgo `--procs` `ContainerHierarchyLabels`);
 prepare uses vet and production dependency checks. Python uses strict config,
-markers, warnings and bounded child-process/readiness waits; no parallel pytest
-plugin or automatically loaded external plugin is required.
+markers, warnings (`-W error`) and bounded child-process/readiness waits;
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` stays enforced, with `pytest-xdist` enabled
+explicitly via `-p xdist -n N --dist worksteal` only for `pytest-e2e`.
 
 The current complete native headless gate targets macOS/Linux ARM64 with a C
 compiler. Darwin/Linux AMD64 builds establish compilation only. A macOS pass

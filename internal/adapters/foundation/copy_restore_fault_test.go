@@ -15,6 +15,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,7 +146,7 @@ var _ = It("T-014-02-08 Copies protected restore resumes each durable switch bou
 		// Exercise the real normal-startup path, not just its marker predicate.
 		startupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		ready := false
-		refusal := (service.Runner{Selection: selection, Port: service.DefaultPort, Storage: New(nil), Endpoint: &localcontrol.HTTP{}}).Run(startupCtx, func(service.Identity) { ready = true })
+		refusal := (service.Runner{Selection: selection, Port: portband.MustPort(GinkgoT()), Storage: New(nil), Endpoint: &localcontrol.HTTP{}}).Run(startupCtx, func(service.Identity) { ready = true })
 		cancel()
 		Expect(refusal).To(HaveOccurred())
 		Expect(ready).To(BeFalse())

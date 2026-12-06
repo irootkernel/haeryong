@@ -135,6 +135,9 @@ def test_exact_go_toolchain_reaches_every_leaf_and_nested_child(tmp_path, monkey
     selected = json.loads((work / stage / 'environment.json').read_text())['go_toolchain']
     assert selected['version'] == 'go1.27.1' and selected['origin'] == 'module-cache'
     assert selected['go'] == str(exact / 'bin/go')
+    env_doc = json.loads((work / stage / 'environment.json').read_text())
+    assert 1 <= env_doc['parallel_workers'] <= 4
+    assert env_doc['port_band_offset'] == 0
 
 STAGES = ["prepare", "unit", "integration", "persistence", "e2e"]
 
@@ -418,10 +421,16 @@ def test_native_argv_preserves_defaults_and_opt_in(tmp_path,monkeypatch,keep):
             (directory / name).write_text(json.dumps([{'SuitePath':'./fixture','SuiteSucceeded':True,'SpecReports':[{'LeafNodeLabels':['unit'],'State':'passed'}]}]))
     monkeypatch.setattr(r,'command',command);monkeypatch.setattr(r,'go_packages',lambda _:['./fixture'])
     r.go_suite('unit',tmp_path,{},keep);r.pytest_suite('unit',['tests/unit'],tmp_path,{},keep)
+    r.pytest_suite('integration',['tests/contracts'],tmp_path,{},keep)
+    r.pytest_suite('e2e',['tests/e2e'],tmp_path,{},keep)
     assert ('--keep-going' in calls[0])==keep
+    assert f'--procs={r.parallel_workers()}' in calls[0]
     assert f'--output-dir={tmp_path}' in calls[0]
     assert '--json-report=go-unit.json' in calls[0]
-    assert ('-x' in calls[1])==(not keep)
+    assert ('-x' in calls[1])==(not keep) and 'xdist' not in calls[1]
+    assert ('-x' in calls[2])==(not keep) and 'xdist' not in calls[2]
+    assert ('-x' in calls[3])==(not keep)
+    assert ['-p', 'xdist', '-n', str(r.parallel_workers()), '--dist', 'worksteal'] == calls[3][calls[3].index('-p'):calls[3].index('-p')+6]
 
 
 @pytest.mark.parametrize('sig',[15,2])
@@ -925,3 +934,256 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
     else:
         with pytest.raises(RuntimeError):
             r.validate_layers()
+
+
+def test_parallel_workers_cap_and_port_band_offset_validation(monkeypatch):
+    from tests import run_checks as r
+    from tests.e2e import harness
+
+    for cpus, want in [(None, 1), (1, 1), (2, 2), (4, 4), (8, 4), (32, 4)]:
+        monkeypatch.setattr(r.os, "cpu_count", lambda c=cpus: c)
+        assert r.parallel_workers() == want
+
+    for raw, want in [("", 0), ("0", 0), ("4000", 4000), ("8000", 8000)]:
+        assert r.port_band_offset({"HAERYONG_TEST_PORT_BAND_OFFSET": raw}) == want
+        assert harness.port_band_offset(raw) == want
+    assert r.port_band_offset({}) == 0
+
+    for bad in ["-4000", "1", "1000", "2000", "12000", "abc", " 0", "4000 "]:
+        with pytest.raises(RuntimeError, match="HAERYONG_TEST_PORT_BAND_OFFSET"):
+            r.port_band_offset({"HAERYONG_TEST_PORT_BAND_OFFSET": bad})
+        with pytest.raises(ValueError, match="HAERYONG_TEST_PORT_BAND_OFFSET"):
+            harness.port_band_offset(bad)
+
+    seen = set()
+    for off in (0, 4000, 8000):
+        for w in range(4):
+            start, end = harness.worker_port_band(offset=off, worker=f"gw{w}", worker_count=4)
+            assert start == 20000 + off + w * 1000
+            assert end == start + 1000 and end < 49152
+            band = set(range(start, end))
+            assert not (seen & band)
+            seen |= band
+    assert harness.worker_port_band(offset=0, worker="master") == (20000, 21000)
+
+    for bad_worker, bad_count in [("gw4", "5"), ("gw0", "5"), ("gw0", "0"), ("gw", ""), ("worker0", ""), ("gw-1", "")]:
+        with pytest.raises(ValueError):
+            harness.worker_index(bad_worker, bad_count)
+
+    monkeypatch.delenv("HAERYONG_TEST_PORT_BAND_OFFSET", raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
+    monkeypatch.delenv("PYTEST_XDIST_WORKER_COUNT", raising=False)
+    p1 = harness.port()
+    assert 20000 <= p1 < 21000
+    base = harness.port_range(8, exclude=(p1,))
+    assert 20000 <= base and base + 8 <= 21000 and p1 not in range(base, base + 8)
+    with pytest.raises(ValueError):
+        harness.port_range(0)
+    with pytest.raises(ValueError):
+        harness.port_range(1001)
+
+
+def test_run_checks_wires_sc20_rf07_and_sc16_report_paths(tmp_path, monkeypatch):
+    from tests import run_checks as r
+
+    _, _, _ = prepared_go_fixture(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "go.mod").write_text("module fixture\n\ngo 1.27.1\n")
+    work = tmp_path / "run"
+    work.mkdir(mode=0o700)
+    monkeypatch.setattr(r, "ROOT", root)
+    monkeypatch.setattr(r, "run_root", lambda: work)
+    monkeypatch.setattr(sys, "argv", ["run_checks.py", "e2e"])
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setenv("HAERYONG_TEST_PORT_BAND_OFFSET", "4000")
+    monkeypatch.setattr(r.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
+    captured = {}
+
+    def fake_pytest(layer, paths, stage_work, env, keep):
+        captured["layer"] = layer
+        captured["env"] = dict(env)
+        captured["work"] = stage_work
+
+    monkeypatch.setattr(r, "pytest_suite", fake_pytest)
+    assert r.main() == 0
+    assert captured["layer"] == "e2e"
+    assert captured["env"]["HAERYONG_TEST_PORT_BAND_OFFSET"] == "4000"
+    assert captured["env"]["HAERYONG_SC20_REPORT"] == str(captured["work"] / "sc20.json")
+    assert captured["env"]["HAERYONG_RF07_F12_REPORT"] == str(captured["work"] / "rf07-f12.json")
+    assert captured["env"]["HAERYONG_SC16_REPORT"] == str(captured["work"] / "sc16.json")
+
+
+def test_xdist_controller_aggregates_progress_rejects_skips_and_passes_standalone(tmp_path):
+    root = Path(__file__).resolve().parents[2]
+    for name in ("conftest.py", "pytest.ini"):
+        (tmp_path / name).write_bytes((root / name).read_bytes())
+
+    # 1. Passing xdist run under PYTEST_DISABLE_PLUGIN_AUTOLOAD=1, -W error, --junitxml, and --haeryong-progress.
+    (tmp_path / "test_xdist_ok.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.e2e\n"
+        "@pytest.mark.parametrize('secret', ['PRIVATE_XDIST_PARAM'])\n"
+        "def test_a(secret): assert secret\n"
+        "def test_b(): assert True\n"
+        "def test_c(): assert True\n"
+    )
+    progress_ok = tmp_path / "xdist-ok.progress.log"
+    junit_ok = tmp_path / "xdist-ok.xml"
+    env = os.environ | {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "HAERYONG_REQUIRED_TEST_STAGE": "e2e"}
+    env.pop("PYTEST_ADDOPTS", None)
+    ok = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-p", "xdist", "-n", "2", "--dist", "worksteal",
+         "--strict-config", "--strict-markers", "-W", "error",
+         "--haeryong-progress", str(progress_ok), f"--junitxml={junit_ok}", "test_xdist_ok.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert ok.returncode == 0, ok.stdout + ok.stderr
+    lines = progress_ok.read_text().splitlines()
+    assert lines[0] == "PYTEST collected 3 tests"
+    assert len([line for line in lines if "] START " in line]) == 3
+    assert len([line for line in lines if "] PASSED " in line]) == 3
+    assert not any("PRIVATE_XDIST_PARAM" in line for line in lines)
+    assert junit_ok.is_file()
+
+    # 2. Standalone non-xdist run with --junitxml and -W error works without worker_id or xunit2 warnings.
+    junit_standalone = tmp_path / "standalone.xml"
+    standalone = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "--strict-config", "--strict-markers", "-W", "error",
+         f"--junitxml={junit_standalone}", "test_xdist_ok.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert standalone.returncode == 0, standalone.stdout + standalone.stderr
+    assert junit_standalone.is_file()
+
+    # 3. Skipped/xfailed/xpassed tests under xdist fail HAERYONG_REQUIRED_TEST_STAGE on the controller.
+    (tmp_path / "test_xdist_bad.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.e2e\n"
+        "def test_ok(): assert True\n"
+        "@pytest.mark.skip(reason='controlled xdist skip')\n"
+        "def test_skipped(): pass\n"
+        "@pytest.mark.xfail(reason='controlled xdist xfail')\n"
+        "def test_xfailed(): assert False\n"
+        "@pytest.mark.xfail(reason='controlled xdist xpass')\n"
+        "def test_xpassed(): assert True\n"
+    )
+    progress_bad = tmp_path / "xdist-bad.progress.log"
+    bad = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-p", "xdist", "-n", "2", "--dist", "worksteal",
+         "--strict-config", "--strict-markers", "-W", "error",
+         "--haeryong-progress", str(progress_bad), "test_xdist_bad.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert bad.returncode == 1, bad.stdout + bad.stderr
+    bad_lines = progress_bad.read_text().splitlines()
+    assert bad_lines[0] == "PYTEST collected 4 tests"
+    assert any("SKIPPED test_xdist_bad.py::test_skipped;" in line for line in bad_lines)
+    assert any("XFAILED test_xdist_bad.py::test_xfailed;" in line for line in bad_lines)
+    assert any("XPASSED test_xdist_bad.py::test_xpassed;" in line for line in bad_lines)
+
+    # 4. Controller executed != expected fails HAERYONG_REQUIRED_TEST_STAGE even with zero skip/xfail/fail stats.
+    (tmp_path / "missing_plugin.py").write_text(
+        "import pytest\n"
+        "@pytest.hookimpl(tryfirst=True)\n"
+        "def pytest_sessionfinish(session, exitstatus):\n"
+        "    tracker = getattr(session.config, '_haeryong_tracker', None)\n"
+        "    if tracker is not None:\n"
+        "        tracker.collected_ids.append('test_xdist_ok.py::test_never_executed')\n",
+        encoding="utf-8",
+    )
+    missing_env = env | {"PYTHONPATH": str(tmp_path)}
+    missing = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-p", "xdist", "-n", "2", "--dist", "worksteal",
+         "-p", "missing_plugin", "--strict-config", "--strict-markers", "-W", "error", "test_xdist_ok.py"],
+        cwd=tmp_path, env=missing_env, capture_output=True, text=True, timeout=60,
+    )
+    assert missing.returncode == 1, missing.stdout + missing.stderr
+    assert "3 passed" in missing.stdout
+
+    # 5. Xdist teardown failure after a passing call still logs FAILED (never PASSED) and exits non-zero.
+    (tmp_path / "test_xdist_teardown.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.e2e\n"
+        "@pytest.fixture\n"
+        "def broken_teardown():\n"
+        "    yield\n"
+        "    raise RuntimeError('controlled xdist teardown failure')\n"
+        "def test_ok_before_teardown(broken_teardown):\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    progress_td = tmp_path / "xdist-teardown.progress.log"
+    td = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "-p", "xdist", "-n", "2", "--dist", "worksteal",
+         "--strict-config", "--strict-markers", "-W", "error",
+         "--haeryong-progress", str(progress_td), "test_xdist_teardown.py"],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60,
+    )
+    assert td.returncode == 1, td.stdout + td.stderr
+    td_lines = progress_td.read_text().splitlines()
+    assert any("FAILED test_xdist_teardown.py::test_ok_before_teardown;" in line for line in td_lines)
+    assert not any("PASSED test_xdist_teardown.py::test_ok_before_teardown;" in line for line in td_lines)
+
+
+def test_ensure_shared_artifact_builds_once_under_concurrency(tmp_path):
+    import threading
+    from tests.e2e.harness import ensure_shared_artifact
+
+    calls = 0
+    calls_lock = threading.Lock()
+    barrier = threading.Barrier(4)
+
+    def builder(staging, _target):
+        nonlocal calls
+        with calls_lock:
+            calls += 1
+        staging.write_text("built-once", encoding="utf-8")
+
+    results = []
+    errors = []
+
+    def worker():
+        try:
+            barrier.wait(timeout=5)
+            path = ensure_shared_artifact(tmp_path / "shared", "artifact-bin", builder)
+            results.append(path.read_text(encoding="utf-8"))
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=15)
+    assert not errors
+    assert calls == 1
+    assert results == ["built-once"] * 4
+    assert (tmp_path / "shared" / "artifact-bin.ready").is_file()
+
+
+def test_ginkgo_procs_null_container_label_entries_are_accepted_while_non_list_rejected(tmp_path, monkeypatch):
+    from tests import run_checks as r
+    import json
+
+    monkeypatch.setattr(r, "go_packages", lambda _: ["./fixture"])
+    valid_report = [{
+        "SuitePath": "./fixture",
+        "SuiteSucceeded": True,
+        "SpecReports": [
+            {"State": "passed", "LeafNodeLabels": ["unit"], "ContainerHierarchyLabels": [None]},
+            {"State": "passed", "LeafNodeLabels": None, "ContainerHierarchyLabels": [None, ["unit"]]},
+        ],
+    }]
+    monkeypatch.setattr(r, "command", lambda args, log, env, **k: (tmp_path / "go-unit.json").write_text(json.dumps(valid_report)))
+    r.go_suite("unit", tmp_path, {})
+
+    invalid_report = [{
+        "SuitePath": "./fixture",
+        "SuiteSucceeded": True,
+        "SpecReports": [{"State": "passed", "LeafNodeLabels": ["unit"], "ContainerHierarchyLabels": [7]}],
+    }]
+    monkeypatch.setattr(r, "command", lambda args, log, env, **k: (tmp_path / "go-unit.json").write_text(json.dumps(invalid_report)))
+    with pytest.raises(r.CheckFailure, match="Required Go container labels are malformed"):
+        r.go_suite("unit", tmp_path, {})

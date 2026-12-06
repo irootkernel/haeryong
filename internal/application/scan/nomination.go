@@ -248,68 +248,185 @@ func toProjectedNominationCard(card domain.MaintenanceNominationCard) domain.Mai
 // encodedJSONTextBytes returns the exact byte count produced when raw JSON text is
 // marshaled into a JSON string literal (including the 2 outer quotes).
 func encodedJSONTextBytes(raw []byte) int {
-	encoded, _ := json.Marshal(string(raw))
-	return len(encoded)
+	return encodedJSONFragmentBytes(raw) + 2
 }
 
+// encodedJSONFragmentBytes returns the exact byte count of raw when escaped inside
+// a Go encoding/json string literal (excluding the 2 outer quotes).
 func encodedJSONFragmentBytes(raw []byte) int {
-	return encodedJSONTextBytes(raw) - 2
+	n := 0
+	for i := 0; i < len(raw); {
+		b := raw[i]
+		if b < utf8.RuneSelf {
+			switch {
+			case b == '"' || b == '\\' || b == '\b' || b == '\t' || b == '\n' || b == '\f' || b == '\r':
+				n += 2
+			case b < 0x20 || b == '<' || b == '>' || b == '&':
+				n += 6
+			default:
+				n++
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRune(raw[i:])
+		if r == utf8.RuneError && size == 1 {
+			n += 3
+		} else if r == '\u2028' || r == '\u2029' {
+			n += 6
+		} else {
+			n += size
+		}
+		i += size
+	}
+	return n
+}
+
+// jsonStringRawAndEncLens returns (len(json.Marshal(s)), encodedJSONFragmentBytes(json.Marshal(s)))
+// without allocating intermediate JSON buffers.
+func jsonStringRawAndEncLens(s string) (int, int) {
+	rawLen := 2 // outer '"' and '"'
+	encLen := 4 // outer '\"' and '\"'
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch {
+			case b == '"' || b == '\\':
+				rawLen += 2
+				encLen += 4
+			case b == '\b' || b == '\t' || b == '\n' || b == '\f' || b == '\r':
+				rawLen += 2
+				encLen += 3
+			case b < 0x20 || b == '<' || b == '>' || b == '&':
+				rawLen += 6
+				encLen += 7
+			default:
+				rawLen++
+				encLen++
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			rawLen += 3
+			encLen += 3
+		} else if r == '\u2028' || r == '\u2029' {
+			rawLen += 6
+			encLen += 7
+		} else {
+			rawLen += size
+			encLen += size
+		}
+		i += size
+	}
+	return rawLen, encLen
 }
 
 func shrinkNominationCardToLimits(card domain.MaintenanceNominationCard, maxRawBytes, maxEncodedBytes int) (domain.MaintenanceProjectedCard, domain.MaintenanceNominationCard, error) {
 	return shrinkNominationCardWithOrigBody(card, card.BodyExcerpt, maxRawBytes, maxEncodedBytes)
 }
 
+type cardSizeCache struct {
+	rawLen   int
+	encLen   int
+	baseRaw  int
+	baseEnc  int
+	hasSizes bool
+	hasBase  bool
+}
+
 func shrinkNominationCardWithOrigBody(card domain.MaintenanceNominationCard, origBody string, maxRawBytes, maxEncodedBytes int) (domain.MaintenanceProjectedCard, domain.MaintenanceNominationCard, error) {
+	var cache cardSizeCache
+	proj, st, err := shrinkNominationCardWithOrigBodyCached(card, origBody, maxRawBytes, maxEncodedBytes, &cache)
+	return proj, st, err
+}
+
+func shrinkNominationCardWithOrigBodyCached(card domain.MaintenanceNominationCard, origBody string, maxRawBytes, maxEncodedBytes int, cache *cardSizeCache) (domain.MaintenanceProjectedCard, domain.MaintenanceNominationCard, error) {
 	proj := toProjectedNominationCard(card)
-	b, err := json.Marshal(proj)
-	if err != nil {
-		return domain.MaintenanceProjectedCard{}, domain.MaintenanceNominationCard{}, err
+	var rawLen, encLen int
+	if cache != nil && cache.hasSizes {
+		rawLen, encLen = cache.rawLen, cache.encLen
+	} else {
+		b, err := json.Marshal(proj)
+		if err != nil {
+			return domain.MaintenanceProjectedCard{}, domain.MaintenanceNominationCard{}, err
+		}
+		rawLen = len(b)
+		encLen = encodedJSONFragmentBytes(b)
+		if cache != nil {
+			cache.rawLen, cache.encLen, cache.hasSizes = rawLen, encLen, true
+		}
 	}
-	fits := func(raw []byte) bool {
-		return len(raw) <= maxRawBytes && encodedJSONFragmentBytes(raw) <= maxEncodedBytes
-	}
-	if fits(b) {
+	if rawLen <= maxRawBytes && encLen <= maxEncodedBytes {
 		return proj, card, nil
 	}
 
+	prevCoverage := card.ExcerptCoverage
 	card.ExcerptCoverage = "truncated"
 	proj.ExcerptCoverage = "truncated"
+	if cache != nil && prevCoverage != "truncated" {
+		cache.hasBase = false
+	}
 
 	// Step 1: progressively trim BodyExcerpt from the unspliced original excerpt using UTF-8 head/tail windowing.
 	curBodyLimit := len(card.BodyExcerpt)
 	if len(origBody) < curBodyLimit {
 		origBody = card.BodyExcerpt
 	}
-	for curBodyLimit > 0 {
-		rawExcess := len(b) - maxRawBytes
-		encExcess := encodedJSONFragmentBytes(b) - maxEncodedBytes
-		excess := rawExcess
-		if encExcess > excess {
-			excess = encExcess
-		}
-		step := excess / 2
-		if step < 16 {
-			step = 16
-		}
-		nextLen := curBodyLimit - step
-		if nextLen < 0 {
-			nextLen = 0
-		}
-		card.BodyExcerpt, _ = truncateUTF8HeadTailBytes(origBody, nextLen)
-		if len(card.BodyExcerpt) < nextLen {
-			curBodyLimit = len(card.BodyExcerpt)
+	if curBodyLimit > 0 {
+		// All fields except BodyExcerpt stay constant in Step 1, and BodyExcerpt
+		// has no omitempty tag, so exact raw/encoded card lengths are additive.
+		var baseRaw, baseEnc int
+		if cache != nil && cache.hasBase {
+			baseRaw, baseEnc = cache.baseRaw, cache.baseEnc
 		} else {
-			curBodyLimit = nextLen
+			baseProj := proj
+			baseProj.BodyExcerpt = ""
+			baseJSON, err := json.Marshal(baseProj)
+			if err != nil {
+				return domain.MaintenanceProjectedCard{}, domain.MaintenanceNominationCard{}, err
+			}
+			baseRaw = len(baseJSON) - 2
+			baseEnc = encodedJSONFragmentBytes(baseJSON) - 4
+			if cache != nil {
+				cache.baseRaw, cache.baseEnc, cache.hasBase = baseRaw, baseEnc, true
+			}
+		}
+
+		for curBodyLimit > 0 {
+			rawExcess := rawLen - maxRawBytes
+			encExcess := encLen - maxEncodedBytes
+			excess := rawExcess
+			if encExcess > excess {
+				excess = encExcess
+			}
+			step := excess / 2
+			if step < 16 {
+				step = 16
+			}
+			nextLen := curBodyLimit - step
+			if nextLen < 0 {
+				nextLen = 0
+			}
+			card.BodyExcerpt, _ = truncateUTF8HeadTailBytes(origBody, nextLen)
+			if len(card.BodyExcerpt) < nextLen {
+				curBodyLimit = len(card.BodyExcerpt)
+			} else {
+				curBodyLimit = nextLen
+			}
+			bodyRaw, bodyEnc := jsonStringRawAndEncLens(card.BodyExcerpt)
+			rawLen = baseRaw + bodyRaw
+			encLen = baseEnc + bodyEnc
+			if rawLen <= maxRawBytes && encLen <= maxEncodedBytes {
+				proj = toProjectedNominationCard(card)
+				if cache != nil {
+					cache.rawLen, cache.encLen, cache.hasSizes = rawLen, encLen, true
+				}
+				return proj, card, nil
+			}
 		}
 		proj = toProjectedNominationCard(card)
-		b, err = json.Marshal(proj)
-		if err != nil {
-			return domain.MaintenanceProjectedCard{}, domain.MaintenanceNominationCard{}, err
-		}
-		if fits(b) {
-			return proj, card, nil
-		}
 	}
 
 	// Step 2: progressively drop tail display slices while preserving identity.
@@ -342,14 +459,24 @@ func shrinkNominationCardWithOrigBody(card domain.MaintenanceNominationCard, ori
 		return false
 	}
 
-	for !fits(b) && dropStep() {
+	dropped := false
+	for !(rawLen <= maxRawBytes && encLen <= maxEncodedBytes) && dropStep() {
+		dropped = true
 		proj = toProjectedNominationCard(card)
-		b, err = json.Marshal(proj)
+		b, err := json.Marshal(proj)
 		if err != nil {
 			return domain.MaintenanceProjectedCard{}, domain.MaintenanceNominationCard{}, err
 		}
+		rawLen = len(b)
+		encLen = encodedJSONFragmentBytes(b)
 	}
-	if !fits(b) {
+	if cache != nil {
+		cache.rawLen, cache.encLen, cache.hasSizes = rawLen, encLen, true
+		if dropped {
+			cache.hasBase = false
+		}
+	}
+	if !(rawLen <= maxRawBytes && encLen <= maxEncodedBytes) {
 		return domain.MaintenanceProjectedCard{}, domain.MaintenanceNominationCard{}, ErrMaintenanceInvalid
 	}
 	return proj, card, nil
@@ -359,6 +486,11 @@ func shrinkNominationCardWithOrigBody(card domain.MaintenanceNominationCard, ori
 // serialized card JSON and its frame-quoted JSON fragment are <= 8192 bytes while
 // preserving full service identity and original TotalBodyBytes.
 func ProjectNominationCard(raw domain.MaintenanceNominationCard) (domain.MaintenanceProjectedCard, domain.MaintenanceNominationCard, error) {
+	var cache cardSizeCache
+	return projectNominationCardCached(raw, &cache)
+}
+
+func projectNominationCardCached(raw domain.MaintenanceNominationCard, cache *cardSizeCache) (domain.MaintenanceProjectedCard, domain.MaintenanceNominationCard, error) {
 	card := raw
 	truncated := card.ExcerptCoverage == "truncated" || len(card.BodyExcerpt) < card.TotalBodyBytes
 
@@ -393,7 +525,7 @@ func ProjectNominationCard(raw domain.MaintenanceNominationCard) (domain.Mainten
 		card.ExcerptCoverage = "full"
 	}
 
-	return shrinkNominationCardWithOrigBody(card, raw.BodyExcerpt, MaxNominationCardJSONBytes, MaxNominationCardJSONBytes)
+	return shrinkNominationCardWithOrigBodyCached(card, raw.BodyExcerpt, MaxNominationCardJSONBytes, MaxNominationCardJSONBytes, cache)
 }
 
 func ComputeCardPayloadDigest(cards []domain.MaintenanceProjectedCard) (string, error) {
@@ -448,36 +580,40 @@ func ProjectNominationBatchCards(rawCards []domain.MaintenanceNominationCard) ([
 	if len(rawCards) == 0 || len(rawCards) > MaxNominationCardsPerBatch {
 		return nil, nil, "", "", ErrMaintenanceInvalid
 	}
+	emptyEnv, err := marshalNominationEnvelope([]domain.MaintenanceProjectedCard{})
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	// JSON array elements are separated by ',' (1 byte raw and 1 byte frame-encoded)
+	// and marshaled card objects are valid UTF-8 JSON fragments, so envelope byte
+	// lengths are exact additive sums over per-card cached sizes.
+	totalRaw := len(emptyEnv) + len(rawCards) - 1
+	totalEnc := encodedJSONTextBytes(emptyEnv) + len(rawCards) - 1
+
 	stored := make([]domain.MaintenanceNominationCard, len(rawCards))
 	projected := make([]domain.MaintenanceProjectedCard, len(rawCards))
+	caches := make([]cardSizeCache, len(rawCards))
 	for i := range rawCards {
-		proj, st, err := ProjectNominationCard(rawCards[i])
+		proj, st, err := projectNominationCardCached(rawCards[i], &caches[i])
 		if err != nil {
 			return nil, nil, "", "", err
 		}
 		stored[i] = st
 		projected[i] = proj
+		totalRaw += caches[i].rawLen
+		totalEnc += caches[i].encLen
 	}
 
 	maxAllowedEncodedPrompt := MaxNominationFrameBytes - NominationFixedFrameReserve
 	for {
-		promptBytes, err := marshalNominationEnvelope(projected)
-		if err != nil {
-			return nil, nil, "", "", err
-		}
-		if len(promptBytes) <= maxAllowedEncodedPrompt && encodedJSONTextBytes(promptBytes) <= maxAllowedEncodedPrompt {
+		if totalRaw <= maxAllowedEncodedPrompt && totalEnc <= maxAllowedEncodedPrompt {
 			break
 		}
 		maxIdx := -1
 		maxEnc := 0
-		for i := range projected {
-			cb, err := json.Marshal(projected[i])
-			if err != nil {
-				return nil, nil, "", "", err
-			}
-			enc := encodedJSONFragmentBytes(cb)
-			if enc > maxEnc {
-				maxEnc = enc
+		for i := range caches {
+			if caches[i].encLen > maxEnc {
+				maxEnc = caches[i].encLen
 				maxIdx = i
 			}
 		}
@@ -488,14 +624,16 @@ func ProjectNominationBatchCards(rawCards []domain.MaintenanceNominationCard) ([
 		if targetEnc < 160 {
 			targetEnc = 160
 		}
-		newProj, newStored, err := shrinkNominationCardWithOrigBody(stored[maxIdx], rawCards[maxIdx].BodyExcerpt, MaxNominationCardJSONBytes, targetEnc)
+		oldRaw, oldEnc := caches[maxIdx].rawLen, caches[maxIdx].encLen
+		newProj, newStored, err := shrinkNominationCardWithOrigBodyCached(stored[maxIdx], rawCards[maxIdx].BodyExcerpt, MaxNominationCardJSONBytes, targetEnc, &caches[maxIdx])
 		if err != nil {
 			return nil, nil, "", "", err
 		}
-		nb, _ := json.Marshal(newProj)
-		if encodedJSONFragmentBytes(nb) >= maxEnc {
+		if caches[maxIdx].encLen >= maxEnc {
 			return nil, nil, "", "", ErrMaintenanceInvalid
 		}
+		totalRaw += caches[maxIdx].rawLen - oldRaw
+		totalEnc += caches[maxIdx].encLen - oldEnc
 		stored[maxIdx] = newStored
 		projected[maxIdx] = newProj
 	}

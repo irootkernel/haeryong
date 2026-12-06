@@ -102,6 +102,14 @@ func (h *HTTP) copyRequest(w http.ResponseWriter, r *http.Request, p service.Pro
 		w.WriteHeader(400)
 		return
 	}
+	// Recovery/copy submissions can outlast the five-second control handshake
+	// deadline under writer contention; request cancellation and CopyCall's
+	// bounded client timeout still govern completion. Response recorders in
+	// unit tests do not support per-response deadlines.
+	if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return
+	}
 	response, e := h.Copies.Submit(r.Context(), token, key, request)
 	status := response.Status
 	result := response.Body

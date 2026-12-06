@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 from pathlib import Path
@@ -5,7 +6,15 @@ import subprocess
 
 import pytest
 
-from .harness import Product
+from .harness import Product, ensure_shared_artifact
+
+
+def shared_artifact_root(tmp_path_factory):
+    """Return a run-scoped directory shared across xdist workers without using worker_id fixture."""
+    base = tmp_path_factory.getbasetemp()
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        return base.parent / "haeryong-shared"
+    return base / "haeryong-shared"
 
 
 @pytest.fixture(autouse=True)
@@ -18,11 +27,13 @@ def cleanup_private_case(tmp_path):
 @pytest.fixture(scope="session")
 def binaries(tmp_path_factory):
     root = Path(__file__).resolve().parents[2]
-    output = tmp_path_factory.mktemp("binaries")
+    output = shared_artifact_root(tmp_path_factory) / "binaries"
     env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly"}
     for name, package in [("haeryong", "./cmd/haeryong"), ("f12", "./tests/fixtures/f12")]:
-        subprocess.run(["go", "build", "-race", "-o", str(output / name), package],
-                       cwd=root, env=env, check=True, timeout=120, capture_output=True)
+        def build_binary(staging, _target, pkg=package):
+            subprocess.run(["go", "build", "-race", "-o", str(staging), pkg],
+                           cwd=root, env=env, check=True, timeout=120, capture_output=True)
+        ensure_shared_artifact(output, name, build_binary)
     return output
 
 
@@ -44,11 +55,18 @@ def owner(product):
 
 @pytest.fixture(scope="session")
 def canonical_f12(binaries, tmp_path_factory):
-    import json
+    shared = shared_artifact_root(tmp_path_factory)
 
-    root = tmp_path_factory.mktemp("canonical-input") / "f12"
-    subprocess.run([str(binaries / "f12"), str(root)], check=True, timeout=30, capture_output=True)
-    value = json.loads((root / "manifest.json").read_text())
+    def generate_f12(staging, target):
+        subprocess.run([str(binaries / "f12"), str(staging)], check=True, timeout=30, capture_output=True)
+        manifest_path = staging / "manifest.json"
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        data["archive"] = str((target / "large-result.zip").resolve())
+        manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+    root = ensure_shared_artifact(shared, "canonical-f12", generate_f12)
+    value = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    assert Path(value["archive"]).is_file()
     assert value["archive_bytes"] == 12_768_177
     assert value["expanded_bytes"] == 55_050_821
     assert len(value["files"]) == 1027

@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/cockpit"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
@@ -20,10 +21,7 @@ var _ = It("T-014-02-02 keeps storage recovery TCP-only and releases TCP if cock
 	profileDir := profilepath.Private(GinkgoT(), filepath.Join(GinkgoT().TempDir(), "profile"))
 	Expect(os.Mkdir(profileDir, 0700)).To(Succeed())
 	profile := service.Profile{DataDir: profileDir}
-	tcp, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	Expect(err).NotTo(HaveOccurred())
-	port := tcp.Addr().(*net.TCPAddr).Port
-	Expect(tcp.Close()).To(Succeed())
+	port := portband.MustPort(GinkgoT())
 	productCalls, cockpitCalls := 0, 0
 	build := func() *HTTP {
 		return &HTTP{

@@ -2,16 +2,24 @@ package localcontrol
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/service"
+	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/domain"
+	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 var _ = It("TestProductResponseSurvivesControlDeadlineAndStillHonorsCancellation", Label("integration"), func() {
@@ -90,5 +98,153 @@ var _ = It("TestProductResponseSurvivesControlDeadlineAndStillHonorsCancellation
 	cancel()
 	Eventually(cancelled, 2*time.Second).Should(BeClosed())
 	Eventually(requestDone, 2*time.Second).Should(Receive(&err))
+	Expect(errors.Is(err, context.Canceled)).To(BeTrue())
+})
+
+type copyDeadlineTx struct {
+	app.WriteTx
+	state   domain.AuthState
+	session domain.Session
+	set     domain.CopySet
+}
+
+func (t *copyDeadlineTx) AuthState() (domain.AuthState, error) { return t.state, nil }
+func (t *copyDeadlineTx) SessionByHash(string) (domain.Session, error) {
+	return t.session, nil
+}
+func (t *copyDeadlineTx) PutSession(s domain.Session) error {
+	t.session = s
+	return nil
+}
+func (t *copyDeadlineTx) SessionByID(string) (domain.Session, error) {
+	return t.session, nil
+}
+func (t *copyDeadlineTx) CopySet(string) (domain.CopySet, error) { return t.set, nil }
+func (t *copyDeadlineTx) CopyVersions(string, string, int) ([]domain.CopyVersion, error) {
+	return nil, nil
+}
+
+type copyDeadlineStore struct {
+	app.Store
+	tx          *copyDeadlineTx
+	runtimeID   string
+	healthCalls atomic.Int32
+	onHealth    func(context.Context, int32) error
+}
+
+func (s *copyDeadlineStore) Write(_ context.Context, fn func(app.WriteTx) error) error {
+	return fn(s.tx)
+}
+
+func (s *copyDeadlineStore) Health(ctx context.Context) (domain.Health, error) {
+	call := s.healthCalls.Add(1)
+	if s.onHealth != nil {
+		if err := s.onHealth(ctx, call); err != nil {
+			return domain.Health{}, err
+		}
+	}
+	return domain.Health{Library: domain.Library{RuntimeGeneration: s.runtimeID}}, nil
+}
+
+var _ = It("TestCopyRequestSurvivesControlDeadlineAndStillHonorsCancellation", Label("integration"), func() {
+	token, err := sec.Secret()
+	Expect(err).To(Succeed())
+	now := time.Now().UTC()
+	state := domain.AuthState{OwnerID: "owner-1", LibraryID: "library-1", AuthEpoch: "epoch-1"}
+	session := domain.Session{
+		ID:          "session-1",
+		PrincipalID: state.OwnerID,
+		LibraryID:   state.LibraryID,
+		AuthEpoch:   state.AuthEpoch,
+		TokenHash:   sec.Verifier("session", token),
+		CreatedAt:   now,
+		LastSeenAt:  now,
+		Scope:       domain.CredentialScope{Kind: "owner"},
+	}
+	runtimeID := "11111111-1111-4111-8111-111111111111"
+	planID := "22222222-2222-4222-8222-222222222222"
+	entered, release := make(chan struct{}), make(chan struct{})
+	cancelEntered, cancelled := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	store := &copyDeadlineStore{
+		tx: &copyDeadlineTx{
+			state:   state,
+			session: session,
+			set:     domain.CopySet{ID: planID, OwnerID: state.OwnerID, Stage: "planned", PlanDigest: "sha256:00"},
+		},
+		runtimeID: runtimeID,
+		onHealth: func(ctx context.Context, call int32) error {
+			if call == 1 {
+				close(entered)
+				select {
+				case <-release:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			close(cancelEntered)
+			<-ctx.Done()
+			close(cancelled)
+			return ctx.Err()
+		},
+	}
+	authSvc := appauth.New(store)
+	copiesSvc := recovery.New(store, authSvc, nil)
+	endpoint := &HTTP{Auth: authSvc, Copies: copiesSvc}
+	profile := service.Profile{LibraryID: state.LibraryID, ProfileID: "profile-1", ControlKey: strings.Repeat("ab", 32)}
+	id, err := endpoint.Start(context.Background(), profile, service.Identity{
+		LibraryID: profile.LibraryID, ProfileID: profile.ProfileID, InstanceID: "instance-1", API: service.APIVersion,
+		Storage: service.StorageState{State: "ready", Ready: true},
+	}, portband.MustPort(GinkgoT()), nil)
+	Expect(err).To(Succeed())
+	DeferCleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		Expect(endpoint.Close(context.Background())).To(Succeed())
+	})
+
+	type callResult struct {
+		resp domain.Response
+		err  error
+	}
+	done := make(chan callResult, 1)
+	go func() {
+		resp, callErr := CopyCall(context.Background(), profile, id, token, "33333333-3333-4333-8333-333333333333", domain.CopyRequest{
+			Action:  "export.plan.show",
+			ID:      planID,
+			Runtime: runtimeID,
+		})
+		done <- callResult{resp: resp, err: callErr}
+	}()
+	Eventually(entered, 2*time.Second).Should(BeClosed())
+	// Cross the five-second server WriteTimeout before releasing copy submission.
+	timer := time.NewTimer(6 * time.Second)
+	DeferCleanup(func() { timer.Stop() })
+	<-timer.C
+	releaseOnce.Do(func() { close(release) })
+
+	var out callResult
+	Eventually(done, 5*time.Second).Should(Receive(&out))
+	Expect(out.err).To(Succeed())
+	Expect(out.resp.Status).To(Equal(http.StatusOK))
+	var page domain.CopyPlanPage
+	Expect(json.Unmarshal(out.resp.Body, &page)).To(Succeed())
+	Expect(page.ID).To(Equal(planID))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	DeferCleanup(cancel)
+	cancelDone := make(chan error, 1)
+	go func() {
+		_, callErr := CopyCall(ctx, profile, id, token, "44444444-4444-4444-8444-444444444444", domain.CopyRequest{
+			Action:  "export.plan.show",
+			ID:      planID,
+			Runtime: runtimeID,
+		})
+		cancelDone <- callErr
+	}()
+	Eventually(cancelEntered, 2*time.Second).Should(BeClosed())
+	cancel()
+	Eventually(cancelled, 2*time.Second).Should(BeClosed())
+	Eventually(cancelDone, 2*time.Second).Should(Receive(&err))
 	Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 })

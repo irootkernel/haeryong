@@ -10,6 +10,7 @@ import zipfile
 
 import pytest
 
+from .harness import port, port_range
 from .test_annotations import create
 
 pytestmark = pytest.mark.e2e
@@ -42,8 +43,8 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     ext_host = 'node.private.ts.net:9443'
     ext_origin = 'https://' + ext_host
     render_origin = 'https://node.private.ts.net:9444'
-    pool_base = 9281 if not (9281 <= product.address <= 9284) else 9285
-    upstream_port = 9291 if product.address != 9291 else 9292
+    pool_base = port_range(8, exclude=(product.address,))
+    upstream_port = port(exclude=(product.address, *range(pool_base, pool_base + 8)))
     mapping = dict(version_id=version, origin=render_origin, upstream=f'http://127.0.0.1:{upstream_port}', reassignable=False)
     doctor_mapping = dict(version_id=version, origin=render_origin, upstream=f'http://127.0.0.1:{upstream_port}')
     private_policy = tmp_path / 'private-network.json'

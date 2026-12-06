@@ -15,7 +15,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -54,6 +53,7 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	"haeryong.local/haeryong/skills"
 	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
@@ -699,14 +699,7 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 		return productHandler(a.auth, url, cfg.Value, productRoutes{httpscans.New(scans), httpimports.NewQuestions(imports, gen, nil, reader.DraftPreviewHandler(imports)), reader, httpconfig.New(cfgCore)})
 	}}
 	configureCockpit(endpoint, a.auth, cfgCore, queries, renderer)
-	listener, e := net.Listen("tcp", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	if e = listener.Close(); e != nil {
-		t.Fatal(e)
-	}
+	port := portband.MustPort(t)
 	coordinator := &work.ProviderCoordinator{Store: a.store, Bytes: a.store, Driver: a.peer, Prepare: imports.PrepareGeneration, Apply: imports.ApplyGeneration}
 	dispatch := work.Dispatcher{Store: a.store, Imports: imports, Provider: coordinator, Derived: work.NewMaintenance(a.store, a.store), Scans: controlledScanSetup{app: a, worker: worker}}
 	runner := service.Runner{Selection: selection, Port: port, Storage: a.store, Endpoint: endpoint, Work: dispatch.Run, CloseDependents: renderer.Shutdown}
@@ -1278,14 +1271,7 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 		if _, e = service.Initialize(selection); e != nil {
 			t.Fatal(e)
 		}
-		listener, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port = listener.Addr().(*net.TCPAddr).Port
-		if err = listener.Close(); err != nil {
-			t.Fatal(err)
-		}
+		port = portband.MustPort(t)
 	} else {
 		if _, e = os.Stat(markerPath); e != nil {
 			t.Fatal("restart mode requires existing task09-marker.json:", e)

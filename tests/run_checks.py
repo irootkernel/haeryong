@@ -24,6 +24,25 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 IDENTITY = ".haeryong-test-run.json"
 PROGRESS_INTERVAL = 30
+MAX_PARALLEL_WORKERS = 4
+VALID_PORT_BAND_OFFSETS = (0, 4000, 8000)
+
+
+def parallel_workers():
+    return max(1, min(MAX_PARALLEL_WORKERS, os.cpu_count() or 1))
+
+
+def port_band_offset(env=None):
+    source = os.environ if env is None else env
+    raw = source.get("HAERYONG_TEST_PORT_BAND_OFFSET", "")
+    if raw == "":
+        return 0
+    if not isinstance(raw, str) or not re.fullmatch(r"[0-9]+", raw):
+        raise RuntimeError(f"Invalid HAERYONG_TEST_PORT_BAND_OFFSET={raw!r}; expected one of {VALID_PORT_BAND_OFFSETS}")
+    value = int(raw)
+    if value not in VALID_PORT_BAND_OFFSETS:
+        raise RuntimeError(f"Invalid HAERYONG_TEST_PORT_BAND_OFFSET={value}; expected one of {VALID_PORT_BAND_OFFSETS}")
+    return value
 
 
 def scratch_parent():
@@ -110,7 +129,7 @@ def toolchain():
         raise RuntimeError("Python 3.11 or newer is required")
     required = re.search(r"^go (\S+)$", (ROOT / "go.mod").read_text(), re.M)[1]
     selected = select_go_toolchain(required)
-    for package, minimum in [("pytest", (9, 1, 1)), ("PyYAML", (6, 0, 3))]:
+    for package, minimum in [("pytest", (9, 1, 1)), ("PyYAML", (6, 0, 3)), ("pytest-xdist", (3, 6, 0)), ("filelock", (3, 16, 0))]:
         try:
             installed = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -370,15 +389,19 @@ def go_suite(layer, work, env, keep_going=False):
     # Ginkgo applies one deadline to compilation and all selected package suites.
     # The persistence bound is about 3x the slowest retained complete PASS interval.
     budget = 8400 if layer == "persistence" else 1000
+    workers = parallel_workers()
+    offset = port_band_offset(env)
     packages = go_packages(layer)
-    args = ["go", "tool", "ginkgo", "--race", "--fail-on-empty", "--fail-on-pending", "--no-color",
+    args = ["go", "tool", "ginkgo", "--race", f"--procs={workers}", "--fail-on-empty", "--fail-on-pending", "--no-color",
             f"--timeout={budget}s", f"--label-filter={layer}", f"--output-dir={work}",
             f"--json-report={report.name}", *packages]
     if keep_going:
         args.insert(3, "--keep-going")
     failure = None
     try:
-        command(args, work / f"go-{layer}.log", env | {"HAERYONG_TEST_LAYER": layer}, timeout=budget + 500)
+        command(args, work / f"go-{layer}.log",
+                env | {"HAERYONG_TEST_LAYER": layer, "HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)},
+                timeout=budget + 500)
     except CheckFailure as error:
         failure = error
     try:
@@ -421,7 +444,7 @@ def go_suite(layer, work, env, keep_going=False):
             labels, containers = spec.get("LeafNodeLabels") or [], spec.get("ContainerHierarchyLabels") or []
             if not isinstance(labels, list) or any(not isinstance(label, str) for label in labels):
                 raise CheckFailure("Required Go spec labels are malformed")
-            if not isinstance(containers, list) or any(not isinstance(group, list) or any(not isinstance(label, str) for label in group) for group in containers):
+            if not isinstance(containers, list) or any(group is not None and (not isinstance(group, list) or any(not isinstance(label, str) for label in group)) for group in containers):
                 raise CheckFailure("Required Go container labels are malformed")
     missing = [package for identity, package in expected.items() if identity not in seen]
     if missing:
@@ -430,7 +453,7 @@ def go_suite(layer, work, env, keep_going=False):
         raise CheckFailure(f"Required {layer} suites failed or did not run: "
                            + " | ".join(suite_failures) + f"; child failure={failure}")
     selected = [spec for suite in reports for spec in suite["SpecReports"]
-                if layer in (spec.get("LeafNodeLabels") or []) or any(layer in labels for labels in (spec.get("ContainerHierarchyLabels") or []))]
+                if layer in (spec.get("LeafNodeLabels") or []) or any(labels and layer in labels for labels in (spec.get("ContainerHierarchyLabels") or []))]
     if failure or not selected or any(spec["State"] != "passed" for spec in selected):
         raise CheckFailure(f"Required {layer} specs were absent, failed, pending or skipped; child failure={failure}")
     print(f"{layer}: {len(selected)} selected specs passed; filtered other layers are not required skips", flush=True)
@@ -520,12 +543,17 @@ def validate_layers():
 
 def pytest_suite(layer, paths, work, env, keep_going=False):
     progress = work / f"pytest-{layer}.progress.log"
+    offset = port_band_offset(env)
     args = [sys.executable, "-B", "-m", "pytest", "--strict-config", "--strict-markers", "-W", "error",
             "--haeryong-progress", str(progress),
             "--basetemp", str(work / "pytest-tmp"), f"--junitxml={work / ('pytest-'+layer+'.xml')}", *paths]
+    if layer == "e2e":
+        args[4:4] = ["-p", "xdist", "-n", str(parallel_workers()), "--dist", "worksteal", "--max-worker-restart=0"]
     if not keep_going:
         args.insert(4, "-x")
-    command(args, work / f"pytest-{layer}.log", env, timeout=10800 if layer == "e2e" else 1800,
+    command(args, work / f"pytest-{layer}.log",
+            env | {"HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)},
+            timeout=10800 if layer == "e2e" else 1800,
             progress=progress)
 
 
@@ -539,9 +567,12 @@ def main():
         return 0
     if os.environ.get("PYTEST_ADDOPTS"):
         raise RuntimeError("PYTEST_ADDOPTS must be unset for the canonical required stages")
+    offset = port_band_offset(os.environ)
+    workers = parallel_workers()
     os.umask(0o077)
     env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly",
-                        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+                        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                        "HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)}
     os.environ.update({key: env[key] for key in ("GOTOOLCHAIN", "GOPROXY", "GOSUMDB", "GOFLAGS")})
     selected_go = toolchain()
     env.update({key: os.environ[key] for key in ("PATH", "GOROOT") if key in os.environ})
@@ -562,7 +593,11 @@ def main():
     env["HAERYONG_TASK004_CROSSVOLUME_REPORT"] = str(work / "cross-volume.json")
     env["HAERYONG_TASK005_WORKLOAD_REPORT"] = str(work / "f12.json")
     env["HAERYONG_TASK004_WORKLOAD_REPORT"] = str(work / "f12-http.json")
+    env["HAERYONG_SC20_REPORT"] = str(work / "sc20.json")
+    env["HAERYONG_RF07_F12_REPORT"] = str(work / "rf07-f12.json")
+    env["HAERYONG_SC16_REPORT"] = str(work / "sc16.json")
     (work / "environment.json").write_text(json.dumps({"platform": platform.platform(), "python": platform.python_version(), "stage": args.stage, "go_toolchain": selected_go,
+                                                      "parallel_workers": workers, "port_band_offset": offset,
                                                       "scope": "Headless local tests only; no browser, provider, remote CI or AMD64 runtime claim"}, indent=2)+"\n")
     print(f"Stage {args.stage}; private artifacts={work}", flush=True)
     checks = Checks(work, args.keep_going)

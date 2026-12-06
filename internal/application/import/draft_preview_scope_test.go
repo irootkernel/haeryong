@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -26,6 +25,7 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 type draftReadGrant struct{ token, binding, principal string }
@@ -51,10 +51,7 @@ func draftReadCredential(f *fixture, kind, draft string, expires *time.Time) dra
 // management, handoff and authored-byte requests run through httptest recorders.
 func draftReadHTTP(f *fixture) (*render.Service, http.Handler) {
 	GinkgoHelper()
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	Expect(err).NotTo(HaveOccurred())
-	port := probe.Addr().(*net.TCPAddr).Port
-	Expect(probe.Close()).To(Succeed())
+	port := portband.MustPort(GinkgoT())
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		cfg, err := tx.Configuration()
 		if err != nil {

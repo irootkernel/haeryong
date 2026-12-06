@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -22,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
@@ -163,11 +163,7 @@ var _ = It("TestActualProductionDaemonRecoversAcceptedClientExitAndSurvivesSIGKI
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("production build: %v %s", err, out) })
 	}
 
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
+	port := portband.MustPort(t)
 	daemon := startProductionDaemon(t, binary, f.selection, port)
 	Expect(daemon.id.LibraryID != health.Library.ID || daemon.id.ProfileID != health.Library.ProfileID).To(BeFalse(), func() string { return fmt.Sprint("production service loaded a substitute library") })
 

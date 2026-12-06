@@ -16,7 +16,7 @@ import pytest
 from tests.contracts.test_cockpit_contract import (
     CONTRACTS, GUL_REVISION, STREAMS, endpoint_catalog,
 )
-from .harness import Product, operation, port
+from .harness import Product, ensure_shared_artifact, operation, port, port_range
 from .test_ai_off_viewer import AI_CAPABILITY_KEYS
 from .test_copies import copy_cli
 from .test_search import ready as wait_for_search_index
@@ -263,15 +263,17 @@ def test_describe_exact_bytes_flags_and_no_ai(renderer_product):
 
 @pytest.fixture(scope="session")
 def cockpit_renderer_binary(binaries):
-    binary = binaries / "haeryong-cockpit-renderer"
     root = Path(__file__).resolve().parents[2]
     env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off"}
-    subprocess.run(
-        ["go", "build", "-race", "-mod=readonly", "-tags", "haeryong_test_state",
-         "-o", str(binary), "./cmd/haeryong"],
-        cwd=root, env=env, check=True, timeout=120, capture_output=True,
-    )
-    return binary
+
+    def build_renderer(staging, _target):
+        subprocess.run(
+            ["go", "build", "-race", "-mod=readonly", "-tags", "haeryong_test_state",
+             "-o", str(staging), "./cmd/haeryong"],
+            cwd=root, env=env, check=True, timeout=120, capture_output=True,
+        )
+
+    return ensure_shared_artifact(binaries, "haeryong-cockpit-renderer", build_renderer)
 
 
 @pytest.fixture
@@ -401,7 +403,9 @@ def test_external_open_admission_receipts_and_principal_fence(renderer_product, 
     owner = product.owner()
     published = import_example(product, owner, tmp_path)
     version = published["version_id"]
-    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    pool_base = port_range(8, exclude=(product.address,))
+    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
+    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
     configure(product, owner, {"shell_origins": [shell]})
     route = f"/api/v1/versions/{version}/render-sessions"
     ledger = tmp_path / "app-state" / "origin-state" / "ledger.json"
@@ -499,7 +503,9 @@ def test_describe_projects_active_mapping_and_sticky_ledger_without_allowlisting
     owner = product.owner()
     published = import_example(product, owner, tmp_path)
     version = published["version_id"]
-    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    pool_base = port_range(8, exclude=(product.address,))
+    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
+    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
     remote_shell = shell_entry("https://fixture-renderer.test", "remote")
     configure(product, owner, {"shell_origins": [shell, remote_shell]})
     cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
@@ -571,7 +577,12 @@ def test_two_live_external_cookies_make_top_level_inert(renderer_product, tmp_pa
     product = renderer_product
     owner = product.owner()
     target = import_example(product, owner, tmp_path)
-    shells = [shell_entry(f"http://127.0.0.1:{p}") for p in range(17425, 17427)]
+    pool_base = port_range(8, exclude=(product.address,))
+    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
+    excluded = (product.address, *range(pool_base, pool_base + 8))
+    shell_p1 = port(exclude=excluded)
+    shell_p2 = port(exclude=(*excluded, shell_p1))
+    shells = [shell_entry(f"http://127.0.0.1:{p}") for p in (shell_p1, shell_p2)]
     configure(product, owner, {"shell_origins": shells})
     route = f"/api/v1/versions/{target['version_id']}/render-sessions"
     cookies = []
@@ -655,9 +666,11 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
     assert call(product, "GET", context_url, raw=True)[1] == data
     assert product.data("POST", annotation_url, client=owner, body=note, headers=note_headers) == saved_note[1]["data"]
 
+    pool_base = port_range(8, exclude=(product.address,))
+    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
     old_epoch = call(product, "GET", "/api/v1/capabilities")[1]["data"]["stream_epoch"]
     render_route = f"/api/v1/versions/{version}/render-sessions"
-    shell = shell_entry(f"http://127.0.0.1:{port()}")
+    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
     configure(product, owner, {"shell_origins": [shell]})
     headers = render_headers(shell)
     open_status, opened, _ = call(product, "POST", render_route, body={}, headers=headers | {"Idempotency-Key": operation()})

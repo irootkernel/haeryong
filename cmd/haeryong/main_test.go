@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/testutil/portband"
 	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
@@ -27,7 +27,7 @@ var testBinary string
 
 func cli(t GinkgoTInterface, expected int, args ...string) []byte {
 	GinkgoHelper()
-	return cliTimeout(t, 10*time.Second, expected, args...)
+	return cliTimeout(t, 30*time.Second, expected, args...)
 }
 
 func cliTimeout(t GinkgoTInterface, timeout time.Duration, expected int, args ...string) []byte {
@@ -70,12 +70,7 @@ func profileArgs(s service.Selection) []string {
 }
 func availablePort(t GinkgoTInterface) int {
 	GinkgoHelper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	port := listener.Addr().(*net.TCPAddr).Port
-	listener.Close()
-	return port
+	return portband.MustPort(t)
 }
 
 type daemon struct {
@@ -106,7 +101,7 @@ func startDaemon(t GinkgoTInterface, s service.Selection, port int, extra ...str
 		cmd.Process.Kill()
 		select {
 		case <-d.done:
-		case <-time.After(8 * time.Second):
+		case <-time.After(15 * time.Second):
 			Fail(fmt.Sprint("daemon cleanup timed out"))
 		}
 	})
@@ -131,7 +126,7 @@ func startDaemon(t GinkgoTInterface, s service.Selection, port int, extra ...str
 			Fail(fmt.Sprintf("startup not ready: %s (%v)", data, err))
 		}
 		d.id = result.Data
-	case <-time.After(10 * time.Second):
+	case <-time.After(20 * time.Second):
 		Fail(fmt.Sprint("daemon readiness timed out"))
 	}
 	Expect(!d.id.ControlReady || !d.id.Storage.Ready || d.id.Storage.State != "ready").To(BeFalse(), func() string { return fmt.Sprintf("incorrect readiness: %+v", d.id) })
@@ -146,7 +141,7 @@ func (d *daemon) wait(t GinkgoTInterface) {
 			Fail(fmt.Sprintf("daemon exit: %v: %s", err, d.stderr))
 		}
 		d.done <- nil
-	case <-time.After(8 * time.Second):
+	case <-time.After(15 * time.Second):
 		Fail(fmt.Sprint("daemon stop timed out"))
 	}
 }
