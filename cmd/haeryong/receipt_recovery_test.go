@@ -20,7 +20,6 @@ import (
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	"haeryong.local/haeryong/internal/adapters/http/v1"
@@ -29,37 +28,22 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestActualCLIRecoveryDistinguishesPendingReconcilingAndCommitted", Label("persistence"), func() {
+var _ = It("TestActualCLIRecoveryDistinguishesPendingReconcilingAndCommitted", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, stateName := range []string{"accepted", "reconciling", "post_reconciling", "failed", "failed_auto", "post_accepted"} {
 		func() {
 			By(stateName)
 			ctx := context.Background()
-			selection := selection(t)
-			p := initProfile(t, selection)
-			writer, e := service.OpenWriter(selection)
-			Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
-			defer writer.Close()
-			{
-				e = writer.PrepareStorageBootstrap(nil)
-				Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-			}
-
-			store := foundation.New(nil)
-			_, closeStore, e := store.Prepare(ctx, writer.Profile)
-			Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
-			defer closeStore()
-			{
-				e = writer.MarkStorageReady(nil)
-				Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-			}
+			sel := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
+			store := storagetest.New()
+			health, e := store.Health(ctx)
+			Expect(e).NotTo(HaveOccurred())
 
 			auth := appauth.New(store)
 			imports := importer.New(store, auth, store, staging.New())
@@ -96,11 +80,11 @@ var _ = It("TestActualCLIRecoveryDistinguishesPendingReconcilingAndCommitted", L
 			session, e := auth.Authenticate(ctx, poll.Token)
 			Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-			root, flags := callerProfile(t, selection, session, poll.Token, base)
+			root, flags := callerProfile(t, sel, session, poll.Token, base)
 			caller, e := clientstate.New(root)
 			Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-			api, e := client.New(base, selection.Profile, client.Credential{Endpoint: base, Profile: selection.Profile, LibraryID: p.LibraryID, Token: poll.Token})
+			api, e := client.New(base, sel.Profile, client.Credential{Endpoint: base, Profile: sel.Profile, LibraryID: health.Library.ID, Token: poll.Token})
 			Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
 			identity, e := api.Identity(ctx)

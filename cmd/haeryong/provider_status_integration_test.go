@@ -1,21 +1,19 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
-	"haeryong.local/haeryong/internal/adapters/sqlite"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	"net/http"
@@ -25,7 +23,7 @@ import (
 	"strings"
 )
 
-var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and replays the original operation with its captured If-Match", Label("persistence"), func() {
+var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and replays the original operation with its captured If-Match", Label("integration"), func() {
 	f := newSourceCommandFixture(GinkgoT())
 	jobID, e := service.NewID()
 	Expect(e).NotTo(HaveOccurred())
@@ -79,7 +77,10 @@ var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and re
 	Expect(current.CancelRequested).To(BeFalse())
 })
 
-var _ = It("PA31 actual CLI job detail retains scoped unknown accounting for a terminal local job without native identifiers", Label("persistence"), func() {
+// PA31 CLI rendering & wiring on storagetest; real SQLite RetainProviderOrphans -> HTTP wire
+// redaction of provider_request_id/provider_session_id is verified under Label("persistence")
+// in tests/integration/http/provider_jobs_test.go.
+var _ = It("PA31 actual CLI job detail retains scoped unknown accounting for a terminal local job without native identifiers", Label("integration"), func() {
 	f := newSourceCommandFixture(GinkgoT())
 	jobID, e := service.NewID()
 	Expect(e).NotTo(HaveOccurred())
@@ -103,8 +104,15 @@ var _ = It("PA31 actual CLI job detail retains scoped unknown accounting for a t
 		}
 		return tx.FinishJob(jobID, j.AttemptGeneration, "", nil)
 	})).To(Succeed())
-	raw, _ := json.Marshal(map[string]any{"attempt_id": "retained-old-attempt", "job_id": jobID, "request_sha256": strings.Repeat("a", 64), "state": "outcome_unknown", "attempt_generation": 1, "provider_request_id": "private-turn", "provider_session_id": "private-thread"})
-	Expect(sqlite.RetainProviderOrphans(context.Background(), filepath.Join(f.sel.DataDir, "storage/library.sqlite"), bytes.NewReader(raw), nil)).To(Succeed())
+	f.store.RetainProviderOrphan(storagetest.ProviderRestoreFact{
+		ID:         "retained-old-attempt",
+		JobID:      jobID,
+		Generation: 1,
+		SHA:        strings.Repeat("a", 64),
+		JobState:   "outcome_unknown",
+		RequestID:  "private-turn",
+		SessionID:  "private-thread",
+	})
 	_, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
 	output := cli(GinkgoT(), 0, append([]string{"jobs", "show", jobID}, flags...)...)
 	var response struct {
@@ -113,13 +121,14 @@ var _ = It("PA31 actual CLI job detail retains scoped unknown accounting for a t
 	Expect(json.Unmarshal(output, &response)).To(Succeed())
 	Expect(response.Data.State).To(Equal("completed"))
 	Expect(response.Data.ProviderAttempts).NotTo(BeNil())
+	Expect(response.Data.ProviderAttempts.Count).To(Equal(1))
 	Expect(response.Data.ProviderAttempts.Unknown).To(Equal(1))
 	Expect(response.Data.ProviderAttempts.UnknownReason).To(Equal("outcome_unknown"))
 	Expect(string(output)).NotTo(ContainSubstring("private-turn"))
 	Expect(string(output)).NotTo(ContainSubstring("private-thread"))
 })
 
-var _ = It("PA65 actual CLI reports permanent saved-result supersession as exit4 and releases its automatic journal", Label("persistence"), func() {
+var _ = It("PA65 actual CLI reports permanent saved-result supersession as exit4 and releases its automatic journal", Label("integration"), func() {
 	f := newSourceCommandFixture(GinkgoT())
 	jobID, e := service.NewID()
 	Expect(e).NotTo(HaveOccurred())
@@ -192,17 +201,8 @@ var _ = It("PA65 actual CLI reports permanent saved-result supersession as exit4
 func providerCommandFixture() sourceCommandFixture {
 	GinkgoHelper()
 	ctx := context.Background()
-	sel := selection(GinkgoT())
-	initProfile(GinkgoT(), sel)
-	writer, e := service.OpenWriter(sel)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { writer.Close() })
-	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	store := foundation.New(nil)
-	_, closeStore, e := store.Prepare(ctx, writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { closeStore() })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	sel := service.Selection{Profile: "test", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
+	store := storagetest.New()
 	auth := appauth.New(store)
 	server := httptest.NewUnstartedServer(nil)
 	base := "http://" + server.Listener.Addr().String()
@@ -228,14 +228,14 @@ func providerCommandFixture() sourceCommandFixture {
 	return sourceCommandFixture{store: store, auth: auth, handler: handler, base: base, token: poll.Token, session: session, sel: sel}
 }
 
-var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only saved continuation has permanent exit4 with a converged journal", Label("persistence"), func() {
+var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only saved continuation has permanent exit4 with a converged journal", Label("integration"), func() {
 	for _, mode := range []string{"prepared", "unknown", "orphan"} {
 		f := providerCommandFixture()
 		job, e := service.NewID()
 		Expect(e).NotTo(HaveOccurred())
 		attempt, e := service.NewID()
 		Expect(e).NotTo(HaveOccurred())
-		var raw []byte
+		var orphanFact storagetest.ProviderRestoreFact
 		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
 			lib, e := tx.Library()
 			if e != nil {
@@ -259,7 +259,7 @@ var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only save
 				if e = tx.AcquirePin(domain.Pin{ID: "cli-independent", Kind: "selected_snapshot", OwnerID: "independent", Hash: o.Hash}); e != nil {
 					return e
 				}
-				raw, _ = json.Marshal(map[string]any{"attempt_id": attempt, "job_id": job, "principal_id": owner.OwnerID, "target": json.RawMessage(target), "request_sha256": sha, "state": "result_saved", "result_hash": o.Hash})
+				orphanFact = storagetest.ProviderRestoreFact{ID: attempt, JobID: job, PrincipalID: owner.OwnerID, Target: json.RawMessage(target), SHA: sha, JobState: "result_saved"}
 				return tx.PauseProviderJob(job, "restored_saved_result")
 			}
 			j, e := tx.ClaimJob(job)
@@ -276,14 +276,9 @@ var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only save
 			return nil
 		})).To(Succeed())
 		if mode == "orphan" {
-			Expect(sqlite.RetainProviderOrphans(context.Background(), filepath.Join(f.sel.DataDir, "storage/library.sqlite"), bytes.NewReader(raw), func(domain.Object) (bool, error) { return true, nil })).To(Succeed())
+			f.store.RetainProviderOrphan(orphanFact)
 		} else {
-			profile, e := service.Load(f.sel)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(f.store.Close()).To(Succeed())
-			_, closer, e := f.store.Prepare(context.Background(), profile)
-			Expect(e).NotTo(HaveOccurred())
-			defer closer()
+			f.store.SimulateRestart()
 		}
 		before, e := f.store.Job(context.Background(), job)
 		Expect(e).NotTo(HaveOccurred())
@@ -313,7 +308,7 @@ var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only save
 	}
 })
 
-var _ = It("C03PROJECTION private invocation stays out of job views and persisted cancel/resume receipts with coherent ETags", Label("persistence"), func() {
+var _ = It("C03PROJECTION private invocation stays out of job views and persisted cancel/resume receipts with coherent ETags", Label("integration"), func() {
 	f := newSourceCommandFixture(GinkgoT())
 	ctx := context.Background()
 	jobID, e := service.NewID()
@@ -380,7 +375,7 @@ var _ = It("C03PROJECTION private invocation stays out of job views and persiste
 	assertPrivate(receipt.Response)
 })
 
-var _ = It("C03CLI actual provider status emits nullable safe data and canonical authentication errors", Label("persistence"), func() {
+var _ = It("C03CLI actual provider status emits nullable safe data and canonical authentication errors", Label("integration"), func() {
 	f := providerCommandFixture()
 	_, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
 	output := cli(GinkgoT(), 0, append([]string{"providers", "status"}, flags...)...)
@@ -462,17 +457,7 @@ var errRestartFixture = errors.New("controlled offline accounting failure")
 
 func restartProviderDiagnostic(cleanup bool) error {
 	ctx := context.Background()
-	sel := selection(GinkgoT())
-	initProfile(GinkgoT(), sel)
-	writer, e := service.OpenWriter(sel)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(writer.Close()).To(Succeed()) })
-	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	backing := foundation.New(nil)
-	_, closeStore, e := backing.Prepare(ctx, writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	backing := storagetest.New()
 	auth := appauth.New(backing)
 	pair, e := auth.CreatePairing(ctx, "http://127.0.0.1:9481", "offline restart owner", "fixture")
 	Expect(e).NotTo(HaveOccurred())
@@ -480,7 +465,7 @@ func restartProviderDiagnostic(cleanup bool) error {
 	Expect(e).NotTo(HaveOccurred())
 	_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: operation, Action: "approve"})
 	Expect(e).NotTo(HaveOccurred())
-	f := struct{ store *foundation.Store }{backing}
+	f := struct{ store *storagetest.MemoryStore }{backing}
 	job, e := service.NewID()
 	Expect(e).NotTo(HaveOccurred())
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
@@ -516,7 +501,7 @@ func restartProviderDiagnostic(cleanup bool) error {
 	return diagnostic
 }
 
-var _ = It("C03W5 controlled daemon restart accepts only collected safely drained diagnostics and retains the first until terminal stop", Label("persistence"), func() {
+var _ = It("C03W5 controlled daemon restart accepts only collected safely drained diagnostics and retains the first until terminal stop", Label("integration"), func() {
 	diagnostic := restartProviderDiagnostic(false)
 	var retained error
 	again, e := daemonRestartResult(context.Background(), true, diagnostic, nil, &retained)
@@ -543,7 +528,7 @@ var _ = It("C03W5 controlled daemon restart accepts only collected safely draine
 	Expect(errors.Is(e, errRestartFixture)).To(BeTrue())
 })
 
-var _ = It("C03W5 unsafe cleanup and joined current endpoint storage output failures block the actual daemon restart decision", Label("persistence"), func() {
+var _ = It("C03W5 unsafe cleanup and joined current endpoint storage output failures block the actual daemon restart decision", Label("integration"), func() {
 	safe := restartProviderDiagnostic(false)
 	unsafe := restartProviderDiagnostic(true)
 	for _, fault := range []error{unsafe, errors.New("endpoint close"), errors.New("storage close"), errors.New("current drain"), errors.New("dependent close")} {

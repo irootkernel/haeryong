@@ -175,3 +175,140 @@ var _ = It("enforces fail-loud CompleteProviderReconciliation and runtime, gener
 	_, hasAuthority := store.Ops.Resources["provider_reconciliation_authority\x00job-abandon-1"]
 	Expect(hasAuthority).To(BeFalse())
 })
+
+var _ = It("deduplicates orphan/attempt counts and matches sqlite recoverLocalJobs in SimulateRestart", Label("unit"), func() {
+	store := storagetest.New()
+	ctx := context.Background()
+	initialRuntime := store.Auth.Library.RuntimeGeneration
+	initialEpoch := store.Auth.Library.StreamEpoch
+
+	Expect(store.Write(ctx, func(tx storage.WriteTx) error {
+		for _, spec := range []struct {
+			id, kind, state string
+			cancel          bool
+		}{
+			{"job-run", "question", "running", false},
+			{"job-cancel", "generation", "cancelling", true},
+			{"job-reconcile", "question", "reconciling", false},
+			{"job-paused-cancel", "question", "paused", true},
+			{"job-paused-plain", "question", "paused", false},
+		} {
+			if err := tx.CreateJob(domain.Job{ID: spec.id, Kind: spec.kind, ConfigRevision: 1}); err != nil {
+				return err
+			}
+			j := store.Ops.Jobs[spec.id]
+			j.State = spec.state
+			j.AttemptGeneration = 2
+			j.CancelRequested = spec.cancel
+			store.Ops.Jobs[spec.id] = j
+		}
+		store.Provider.Attempts["att-run"] = domain.ProviderAttempt{ID: "att-run", JobID: "job-run", State: "running", Generation: 2, ApplyGeneration: 2}
+		store.Provider.ByJob["job-run"] = []string{"att-run"}
+		// Rebound saved attempt where Generation (1) != ApplyGeneration (2): must match ApplyGeneration.
+		store.Provider.Attempts["att-rebound"] = domain.ProviderAttempt{ID: "att-rebound", JobID: "job-cancel", State: "result_saved", Generation: 1, ApplyGeneration: 2}
+		store.Provider.ByJob["job-cancel"] = []string{"att-rebound"}
+		// Stale ApplyGeneration (1) despite Generation (2): must NOT bump RestartGen.
+		store.Provider.Attempts["att-stale-apply"] = domain.ProviderAttempt{ID: "att-stale-apply", JobID: "job-reconcile", State: "result_saved", Generation: 2, ApplyGeneration: 1}
+		store.Provider.ByJob["job-reconcile"] = []string{"att-stale-apply"}
+		store.Provider.ReconcileIntents["job-reconcile\x00att-rec"] = storagetest.ReconcileIntent{JobID: "job-reconcile", AttemptID: "att-rec", State: "executing", Runtime: initialRuntime}
+		return nil
+	})).To(Succeed())
+
+	// Orphan-only and duplicate attempt/orphan counts never produce Count < Unknown.
+	store.RetainProviderOrphan(storagetest.ProviderRestoreFact{ID: "att-run", JobID: "job-run", Generation: 2, JobState: "outcome_unknown"})
+	store.RetainProviderOrphan(storagetest.ProviderRestoreFact{ID: "orphan-only", JobID: "job-paused-plain", Generation: 1, JobState: "outcome_unknown", RequestID: "priv-req", SessionID: "priv-sess"})
+
+	jRun, err := store.Job(ctx, "job-run")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jRun.ProviderAttempts.Count).To(Equal(1))
+	Expect(jRun.ProviderAttempts.Unknown).To(Equal(1))
+
+	jPlain, err := store.Job(ctx, "job-paused-plain")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jPlain.ProviderAttempts.Count).To(Equal(1))
+	Expect(jPlain.ProviderAttempts.Unknown).To(Equal(1))
+	Expect(jPlain.ProviderAttempts.UnknownReason).To(Equal("outcome_unknown"))
+	Expect(jPlain.ProviderAttempts.LatestState).To(Equal("outcome_unknown"))
+
+	beforeEvents, err := store.Events(ctx, initialEpoch, 0, 64)
+	Expect(err).NotTo(HaveOccurred())
+	beforeSeq := int64(0)
+	if len(beforeEvents) > 0 {
+		beforeSeq = beforeEvents[len(beforeEvents)-1].Sequence
+	}
+
+	store.SimulateRestart()
+
+	// Normal SQLite reopen preserves RuntimeGeneration and StreamEpoch (sqlite/generation_test.go:87).
+	Expect(store.Auth.Library.RuntimeGeneration).To(Equal(initialRuntime))
+	Expect(store.Auth.Library.StreamEpoch).To(Equal(initialEpoch))
+	for _, id := range []string{"job-run", "job-cancel", "job-reconcile", "job-paused-cancel"} {
+		j, e := store.Job(ctx, id)
+		Expect(e).NotTo(HaveOccurred())
+		Expect(j.State).To(Equal("interrupted"), "job=%s", id)
+		Expect(j.AttemptGeneration).To(Equal(int64(3)), "job=%s", id)
+	}
+	jPlainAfter, err := store.Job(ctx, "job-paused-plain")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(jPlainAfter.State).To(Equal("paused"))
+	Expect(jPlainAfter.AttemptGeneration).To(Equal(int64(2)))
+
+	attAfter := store.Provider.Attempts["att-run"]
+	Expect(attAfter.State).To(Equal("outcome_unknown"))
+	Expect(attAfter.Reason).To(Equal("transport_unknown"))
+	Expect(store.Provider.RestartGen["att-run"]).To(Equal(int64(3)))
+	Expect(store.Provider.RestartGen["att-rebound"]).To(Equal(int64(3)))
+	Expect(store.Provider.RestartGen["att-stale-apply"]).To(Equal(int64(0)))
+	Expect(store.Provider.ReconcileIntents["job-reconcile\x00att-rec"].State).To(Equal("pending"))
+	Expect(store.Provider.ReconcileIntents["job-reconcile\x00att-rec"].Runtime).To(BeEmpty())
+
+	events, err := store.Events(ctx, initialEpoch, beforeSeq, 64)
+	Expect(err).NotTo(HaveOccurred())
+	updated := 0
+	for _, ev := range events {
+		if ev.Kind == "job.updated" {
+			updated++
+		}
+	}
+	Expect(updated).To(Equal(4))
+
+	// Recovered pending reconcile intents remain claimable via Next/ClaimProviderReconciliation.
+	Expect(store.Write(ctx, func(tx storage.WriteTx) error {
+		nextID, e := tx.NextProviderReconciliation("job-reconcile")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(nextID).To(Equal("att-rec"))
+		return tx.ClaimProviderReconciliation("job-reconcile", nextID)
+	})).To(Succeed())
+	Expect(store.Provider.ReconcileIntents["job-reconcile\x00att-rec"].State).To(Equal("executing"))
+	Expect(store.Provider.ReconcileIntents["job-reconcile\x00att-rec"].Runtime).To(Equal(initialRuntime))
+
+	// ResumeProviderJob("reconcile_only") creates pending reconcile intents that populate
+	// ReconciliationPending == 1 and can be returned and claimed by Next/ClaimProviderReconciliation.
+	Expect(store.Write(ctx, func(tx storage.WriteTx) error {
+		if e := tx.CreateJob(domain.Job{ID: "job-resume-rec", Kind: "question", ConfigRevision: 1}); e != nil {
+			return e
+		}
+		j := store.Ops.Jobs["job-resume-rec"]
+		j.State = "paused"
+		j.AttemptGeneration = 1
+		store.Ops.Jobs["job-resume-rec"] = j
+		store.Provider.Attempts["att-resume-unk"] = domain.ProviderAttempt{
+			ID:              "att-resume-unk",
+			JobID:           "job-resume-rec",
+			State:           "outcome_unknown",
+			Generation:      1,
+			ApplyGeneration: 1,
+		}
+		store.Provider.ByJob["job-resume-rec"] = []string{"att-resume-unk"}
+		resumed, e := tx.ResumeProviderJob("job-resume-rec", 1, "reconcile_only")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(resumed.State).To(Equal("reconciling"))
+		Expect(resumed.ProviderAttempts).NotTo(BeNil())
+		Expect(resumed.ProviderAttempts.ReconciliationPending).To(Equal(1))
+		nextID, e := tx.NextProviderReconciliation("job-resume-rec")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(nextID).To(Equal("att-resume-unk"))
+		return tx.ClaimProviderReconciliation("job-resume-rec", nextID)
+	})).To(Succeed())
+	Expect(store.Provider.ReconcileIntents["job-resume-rec\x00att-resume-unk"].State).To(Equal("executing"))
+})

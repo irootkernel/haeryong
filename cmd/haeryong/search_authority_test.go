@@ -42,7 +42,7 @@ func (s *searchAuthorityStore) Write(ctx context.Context, f func(app.WriteTx) er
 	return err
 }
 
-var _ = It("I3 actual CLI exits 3 when revocation expiry or version.read removal occurs between search slices", Label("persistence"), func() {
+var _ = It("I3 actual CLI exits 3 when revocation expiry or version.read removal occurs between search slices", Label("integration"), func() {
 	f := newSourceCommandFixture(GinkgoT())
 	child := context.Background()
 	health, e := f.store.Health(child)

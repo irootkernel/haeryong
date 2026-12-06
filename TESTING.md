@@ -143,11 +143,13 @@ Go leaf execution is `go tool ginkgo --race --procs=<N> --fail-on-empty
 packages containing that layer, where `N = max(1, min(4, os.cpu_count() or 1))`
 is capped at `4` and recorded as `parallel_workers` alongside `port_band_offset`
 in each stage's `environment.json`. The budget is `1000s` for
-`unit`, `210s` for `integration` (recalibrated in `TASK-016-03` to about three
-times the slowest observed passing Go `integration` duration of `62.13s`, with
-`.gaori/tester.yaml` `test-int` `timeout_sec: 300` covering about three times
-the observed `92.01s` combined `go-integration` + `pytest-integration` wall
-clock), and `8400s` for the additional persistence gate. Ginkgo uses
+`unit`, `390s` for `integration` (recalibrated in `TASK-016-04` to about three
+times the observed passing Go `integration` duration of `114.33s–125.93s` across
+`354–355` specs after migrating `cmd/haeryong`, `localcontrol`, and `client`, with
+`.gaori/tester.yaml` `test-int` `timeout_sec: 480` covering about three times
+the slowest observed `153.18s` combined `go-integration` + `pytest-integration`
+wall clock as the outer Gaori ceiling while `run_checks.py`'s internal `pytest`
+timeout remains `1800s` until `TASK-016-08`), and `8400s` for the additional persistence gate. Ginkgo uses
 one deadline for compilation and the complete selected package list, not that
 budget per package. The persistence bound rounds about three times the slowest
 retained successful complete persistence interval (about 2,754 seconds) upward;

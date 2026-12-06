@@ -19,7 +19,6 @@ import (
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
@@ -31,14 +30,15 @@ import (
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 )
 
 // Only the provider boundary is controlled; the CLI, authenticated HTTP,
-// receipts, stream/seal consumers, dispatcher and SQLite remain real.
+// receipts, stream/seal consumers and dispatcher run over storagetest.
 type questionCLIOutcome struct {
-	store   *foundation.Store
+	store   *storagetest.MemoryStore
 	unknown bool
 	calls   atomic.Int32
 }
@@ -108,7 +108,7 @@ type questionCLIApplication struct {
 }
 
 func startQuestionCLIApplication(t GinkgoTInterface, s service.Selection, unknown bool, wrappers ...func(http.Handler) http.Handler) *questionCLIApplication {
-	store := foundation.New(nil)
+	store := storagetest.New()
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
 	queries := query.New(store, auth, store)
@@ -135,7 +135,7 @@ func startQuestionCLIApplication(t GinkgoTInterface, s service.Selection, unknow
 		}
 		return handler, nil
 	}}
-	runner := service.Runner{Selection: s, Port: availablePort(t), Storage: store, Endpoint: endpoint, Work: (work.Dispatcher{Store: store, Imports: imports, Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: driver, Prepare: questionsCore.Prepare, Apply: questionsCore.Apply}, Derived: work.NewMaintenance(store, store)}).Run}
+	runner := service.Runner{Selection: s, Port: availablePort(t), Storage: memoryRunnerStorage{store: store}, Endpoint: endpoint, Work: (work.Dispatcher{Store: store, Imports: imports, Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: driver, Prepare: questionsCore.Prepare, Apply: questionsCore.Apply}, Derived: work.NewMaintenance(store, store)}).Run}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &questionCLIApplication{done: make(chan error, 1), driver: driver}
 	ready := make(chan service.Identity, 1)
@@ -174,7 +174,7 @@ func questionCLISeed(t GinkgoTInterface, flags []string, state *clientstate.Stor
 	return result.Version
 }
 
-var _ = It("T5QCLI01 real owner CLI stages complete question/context independently and exact saved replay/read executes zero", Label("persistence"), func() {
+var _ = It("T5QCLI01 real owner CLI stages complete question/context independently and exact saved replay/read executes zero", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)
@@ -250,7 +250,7 @@ var _ = It("T5QCLI01 real owner CLI stages complete question/context independent
 	Expect(stopped).NotTo(HaveOccurred())
 })
 
-var _ = It("T5QCLI02 uncertain controlled question keeps automatic original K and saved inputs after request removal with no fresh Execute", Label("persistence"), func() {
+var _ = It("T5QCLI02 uncertain controlled question keeps automatic original K and saved inputs after request removal with no fresh Execute", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)
@@ -292,7 +292,7 @@ var _ = It("T5QCLI02 uncertain controlled question keeps automatic original K an
 	Expect(stopped).NotTo(HaveOccurred())
 })
 
-var _ = It("T5QCLI03 successful saved answer cannot acknowledge automatic pending identity until caller output succeeds", Label("persistence"), func() {
+var _ = It("T5QCLI03 successful saved answer cannot acknowledge automatic pending identity until caller output succeeds", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)

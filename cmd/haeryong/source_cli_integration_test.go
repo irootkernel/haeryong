@@ -19,7 +19,6 @@ import (
 	client "haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/adapters/gitreader"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
@@ -33,6 +32,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	"haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
@@ -42,7 +42,7 @@ import (
 // routes (D8) including large-expectation staging (D1) and journal recovery
 // (D2).
 type sourceCommandFixture struct {
-	store   *foundation.Store
+	store   *storagetest.MemoryStore
 	auth    *appauth.Service
 	source  *appsource.Service
 	handler http.Handler
@@ -55,17 +55,8 @@ type sourceCommandFixture struct {
 func newSourceCommandFixture(t GinkgoTInterface) sourceCommandFixture {
 	t.Helper()
 	ctx := context.Background()
-	s := selection(t)
-	initProfile(t, s)
-	writer, e := service.OpenWriter(s)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { writer.Close() })
-	Expect(writer.PrepareStorageBootstrap(nil)).NotTo(HaveOccurred())
-	store := foundation.New(nil)
-	_, closeStore, e := store.Prepare(ctx, writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { closeStore() })
-	Expect(writer.MarkStorageReady(nil)).NotTo(HaveOccurred())
+	s := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
+	store := storagetest.New()
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
 	configuration := config.New(store, auth, configpath.Resolver{})
@@ -101,7 +92,7 @@ func newSourceCommandFixture(t GinkgoTInterface) sourceCommandFixture {
 	return sourceCommandFixture{store: store, auth: auth, source: sourceCore, handler: handler, base: base, token: poll.Token, session: session, sel: s}
 }
 
-var _ = It("TestActualCLIProjectsRegisterReplayAndInvalid", Label("persistence"), func() {
+var _ = It("TestActualCLIProjectsRegisterReplayAndInvalid", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
@@ -135,7 +126,7 @@ var _ = It("TestActualCLIProjectsRegisterReplayAndInvalid", Label("persistence")
 	Expect(second.Data.Result.ProjectID).NotTo(Equal(registered.Data.Result.ProjectID))
 })
 
-var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label("persistence"), func() {
+var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label("integration"), func() {
 	t := GinkgoT()
 	if _, err := exec.LookPath("git"); err != nil {
 		Skip("git binary unavailable")
@@ -476,7 +467,7 @@ func (e *expectationFixture) counts(t GinkgoTInterface) (uploads, verifications 
 	return uploads, verifications
 }
 
-var _ = It("TestActualCLIExpectationInterruptedAfterCreateResumesSameUpload", Label("persistence"), func() {
+var _ = It("TestActualCLIExpectationInterruptedAfterCreateResumesSameUpload", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	// The caller profile journal is shared across both invocations.
@@ -511,7 +502,7 @@ var _ = It("TestActualCLIExpectationInterruptedAfterCreateResumesSameUpload", La
 	Expect(verifications).To(Equal(1), "exactly one verification exists")
 })
 
-var _ = It("TestActualCLIExpectationInterruptedBeforeFinalPostReplaysConsumerKey", Label("persistence"), func() {
+var _ = It("TestActualCLIExpectationInterruptedBeforeFinalPostReplaysConsumerKey", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	fixtureURL, parseErr := url.Parse(e.f.base)
@@ -551,7 +542,7 @@ func (f *sourceCommandFixture) ReadConfigurationForTest(t GinkgoTInterface, into
 
 // readSourceConfiguration decodes the effective configuration through the
 // store's exported read.
-func readSourceConfiguration(store *foundation.Store, into any) error {
+func readSourceConfiguration(store storage.Store, into any) error {
 	configuration, e := store.Configuration(context.Background())
 	if e != nil {
 		return e

@@ -6,24 +6,83 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/clientstate"
+	"haeryong.local/haeryong/internal/adapters/content/staging"
+	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
+	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
+	"haeryong.local/haeryong/internal/adapters/localcontrol"
+	appauth "haeryong.local/haeryong/internal/application/auth"
+	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
+	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("GGR03 actual CLI remembers one scoped credential and frozen secret key journal without owner fallback after revocation", Label("persistence"), func() {
+type workflowCLIApplication struct {
+	id   service.Identity
+	done chan error
+}
+
+func (a *workflowCLIApplication) wait(t GinkgoTInterface) {
+	GinkgoHelper()
+	var err error
+	Eventually(a.done, 8*time.Second).Should(Receive(&err))
+	Expect(err).NotTo(HaveOccurred())
+}
+
+func startWorkflowCLIApplication(t GinkgoTInterface, s service.Selection) *workflowCLIApplication {
+	GinkgoHelper()
+	store := storagetest.New()
+	auth := appauth.New(store)
+	imports := importer.New(store, auth, store, staging.New())
+	queries := query.New(store, auth, store)
+	endpoint := &localcontrol.HTTP{Auth: auth, Product: func(origin string) (http.Handler, error) {
+		cfg, e := store.Configuration(context.Background())
+		if e != nil {
+			return nil, e
+		}
+		return productHandler(auth, origin, cfg.Value, productRoutes{httpimports.New(imports), httpv1.New(queries, nil, func() (string, string) { return origin, "" })})
+	}}
+	runner := service.Runner{
+		Selection: s,
+		Port:      availablePort(t),
+		Storage:   memoryRunnerStorage{store: store},
+		Endpoint:  endpoint,
+		Work:      (work.Dispatcher{Store: store, Imports: imports, Derived: work.NewMaintenance(store, store)}).Run,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	app := &workflowCLIApplication{done: make(chan error, 1)}
+	ready := make(chan service.Identity, 1)
+	go func() { app.done <- runner.Run(ctx, func(id service.Identity) { ready <- id }); close(app.done) }()
+	Eventually(ready, 8*time.Second).Should(Receive(&app.id))
+	DeferCleanup(func() {
+		cancel()
+		select {
+		case <-app.done:
+		case <-time.After(8 * time.Second):
+			Fail("workflow CLI application cleanup timed out")
+		}
+	})
+	return app
+}
+
+var _ = It("GGR03 actual CLI remembers one scoped credential and frozen secret key journal without owner fallback after revocation", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	selection := selection(t)
 	initProfile(t, selection)
-	daemon := startDaemon(t, selection, availablePort(t))
+	daemon := startWorkflowCLIApplication(t, selection)
 	owner, token := bootstrapOwnerCLI(t, selection, daemon.id.Endpoint, "workflow CLI owner")
 	root, flags := callerProfile(t, selection, owner, token, daemon.id.Endpoint)
 	flags = append(flags, "--data-dir", selection.DataDir)
@@ -98,12 +157,12 @@ var _ = It("GGR03 actual CLI remembers one scoped credential and frozen secret k
 	daemon.wait(t)
 })
 
-var _ = It("GGR04 actual scoped import CLI completes and recovers the same job and published bytes without widening authority", Label("persistence"), func() {
+var _ = It("GGR04 actual scoped import CLI completes and recovers the same job and published bytes without widening authority", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	selected := selection(t)
 	initProfile(t, selected)
-	daemon := startDaemon(t, selected, availablePort(t))
+	daemon := startWorkflowCLIApplication(t, selected)
 	owner, token := bootstrapOwnerCLI(t, selected, daemon.id.Endpoint, "scoped import owner")
 	root, ownerFlags := callerProfile(t, selected, owner, token, daemon.id.Endpoint)
 	ownerFlags = append(ownerFlags, "--data-dir", selected.DataDir)

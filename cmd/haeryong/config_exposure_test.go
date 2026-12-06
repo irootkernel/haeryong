@@ -27,7 +27,7 @@ func privateIngressChanges() map[string]any {
 	}}
 }
 
-var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Label("persistence"), func() {
+var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Label("integration"), func() {
 	t := GinkgoT()
 	f := newCommandFixture(t)
 	var restarts atomic.Int64
@@ -119,7 +119,7 @@ func legacyExposurePlan(f commandFixture, changes map[string]any) domain.Configu
 	}
 }
 
-var _ = It("TestConfigurationExposureLegacyFreshPlansRequireNewExposurePreview", Label("persistence"), func() {
+var _ = It("TestConfigurationExposureLegacyFreshPlansRequireNewExposurePreview", Label("integration"), func() {
 	for _, exposure := range []bool{true, false} {
 		f := newCommandFixture(GinkgoT())
 		changes := privateIngressChanges()
@@ -145,7 +145,7 @@ var _ = It("TestConfigurationExposureLegacyFreshPlansRequireNewExposurePreview",
 	}
 })
 
-var _ = It("TestConfigurationExposureLegacyCompletedNaturalAndAliasReceiptsReplayExactly", Label("persistence"), func() {
+var _ = It("TestConfigurationExposureLegacyCompletedNaturalAndAliasReceiptsReplayExactly", Label("integration"), func() {
 	f := newCommandFixture(GinkgoT())
 	plan := legacyExposurePlan(f, privateIngressChanges())
 	plan.ExpiresAt = time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)

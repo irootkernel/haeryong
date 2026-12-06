@@ -18,7 +18,7 @@ import (
 // assessments list --coverage-set follows the cursor required-unit view to
 // the end (cli.md); a failed later page fails the command with no partial
 // set (W3d).
-var _ = It("TestActualCLIAssessmentsCoverageFollowsTheCursor", Label("persistence"), func() {
+var _ = It("TestActualCLIAssessmentsCoverageFollowsTheCursor", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	_, _, flags := e.callerRoot(t, e.f.base)

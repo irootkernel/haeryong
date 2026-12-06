@@ -19,7 +19,7 @@ import (
 // automatic pending key (E1), an explicit --operation-id replays identically
 // after completion, an uncertain outcome keeps the key, and assessments list
 // reads the composed summary and one coverage set's units.
-var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integration"), func() {
 	t := GinkgoT()
 	if _, err := exec.LookPath("git"); err != nil {
 		Skip("git binary unavailable")

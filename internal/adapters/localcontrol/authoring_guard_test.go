@@ -6,34 +6,27 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when AuthoringGenerate is nil while non-AI authoring works", Label("persistence"), func() {
+var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when AuthoringGenerate is nil while non-AI authoring works", Label("integration"), func() {
 	ctx := context.Background()
 	tmpRoot, err := filepath.EvalSymlinks(GinkgoT().TempDir())
 	Expect(err).NotTo(HaveOccurred())
-	selection := service.Selection{Profile: "authoring-guard", DataDir: filepath.Join(tmpRoot, "library")}
-	_, err = service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	writer, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(writer.Close)
-	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	store := foundation.New(nil)
-	_, closeStore, err := store.Prepare(ctx, writer.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(closeStore)
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	dataDir := filepath.Join(tmpRoot, "library")
+	Expect(os.MkdirAll(filepath.Join(dataDir, "storage"), 0700)).To(Succeed())
+
+	store := storagetest.New()
 	core := appauth.New(store)
 	pair, err := core.CreatePairing(ctx, "http://127.0.0.1:9270", "authoring guard owner", "fixture")
 	Expect(err).NotTo(HaveOccurred())
@@ -53,21 +46,30 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 	Expect(err).NotTo(HaveOccurred())
 	project := health.Library.UnfiledProjectID
 
+	profile := service.Profile{
+		Name:         "authoring-guard",
+		ProfileID:    health.Library.ProfileID,
+		LibraryID:    health.Library.ID,
+		DataDir:      dataDir,
+		ControlKey:   strings.Repeat("ab", 32),
+		StorageState: "ready",
+	}
+
 	imports := importer.New(store, core, store, staging.New())
 	instanceID := workflowTestID()
 	endpoint := &HTTP{
 		Auth:              core,
-		Authoring:         &importer.Authoring{Core: imports, Profile: writer.Profile, Instance: instanceID},
+		Authoring:         &importer.Authoring{Core: imports, Profile: profile, Instance: instanceID},
 		AuthoringGenerate: nil,
 	}
 	id := service.Identity{
 		InstanceID: instanceID,
-		LibraryID:  writer.Profile.LibraryID,
-		ProfileID:  writer.Profile.ProfileID,
+		LibraryID:  profile.LibraryID,
+		ProfileID:  profile.ProfileID,
 		API:        service.APIVersion,
 		Storage:    service.StorageState{Ready: true},
 	}
-	id, err = endpoint.Start(ctx, writer.Profile, id, 0, func() {})
+	id, err = endpoint.Start(ctx, profile, id, 0, func() {})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(endpoint.Close(ctx)).To(Succeed()); Expect(<-endpoint.Done()).To(Succeed()) })
 
@@ -84,7 +86,6 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 
 	checkout := filepath.Join(tmpRoot, "checkout")
 	Expect(os.MkdirAll(checkout, 0700)).To(Succeed())
-	profile := writer.Profile
 
 	// 1. Non-AI open -> submit -> show -> release must all succeed when AuthoringGenerate is nil.
 	openRaw, err := AuthoringCall(ctx, profile, id, owner, workflowTestID(), AuthoringInvocation{

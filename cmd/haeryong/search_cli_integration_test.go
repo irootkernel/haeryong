@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var _ = It("SC14 seeded scoped and owner CLI preserve required safe reasons from real authenticated HTTP", Label("persistence"), func() {
+var _ = It("SC14 seeded scoped and owner CLI preserve required safe reasons from real authenticated HTTP", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	ctx := context.Background()

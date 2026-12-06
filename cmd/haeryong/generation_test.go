@@ -1,24 +1,28 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
-	"archive/zip"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
@@ -28,23 +32,21 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/skills"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"sync"
-	"sync/atomic"
-	"time"
 )
 
 // The existing dispatcher port controls only synthetic outcomes. The current
-// CLI, auth/IPC, HTTP, storage, upload and generation consumers remain real.
+// CLI, auth/IPC, HTTP, upload and generation consumers remain real over storagetest.
 type generationCLIOutcome struct {
-	store   *foundation.Store
+	store interface {
+		app.Store
+		Read(context.Context, domain.Object, domain.Pin, func(io.ReadSeeker) error) error
+	}
 	unknown bool
 	calls   atomic.Int32
 }
@@ -127,7 +129,7 @@ func (a *generationCLIApplication) wait(t GinkgoTInterface) {
 	Expect(err).NotTo(HaveOccurred())
 }
 func startGenerationCLIApplication(t GinkgoTInterface, s service.Selection, unknown bool, wrappers ...func(http.Handler) http.Handler) *generationCLIApplication {
-	store := foundation.New(nil)
+	store := storagetest.New()
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
 	queries := query.New(store, auth, store)
@@ -158,7 +160,7 @@ func startGenerationCLIApplication(t GinkgoTInterface, s service.Selection, unkn
 		}
 		return handler, nil
 	}}
-	runner := service.Runner{Selection: s, Port: availablePort(t), Storage: store, Endpoint: endpoint, Work: (work.Dispatcher{Store: store, Imports: imports, Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: driver, Prepare: imports.PrepareGeneration, Apply: imports.ApplyGeneration}, Derived: work.NewMaintenance(store, store)}).Run}
+	runner := service.Runner{Selection: s, Port: availablePort(t), Storage: memoryRunnerStorage{store: store}, Endpoint: endpoint, Work: (work.Dispatcher{Store: store, Imports: imports, Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: driver, Prepare: imports.PrepareGeneration, Apply: imports.ApplyGeneration}, Derived: work.NewMaintenance(store, store)}).Run}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &generationCLIApplication{done: make(chan error, 1), cancel: cancel, driver: driver}
 	ready := make(chan service.Identity, 1)
@@ -179,7 +181,7 @@ func generationCLIInput(path, project string) {
 	Expect(os.WriteFile(path, body, 0600)).To(Succeed())
 }
 
-var _ = It("GCLI01 actual local CLI automatically reuses scoped workflow issuance and stages large prompt with frozen final principal and K before the existing managed generation dispatcher and consumers", Label("persistence"), func() {
+var _ = It("GCLI01 actual local CLI automatically reuses scoped workflow issuance and stages large prompt with frozen final principal and K before the existing managed generation dispatcher and consumers", Label("integration"), func() {
 	t := GinkgoT()
 	selection := selection(t)
 	initProfile(t, selection)
@@ -226,7 +228,7 @@ var _ = It("GCLI01 actual local CLI automatically reuses scoped workflow issuanc
 	cli(t, 0, append([]string{"service", "stop"}, profileArgs(selection)...)...)
 	daemon.wait(t)
 })
-var _ = It("GCLI02 unknown managed outcome keeps the implicit pending K and exact replay after request file removal never dispatches another controlled dispatch", Label("persistence"), func() {
+var _ = It("GCLI02 unknown managed outcome keeps the implicit pending K and exact replay after request file removal never dispatches another controlled dispatch", Label("integration"), func() {
 	t := GinkgoT()
 	selection := selection(t)
 	initProfile(t, selection)
@@ -271,87 +273,7 @@ var _ = It("GCLI02 unknown managed outcome keeps the implicit pending K and exac
 	daemon.wait(t)
 })
 
-func enableProfileAI(t GinkgoTInterface, s service.Selection) {
-	GinkgoHelper()
-	ctx := context.Background()
-	writer, e := service.OpenWriter(s)
-	Expect(e).NotTo(HaveOccurred())
-	defer func() { Expect(writer.Close()).To(Succeed()) }()
-	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	store := foundation.New(nil)
-	_, closeStore, e := store.Prepare(ctx, writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	defer func() { Expect(closeStore()).To(Succeed()) }()
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
-	Expect(store.Write(ctx, func(tx app.WriteTx) error {
-		cfg, e := tx.Configuration()
-		if e != nil {
-			return e
-		}
-		var value map[string]any
-		if e = json.Unmarshal(cfg.Value, &value); e != nil {
-			return e
-		}
-		value["ai"] = map[string]any{"enabled": true}
-		cfg.Value, e = json.Marshal(value)
-		if e != nil {
-			return e
-		}
-		return tx.SetConfiguration(cfg, cfg.Revision)
-	})).To(Succeed())
-}
-
-var _ = It("GCLI03 actual production executable keeps binary SHA refusal before native execution and retains its paused original implicit request", Label("persistence"), func() {
-	t := GinkgoT()
-	selection := selection(t)
-	initProfile(t, selection)
-	enableProfileAI(t, selection)
-	peer := filepath.Join(t.TempDir(), "unsupported-peer")
-	Expect(os.WriteFile(peer, []byte("#!/bin/sh\nexit 9\n"), 0700)).To(Succeed())
-	daemon := startDaemon(t, selection, availablePort(t), "--provider-binary", peer)
-	owner, token := bootstrapOwnerCLI(t, selection, daemon.id.Endpoint, "unsupported peer owner")
-	root, flags := callerProfile(t, selection, owner, token, daemon.id.Endpoint)
-	flags = append(flags, "--data-dir", selection.DataDir)
-	api, e := client.New(daemon.id.Endpoint, selection.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: selection.Profile, LibraryID: owner.LibraryID, Token: token})
-	Expect(e).NotTo(HaveOccurred())
-	identity, e := api.Identity(context.Background())
-	Expect(e).NotTo(HaveOccurred())
-	input := filepath.Join(t.TempDir(), "request.json")
-	generationCLIInput(input, identity.UnfiledProjectID)
-	raw := cli(t, 5, append([]string{"generate", "--request-file", input}, flags...)...)
-	var response struct {
-		Data struct {
-			Operation string     `json:"operation_id"`
-			Job       domain.Job `json:"job_outcome"`
-		}
-	}
-	Expect(json.NewDecoder(bytes.NewReader(raw)).Decode(&response)).To(Succeed())
-	Expect(response.Data.Job.State).To(Equal("paused"))
-	Expect(response.Data.Job.Error).To(Equal("unsupported_version"))
-	Expect(response.Data.Job.ProviderAttempts.Unknown).To(BeZero())
-	Expect(response.Data.Job.ProviderAttempts.LatestState).To(Equal("prepared"))
-	state, e := clientstate.New(root)
-	Expect(e).NotTo(HaveOccurred())
-	candidate, _ := service.NewID()
-	same, e := state.UseCommandPending(context.Background(), identity, clientstate.CommandIntent{Method: "POST", Target: "/api/v1/generations", SourcePath: input}, candidate)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(same).To(Equal(response.Data.Operation))
-	Expect(os.Remove(input)).To(Succeed())
-	again := cli(t, 5, append([]string{"generate", "--request-file", input}, flags...)...)
-	var replayed struct {
-		Data struct {
-			Operation string     `json:"operation_id"`
-			Job       domain.Job `json:"job_outcome"`
-		}
-	}
-	Expect(json.NewDecoder(bytes.NewReader(again)).Decode(&replayed)).To(Succeed())
-	Expect(replayed.Data.Operation).To(Equal(response.Data.Operation))
-	Expect(replayed.Data.Job.ID).To(Equal(response.Data.Job.ID))
-	Expect(replayed.Data.Job.ProviderAttempts.Count).To(Equal(1))
-	cli(t, 0, append([]string{"service", "stop"}, profileArgs(selection)...)...)
-	daemon.wait(t)
-})
-var _ = It("GCLI04 explicit owner endpoint submission stays on its frozen original principal and never changes to local issuance during replay", Label("persistence"), func() {
+var _ = It("GCLI04 explicit owner endpoint submission stays on its frozen original principal and never changes to local issuance during replay", Label("integration"), func() {
 	t := GinkgoT()
 	selection := selection(t)
 	initProfile(t, selection)
@@ -529,7 +451,7 @@ func r3WireSnapshot(p *r3CompositePeer) ([]c2CommandRequest, []string) {
 	return append([]c2CommandRequest(nil), p.requests...), append([]string(nil), p.lookups...)
 }
 
-var _ = It("T4R3CLI03 actual automatic launcher to workflow refusal releases only the launcher pending index after output", Label("persistence"), func() {
+var _ = It("T4R3CLI03 actual automatic launcher to workflow refusal releases only the launcher pending index after output", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)
@@ -579,16 +501,15 @@ var _ = It("T4R3CLI03 actual automatic launcher to workflow refusal releases onl
 })
 
 func authoringGenerationRows(f commandFixture) map[string]int {
-	db, e := sql.Open("sqlite", "file:"+filepath.Join(f.selection.DataDir, "storage", "library.sqlite")+"?mode=ro")
-	Expect(e).To(Succeed())
-	defer db.Close()
-	out := map[string]int{}
-	for _, table := range []string{"jobs", "drafts", "provider_attempts", "generation_intents", "operation_receipts"} {
-		var n int
-		Expect(db.QueryRow("SELECT count(*) FROM " + table).Scan(&n)).To(Succeed())
-		out[table] = n
+	f.store.BaseStore.Lock()
+	defer f.store.BaseStore.Unlock()
+	return map[string]int{
+		"jobs":               len(f.store.Ops.Jobs),
+		"drafts":             len(f.store.Imports.Drafts),
+		"provider_attempts":  len(f.store.Provider.Attempts),
+		"generation_intents": len(f.store.Imports.GenerationIntents),
+		"operation_receipts": len(f.store.Ops.Receipts),
 	}
-	return out
 }
 
 func authoringGenerationPrior(f commandFixture, project string) string {
@@ -627,13 +548,12 @@ func authoringGenerationPrior(f commandFixture, project string) string {
 	return result.Document
 }
 
-var _ = Describe("Task01102 signed generation acknowledgement", Label("persistence"), func() {
+var _ = Describe("Task01102 signed generation acknowledgement", Label("integration"), func() {
 	for _, target := range []string{"pending", "document"} {
 		It("AWR01 "+target+" exact signed admission replay retains semantic and current-authority guards with zero Execute", func() {
 			ctx := context.Background()
 			f := newCommandFixture(GinkgoT())
-			profile, e := service.Load(f.selection)
-			Expect(e).To(Succeed())
+			profile := f.profile
 			health, e := f.store.Health(ctx)
 			Expect(e).To(Succeed())
 			project := health.Library.UnfiledProjectID
@@ -642,7 +562,8 @@ var _ = Describe("Task01102 signed generation acknowledgement", Label("persisten
 				id := authoringGenerationPrior(f, project)
 				document = &id
 			}
-			checkout := GinkgoT().TempDir()
+			checkout, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(e).To(Succeed())
 			a := &importer.Authoring{Core: f.imports, Profile: profile, Instance: newIDForCommand(GinkgoT())}
 			open, e := a.Request(ctx, f.token, newIDForCommand(GinkgoT()), checkout, importer.AuthoringRequest{Action: "open", ProjectID: project, DocumentID: document})
 			Expect(e).To(Succeed())
@@ -652,7 +573,9 @@ var _ = Describe("Task01102 signed generation acknowledgement", Label("persisten
 			release, e := a.Request(ctx, f.token, newIDForCommand(GinkgoT()), checkout, importer.AuthoringRequest{Action: "release", WorkID: view.WorkID, Precondition: &view.Precondition})
 			Expect(e).To(Succeed())
 			Expect(json.Unmarshal(release.Body, &view)).To(Succeed())
-			path, skill, e := skills.Materialize(GinkgoT().TempDir())
+			skillDir, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(e).To(Succeed())
+			path, skill, e := skills.Materialize(skillDir)
 			Expect(e).To(Succeed())
 			g := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: path, SkillSHA: skill.SHA256, SkillVersion: skill.Version}, codex.SemanticRequestSHA)
 			endpoint := &localcontrol.HTTP{Auth: f.auth, Authoring: a, AuthoringGenerate: func(c context.Context, token, key string, local localcontrol.AuthoringInvocation) (domain.Response, error) {

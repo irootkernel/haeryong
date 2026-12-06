@@ -3,6 +3,7 @@ package http_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	storage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	_ "modernc.org/sqlite"
 )
 
 type authHTTPDBFixture struct {
@@ -216,4 +218,63 @@ var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409
 	Expect(e).NotTo(HaveOccurred())
 	Expect(after.State).To(Equal("paused"))
 	Expect(after.Result).To(BeEmpty())
+})
+
+var _ = It("PA31 real sqlite RetainProviderOrphans populates scoped unknown accounting for a terminal local job without leaking native identifiers over HTTP", Label("persistence"), func() {
+	t := GinkgoT()
+	f, token := newAuthHTTPDBFixture(t)
+	job := newID(t)
+	Expect(f.store.Write(context.Background(), func(tx storage.WriteTx) error {
+		owner, e := tx.AuthState()
+		if e != nil {
+			return e
+		}
+		lib, e := tx.Library()
+		if e != nil {
+			return e
+		}
+		target, _ := json.Marshal(map[string]string{"project_id": lib.UnfiledProjectID})
+		scope, _ := json.Marshal(domain.ProviderScope{PrincipalID: owner.OwnerID, AuthEpoch: owner.AuthEpoch, Target: target})
+		if e = tx.CreateJob(domain.Job{ID: job, Kind: "question", Scope: scope}); e != nil {
+			return e
+		}
+		j, e := tx.ClaimJob(job)
+		if e != nil {
+			return e
+		}
+		return tx.FinishJob(job, j.AttemptGeneration, "", nil)
+	})).To(Succeed())
+	raw, _ := json.Marshal(map[string]any{
+		"attempt_id":          "retained-old-attempt",
+		"job_id":              job,
+		"request_sha256":      strings.Repeat("a", 64),
+		"state":               "outcome_unknown",
+		"attempt_generation":  1,
+		"provider_request_id": "private-turn",
+		"provider_session_id": "private-thread",
+	})
+	Expect(sqlite.RetainProviderOrphans(context.Background(), f.dbPath, bytes.NewReader(raw), nil)).To(Succeed())
+
+	// Confirm the native identifiers are actually persisted in provider_orphans before checking redaction on the HTTP wire.
+	db, e := sql.Open("sqlite", f.dbPath)
+	Expect(e).NotTo(HaveOccurred())
+	defer db.Close()
+	var persisted string
+	Expect(db.QueryRow(`SELECT CAST(value AS TEXT) FROM provider_orphans WHERE attempt_id='retained-old-attempt'`).Scan(&persisted)).To(Succeed())
+	Expect(persisted).To(ContainSubstring("private-turn"))
+	Expect(persisted).To(ContainSubstring("private-thread"))
+
+	status, _, b := f.request(t, "GET", "/api/v1/jobs/"+job, token, nil, nil)
+	Expect(status).To(Equal(200))
+	var response struct {
+		Data domain.Job `json:"data"`
+	}
+	Expect(json.Unmarshal(b, &response)).To(Succeed())
+	Expect(response.Data.State).To(Equal("completed"))
+	Expect(response.Data.ProviderAttempts).NotTo(BeNil())
+	Expect(response.Data.ProviderAttempts.Count).To(Equal(1))
+	Expect(response.Data.ProviderAttempts.Unknown).To(Equal(1))
+	Expect(response.Data.ProviderAttempts.UnknownReason).To(Equal("outcome_unknown"))
+	Expect(string(b)).NotTo(ContainSubstring("private-turn"))
+	Expect(string(b)).NotTo(ContainSubstring("private-thread"))
 })

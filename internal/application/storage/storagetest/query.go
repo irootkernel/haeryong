@@ -401,10 +401,6 @@ func (t *memoryTx) PublishVersion(id string, expected int64) error {
 	return err
 }
 
-func (t *memoryTx) EnqueueSearch(versionID string, extractorRevision int64) (string, error) {
-	return "", nil
-}
-
 func (t *memoryTx) EnqueueReferences(versionID string, refRevision int64) (string, error) {
 	return "", nil
 }

@@ -20,7 +20,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 )
 
-var _ = It("GCLI05 draft CLI retains whole replacement, exact validators and physical lost-response replay without reopening removed input or reexecuting generation", Label("persistence"), func() {
+var _ = It("GCLI05 draft CLI retains whole replacement, exact validators and physical lost-response replay without reopening removed input or reexecuting generation", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	s := selection(t)
@@ -186,7 +186,7 @@ var _ = It("T4R3CLI05 draft early failed receipt acknowledges without new write 
 	Expect(pendingOperations(GinkgoT(), state.Root)).To(Equal([]string{j.OperationID}))
 })
 
-var _ = It("T4R3CLI06 normal concurrent draft mutation refuses the frozen CLI validator then a new automatic command captures current state", Label("persistence"), func() {
+var _ = It("T4R3CLI06 normal concurrent draft mutation refuses the frozen CLI validator then a new automatic command captures current state", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	s := selection(t)

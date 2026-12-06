@@ -171,7 +171,7 @@ This inventory covers 276 other files: all Markdown documents and Python documen
 | `tasks/EPIC-016/TASK-016-01.md` | 5207 | `1d5f6a0a1a63c3eeeaf702c62420a4cdbb3e207b71ba013c9a469b3abc7f2fce` |
 | `tasks/EPIC-016/TASK-016-02.md` | 11446 | `70a8578a02bd95b102ef928c20021c5ff747877452d78c5f3b8b070c5913568a` |
 | `tasks/EPIC-016/TASK-016-03.md` | 7436 | `5fe2ee7e76ec3164fbb0d1b394d836abc3117c7590905ae4361f2449c3ca3589` |
-| `tasks/EPIC-016/TASK-016-04.md` | 7245 | `fc38165333ae1d7eb192c99d4f1ffd3305f62840611d944dd0dd72659207b171` |
+| `tasks/EPIC-016/TASK-016-04.md` | 7611 | `3b676e3db7f9621b6cf0257ec16ace5e42538ebaedceebf088a937dd628fd920` |
 | `tasks/EPIC-016/TASK-016-05.md` | 7553 | `a8eab1d57ab024e066c7ed1aaac0b0e8a550bd008a7c203f066ea5f6987aeb01` |
 | `tasks/EPIC-016/TASK-016-06.md` | 8546 | `a2c981edddd839a1be96d937fd4adf14831efbea97f7bccea1d4059510d69501` |
 | `tasks/EPIC-016/TASK-016-07.md` | 7268 | `175f598e1254fff855af2a770de8ba3edf0791d4072c39ec0b66a7b748aa36b5` |
@@ -263,7 +263,7 @@ This inventory covers 276 other files: all Markdown documents and Python documen
 | `testing/stack-spike.md` | 13832 | `a85449001f2bbc45d384be3527b41d0cac1072597dae44aba48183c1e037b51b` |
 | `testing/stage-a-gate.md` | 32891 | `914695b05917140e12099195d7d4b088c34101cb4723ca2cbcb184e9d4781d35` |
 | `testing/storage-foundation.md` | 18134 | `96c41c5586426cadb79daaf116d4abd6f1751fb3d9110ff4b075ec7cd20f5c8e` |
-| `testing/test-pyramid-audit.md` | 633294 | `bad88e176396bbf2b9f9c32f70145427d2e821cb1de981af317ac49cababd257` |
+| `testing/test-pyramid-audit.md` | 662977 | `a9fde3399e4b51e06adcc89d34357e1d9953e494b6966222d6d6b166c3677941` |
 | `testing/test-strategy.md` | 16531 | `2b2f7ccb86ad82ca17c6c8637da38e24a173d4fde8c34cca4b42ea62d33567ec` |
 | `testing/test_validate_docs.py` | 10079 | `71545f4312114de9686203fc22a1ab726b68e0306224c0fff84ca6f0d91b81c5` |
 | `testing/text-region-search.md` | 29952 | `98a53fa54162bd334cba0c8c8c3d84f62fac355da89a9920a4753aa35032f4b3` |
@@ -276,7 +276,7 @@ This inventory covers 276 other files: all Markdown documents and Python documen
 | `todo/README.md` | 1973 | `6b25681b21d82fe02be1a1e3704e6137d79131c094a41192cdde59a7554bd58c` |
 | `todo/TODO-EPIC-012-wiki-manager.md` | 8593 | `6266c382bd258bf0ab60518de769bb08fa678b3033b7999228156bba2a11ab50` |
 | `todo/TODO-EPIC-014-gul-cockpit.md` | 20926 | `f272561463d34774c5535862f6110af3fbea5c457c8cac13a9299ef237a94267` |
-| `todo/TODO-EPIC-016-test-pyramid.md` | 17489 | `3bc511b52b80d4dcc8dcf86c8000597705daa0d2b38c0198d6ed684d43882892` |
+| `todo/TODO-EPIC-016-test-pyramid.md` | 17504 | `9b69341666774116923e1ba041c43c19b542d15af556adeaa46cb4ee469dd575` |
 | `ui/README.md` | 5532 | `d65dbcbe217e46508e5dd31d5656c582595818d52d3841971352a7b09df8d53e` |
 | `ui/design-system.md` | 9411 | `eead55180979178479d626ac469dc4ca9511d94d50e7643c1d199ace608d135d` |
 | `ui/flows.md` | 23547 | `e55ec8a5d2fe04ddb9addfd4daf57edfbeaf2a09f33278cf20151b0444e03e31` |

@@ -13,12 +13,12 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
@@ -29,21 +29,21 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 
-	// The fixture retains the actual profile writer, SQLite and production router.
-	// Its executor is explicitly driven by each test; no authentication is bypassed.
 	"fmt"
 	. "github.com/onsi/gomega"
 )
 
 type commandFixture struct {
-	store         *foundation.Store
+	store         *storagetest.MemoryStore
 	auth          *appauth.Service
 	imports       *importer.Service
 	configuration *config.Service
 	selection     service.Selection
+	profile       service.Profile
 	base, token   string
 	session       domain.Session
 }
@@ -51,23 +51,21 @@ type commandFixture struct {
 func newCommandFixture(t GinkgoTInterface) commandFixture {
 	GinkgoHelper()
 	ctx := context.Background()
-	s := selection(t)
-	initProfile(t, s)
-	writer, e := service.OpenWriter(s)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	DeferCleanup(func() { writer.Close() })
-	{
-		e = writer.PrepareStorageBootstrap(nil)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
+	tmpRoot, e := filepath.EvalSymlinks(t.TempDir())
+	Expect(e).NotTo(HaveOccurred())
+	s := service.Selection{Profile: "test", DataDir: filepath.Join(tmpRoot, "library")}
+	Expect(os.MkdirAll(filepath.Join(s.DataDir, "storage"), 0o700)).To(Succeed())
 
-	store := foundation.New(nil)
-	_, closeStore, e := store.Prepare(ctx, writer.Profile)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	DeferCleanup(func() { closeStore() })
-	{
-		e = writer.MarkStorageReady(nil)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	store := storagetest.New()
+	health, e := store.Health(ctx)
+	Expect(e).NotTo(HaveOccurred())
+	profile := service.Profile{
+		Name:         s.Profile,
+		ProfileID:    health.Library.ProfileID,
+		LibraryID:    health.Library.ID,
+		DataDir:      s.DataDir,
+		ControlKey:   strings.Repeat("ab", 32),
+		StorageState: "ready",
 	}
 
 	auth := appauth.New(store)
@@ -97,10 +95,10 @@ func newCommandFixture(t GinkgoTInterface) commandFixture {
 	session, e := auth.Authenticate(ctx, poll.Token)
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-	return commandFixture{store, auth, imports, configuration, s, base, poll.Token, session}
+	return commandFixture{store: store, auth: auth, imports: imports, configuration: configuration, selection: s, profile: profile, base: base, token: poll.Token, session: session}
 }
 
-var _ = It("TestActualCLIConfigurationPostcommitExpiryRetainsPendingUntilOriginalOutcome", Label("persistence"), func() {
+var _ = It("TestActualCLIConfigurationPostcommitExpiryRetainsPendingUntilOriginalOutcome", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newCommandFixture(t)
@@ -161,7 +159,7 @@ var _ = It("TestActualCLIConfigurationPostcommitExpiryRetainsPendingUntilOrigina
 	Expect(e != nil || after.Revision != current.Revision).To(BeFalse(), func() string { return fmt.Sprint("recovery changed effective configuration twice", e) })
 
 })
-var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Label("persistence"), func() {
+var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newCommandFixture(t)
@@ -242,7 +240,7 @@ var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Labe
 
 	checkStatus("0", 0)
 })
-var _ = It("TestActualHTTPConfigurationAndStatusScopedDenialUsesCanonicalCode", Label("persistence"), func() {
+var _ = It("TestActualHTTPConfigurationAndStatusScopedDenialUsesCanonicalCode", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newCommandFixture(t)
@@ -289,7 +287,7 @@ func newIDForCommand(t GinkgoTInterface) string {
 	return id
 }
 
-var _ = It("TestProductHandlerRefusesExternalHostCollisionWithActualEndpoint", Label("persistence"), func() {
+var _ = It("TestProductHandlerRefusesExternalHostCollisionWithActualEndpoint", Label("integration"), func() {
 	t := GinkgoT()
 	f := newCommandFixture(t)
 	configuration := []byte(`{"network":{"remote_enabled":true,"external_base_url":"https://127.0.0.1:9443","allowed_origins":["http://127.0.0.1:9443","https://127.0.0.1:9443"]}}`)

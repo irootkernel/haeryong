@@ -22,6 +22,8 @@ type MemoryStore struct {
 	Review    ReviewMemory
 	Lifecycle LifecycleMemory
 	Provider  ProviderMemory
+	Questions QuestionMemory
+	Search    SearchMemory
 }
 
 // New constructs a ready-to-use MemoryStore initialized with a default library,
@@ -37,6 +39,8 @@ func New() *MemoryStore {
 		Review:    newReviewMemory(),
 		Lifecycle: newLifecycleMemory(),
 		Provider:  newProviderMemory(),
+		Questions: newQuestionMemory(),
+		Search:    newSearchMemory(),
 	}
 	s.MemoryBytes = NewMemoryBytes(s)
 	// Seed the default Unfiled project to match production initialization.
@@ -61,6 +65,8 @@ type storeSnapshot struct {
 	review    ReviewMemory
 	lifecycle LifecycleMemory
 	provider  ProviderMemory
+	questions QuestionMemory
+	search    SearchMemory
 }
 
 func (s *MemoryStore) snapshot() storeSnapshot {
@@ -74,6 +80,8 @@ func (s *MemoryStore) snapshot() storeSnapshot {
 		review:    s.Review.clone(),
 		lifecycle: s.Lifecycle.clone(),
 		provider:  s.Provider.clone(),
+		questions: s.Questions.clone(),
+		search:    s.Search.clone(),
 	}
 }
 
@@ -87,6 +95,8 @@ func (s *MemoryStore) restore(snap storeSnapshot) {
 	s.Review = snap.review
 	s.Lifecycle = snap.lifecycle
 	s.Provider = snap.provider
+	s.Questions = snap.questions
+	s.Search = snap.search
 }
 
 // Write executes fn under the store mutex with atomic rollback if fn returns an error or panics.

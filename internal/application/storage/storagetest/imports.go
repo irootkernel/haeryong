@@ -1428,6 +1428,141 @@ func (t *memoryTx) GenerationIntent(jobID string) (domain.GenerationIntent, erro
 	return g, nil
 }
 
+func (t *memoryTx) CreateGenerationIntent(v domain.GenerationIntent) error {
+	j, e := t.Job(v.JobID)
+	if e != nil {
+		return e
+	}
+	if j.Kind != "generation" || j.State != "queued" || j.CancelRequested || v.ContentSetID != "" || v.PreparationAttemptID != "" || v.ProjectID == "" || v.DraftID == "" || v.VersionID == "" || v.AllocatedDocumentID == "" || len(v.RequestHash) != 64 || (v.Intent != "publish" && v.Intent != "draft") {
+		return domain.ErrInvalidTarget
+	}
+	d, e := t.Draft(v.DraftID)
+	if e != nil {
+		return e
+	}
+	if d.JobID != v.JobID || d.ProjectID != v.ProjectID || d.State != "preparing" || d.ProposedVersionID != v.VersionID || d.AllocatedDocumentID != v.AllocatedDocumentID || !reflect.DeepEqual(d.DocumentID, v.DocumentID) || !reflect.DeepEqual(d.BaseVersionID, v.BaseVersionID) {
+		return domain.ErrInvalidTarget
+	}
+	if _, exists := t.s.Imports.GenerationIntents[v.JobID]; exists {
+		return domain.ErrConflict
+	}
+	t.s.Imports.GenerationIntents[v.JobID] = v
+	return nil
+}
+
+func (t *memoryTx) AdmitGeneration(next domain.Job) error {
+	old, e := t.Job(next.ID)
+	if e != nil {
+		return e
+	}
+	g, e := t.GenerationIntent(next.ID)
+	if e != nil {
+		return e
+	}
+	if old.Kind != "generation" || old.State != "paused" || old.Error != "source_capture_pending" || old.CancelRequested || old.AttemptGeneration != next.AttemptGeneration || g.AdmissionReady {
+		return domain.ErrStaleWorker
+	}
+	attempts, e := t.ProviderAttempts(next.ID)
+	if e != nil {
+		return e
+	}
+	if len(attempts) != 0 {
+		return domain.ErrReconciliation
+	}
+	before, after := old, next
+	before.Scope, after.Scope = nil, nil
+	before.Permissions, after.Permissions = nil, nil
+	if !reflect.DeepEqual(before, after) {
+		return domain.ErrInvalidTarget
+	}
+	var scope domain.ProviderScope
+	if json.Unmarshal(next.Scope, &scope) != nil || scope.Invocation == nil || scope.Invocation.Generation == nil || len(scope.RequestSHA) != 64 || scope.ProviderID != "codex" {
+		return domain.ErrInvalidTarget
+	}
+	if e = storage.AuthorizeGeneration(t, scope); e != nil {
+		return e
+	}
+	if e = storage.AuthorizeTarget(t, scope.Target); e != nil {
+		return e
+	}
+	g.AdmissionReady = true
+	t.s.Imports.GenerationIntents[g.JobID] = g
+	cur := t.s.Ops.Jobs[next.ID]
+	cur.Scope = append([]byte(nil), next.Scope...)
+	cur.Permissions = maps.Clone(next.Permissions)
+	cur.State = "queued"
+	cur.Error = ""
+	cur.Revision++
+	t.s.Ops.Jobs[next.ID] = cur
+	return t.jobUpdated(next.ID)
+}
+
+func (t *memoryTx) PrepareGenerationIntent(v domain.GenerationIntent) error {
+	old, e := t.GenerationIntent(v.JobID)
+	if e != nil {
+		return e
+	}
+	before, after := old, v
+	before.PreparedVersion, after.PreparedVersion = nil, nil
+	before.OutputUploadID, after.OutputUploadID = "", ""
+	before.ContentSetID, after.ContentSetID = "", ""
+	before.MetadataHash, after.MetadataHash = "", ""
+	before.PayloadSHA, after.PayloadSHA = "", ""
+	before.PreparationAttemptID, after.PreparationAttemptID = "", ""
+	if !reflect.DeepEqual(before, after) || v.PreparationAttemptID == "" || v.ContentSetID == "" || len(v.PayloadSHA) != 64 {
+		return domain.ErrInvalidTarget
+	}
+	if old.ContentSetID != "" {
+		if reflect.DeepEqual(old, v) {
+			return nil
+		}
+		return domain.ErrConflict
+	}
+	a, e := t.ProviderAttempt(v.PreparationAttemptID)
+	if e != nil {
+		return e
+	}
+	if a.JobID != v.JobID || a.State != "result_saved" {
+		return domain.ErrTransition
+	}
+	j, e := t.Job(v.JobID)
+	if e != nil {
+		return e
+	}
+	if j.State == "queued" {
+		e = storage.GuardProviderContinuation(t, a)
+	} else {
+		e = storage.GuardProvider(t, a)
+	}
+	if e != nil {
+		return e
+	}
+	hash, sealed, e := t.ContentSet(v.ContentSetID)
+	if e != nil {
+		return e
+	}
+	if !sealed || hash != v.PayloadSHA {
+		return domain.ErrInvalidTarget
+	}
+	prepared := v.PreparedVersion
+	base := ""
+	if v.BaseVersionID != nil {
+		base = *v.BaseVersionID
+	}
+	if prepared == nil || prepared.ID != v.VersionID || prepared.DocumentID != v.AllocatedDocumentID || prepared.BaseVersionID != base || prepared.ContentSetID != v.ContentSetID || prepared.PayloadSHA != v.PayloadSHA || prepared.MetadataHash != v.MetadataHash || len(prepared.ManifestSHA) != 64 {
+		return domain.ErrInvalidTarget
+	}
+	manifest, e := t.Object(prepared.ManifestSHA)
+	if e != nil {
+		return e
+	}
+	if manifest.State != "ready" {
+		return domain.ErrDeleting
+	}
+	t.s.Imports.GenerationIntents[v.JobID] = v
+	return nil
+}
+
 func (t *memoryTx) GenerationLink(jobID string) (domain.GenerationLink, error) {
 	l, ok := t.s.Imports.GenerationLinks[jobID]
 	if !ok {

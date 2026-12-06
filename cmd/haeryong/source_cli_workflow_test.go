@@ -17,7 +17,7 @@ import (
 // S5/S20/S21: sources approve merges the full array, keeps unspecified
 // fields, sends repo_id:null for files sources, and separates the
 // preparation key from the commit key.
-var _ = It("TestActualCLISourcesApproveMergesAndKeepsSources", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesApproveMergesAndKeepsSources", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
@@ -126,7 +126,7 @@ func pendingJournalFor(t GinkgoTInterface, flags []string, e *expectationFixture
 
 // E1: an omitted --operation-id is recovered from the pending journal, so an
 // interrupted run reruns with the same key instead of a new operation.
-var _ = It("TestActualCLIEvidenceVerifyOmittedKeyRecoversAfterInterrupt", Label("persistence"), func() {
+var _ = It("TestActualCLIEvidenceVerifyOmittedKeyRecoversAfterInterrupt", Label("integration"), func() {
 	t := GinkgoT()
 	if _, err := exec.LookPath("git"); err != nil {
 		Skip("git binary unavailable")
@@ -164,7 +164,7 @@ var _ = It("TestActualCLIEvidenceVerifyOmittedKeyRecoversAfterInterrupt", Label(
 })
 
 // E2: a changed request under the same key is rejected.
-var _ = It("TestActualCLIEvidenceVerifyChangedRequestSameKeyRejected", Label("persistence"), func() {
+var _ = It("TestActualCLIEvidenceVerifyChangedRequestSameKeyRejected", Label("integration"), func() {
 	t := GinkgoT()
 	if _, err := exec.LookPath("git"); err != nil {
 		Skip("git binary unavailable")
@@ -181,7 +181,7 @@ var _ = It("TestActualCLIEvidenceVerifyChangedRequestSameKeyRejected", Label("pe
 
 // S23: a scoped principal holding exactly version.read+source.read stages
 // and seals the expectation by polling the upload, never the job route.
-var _ = It("TestActualCLIScopedExpectationStagingWithoutJobRead", Label("persistence"), func() {
+var _ = It("TestActualCLIScopedExpectationStagingWithoutJobRead", Label("integration"), func() {
 	t := GinkgoT()
 	if _, err := exec.LookPath("git"); err != nil {
 		Skip("git binary unavailable")

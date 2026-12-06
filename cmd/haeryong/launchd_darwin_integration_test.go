@@ -1,3 +1,5 @@
+//go:build darwin
+
 package main
 
 import (
@@ -15,18 +17,8 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 )
 
-func testLaunchdProfile(run launchctlRunner) launchdProfile {
-	home := GinkgoT().TempDir()
-	profile := service.Profile{ProfileID: "test-profile-id", Name: "test", DataDir: filepath.Join(home, "profile")}
-	label := "local.haeryong.profile." + profile.ProfileID
-	return launchdProfile{
-		profile: profile, domain: "gui/501", label: label,
-		path: filepath.Join(home, "Library", "LaunchAgents", label+".plist"), control: run,
-	}
-}
-
-var _ = Describe("macOS user service decisions", func() {
-	It("installs a fresh private plist when the GUI domain is explicitly absent", Label("integration"), func() {
+var _ = Describe("macOS user service decisions", Label("integration"), func() {
+	It("installs a fresh private plist when the GUI domain is explicitly absent", func() {
 		job := testLaunchdProfile(func(_ context.Context, args ...string) (string, error) {
 			Expect(args).To(Equal([]string{"print", "gui/501"}))
 			return "Bad request.\nCould not find domain for user gui: 501\n",
@@ -49,7 +41,7 @@ var _ = Describe("macOS user service decisions", func() {
 			To(MatchError(ContainSubstring("graphical login domain")))
 	})
 
-	It("preserves paths when domain failure does not prove the selected GUI domain absent", Label("integration"), func() {
+	It("preserves paths when domain failure does not prove the selected GUI domain absent", func() {
 		for _, sample := range []struct {
 			code int
 			line string
@@ -71,27 +63,6 @@ var _ = Describe("macOS user service decisions", func() {
 			_, err = os.Stat(filepath.Dir(filepath.Dir(job.path)))
 			Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
 		}
-	})
-
-	It("reports a missing installation as a conflict in a present GUI domain", Label("unit"), func() {
-		job := testLaunchdProfile(nil)
-		job.control = func(_ context.Context, args ...string) (string, error) {
-			Expect(args[0]).To(Equal("print"))
-			if args[1] == job.domain {
-				return "gui/501 = {\n}", nil
-			}
-			Expect(args[1]).To(Equal(job.target()))
-			return "Could not find service \"" + job.label + "\" in domain for user gui: 501\n",
-				launchctlError{"print", 113, errors.New("exit status 113")}
-		}
-		err := job.apply(context.Background(), "service start", options{}, "", func(any) error {
-			Fail("missing install emitted success")
-			return nil
-		})
-		var cliError commandError
-		Expect(errors.As(err, &cliError)).To(BeTrue())
-		Expect(cliError.code).To(Equal(4))
-		Expect(cliError.Error()).To(ContainSubstring("Run service install first"))
 	})
 
 	DescribeTable("checks only the optional reinstall overrides for flag-like profile names",
@@ -153,28 +124,12 @@ var _ = Describe("macOS user service decisions", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(upgraded.ProgramArguments).To(Equal(bound.ProgramArguments))
 			Expect(upgraded.legacy).To(BeFalse())
-		}, Label("integration"),
+		},
 		Entry("port-like profile", "--port", options{portSelected: true, port: 9302}, ""),
 		Entry("provider-like profile", "--provider-binary", options{}, "/replacement/codex"),
 	)
 
-	It("reports bounded startup diagnostics without propagating launchctl private fields", Label("unit"), func() {
-		job := testLaunchdProfile(nil)
-		agent := &launchAgent{ProgramArguments: []string{"/path/to/haeryong"}}
-		job.control = func(_ context.Context, args ...string) (string, error) {
-			Expect(args).To(Equal([]string{"print", job.target()}))
-			return "job = {\n\tpath = " + job.path + "\n\tprogram = /path/to/haeryong\n" +
-				"\tstate = not running\n\tlast exit code = 4\n\tenvironment = {test-private text}\n}\n", nil
-		}
-		jobState, err := job.status(context.Background(), agent)
-		Expect(err).NotTo(HaveOccurred())
-		diagnostic := jobState.startFailure().Error()
-		Expect(diagnostic).To(ContainSubstring("launchd state: not running, last reported exit: 4"))
-		Expect(diagnostic).To(ContainSubstring("haeryong daemon run"))
-		Expect(diagnostic).NotTo(ContainSubstring("test-private text"))
-	})
-
-	It("waits for the same pending job without a kickstart or foreground suggestion", Label("integration"), func() {
+	It("waits for the same pending job without a kickstart or foreground suggestion", func() {
 		job := testLaunchdProfile(nil)
 		agent := &launchAgent{ProgramArguments: []string{"/path/to/haeryong"}}
 		job.control = func(_ context.Context, args ...string) (string, error) {
@@ -196,7 +151,7 @@ var _ = Describe("macOS user service decisions", func() {
 		Expect(err.Error()).NotTo(ContainSubstring("last reported exit"))
 	})
 
-	It("protects malformed and foreign plists with typed errors", Label("integration"), func() {
+	It("protects malformed and foreign plists with typed errors", func() {
 		job := testLaunchdProfile(nil)
 		Expect(os.MkdirAll(filepath.Dir(job.path), 0700)).To(Succeed())
 		keepAlive := false
@@ -241,7 +196,7 @@ var _ = Describe("macOS user service decisions", func() {
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 	})
 
-	It("waits through a stale publication and denies a live wrong-process publication", Label("integration"), func() {
+	It("waits through a stale publication and denies a live wrong-process publication", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		job := testLaunchdProfile(nil)
@@ -305,19 +260,5 @@ var _ = Describe("macOS user service decisions", func() {
 		Expect(errors.As(err, &failure)).To(BeTrue())
 		Expect(failure.code).To(Equal(3))
 		Expect(errors.Is(failure, service.ErrDiscoveryProcessMismatch)).To(BeTrue())
-	})
-
-	It("refuses to unload a replacement process", Label("unit"), func() {
-		job := testLaunchdProfile(nil)
-		agent := &launchAgent{ProgramArguments: []string{"/path/to/haeryong"}}
-		job.control = func(_ context.Context, args ...string) (string, error) {
-			Expect(args).To(Equal([]string{"print", job.target()}))
-			return "job = {\n\tpath = " + job.path + "\n\tprogram = /path/to/haeryong\n\tpid = 542\n}\n", nil
-		}
-		err := job.bootout(context.Background(), agent, 539)
-		var cliError commandError
-		Expect(errors.As(err, &cliError)).To(BeTrue())
-		Expect(cliError.code).To(Equal(4))
-		Expect(cliError.Error()).To(ContainSubstring("process changed"))
 	})
 })

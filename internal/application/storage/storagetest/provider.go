@@ -11,11 +11,12 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-// ReconcileIntent tracks a queued or executing reconciliation intent in ProviderMemory.
+// ReconcileIntent tracks a pending or executing reconciliation intent in ProviderMemory,
+// matching SQLite's provider_reconcile_intents CHECK(state IN ('pending','executing')).
 type ReconcileIntent struct {
 	JobID     string
 	AttemptID string
-	State     string // queued, executing, completed
+	State     string // pending, executing
 	Runtime   string
 }
 
@@ -24,9 +25,12 @@ type ProviderRestoreFact struct {
 	ID              string
 	SHA             string
 	JobID           string
+	Generation      int64
 	PrincipalID     string
 	JobState        string
 	CancelRequested bool
+	RequestID       string
+	SessionID       string
 	Target          json.RawMessage
 }
 
@@ -95,32 +99,139 @@ func (m *ProviderMemory) clone() ProviderMemory {
 }
 
 func (m *ProviderMemory) populateProviderJob(j *domain.Job) {
-	ids := m.ByJob[j.ID]
 	pending := 0
 	for _, intent := range m.ReconcileIntents {
-		if intent.JobID == j.ID && (intent.State == "queued" || intent.State == "executing") {
+		if intent.JobID == j.ID && (intent.State == "pending" || intent.State == "executing") {
 			pending++
 		}
 	}
-	summary := &domain.ProviderAttemptSummary{
-		Count:                 len(ids),
-		ReconciliationPending: pending,
+	type attemptFact struct {
+		id         string
+		generation int64
+		state      string
+		unresolved bool
 	}
-	var latest domain.ProviderAttempt
-	for _, id := range ids {
+	isUnresolved := func(st string) bool {
+		return st == "dispatching" || st == "running" || st == "outcome_unknown"
+	}
+	var facts []attemptFact
+	for _, id := range m.ByJob[j.ID] {
 		a := m.Attempts[id]
-		if a.Generation >= latest.Generation {
-			latest = a
+		facts = append(facts, attemptFact{id: a.ID, generation: a.Generation, state: a.State, unresolved: isUnresolved(a.State)})
+	}
+	reconcileLinked := m.LinkedAuth[j.ID] == "reconcile_only"
+	for _, orphan := range m.Orphans {
+		if orphan.JobID == j.ID || (reconcileLinked && m.LinkedPredecessors[j.ID][orphan.ID]) {
+			facts = append(facts, attemptFact{id: orphan.ID, generation: orphan.Generation, state: orphan.JobState, unresolved: isUnresolved(orphan.JobState)})
 		}
-		if a.State == "dispatching" || a.State == "running" || a.State == "outcome_unknown" {
+	}
+	unique := make(map[string]bool, len(facts))
+	var latest attemptFact
+	hasLatest := false
+	for _, f := range facts {
+		unique[f.id] = unique[f.id] || f.unresolved
+		if !hasLatest || f.generation > latest.generation || (f.generation == latest.generation && f.unresolved && !latest.unresolved) {
+			latest = f
+			hasLatest = true
+		}
+	}
+	summary := &domain.ProviderAttemptSummary{
+		Count:                 len(unique),
+		ReconciliationPending: pending,
+		LatestState:           latest.state,
+	}
+	for _, unresolved := range unique {
+		if unresolved {
 			summary.Unknown++
 		}
 	}
-	summary.LatestState = latest.State
 	if summary.Unknown > 0 {
 		summary.UnknownReason = "outcome_unknown"
 	}
 	j.ProviderAttempts = summary
+}
+
+// RetainProviderOrphan records an orphan restore fact in ProviderMemory (test helper replacing sqlite.RetainProviderOrphans).
+func (s *MemoryStore) RetainProviderOrphan(fact ProviderRestoreFact) {
+	s.BaseStore.Lock()
+	defer s.BaseStore.Unlock()
+	s.Provider.Orphans[fact.ID] = fact
+}
+
+// SimulateRestart simulates a store reopen matching sqlite.Store.recoverLocalJobs:
+// preserves RuntimeGeneration and StreamEpoch, resets executing reconcile intents
+// to pending, marks dispatching/running provider attempts as outcome_unknown
+// (reason=transport_unknown), bumps restart_generation (matching application_generation
+// or restart_generation) and attempt_generation on running/cancelling/reconciling/
+// paused+cancel_requested jobs, marks them interrupted, and emits job.updated events.
+func (s *MemoryStore) SimulateRestart() {
+	s.BaseStore.Lock()
+	defer s.BaseStore.Unlock()
+	needsRecovery := func(j domain.Job) bool {
+		return j.State == "running" || j.State == "cancelling" || j.State == "reconciling" || (j.State == "paused" && j.CancelRequested)
+	}
+	needsJobs := map[string]int64{}
+	for id, j := range s.Ops.Jobs {
+		if needsRecovery(j) {
+			needsJobs[id] = j.AttemptGeneration
+		}
+	}
+	pending := 0
+	for _, intent := range s.Provider.ReconcileIntents {
+		if intent.State == "executing" {
+			pending++
+		}
+	}
+	for _, a := range s.Provider.Attempts {
+		if a.State == "dispatching" || a.State == "running" {
+			pending++
+		}
+	}
+	if len(needsJobs) == 0 && pending == 0 {
+		return
+	}
+	for k, intent := range s.Provider.ReconcileIntents {
+		if intent.State == "executing" {
+			intent.State = "pending"
+			intent.Runtime = ""
+			s.Provider.ReconcileIntents[k] = intent
+		}
+	}
+	for id, a := range s.Provider.Attempts {
+		if prevGen, ok := needsJobs[a.JobID]; ok {
+			if a.State == "result_saved" || a.State == "dispatching" || a.State == "running" || a.State == "outcome_unknown" {
+				if a.ApplyGeneration == prevGen || s.Provider.RestartGen[id] == prevGen {
+					s.Provider.RestartGen[id] = prevGen + 1
+				}
+			}
+		}
+		if a.State == "dispatching" || a.State == "running" {
+			a.State = "outcome_unknown"
+			a.Reason = "transport_unknown"
+			s.Provider.Attempts[id] = a
+		}
+	}
+	jobIDs := make([]string, 0, len(needsJobs))
+	for id := range needsJobs {
+		jobIDs = append(jobIDs, id)
+	}
+	sort.Strings(jobIDs)
+	for _, id := range jobIDs {
+		j := s.Ops.Jobs[id]
+		j.State = "interrupted"
+		j.AttemptGeneration++
+		j.Revision++
+		s.Ops.Jobs[id] = j
+		s.Ops.EventSeq++
+		s.Ops.Events = append(s.Ops.Events, domain.Event{
+			StreamEpoch:  s.Auth.Library.StreamEpoch,
+			Sequence:     s.Ops.EventSeq,
+			ResourceKind: "job",
+			ResourceID:   id,
+			Kind:         "job.updated",
+			Revision:     j.Revision,
+		})
+	}
 }
 
 func (m *ProviderMemory) hasUnresolvedAttempt(jobID string) bool {
@@ -592,7 +703,7 @@ func (t *memoryTx) AuthorizeProviderReconciliation(jobID string, ids []string) e
 		t.s.Provider.ReconcileIntents[jobID+"\x00"+id] = ReconcileIntent{
 			JobID:     jobID,
 			AttemptID: id,
-			State:     "queued",
+			State:     "pending",
 		}
 	}
 	t.s.Provider.LinkedAuth[jobID] = "reconcile_only"
@@ -804,7 +915,7 @@ func (t *memoryTx) GuardProviderLookup(jobID, attemptID string) error {
 func (t *memoryTx) NextProviderReconciliation(jobID string) (string, error) {
 	var best string
 	for _, intent := range t.s.Provider.ReconcileIntents {
-		if intent.JobID == jobID && intent.State == "queued" {
+		if intent.JobID == jobID && intent.State == "pending" {
 			if best == "" || intent.AttemptID < best {
 				best = intent.AttemptID
 			}
@@ -819,7 +930,7 @@ func (t *memoryTx) NextProviderReconciliation(jobID string) (string, error) {
 func (t *memoryTx) ClaimProviderReconciliation(jobID, attemptID string) error {
 	key := jobID + "\x00" + attemptID
 	intent, ok := t.s.Provider.ReconcileIntents[key]
-	if !ok || intent.State != "queued" {
+	if !ok || intent.State != "pending" {
 		return domain.ErrTransition
 	}
 	intent.State = "executing"
@@ -942,7 +1053,7 @@ func (t *memoryTx) ResumeProviderJob(id string, generation int64, decision strin
 		for _, a := range rows {
 			if a.State == "dispatching" || a.State == "running" || a.State == "outcome_unknown" {
 				key := id + "\x00" + a.ID
-				t.s.Provider.ReconcileIntents[key] = ReconcileIntent{JobID: id, AttemptID: a.ID, State: "queued"}
+				t.s.Provider.ReconcileIntents[key] = ReconcileIntent{JobID: id, AttemptID: a.ID, State: "pending"}
 			}
 		}
 		delete(t.s.Ops.Resources, resKey("restore_job_hold", id))

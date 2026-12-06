@@ -9,12 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	client "haeryong.local/haeryong/internal/adapters/client"
-	importer "haeryong.local/haeryong/internal/application/import"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	"haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -22,7 +20,7 @@ import (
 
 // G1(a): a definitive failure releases the automatic pending key after it is
 // emitted, so the same command run again is a new operation.
-var _ = It("TestActualCLIVerifyDefinitiveFailureReleasesPendingKey", Label("persistence"), func() {
+var _ = It("TestActualCLIVerifyDefinitiveFailureReleasesPendingKey", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	root, _, flags := e.callerRoot(t, e.f.base)
@@ -38,7 +36,7 @@ var _ = It("TestActualCLIVerifyDefinitiveFailureReleasesPendingKey", Label("pers
 // E1/G1(a): a lost response is not a definitive failure: the automatic
 // pending key survives and the rerun without --operation-id completes the
 // same operation (the server already applied it once).
-var _ = It("TestActualCLIVerifyLostResponseKeepsPendingKey", Label("persistence"), func() {
+var _ = It("TestActualCLIVerifyLostResponseKeepsPendingKey", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	proxy := &faultProxy{inner: e.f.handler, host: hostOf(t, e.f.base), method: http.MethodPost, path: "/source-evidence-verifications", drop: true}
@@ -71,7 +69,7 @@ var _ = It("TestActualCLIVerifyLostResponseKeepsPendingKey", Label("persistence"
 // E1/G1(a): a 5xx answer may leave an accepted receipt behind, so it is not
 // definitive: the automatic key survives and the rerun completes the same
 // operation.
-var _ = It("TestActualCLIVerifyServerErrorKeepsPendingKey", Label("persistence"), func() {
+var _ = It("TestActualCLIVerifyServerErrorKeepsPendingKey", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	proxy := &faultProxy{inner: e.f.handler, host: hostOf(t, e.f.base), method: http.MethodPost, path: "/source-evidence-verifications", status: http.StatusServiceUnavailable}
@@ -96,7 +94,7 @@ var _ = It("TestActualCLIVerifyServerErrorKeepsPendingKey", Label("persistence")
 })
 
 // G1(b): a completed staging is reused only for the same large expectation.
-var _ = It("TestActualCLIChangedLargeExpectationFileRejected", Label("persistence"), func() {
+var _ = It("TestActualCLIChangedLargeExpectationFileRejected", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	_, _, flags := e.callerRoot(t, e.f.base)
@@ -113,7 +111,7 @@ var _ = It("TestActualCLIChangedLargeExpectationFileRejected", Label("persistenc
 })
 
 // G1(b): an interrupted staging resumes only for the same large expectation.
-var _ = It("TestActualCLIChangedExpectationAfterInterruptedStagingRejected", Label("persistence"), func() {
+var _ = It("TestActualCLIChangedExpectationAfterInterruptedStagingRejected", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	proxy := &interruptingProxy{inner: e.f.handler, host: hostOf(t, e.f.base), killPath: "/uploads/", method: http.MethodPut, remaining: 3}
@@ -136,7 +134,7 @@ var _ = It("TestActualCLIChangedExpectationAfterInterruptedStagingRejected", Lab
 // G7: the server applies the commit but its response is lost. A rerun with a
 // changed flag is a different request; the unchanged rerun resumes the
 // journaled plan and commit on the same caller state without another plan.
-var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	root := filepath.Join(t.TempDir(), "caller")
@@ -146,7 +144,8 @@ var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("persis
 	proxy := &faultProxy{inner: f.handler, host: hostOf(t, f.base), method: http.MethodPost, path: "/commit", drop: true}
 	front := httptest.NewServer(proxy)
 	DeferCleanup(front.Close)
-	sourceRoot := t.TempDir()
+	sourceRoot, err := filepath.EvalSymlinks(t.TempDir())
+	Expect(err).NotTo(HaveOccurred())
 	approve := []string{"sources", "approve", "--project", project, "--source-id", "9b000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", sourceRoot, "--confirmed"}
 	before := configRevision(t, f)
 	cli(t, 5, append(approve, f.sharedCaller(t, root, front.URL)...)...)
@@ -177,7 +176,7 @@ var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("persis
 
 // G7: a definitive commit failure releases the preparation key after it is
 // emitted, so the next run builds a fresh plan.
-var _ = It("TestActualCLISourcesApproveDefinitiveCommitFailureReleasesPlan", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesApproveDefinitiveCommitFailureReleasesPlan", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	root := filepath.Join(t.TempDir(), "caller")
@@ -207,12 +206,13 @@ var _ = It("TestActualCLISourcesApproveDefinitiveCommitFailureReleasesPlan", Lab
 // G7: an explicit --operation-id fixes the whole approval: an identical rerun
 // after completion replays the original plan and commit, and a changed flag
 // under the same key is a different request.
-var _ = It("TestActualCLISourcesApproveExplicitKeyReplaysAfterCompletion", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesApproveExplicitKeyReplaysAfterCompletion", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
 	project := registerProject(t, flags, "Explicit Key Project")
-	sourceRoot := t.TempDir()
+	sourceRoot, err := filepath.EvalSymlinks(t.TempDir())
+	Expect(err).NotTo(HaveOccurred())
 	approve := append([]string{"sources", "approve", "--project", project, "--source-id", "9d000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", sourceRoot, "--confirmed", "--operation-id", "9d000000-0000-4000-8000-0000000000aa"}, flags...)
 	var first, again struct {
 		Data struct {
@@ -235,7 +235,7 @@ var _ = It("TestActualCLISourcesApproveExplicitKeyReplaysAfterCompletion", Label
 // G7: a preview is committed later through --plan-id with its original
 // expected revision and replays on rerun; approvals in a row keep every
 // source.
-var _ = It("TestActualCLISourcesApprovePreviewPlanIdAndApprovalsInARow", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesApprovePreviewPlanIdAndApprovalsInARow", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
@@ -271,7 +271,7 @@ var _ = It("TestActualCLISourcesApprovePreviewPlanIdAndApprovalsInARow", Label("
 })
 
 // G7(e): an invalid retention mode fails before any request.
-var _ = It("TestActualCLISourcesApproveRejectsInvalidRetentionMode", Label("persistence"), func() {
+var _ = It("TestActualCLISourcesApproveRejectsInvalidRetentionMode", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	proxy := &faultProxy{inner: f.handler, host: hostOf(t, f.base)}
@@ -283,55 +283,6 @@ var _ = It("TestActualCLISourcesApproveRejectsInvalidRetentionMode", Label("pers
 	// read and no plan.
 	Expect(proxy.paths()).NotTo(ContainElement(HavePrefix("/api/v1/configuration")))
 	Expect(proxy.paths()).To(ContainElement("/api/v1/capabilities"), "the request path was observed")
-})
-
-// G9: the seal wait has no time quota; a recorded error, abandonment or a
-// stopped upload ends it at once.
-var _ = It("TestActualCLIExpectationSealWaitEndsOnlyOnOutcome", Label("unit"), func() {
-	states := func(sequence ...importer.UploadDetail) (func() (importer.UploadDetail, error), *int) {
-		calls := 0
-		return func() (importer.UploadDetail, error) {
-			detail := sequence[len(sequence)-1]
-			if calls < len(sequence) {
-				detail = sequence[calls]
-			}
-			calls++
-			return detail, nil
-		}, &calls
-	}
-	sealing := importer.UploadDetail{}
-	sealing.State = "sealing"
-	sealed := importer.UploadDetail{}
-	sealed.State = "sealed"
-	// A slow seal keeps waiting far beyond any round count.
-	long := make([]importer.UploadDetail, 0, 1001)
-	for i := 0; i < 1000; i++ {
-		long = append(long, sealing)
-	}
-	fetch, calls := states(append(long, sealed)...)
-	Expect(pollUploadUntilSealed(context.Background(), fetch, time.Microsecond)).To(Succeed())
-	Expect(*calls).To(Equal(1001))
-
-	message := "worker exploded"
-	failed := importer.UploadDetail{}
-	failed.State = "open"
-	failed.Error = &message
-	fetch, calls = states(failed)
-	err := pollUploadUntilSealed(context.Background(), fetch, time.Microsecond)
-	Expect(err).To(MatchError(ContainSubstring("worker exploded")))
-	Expect(*calls).To(Equal(1))
-
-	stopped := importer.UploadDetail{}
-	stopped.State = "open"
-	fetch, calls = states(stopped)
-	err = pollUploadUntilSealed(context.Background(), fetch, time.Microsecond)
-	Expect(err).To(MatchError(ContainSubstring("explicit resume")))
-	Expect(*calls).To(Equal(1), "a stopped upload ends the wait at once")
-
-	abandoned := importer.UploadDetail{}
-	abandoned.State = "abandoned"
-	fetch, _ = states(abandoned)
-	Expect(pollUploadUntilSealed(context.Background(), fetch, time.Microsecond)).To(MatchError(ContainSubstring("abandoned")))
 })
 
 // faultProxy forwards CLI requests to the fixture handler, recording them. For
