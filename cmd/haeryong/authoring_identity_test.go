@@ -99,6 +99,17 @@ var _ = It("AWCLI03 omitted authoring key survives lost output and recovers befo
 	Expect(json.Unmarshal(cli(t, 0, append([]string{"authoring", "show", "--receipt", released.Data.OperationID}, flags...)...), &discovered)).To(Succeed())
 	Expect(discovered.Data.WorkID).To(Equal(opened.Data.WorkID))
 	Expect(discovered.Data.Precondition).To(Equal(released.Data.Precondition))
+
+	// M5: Reusing a completed --operation-id with a different --work exits 4 (conflict).
+	var otherOpened struct{ Data importer.AuthoringView }
+	otherRaw := cli(t, 0, append([]string{"authoring", "open", "--project", selectedProject(t, flags)}, flags...)...)
+	Expect(json.Unmarshal(otherRaw, &otherOpened)).To(Succeed())
+	Expect(otherOpened.Data.WorkID).NotTo(Equal(opened.Data.WorkID))
+	otherInput := filepath.Join(t.TempDir(), "other-opened.json")
+	otherBody, e := json.Marshal(otherOpened.Data)
+	Expect(e).To(Succeed())
+	Expect(os.WriteFile(otherInput, otherBody, 0600)).To(Succeed())
+	cli(t, 4, append([]string{"authoring", "release", "--work", otherOpened.Data.WorkID, "--input", otherInput, "--operation-id", released.Data.OperationID}, flags...)...)
 	Expect(daemon.driver.calls.Load()).To(BeZero())
 })
 

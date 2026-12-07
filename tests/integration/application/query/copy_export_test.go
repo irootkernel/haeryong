@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/foundation"
+	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -278,8 +279,8 @@ var _ = It("Copies selector lifecycle and paged frozen membership classes keep e
 		f := newFixture(GinkgoT())
 		db, e := sql.Open("sqlite", f.dbPath)
 		Expect(e).NotTo(HaveOccurred())
-		// Labelled synthetic published-row cursor fixture. Real later-publication
-		// identity is separately exercised through public import by the E2E driver.
+		// Labelled synthetic published-row cursor fixture; real v2 publication
+		// freeze across export.plan -> export.create is verified in the T-016-07 spec below.
 		columns, e := db.Query(`PRAGMA table_info(document_versions)`)
 		Expect(e).NotTo(HaveOccurred())
 		names := []string{}
@@ -372,5 +373,130 @@ var _ = It("Copies selector lifecycle and paged frozen membership classes keep e
 				}
 			}
 		}
+	}
+})
+
+var _ = It("T-016-07 export plans freeze membership across real v2 publication and VerifyExport rejects tampered payload bytes", Label("integration"), func() {
+	f := newFixture(GinkgoT())
+	docID, v1 := f.document, f.version
+	core := recovery.New(f.store, f.auth, f.store)
+
+	destAll := filepath.Join(GinkgoT().TempDir(), "export-all")
+	destLatest := filepath.Join(GinkgoT().TempDir(), "export-latest")
+	submitPlan := func(mode, dest string) domain.CopyResult {
+		GinkgoHelper()
+		resp, err := core.Submit(ctx, f.token, key(GinkgoT()), domain.CopyRequest{
+			Action:      "export.plan",
+			DocumentID:  docID,
+			Versions:    mode,
+			Format:      "directory",
+			Destination: dest,
+			Records:     []string{"review", "notes", "references"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		var plan domain.CopyResult
+		Expect(json.Unmarshal(resp.Body, &plan)).To(Succeed())
+		Expect(plan.PlanID).NotTo(BeEmpty())
+		return plan
+	}
+	planAll := submitPlan("all", destAll)
+	planLatest := submitPlan("latest", destLatest)
+
+	// Publish a real v2 on the SAME document between export.plan and export.create.
+	targetJSON, err := json.Marshal(map[string]any{"project_id": f.project, "document_id": docID})
+	Expect(err).NotTo(HaveOccurred())
+	cr, err := f.core.Create(ctx, f.token, key(GinkgoT()), importer.CreateRequest{Purpose: "result", InputMode: "directory", Target: targetJSON})
+	Expect(err).NotTo(HaveOccurred())
+	var up struct {
+		ID string `json:"upload_id"`
+	}
+	Expect(json.Unmarshal(cr.Body, &up)).To(Succeed())
+	v2HTML := "<html>real v2 published after export plan freeze</html>"
+	v2Len := int64(len(v2HTML))
+	ack, err := f.core.Put(ctx, f.token, up.ID, importer.Chunk{Path: "hello.html", Kind: "file", Hash: hash(v2HTML), Length: &v2Len, Final: true}, strings.NewReader(v2HTML))
+	Expect(err).NotTo(HaveOccurred())
+	cp := ack.Checkpoint
+	cp.Generation++
+	cp.Complete = true
+	compResp, err := f.core.Complete(ctx, f.token, up.ID, key(GinkgoT()), cp)
+	Expect(err).NotTo(HaveOccurred())
+	var sealEnv struct {
+		JobID string `json:"job_id"`
+	}
+	Expect(json.Unmarshal(compResp.Body, &sealEnv)).To(Succeed())
+	Expect(f.core.Process(ctx, sealEnv.JobID)).To(Succeed())
+
+	v2 := key(GinkgoT())
+	impResp, err := f.core.Import(ctx, f.token, key(GinkgoT()), importer.ImportRequest{
+		UploadID:        up.ID,
+		DocumentID:      &docID,
+		DocumentPresent: true,
+		BaseVersionID:   &v1,
+		BasePresent:     true,
+		VersionID:       v2,
+	})
+	Expect(err).NotTo(HaveOccurred())
+	var impEnv struct {
+		JobID string `json:"job_id"`
+	}
+	Expect(json.Unmarshal(impResp.Body, &impEnv)).To(Succeed())
+	Expect(f.core.Process(ctx, impEnv.JobID)).To(Succeed())
+	docAfter, err := f.store.Document(ctx, docID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(docAfter.LatestVersionID).To(Equal(v2))
+	Expect(v2).NotTo(Equal(v1))
+
+	// Both pre-v2 plans (all & latest) stay frozen to v1 on export.plan.show and export.create.
+	for _, tc := range []struct {
+		name string
+		plan domain.CopyResult
+		dest string
+	}{
+		{"all", planAll, destAll},
+		{"latest", planLatest, destLatest},
+	} {
+		By("frozen plan mode=" + tc.name)
+		showResp, err := core.Submit(ctx, f.token, "", domain.CopyRequest{Action: "export.plan.show", ID: tc.plan.PlanID})
+		Expect(err).NotTo(HaveOccurred())
+		var page domain.CopyPlanPage
+		Expect(json.Unmarshal(showResp.Body, &page)).To(Succeed())
+		Expect(page.Items).To(HaveLen(1))
+		Expect(page.Items[0].VersionID).To(Equal(v1))
+
+		execResp, err := core.Submit(ctx, f.token, key(GinkgoT()), domain.CopyRequest{Action: "export.create", ID: tc.plan.PlanID})
+		Expect(err).NotTo(HaveOccurred())
+		var accepted domain.CopyResult
+		Expect(json.Unmarshal(execResp.Body, &accepted)).To(Succeed())
+		Expect(copyTurns(f, accepted.JobID, 300).State).To(Equal("completed"))
+
+		verified, err := foundation.VerifyExport(ctx, tc.dest, "")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(verified["versions"]).To(Equal(1))
+
+		indexRaw, err := os.ReadFile(filepath.Join(tc.dest, "export-index.json"))
+		Expect(err).NotTo(HaveOccurred())
+		var idx struct {
+			Versions []struct {
+				VersionID   string `json:"version_id"`
+				PayloadRoot string `json:"payload_root"`
+			} `json:"versions"`
+		}
+		Expect(json.Unmarshal(indexRaw, &idx)).To(Succeed())
+		Expect(idx.Versions).To(HaveLen(1))
+		Expect(idx.Versions[0].VersionID).To(Equal(v1))
+		Expect(string(indexRaw)).NotTo(ContainSubstring(v2))
+
+		// Tampering a single exported payload byte must fail foundation.VerifyExport.
+		payloadPath := filepath.Join(tc.dest, idx.Versions[0].PayloadRoot, "hello.html")
+		origBytes, err := os.ReadFile(payloadPath)
+		Expect(err).NotTo(HaveOccurred())
+		tampered := append([]byte(nil), origBytes...)
+		tampered[0] ^= 0xff
+		Expect(os.WriteFile(payloadPath, tampered, 0o600)).To(Succeed())
+		_, err = foundation.VerifyExport(ctx, tc.dest, "")
+		Expect(err).To(HaveOccurred(), "VerifyExport must fail when exported payload bytes are tampered")
+		Expect(os.WriteFile(payloadPath, origBytes, 0o600)).To(Succeed())
+		_, err = foundation.VerifyExport(ctx, tc.dest, "")
+		Expect(err).NotTo(HaveOccurred())
 	}
 })

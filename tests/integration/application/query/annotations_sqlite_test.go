@@ -220,7 +220,15 @@ var _ = It("Annotations RR1-F3 receipt identity retains body operation target an
 		wrongHandles := []string{annotationSealedBody(f, wrongOperation), annotationSealedBody(f, wrongTarget)}
 		render := key(GinkgoT())
 		contextID, contextAlternate := annotationBoundContext(f, page, render), annotationBoundContext(f, page, render)
-		wrongContexts := []string{annotationBoundContext(f, "pages/nested.html", render), annotationBoundContext(f, page, key(GinkgoT()))}
+		// M7: Context bound under a different owner session must also trigger ErrConflict on replay.
+		otherToken := noteOwnerSession(f)
+		otherSessionCtxResp, e := f.core.CreateContext(ctx, otherToken, key(GinkgoT()), importer.ContextQuery{VersionID: f.version, PagePath: &page, RenderInstanceID: &render, Input: "direct", MediaType: "text/plain"}, strings.NewReader("identical context bytes"))
+		Expect(e).NotTo(HaveOccurred())
+		var otherSessionCtx struct {
+			Ref string `json:"context_ref"`
+		}
+		Expect(json.Unmarshal(otherSessionCtxResp.Body, &otherSessionCtx)).To(Succeed())
+		wrongContexts := []string{annotationBoundContext(f, "pages/nested.html", render), annotationBoundContext(f, page, key(GinkgoT())), otherSessionCtx.Ref}
 		raw["body_ref"], raw["context_ref"] = map[string]string{"upload_id": first}, contextID
 		saved, e := noteMutation(f, operation, method, target, tag, encodedNote(raw))
 		Expect(e).NotTo(HaveOccurred())

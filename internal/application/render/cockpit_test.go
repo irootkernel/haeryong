@@ -86,8 +86,9 @@ const (
 
 type cockpitTx struct {
 	app.WriteTx
-	config map[string]any
-	rows   map[string]domain.Resource
+	config  map[string]any
+	rows    map[string]domain.Resource
+	mutated []struct{ kind, id, event string }
 }
 
 func (tx *cockpitTx) Configuration() (domain.Configuration, error) {
@@ -117,13 +118,14 @@ func (tx *cockpitTx) ResourceRow(kind, id string) (domain.Resource, error) {
 	}
 	return row, nil
 }
-func (tx *cockpitTx) MutateResource(row domain.Resource, expected int64, _ string) (domain.Resource, error) {
+func (tx *cockpitTx) MutateResource(row domain.Resource, expected int64, event string) (domain.Resource, error) {
 	key := row.Kind + "/" + row.ID
 	if tx.rows[key].Revision != expected {
 		return row, domain.ErrPrecondition
 	}
 	row.Revision = expected + 1
 	tx.rows[key] = row
+	tx.mutated = append(tx.mutated, struct{ kind, id, event string }{kind: row.Kind, id: row.ID, event: event})
 	return row, nil
 }
 
@@ -284,4 +286,53 @@ var _ = It("omits a mismatched sticky upstream from Describe and refuses it befo
 	mapping["upstream"] = origins.Origin(record.Port)
 	current = appconfig.RendererMappings(tx.config)[0]
 	Expect(service.verifyMappedOwnership(tx, current)).To(Succeed())
+})
+
+var _ = It("T-016-07 projects active local upstream and remote ContentOrigins bindings and emits renderer_origin_binding on change", Label("unit"), func() {
+	shell := appconfig.ShellOrigin{Origin: "https://shell.fixture.test", Scope: "remote", ReaderRouteTemplate: "/reader/{version_id}"}
+	service, tx, ctx := cockpitUnitService(shell)
+	reservation := origins.Reservation{LibraryID: testLibrary, VersionID: testVersion, ContentSetID: testSet, PayloadSHA256: strings.Repeat("a", 64)}
+	record, err := service.ledger.Reserve(reservation, origins.Pool{BasePort: 9281, Count: 2}, nil)
+	Expect(err).NotTo(HaveOccurred())
+	stickyUpstream := origins.Origin(record.Port)
+
+	const remoteOrigin = "https://fixture.test:17427"
+	const otherVersion = "00000000-0000-4000-8000-000000000099"
+	otherReservation := origins.Reservation{LibraryID: testLibrary, VersionID: otherVersion, ContentSetID: testSet, PayloadSHA256: strings.Repeat("a", 64)}
+	_, err = service.ledger.Reserve(otherReservation, origins.Pool{BasePort: 9281, Count: 2}, nil)
+	Expect(err).NotTo(HaveOccurred())
+	network := tx.config["network"].(map[string]any)
+	network["remote_enabled"] = true
+	network["external_base_url"] = "https://haeryong.fixture.test"
+	network["allowed_origins"] = []any{"http://127.0.0.1:9270", "https://haeryong.fixture.test"}
+	network["renderer_pool"] = map[string]any{"base_port": 9285, "count": 2}
+	network["renderer_mappings"] = []any{
+		map[string]any{"version_id": testVersion, "origin": remoteOrigin, "upstream": stickyUpstream, "reassignable": false},
+		map[string]any{"version_id": otherVersion, "origin": "https://fixture.test:17429", "upstream": origins.Origin(17429), "reassignable": false},
+	}
+
+	got, bindings, err := ContentOrigins(ctx, service.store, service.ledger.Records, "")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(bindings.Local).To(ContainElement(stickyUpstream))
+	Expect(bindings.Upstream).To(Equal([]OriginBinding{{VersionID: testVersion, Origin: stickyUpstream}}))
+	Expect(bindings.Remote).To(Equal([]OriginBinding{{VersionID: testVersion, Origin: remoteOrigin}}))
+	Expect(got).To(ContainElements(stickyUpstream, remoteOrigin))
+	Expect(got).NotTo(ContainElement("https://fixture.test:17429"))
+
+	// Publishing a binding change emits resource.invalidated for renderer_origin_binding once per distinct record.
+	Expect(publishContentOrigin(tx, record)).To(Succeed())
+	Expect(tx.mutated).To(HaveLen(1))
+	Expect(tx.mutated[0]).To(Equal(struct{ kind, id, event string }{
+		kind: "renderer_origin_binding", id: testVersion, event: "resource.invalidated",
+	}))
+	Expect(publishContentOrigin(tx, record)).To(Succeed())
+	Expect(tx.mutated).To(HaveLen(1), "unchanged binding must not emit duplicate invalidation")
+
+	changed := record
+	changed.ExternalOrigins = append(changed.ExternalOrigins, remoteOrigin)
+	Expect(publishContentOrigin(tx, changed)).To(Succeed())
+	Expect(tx.mutated).To(HaveLen(2))
+	Expect(tx.mutated[1]).To(Equal(struct{ kind, id, event string }{
+		kind: "renderer_origin_binding", id: testVersion, event: "resource.invalidated",
+	}))
 })

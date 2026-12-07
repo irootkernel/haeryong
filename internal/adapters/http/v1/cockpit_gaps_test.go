@@ -341,3 +341,99 @@ var _ = It("T-016-03 rejects raw Aquarium-Shell-Origin /evil suffix, comma-joine
 		Expect(opStatus).To(Equal(http.StatusNotFound), "%s must not record an operation receipt", tc.name)
 	}
 })
+
+var _ = It("T-016-07 GuardReceipt isolates external render session receipts by principal and returns 409 render_session_closed after EndPrincipal", Label("integration"), func() {
+	t := GinkgoT()
+	f := newFixture(t)
+	u := f.create()
+	f.put(u, "first.html", "file", []byte("<h1>guard receipt</h1>"))
+	v := f.publish(u, nil)
+
+	shellOrigin, _, lazy := configureShellLazy(t, f, "app-state-guard-receipt")
+	f.auth.GuardRenderReceipt = lazy.GuardReceipt
+	_, cockpitH := cockpitHandlers(t, f, lazy)
+
+	const principalA = "gul:fixturePrincipalA001"
+	const principalB = "gul:fixturePrincipalB002"
+	route := "/api/v1/versions/" + v.ID + "/render-sessions"
+	key := id(t)
+	headersFor := func(ref string) http.Header {
+		return http.Header{
+			"Idempotency-Key":        {key},
+			"Aquarium-Origin":        {"local"},
+			"Aquarium-Principal-Ref": {ref},
+			"Aquarium-Shell-Origin":  {shellOrigin},
+		}
+	}
+
+	// Open external render session as principal A.
+	openStatus, openBody := doCockpit(cockpitH, http.MethodPost, route, strings.NewReader("{}"), headersFor(principalA))
+	Expect(openStatus).To(Equal(http.StatusCreated), string(openBody))
+	opened := decoded[map[string]any](t, openBody)
+	sessionID := opened["session_id"].(string)
+	Expect(sessionID).NotTo(BeEmpty())
+
+	// M3: Verify real Service.Open emitted resource.invalidated for renderer_origin_binding.
+	health, err := f.store.Health(context.Background())
+	Expect(err).NotTo(HaveOccurred())
+	events, err := f.store.Events(context.Background(), health.Library.StreamEpoch, 0, 100)
+	Expect(err).NotTo(HaveOccurred())
+	foundOriginBindingEvent := false
+	for _, ev := range events {
+		if ev.Kind == "resource.invalidated" && ev.ResourceKind == "renderer_origin_binding" && ev.ResourceID == v.ID {
+			foundOriginBindingEvent = true
+			break
+		}
+	}
+	Expect(foundOriginBindingEvent).To(BeTrue(), "real Service.Open must emit resource.invalidated for renderer_origin_binding")
+
+	// Same principal A reads operation receipt (200) and replays keyed POST (201) with identical result.
+	opStatus, opBody := doCockpit(cockpitH, http.MethodGet, "/api/v1/operations/"+key, nil, headersFor(principalA))
+	Expect(opStatus).To(Equal(http.StatusOK), string(opBody))
+	opData := decoded[map[string]any](t, opBody)
+	Expect(opData["result_metadata"]).To(Equal(opened))
+
+	replayStatus, replayBody := doCockpit(cockpitH, http.MethodPost, route, strings.NewReader("{}"), headersFor(principalA))
+	Expect(replayStatus).To(Equal(http.StatusCreated), string(replayBody))
+	Expect(decoded[map[string]any](t, replayBody)).To(Equal(opened))
+
+	// M1: Different principal B cannot renew principal A's live render session (404).
+	renewRoute := route + "/" + sessionID + "/renew"
+	bRenewStatus, bRenewBody := doCockpit(cockpitH, http.MethodPost, renewRoute, strings.NewReader("{}"), headersFor(principalB))
+	Expect(bRenewStatus).To(Equal(http.StatusNotFound), string(bRenewBody))
+
+	// Different principal B reading receipt is refused with 403 FORBIDDEN, and
+	// replaying the same key with principal B's fingerprint returns 409 OPERATION_CONFLICT.
+	bOpStatus, bOpBody := doCockpit(cockpitH, http.MethodGet, "/api/v1/operations/"+key, nil, headersFor(principalB))
+	Expect(bOpStatus).To(Equal(http.StatusForbidden), string(bOpBody))
+	bCode, _ := decodeError(bOpBody)
+	Expect(bCode).To(Equal("FORBIDDEN"))
+
+	bReplayStatus, bReplayBody := doCockpit(cockpitH, http.MethodPost, route, strings.NewReader("{}"), headersFor(principalB))
+	Expect(bReplayStatus).To(Equal(http.StatusConflict), string(bReplayBody))
+	bReplayCode, _ := decodeError(bReplayBody)
+	Expect(bReplayCode).To(Equal("OPERATION_CONFLICT"))
+
+	// After EndPrincipal(principalA), reading receipt returns 409 render_session_closed,
+	// renewing returns 409 render_session_closed (M1), and replaying Open returns 403 render_principal_ended (L5).
+	endStatus, _ := doCockpit(cockpitH, http.MethodPost, "/api/v1/render-delivery/principal-end", nil, http.Header{"Aquarium-Principal-Ref": {principalA}})
+	Expect(endStatus).To(Equal(http.StatusNoContent))
+
+	closedStatus, closedBody := doCockpit(cockpitH, http.MethodGet, "/api/v1/operations/"+key, nil, headersFor(principalA))
+	Expect(closedStatus).To(Equal(http.StatusConflict), string(closedBody))
+	closedCode, closedReason := decodeError(closedBody)
+	Expect(closedCode).To(Equal("INVALID_TRANSITION"))
+	Expect(closedReason).To(Equal("render_session_closed"))
+
+	aRenewStatus, aRenewBody := doCockpit(cockpitH, http.MethodPost, renewRoute, strings.NewReader("{}"), headersFor(principalA))
+	Expect(aRenewStatus).To(Equal(http.StatusConflict), string(aRenewBody))
+	aRenewCode, aRenewReason := decodeError(aRenewBody)
+	Expect(aRenewCode).To(Equal("INVALID_TRANSITION"))
+	Expect(aRenewReason).To(Equal("render_session_closed"))
+
+	postEndReplayStatus, postEndReplayBody := doCockpit(cockpitH, http.MethodPost, route, strings.NewReader("{}"), headersFor(principalA))
+	Expect(postEndReplayStatus).To(Equal(http.StatusForbidden), string(postEndReplayBody))
+	postEndCode, postEndReason := decodeError(postEndReplayBody)
+	Expect(postEndCode).To(Equal("FORBIDDEN"))
+	Expect(postEndReason).To(Equal("render_principal_ended"))
+})

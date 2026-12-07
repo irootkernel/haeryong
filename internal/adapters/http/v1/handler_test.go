@@ -538,6 +538,218 @@ var _ = It("TestAssessmentsRoutesServeCompositionAndCoverageValidation", Label("
 	Expect(recorder.Code).To(Equal(404))
 })
 
+var _ = It("T-016-07 follows HTTP units_url coverage pagination and preserves post-scan file readability for regionless HTML+binary and plain-text-only packages", Label("integration"), func() {
+	t := GinkgoT()
+	f := newFixture(t)
+	ctx := context.Background()
+
+	assertUnknownUnitsHTTP := func(freshness map[string]any, expected [][3]any) {
+		GinkgoHelper()
+		Expect(freshness["status"]).To(Equal("not_assessed"))
+		Expect(freshness["target_set_id"]).To(BeNil())
+		Expect(freshness["captured_at"]).To(BeNil())
+		Expect(freshness["assessed_at"]).To(BeNil())
+		Expect(freshness["reassessment_required"]).To(BeFalse())
+		Expect(freshness["scope"]).To(Equal(map[string]any{"kind": "version", "page_path": nil, "region_id": nil}))
+
+		coverage, ok := freshness["coverage"].(map[string]any)
+		Expect(ok).To(BeTrue())
+		Expect(coverage["coverage_set_id"]).NotTo(BeEmpty())
+		Expect(coverage["unit_kind"]).To(Equal(expected[0][0]))
+		Expect(coverage["eligible"]).To(BeNumerically("==", len(expected)))
+		Expect(coverage["assessed"]).To(BeNumerically("==", 0))
+		Expect(coverage["complete"]).To(BeFalse())
+		unitsURL, ok := coverage["units_url"].(string)
+		Expect(ok).To(BeTrue())
+		Expect(unitsURL).NotTo(BeEmpty())
+
+		var units []map[string]any
+		cursor := ""
+		seen := map[string]bool{}
+		for {
+			sep := "?"
+			if strings.Contains(unitsURL, "?") {
+				sep = "&"
+			}
+			q := url.Values{"limit": {"1"}}
+			if cursor != "" {
+				Expect(seen[cursor]).To(BeFalse(), "repeating coverage cursor")
+				seen[cursor] = true
+				q.Set("cursor", cursor)
+			}
+			status, _, body := f.request("GET", unitsURL+sep+q.Encode(), nil, nil)
+			want(t, status, 200, body)
+			page := decoded[struct {
+				Items      []map[string]any `json:"items"`
+				NextCursor *string          `json:"next_cursor"`
+			}](t, body)
+			units = append(units, page.Items...)
+			if page.NextCursor == nil {
+				break
+			}
+			cursor = *page.NextCursor
+		}
+		Expect(units).To(HaveLen(len(expected)))
+		got := make([][3]any, 0, len(units))
+		for _, u := range units {
+			Expect(u["outcome"]).To(Equal("not_checked"))
+			Expect(u["reason"]).To(Equal("provider_unavailable"))
+			Expect(u["assessment_id"]).To(BeNil())
+			Expect(u["target_set_id"]).To(BeNil())
+			Expect(u["discrepancy"]).To(BeNil())
+			got = append(got, [3]any{u["kind"], u["page_path"], u["region_id"]})
+		}
+		Expect(got).To(ConsistOf(expected))
+	}
+
+	// 1. Regionless HTML + binary package.
+	htmlA := []byte("<h1>Ordinary page A</h1><p>No author metadata.</p>")
+	htmlB := []byte("<h1>Ordinary page B</h1>")
+	binBytes := []byte("\x00ordinary attachment\xff")
+	u1 := f.create()
+	f.put(u1, "a.html", "file", htmlA)
+	f.put(u1, "nested", "directory", []byte(`{}`))
+	f.put(u1, "nested/b.html", "file", htmlB)
+	f.put(u1, "attachment.bin", "file", binBytes)
+	v1 := f.publish(u1, nil)
+
+	scanJob1, set1 := id(t), id(t)
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		if err := tx.CreateJob(domain.Job{ID: scanJob1, Kind: "scan", State: "queued", Scope: json.RawMessage(`{}`)}); err != nil {
+			return err
+		}
+		claimed1, err := tx.ClaimJob(scanJob1)
+		if err != nil {
+			return err
+		}
+		if err := tx.FinishJob(scanJob1, claimed1.AttemptGeneration, "", nil); err != nil {
+			return err
+		}
+		if err := tx.CreateScanRun(domain.ScanRun{JobID: scanJob1, Stage: "complete"}, []domain.ScanCapturedVersion{{
+			JobID: scanJob1, VersionOrdinal: 1, ProjectID: f.project, DocumentID: v1.DocumentID, VersionID: v1.ID,
+			SelectedMode: "pinned", SelectionSource: "default_pinned",
+		}}); err != nil {
+			return err
+		}
+		if err := tx.PutCoverageSet(domain.CoverageSet{
+			ID: set1, VersionID: v1.ID, ScopeJSON: []byte(`{"kind":"version","declared":true}`),
+			UnitKind: "page", CapturedAt: "2026-10-01T09:00:00.000Z", Origin: "freshness:" + scanJob1,
+		}); err != nil {
+			return err
+		}
+		if err := tx.PutRequiredUnit(domain.RequiredUnit{CoverageSetID: set1, Kind: "page", PagePath: "a.html", Reason: "provider_unavailable"}); err != nil {
+			return err
+		}
+		return tx.PutRequiredUnit(domain.RequiredUnit{CoverageSetID: set1, Kind: "page", PagePath: "nested/b.html", Reason: "provider_unavailable"})
+	})).To(Succeed())
+
+	status, _, docBody := f.request("GET", "/api/v1/documents/"+v1.DocumentID, nil, nil)
+	want(t, status, 200, docBody)
+	beforeDoc := decoded[map[string]any](t, docBody)
+	beforeFreshness, ok := beforeDoc["freshness"].(map[string]any)
+	Expect(ok).To(BeTrue())
+	assertUnknownUnitsHTTP(beforeFreshness, [][3]any{{"page", "a.html", nil}, {"page", "nested/b.html", nil}})
+
+	status, _, histBody := f.request("GET", "/api/v1/versions/"+v1.ID+"/assessments", nil, nil)
+	want(t, status, 200, histBody)
+	hist := decoded[map[string]any](t, histBody)
+	Expect(hist["items"]).To(BeEmpty())
+	Expect(hist["next_cursor"]).To(BeNil())
+	Expect(hist["applicable"]).To(Equal(beforeFreshness))
+
+	// Post-scan file listing and byte readability parity on /api/v1/versions/{id}/files/*.
+	status, _, filesBody := f.request("GET", "/api/v1/versions/"+v1.ID+"/files", nil, nil)
+	want(t, status, 200, filesBody)
+	filesList := decoded[struct {
+		Items []struct {
+			Path string `json:"path"`
+		} `json:"items"`
+	}](t, filesBody)
+	paths := make([]string, 0, len(filesList.Items))
+	for _, item := range filesList.Items {
+		paths = append(paths, item.Path)
+	}
+	Expect(paths).To(ConsistOf("a.html", "nested", "nested/b.html", "attachment.bin"))
+	for rel, wantBytes := range map[string][]byte{"a.html": htmlA, "nested/b.html": htmlB, "attachment.bin": binBytes} {
+		st, _, raw := f.request("GET", "/api/v1/versions/"+v1.ID+"/file?path="+url.QueryEscape(rel), nil, nil)
+		want(t, st, 200, raw)
+		Expect(raw).To(Equal(wantBytes))
+	}
+
+	// Personal Review changes document etag without altering unknown freshness or assessments.
+	reviewPayload, err := json.Marshal(map[string]any{"action": "complete", "state": "reviewed"})
+	Expect(err).NotTo(HaveOccurred())
+	status, _, revBody := f.request("PUT", "/api/v1/versions/"+v1.ID+"/review", bytes.NewReader(reviewPayload), map[string]string{
+		"Content-Type":    "application/json",
+		"Idempotency-Key": id(t),
+		"If-None-Match":   "*",
+	})
+	want(t, status, 200, revBody)
+	status, _, afterDocBody := f.request("GET", "/api/v1/documents/"+v1.DocumentID, nil, nil)
+	want(t, status, 200, afterDocBody)
+	afterDoc := decoded[map[string]any](t, afterDocBody)
+	Expect(afterDoc["freshness"]).To(Equal(beforeFreshness))
+	Expect(afterDoc["etag"]).NotTo(Equal(beforeDoc["etag"]))
+	status, _, afterHistBody := f.request("GET", "/api/v1/versions/"+v1.ID+"/assessments", nil, nil)
+	want(t, status, 200, afterHistBody)
+	Expect(decoded[map[string]any](t, afterHistBody)["items"]).To(BeEmpty())
+
+	// 2. Plain-text-only package (0 HTML pages -> single whole-version required unit).
+	plainBytes := []byte("A complete ordinary result without HTML.")
+	u2 := f.create()
+	f.put(u2, "notes.txt", "file", plainBytes)
+	v2 := f.publish(u2, nil)
+
+	scanJob2, set2 := id(t), id(t)
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		if err := tx.CreateJob(domain.Job{ID: scanJob2, Kind: "scan", State: "queued", Scope: json.RawMessage(`{}`)}); err != nil {
+			return err
+		}
+		claimed2, err := tx.ClaimJob(scanJob2)
+		if err != nil {
+			return err
+		}
+		if err := tx.FinishJob(scanJob2, claimed2.AttemptGeneration, "", nil); err != nil {
+			return err
+		}
+		if err := tx.CreateScanRun(domain.ScanRun{JobID: scanJob2, Stage: "complete"}, []domain.ScanCapturedVersion{{
+			JobID: scanJob2, VersionOrdinal: 1, ProjectID: f.project, DocumentID: v2.DocumentID, VersionID: v2.ID,
+			SelectedMode: "pinned", SelectionSource: "default_pinned",
+		}}); err != nil {
+			return err
+		}
+		if err := tx.PutCoverageSet(domain.CoverageSet{
+			ID: set2, VersionID: v2.ID, ScopeJSON: []byte(`{"kind":"version","declared":true}`),
+			UnitKind: "version", CapturedAt: "2026-10-01T09:05:00.000Z", Origin: "freshness:" + scanJob2,
+		}); err != nil {
+			return err
+		}
+		return tx.PutRequiredUnit(domain.RequiredUnit{CoverageSetID: set2, Kind: "version", Reason: "provider_unavailable"})
+	})).To(Succeed())
+
+	status, _, plainHistBody := f.request("GET", "/api/v1/versions/"+v2.ID+"/assessments", nil, nil)
+	want(t, status, 200, plainHistBody)
+	plainHist := decoded[map[string]any](t, plainHistBody)
+	Expect(plainHist["items"]).To(BeEmpty())
+	Expect(plainHist["next_cursor"]).To(BeNil())
+	plainApplicable, ok := plainHist["applicable"].(map[string]any)
+	Expect(ok).To(BeTrue())
+	assertUnknownUnitsHTTP(plainApplicable, [][3]any{{"version", nil, nil}})
+
+	status, _, plainFilesBody := f.request("GET", "/api/v1/versions/"+v2.ID+"/files", nil, nil)
+	want(t, status, 200, plainFilesBody)
+	plainFiles := decoded[struct {
+		Items []struct {
+			Path string `json:"path"`
+		} `json:"items"`
+	}](t, plainFilesBody)
+	Expect(plainFiles.Items).To(HaveLen(1))
+	Expect(plainFiles.Items[0].Path).To(Equal("notes.txt"))
+	status, _, plainRaw := f.request("GET", "/api/v1/versions/"+v2.ID+"/file?path="+url.QueryEscape("notes.txt"), nil, nil)
+	want(t, status, 200, plainRaw)
+	Expect(plainRaw).To(Equal(plainBytes))
+})
+
 type noopRenderServer struct{}
 
 func (noopRenderServer) Serve(l net.Listener) error {

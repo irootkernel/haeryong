@@ -9,6 +9,38 @@ import pytest
 from .harness import Product, ensure_shared_artifact
 
 
+def pytest_collection_modifyitems(items):
+    """Place the two canonical F12 cases at the heads of separate xdist
+    --dist worksteal worker slices so they execute concurrently without
+    forcing unrelated heavy tests into the exact same startup burst."""
+    if len(items) < 4:
+        return
+    anchors = (
+        "test_canonical_f12_response_loss_resume_cursor_range_download_and_restart",
+        "test_canonical_f12_streamed_http_import_checkpoint_and_restart",
+    )
+    pinned = {}
+    rest = []
+    for item in items:
+        if item.name in anchors and item.name not in pinned:
+            pinned[item.name] = item
+        else:
+            rest.append(item)
+    if len(pinned) < 2:
+        return
+    ordered_pins = [pinned[name] for name in anchors]
+    n_total = len(items)
+    slots = [0, n_total // 4]
+    result = [None] * n_total
+    for idx, pin in zip(slots, ordered_pins):
+        result[idx] = pin
+    it = iter(rest)
+    for i in range(n_total):
+        if result[i] is None:
+            result[i] = next(it)
+    items[:] = result
+
+
 def shared_artifact_root(tmp_path_factory):
     """Return a run-scoped directory shared across xdist workers without using worker_id fixture."""
     base = tmp_path_factory.getbasetemp()

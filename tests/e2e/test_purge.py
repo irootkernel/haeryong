@@ -4,7 +4,6 @@ Synthetic owner libraries; source inputs never become deletion targets.
 import json
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlencode
 import pytest
 from .test_lifecycle import transition, commit
@@ -67,80 +66,3 @@ def test_purge_minimal_history_shared_bytes_source_identity_and_restart(product,
         result=product.cli(['import',str(target),'--new-document','--version',t['version_id']],client=owner,code=4)
         assert result['error']['code']=='CONFLICT' and 'IMMUTABLE_VERSION_CONFLICT' in result['error']['message']
         assert commit(product,owner,p,alias)==r
-
-
-def test_purge_restore_race_has_one_terminal_decision(product,owner,tmp_path):
-    tree=tmp_path/'race';tree.mkdir();(tree/'page.html').write_text('<p>race</p>');_,_,t=product.import_tree(owner,tree)
-    transition(product,owner,t['document_id'],'trash');p=purge_plan(product,owner,t['document_id']);restore=None
-    restore=product.data('POST',f"/api/v1/documents/{t['document_id']}/lifecycle-plans",client=owner,body=dict(operation='restore',expected_revision=p['expected_revision']))
-    peer=product.owner('purge race peer')
-    def send(plan,client):return product.request('POST',f"/api/v1/lifecycle-plans/{plan['plan_id']}/commit",client=client,body=dict(plan_id=plan['plan_id'],expected_revision=plan['expected_revision'],confirmed=True))
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        a=pool.submit(send,p,owner);b=pool.submit(send,restore,peer);results=[a.result(),b.result()]
-    assert sorted(status for status,_,_ in results) in ([200,412],[202,412])
-
-
-def test_purge_daemon_live_io_retry_then_upload_release_terminal_restart(product,owner,tmp_path):
-    """Real local filesystem failure; only this disposable profile is changed."""
-    import os
-    tree=tmp_path/'io-target';tree.mkdir();(tree/'page.html').write_text('<h1>Purge IO recovery</h1>')
-    _,accepted,t=product.import_tree(owner,tree);reference_ready(product,owner,t['version_id'])
-    imported=product.data('GET','/api/v1/jobs/'+accepted['result']['job_id'],client=owner)
-    upload=imported['upload_id']
-    transition(product,owner,t['document_id'],'trash');p=purge_plan(product,owner,t['document_id'])
-    objects=product.data_dir/'storage'/'objects'
-    os.chmod(objects,0o500)
-    try:
-        r=commit(product,owner,p)
-        end=time.monotonic()+60
-        while time.monotonic()<end:
-            row=product.data('GET','/api/v1/jobs/'+r['job_id'],client=owner)
-            if row['state']=='paused' and row.get('result',{}).get('reason')=='io_retry':break
-            time.sleep(.05)
-        else:raise AssertionError('live daemon never exposed recoverable collection IO failure')
-        remaining=row['result']['remaining']
-        assert product.process.poll() is None
-        # Restore startup-required directory permissions. The still-sealed
-        # upload keeps candidates protected and the job nonterminal at restart.
-        checkpoint=dict(row['result'])
-        os.chmod(objects,0o700)
-        product.stop();product.start()
-        resumed=product.data('GET','/api/v1/jobs/'+r['job_id'],client=owner)
-        assert resumed['state'] in ('paused','running','interrupted')
-        assert resumed['result']['stage']==checkpoint['stage']
-        assert resumed['result']['metadata_removed']==checkpoint['metadata_removed']
-        assert commit(product,owner,p)==r
-        jobs=product.data('GET','/api/v1/jobs',client=owner)['items']
-        decisions=[j for j in jobs if j['kind']=='lifecycle' and j['scope'].get('purge_plan_id')==p['plan_id']]
-        assert len(decisions)==1 and decisions[0]['job_id']==r['job_id']
-    finally:os.chmod(objects,0o700)
-    # Release the independent upload using its public explicit-abandon action.
-    product.data('POST',f'/api/v1/uploads/{upload}/abandon',client=owner,headers={'Idempotency-Key':key()},body={})
-    end=time.monotonic()+60
-    while time.monotonic()<end:
-        final=product.data('GET','/api/v1/jobs/'+r['job_id'],client=owner)
-        if final['state']=='completed':break
-        time.sleep(.05)
-    else:raise AssertionError('pin release and restored storage did not finish original purge')
-    assert remaining>0 and final['result']['remaining']==0
-    assert commit(product,owner,p)==r
-    product.stop();product.start()
-    assert product.data('GET','/api/v1/jobs/'+r['job_id'],client=owner)==final
-    assert commit(product,owner,p)==r
-
-
-def test_purge_abandon_before_cleanup_with_supplied_metadata(product,owner,tmp_path):
-    tree=tmp_path/'abandoned-before-purge';tree.mkdir();(tree/'only.html').write_text('<h1>Unique private payload before purge</h1>')
-    metadata=tmp_path/'supplied.json';metadata.write_text(json.dumps({'document':{'title':'Unique private supplied title'}}))
-    _,_,target=product.import_tree(owner,tree,extra=('--metadata',str(metadata)))
-    for upload in product.data('GET','/api/v1/uploads',client=owner)['items']:
-        product.data('POST',f"/api/v1/uploads/{upload['upload_id']}/abandon",client=owner,headers={'Idempotency-Key':key()},body={})
-    transition(product,owner,target['document_id'],'trash');plan=purge_plan(product,owner,target['document_id']);result=commit(product,owner,plan)
-    end=time.monotonic()+60
-    while time.monotonic()<end:
-        job=product.data('GET','/api/v1/jobs/'+result['job_id'],client=owner)
-        if job['state']=='completed':break
-        time.sleep(.05)
-    else:raise AssertionError('abandoned upload or terminal metadata index still retained payload')
-    assert job['result']['remaining']==0 and job['result']['metadata_removed'] is True
-    assert commit(product,owner,plan)==result

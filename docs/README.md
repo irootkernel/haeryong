@@ -665,8 +665,10 @@ native Wails clients (`internal/webassets/dist` inputs digest `faaddae0e4ec`).
 [Scan AI budget evidence](testing/scan-ai-budgets.md) records the passing
 authoritative `C07` full `make test KEEP_GOING=1` common gate (`5` stages and
 `15` commands in `8,593,486` ms, `1,637` Go cases including `1,308` mandatory
-persistence once and `375` Python cases including
-`test_maintenance_T00903_budget_quota_and_daemon_reconcile` in `72.464s`), `C07`
+persistence once and `375` Python cases including the historical `T00903`
+budget/quota E2E in `72.464s`, now consolidated into
+`test_maintenance_controlled_budget_restriction_and_retention_cli_guard_roundtrip`
+in `TASK-016-07`), `C07`
 focused `-race` `6/6`, controlled native Wails `15/15`, and unchanged-source
 headless Chrome retry pass, while preserving the first `C07` Chrome HTTP
 409/Reader `#overview` timeout (cause/frequency unestablished) and the

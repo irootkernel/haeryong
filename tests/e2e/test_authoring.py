@@ -26,67 +26,6 @@ def save_selection(tmp_path, selection, name):
     return str(path)
 
 
-def test_authoring_public_creation_replay_path_boundary_and_same_document(product, owner, tmp_path):
-    project = product.data("GET", "/api/v1/projects", client=owner)["items"][0]["project_id"]
-    opening = operation()
-    opened = author(product, owner, "open", "--project", project, key=opening)["data"]
-    assert opened["document_id"] is None and opened["base_version_id"] is None
-    root = Path(opened["absolute_path"])
-    assert root == product.data_dir / "storage" / "provider-spool" / project / opened["work_id"]
-    assert author(product, owner, "open", "--project", project, key=opening)["data"] == opened
-    receipt = product.data("GET", "/api/v1/operations/" + opening, client=owner)
-    assert "absolute_path" not in json.dumps(receipt)
-    assert str(root) not in json.dumps(receipt)
-    (root / "overview.html").write_text("<h1>first complete plan</h1>")
-    (root / "assets").mkdir()
-    (root / "assets" / "script.js").write_text("globalThis.ready=true")
-    (root / "remove.txt").write_text("removed in next version")
-    selection = save_selection(tmp_path, opened, "opened.json")
-    submission_key = operation()
-    submitted = author(product, owner, "submit", "--input", selection, "--document-purpose", "plan", key=submission_key)["data"]
-    # Same key recovers the exact saved request before mutable files or input are read.
-    (root / "overview.html").write_text("<h1>later unsaved edit</h1>")
-    Path(selection).unlink()
-    assert author(product, owner, "submit", "--input", selection, "--document-purpose", "plan", key=submission_key)["data"] == submitted
-    draft = submitted["draft"]
-    assert draft["document_id"] is None and draft["base_version_id"] is None
-    assert submitted["candidate_origin"] == "local_authoring"
-    assert draft["document_purpose"] == "plan"
-    assert draft["candidate_origin"] == "local_authoring"
-    job = product.data("GET", "/api/v1/jobs/" + draft["job_id"], client=owner)
-    assert job["kind"] == "local_authoring" and job["state"] == "completed"
-    assert job["result"]["provider_execute_count"] == 0
-    assert "provider_attempts" not in job or job["provider_attempts"] is None
-    # Generated-page/browser and proxy callers cannot use the local exception.
-    for headers in ({"Origin": product.endpoint}, {"X-Forwarded-For": "127.0.0.1"}, {}):
-        status, body, _ = product.request("POST", "/local/v1/authoring", client=owner,
-                                          headers=headers, body={"request": {"action": "show"}})
-        assert status in {401, 403}
-        assert str(root).encode() not in (body if isinstance(body, bytes) else json.dumps(body).encode())
-    published = product.cli(["drafts", "publish", draft["draft_id"], "--if-match", draft["etag"],
-                              "--operation-id", operation()], client=owner)["data"]["result"]
-    version_id = published["published_version_id"]
-    version = product.data("GET", "/api/v1/versions/" + version_id, client=owner)
-    document_id = version["document_id"]
-    discovered = author(product, owner, "show", "--receipt", submitted["operation_id"])["data"]
-    assert discovered["document_id"] == document_id
-    fresh = author(product, owner, "takeover", "--work", opened["work_id"])["data"]
-    assert fresh["absolute_path"] == str(root)
-    (root / "overview.html").write_text("<h1>second complete plan</h1>")
-    (root / "remove.txt").unlink()
-    selected = save_selection(tmp_path, fresh, "revision.json")
-    second = author(product, owner, "submit", "--input", selected)["data"]["draft"]
-    assert second["document_id"] == document_id and second["base_version_id"] == version_id
-    product.cli(["drafts", "publish", second["draft_id"], "--if-match", second["etag"],
-                 "--operation-id", operation()], client=owner)
-    latest = product.data("GET", "/api/v1/documents/" + document_id, client=owner)
-    assert latest["latest_version_id"] != version_id
-    paths = {entry["path"] for entry in product.files(owner, latest["latest_version_id"])}
-    assert paths == {"overview.html", "assets", "assets/script.js"}
-    assert product.request("GET", "/api/v1/versions/" + version_id + "/file?path=remove.txt",
-                           client=owner, raw=True)[1] == b"removed in next version"
-
-
 def test_authoring_backup_restore_old_directory_handle_and_explicit_reopen(product, owner, tmp_path):
     project = product.data("GET", "/api/v1/projects", client=owner)["items"][0]["project_id"]
     opened = author(product, owner, "open", "--project", project)["data"]

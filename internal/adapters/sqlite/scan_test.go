@@ -6689,6 +6689,33 @@ var _ = It("T00902-P2 enforces library scope ceiling on project overrides, non-j
 		return nil
 	})).To(Succeed())
 
+	// 3b. F3: Simulate daemon stop across 3 missed 60s boundaries -> restart produces non-empty RecentCoalesced.
+	var libDue3 time.Time
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		sched, _, e := tx.MaintenanceSchedule("library")
+		Expect(e).NotTo(HaveOccurred())
+		libDue3, e = time.Parse(time.RFC3339Nano, *sched.NextDueAt)
+		return e
+	})).To(Succeed())
+	restartedSvc3 := scan.New(s, auth, f.bytes, nil)
+	nowVal = libDue3.Add(185 * time.Second) // >= 3 missed 60s boundaries while service was stopped
+	restartedSvc3.Now = func() time.Time { return nowVal }
+	Expect(restartedSvc3.EvaluateSchedules(ctx)).To(Succeed())
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		st, e := tx.SchedulerStatus()
+		Expect(e).NotTo(HaveOccurred())
+		Expect(st.RecentCoalesced).NotTo(BeEmpty(), "3 missed boundaries across restart must populate recent_coalesced")
+		foundLib := false
+		for _, rc := range st.RecentCoalesced {
+			if rc.ScheduleKey == "library" && rc.MissedDueCount >= 3 && rc.CoalescedMissedCount >= 2 && rc.UncheckedWindow != nil && rc.UncheckedWindow.Reason == "service_stopped" {
+				foundLib = true
+				break
+			}
+		}
+		Expect(foundLib).To(BeTrue(), "expected non-empty recent_coalesced entry for library with missed>=3, coalesced>=2, service_stopped: %+v", st.RecentCoalesced)
+		return nil
+	})).To(Succeed())
+
 	// 4. ProtectRestoredDatabase resets both root and project override schedules to manual and pauses scheduler under RecoveryHold.
 	restoreCopyPath := filepath.Join(GinkgoT().TempDir(), "restored-schedule.sqlite")
 	Expect(s.SnapshotDatabase(ctx, restoreCopyPath)).To(Succeed())

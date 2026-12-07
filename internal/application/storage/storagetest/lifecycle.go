@@ -224,3 +224,66 @@ func (t *memoryTx) PurgeIntent(id string) (domain.PurgeIntent, error) {
 	}
 	return p, nil
 }
+
+func (t *memoryTx) PurgeImpact(document string) ([]domain.LifecycleItem, error) {
+	return t.LifecycleImpact(document)
+}
+
+func (t *memoryTx) StartPurge(p domain.LifecyclePlan, r domain.LifecycleResult) error {
+	scope, _ := json.Marshal(map[string]any{"document_id": p.DocumentID, "plan_id": p.ID})
+	if err := t.CreateJob(domain.Job{ID: r.JobID, Kind: "lifecycle", State: "queued", Scope: scope}); err != nil {
+		return err
+	}
+	t.s.Lifecycle.PurgeIntents[r.JobID] = domain.PurgeIntent{
+		DocumentID: p.DocumentID,
+		PlanID:     p.ID,
+		JobID:      r.JobID,
+		OwnerID:    p.OwnerID,
+		Revision:   r.Revision,
+	}
+	return nil
+}
+
+func (t *memoryTx) ContinuePurge(id string, revision, gen int64) (domain.Job, error) {
+	j, ok := t.s.Ops.Jobs[id]
+	if !ok {
+		return domain.Job{}, domain.ErrNotFound
+	}
+	j.State = "running"
+	j.Revision = revision + 1
+	j.AttemptGeneration = gen + 1
+	t.s.Ops.Jobs[id] = j
+	return j, nil
+}
+
+func (t *memoryTx) PurgeStep(string, int64, int) (bool, error) { return true, nil }
+
+func (t *memoryTx) PurgeCandidates(string, int) ([]domain.Object, error) { return nil, nil }
+
+func (t *memoryTx) PurgeCandidateDone(string, string) error { return nil }
+
+func (t *memoryTx) PausePurge(id string, _ int64, reason, nextRetry string) error {
+	j, ok := t.s.Ops.Jobs[id]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	j.State = "paused"
+	j.Error = reason
+	t.s.Ops.Jobs[id] = j
+	if intent, ok := t.s.Lifecycle.PurgeIntents[id]; ok {
+		intent.NextRetry = nextRetry
+		t.s.Lifecycle.PurgeIntents[id] = intent
+	}
+	return nil
+}
+
+func (t *memoryTx) FinishPurge(id string, _ int64) error {
+	j, ok := t.s.Ops.Jobs[id]
+	if !ok {
+		return domain.ErrNotFound
+	}
+	j.State = "completed"
+	j.Revision++
+	t.s.Ops.Jobs[id] = j
+	return nil
+}

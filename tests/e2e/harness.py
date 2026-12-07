@@ -206,6 +206,8 @@ class Product:
         self.address = port()
         self.endpoint = f"http://127.0.0.1:{self.address}"
         self.process = None
+        self._stderr_path = self.root / "daemon-stderr.log"
+        self._stderr_file = None
         self.identities = []
         self.clients = []
 
@@ -221,6 +223,9 @@ class Product:
             [self.binary, *args, *flags],
             input=None if stdin is None else json.dumps(stdin),
             text=True, capture_output=True, timeout=timeout,
+        )
+        assert "DATA RACE" not in (result.stderr or ""), (
+            f"Go race detector triggered during CLI {args[:2]}:\n{(result.stderr or '')[-2000:]}"
         )
         # Credential-bearing diagnostics remain in process memory, never assertion text.
         failure_code = None
@@ -241,13 +246,42 @@ class Product:
         self.initial = value
         return value
 
-    def start(self, *, configured=False, provider_binary=None):
+    def _check_stderr_for_data_race(self):
+        if self._stderr_file is not None:
+            try:
+                self._stderr_file.close()
+            finally:
+                self._stderr_file = None
+        if self._stderr_path.exists():
+            text = self._stderr_path.read_text(encoding="utf-8", errors="replace")
+            assert "DATA RACE" not in text, f"Go race detector triggered in daemon stderr:\n{text[-4000:]}"
+        diag = getattr(self, "diagnostic_stderr", None)
+        diag_name = getattr(diag, "name", None)
+        if isinstance(diag_name, (str, os.PathLike)):
+            if hasattr(diag, "flush") and not getattr(diag, "closed", False):
+                try:
+                    diag.flush()
+                except OSError:
+                    pass
+            diag_path = Path(diag_name)
+            if diag_path.is_file() and diag_path != self._stderr_path:
+                text = diag_path.read_text(encoding="utf-8", errors="replace")
+                assert "DATA RACE" not in text, f"Go race detector triggered in diagnostic daemon stderr ({diag_path.name}):\n{text[-4000:]}"
+
+    def start(self, *, configured=False, provider_binary=None, env=None):
         assert self.process is None
+        self._check_stderr_for_data_race()
         check_socket_path(self.data_dir)
         assert not self.data_dir.is_symlink()
+        diag_stderr = getattr(self, "diagnostic_stderr", None)
+        if diag_stderr is None:
+            self._stderr_file = self._stderr_path.open("ab")
+            stderr_target = self._stderr_file
+        else:
+            stderr_target = diag_stderr
         self.process = subprocess.Popen(
             [self.binary, "daemon", "run", *([] if configured else ["--port", str(self.address)]), *(["--provider-binary", str(provider_binary)] if provider_binary else []), *self.local_flags],
-            stdout=subprocess.PIPE, stderr=getattr(self, 'diagnostic_stderr', subprocess.DEVNULL), text=True,
+            stdout=subprocess.PIPE, stderr=stderr_target, text=True, env=env,
         )
         process = self.process
         ready = queue.Queue()
@@ -287,20 +321,27 @@ class Product:
         self.reader.join(timeout=5)
         process.stdout.close()
         self.process = None
+        self._check_stderr_for_data_race()
 
     def close(self):
-        if self.process is not None:
-            if self.process.poll() is None:
-                self.process.kill()
-            self.process.wait(timeout=10)
-            self.reader.join(timeout=5)
-            self.process.stdout.close()
-            self.process = None
-        if self._profile_scratch is not None:
-            self._profile_scratch()
+        try:
+            if self.process is not None:
+                if self.process.poll() is None:
+                    self.process.kill()
+                self.process.wait(timeout=10)
+                self.reader.join(timeout=5)
+                self.process.stdout.close()
+                self.process = None
+            self._check_stderr_for_data_race()
+        finally:
+            if self._stderr_file is not None:
+                self._stderr_file.close()
+                self._stderr_file = None
+            if self._profile_scratch is not None:
+                self._profile_scratch()
 
-    def request(self, method, path, *, client=None, body=None, headers=None, raw=False):
-        connection = http.client.HTTPConnection("127.0.0.1", self.address, timeout=30)
+    def request(self, method, path, *, client=None, body=None, headers=None, raw=False, timeout=90):
+        connection = http.client.HTTPConnection("127.0.0.1", self.address, timeout=timeout)
         fields = {} if (path.startswith("/local/v1/") or path == "/health/live") else {"Origin": self.endpoint}
         if client:
             fields["Authorization"] = "Bearer " + client["token"]
@@ -615,6 +656,8 @@ class Task09ControlledRunner:
         self.run_dir, scratch = socket_safe_root(self.root / "controlled-run", "profile")
         self._run_scratch = weakref.finalize(self, shutil.rmtree, scratch) if scratch is not None else None
         self.process = None
+        self._output_path = self.root / "controlled-runner.log"
+        self._output_file = None
         self.ready = None
         self.product = None
         self.owner = None
@@ -625,7 +668,7 @@ class Task09ControlledRunner:
 
         def compile_runner(staging, _target):
             subprocess.run(
-                ["go", "test", "-c", "-tags", "haeryong_controlled_ui,haeryong_test_state", "-o", str(staging), "./cmd/haeryong"],
+                ["go", "test", "-c", "-race", "-tags", "haeryong_controlled_ui,haeryong_test_state", "-o", str(staging), "./cmd/haeryong"],
                 cwd=str(self.repo_root),
                 env=env,
                 check=True,
@@ -637,12 +680,26 @@ class Task09ControlledRunner:
         self.runner_binary = ensure_shared_artifact(self.shared_bin_dir, "haeryong-task09-controlled.test", compile_runner)
         return self.runner_binary
 
+    def _read_and_check_output(self):
+        if self._output_file is not None:
+            try:
+                self._output_file.close()
+            finally:
+                self._output_file = None
+        if self._output_path.exists():
+            text = self._output_path.read_text(encoding="utf-8", errors="replace")
+            assert "DATA RACE" not in text, f"Go race detector triggered in Task09ControlledRunner:\n{text[-4000:]}"
+            return text
+        return ""
+
     def start(self, mode="fresh", timeout=30):
         assert self.process is None
+        self._read_and_check_output()
         self.build()
         check_socket_path(self.run_dir / "profile")
         ready_path = self.run_dir / "ready.json"
         run_env = os.environ | {"HAERYONG_TEST_STATE_DIR": os.environ.get("HAERYONG_TEST_STATE_DIR") or str(self.root / "app-state")}
+        self._output_file = self._output_path.open("ab")
         self.process = subprocess.Popen(
             [
                 str(self.runner_binary),
@@ -652,15 +709,17 @@ class Task09ControlledRunner:
             ],
             cwd=str(self.repo_root),
             env=run_env,
-            stdout=subprocess.PIPE,
+            stdout=self._output_file,
             stderr=subprocess.STDOUT,
             text=True,
         )
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if self.process.poll() is not None:
-                out = self.process.stdout.read() if self.process.stdout else ""
-                raise RuntimeError(f"Task09ControlledRunner exited early ({self.process.returncode}): {out[-1000:]}")
+                rc = self.process.returncode
+                self.process = None
+                out = self._read_and_check_output()
+                raise RuntimeError(f"Task09ControlledRunner exited early ({rc}): {out[-1000:]}")
             if ready_path.exists():
                 try:
                     info = json.loads(ready_path.read_text(encoding="utf-8"))
@@ -744,18 +803,15 @@ class Task09ControlledRunner:
         if kill:
             proc.kill()
             rc = proc.wait(timeout=timeout)
-            assert rc == -signal.SIGKILL
-            if proc.stdout:
-                proc.stdout.close()
             self.process = None
+            self._read_and_check_output()
+            assert rc == -signal.SIGKILL
             return None
         stop_path = Path(self.ready["stop_file"])
         stop_path.write_text("stop requested\n", encoding="utf-8")
         rc = proc.wait(timeout=timeout)
-        out = proc.stdout.read() if proc.stdout else ""
-        if proc.stdout:
-            proc.stdout.close()
         self.process = None
+        out = self._read_and_check_output()
         assert rc == 0, f"Task09ControlledRunner graceful stop failed ({rc}): {out[-1000:]}"
         drain_path = self.run_dir / "drain.json"
         assert drain_path.exists(), "Task09ControlledRunner missing drain.json after graceful stop"
@@ -764,18 +820,22 @@ class Task09ControlledRunner:
         return drain
 
     def close(self):
-        if self.process is not None:
-            try:
-                if self.process.poll() is None and self.ready and not Path(self.ready["stop_file"]).exists():
-                    self.stop(kill=False, timeout=10)
-            except BaseException:
-                pass
+        try:
             if self.process is not None:
-                if self.process.poll() is None:
-                    self.process.kill()
-                self.process.wait(timeout=10)
-                if self.process.stdout:
-                    self.process.stdout.close()
-                self.process = None
-        if self._run_scratch is not None:
-            self._run_scratch()
+                try:
+                    if self.process.poll() is None and self.ready and not Path(self.ready["stop_file"]).exists():
+                        self.stop(kill=False, timeout=10)
+                except BaseException:
+                    pass
+                if self.process is not None:
+                    if self.process.poll() is None:
+                        self.process.kill()
+                    self.process.wait(timeout=10)
+                    self.process = None
+            self._read_and_check_output()
+        finally:
+            if self._output_file is not None:
+                self._output_file.close()
+                self._output_file = None
+            if self._run_scratch is not None:
+                self._run_scratch()

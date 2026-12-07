@@ -61,3 +61,43 @@ var _ = It("Lifecycle real trash interrupts an active saved context stream witho
 	Expect(len(read)).To(BeNumerically("<", len(strings.Repeat("private 🌊", 40000))))
 	Expect(e).To(HaveOccurred())
 })
+
+var _ = It("T-016-07 lifecycle HTTP translates ErrStaleLifecyclePlan to 409 STALE_PLAN", Label("integration"), func() {
+	status, code := lifecycleFailure(query.ErrStaleLifecyclePlan)
+	Expect(status).To(Equal(http.StatusConflict))
+	Expect(code).To(Equal("STALE_PLAN"))
+
+	f := newFixture(GinkgoT())
+	u := f.create()
+	f.put(u, "hello.html", "file", []byte("<p>stale plan http</p>"))
+	v := f.publish(u, nil)
+	d, e := f.store.Document(context.Background(), v.DocumentID)
+	Expect(e).NotTo(HaveOccurred())
+
+	planResp, e := f.query.LifecyclePlanCreate(context.Background(), f.token, "", d.ID, []byte(fmt.Sprintf(`{"operation":"trash","expected_revision":%d}`, d.Revision)))
+	Expect(e).NotTo(HaveOccurred())
+	var plan struct {
+		ID string `json:"plan_id"`
+	}
+	Expect(json.Unmarshal(planResp.Body, &plan)).To(Succeed())
+
+	// Add a Review on v after plan creation: d.Revision is unchanged, while impact changes -> ErrStaleLifecyclePlan -> HTTP 409 STALE_PLAN.
+	_, e = f.query.ReviewPut(context.Background(), f.token, id(GinkgoT()), v.ID, "", true, []byte(`{"action":"complete","state":"reviewed"}`))
+	Expect(e).NotTo(HaveOccurred())
+
+	handler := New(f.query, nil, nil)
+	commitBody := fmt.Sprintf(`{"plan_id":%q,"expected_revision":%d,"confirmed":true}`, plan.ID, d.Revision)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/lifecycle-plans/"+plan.ID+"/commit", strings.NewReader(commitBody))
+	req.Header.Set("Authorization", "Bearer "+f.token)
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	Expect(rec.Code).To(Equal(http.StatusConflict), rec.Body.String())
+	var errEnv struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	Expect(json.Unmarshal(rec.Body.Bytes(), &errEnv)).To(Succeed())
+	Expect(errEnv.Error.Code).To(Equal("STALE_PLAN"))
+})

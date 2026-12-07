@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -175,4 +176,34 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 		Expect(jobs).To(HaveLen(jobsBefore))
 		return nil
 	})).To(Succeed())
+
+	// 3. M4: POST /local/v1/authoring rejects unsigned (401), invalid HMAC proof (401),
+	// and forwarded (403) requests without creating any work.
+	postRaw := func(headers map[string]string) int {
+		GinkgoHelper()
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, id.Endpoint+"/local/v1/authoring", strings.NewReader(`{"request":{"action":"open"}}`))
+		Expect(err).NotTo(HaveOccurred())
+		req.Header.Set("Content-Type", "application/json")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	Expect(postRaw(map[string]string{"Authorization": "Bearer " + owner})).To(Equal(http.StatusUnauthorized))
+	Expect(postRaw(map[string]string{
+		"Authorization":    "Bearer " + owner,
+		"Idempotency-Key":  workflowTestID(),
+		"X-Haeryong-Nonce": strings.Repeat("aa", 32),
+		"X-Haeryong-Proof": strings.Repeat("00", 32),
+	})).To(Equal(http.StatusUnauthorized))
+	Expect(postRaw(map[string]string{
+		"Authorization":    "Bearer " + owner,
+		"Idempotency-Key":  workflowTestID(),
+		"X-Haeryong-Nonce": strings.Repeat("aa", 32),
+		"X-Haeryong-Proof": strings.Repeat("00", 32),
+		"X-Forwarded-For":  "203.0.113.9",
+	})).To(Equal(http.StatusForbidden))
 })

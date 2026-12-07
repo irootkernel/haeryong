@@ -8,7 +8,6 @@ from pathlib import Path
 import socket
 import subprocess
 import time
-import urllib.parse
 import zipfile
 
 import pytest
@@ -19,7 +18,6 @@ from tests.contracts.test_cockpit_contract import (
 from .harness import Product, ensure_shared_artifact, operation, port, port_range
 from .test_ai_off_viewer import AI_CAPABILITY_KEYS
 from .test_copies import copy_cli
-from .test_search import ready as wait_for_search_index
 
 pytestmark = pytest.mark.e2e
 DESCRIBE = "/aquarium/v1/describe"
@@ -108,66 +106,6 @@ def import_example(product, owner, tmp_path):
     (path / "first.html").write_text("<h1>First</h1>", encoding="utf-8")
     (path / "second.html").write_text("<h1>Second</h1>", encoding="utf-8")
     return product.import_tree(owner, path)[2]
-
-
-def test_socket_read_precondition_write_receipt_and_resumed_event_parity(renderer_product, tmp_path):
-    product = renderer_product
-    owner = product.owner()
-    published = import_example(product, owner, tmp_path)
-    version = published["version_id"]
-    wait_for_search_index(product, owner, version)
-    search_path = "/api/v1/search?q=first&kind=page"
-    status, search, _ = call(product, "GET", search_path)
-    assert status == 200
-    assert search["data"] == product.data("GET", search_path, client=owner)
-    assert [item["page_path"] for item in search["data"]["items"]] == ["first.html"]
-
-    route = f"/api/v1/versions/{version}/review"
-    before = product.data("GET", "/api/v1/capabilities", client=owner)
-    poll = product.data("GET", "/api/v1/events?transport=poll", client=owner)
-    cursor = poll["next_cursor"]
-    assert cursor.startswith(before["stream_epoch"] + ":")
-
-    assert call(product, "GET", route, headers={"Origin": "https://outside.invalid"})[1]["data"] == product.data("GET", route, client=owner)
-    key = operation()
-    body = {"action": "complete", "state": "reviewed"}
-    controls = {"Idempotency-Key": key, "If-None-Match": "*"}
-    status, saved, _ = call(product, "PUT", route, body=body, headers=controls)
-    assert status == 200
-    assert saved["data"] == product.data("PUT", route, client=owner, body=body, headers=controls)
-    assert call(product, "GET", f"/api/v1/operations/{key}")[1]["data"] == product.data(
-        "GET", f"/api/v1/operations/{key}", client=owner,
-    )
-    assert len(product.data("GET", route + "/history", client=owner)["items"]) == 1
-    review_event = {"type": "review", "id": version}
-    assert event(product, cursor, expected="resource.invalidated", resource=review_event) == event(
-        product, cursor, owner=owner, expected="resource.invalidated", resource=review_event,
-    )
-
-    # Preserve the exact query-bearing fingerprint in both directions.
-    context_route = "/api/v1/contexts?" + urllib.parse.urlencode(
-        {"version_id": version, "page_path": "first.html", "input": "direct"},
-    )
-    for first_socket in (True, False):
-        key = operation()
-        controls = {"Idempotency-Key": key, "Content-Type": "text/plain"}
-        content = b"exact same context bytes"
-        def over_socket():
-            return call(product, "POST", context_route, body=content, headers=controls)
-
-        def over_tcp():
-            return product.request("POST", context_route, client=owner, body=content, headers=controls)
-
-        if first_socket:
-            left, right = over_socket(), over_tcp()
-        else:
-            right, left = over_tcp(), over_socket()
-        assert left[0] == right[0] == 201
-        assert left[1]["data"] == right[1]["data"]
-        assert call(product, "GET", f"/api/v1/operations/{key}")[1]["data"]["original_status"] == 201
-        changed = context_route.replace("first.html", "second.html")
-        status, failure, _ = call(product, "POST", changed, body=content, headers=controls)
-        assert status == 409 and failure["error"]["code"] == "OPERATION_CONFLICT"
 
 
 def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
@@ -325,154 +263,6 @@ def socket_end(product, ref):
     assert result[:2] == (204, b"")
 
 
-def test_principal_end_rejects_loopback_tcp_bearer(renderer_product):
-    product = renderer_product
-    owner = product.owner()
-    assert_refusal(product.request("POST", PRINCIPAL_END, client=owner, headers=I2), 403, "FORBIDDEN")
-    for headers in ({}, {"Aquarium-Principal-Ref": "invalid"}):
-        assert_refusal(call(product, "POST", PRINCIPAL_END, headers=headers), 400, "INVALID_REQUEST")
-    conn = UnixHTTPConnection(cockpit_path(product))
-    try:
-        conn.putrequest("POST", PRINCIPAL_END)
-        conn.putheader("Aquarium-Principal-Ref", I2["Aquarium-Principal-Ref"])
-        conn.putheader("Aquarium-Principal-Ref", I2["Aquarium-Principal-Ref"])
-        conn.endheaders()
-        assert conn.getresponse().status == 400
-    finally:
-        conn.close()
-    for _ in range(2):
-        socket_end(product, I2["Aquarium-Principal-Ref"])
-
-
-def test_shell_registry_local_authority_plan_commit_and_receipt_replays(renderer_product, tmp_path):
-    product = renderer_product
-    owner = product.owner()
-    ordinary = configuration_request(product, owner, {"security": {"remember_device_default": False}})
-    status, result, _ = call(product, "POST", PLANS, body=ordinary, headers={"Idempotency-Key": operation()})
-    assert status == 200
-    plan = result["data"]
-    assert "shell_origins" not in plan["impact"]
-    assert call(product, "POST", f"{PLANS}/{plan['plan_id']}/commit", body=commit_request(plan))[0] == 200
-
-    shell = shell_entry(f"http://127.0.0.1:{port()}")
-    changes = {"shell_origins": [shell], "security": {"remember_device_default": True}}
-    before = product.data("GET", CONFIGURATION, client=owner)
-    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
-    mixed = configuration_request(product, owner, changes)
-    key, alias = operation(), operation()
-    headers = {"Idempotency-Key": key}
-    assert_refusal(call(product, "POST", PLANS, body=mixed, headers=headers), 403, "FORBIDDEN")
-    assert call(product, "GET", f"/api/v1/operations/{key}")[0] == 404
-    assert product.data("GET", CONFIGURATION, client=owner) == before
-
-    local_plan = product.data("POST", PLANS, client=owner, body=mixed, headers=headers)
-    assert local_plan["impact"]["shell_origins"] == {"before": [], "after": [shell]}
-    assert_refusal(call(product, "POST", PLANS, body=mixed, headers=headers), 403, "FORBIDDEN")
-    route = f"{PLANS}/{local_plan['plan_id']}/commit"
-    body = commit_request(local_plan)
-    alias_header = {"Idempotency-Key": alias}
-    assert_refusal(call(product, "POST", route, body=body, headers=alias_header), 403, "FORBIDDEN")
-    assert product.request("GET", f"/api/v1/operations/{alias}", client=owner)[0] == 404
-    assert product.request("GET", f"/api/v1/operations/{local_plan['plan_id']}", client=owner)[0] == 404
-    assert product.data("GET", CONFIGURATION, client=owner) == before
-    events = product.data("GET", "/api/v1/events?transport=poll", client=owner, headers={"Last-Event-ID": cursor})
-    assert events["next_cursor"] == cursor
-
-    applied = product.data("POST", route, client=owner, body=body, headers=alias_header)
-    assert product.data("GET", CONFIGURATION, client=owner)["configuration"]["shell_origins"] == [shell]
-    assert product.data("POST", route, client=owner, body=body) == applied
-    for saved in ({}, alias_header):
-        assert_refusal(call(product, "POST", route, body=body, headers=saved), 403, "FORBIDDEN")
-    for receipt in (key, alias, local_plan["plan_id"]):
-        assert_refusal(call(product, "GET", f"/api/v1/operations/{receipt}"), 403, "FORBIDDEN")
-
-    # Apply the exact same registry delta via local CLI after returning to the
-    # original registry through the same browser-facing local management API.
-    configure(product, owner, {"shell_origins": []})
-    changes_path = tmp_path / "registry.json"
-    changes_path.write_text(json.dumps(changes), encoding="utf-8")
-    cli_plan = product.cli(["config", "plan", str(changes_path)], client=owner)["data"]["result"]
-    assert cli_plan["impact"]["shell_origins"] == {"before": [], "after": [shell]}
-    product.cli(["config", "apply", cli_plan["plan_id"], "--expected-config-revision",
-                 str(cli_plan["base_config_revision"]), "--confirmed"], client=owner)
-    assert product.data("GET", CONFIGURATION, client=owner)["configuration"]["shell_origins"] == [shell]
-
-
-def test_external_open_admission_receipts_and_principal_fence(renderer_product, tmp_path):
-    product = renderer_product
-    owner = product.owner()
-    published = import_example(product, owner, tmp_path)
-    version = published["version_id"]
-    pool_base = port_range(8, exclude=(product.address,))
-    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
-    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
-    configure(product, owner, {"shell_origins": [shell]})
-    route = f"/api/v1/versions/{version}/render-sessions"
-    ledger = tmp_path / "app-state" / "origin-state" / "ledger.json"
-    assert not ledger.exists()
-    key = operation()
-    headers = render_headers(shell) | {"Idempotency-Key": key}
-    for fields, status, code, reason in (
-        ({}, 400, "INVALID_REQUEST", None),
-        (headers | {"Aquarium-Shell-Origin": shell["origin"] + "/evil"}, 400, "INVALID_REQUEST", None),
-        (headers | {"Aquarium-Shell-Origin": shell["origin"] + ", " + shell["origin"]}, 400, "INVALID_REQUEST", None),
-        (headers | {"Aquarium-Shell-Origin": "http://127.0.0.1:17300"}, 403, "FORBIDDEN", "shell_origin_unregistered"),
-        (headers | {"Aquarium-Origin": "remote"}, 403, "FORBIDDEN", "shell_origin_scope_mismatch"),
-    ):
-        assert_refusal(call(product, "POST", route, headers=fields | {"Idempotency-Key": key}), status, code, reason)
-        assert not ledger.exists()
-        assert call(product, "GET", f"/api/v1/operations/{key}")[0] == 404
-    conn = UnixHTTPConnection(cockpit_path(product))
-    try:
-        conn.putrequest("POST", route)
-        for name, value in headers.items():
-            conn.putheader(name, value)
-        conn.putheader("Aquarium-Shell-Origin", shell["origin"])
-        conn.endheaders()
-        invalid = conn.getresponse()
-        assert invalid.status == 400
-        assert json.loads(invalid.read())["error"]["code"] == "INVALID_REQUEST"
-    finally:
-        conn.close()
-    assert not ledger.exists()
-    ref = headers["Aquarium-Principal-Ref"]
-    disconnected = render_headers(shell, "gul:fixtureDisconnected123")
-    socket_end(product, disconnected["Aquarium-Principal-Ref"])
-    assert_refusal(call(product, "POST", route, headers=disconnected | {"Idempotency-Key": key}),
-                   403, "FORBIDDEN", "render_principal_ended")
-    assert not ledger.exists()
-
-    status, result, _ = call(product, "POST", route, headers=headers)
-    assert status == 201
-    selected = result["data"]
-    rendered = ledger.read_bytes()
-    renew = route + "/" + selected["session_id"] + "/renew"
-    wrong = render_headers(shell, "gul:fixtureOtherPrincipal123")
-    assert_refusal(call(product, "POST", renew, headers=headers | {"Aquarium-Origin": "remote"}),
-                   403, "FORBIDDEN", "shell_origin_scope_mismatch")
-    unregistered = shell_entry("http://127.0.0.1:17300")
-    assert_refusal(call(product, "POST", renew, headers=render_headers(unregistered)),
-                   403, "FORBIDDEN", "shell_origin_unregistered")
-    assert call(product, "POST", renew, headers=wrong)[0] == 404
-    assert call(product, "POST", renew, headers=headers)[0] == 200
-    assert call(product, "GET", f"/api/v1/operations/{key}", headers=wrong)[0] == 403
-    assert call(product, "GET", f"/api/v1/operations/{key}", headers=headers)[1]["data"]["result_metadata"] == selected
-    assert call(product, "POST", route, headers=headers)[1]["data"] == selected
-    socket_end(product, ref)
-    socket_end(product, ref)
-    assert ledger.read_bytes() == rendered
-    assert_refusal(call(product, "POST", route, headers=headers), 403, "FORBIDDEN", "render_principal_ended")
-    assert call(product, "POST", renew, headers=headers)[0] == 409
-    assert_refusal(call(product, "GET", f"/api/v1/operations/{key}", headers=headers),
-                   409, "INVALID_TRANSITION", "render_session_closed")
-    status, replacement, _ = call(product, "POST", route, headers=wrong | {"Idempotency-Key": operation()})
-    assert status == 201
-    replacement_renew = route + "/" + replacement["data"]["session_id"] + "/renew"
-    configure(product, owner, {"shell_origins": []})
-    assert_refusal(call(product, "POST", replacement_renew, headers=wrong),
-                   403, "FORBIDDEN", "shell_origin_unregistered")
-
-
 def wait_for_restart(product, previous):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
@@ -496,125 +286,6 @@ def set_network(product, owner, tmp_path, changes):
     product.cli(["config", "apply", plan["plan_id"], "--expected-config-revision",
                  str(plan["base_config_revision"]), "--confirmed"], client=owner)
     wait_for_restart(product, current)
-
-
-def test_describe_projects_active_mapping_and_sticky_ledger_without_allowlisting_renderer(renderer_product, tmp_path):
-    product = renderer_product
-    owner = product.owner()
-    published = import_example(product, owner, tmp_path)
-    version = published["version_id"]
-    pool_base = port_range(8, exclude=(product.address,))
-    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
-    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
-    remote_shell = shell_entry("https://fixture-renderer.test", "remote")
-    configure(product, owner, {"shell_origins": [shell, remote_shell]})
-    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
-    route = f"/api/v1/versions/{version}/render-sessions"
-    status, opened, _ = call(product, "POST", route, headers=render_headers(shell) | {"Idempotency-Key": operation()})
-    assert status == 201
-    sticky = opened["data"]["render_origin"]
-    sticky_port = urllib.parse.urlsplit(sticky).port
-    ledger_event = {"type": "renderer_origin_binding", "id": version}
-    event(product, cursor, expected="resource.invalidated", resource=ledger_event)
-    shell_port = urllib.parse.urlsplit(shell["origin"]).port
-    new_port = port()
-    while new_port in (sticky_port, shell_port, product.address):
-        new_port = port()
-    mapped_origin = "https://fixture-renderer.test:17427"
-    mapping = {"version_id": version, "origin": mapped_origin, "upstream": sticky, "reassignable": False}
-    wrong_port = port()
-    while wrong_port in (sticky_port, shell_port, new_port, product.address):
-        wrong_port = port()
-    local = sorted([sticky, f"http://127.0.0.1:{new_port}"])
-    bindings = {"local": local, "upstream": [{"version_id": version, "origin": sticky}],
-                "remote": [{"version_id": version, "origin": mapped_origin}]}
-    def assert_describe(origins, by_kind):
-        status, raw, _ = call(product, "GET", DESCRIBE, raw=True)
-        assert status == 200
-        data = json.loads(raw)
-        assert data["content_origins"] == sorted(origins)
-        assert data["content_origin_bindings"] == by_kind
-
-    mismatched = mapping | {"upstream": f"http://127.0.0.1:{wrong_port}"}
-    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": new_port, "count": 1},
-                                                       "renderer_mappings": [mismatched]}})
-    assert_describe(local, {"local": local, "upstream": [], "remote": []})
-    key = operation()
-    assert_refusal(call(product, "POST", route, headers=render_headers(remote_shell) | {"Idempotency-Key": key}),
-                   503, "FEATURE_NOT_READY", "renderer_remote_ingress")
-    assert call(product, "GET", f"/api/v1/operations/{key}")[0] == 404
-    download = f"/api/v1/versions/{version}/file?path=first.html"
-    status, payload, headers = product.request("GET", download, client=owner, raw=True)
-    assert status == 200 and b"<h1>First</h1>" in payload
-    assert next(value for name, value in headers.items() if name.lower() == "content-disposition").startswith("attachment")
-    set_network(product, owner, tmp_path, {"network": {"renderer_mappings": [mapping]}})
-    assert_describe(local + [mapped_origin], bindings)
-    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
-    assert call(product, "POST", route, headers=render_headers(remote_shell) | {"Idempotency-Key": operation()})[0] == 201
-    event(product, cursor, expected="resource.invalidated", resource=ledger_event)
-    assert_describe(local + [mapped_origin], bindings)
-    set_network(product, owner, tmp_path, {"network": {"renderer_mappings": []}})
-    assert_describe(local, {"local": local, "upstream": [], "remote": []})
-    cursor = product.data("GET", "/api/v1/events?transport=poll", client=owner)["next_cursor"]
-    configure(product, owner, {"shell_origins": [shell]})
-    event(product, cursor, expected="policy.changed", resource={"type": "configuration", "id": "library"})
-    for origin in local + [mapped_origin]:
-        host = urllib.parse.urlsplit(origin).netloc
-        for method, path, headers in (
-            ("GET", "/api/v1/projects", {"Host": host}),
-            ("GET", "/api/v1/projects", {"Origin": origin}),
-            ("OPTIONS", "/api/v1/projects", {"Origin": origin, "Access-Control-Request-Method": "GET"}),
-            ("POST", "/api/v1/auth/pairings", {"Origin": origin}),
-        ):
-            status, _, fields = product.request(method, path, client=owner, headers=headers, raw=True)
-            assert status == 403
-            assert not any(k.lower() == "access-control-allow-origin" for k in fields)
-    invalid_registry = configuration_request(product, owner, {"shell_origins": [shell_entry(mapped_origin, "remote")]})
-    assert_refusal(product.request("POST", PLANS, client=owner, body=invalid_registry), 400, "INVALID_REQUEST")
-
-
-def test_two_live_external_cookies_make_top_level_inert(renderer_product, tmp_path):
-    product = renderer_product
-    owner = product.owner()
-    target = import_example(product, owner, tmp_path)
-    pool_base = port_range(8, exclude=(product.address,))
-    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
-    excluded = (product.address, *range(pool_base, pool_base + 8))
-    shell_p1 = port(exclude=excluded)
-    shell_p2 = port(exclude=(*excluded, shell_p1))
-    shells = [shell_entry(f"http://127.0.0.1:{p}") for p in (shell_p1, shell_p2)]
-    configure(product, owner, {"shell_origins": shells})
-    route = f"/api/v1/versions/{target['version_id']}/render-sessions"
-    cookies = []
-    for index, shell in enumerate(shells):
-        headers = render_headers(shell, f"gul:fixtureCookieRace{index:04d}")
-        status, response, _ = call(product, "POST", route, headers=headers | {"Idempotency-Key": operation()})
-        assert status == 201
-        opened = response["data"]
-        renderer = urllib.parse.urlsplit(opened["render_origin"])
-        conn = http.client.HTTPConnection(renderer.hostname, renderer.port, timeout=10)
-        try:
-            conn.request("POST", "/__haeryong/handoff?page=%2Ffirst.html",
-                         urllib.parse.urlencode({"secret": opened["handoff"]["secret"]}),
-                         {"Origin": shell["origin"], "Content-Type": "application/x-www-form-urlencoded"})
-            redeemed = conn.getresponse()
-            assert redeemed.status == 200
-            cookies.append(redeemed.getheader("Set-Cookie").split(";", 1)[0])
-            redeemed.read()
-        finally:
-            conn.close()
-
-    # Two simultaneous successful handoffs before the browser includes
-    # either cookie can produce this ambiguous jar.
-    conn = http.client.HTTPConnection(renderer.hostname, renderer.port, timeout=10)
-    try:
-        conn.request("GET", "/first.html?authored=1", headers={"Cookie": "; ".join(cookies),
-                     "Sec-Fetch-Site": "none", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"})
-        denied = conn.getresponse()
-        assert denied.status == 403 and denied.getheader("Content-Type").startswith("text/plain")
-        assert denied.read() == b"delivery denied\n"
-    finally:
-        conn.close()
 
 
 def test_socket_restart_context_restore_events_delivery_and_status(renderer_product, tmp_path):
@@ -673,8 +344,11 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
     shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
     configure(product, owner, {"shell_origins": [shell]})
     headers = render_headers(shell)
-    open_status, opened, _ = call(product, "POST", render_route, body={}, headers=headers | {"Idempotency-Key": operation()})
+    open_key = operation()
+    open_status, opened, _ = call(product, "POST", render_route, body={}, headers=headers | {"Idempotency-Key": open_key})
     assert open_status == 201
+    # M2: Verify live cmd/haeryong/auth.go:218 GuardRenderReceipt isolates receipts by principal.
+    assert call(product, "GET", f"/api/v1/operations/{open_key}", headers=render_headers(shell, "gul:otherPrincipal999"))[0] == 403
     renew = render_route + "/" + opened["data"]["session_id"] + "/renew"
     assert call(product, "POST", renew, body={}, headers=headers)[0] == 200
 

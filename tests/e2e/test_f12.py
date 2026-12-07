@@ -11,8 +11,10 @@ import zipfile
 import pytest
 
 from .harness import Proxy, digest, operation, write_json
-from .test_search import F12SearchProbe
+from .test_owner_records import populated
 from .test_references import reference_ready
+from .test_search import F12SearchProbe
+from tests.manual import owner_records_support as support
 
 pytestmark = pytest.mark.e2e
 
@@ -150,6 +152,73 @@ def test_canonical_f12_response_loss_resume_cursor_range_download_and_restart(pr
     if path := os.environ.get("HAERYONG_TASK005_WORKLOAD_REPORT"):
         write_json(path, report)
 
+    # Consolidated F12 directory and ZIP export + receipt-replay parity on the same imported version.
+    dir_output = tmp_path / "f12-export-dir"
+    dir_meta = tmp_path / "f12-export-dir-meta"
+    dir_args = ["export", "create", "--version", version, "--format", "directory",
+                "--destination", str(dir_output), "--metadata-destination", str(dir_meta),
+                "--operation-id", support.key()]
+    dir_result = support.copy_cli(product, owner, dir_args)["result"]
+    assert support.copy_cli(product, owner, dir_args)["result"] == dir_result
+    product.job(owner, dir_result["job_id"], timeout=1800)
+    assert product.cli(["export", "verify", "--input", str(dir_output), "--index", str(dir_meta / "export-index.json")], timeout=1800)["data"]["valid"]
+    assert_download(dir_output, expected)
+
+    zip_output = tmp_path / "f12-export.zip"
+    zip_args = ["export", "create", "--version", version, "--format", "zip",
+                "--destination", str(zip_output), "--operation-id", support.key()]
+    zip_result = support.copy_cli(product, owner, zip_args)["result"]
+    assert support.copy_cli(product, owner, zip_args)["result"] == zip_result
+    product.job(owner, zip_result["job_id"], timeout=1800)
+    with zipfile.ZipFile(zip_output) as archive:
+        actual = {info.filename: info for info in archive.infolist()
+                  if not info.is_dir() and not (info.external_attr >> 16) & 0o170000 == 0o120000}
+        assert set(actual) == set(expected)
+        for name, identity in expected.items():
+            assert actual[name].file_size == identity["byte_size"]
+            with archive.open(name) as stream:
+                assert hashlib.file_digest(stream, "sha256").hexdigest() == identity["sha256"]
+        assert archive.getinfo("represented-empty/").is_dir()
+
+    # Consolidated populated() personal owner records + SIGKILL mid-F12-backup + protected recovery equality.
+    fixture = populated(product, owner)
+    expected_records = support.records(product, owner, support.recovery_versions(fixture))
+    destination = product.root / "interrupted-backup"
+    backup_args = ["backup", "create", "--destination", str(destination), "--operation-id", support.key()]
+    backup_accepted = support.copy_cli(product, owner, backup_args)["result"]
+    incomplete = destination / ("." + backup_accepted["set_id"] + ".incomplete")
+    backup_deadline = time.monotonic() + 60
+    while True:
+        observed = product.data("GET", "/api/v1/jobs/" + backup_accepted["job_id"], client=owner)
+        assert observed["state"] != "completed", "completed before interruption; no interruption proof"
+        if observed["state"] == "running" and incomplete.is_dir():
+            break
+        assert time.monotonic() < backup_deadline
+        time.sleep(0.01)
+    process = product.process
+    product.stop(kill=True)
+    assert process.returncode != 0
+    assert incomplete.is_dir() and not (destination / backup_accepted["set_id"]).exists(), "copy completed before kill; no interruption proof"
+    product.cli(["backup", "verify", "--input", str(incomplete)], code=2)
+    product.start()
+    assert support.copy_cli(product, owner, backup_args)["result"] == backup_accepted, "create replay must retain original job"
+    current = product.data("GET", "/api/v1/jobs/" + backup_accepted["job_id"], client=owner)
+    settle_deadline = time.monotonic() + 60
+    while current["state"] == "interrupted":
+        assert time.monotonic() < settle_deadline
+        time.sleep(0.1)
+        current = product.data("GET", "/api/v1/jobs/" + backup_accepted["job_id"], client=owner)
+    execution = backup_accepted
+    if current["state"] in ("failed", "cancelled"):
+        execution = support.copy_cli(product, owner, ["backup", "resume", backup_accepted["set_id"]])["result"]
+        assert execution["set_id"] == backup_accepted["set_id"] and execution["job_id"] != backup_accepted["job_id"]
+        assert product.data("GET", "/api/v1/jobs/" + backup_accepted["job_id"], client=owner)["state"] == current["state"]
+    product.job(owner, execution["job_id"], timeout=1800)
+    complete = destination / backup_accepted["set_id"]
+    assert product.cli(["backup", "verify", "--input", str(complete)], timeout=1800)["data"]["valid"]
+    fresh, _ = support.recover(product, owner, complete)
+    assert support.records(product, fresh, fixture["expected_trees"]) == expected_records
+
 
 def test_canonical_f12_streamed_http_import_checkpoint_and_restart(product, owner, canonical_f12, tmp_path):
     started = time.monotonic()
@@ -184,7 +253,7 @@ def test_canonical_f12_streamed_http_import_checkpoint_and_restart(product, owne
     assert sealed["state"] == "sealed"
     accepted = product.data("POST", "/api/v1/imports", client=owner, headers={"Idempotency-Key": operation()},
                             body={"upload_id": upload, "project_id": library["unfiled_project_id"], "document_id": None, "base_version_id": None})
-    published = product.job(owner, accepted["job_id"], timeout=30)
+    published = product.job(owner, accepted["job_id"], timeout=180)
     version = published["version_id"]
     entries = product.files(owner, version, 37)
     actual = {entry["path"]: entry for entry in entries if entry["kind"] == "file"}

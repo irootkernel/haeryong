@@ -95,32 +95,6 @@ def test_search_SC08_public_cli_errors_head_literals_and_pagination(product, own
     assert product.data("GET", "/api/v1/capabilities", client=owner)["features"]["search"] is True
 
 
-def test_search_SC02_maximum_expanded_boundary_through_public_service(product, owner, tmp_path):
-    source = tmp_path / "expanded"
-    source.mkdir()
-    phrases = ["a" + "ß" * 2047 + "z", "b" + "ﬃ" * 1364 + "xyz"]
-    for index, phrase in enumerate(phrases):
-        (source / f"boundary{index}.html").write_text("<p>" + "x" * 28673 + phrase + "</p>")
-        (source / f"inside{index}.html").write_text("<p>" + phrase + "</p>")
-    metadata_nfd = "a" + "e\u0301" * 4092 + "z"
-    metadata_nfc = "a" + "é" * 4092 + "z"
-    for name, phrase in [("nfd", metadata_nfd), ("nfc", metadata_nfc)]:
-        (source / f"metadata-{name}.html").write_text('<meta name="keywords" content="' + "x" * 27768 + phrase + '"><p>metadata control</p>')
-    _, _, published = product.import_tree(owner, source)
-    ready(product, owner, published["version_id"])
-    for index, phrase in enumerate(phrases):
-        result = lookup(product, owner, '"' + phrase + '"', kind="page")
-        assert {row["page_path"] for row in result["items"]} == {f"boundary{index}.html", f"inside{index}.html"}
-        assert result["total_matches"] == "2"
-        assert result["index"]["state"] == "complete"
-    metadata = lookup(product, owner, '"' + metadata_nfc + '"', kind="page")
-    assert {hit["page_path"] for hit in metadata["items"]} == {"metadata-nfd.html", "metadata-nfc.html"}
-    for hit in metadata["items"]:
-        if hit["page_path"] == "metadata-nfd.html":
-            assert "e\u0301" in hit["snippet"]
-
-
-
 def test_search_SC16_independent_large_unique_boundaries_and_terminal_tail(product, owner, tmp_path):
     generator = Path(__file__).parents[1] / "fixtures" / "search-large" / "generate.py"
     spec = importlib.util.spec_from_file_location("search_large", generator)

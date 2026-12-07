@@ -1369,4 +1369,60 @@ var _ = Describe("T00905 Bounded Scheduled Due-Work Probe & Populated No-Work Fa
 			})).To(HaveOccurred(), "unsupported nonblank now %q must fail closed", badNow)
 		}
 	})
+
+	It("T-016-07 work.Dispatcher completes automatic retention sweep end-to-end on an expired Trash document", func() {
+		_, writer := profile(GinkgoT())
+		s := openStore(GinkgoT(), writer, nil)
+
+		baseTime := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+		clk := retention.NewFakeClock(baseTime)
+		s.SetClock(clk)
+
+		token, _ := bootstrapOwnerToken(s)
+		cfgSvc := configuration.New(s, auth.New(s), nil)
+		commitRetentionConfig(s, cfgSvc, token, map[string]any{
+			"retention": map[string]any{
+				"auto_purge_enabled": true,
+				"trash":              "1h",
+			},
+		})
+
+		docID := "00000000-0000-4000-8000-000000099901"
+		verID := "00000000-0000-4000-8000-0000000a9901"
+		seedTrashedDoc(s, docID, verID, baseTime.Add(-4*time.Hour))
+
+		coord := retention.New(s, auth.New(s), nil, nil, clk)
+		coord.PollInterval = 10 * time.Millisecond
+		purger := &work.Purger{Store: s, Now: clk.WallNow}
+
+		dispCtx, cancelDisp := context.WithCancel(ctx)
+		dispDone := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			disp := work.Dispatcher{Store: s, Purge: purger, Retention: coord}
+			dispDone <- disp.Run(dispCtx)
+		}()
+		defer func() {
+			cancelDisp()
+			Eventually(dispDone, 5*time.Second).Should(Receive(BeNil()))
+		}()
+
+		// Dispatcher must automatically admit and complete the retention sweep and purge the expired Trash doc.
+		Eventually(func(g Gomega) {
+			doc, err := s.Document(ctx, docID)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(doc.Lifecycle).To(Equal("purged"))
+
+			page, err := coord.Audit(ctx, "trash", "", "", 20)
+			g.Expect(err).NotTo(HaveOccurred())
+			found := false
+			for _, row := range page.Items {
+				if row.TargetID == docID && row.Outcome == "purged" {
+					found = true
+					break
+				}
+			}
+			g.Expect(found).To(BeTrue(), "expected purged audit row for %s: %+v", docID, page.Items)
+		}, 10*time.Second, 50*time.Millisecond).Should(Succeed())
+	})
 })
