@@ -82,7 +82,7 @@ func c01Ready(f *fixture, mode, kind string) (domain.Finding, domain.GenerationL
 	return finding, links[0], driver
 }
 
-var _ = It("T806C01PUB01 settled automatic and explicit ready publication keeps exact base history and separate replay", Label("persistence"), func() {
+var _ = It("T806C01PUB01 settled automatic and explicit ready publication keeps exact base history and separate replay", Label("integration"), func() {
 	for _, mode := range []string{"disabled", "draft"} {
 		for _, kind := range []string{"new_version_proposal", "new_document_proposal"} {
 			f := newFixture(GinkgoT())
@@ -165,7 +165,7 @@ func c01Invalidate(f *fixture, finding domain.Finding, change string) {
 	})).To(Succeed())
 }
 
-var _ = It("T806C01PUB02 origin Trash purge permission and owner material fence linked publication before and during metadata preparation", Label("persistence"), func() {
+var _ = It("T806C01PUB02 origin Trash purge permission and owner material fence linked publication before and during metadata preparation", Label("integration"), func() {
 	for _, change := range []string{"trash", "purge", "permissions", "material", "owner"} {
 		for _, during := range []bool{false, true} {
 			f := newFixture(GinkgoT())
@@ -214,7 +214,7 @@ var _ = It("T806C01PUB02 origin Trash purge permission and owner material fence 
 	}
 })
 
-var _ = It("T806C01LIFE01 unobserved output or origin Trash Restore permanently ends old preview and file streams while fresh authorization succeeds", Label("persistence"), func() {
+var _ = It("T806C01LIFE01 unobserved output or origin Trash Restore permanently ends old preview and file streams while fresh authorization succeeds", Label("integration"), func() {
 	for _, kind := range []string{"new_version_proposal", "new_document_proposal"} {
 		f := newFixture(GinkgoT())
 		finding, link, _ := c01Ready(f, "disabled", kind)
@@ -249,7 +249,7 @@ var _ = It("T806C01LIFE01 unobserved output or origin Trash Restore permanently 
 	}
 })
 
-var _ = It("T806C01BUDGET01 automatic attempt refusal preserves explicit owner Create without a second automatic allowance", Label("persistence"), func() {
+var _ = It("T806C01BUDGET01 automatic attempt refusal preserves explicit owner Create without a second automatic allowance", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal")
 	c01Config(f, func(v map[string]any) { v["maintenance"].(map[string]any)["max_provider_attempts_per_run"] = 1 })
@@ -295,7 +295,7 @@ var _ = It("T806C01BUDGET01 automatic attempt refusal preserves explicit owner C
 	Expect(ownerLink.AdmissionKind).To(Equal("owner_selected"))
 })
 
-var _ = It("T806C01WORKFLOW01 exact captured workflow mutation and generation authority admits automatic output while absent or current narrowed action refuses", Label("persistence"), func() {
+var _ = It("T806C01WORKFLOW01 exact captured workflow mutation and generation authority admits automatic output while absent or current narrowed action refuses", Label("integration"), func() {
 	for _, kind := range []string{"generation", "scan", "narrowed"} {
 		f := newFixture(GinkgoT())
 		var principal string
@@ -343,7 +343,7 @@ var _ = It("T806C01WORKFLOW01 exact captured workflow mutation and generation au
 	}
 })
 
-var _ = It("T806C01RESUME01 real saved automatic child resumes atomically with queued parent across reopen without Execute and current policy narrowing rolls back", Label("persistence"), func() {
+var _ = It("T806C01RESUME01 real saved automatic child resumes atomically with queued parent across reopen without Execute and current policy narrowing rolls back", Label("integration"), func() {
 	for _, narrow := range []bool{false, true} {
 		f := newFixture(GinkgoT())
 		_, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal")
@@ -401,7 +401,7 @@ var _ = It("T806C01RESUME01 real saved automatic child resumes atomically with q
 	}
 })
 
-var _ = It("T806C01RACE01 same and different-key selected admissions and successor publication serialize without duplicate lineage", Label("persistence"), func() {
+var _ = It("T806C01RACE01 same and different-key selected admissions and successor publication serialize without duplicate lineage", Label("integration"), func() {
 	for _, same := range []bool{true, false} {
 		f := newFixture(GinkgoT())
 		gen, _, finding := findingGenerationFixture(f, "disabled", "new_version_proposal")
@@ -600,7 +600,7 @@ func (d *c01HDriver) Cancel(context.Context, domain.ProviderAttempt) error {
 	return nil
 }
 
-var _ = It("T806H01 automatic elapsed admission honors captured ceiling and current stricter project seconds without creating a child", Label("persistence"), func() {
+var _ = It("T806H01 automatic elapsed admission honors captured ceiling and current stricter project seconds without creating a child", Label("integration"), func() {
 	for _, narrow := range []bool{false, true} {
 		f := newFixture(GinkgoT())
 		gen, _, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
@@ -693,7 +693,7 @@ func c01HMaintenanceReservation(f *fixture, finding domain.Finding, capturePendi
 	return id
 }
 
-var _ = It("T806H02 queued generation and maintenance reservations saturate automatic capacity then release under a current narrower concurrency ceiling", Label("persistence"), func() {
+var _ = It("T806H02 queued generation and maintenance reservations saturate automatic capacity then release under a current narrower concurrency ceiling", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) { v["maintenance"].(map[string]any)["max_concurrent_ai_jobs"] = 2 })
@@ -787,7 +787,7 @@ func (d *c01SerialDriver) Execute(c context.Context, a domain.ProviderAttempt, i
 	return work.ProviderOutcome{State: "failed", Reason: "provider_failed", LocalClosed: true}, nil
 }
 
-var _ = It("T806SAT01 draft saturation yields to unavailable maintenance settlement and preserves active-child progress and captured membership", Label("persistence"), func() {
+var _ = It("T806SAT01 draft saturation yields to unavailable maintenance settlement and preserves active-child progress and captured membership", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	_, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) { v["maintenance"].(map[string]any)["max_concurrent_ai_jobs"] = 1 })
@@ -971,7 +971,7 @@ var _ = It("T806SAT01 draft saturation yields to unavailable maintenance settlem
 	AddReportEntry("saturated-child-settlement", map[string]any{"M1": m1.State, "item_count": itemCount, "captured_members": len(afterMembers.Items), "automatic_job": job.State, "draft": draft.State, "parent": parent.State, "actual_attempts": len(attempts), "fake_Execute": driver.calls.Load(), "progress_snapshot": progress.SnapshotBasis.Kind, "terminal_snapshot": final.SnapshotBasis.Kind})
 })
 
-var _ = It("T806SAT02 saturated proposed draft yields to actual unknown maintenance and pauses the parent without admission or budget exhaustion", Label("persistence"), func() {
+var _ = It("T806SAT02 saturated proposed draft yields to actual unknown maintenance and pauses the parent without admission or budget exhaustion", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	_, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) { v["maintenance"].(map[string]any)["max_concurrent_ai_jobs"] = 1 })
@@ -1072,7 +1072,7 @@ var _ = It("T806SAT02 saturated proposed draft yields to actual unknown maintena
 	AddReportEntry("saturated-unknown-parent", map[string]any{"M1": m1.State, "attempt": attempts[0].State, "parent": parent.State, "parent_error": parent.Error, "fake_Execute": driver.calls.Load(), "new_generation_admissions": autoStarts, "members": len(after.Items)})
 })
 
-var _ = It("T806SAT03 one normal shared coordinator serializes automatic generation and queued maintenance through collection", Label("persistence"), func() {
+var _ = It("T806SAT03 one normal shared coordinator serializes automatic generation and queued maintenance through collection", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, _, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) { v["maintenance"].(map[string]any)["max_concurrent_ai_jobs"] = 1 })
@@ -1139,7 +1139,7 @@ var _ = It("T806SAT03 one normal shared coordinator serializes automatic generat
 	AddReportEntry("shared-provider-exclusivity", map[string]any{"generation_Execute": gate.calls.Load(), "maintenance_Execute": driver.maintenanceCalls.Load(), "queued_attempts_before_collection": 0, "generation_draft": draft.State, "maintenance_outcome": "known controlled provider failure"})
 })
 
-var _ = It("T806H03 admitted automatic children recheck content output and elapsed authority at send and saved-result application boundaries", Label("persistence"), func() {
+var _ = It("T806H03 admitted automatic children recheck content output and elapsed authority at send and saved-result application boundaries", Label("integration"), func() {
 	for _, phase := range []string{"send", "apply"} {
 		for _, change := range []string{"content", "output", "elapsed"} {
 			f := newFixture(GinkgoT())
@@ -1251,7 +1251,7 @@ var _ = It("T806H03 admitted automatic children recheck content output and elaps
 	}
 })
 
-var _ = It("T806H04 normal parent Cancel drains definite saved work and preserves actual unknown automatic child pins without repeat or late application", Label("persistence"), func() {
+var _ = It("T806H04 normal parent Cancel drains definite saved work and preserves actual unknown automatic child pins without repeat or late application", Label("integration"), func() {
 	for _, unknown := range []bool{false, true} {
 		f := newFixture(GinkgoT())
 		gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal")
@@ -1388,7 +1388,7 @@ func (p *c01ObservedScanProcessor) Process(c context.Context, id string) error {
 	return err
 }
 
-var _ = It("T806SAT04 normal dispatcher defers same-scan inspection behind a saturated queued automatic generation without spurious owner resume", Label("persistence"), func() {
+var _ = It("T806SAT04 normal dispatcher defers same-scan inspection behind a saturated queued automatic generation without spurious owner resume", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) { v["maintenance"].(map[string]any)["max_concurrent_ai_jobs"] = 1 })
@@ -1504,7 +1504,7 @@ var _ = It("T806SAT04 normal dispatcher defers same-scan inspection behind a sat
 	AddReportEntry("same-scan-dispatcher-release", map[string]any{"generation": job.State, "draft": draft.State, "target_attempts": len(attempts), "all_generation_Execute": gate.calls.Load(), "parent": parent.State, "dispatcher_joined": joined})
 })
 
-var _ = It("T00903 DOWN03 scheduled generation reservations send once after a durable two-to-one attempt downshift", Label("persistence"), func() {
+var _ = It("T00903 DOWN03 scheduled generation reservations send once after a durable two-to-one attempt downshift", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) {
@@ -1601,7 +1601,7 @@ func (d *c01AttemptBudgetBarrierDriver) Execute(ctx context.Context, attempt dom
 	return out, err
 }
 
-var _ = It("T00903 DOWN04 completes one already-prepared durable send after the attempt cap drops", Label("persistence"), func() {
+var _ = It("T00903 DOWN04 completes one already-prepared durable send after the attempt cap drops", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal", func(_, _ string) string {
 		c01Config(f, func(v map[string]any) {
@@ -1695,7 +1695,7 @@ var _ = It("T00903 DOWN04 completes one already-prepared durable send after the 
 	})).To(Succeed())
 })
 
-var _ = It("T00903 DOWN05 a sibling project's current stricter policy fences an already-prepared single-project automatic child", Label("persistence"), func() {
+var _ = It("T00903 DOWN05 a sibling project's current stricter policy fences an already-prepared single-project automatic child", Label("integration"), func() {
 	for _, restriction := range []string{"elapsed", "content_generation"} {
 		f := newFixture(GinkgoT())
 		childProject, sibling := f.project, keyUUID()

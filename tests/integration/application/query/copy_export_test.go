@@ -18,7 +18,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("Copies scoped export plan and directory ZIP inventories preserve distinct version roots", Label("persistence"), func() {
+var _ = It("Copies scoped export plan and directory ZIP inventories preserve distinct version roots", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	first := f.version
 	f.publishVersion(GinkgoT(), map[string]string{"hello.html": "<html>different bytes</html>"}, "alias.html", "hello.html")
@@ -42,7 +42,7 @@ var _ = It("Copies scoped export plan and directory ZIP inventories preserve dis
 	}
 })
 
-var _ = It("Copies scoped export finalization failures retry the same frozen plan and explicit abandon releases only its output", Label("persistence"), func() {
+var _ = It("Copies scoped export finalization failures retry the same frozen plan and explicit abandon releases only its output", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	for _, phase := range []string{"export_publish", "export_after_rename", "abandon"} {
@@ -88,7 +88,7 @@ var _ = It("Copies scoped export finalization failures retry the same frozen pla
 	}
 })
 
-var _ = It("Copies retained verification expectation objects are opt-in while ordinary payload source bytes stay unconditional", Label("persistence"), func() {
+var _ = It("Copies retained verification expectation objects are opt-in while ordinary payload source bytes stay unconditional", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	a, e := f.auth.Authenticate(ctx, f.token)
 	Expect(e).NotTo(HaveOccurred())
@@ -136,7 +136,7 @@ var _ = It("Copies retained verification expectation objects are opt-in while or
 	}
 })
 
-var _ = It("Copies recovered publication sync failures keep exact ownership for backup and separate-metadata directory ZIP exports", Label("persistence"), func() {
+var _ = It("Copies recovered publication sync failures keep exact ownership for backup and separate-metadata directory ZIP exports", Label("integration"), func() {
 	for _, format := range []string{"backup", "directory", "zip"} {
 		f := newFixture(GinkgoT())
 		core := recovery.New(f.store, f.auth, f.store)
@@ -218,7 +218,7 @@ var _ = It("Copies recovered publication sync failures keep exact ownership for 
 	}
 })
 
-var _ = It("Copies export index and anchored record mutation corpus rejects structural and identity drift", Label("persistence"), func() {
+var _ = It("Copies export index and anchored record mutation corpus rejects structural and identity drift", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	_, e := noteMutation(f, key(GinkgoT()), "POST", f.version, "", noteBody(&page, nil, "selected exact note"))
@@ -273,7 +273,7 @@ var _ = It("Copies export index and anchored record mutation corpus rejects stru
 	Expect(e).NotTo(HaveOccurred())
 })
 
-var _ = It("Copies selector lifecycle and paged frozen membership classes keep exact version identities", Label("persistence"), func() {
+var _ = It("Copies selector lifecycle and paged frozen membership classes keep exact version identities", Label("integration"), func() {
 	for _, total := range []int{1, 63, 64, 65} {
 		f := newFixture(GinkgoT())
 		db, e := sql.Open("sqlite", f.dbPath)

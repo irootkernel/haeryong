@@ -9,7 +9,7 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 )
 
-var _ = It("Task01102 AW19 local ready candidate uses real isolated Preview and public Replace while stale candidate bases cannot silently rebase or allocate after Publish", Label("persistence"), func() {
+var _ = It("Task01102 AW19 local ready candidate uses real isolated Preview and public Replace while stale candidate bases cannot silently rebase or allocate after Publish", Label("integration"), func() {
 	f := newAuthoringFixture()
 	f.write("read.html", "<h1>local complete candidate</h1>")
 	f.write("assets/app.js", "globalThis.local=true")

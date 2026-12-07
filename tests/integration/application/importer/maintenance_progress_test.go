@@ -11,7 +11,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("T806LIVE51 fixed 51-version source-less scan makes terminal progress through the real worker and existing derived dispatcher", Label("persistence"), func() {
+var _ = It("T806LIVE51 fixed 51-version source-less scan makes terminal progress through the real worker and existing derived dispatcher", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	for i := 0; i < 51; i++ {
 		f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<html><body>Owned offline page.</body></html>"), keyUUID())

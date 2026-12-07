@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-var _ = It("Copies revision thirteen migration rollback preserves recovery objects and exact fourteen declarations", Label("persistence"), func() {
+var _ = It("Copies revision thirteen migration rollback preserves recovery objects and exact fourteen declarations", Label("integration"), func() {
 	_, w := profile(GinkgoT())
 	manifest, hash := referenceSchema8(w)
 	db := readDB(GinkgoT(), w.Profile)

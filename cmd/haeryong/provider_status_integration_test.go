@@ -78,7 +78,7 @@ var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and re
 })
 
 // PA31 CLI rendering & wiring on storagetest; real SQLite RetainProviderOrphans -> HTTP wire
-// redaction of provider_request_id/provider_session_id is verified under Label("persistence")
+// redaction of provider_request_id/provider_session_id is verified under Label("integration")
 // in tests/integration/http/provider_jobs_test.go.
 var _ = It("PA31 actual CLI job detail retains scoped unknown accounting for a terminal local job without native identifiers", Label("integration"), func() {
 	f := newSourceCommandFixture(GinkgoT())

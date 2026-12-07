@@ -274,7 +274,7 @@ func killAtBoundary(t GinkgoTInterface, f *fixture, request childRequest) {
 	}
 }
 
-var _ = It("TestProcessKillFileBoundariesNeverAcknowledgeNondurableInput", Label("persistence"), func() {
+var _ = It("TestProcessKillFileBoundariesNeverAcknowledgeNondurableInput", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []string{"filesystem_write", "filesystem_file_sync", "filesystem_file_close", "filesystem_rename", "filesystem_directory_sync", "database_before_commit"} {
@@ -323,7 +323,7 @@ var _ = It("TestProcessKillFileBoundariesNeverAcknowledgeNondurableInput", Label
 		}()
 	}
 })
-var _ = It("TestProcessKillReceiptReservationAndCommittedAcceptanceReplay", Label("persistence"), func() {
+var _ = It("TestProcessKillReceiptReservationAndCommittedAcceptanceReplay", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []string{"receipt_reserved_uncommitted", "accepted_commit_before_return"} {
@@ -366,7 +366,7 @@ var _ = It("TestProcessKillReceiptReservationAndCommittedAcceptanceReplay", Labe
 		}()
 	}
 })
-var _ = It("TestProcessKillClaimAndAtomicPublicationRecoverOriginalIntentOnce", Label("persistence"), func() {
+var _ = It("TestProcessKillClaimAndAtomicPublicationRecoverOriginalIntentOnce", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []string{"job_claim_committed", "publication_before_commit", "publication_committed"} {
@@ -459,7 +459,7 @@ var _ = It("TestProcessKillClaimAndAtomicPublicationRecoverOriginalIntentOnce", 
 		}()
 	}
 })
-var _ = It("TestProcessKillGCReservationRetainsFenceAndOtherOwnersAcrossRestart", Label("persistence"), func() {
+var _ = It("TestProcessKillGCReservationRetainsFenceAndOtherOwnersAcrossRestart", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []string{"filesystem_before_delete", "filesystem_directory_sync"} {

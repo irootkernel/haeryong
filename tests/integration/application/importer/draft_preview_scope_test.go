@@ -19,7 +19,7 @@ import (
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("T806SCOPE01 owner and existing exact draft-write/publish grants read sealed files and recover isolated preview receipts without published-version authority", Label("persistence"), func() {
+var _ = It("T806SCOPE01 owner and existing exact draft-write/publish grants read sealed files and recover isolated preview receipts without published-version authority", Label("integration"), func() {
 	for _, kind := range []string{"owner", "draft_write", "draft_publish"} {
 		By(kind)
 		f := newFixture(GinkgoT())
@@ -62,7 +62,7 @@ var _ = It("T806SCOPE01 owner and existing exact draft-write/publish grants read
 	}
 })
 
-var _ = It("T806SCOPE02 version-read alone and wrong draft/project grants cannot disclose candidate inventory or open it; stale exact revision stays refused", Label("persistence"), func() {
+var _ = It("T806SCOPE02 version-read alone and wrong draft/project grants cannot disclose candidate inventory or open it; stale exact revision stays refused", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	g, _ := readyGeneration(f, nil, nil)
 	other, _ := readyGeneration(f, nil, nil)
@@ -120,7 +120,7 @@ var _ = It("T806SCOPE02 version-read alone and wrong draft/project grants cannot
 	Expect(w.Code).To(Equal(403))
 })
 
-var _ = It("T806SCOPE03 revocation expiry and current binding restriction fence file chunks renderer assets renewal and saved receipt reads", Label("persistence"), func() {
+var _ = It("T806SCOPE03 revocation expiry and current binding restriction fence file chunks renderer assets renewal and saved receipt reads", Label("integration"), func() {
 	for _, change := range []string{"revoke", "expiry", "action", "project"} {
 		By(change)
 		f := newFixture(GinkgoT())
@@ -174,7 +174,7 @@ var _ = It("T806SCOPE03 revocation expiry and current binding restriction fence 
 	}
 })
 
-var _ = It("T806SCOPE04 current candidate lifecycle fences exact grants and receipts but known owned session close remains available after Trash", Label("persistence"), func() {
+var _ = It("T806SCOPE04 current candidate lifecycle fences exact grants and receipts but known owned session close remains available after Trash", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	document, base := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "old complete directory"), keyUUID())
 	g, _ := readyGeneration(f, &document, &base)
@@ -197,7 +197,7 @@ var _ = It("T806SCOPE04 current candidate lifecycle fences exact grants and rece
 	Expect(draftReadRequest(h, grant.token, "DELETE", control, "", "", nil).Code).To(Equal(204))
 })
 
-var _ = It("T806SCOPE05 shared current-credential checks preserve published owner and workflow delivery and still end revoked delivery", Label("persistence"), func() {
+var _ = It("T806SCOPE05 shared current-credential checks preserve published owner and workflow delivery and still end revoked delivery", Label("integration"), func() {
 	for _, kind := range []string{"owner", "workflow"} {
 		By(kind)
 		f := newFixture(GinkgoT())

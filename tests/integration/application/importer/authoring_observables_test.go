@@ -62,7 +62,7 @@ func (s *authoringLeaseBoundaryStore) Write(c context.Context, fn func(app.Write
 	return e
 }
 
-var _ = Describe("Task01102 required observable boundaries", Label("persistence"), func() {
+var _ = Describe("Task01102 required observable boundaries", Label("integration"), func() {
 	for _, change := range []string{"base", "permissions", "runtime"} {
 		It("AW45 "+change+" advances after complete install but before final lease commit and cannot issue stale authority", func() {
 			f := newAuthoringFixture()

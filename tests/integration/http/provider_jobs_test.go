@@ -80,7 +80,7 @@ func (f *authHTTPDBFixture) request(t GinkgoTInterface, method, path, token stri
 	return resp.StatusCode, resp.Header, data
 }
 
-var _ = It("PA80 actual HTTP cancel after Store reopen commits normalization and cancellation once with receipt replay", Label("persistence"), func() {
+var _ = It("PA80 actual HTTP cancel after Store reopen commits normalization and cancellation once with receipt replay", Label("integration"), func() {
 	for _, dispatched := range []bool{false, true} {
 		t := GinkgoT()
 		f, token := newAuthHTTPDBFixture(t)
@@ -166,7 +166,7 @@ var _ = It("PA80 actual HTTP cancel after Store reopen commits normalization and
 	}
 })
 
-var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409 without retry advice and preserve refusal precedence", Label("persistence"), func() {
+var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409 without retry advice and preserve refusal precedence", Label("integration"), func() {
 	t := GinkgoT()
 	f, token := newAuthHTTPDBFixture(t)
 	job, attempt := newID(t), newID(t)
@@ -220,7 +220,7 @@ var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409
 	Expect(after.Result).To(BeEmpty())
 })
 
-var _ = It("PA31 real sqlite RetainProviderOrphans populates scoped unknown accounting for a terminal local job without leaking native identifiers over HTTP", Label("persistence"), func() {
+var _ = It("PA31 real sqlite RetainProviderOrphans populates scoped unknown accounting for a terminal local job without leaking native identifiers over HTTP", Label("integration"), func() {
 	t := GinkgoT()
 	f, token := newAuthHTTPDBFixture(t)
 	job := newID(t)

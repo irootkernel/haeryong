@@ -77,7 +77,7 @@ func generationInventory(f *fixture, set string) []domain.Entry {
 	}
 }
 
-var _ = It("GGEN04 real upload abandon and batched document purge preserve current and replaced draft inventory through restart", Label("persistence"), func() {
+var _ = It("GGEN04 real upload abandon and batched document purge preserve current and replaced draft inventory through restart", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	small, e := f.store.Version(ctx, f.version)
 	Expect(e).NotTo(HaveOccurred())

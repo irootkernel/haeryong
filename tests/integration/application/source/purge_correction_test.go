@@ -56,7 +56,7 @@ func sourcePurgeTurns(f *vFixture, id string, n int) domain.Job {
 	return j
 }
 
-var _ = It("Purge C1 F3 real referenced verification releases exclusive excerpts and preserves shared and independent pins", Label("persistence"), func() {
+var _ = It("Purge C1 F3 real referenced verification releases exclusive excerpts and preserves shared and independent pins", Label("integration"), func() {
 	f := newVerificationFixture(GinkgoT())
 	ctx := context.Background()
 	core := importer.New(f.store, f.auth, f.store, staging.New())
@@ -112,7 +112,7 @@ var _ = It("Purge C1 F3 real referenced verification releases exclusive excerpts
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { return tx.ReleasePin("unknown-active") })).To(Succeed())
 	Expect(f.store.Collect(ctx, domain.Object{Hash: shared, Size: int64(len(excerpts[1]))})).To(MatchError(domain.ErrPinned))
 })
-var _ = It("Purge C1 F4 real observation reservation and intermediate capture cannot revive a terminal target", Label("persistence"), func() {
+var _ = It("Purge C1 F4 real observation reservation and intermediate capture cannot revive a terminal target", Label("integration"), func() {
 	for _, barrier := range []string{"resolve", "diff"} {
 		f := newObservationFixture(GinkgoT(), "current")
 		ctx := context.Background()

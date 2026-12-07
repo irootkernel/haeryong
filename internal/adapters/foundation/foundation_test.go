@@ -177,7 +177,7 @@ func awaitBarrier(t GinkgoTInterface, barrier <-chan struct{}) {
 	}
 }
 
-var _ = It("TestX14VerifiedReadPinProtectsDeliveryAndCleanup", Label("persistence"), func() {
+var _ = It("TestX14VerifiedReadPinProtectsDeliveryAndCleanup", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)
@@ -247,7 +247,7 @@ var _ = It("TestX14VerifiedReadPinProtectsDeliveryAndCleanup", Label("persistenc
 	}
 
 })
-var _ = It("TestX14DurablePinKindsSurviveRestartAndPreventGC", Label("persistence"), func() {
+var _ = It("TestX14DurablePinKindsSurviveRestartAndPreventGC", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, kind := range []string{"staging", "backup", "job", "recovery", "draft"} {
@@ -284,7 +284,7 @@ var _ = It("TestX14DurablePinKindsSurviveRestartAndPreventGC", Label("persistenc
 		}()
 	}
 })
-var _ = It("TestX14AdoptionReferenceAndConsumerPinCommitBeforeStagingRelease", Label("persistence"), func() {
+var _ = It("TestX14AdoptionReferenceAndConsumerPinCommitBeforeStagingRelease", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, failCommit := range []bool{false, true} {
@@ -379,7 +379,7 @@ var _ = It("TestX14AdoptionReferenceAndConsumerPinCommitBeforeStagingRelease", L
 		}()
 	}
 })
-var _ = It("TestX14GCFirstFencesAdoptionUntilFreshDurablePublication", Label("persistence"), func() {
+var _ = It("TestX14GCFirstFencesAdoptionUntilFreshDurablePublication", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)
@@ -478,7 +478,7 @@ var _ = It("TestX14GCFirstFencesAdoptionUntilFreshDurablePublication", Label("pe
 	}
 
 })
-var _ = It("TestX17FilesystemAndSQLiteCommitFaultsNeverPublishReadyMetadata", Label("persistence"), func() {
+var _ = It("TestX17FilesystemAndSQLiteCommitFaultsNeverPublishReadyMetadata", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, point := range []string{"write", "file_sync", "file_close", "rename", "directory_sync", "transaction_commit"} {
@@ -562,7 +562,7 @@ var _ = It("TestX17FilesystemAndSQLiteCommitFaultsNeverPublishReadyMetadata", La
 		}()
 	}
 })
-var _ = It("TestX17ReopenRejectsDamagedReferencedBytes", Label("persistence"), func() {
+var _ = It("TestX17ReopenRejectsDamagedReferencedBytes", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)
@@ -588,7 +588,7 @@ var _ = It("TestX17ReopenRejectsDamagedReferencedBytes", Label("persistence"), f
 	})
 
 })
-var _ = It("TestX14GCExecutorDoesNotReuseInflightReservation", Label("persistence"), func() {
+var _ = It("TestX14GCExecutorDoesNotReuseInflightReservation", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)
@@ -666,7 +666,7 @@ var _ = It("TestX14GCExecutorDoesNotReuseInflightReservation", Label("persistenc
 	}
 
 })
-var _ = It("TestX14GCExecutorReleasesAfterDeleteFailureAndCancellation", Label("persistence"), func() {
+var _ = It("TestX14GCExecutorReleasesAfterDeleteFailureAndCancellation", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, mode := range []string{"delete_failure", "cancelled_finish"} {

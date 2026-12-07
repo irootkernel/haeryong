@@ -24,14 +24,9 @@ commands:
     command: ["make", "test-int"]
     tags: [test, validation]
     parser: generic
-    timeout_sec: 480
+    timeout_sec: 4800
   test-e2e:
     command: ["make", "test-e2e"]
     tags: [test, validation]
     parser: generic
     timeout_sec: 18900
-  test-persistence:
-    command: ["make", "test-persistence"]
-    tags: [test, validation]
-    parser: generic
-    timeout_sec: 9000

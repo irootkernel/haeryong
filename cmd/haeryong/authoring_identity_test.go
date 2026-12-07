@@ -26,7 +26,7 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 )
 
-var _ = It("AWCLI03 omitted authoring key survives lost output and recovers before deleted mutable input without duplicate saves", Label("persistence"), func() {
+var _ = It("AWCLI03 omitted authoring key survives lost output and recovers before deleted mutable input without duplicate saves", Label("integration"), func() {
 	t := GinkgoT()
 	selected := selection(t)
 	initProfile(t, selected)
@@ -143,7 +143,7 @@ func startAuthoringReadCLI(t GinkgoTInterface, selected service.Selection, enabl
 	return app
 }
 
-var _ = It("AWCLI04 saved Reopen integrity is unavailable with its protected owning ID and exact retry", Label("persistence"), func() {
+var _ = It("AWCLI04 saved Reopen integrity is unavailable with its protected owning ID and exact retry", Label("integration"), func() {
 	t := GinkgoT()
 	selected := selection(t)
 	initProfile(t, selected)

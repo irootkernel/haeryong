@@ -39,7 +39,7 @@ func correctionExport(f *fixture, destination, format string) domain.CopyResult 
 	return a
 }
 
-var _ = It("CR1 G3 refuses a foreign valid recovered export", Label("persistence"), func() {
+var _ = It("CR1 G3 refuses a foreign valid recovered export", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	foreign := filepath.Join(GinkgoT().TempDir(), "foreign")
 	a := correctionExport(f, foreign, "directory")
@@ -71,7 +71,7 @@ var _ = It("CR1 G3 refuses a foreign valid recovered export", Label("persistence
 	Expect(copyPinCount(f, b.ID)).To(BeNumerically(">", 0))
 })
 
-var _ = It("CR1 G4 exports full annotation history after cross-version reattachment", Label("persistence"), func() {
+var _ = It("CR1 G4 exports full annotation history after cross-version reattachment", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	a, e := noteMutation(f, key(GinkgoT()), "POST", f.version, "", noteBody(&page, nil, "history on A"))
@@ -99,7 +99,7 @@ var _ = It("CR1 G4 exports full annotation history after cross-version reattachm
 	Expect(revisions[a.Revision]).To(BeTrue())
 })
 
-var _ = It("CR1 G5 rejects checksum-consistent nested and inner identity mutations", Label("persistence"), func() {
+var _ = It("CR1 G5 rejects checksum-consistent nested and inner identity mutations", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	_, e := reviewPut(f, key(GinkgoT()), "complete", "", true)
 	Expect(e).NotTo(HaveOccurred())
@@ -141,7 +141,7 @@ var _ = It("CR1 G5 rejects checksum-consistent nested and inner identity mutatio
 	Expect(e).To(HaveOccurred(), "inner version binding")
 })
 
-var _ = It("CR1 G8 failed destination ancestor sync prevents completion", Label("persistence"), func() {
+var _ = It("CR1 G8 failed destination ancestor sync prevents completion", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	a := createBackup(f, filepath.Join(GinkgoT().TempDir(), "new-root"))
 	injected := errors.New("ancestor sync failed")
@@ -192,7 +192,7 @@ func correctionPendingSeal(f *fixture) string {
 	return job.ID
 }
 
-var _ = It("CR1 G7 actual dispatcher advances real queued work throughout long phases and drains before exit", Label("persistence"), func() {
+var _ = It("CR1 G7 actual dispatcher advances real queued work throughout long phases and drains before exit", Label("integration"), func() {
 	for _, phase := range []string{"snapshot", "backup_final_verification", "export_final_transfer", "export_verification", "retention_verify"} {
 		f := newFixture(GinkgoT())
 		core := recovery.New(f.store, f.auth, f.store)
@@ -333,7 +333,7 @@ func (f *fixture) correctionVersion(t GinkgoTInterface, files map[string]string,
 	f.document, f.version = result.DocumentID, result.VersionID
 }
 
-var _ = It("CR1 G6 restored complete rows cannot delete origin backups", Label("persistence"), func() {
+var _ = It("CR1 G6 restored complete rows cannot delete origin backups", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	destination := filepath.Join(GinkgoT().TempDir(), "origin")
 	first := createBackup(f, destination)
@@ -402,7 +402,7 @@ var _ = It("CR1 G6 restored complete rows cannot delete origin backups", Label("
 	Expect(e).NotTo(HaveOccurred(), "origin backup is observed, never destination-owned")
 })
 
-var _ = It("CR1 G3 frozen output binding covers directory ZIP plain and separate two-output recovery", Label("persistence"), func() {
+var _ = It("CR1 G3 frozen output binding covers directory ZIP plain and separate two-output recovery", Label("integration"), func() {
 	for _, format := range []string{"directory", "zip"} {
 		for _, layout := range []string{"embedded", "separate", "plain"} {
 			f := newFixture(GinkgoT())
@@ -513,7 +513,7 @@ func correctionRead(input, format, name string) []byte {
 	return nil
 }
 
-var _ = It("CR1 G4 complete retained A B C identity closure preserves object bytes deletion and outside payload anchors", Label("persistence"), func() {
+var _ = It("CR1 G4 complete retained A B C identity closure preserves object bytes deletion and outside payload anchors", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	versionA := f.version
@@ -627,7 +627,7 @@ var _ = It("CR1 G4 complete retained A B C identity closure preserves object byt
 	verify([]string{versionA, versionB})
 })
 
-var _ = It("CR1 G7 cancellation fences immediately but confirms stop and permits abandon only after drain", Label("persistence"), func() {
+var _ = It("CR1 G7 cancellation fences immediately but confirms stop and permits abandon only after drain", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	response, e := core.Submit(ctx, f.token, key(GinkgoT()), domain.CopyRequest{Action: "backup.create", Destination: filepath.Join(GinkgoT().TempDir(), "output")})
@@ -675,7 +675,7 @@ var _ = It("CR1 G7 cancellation fences immediately but confirms stop and permits
 	Expect(copyPinCount(f, accepted.ID)).To(Equal(0))
 })
 
-var _ = It("CR1 G5 every emitted family rejects checksum-consistent semantic mutations", Label("persistence"), func() {
+var _ = It("CR1 G5 every emitted family rejects checksum-consistent semantic mutations", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	_, e := noteMutation(f, key(GinkgoT()), "POST", f.version, "", noteBody(&page, nil, "actual note and context"))
@@ -758,7 +758,7 @@ var _ = It("CR1 G5 every emitted family rejects checksum-consistent semantic mut
 	Expect(e).NotTo(HaveOccurred())
 })
 
-var _ = It("CR1 G7 queued cancellation retains resumable identity and a linked retry claims its actual generation", Label("persistence"), func() {
+var _ = It("CR1 G7 queued cancellation retains resumable identity and a linked retry claims its actual generation", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	operation := key(GinkgoT())
@@ -800,7 +800,7 @@ var _ = It("CR1 G7 queued cancellation retains resumable identity and a linked r
 
 func responseBody(v any) []byte { raw, _ := json.Marshal(v); return raw }
 
-var _ = It("CR1 G7 terminal failed job still owns its phase until the dispatcher collects it", Label("persistence"), func() {
+var _ = It("CR1 G7 terminal failed job still owns its phase until the dispatcher collects it", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	accepted := createBackup(f, filepath.Join(GinkgoT().TempDir(), "output"))
@@ -829,7 +829,7 @@ var _ = It("CR1 G7 terminal failed job still owns its phase until the dispatcher
 	}, 5*time.Second).Should(Succeed())
 })
 
-var _ = It("CR1 G3 partial sidecar recovery and missing expected bindings refuse completion", Label("persistence"), func() {
+var _ = It("CR1 G3 partial sidecar recovery and missing expected bindings refuse completion", Label("integration"), func() {
 	for _, phase := range []string{"export_sidecar_renamed", "export_after_rename"} {
 		for _, missing := range []bool{false, true} {
 			f := newFixture(GinkgoT())
@@ -879,7 +879,7 @@ var _ = It("CR1 G3 partial sidecar recovery and missing expected bindings refuse
 	}
 })
 
-var _ = It("CR1 G3 recovery refuses extra output bytes outside the index-bound payload roots", Label("persistence"), func() {
+var _ = It("CR1 G3 recovery refuses extra output bytes outside the index-bound payload roots", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	destination := filepath.Join(GinkgoT().TempDir(), "output")
@@ -911,7 +911,7 @@ var _ = It("CR1 G3 recovery refuses extra output bytes outside the index-bound p
 	Expect(copyPinCount(f, accepted.ID)).To(BeNumerically(">", 0))
 })
 
-var _ = It("CR1 G8 every export tree directory sync failure retains exact ownership until a clean retry", Label("persistence"), func() {
+var _ = It("CR1 G8 every export tree directory sync failure retains exact ownership until a clean retry", Label("integration"), func() {
 	for _, format := range []string{"directory", "zip"} {
 		f := newFixture(GinkgoT())
 		core := recovery.New(f.store, f.auth, f.store)

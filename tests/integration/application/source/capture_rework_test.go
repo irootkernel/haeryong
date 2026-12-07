@@ -52,7 +52,7 @@ func captureTestDB(f *vFixture) *sql.DB {
 	return db
 }
 
-var _ = It("SCAP32 omitted modes consume remembered defaults while explicit and historical pinned preserve different exact bytes", Label("persistence"), func() {
+var _ = It("SCAP32 omitted modes consume remembered defaults while explicit and historical pinned preserve different exact bytes", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("historical A"), 0600)).To(Succeed())
 	original, e := f.core.Capture(context.Background(), f.token, sid(), f.project, managedRequest(id, "one"))
@@ -95,7 +95,7 @@ var _ = It("SCAP32 omitted modes consume remembered defaults while explicit and 
 	}
 })
 
-var _ = It("SCAP33 explicit capture bounds settle terminally without converting a lost caller into cancellation", Label("persistence"), func() {
+var _ = It("SCAP33 explicit capture bounds settle terminally without converting a lost caller into cancellation", Label("integration"), func() {
 	f, _, id := managedFixture("reference_only")
 	f.core.CheckBound = time.Second
 	calls := 0
@@ -128,7 +128,7 @@ var _ = It("SCAP33 explicit capture bounds settle terminally without converting 
 	Expect(calls).To(Equal(1))
 })
 
-var _ = It("SCAP34 actual mid-read session revocation settles401 before another selected read and records no supplied observation", Label("persistence"), func() {
+var _ = It("SCAP34 actual mid-read session revocation settles401 before another selected read and records no supplied observation", Label("integration"), func() {
 	f, _, id := managedFixture("reference_only")
 	actor, e := f.auth.Authenticate(context.Background(), f.token)
 	Expect(e).NotTo(HaveOccurred())
@@ -167,7 +167,7 @@ var _ = It("SCAP34 actual mid-read session revocation settles401 before another 
 	Expect(count).To(BeZero())
 })
 
-var _ = It("SCAP35 typed selected-source failures preserve each original reason without claiming complete capture", Label("persistence"), func() {
+var _ = It("SCAP35 typed selected-source failures preserve each original reason without claiming complete capture", Label("integration"), func() {
 	f, _, id := managedFixture("reference_only")
 	failures := map[string]error{"invalid": source.ErrInvalidLocation, "changed": source.ErrSourceChanged, "unreadable": os.ErrPermission, "missing": os.ErrNotExist, "protected": source.ErrSourceDenied}
 	f.core.Files = inspectedCaptureFiles{open: func(_ context.Context, _, path string) (io.ReadCloser, error) { return nil, failures[path] }}
@@ -197,7 +197,7 @@ var _ = It("SCAP35 typed selected-source failures preserve each original reason 
 	Expect(string(resource.Body)).To(ContainSubstring(`"retryable":false`))
 })
 
-var _ = It("SCAP36 current source policy independently fences managed dispatch including normal revocation and version trash", Label("persistence"), func() {
+var _ = It("SCAP36 current source policy independently fences managed dispatch including normal revocation and version trash", Label("integration"), func() {
 	for _, change := range []string{"provider", "mapping", "unavailable", "normal_plan", "trashed_version"} {
 		f, root, id := managedFixture("reference_only")
 		if change == "trashed_version" {
@@ -287,7 +287,7 @@ var _ = It("SCAP36 current source policy independently fences managed dispatch i
 	}
 })
 
-var _ = It("SCAP37 managed input admission rejects wrong bindings atomically and requires actual capture or snapshot ownership", Label("persistence"), func() {
+var _ = It("SCAP37 managed input admission rejects wrong bindings atomically and requires actual capture or snapshot ownership", Label("integration"), func() {
 	for _, bad := range []string{"released_reference", "target", "principal", "epoch", "project", "provider", "running", "partial_readset", "valid"} {
 		retention := "selected_snapshot"
 		if bad == "released_reference" {
@@ -413,7 +413,7 @@ func selectedTreeDigests(root string) map[string]string {
 	return out
 }
 
-var _ = It("SCAP38 real managed factory fences capture Git and working-copy stores and exact Git reference rereads never change source", Label("persistence"), func() {
+var _ = It("SCAP38 real managed factory fences capture Git and working-copy stores and exact Git reference rereads never change source", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	GinkgoT().Setenv("HOME", root)
 	GinkgoT().Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
@@ -522,7 +522,7 @@ var _ = It("SCAP38 real managed factory fences capture Git and working-copy stor
 	Expect(fixtureGit(root, "--no-optional-locks", "status", "--porcelain")).To(Equal(status))
 })
 
-var _ = It("SCAP39 actual malformed outside special and unreadable files retain typed reasons and never deliver their bytes", Label("persistence"), func() {
+var _ = It("SCAP39 actual malformed outside special and unreadable files retain typed reasons and never deliver their bytes", Label("integration"), func() {
 	f, root, id := managedFixture("reference_only")
 	outside := filepath.Join(filepath.Dir(root), "outside-"+sid())
 	Expect(os.WriteFile(outside, []byte("not selected"), 0600)).To(Succeed())

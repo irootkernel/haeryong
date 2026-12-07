@@ -25,7 +25,7 @@ func externalAuthoringVersion(f *authoringFixture, document, base, content strin
 	return current.LatestVersionID
 }
 
-var _ = Describe("Task01102 explicit reconciliation", Label("persistence"), func() {
+var _ = Describe("Task01102 explicit reconciliation", Label("integration"), func() {
 	It("AW39 independent finding-bound publication preserves exact stale local candidate until explicit resolution on the same document", func() {
 		f := newAuthoringFixture()
 		gen, worker, finding := findingGenerationFixture(f.fixture, "disabled", "new_version_proposal")

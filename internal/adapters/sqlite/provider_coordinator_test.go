@@ -89,7 +89,7 @@ func (d *providerFake) Reconcile(_ context.Context, _ domain.ProviderAttempt, ou
 	return work.ProviderOutcome{LocalClosed: d.localClosed, State: "outcome_unknown", Reason: "transport_unknown"}, nil
 }
 
-var _ = It("PA14 cancelled uncertain work performs explicit reconciliation without new execution", Label("persistence"), func() {
+var _ = It("PA14 cancelled uncertain work performs explicit reconciliation without new execution", Label("integration"), func() {
 	s, a := providerFixture(false)
 	d := &providerFake{failure: true}
 	p := work.ProviderCoordinator{Store: s, Driver: d, Bytes: providerFixtureBytes{s}}
@@ -130,7 +130,7 @@ func (b providerFixtureBytes) Put(ctx context.Context, r io.Reader, commit func(
 	return o, e
 }
 
-var _ = It("PA06 cancel or policy restriction during native startup prevents the external send", Label("persistence"), func() {
+var _ = It("PA06 cancel or policy restriction during native startup prevents the external send", Label("integration"), func() {
 	for _, change := range []string{"cancel", "policy"} {
 		s, a := providerFixture(false)
 		d := &providerFake{}
@@ -156,7 +156,7 @@ var _ = It("PA06 cancel or policy restriction during native startup prevents the
 		Expect(d.calls).To(BeZero())
 	}
 })
-var _ = It("PA07 successful and interrupted outcomes persist actual identities and input observations separately", Label("persistence"), func() {
+var _ = It("PA07 successful and interrupted outcomes persist actual identities and input observations separately", Label("integration"), func() {
 	for _, failure := range []bool{false, true} {
 		s, a := providerFixture(false)
 		d := &providerFake{failure: failure}

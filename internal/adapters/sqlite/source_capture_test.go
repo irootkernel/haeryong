@@ -13,7 +13,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("SCAP12 exact revision15 through current migration is atomic and legacy captured hashes gain no invented objects, bindings or observations", Label("persistence"), func() {
+var _ = It("SCAP12 exact revision15 through current migration is atomic and legacy captured hashes gain no invented objects, bindings or observations", Label("integration"), func() {
 	_, w := profile(GinkgoT())
 	referenceSchema8(w)
 	db := readDB(GinkgoT(), w.Profile)
@@ -64,7 +64,7 @@ var _ = It("SCAP12 exact revision15 through current migration is atomic and lega
 	Expect(probe.Close()).To(Succeed())
 })
 
-var _ = It("SCAP13 source omission follows orphan-only retention provenance through restore/re-export and preserves result/independent/unclassified ownership", Label("persistence"), func() {
+var _ = It("SCAP13 source omission follows orphan-only retention provenance through restore/re-export and preserves result/independent/unclassified ownership", Label("integration"), func() {
 	s, a := providerFixture()
 	var inputs []domain.ProviderInput
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { var e error; inputs, e = tx.ProviderInputs(a.ID); return e })).To(Succeed())
@@ -116,7 +116,7 @@ var _ = It("SCAP13 source omission follows orphan-only retention provenance thro
 	Expect(retainedVersion).To(Equal(input.SourceVersionID), "source-version identity survives absent-job re-export/older restore")
 })
 
-var _ = It("T4R2SNAPSHOT01 orphan merge and re-export retain multiple source owners independently of chosen observation history", Label("persistence"), func() {
+var _ = It("T4R2SNAPSHOT01 orphan merge and re-export retain multiple source owners independently of chosen observation history", Label("integration"), func() {
 	s, a := providerFixture()
 	var inputs []domain.ProviderInput
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { var e error; inputs, e = tx.ProviderInputs(a.ID); return e })).To(Succeed())

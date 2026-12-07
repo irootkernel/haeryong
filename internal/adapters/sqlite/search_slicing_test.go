@@ -51,7 +51,7 @@ func (t *sliceObservedTx) SearchCandidates(o domain.SearchSelection, q string, a
 	return s, e
 }
 
-var _ = Describe("W3b bounded search and derived repair", Label("persistence"), func() {
+var _ = Describe("W3b bounded search and derived repair", Label("integration"), func() {
 	It("H1 slices misses and matches before filtering and releases the store between slices", func() {
 		s, a, owner, p := searchFixture()
 		v, _, b := seedSearchTree(s, p, "", "", map[string]string{"a.html": "<p>" + strings.Repeat("needle padding ", 100000) + "</p>"})

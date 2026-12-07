@@ -284,7 +284,7 @@ func corpusSpecs(exhaustive bool) {
 	}
 }
 
-var _ = Describe("SC19 real sample seeded variants", Ordered, Label("persistence"), func() { corpusSpecs(false) })
+var _ = Describe("SC19 real sample seeded variants", Ordered, Label("integration"), func() { corpusSpecs(false) })
 
 // The manual corpus driver owns this exhaustive matrix; canonical layers select neither this label nor its specs.
 var _ = Describe("SC19 real sample exhaustive variants", Ordered, Label("manual_sc19"), func() { corpusSpecs(true) })

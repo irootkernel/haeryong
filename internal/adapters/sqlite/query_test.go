@@ -11,7 +11,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestQueryLifecycleFilteringAndCursorRuntimeBinding", Label("persistence"), func() {
+var _ = It("TestQueryLifecycleFilteringAndCursorRuntimeBinding", Label("integration"), func() {
 	t := GinkgoT()
 
 	s, auth, _, _ := authFixture(t)

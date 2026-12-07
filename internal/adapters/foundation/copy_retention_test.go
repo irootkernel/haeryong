@@ -172,7 +172,7 @@ func getCopySet(f *fixture, setID string) domain.CopySet {
 	return out
 }
 
-var _ = Describe("T00905 Foundation Guarded Backup Retirement, Export Overlap, Recovery & Protected Trees", Label("persistence"), func() {
+var _ = Describe("T00905 Foundation Guarded Backup Retirement, Export Overlap, Recovery & Protected Trees", Label("integration"), func() {
 	It("T00905-P1 backup completion is never opportunistic, refuses checksum-coherent wrong-owned fallback, keeps last verified fallback, and retires older verified backup safely", func() {
 		ctx := context.Background()
 		f := newFixture(GinkgoT(), nil)

@@ -12,7 +12,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("restart sweeps resolve crashed staged checks (S11)", Label("persistence"), func() {
+var _ = Describe("restart sweeps resolve crashed staged checks (S11)", Label("integration"), func() {
 	t := GinkgoT()
 
 	It("settles a real crash after reservation: the reservation pin and the open intent", func() {
@@ -70,7 +70,7 @@ var _ = Describe("restart sweeps resolve crashed staged checks (S11)", Label("pe
 })
 
 // G6: terminal receipts are preserved and checked against the result rows.
-var _ = Describe("recover receipt consistency (G6)", Label("persistence"), func() {
+var _ = Describe("recover receipt consistency (G6)", Label("integration"), func() {
 	t := GinkgoT()
 
 	It("keeps a consistent terminal receipt and resolves its reopened intent", func() {

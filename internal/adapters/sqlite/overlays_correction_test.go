@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 )
 
-var _ = It("T00804 C01 unavailable AI links redact target and evidence across scope Trash purge backup and focal loss", Label("persistence"), func() {
+var _ = It("T00804 C01 unavailable AI links redact target and evidence across scope Trash purge backup and focal loss", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "C01 link privacy")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -172,7 +172,7 @@ var _ = It("T00804 C01 unavailable AI links redact target and evidence across sc
 	Expect(count).To(BeZero())
 })
 
-var _ = It("T00804 C01 topic new records require canonical basis and legacy reads never rewrite missing audit history", Label("persistence"), func() {
+var _ = It("T00804 C01 topic new records require canonical basis and legacy reads never rewrite missing audit history", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "C01 topic legacy")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}

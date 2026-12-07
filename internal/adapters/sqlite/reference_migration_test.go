@@ -211,7 +211,7 @@ func referencePriorRows(db *sql.DB) map[string]string {
 	return out
 }
 
-var _ = Describe("RF06 authentic schema8 upgrade", Label("persistence"), func() {
+var _ = Describe("RF06 authentic schema8 upgrade", Label("integration"), func() {
 	It("preserves all prior rows and reference-bearing manifest recovery bytes through rollback, upgrade and restart (RV-RECOVERY)", func() {
 		_, w := profile(GinkgoT())
 		manifest, hash := referenceSchema8(w)

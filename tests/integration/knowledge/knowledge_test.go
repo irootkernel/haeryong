@@ -170,7 +170,7 @@ func (w *world) graph() query.BacklinkPage {
 	return v
 }
 
-var _ = Describe("T6 two-project composition", Ordered, Label("persistence"), func() {
+var _ = Describe("T6 two-project composition", Ordered, Label("integration"), func() {
 	var w *world
 	BeforeAll(func() {
 		w = &world{ctx: context.Background(), selection: service.Selection{Profile: "knowledge", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}}

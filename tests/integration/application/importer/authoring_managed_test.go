@@ -20,7 +20,7 @@ import (
 	"haeryong.local/haeryong/skills"
 )
 
-var _ = Describe("Task01102 managed authoring", Label("persistence"), func() {
+var _ = Describe("Task01102 managed authoring", Label("integration"), func() {
 	It("AW10 release then real admission captures binding revision and drains controlled saved output before guarded complete-tree install", func() {
 		for _, lateEdit := range []bool{false, true} {
 			f := newAuthoringFixture()

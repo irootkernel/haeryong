@@ -11,7 +11,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestLocalJobReopenGenerationCancelAndLinkedRetry", Label("persistence"), func() {
+var _ = It("TestLocalJobReopenGenerationCancelAndLinkedRetry", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -190,7 +190,7 @@ func completeRequest(t GinkgoTInterface, s *Store, u domain.Upload, cp domain.Ch
 	return r, response
 }
 
-var _ = It("TestUploadCheckpointCoalescingCancellationAbandonment", Label("persistence"), func() {
+var _ = It("TestUploadCheckpointCoalescingCancellationAbandonment", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -323,7 +323,7 @@ var _ = It("TestUploadCheckpointCoalescingCancellationAbandonment", Label("persi
 	}
 
 })
-var _ = It("TestSealedIdenticalCheckpointAndTargetBoundAdoption", Label("persistence"), func() {
+var _ = It("TestSealedIdenticalCheckpointAndTargetBoundAdoption", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -385,7 +385,7 @@ var _ = It("TestSealedIdenticalCheckpointAndTargetBoundAdoption", Label("persist
 	}
 
 })
-var _ = It("TestUploadPurposeModesEmptyCheckpointAndCancelRecoveryStates", Label("persistence"), func() {
+var _ = It("TestUploadPurposeModesEmptyCheckpointAndCancelRecoveryStates", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)

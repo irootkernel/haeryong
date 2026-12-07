@@ -15,7 +15,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("observation restart sweeps", Label("persistence"), func() {
+var _ = Describe("observation restart sweeps", Label("integration"), func() {
 	t := GinkgoT()
 
 	// Restart stability: triggers, coverage sets, captured_at and target
@@ -232,7 +232,7 @@ func readObservationState(t GinkgoTInterface, f *observationFixture, key string)
 	return out
 }
 
-var _ = Describe("observation gitreader boundaries", Label("persistence"), func() {
+var _ = Describe("observation gitreader boundaries", Label("integration"), func() {
 	t := GinkgoT()
 
 	// IC1: absent current commits are source facts, just like absent checkouts.

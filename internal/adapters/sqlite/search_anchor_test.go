@@ -7,7 +7,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("SC09 exact page-local anchor storage", Label("persistence"), func() {
+var _ = Describe("SC09 exact page-local anchor storage", Label("integration"), func() {
 	It("keeps retry on NFC/NFD paths separate without changing supplied region labels (reversal: page_anchors composite key/PutPageAnchor conflict target)", func() {
 		t := GinkgoT()
 		_, w := profile(t)

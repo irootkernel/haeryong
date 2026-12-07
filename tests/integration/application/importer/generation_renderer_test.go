@@ -23,7 +23,7 @@ import (
 
 // This exercises the actual origins ledger and renderer sockets, not ReadFile
 // alone: publication can succeed with an identity the renderer must refuse.
-var _ = It("GGEN21 generated publication and saved continuation retain a UUID whole set through draft history and real renderer delivery", Label("persistence"), func() {
+var _ = It("GGEN21 generated publication and saved continuation retain a UUID whole set through draft history and real renderer delivery", Label("integration"), func() {
 	for _, resumed := range []bool{false, true} {
 		func() {
 			f := newFixture(GinkgoT())

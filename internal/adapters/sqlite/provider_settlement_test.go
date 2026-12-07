@@ -150,7 +150,7 @@ func (d *providerTerminalDriver) Reconcile(_ context.Context, a domain.ProviderA
 	return work.ProviderOutcome{State: "failed", Reason: "provider_failed", RequestID: a.RequestID, SessionID: a.SessionID, Lookup: &domain.ProviderLookup{BackendState: "failed", Source: "history", ObservedAt: "2026-10-29T12:01:00Z", LocalClosed: true}}, nil
 }
 
-var _ = It("C03R primary saved/failed/live-interrupted facts survive selective final audit failure and Stop reports it", Label("persistence"), func() {
+var _ = It("C03R primary saved/failed/live-interrupted facts survive selective final audit failure and Stop reports it", Label("integration"), func() {
 	for _, state := range []string{"result_saved", "failed", "cancelled"} {
 		s, a := providerFixture(false)
 		faults := &providerAccountingStore{Store: s}
@@ -198,7 +198,7 @@ var _ = It("C03R primary saved/failed/live-interrupted facts survive selective f
 		}
 	}
 })
-var _ = It("C03R cleanup uncertainty preserves a saved result and handled accounting errors do not end Dispatcher", Label("persistence"), func() {
+var _ = It("C03R cleanup uncertainty preserves a saved result and handled accounting errors do not end Dispatcher", Label("integration"), func() {
 	s, a := providerFixture(false)
 	faults := &providerAccountingStore{Store: s}
 	faults.failTransport.Store(true)
@@ -260,7 +260,7 @@ func providerExecutingLookup() (*Store, domain.ProviderAttempt) {
 	return s, a
 }
 
-var _ = It("C03R history-interrupted lookup refines monotonically and reliable terminal conflicts remain retained", Label("persistence"), func() {
+var _ = It("C03R history-interrupted lookup refines monotonically and reliable terminal conflicts remain retained", Label("integration"), func() {
 	s, a := providerExecutingLookup()
 	for _, state := range []string{"interrupted", "inProgress", "completed"} {
 		Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -276,7 +276,7 @@ var _ = It("C03R history-interrupted lookup refines monotonically and reliable t
 		return e
 	})).To(Succeed())
 })
-var _ = It("C03R real SQLite executing intent authorizes payload while missing/pending/stale/cancelled/terminal states do not", Label("persistence"), func() {
+var _ = It("C03R real SQLite executing intent authorizes payload while missing/pending/stale/cancelled/terminal states do not", Label("integration"), func() {
 	for _, mode := range []string{"valid", "missing", "pending", "runtime", "cancel", "terminal", "epoch", "permissions", "policy", "hidden"} {
 		s, a := providerExecutingLookup()
 		Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.GuardProviderPayload(a.JobID, a.ID, true) })).To(Succeed())
@@ -355,7 +355,7 @@ var _ = It("C03R real SQLite executing intent authorizes payload while missing/p
 	}
 })
 
-var _ = It("C03R failed lookup audit abandons its finite campaign while committed native failure survives", Label("persistence"), func() {
+var _ = It("C03R failed lookup audit abandons its finite campaign while committed native failure survives", Label("integration"), func() {
 	s, a := providerExecutingLookup()
 	_, e := s.db.Exec(`UPDATE provider_reconcile_intents SET state='pending',runtime_generation='' WHERE job_id=?`, a.JobID)
 	Expect(e).NotTo(HaveOccurred())
@@ -392,7 +392,7 @@ var _ = It("C03R failed lookup audit abandons its finite campaign while committe
 	})).To(MatchError(domain.ErrTransition))
 })
 
-var _ = It("C03R protected restore merges transport observations in both directions without losing newer lookup or empty-core progress", Label("persistence"), func() {
+var _ = It("C03R protected restore merges transport observations in both directions without losing newer lookup or empty-core progress", Label("integration"), func() {
 	for _, terminalFirst := range []bool{false, true} {
 		for _, reverse := range []bool{false, true} {
 			s, a := providerFixture()
@@ -472,7 +472,7 @@ var _ = It("C03R protected restore merges transport observations in both directi
 	}
 })
 
-var _ = It("C03R ACK observation failure recovers accepted inputs or preserves known native terminal independently", Label("persistence"), func() {
+var _ = It("C03R ACK observation failure recovers accepted inputs or preserves known native terminal independently", Label("integration"), func() {
 	for _, persistent := range []bool{false, true} {
 		s, a := providerFixture(false)
 		faults := &providerAccountingStore{Store: s}
@@ -516,7 +516,7 @@ var _ = It("C03R ACK observation failure recovers accepted inputs or preserves k
 	}
 })
 
-var _ = It("C03R Abandon is exact-owner bounded, removes same finite pending siblings and never fabricates carrier completion", Label("persistence"), func() {
+var _ = It("C03R Abandon is exact-owner bounded, removes same finite pending siblings and never fabricates carrier completion", Label("integration"), func() {
 	s, a := providerExecutingLookup()
 	j, e := s.Job(ctx, a.JobID)
 	Expect(e).NotTo(HaveOccurred())
@@ -559,7 +559,7 @@ var _ = It("C03R Abandon is exact-owner bounded, removes same finite pending sib
 	})).To(Succeed())
 })
 
-var _ = It("C03R explicit current-epoch finite status authority survives ordinary reopen without restoring payload authority", Label("persistence"), func() {
+var _ = It("C03R explicit current-epoch finite status authority survives ordinary reopen without restoring payload authority", Label("integration"), func() {
 	s, a := providerExecutingLookup()
 	var runtime string
 	Expect(s.db.QueryRow(`SELECT runtime_generation FROM libraries`).Scan(&runtime)).To(Succeed())
@@ -603,7 +603,7 @@ var _ = It("C03R explicit current-epoch finite status authority survives ordinar
 	Expect(grants).To(BeZero())
 })
 
-var _ = It("C03R uncertain Put response never demotes an independently committed saved result", Label("persistence"), func() {
+var _ = It("C03R uncertain Put response never demotes an independently committed saved result", Label("integration"), func() {
 	s, a := providerFixture(false)
 	p := work.ProviderCoordinator{Store: s, Driver: &providerTerminalDriver{store: s, state: "result_saved"}, Bytes: providerCommittedErrorBytes{s}}
 	Expect(p.Process(ctx, a.JobID)).To(HaveOccurred())
@@ -632,7 +632,7 @@ func (b providerCommittedErrorBytes) Put(ctx context.Context, body io.Reader, co
 	return o, selectiveProviderFault
 }
 
-var _ = It("C03R post-audit saved-result pause failure uses the current reconciliation generation and retains saved output", Label("persistence"), func() {
+var _ = It("C03R post-audit saved-result pause failure uses the current reconciliation generation and retains saved output", Label("integration"), func() {
 	s, a := providerExecutingLookup()
 	_, e := s.db.Exec(`UPDATE provider_reconcile_intents SET state='pending',runtime_generation='' WHERE job_id=?`, a.JobID)
 	Expect(e).NotTo(HaveOccurred())
@@ -660,7 +660,7 @@ var _ = It("C03R post-audit saved-result pause failure uses the current reconcil
 	Expect(pending).To(BeZero())
 })
 
-var _ = It("C03R Stop retains a collected accounting error while a later healthy phase remains active", Label("persistence"), func() {
+var _ = It("C03R Stop retains a collected accounting error while a later healthy phase remains active", Label("integration"), func() {
 	s, first := providerFixture(false)
 	faults := &providerAccountingStore{Store: s}
 	faults.failTransport.Store(true)

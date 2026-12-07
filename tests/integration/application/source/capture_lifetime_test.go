@@ -24,7 +24,7 @@ import (
 	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
-var _ = It("SCAP42 real Runner protected stop and committed controlled restart settle cooperative accepted capture before writer release", Label("persistence"), func() {
+var _ = It("SCAP42 real Runner protected stop and committed controlled restart settle cooperative accepted capture before writer release", Label("integration"), func() {
 	for _, mode := range []string{"protected_stop", "controlled_restart"} {
 		selection := service.Selection{Profile: "lifetime", DataDir: filepath.Join(GinkgoT().TempDir(), "profile")}
 		profile, e := service.Initialize(selection)

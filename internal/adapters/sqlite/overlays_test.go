@@ -65,7 +65,7 @@ func saveManagementFixture(tx app.WriteTx, m domain.ManagementEffect) (domain.Ma
 	return applied, created, nil
 }
 
-var _ = It("T00804 global active semantic key reuses two-run and concurrent-child effects without changing original actor/revision/decision", Label("persistence"), func() {
+var _ = It("T00804 global active semantic key reuses two-run and concurrent-child effects without changing original actor/revision/decision", Label("integration"), func() {
 	s, _, w, _ := authFixture(GinkgoT())
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
 	a, b := f.publish(nil, "<p>Checkpoint journal recovery.</p>"), f.publish(nil, "<p>Journal checkpoint recovery comparison.</p>")
@@ -159,7 +159,7 @@ var _ = It("T00804 global active semantic key reuses two-run and concurrent-chil
 	Expect(n).To(Equal(3))
 })
 
-var _ = It("T00804 AI origin survives controlled owner approval and public HTTP projection while originals/Review remain immutable and hidden evidence is masked", Label("persistence"), func() {
+var _ = It("T00804 AI origin survives controlled owner approval and public HTTP projection while originals/Review remain immutable and hidden evidence is masked", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "management origin")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -272,7 +272,7 @@ var _ = It("T00804 AI origin survives controlled owner approval and public HTTP 
 	}
 })
 
-var _ = It("T00804 transaction rollback, coherent backup, protected restore and purge scrub new effect history/linkage without exporting decisions", Label("persistence"), func() {
+var _ = It("T00804 transaction rollback, coherent backup, protected restore and purge scrub new effect history/linkage without exporting decisions", Label("integration"), func() {
 	s, _, w, _ := authFixture(GinkgoT())
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
 	a, b := f.publish(nil, "<p>Original A.</p>"), f.publish(nil, "<p>Original B.</p>")
@@ -321,7 +321,7 @@ var _ = It("T00804 transaction rollback, coherent backup, protected restore and 
 	Expect(StreamCopyRecords(ctx, backup, "selection", "owner", domain.CopyVersion{VersionID: a}, []string{"decisions"}, func(string, json.RawMessage) error { return nil })).To(MatchError("decision export producer unavailable"))
 })
 
-var _ = It("T00804 populated schema22 upgrades additively and missing active-key DDL refuses startup", Label("persistence"), func() {
+var _ = It("T00804 populated schema22 upgrades additively and missing active-key DDL refuses startup", Label("integration"), func() {
 	s, _, w, _ := authFixture(GinkgoT())
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
 	a := f.publish(nil, "<p>Immutable old version.</p>")

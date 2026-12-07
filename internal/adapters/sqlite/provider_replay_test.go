@@ -17,7 +17,7 @@ import (
 
 // This reads an already retained native observation. It starts no native client,
 // sends no request and cannot establish a fresh real execution of these bytes.
-var _ = It("PA23 retained native acceptance IDs replay through current durable progress without another provider turn", Label("persistence"), func() {
+var _ = It("PA23 retained native acceptance IDs replay through current durable progress without another provider turn", Label("integration"), func() {
 	path := os.Getenv("HAERYONG_PROVIDER_REPLAY_RECEIPT")
 	out := os.Getenv("HAERYONG_PROVIDER_REPLAY_EVIDENCE")
 	Expect(filepath.IsAbs(path) && filepath.IsAbs(out)).To(BeTrue())

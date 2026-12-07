@@ -254,7 +254,7 @@ func (f *crossVolumeFixture) publish(uploadID, key string) domain.Version {
 	return v
 }
 
-var _ = It("TestActualHTTPInputFromDifferentMountedFilesystem", Label("persistence"), func() {
+var _ = It("TestActualHTTPInputFromDifferentMountedFilesystem", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newCrossVolumeFixture(t)

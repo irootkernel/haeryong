@@ -15,7 +15,7 @@ import (
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("T-014-05-01/02/07 import refs survive same-key concurrency, restart and explicit-version dedup with exact current filters", Label("persistence"), func() {
+var _ = It("T-014-05-01/02/07 import refs survive same-key concurrency, restart and explicit-version dedup with exact current filters", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	f.imported(t, f.sealed(t, nil, "<html>earlier</html>"), key(t))
@@ -107,7 +107,7 @@ var _ = It("T-014-05-01/02/07 import refs survive same-key concurrency, restart 
 	Expect(err).To(HaveOccurred())
 })
 
-var _ = It("T-014-05-05 deduplicated import receipts hide refs from a workflow without exact version read", Label("persistence"), func() {
+var _ = It("T-014-05-05 deduplicated import receipts hide refs from a workflow without exact version read", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	content := "<html>private attribution</html>"

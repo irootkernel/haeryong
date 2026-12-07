@@ -125,7 +125,7 @@ func liveCodexAdmission(f *liveSourceFixture, job string, inv domain.ProviderInv
 	}
 }
 
-var _ = It("C03LIVE production factory and coordinator complete one exact managed-source subscription request", Label("persistence"), func() {
+var _ = It("C03LIVE production factory and coordinator complete one exact managed-source subscription request", Label("integration"), func() {
 	evidence := os.Getenv("HAERYONG_PROVIDER_LIVE_EVIDENCE")
 	binary := os.Getenv("HAERYONG_PROVIDER_LIVE_BINARY")
 	Expect(filepath.IsAbs(evidence) && filepath.IsAbs(binary)).To(BeTrue(), "explicit native binary and private physical evidence directory required")
@@ -212,7 +212,7 @@ func (t liveFixtureT) TempDir() string {
 	return path
 }
 
-var _ = It("C03PROBE reads only redacted native subscription status without inference", Label("persistence"), func() {
+var _ = It("C03PROBE reads only redacted native subscription status without inference", Label("integration"), func() {
 	evidence := os.Getenv("HAERYONG_PROVIDER_LIVE_EVIDENCE")
 	binary := os.Getenv("HAERYONG_PROVIDER_LIVE_BINARY")
 	Expect(filepath.IsAbs(evidence) && filepath.IsAbs(binary)).To(BeTrue())
@@ -226,7 +226,7 @@ var _ = It("C03PROBE reads only redacted native subscription status without infe
 	Expect(os.WriteFile(filepath.Join(evidence, "native-status.json"), append(raw, '\n'), 0600)).To(Succeed())
 })
 
-var _ = It("C03RETAIN verifies the historical real input through the canonical contentstore without inference", Label("persistence"), func() {
+var _ = It("C03RETAIN verifies the historical real input through the canonical contentstore without inference", Label("integration"), func() {
 	evidence := os.Getenv("HAERYONG_PROVIDER_LIVE_EVIDENCE")
 	Expect(filepath.IsAbs(evidence)).To(BeTrue())
 	originalBytes, e := os.ReadFile(filepath.Join(evidence, "production-proof.json"))

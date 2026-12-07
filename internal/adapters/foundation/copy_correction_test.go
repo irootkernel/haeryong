@@ -49,7 +49,7 @@ func correctionBackup(f *fixture) string {
 	return ""
 }
 
-var _ = It("CR1 G1 rollback direction survives every actual interrupted move and profile boundary", Label("persistence"), func() {
+var _ = It("CR1 G1 rollback direction survives every actual interrupted move and profile boundary", Label("integration"), func() {
 	ctx := context.Background()
 	for _, same := range []bool{false, true} {
 		for _, phase := range []string{"rollback_move_incoming", "rollback_incoming_moved", "rollback_move_prior", "rollback_prior_moved", "rollback_profile_write", "rollback_profile_restored", "rollback_terminal"} {
@@ -114,7 +114,7 @@ var _ = It("CR1 G1 rollback direction survives every actual interrupted move and
 	}
 })
 
-var _ = It("CR1 G2 completion-record failure retries without rollback or another rotation", Label("persistence"), func() {
+var _ = It("CR1 G2 completion-record failure retries without rollback or another rotation", Label("integration"), func() {
 	ctx := context.Background()
 	f := newFixture(GinkgoT(), nil)
 	f.publish("exact backup bytes", "source")
@@ -147,7 +147,7 @@ var _ = It("CR1 G2 completion-record failure retries without rollback or another
 	Expect(os.IsNotExist(e)).To(BeTrue())
 })
 
-var _ = It("T-009-01-03 retainBackups never deletes completed backup sets when auto_purge_enabled is false", Label("persistence"), func() {
+var _ = It("T-009-01-03 retainBackups never deletes completed backup sets when auto_purge_enabled is false", Label("integration"), func() {
 	ctx := context.Background()
 	f := newFixture(GinkgoT(), nil)
 	defer f.close()

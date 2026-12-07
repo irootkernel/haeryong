@@ -140,7 +140,7 @@ func workflowPrior(store *foundation.Store, core *importer.Service, token, proje
 	return result.Version
 }
 
-var _ = It("GGR05 protected issuer keeps prior project readable but refuses fresh generation body source capture and import effects there", Label("persistence"), func() {
+var _ = It("GGR05 protected issuer keeps prior project readable but refuses fresh generation body source capture and import effects there", Label("integration"), func() {
 	ctx := context.Background()
 	store, endpoint, profile, id, owner, a := workflowFixture()
 	b := workflowTestID()
@@ -216,7 +216,7 @@ var _ = It("GGR05 protected issuer keeps prior project readable but refuses fres
 	Expect(metadataErr).To(MatchError(domain.ErrDenied))
 })
 
-var _ = It("GGR06 protected selection change does not expand an older import credential or invalidate its accepted import and receipt", Label("persistence"), func() {
+var _ = It("GGR06 protected selection change does not expand an older import credential or invalidate its accepted import and receipt", Label("integration"), func() {
 	ctx := context.Background()
 	store, endpoint, profile, id, owner, a := workflowFixture()
 	b := workflowTestID()
@@ -261,7 +261,7 @@ var _ = It("GGR06 protected selection change does not expand an older import cre
 	Expect(e).NotTo(HaveOccurred(), "new credential can use its selected A")
 })
 
-var _ = It("GGR07 protected re-selection preserves original generation replay and accepted scope but fresh output requires both captured and current project", Label("persistence"), func() {
+var _ = It("GGR07 protected re-selection preserves original generation replay and accepted scope but fresh output requires both captured and current project", Label("integration"), func() {
 	ctx := context.Background()
 	store, endpoint, profile, id, owner, a := workflowFixture()
 	b := workflowTestID()
@@ -336,7 +336,7 @@ var _ = It("GGR07 protected re-selection preserves original generation replay an
 	Expect(e).To(MatchError(domain.ErrDenied))
 })
 
-var _ = It("GGR01 real protected local owner grant replay rotation expiry and revocation preserve stable binding without retaining bearer in receipts", Label("persistence"), func() {
+var _ = It("GGR01 real protected local owner grant replay rotation expiry and revocation preserve stable binding without retaining bearer in receipts", Label("integration"), func() {
 	ctx := context.Background()
 	store, endpoint, profile, id, owner, project := workflowFixture()
 	input, secret := workflowRequest(project)
@@ -403,7 +403,7 @@ var _ = It("GGR01 real protected local owner grant replay rotation expiry and re
 	Expect(store.Write(ctx, func(tx app.WriteTx) error { jobs, e := tx.Jobs(); Expect(jobs).To(BeEmpty()); return e })).To(Succeed())
 })
 
-var _ = It("GGR02 grant proof binds current owner body instance profile library and operation and refuses substitution before mutation", Label("persistence"), func() {
+var _ = It("GGR02 grant proof binds current owner body instance profile library and operation and refuses substitution before mutation", Label("integration"), func() {
 	ctx := context.Background()
 	store, _, p, id, owner, project := workflowFixture()
 	input, _ := workflowRequest(project)
@@ -483,7 +483,7 @@ var _ = It("GGR02 grant proof binds current owner body instance profile library 
 	})).To(Succeed())
 })
 
-var _ = It("GGR08 protected workflow inventory above16KiB roundtrips exactly with signed replay and body tamper refusal", Label("persistence"), func() {
+var _ = It("GGR08 protected workflow inventory above16KiB roundtrips exactly with signed replay and body tamper refusal", Label("integration"), func() {
 	ctx := context.Background()
 	_, _, profile, id, owner, project := workflowFixture()
 	input, _ := workflowRequest(project)

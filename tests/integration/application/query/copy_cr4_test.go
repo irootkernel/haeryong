@@ -233,7 +233,7 @@ var _ = DescribeTable("CR4 G5 metadata claims require exact canonical inventory 
 		}
 	}
 	return entries
-}(), Label("persistence"))
+}(), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 selected retained sources cannot waive a required asset", func(asset, state, format string) {
 	f, destination := cr4Export(format)
@@ -257,7 +257,7 @@ var _ = DescribeTable("CR4 G5 selected retained sources cannot waive a required 
 		}
 	}
 	return entries
-}(), Label("persistence"))
+}(), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 serialized inventory must equal actual namespace", func(claimed, format string) {
 	f, destination := cr4Export(format)
@@ -282,7 +282,7 @@ var _ = DescribeTable("CR4 G5 serialized inventory must equal actual namespace",
 	})
 	_, e := foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("ancestor alias directory", "alias/page.html", "directory"), Entry("ancestor alias ZIP", "alias/page.html", "zip"), Entry("case alias directory", "REAL/page.html", "directory"), Entry("case alias ZIP", "REAL/page.html", "zip"), Label("persistence"))
+}, Entry("ancestor alias directory", "alias/page.html", "directory"), Entry("ancestor alias ZIP", "alias/page.html", "zip"), Entry("case alias directory", "REAL/page.html", "directory"), Entry("case alias ZIP", "REAL/page.html", "zip"), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 reference-only source does not assert retained bytes", func(format string) {
 	f, destination := cr4Export(format)
@@ -297,7 +297,7 @@ var _ = DescribeTable("CR4 G5 reference-only source does not assert retained byt
 	})
 	_, e := foundation.VerifyExport(ctx, destination, "")
 	Expect(e).NotTo(HaveOccurred())
-}, Entry("directory", "directory"), Entry("ZIP", "zip"), Label("persistence"))
+}, Entry("directory", "directory"), Entry("ZIP", "zip"), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 forward Note claims use the exact selected target inventory", func(format string) {
 	f, _ := cr4Export(format)
@@ -339,7 +339,7 @@ var _ = DescribeTable("CR4 G5 forward Note claims use the exact selected target 
 	}
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("directory", "directory"), Entry("ZIP", "zip"), Label("persistence"))
+}, Entry("directory", "directory"), Entry("ZIP", "zip"), Label("integration"))
 
 // These empty-inventory/root combinations are format fixtures derived from a
 // real production envelope, not a claim about empty-input import admission.
@@ -413,7 +413,7 @@ var _ = DescribeTable("CR4 G5 empty inventory still describes a directory root",
 	} else {
 		Expect(e).To(HaveOccurred())
 	}
-}, Entry("empty directory", "directory", "directory"), Entry("directory file root", "file", "directory"), Entry("directory link root", "symlink", "directory"), Entry("ZIP explicit directory", "directory", "zip"), Entry("ZIP implicit root", "implicit", "zip"), Entry("ZIP explicit file", "file", "zip"), Entry("ZIP explicit link", "symlink", "zip"), Label("persistence"))
+}, Entry("empty directory", "directory", "directory"), Entry("directory file root", "file", "directory"), Entry("directory link root", "symlink", "directory"), Entry("ZIP explicit directory", "directory", "zip"), Entry("ZIP implicit root", "implicit", "zip"), Entry("ZIP explicit file", "file", "zip"), Entry("ZIP explicit link", "symlink", "zip"), Label("integration"))
 
 // Transform represented ZIP directory headers only; all other entries stream
 // unchanged. An absent header is a legal implicit parent, not a file/link parent.
@@ -504,9 +504,9 @@ var _ = DescribeTable("CR4 G5 ZIP typed parent cannot contradict its prefix chil
 	}
 	_, e := foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("file parent", "real", "file"), Entry("link parent", "real", "symlink"), Entry("outer versions file", "versions", "file"), Entry("outer versions link", "versions", "symlink"), Entry("selected root file", "version_root", "file"), Entry("selected root link", "version_root", "symlink"), Label("persistence"))
+}, Entry("file parent", "real", "file"), Entry("link parent", "real", "symlink"), Entry("outer versions file", "versions", "file"), Entry("outer versions link", "versions", "symlink"), Entry("selected root file", "version_root", "file"), Entry("selected root link", "version_root", "symlink"), Label("integration"))
 
-var _ = It("CR4 G5 ZIP implied directory needs no redundant header", Label("persistence"), func() {
+var _ = It("CR4 G5 ZIP implied directory needs no redundant header", Label("integration"), func() {
 	_, destination := cr4Export("zip")
 	cr4ZIPParent(destination, "payload/real", "implicit")
 	cr4ZIPParent(destination, "payload", "implicit")
@@ -556,7 +556,7 @@ var _ = DescribeTable("CR4 G5 plain payload with separate metadata shares exact 
 	}
 	_, e := foundation.VerifyExport(ctx, destination, filepath.Join(separate, "export-index.json"))
 	Expect(e).To(HaveOccurred())
-}, Entry("Note directory", "notes", "directory"), Entry("Note ZIP", "notes", "zip"), Entry("reader directory", "reader", "directory"), Entry("reader ZIP", "reader", "zip"), Entry("source directory", "source", "directory"), Entry("source ZIP", "source", "zip"), Label("persistence"))
+}, Entry("Note directory", "notes", "directory"), Entry("Note ZIP", "notes", "zip"), Entry("reader directory", "reader", "directory"), Entry("reader ZIP", "reader", "zip"), Entry("source directory", "source", "directory"), Entry("source ZIP", "source", "zip"), Label("integration"))
 
 // Extend the empty-root format fixture to multiple logical roots. Unknown
 // structural roots cannot compensate numerically for omitted empty headers.
@@ -611,7 +611,7 @@ var _ = DescribeTable("CR4 G5 selected ZIP roots require exact membership rather
 	} else {
 		Expect(e).NotTo(HaveOccurred())
 	}
-}, Entry("implicit selected empty roots", false), Entry("extra roots cannot compensate", true), Label("persistence"))
+}, Entry("implicit selected empty roots", false), Entry("extra roots cannot compensate", true), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 verified inventory uses original canonical JSONL grammar", func(mode string) {
 	f, destination := cr4Export("directory")
@@ -642,7 +642,7 @@ var _ = DescribeTable("CR4 G5 verified inventory uses original canonical JSONL g
 	})
 	_, e := foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("size spelling", "size"), Entry("whitespace", "whitespace"), Entry("final LF required", "missing_lf"), Entry("extra blank LF", "blank_lf"), Label("persistence"))
+}, Entry("size spelling", "size"), Entry("whitespace", "whitespace"), Entry("final LF required", "missing_lf"), Entry("extra blank LF", "blank_lf"), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 one selected versions-layout root rejects a sibling", func(extra bool, format string) {
 	f := newFixture(GinkgoT())
@@ -696,7 +696,7 @@ var _ = DescribeTable("CR4 G5 one selected versions-layout root rejects a siblin
 	} else {
 		Expect(e).NotTo(HaveOccurred())
 	}
-}, Entry("directory extra sibling", true, "directory"), Entry("ZIP extra sibling", true, "zip"), Entry("directory exact root", false, "directory"), Entry("ZIP exact root", false, "zip"), Label("persistence"))
+}, Entry("directory extra sibling", true, "directory"), Entry("ZIP extra sibling", true, "zip"), Entry("directory exact root", false, "directory"), Entry("ZIP exact root", false, "zip"), Label("integration"))
 
 var _ = DescribeTable("CR4 G5 empty indexed ZIP root keeps its parent a directory", func(kind string) {
 	// Standalone format fixture: preserve the real generated version descriptor,
@@ -722,4 +722,4 @@ var _ = DescribeTable("CR4 G5 empty indexed ZIP root keeps its parent a director
 	} else {
 		Expect(e).To(HaveOccurred())
 	}
-}, Entry("file parent", "file"), Entry("link parent", "symlink"), Entry("implicit directory parent", "implicit"), Label("persistence"))
+}, Entry("file parent", "file"), Entry("link parent", "symlink"), Entry("implicit directory parent", "implicit"), Label("integration"))

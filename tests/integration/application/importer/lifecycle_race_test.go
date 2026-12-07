@@ -89,7 +89,7 @@ func lifecycleAwaitBarrier(entered <-chan struct{}) {
 	}
 }
 
-var _ = It("Lifecycle accepted import cannot publish after real trash restore wins its final publication race", Label("persistence"), func() {
+var _ = It("Lifecycle accepted import cannot publish after real trash restore wins its final publication race", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	document, original := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<h1>original lifecycle target</h1>"), "")
 	upload := f.sealed(GinkgoT(), &document, "<h1>late replacement must never publish</h1>")
@@ -129,7 +129,7 @@ var _ = It("Lifecycle accepted import cannot publish after real trash restore wi
 	Expect(err).To(MatchError(domain.ErrNotFound))
 })
 
-var _ = It("Lifecycle in progress derived worker cannot apply after real trash restore fences its attempt", Label("persistence"), func() {
+var _ = It("Lifecycle in progress derived worker cannot apply after real trash restore fences its attempt", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	document, version := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<h1>lifecyclebodyneverapply</h1>"), "")
 	var index domain.SearchIndex
@@ -198,7 +198,7 @@ func lifecycleRacePurge(f *fixture, document, jobID string) domain.Job {
 	return fenced
 }
 
-var _ = It("Purge accepted import cannot publish after real trash purge wins its final publication race", Label("persistence"), func() {
+var _ = It("Purge accepted import cannot publish after real trash purge wins its final publication race", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	document, original := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<h1>original lifecycle target</h1>"), "")
 	upload := f.sealed(GinkgoT(), &document, "<h1>late replacement must never publish</h1>")
@@ -238,7 +238,7 @@ var _ = It("Purge accepted import cannot publish after real trash purge wins its
 	Expect(err).To(MatchError(domain.ErrNotFound))
 })
 
-var _ = It("Purge in progress derived worker cannot apply after real trash purge fences its attempt", Label("persistence"), func() {
+var _ = It("Purge in progress derived worker cannot apply after real trash purge fences its attempt", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	document, version := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<h1>lifecyclebodyneverapply</h1>"), "")
 	var index domain.SearchIndex
@@ -281,7 +281,7 @@ var _ = It("Purge in progress derived worker cannot apply after real trash purge
 	Expect(f.pinCount(`SELECT count(*) FROM search_chunks WHERE part='body'`)).To(Equal(bodyRows))
 })
 
-var _ = It("Purge PR1-F2 accepted real import cannot reuse an ID purged before final publication", Label("persistence"), func() {
+var _ = It("Purge PR1-F2 accepted real import cannot reuse an ID purged before final publication", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	originalDoc, originalVersion := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<h1>original</h1>"), "")
 	heldUpload := f.sealed(GinkgoT(), &originalDoc, "<h1>held candidate</h1>")

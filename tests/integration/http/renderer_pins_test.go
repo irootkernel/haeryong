@@ -56,7 +56,7 @@ func (r blockedRead) Read(out []byte) (int, error) {
 	return 0, r.ctx.Err()
 }
 
-var _ = It("drains an active verified read and releases its durable pin before renderer shutdown returns", Label("persistence"), func() {
+var _ = It("drains an active verified read and releases its durable pin before renderer shutdown returns", Label("integration"), func() {
 	ctx := context.Background()
 	t := GinkgoT()
 	selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}

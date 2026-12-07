@@ -70,7 +70,7 @@ func actionResult(response domain.Response) domain.FindingActionResult {
 	return out
 }
 
-var _ = DescribeTable("T00805 owner approval Undo memory and all-linked revisions", Label("persistence"), func(kind string) {
+var _ = DescribeTable("T00805 owner approval Undo memory and all-linked revisions", Label("integration"), func(kind string) {
 	f, s, token, first := decisionFixture(kind)
 	response, e := s.FindingAction(ctx, token, f.id(), first.ID, domain.FindingETag(first), "approve", jsonBytes(map[string]string{"decision": "approve"}))
 	Expect(e).NotTo(HaveOccurred())
@@ -249,7 +249,7 @@ var _ = DescribeTable("T00805 owner approval Undo memory and all-linked revision
 	})).To(Succeed())
 }, Entry("relation", "related_explanation"), Entry("topic/F4", "topic_assignment"))
 
-var _ = It("T00805 propose-only reject persists cross-run stable material identity and stale individual writes cannot overwrite it", Label("persistence"), func() {
+var _ = It("T00805 propose-only reject persists cross-run stable material identity and stale individual writes cannot overwrite it", Label("integration"), func() {
 	f, s, token, record := decisionFixture("topic_assignment")
 	key := f.id()
 	response, e := s.FindingAction(ctx, token, key, record.ID, domain.FindingETag(record), "reject", []byte(`{"decision":"reject"}`))

@@ -201,7 +201,7 @@ func searchPriorRows(db *sql.DB) map[string]string {
 	return result
 }
 
-var _ = Describe("SC10 schema8 recovery and postings", Label("persistence"), func() {
+var _ = Describe("SC10 schema8 recovery and postings", Label("integration"), func() {
 	It("preserves every populated schema7 row in two projects and verified objects through sync/commit rollback, retry and restart (SC10 E4; reversal: seedSearchSecondProject/recoverySnapshot/transaction rollback)", func() {
 		for _, fault := range []Boundary{BeforeSnapshotSync, BeforeSnapshotObjectCopy, BeforeSnapshotObjectSync, BeforeMigrationCommit} {
 			By(string(fault))

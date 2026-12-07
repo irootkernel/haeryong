@@ -8,7 +8,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("SC11 derived storage admission", Label("persistence"), func() {
+var _ = Describe("SC11 derived storage admission", Label("integration"), func() {
 	It("admits derived_index and search records, preserves immutable supplied regions (reversal: CreateJob derived_index/typed admission)", func() {
 		t := GinkgoT()
 		_, w := profile(t)

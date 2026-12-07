@@ -11,7 +11,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("T-014-05-05 masks refs from hidden-target jobs on direct read, filter and receipt replay", Label("persistence"), func() {
+var _ = It("T-014-05-05 masks refs from hidden-target jobs on direct read, filter and receipt replay", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), core, "context ref receipt")
 	a, err := providerEmptyJob(s)

@@ -53,7 +53,7 @@ func generationCandidate(s *Store, d domain.Draft, marker string) domain.Draft {
 	return d
 }
 
-var _ = It("GGEN01 revision18 migration rolls back atomically and enforces its exact declarations", Label("persistence"), func() {
+var _ = It("GGEN01 revision18 migration rolls back atomically and enforces its exact declarations", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	s := openStore(GinkgoT(), writer, nil)
 	before, e := s.Health(ctx)
@@ -93,7 +93,7 @@ var _ = It("GGEN01 revision18 migration rolls back atomically and enforces its e
 	Expect(s.validateTables(ctx, SchemaRevision)).To(MatchError("missing generation schema declaration"))
 })
 
-var _ = It("GGEN02 replacement preserves both candidates and rejection prevents late ready mutation", Label("persistence"), func() {
+var _ = It("GGEN02 replacement preserves both candidates and rejection prevents late ready mutation", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	s := openStore(GinkgoT(), writer, nil)
 	d := generationDraftFixture(s)
@@ -138,7 +138,7 @@ var _ = It("GGEN02 replacement preserves both candidates and rejection prevents 
 	})).To(Succeed())
 })
 
-var _ = It("GGEN03 failed candidate commit preserves its prior revision history and base", Label("persistence"), func() {
+var _ = It("GGEN03 failed candidate commit preserves its prior revision history and base", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	var fail atomic.Bool
 	fault := errors.New("controlled draft commit failure")

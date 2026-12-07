@@ -91,7 +91,7 @@ func expectBindingRefusal(e error) {
 	Expect(failure.Code).To(Equal("PRECONDITION_FAILED"))
 }
 
-var _ = Describe("Task01102 exact binding boundary", Label("persistence"), func() {
+var _ = Describe("Task01102 exact binding boundary", Label("integration"), func() {
 	for _, transport := range []string{"direct", "signed"} {
 		It("AW25 "+transport+" open cannot allocate a new binding using an existing work precondition alone", func() {
 			f := newAuthoringFixture()

@@ -15,7 +15,7 @@ import (
 
 // The ordinary case proves two independently approved current links. Export is
 // opt-in, into a NEW private directory, and contains controlled proposals only.
-var _ = It("T00805 two owner-approved links retain exact controlled consumer fixture", Label("persistence"), func() {
+var _ = It("T00805 two owner-approved links retain exact controlled consumer fixture", Label("integration"), func() {
 	f, core, token, first := decisionFixture("topic_assignment")
 	approve := func(record domain.Finding) domain.FindingActionResult {
 		response, e := core.FindingAction(ctx, token, f.id(), record.ID, domain.FindingETag(record), "approve", []byte(`{"decision":"approve"}`))

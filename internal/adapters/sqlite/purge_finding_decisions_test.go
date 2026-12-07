@@ -78,7 +78,7 @@ func normalDecisionPurge(f *referenceWorld, token, document string) string {
 	return j.State
 }
 
-var _ = It("T00805 C01F finding-bound normal purge removes origin through restart and protected copy", Label("persistence"), func() {
+var _ = It("T00805 C01F finding-bound normal purge removes origin through restart and protected copy", Label("integration"), func() {
 	f, core, token, finding := decisionFixture("topic_assignment")
 	req := domain.ScanRequest{Scope: "selected_projects", ProjectIDs: []string{finding.ProjectID}, DocumentID: *finding.DocumentID, VersionID: *finding.VersionID,
 		FindingID: finding.ID, ExpectedFindingRevision: &finding.Revision, Depth: "change_focused", SourceMode: "pinned"}
@@ -114,7 +114,7 @@ var _ = It("T00805 C01F finding-bound normal purge removes origin through restar
 	assertOriginGone(db)
 })
 
-var _ = It("T00805 C01F pending and failed decision receipts bind canonical ownership before purge redaction", Label("persistence"), func() {
+var _ = It("T00805 C01F pending and failed decision receipts bind canonical ownership before purge redaction", Label("integration"), func() {
 	f, _, token, finding := decisionFixture("topic_assignment")
 	var owner string
 	Expect(f.s.db.QueryRow("SELECT principal_id FROM auth_owner WHERE singleton=1").Scan(&owner)).To(Succeed())
@@ -154,7 +154,7 @@ var _ = It("T00805 C01F pending and failed decision receipts bind canonical owne
 	})).To(Succeed())
 })
 
-var _ = DescribeTable("T00805 C01F normal purge minimizes real nested decision receipts and preserves replay through protected recovery", Label("persistence"), func(action, endpoint string) {
+var _ = DescribeTable("T00805 C01F normal purge minimizes real nested decision receipts and preserves replay through protected recovery", Label("integration"), func(action, endpoint string) {
 	kind := "related_explanation"
 	if action == "topic" {
 		kind = "topic_assignment"

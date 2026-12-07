@@ -31,7 +31,7 @@ func (d *completedPendingDriver) Execute(ctx context.Context, a domain.ProviderA
 	return out, e
 }
 
-var _ = It("C03W4 completed-pending primary facts survive selective audit failure and cold reopen lookup/continue never Execute", Label("persistence"), func() {
+var _ = It("C03W4 completed-pending primary facts survive selective audit failure and cold reopen lookup/continue never Execute", Label("integration"), func() {
 	for _, auditFailure := range []bool{false, true} {
 		s, a := providerFixture(false)
 		faults := &providerAccountingStore{Store: s}
@@ -134,7 +134,7 @@ func (b guardedProviderBytes) Put(ctx context.Context, r io.Reader, commit func(
 	return o, e
 }
 
-var _ = It("C03W4 real cancel and epoch refusal during copy/apply are ordinary while disk failures remain visible", Label("persistence"), func() {
+var _ = It("C03W4 real cancel and epoch refusal during copy/apply are ordinary while disk failures remain visible", Label("integration"), func() {
 	for _, mode := range []string{"copy_cancel", "copy_epoch", "apply_epoch", "disk", "joined"} {
 		s, a := providerFixture(false)
 		d := &providerTerminalDriver{store: s, state: "result_saved"}
@@ -240,7 +240,7 @@ func (preparationCleanupDriver) Reconcile(context.Context, domain.ProviderAttemp
 	panic("no dispatch")
 }
 
-var _ = It("C03W4 pre-dispatch cleanup failure retains prepared refusal and only complete truthful audit", Label("persistence"), func() {
+var _ = It("C03W4 pre-dispatch cleanup failure retains prepared refusal and only complete truthful audit", Label("integration"), func() {
 	for _, audit := range []bool{false, true} {
 		s, a := providerFixture(false)
 		p := &work.ProviderCoordinator{Store: s, Driver: preparationCleanupDriver{store: s, audit: audit}}
@@ -275,7 +275,7 @@ var _ = It("C03W4 pre-dispatch cleanup failure retains prepared refusal and only
 	}
 })
 
-var _ = It("C03W4 restore merges completed-pending monotonically and retains conflicting native terminal facts", Label("persistence"), func() {
+var _ = It("C03W4 restore merges completed-pending monotonically and retains conflicting native terminal facts", Label("integration"), func() {
 	for _, terminal := range []string{"inProgress", "failed", "interrupted", "forbidden"} {
 		conflict := terminal == "failed" || terminal == "interrupted"
 		for _, reverse := range []bool{false, true} {
@@ -335,7 +335,7 @@ var _ = It("C03W4 restore merges completed-pending monotonically and retains con
 	}
 })
 
-var _ = It("C03W4 completed primary survives inconclusive observations but conflicting reliable terminals are refused", Label("persistence"), func() {
+var _ = It("C03W4 completed primary survives inconclusive observations but conflicting reliable terminals are refused", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
 		if e := tx.DispatchProviderAttempt(a.ID); e != nil {
@@ -365,7 +365,7 @@ var _ = It("C03W4 completed primary survives inconclusive observations but confl
 	})).To(Succeed())
 })
 
-var _ = It("C03W4 no-send required audit failure remains diagnostic without replacing its primary refusal", Label("persistence"), func() {
+var _ = It("C03W4 no-send required audit failure remains diagnostic without replacing its primary refusal", Label("integration"), func() {
 	s, a := providerFixture(false)
 	faults := &providerAccountingStore{Store: s}
 	faults.failPreparedAudit.Store(true)
@@ -386,7 +386,7 @@ var _ = It("C03W4 no-send required audit failure remains diagnostic without repl
 	})).To(Succeed())
 })
 
-var _ = It("C03W4 ordinary no-send transport or fence failure is handled while required storage failure is retained", Label("persistence"), func() {
+var _ = It("C03W4 ordinary no-send transport or fence failure is handled while required storage failure is retained", Label("integration"), func() {
 	for _, reason := range []string{"provider_unavailable", "provider_accounting_unavailable"} {
 		s, a := providerFixture(false)
 		d := &providerFake{preparationError: io.ErrClosedPipe, preparationReason: reason}
@@ -407,7 +407,7 @@ var _ = It("C03W4 ordinary no-send transport or fence failure is handled while r
 	}
 })
 
-var _ = It("C03W5 collected drained accounting diagnostics stay distinct from current and later unsafe phase errors", Label("persistence"), func() {
+var _ = It("C03W5 collected drained accounting diagnostics stay distinct from current and later unsafe phase errors", Label("integration"), func() {
 	for _, mode := range []string{"current", "later_unsafe", "later_safe"} {
 		s, first := providerFixture(false)
 		faults := &providerAccountingStore{Store: s}
@@ -456,7 +456,7 @@ var _ = It("C03W5 collected drained accounting diagnostics stay distinct from cu
 	}
 })
 
-var _ = It("C03W5 missing drain evidence cannot promote a durable no-send accounting error to restart-safe", Label("persistence"), func() {
+var _ = It("C03W5 missing drain evidence cannot promote a durable no-send accounting error to restart-safe", Label("integration"), func() {
 	s, a := providerFixture(false)
 	p := &work.ProviderCoordinator{Store: s, Driver: &providerFake{preparationError: io.ErrClosedPipe, preparationReason: "provider_accounting_unavailable"}}
 	Expect(p.Process(ctx, a.JobID)).To(HaveOccurred())
@@ -480,7 +480,7 @@ func (d *setupReasonDriver) Execute(_ context.Context, _ domain.ProviderAttempt,
 	return work.ProviderOutcome{Reason: "setup_timeout"}, context.DeadlineExceeded
 }
 
-var _ = It("C03W5 durable no-send settlement distinguishes internal setup timeout caller cancellation and owner fence", Label("persistence"), func() {
+var _ = It("C03W5 durable no-send settlement distinguishes internal setup timeout caller cancellation and owner fence", Label("integration"), func() {
 	for _, mode := range []string{"internal", "caller", "fence"} {
 		s, a := providerFixture(false)
 		driver := &setupReasonDriver{fence: mode == "fence"}
@@ -516,7 +516,7 @@ var _ = It("C03W5 durable no-send settlement distinguishes internal setup timeou
 	}
 })
 
-var _ = It("C03W5 positive signal-error drain remains historical-safe while unknown drain reasons refuse restart", Label("persistence"), func() {
+var _ = It("C03W5 positive signal-error drain remains historical-safe while unknown drain reasons refuse restart", Label("integration"), func() {
 	for _, reason := range []string{"signal_error_drained", "group_probe_failed"} {
 		s, a := providerFixture(false)
 		faults := &providerAccountingStore{Store: s}
@@ -554,7 +554,7 @@ func (t restartWriteFaultTx) PauseProviderJob(job, reason string) error {
 	return t.WriteTx.PauseProviderJob(job, reason)
 }
 
-var _ = It("C03W5 actual fallback writer failure remains unsafe despite positive drain and preserves saved output", Label("persistence"), func() {
+var _ = It("C03W5 actual fallback writer failure remains unsafe despite positive drain and preserves saved output", Label("integration"), func() {
 	s, a := providerFixture(false)
 	faults := &restartWriteFaultStore{Store: s, everyPause: true, fault: selectiveProviderFault}
 	p := &work.ProviderCoordinator{Store: faults, Bytes: providerFixtureBytes{s}, Driver: &providerTerminalDriver{store: s, state: "result_saved"}, Apply: func(app.WriteTx, domain.ProviderAttempt) error { return selectiveProviderFault }}
@@ -570,7 +570,7 @@ var _ = It("C03W5 actual fallback writer failure remains unsafe despite positive
 		return e
 	})).To(Succeed())
 })
-var _ = It("C03W5 Stop preserves an independent preparation I/O leaf joined with each previously benign cancellation or refusal", Label("persistence"), func() {
+var _ = It("C03W5 Stop preserves an independent preparation I/O leaf joined with each previously benign cancellation or refusal", Label("integration"), func() {
 	for _, benign := range []error{context.Canceled, domain.ErrDenied, domain.ErrStaleWorker, domain.ErrTransition, domain.ErrPrecondition, domain.ErrReconciliation} {
 		s, a := providerFixture(false)
 		mixed := errors.Join(benign, io.ErrClosedPipe)
@@ -596,7 +596,7 @@ func (d *localCleanupDriver) Execute(context.Context, domain.ProviderAttempt, []
 	return work.ProviderOutcome{Reason: "provider_accounting_unavailable", LocalClosed: d.closed, LocalCleanupReason: d.reason, CleanupError: d.cleanup}, selectiveProviderFault
 }
 
-var _ = It("C03L6 independent actual local facts permit durable collected history while default unknown failed and invalid-reason cleanup remain unsafe", Label("persistence"), func() {
+var _ = It("C03L6 independent actual local facts permit durable collected history while default unknown failed and invalid-reason cleanup remain unsafe", Label("integration"), func() {
 	for _, row := range []struct {
 		closed  bool
 		reason  string

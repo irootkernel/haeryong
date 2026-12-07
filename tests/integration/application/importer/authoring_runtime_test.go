@@ -14,7 +14,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("Task01102 AW36 signed old-runtime actions under a freshly authenticated owner are fenced before mutation and saved reopen keeps old handles separate", Label("persistence"), func() {
+var _ = It("Task01102 AW36 signed old-runtime actions under a freshly authenticated owner are fenced before mutation and saved reopen keeps old handles separate", Label("integration"), func() {
 	f := newAuthoringFixture()
 	f.write("payload.html", "saved exact")
 	r, e := f.submit(key(GinkgoT()))

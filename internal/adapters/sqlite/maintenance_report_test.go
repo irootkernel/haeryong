@@ -9,7 +9,7 @@ import (
 
 // Synthetic relational query checks, not a schema migration or semantic proof.
 // Only the columns used by these read queries are needed for this fixture.
-var _ = It("T06REPORT SQL attributes distinct actual attempts through lineage and excludes proven no-dispatch cancellation", Label("persistence"), func() {
+var _ = It("T06REPORT SQL attributes distinct actual attempts through lineage and excludes proven no-dispatch cancellation", Label("integration"), func() {
 	db, e := sql.Open("sqlite", ":memory:")
 	Expect(e).NotTo(HaveOccurred())
 	DeferCleanup(db.Close)
@@ -48,7 +48,7 @@ var _ = It("T06REPORT SQL attributes distinct actual attempts through lineage an
 	Expect(empty).To(BeEmpty())
 })
 
-var _ = It("T06REPORT SQL reads only the exact scan published tuples across same-named regions and targets", Label("persistence"), func() {
+var _ = It("T06REPORT SQL reads only the exact scan published tuples across same-named regions and targets", Label("integration"), func() {
 	db, e := sql.Open("sqlite", ":memory:")
 	Expect(e).NotTo(HaveOccurred())
 	DeferCleanup(db.Close)

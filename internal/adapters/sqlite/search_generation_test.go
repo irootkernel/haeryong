@@ -34,7 +34,7 @@ func searchHTTP(handler *v1.Handler, token, target string) *httptest.ResponseRec
 	return w
 }
 
-var _ = Describe("search visibility generations", Label("persistence"), func() {
+var _ = Describe("search visibility generations", Label("integration"), func() {
 	It("J1 ignores real owner HTTP touches, job progress, hidden index batches and staged body writes between slices", func() {
 		s, a, owner, p := searchFixture()
 		visible := seedSearchRows(s, p, 193)

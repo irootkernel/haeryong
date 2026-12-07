@@ -148,7 +148,7 @@ func (f *fixture) put(t GinkgoTInterface, kind query.PersonalKind, page string, 
 	return view, nil
 }
 
-var _ = It("TestPersonalResourcesIndependentValidatorsAndCanonicalPages", Label("persistence"), func() {
+var _ = It("TestPersonalResourcesIndependentValidatorsAndCanonicalPages", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 
@@ -244,7 +244,7 @@ func sqlOpenRW(path string) (*sql.DB, error) { return sql.Open("sqlite", "file:"
 
 // C2 regressions: registry absent-wire defaults with explicit null
 // revision/etag keys, and the pointer's selected page-position link.
-var _ = It("TestPersonalAbsentWireDefaultsAndPointerLink", Label("persistence"), func() {
+var _ = It("TestPersonalAbsentWireDefaultsAndPointerLink", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	view, e := f.queries.PersonalGet(ctx, f.token, f.version, query.ReaderPreference, "")
@@ -282,7 +282,7 @@ func strPtr(v string) *string { return &v }
 // with a real revision/etag, no create precondition, and a second save under
 // the returned validator advances the revision. The null-page pointer keeps
 // an explicit null page-position link.
-var _ = It("TestPersonalStoredDefaultsRoundTripWithRealValidators", Label("persistence"), func() {
+var _ = It("TestPersonalStoredDefaultsRoundTripWithRealValidators", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 

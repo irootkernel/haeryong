@@ -62,7 +62,7 @@ func writeScratchMarker(base, state, ledgerID string) {
 	ExpectWithOffset(1, os.WriteFile(filepath.Join(base, "app-state.json"), raw, 0o600)).To(Succeed())
 }
 
-var _ = Describe("Ledger reservations", Label("persistence"), func() {
+var _ = Describe("Ledger reservations", Label("integration"), func() {
 	var base string
 
 	BeforeEach(func() { base = scratchBase() })

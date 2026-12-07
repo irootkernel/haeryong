@@ -136,7 +136,7 @@ func paths(hits []query.SearchHit) []string {
 	return out
 }
 
-var _ = Describe("authenticated static search", Label("persistence"), func() {
+var _ = Describe("authenticated static search", Label("integration"), func() {
 	It("SC01 component_precedes_substring retains both candidates in fixed z,a order", func() {
 		s, a, owner, p := searchFixture()
 		v, _, b := seedSearchTree(s, p, "", "", map[string]string{"z.html": "<p>readSource</p>", "a.html": "<p>resourceful</p>"})
@@ -439,7 +439,7 @@ var _ = Describe("authenticated static search", Label("persistence"), func() {
 
 func calibrationPass(count int) bool { return count >= 36 }
 
-var _ = Describe("search frozen relevance worksheets", Label("persistence"), func() {
+var _ = Describe("search frozen relevance worksheets", Label("integration"), func() {
 	It("SC01 SC03 runs every frozen X09 row through the real service and records R/L outcomes", func() {
 		s, a, _, p := searchFixture()
 		raw, e := os.ReadFile("../../../tests/fixtures/search/x09.json")
@@ -686,7 +686,7 @@ func (t timedSearchTx) MergeSearch(table, pages int) error {
 	return t.WriteTx.MergeSearch(table, pages)
 }
 
-var _ = Describe("search completeness and lock probes", Label("persistence"), func() {
+var _ = Describe("search completeness and lock probes", Label("integration"), func() {
 	It("SC16 a read failure before real EOF keeps large body unsearchable and coverage incomplete", func() {
 		s, a, owner, p := searchFixture()
 		body := "<p>" + strings.Repeat("padding ", 6*1024*1024) + "searchLargeFinalTailOnly</p>"
@@ -785,7 +785,7 @@ var _ = Describe("search completeness and lock probes", Label("persistence"), fu
 	})
 })
 
-var _ = It("SC13 query hides staged body candidates until the verified EOF commit and keeps metadata visible", Label("persistence"), func() {
+var _ = It("SC13 query hides staged body candidates until the verified EOF commit and keeps metadata visible", Label("integration"), func() {
 	s, a, owner, p := searchFixture()
 	v, _, b := seedSearchTree(s, p, "", "", map[string]string{"page.html": "<p>stagedneedle</p>"})
 	q := query.New(s, a, nil)
@@ -803,7 +803,7 @@ var _ = It("SC13 query hides staged body candidates until the verified EOF commi
 	Expect(runSearch(q, owner, "stagedneedle", "page").Items).To(HaveLen(1))
 })
 
-var _ = It("SC01 field tiers keep exact source IDs above title phrases and region/source labels in their own fields", Label("persistence"), func() {
+var _ = It("SC01 field tiers keep exact source IDs above title phrases and region/source labels in their own fields", Label("integration"), func() {
 	s, a, owner, p := searchFixture()
 	v, _, b := seedSearchTree(s, p, "", "", map[string]string{"page.html": "<html><title>needle extra</title><section id='anchor'><h2>needle</h2>body</section></html>"}, func(tx app.WriteTx, v string) error {
 		if e := tx.PutSource(domain.Source{VersionID: v, ID: "needle", Metadata: []byte(`{"kind":"git"}`)}); e != nil {
@@ -825,7 +825,7 @@ var _ = It("SC01 field tiers keep exact source IDs above title phrases and regio
 	Expect(result.Items[2].MatchFields).NotTo(ContainElement("title"))
 	Expect(result.Items[3].MatchFields).To(Equal([]string{"source"}))
 })
-var _ = It("SC06 ready metadata content invalidates a cursor before the next inventory checkpoint", Label("persistence"), func() {
+var _ = It("SC06 ready metadata content invalidates a cursor before the next inventory checkpoint", Label("integration"), func() {
 	s, a, owner, p := searchFixture()
 	v, _, b := seedSearchTree(s, p, "", "", map[string]string{"a.html": "needle", "b.html": "needle", "c.html": "absent"})
 	finishSearch(s, v, b)
@@ -850,7 +850,7 @@ var _ = It("SC06 ready metadata content invalidates a cursor before the next inv
 	Expect(*fresh.Items[0].PagePath).To(Equal("c.html"))
 })
 
-var _ = It("SC01 overlapping windows never turn a suffix of resource into a source component", Label("persistence"), func() {
+var _ = It("SC01 overlapping windows never turn a suffix of resource into a source component", Label("integration"), func() {
 	s, a, owner, p := searchFixture()
 	v, _, b := seedSearchTree(s, p, "", "", map[string]string{"a.html": "<p>" + strings.Repeat("p", 28670) + " resource " + strings.Repeat("p", 10000) + "</p>", "z.html": "<p>readSource</p>"})
 	finishSearch(s, v, b)
@@ -859,7 +859,7 @@ var _ = It("SC01 overlapping windows never turn a suffix of resource into a sour
 	Expect(result.TotalMatches).To(Equal("2"))
 })
 
-var _ = It("SC08 closed derived admission rejects visible future enums while hidden future rows preserve cursors", Label("persistence"), func() {
+var _ = It("SC08 closed derived admission rejects visible future enums while hidden future rows preserve cursors", Label("integration"), func() {
 	s, a, owner, p := searchFixture()
 	v, _, b := seedSearchTree(s, p, "", "", map[string]string{"a.html": "needle", "b.html": "needle"})
 	finishSearch(s, v, b)
@@ -902,7 +902,7 @@ var _ = It("SC08 closed derived admission rejects visible future enums while hid
 	Expect(w.Body.String()).NotTo(ContainSubstring("future_state"))
 })
 
-var _ = It("SC08 body snippets retain authored text after a long casefold-expanding prefix", Label("persistence"), func() {
+var _ = It("SC08 body snippets retain authored text after a long casefold-expanding prefix", Label("integration"), func() {
 	s, a, owner, p := searchFixture()
 	text := strings.Repeat("ß", 15000) + " Needle " + strings.Repeat("Z", 30000)
 	v, _, b := seedSearchTree(s, p, "", "", map[string]string{"page.html": "<p>" + text + "</p>"})

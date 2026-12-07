@@ -16,7 +16,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("evidence verification retained bytes", Label("persistence"), func() {
+var _ = Describe("evidence verification retained bytes", Label("integration"), func() {
 	t := GinkgoT()
 
 	It("reads snapshot-kind evidence from retained bytes and splits corrupt from missing", func() {
@@ -65,7 +65,7 @@ var _ = Describe("evidence verification retained bytes", Label("persistence"), f
 })
 
 // D3: adoption survives an upload abandoned mid-check.
-var _ = Describe("expectation adoption resilience", Label("persistence"), func() {
+var _ = Describe("expectation adoption resilience", Label("integration"), func() {
 	t := GinkgoT()
 	It("adopts from the reserved hash when the upload is abandoned mid-check and leaves no pin", func() {
 		f := newVerificationFixture(t)
@@ -127,7 +127,7 @@ func (objectFailingTx) Object(string) (domain.Object, error) {
 
 // G10: an invalid-UTF-8 referenced expectation settles 400 with real SQLite
 // pin/intent cleanup.
-var _ = It("TestInvalidUTF8ReferenceSettles400", Label("persistence"), func() {
+var _ = It("TestInvalidUTF8ReferenceSettles400", Label("integration"), func() {
 	t := GinkgoT()
 	f := newVerificationFixture(t)
 	core := importer.New(f.store, f.auth, f.store, staging.New())
@@ -167,7 +167,7 @@ var _ = It("TestInvalidUTF8ReferenceSettles400", Label("persistence"), func() {
 
 // G10: a failed lookup of the referenced expectation object rolls the whole
 // SQLite reservation transaction back: no receipt, no intent and no pin.
-var _ = It("TestExpectationObjectLookupFailureRollsBackReservation", Label("persistence"), func() {
+var _ = It("TestExpectationObjectLookupFailureRollsBackReservation", Label("integration"), func() {
 	t := GinkgoT()
 	f := newVerificationFixture(t)
 	core := importer.New(f.store, f.auth, f.store, staging.New())

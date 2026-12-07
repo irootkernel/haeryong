@@ -59,7 +59,7 @@ func copyTurns(f *fixture, id string, n int) domain.Job {
 	return j
 }
 
-var _ = It("Copies backup production snapshot protects objects during actual purge and verifies full bytes", Label("persistence"), func() {
+var _ = It("Copies backup production snapshot protects objects during actual purge and verifies full bytes", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	destination := filepath.Join(GinkgoT().TempDir(), "backups")
 	accepted := createBackup(f, destination)
@@ -98,7 +98,7 @@ var _ = It("Copies backup production snapshot protects objects during actual pur
 	Expect(e).To(HaveOccurred())
 })
 
-var _ = It("Copies protected restore invalidates old tokens rotates once and retains fresh sessions on normal reopen", Label("persistence"), func() {
+var _ = It("Copies protected restore invalidates old tokens rotates once and retains fresh sessions on normal reopen", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	before, e := f.store.Health(ctx)
 	Expect(e).NotTo(HaveOccurred())
@@ -330,7 +330,7 @@ var _ = It("Copies protected restore invalidates old tokens rotates once and ret
 	}
 })
 
-var _ = It("Copies checkpoint failures preserve the prior complete set and resume the exact set without new publication", Label("persistence"), func() {
+var _ = It("Copies checkpoint failures preserve the prior complete set and resume the exact set without new publication", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	destination := filepath.Join(GinkgoT().TempDir(), "backups")
 	good := createBackup(f, destination)
@@ -377,7 +377,7 @@ var _ = It("Copies checkpoint failures preserve the prior complete set and resum
 	}
 })
 
-var _ = It("Copies cancelled capture stays protected until explicit abandon and equivalent replay cannot recapture", Label("persistence"), func() {
+var _ = It("Copies cancelled capture stays protected until explicit abandon and equivalent replay cannot recapture", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	destination := filepath.Join(GinkgoT().TempDir(), "backups")
@@ -411,7 +411,7 @@ var _ = It("Copies cancelled capture stays protected until explicit abandon and 
 	Expect(e).To(MatchError(domain.ErrConflict))
 })
 
-var _ = It("Copies protected running-daemon route replays one acceptance and rejects wrong session discovery origin host and forwarding", Label("persistence"), func() {
+var _ = It("Copies protected running-daemon route replays one acceptance and rejects wrong session discovery origin host and forwarding", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	p := f.store.CopyProfile()
 	health, e := f.store.Health(ctx)
@@ -456,7 +456,7 @@ var _ = It("Copies protected running-daemon route replays one acceptance and rej
 	}
 })
 
-var _ = It("Copies actual capture barrier permits library writes while purge cannot collect the unpinned snapshot", Label("persistence"), func() {
+var _ = It("Copies actual capture barrier permits library writes while purge cannot collect the unpinned snapshot", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	accepted := createBackup(f, filepath.Join(GinkgoT().TempDir(), "backups"))
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -574,7 +574,7 @@ func confirmQueryRetentionPolicy(f *fixture, retChanges map[string]any) {
 	Expect(err).NotTo(HaveOccurred())
 }
 
-var _ = It("Copies whole-set retention honors actual verify use and indefinite default before expiring an older set", Label("persistence"), func() {
+var _ = It("Copies whole-set retention honors actual verify use and indefinite default before expiring an older set", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	destination := privateQueryBackupDir(GinkgoT())
 	first := createBackup(f, destination)
@@ -654,7 +654,7 @@ func copyPinCount(f *fixture, id string) int {
 	return count
 }
 
-var _ = It("Copies detached capture and publication reject changed authority cancellation and generations", Label("persistence"), func() {
+var _ = It("Copies detached capture and publication reject changed authority cancellation and generations", Label("integration"), func() {
 	for _, phase := range []string{"snapshot", "object_sync", "export_verified", "backup_verified"} {
 		for _, change := range []string{"cancel", "generation", "owner", "runtime", "hold", "permission"} {
 			// Full owner backup has no per-project export permission binding.
@@ -716,7 +716,7 @@ var _ = It("Copies detached capture and publication reject changed authority can
 	}
 })
 
-var _ = It("Copies backup manifest tree and inventory mutation classes reject incomplete or mismatched sets", Label("persistence"), func() {
+var _ = It("Copies backup manifest tree and inventory mutation classes reject incomplete or mismatched sets", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	accepted := createBackup(f, filepath.Join(GinkgoT().TempDir(), "backups"))
 	Expect(copyTurns(f, accepted.JobID, 300).State).To(Equal("completed"))
@@ -777,7 +777,7 @@ var _ = It("Copies backup manifest tree and inventory mutation classes reject in
 	Expect(after.LastTrial).To(Equal(before.LastTrial))
 })
 
-var _ = It("Copies signed local grammar corpus starts from successful owner input and rejects each invalid class without effects", Label("persistence"), func() {
+var _ = It("Copies signed local grammar corpus starts from successful owner input and rejects each invalid class without effects", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	p := f.store.CopyProfile()
 	health, e := f.store.Health(ctx)
@@ -842,7 +842,7 @@ var _ = It("Copies signed local grammar corpus starts from successful owner inpu
 	Expect(counts()).To(Equal(before))
 })
 
-var _ = It("Copies every persisted snapshot owner branch requires its object metadata including non-version ownership", Label("persistence"), func() {
+var _ = It("Copies every persisted snapshot owner branch requires its object metadata including non-version ownership", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	owner, e := f.auth.Authenticate(ctx, f.token)
 	Expect(e).NotTo(HaveOccurred())
@@ -890,7 +890,7 @@ var _ = It("Copies every persisted snapshot owner branch requires its object met
 	}
 })
 
-var _ = It("Copies unavailable destination before capture records failed attempt rather than a running job", Label("persistence"), func() {
+var _ = It("Copies unavailable destination before capture records failed attempt rather than a running job", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	parent := filepath.Join(GinkgoT().TempDir(), "destination-parent")
 	Expect(os.Mkdir(parent, 0700)).To(Succeed())
@@ -906,7 +906,7 @@ var _ = It("Copies unavailable destination before capture records failed attempt
 	Expect(status.LastAttempt.Error).To(Equal("copy_input_or_destination_unavailable"))
 })
 
-var _ = It("Copies zero and MiB object checkpoints validate prefixes and truncate only unsynced suffixes", Label("persistence"), func() {
+var _ = It("Copies zero and MiB object checkpoints validate prefixes and truncate only unsynced suffixes", Label("integration"), func() {
 	for _, size := range []int{0, 1024*1024 - 1, 1024 * 1024, 1024*1024 + 1} {
 		f := newFixture(GinkgoT())
 		body := strings.Repeat("b", size)

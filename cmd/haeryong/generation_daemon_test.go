@@ -47,7 +47,7 @@ func enableProfileAI(t GinkgoTInterface, s service.Selection) {
 	})).To(Succeed())
 }
 
-var _ = It("GCLI03 actual production executable keeps binary SHA refusal before native execution and retains its paused original implicit request", Label("persistence"), func() {
+var _ = It("GCLI03 actual production executable keeps binary SHA refusal before native execution and retains its paused original implicit request", Label("integration"), func() {
 	t := GinkgoT()
 	selection := selection(t)
 	initProfile(t, selection)

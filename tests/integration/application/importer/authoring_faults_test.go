@@ -51,7 +51,7 @@ func (s *authoringStoreFault) Write(ctx context.Context, fn func(app.WriteTx) er
 	})
 }
 
-var _ = Describe("Task01102 authoring faults", Label("persistence"), func() {
+var _ = Describe("Task01102 authoring faults", Label("integration"), func() {
 	It("AW06 opening receipt has no absolute path and exact unknown acknowledgement cannot allocate another binding", func() {
 		f := newFixture(GinkgoT())
 		a := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: key(GinkgoT())}

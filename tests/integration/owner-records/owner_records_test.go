@@ -144,7 +144,7 @@ func (w *world) note(version, page string, region *string, text string) query.An
 	return v
 }
 
-var _ = It("OwnerRecords C07 C08 exact tuples and old history survive publication and physical reopen", Label("persistence"), func() {
+var _ = It("OwnerRecords C07 C08 exact tuples and old history survive publication and physical reopen", Label("integration"), func() {
 	w := setup()
 	p := w.project()
 	v1 := w.publish(p, nil, map[string]string{"a.html": "<p id='retry'>one</p>", "b.html": "<p id='retry'>two</p>", "plain.html": "<h1>plain</h1>"})
@@ -196,7 +196,7 @@ var _ = It("OwnerRecords C07 C08 exact tuples and old history survive publicatio
 	Expect(e).To(HaveOccurred())
 })
 
-var _ = It("OwnerRecords stale edit after real copy capture cannot overwrite and snapshot context remains exact", Label("persistence"), func() {
+var _ = It("OwnerRecords stale edit after real copy capture cannot overwrite and snapshot context remains exact", Label("integration"), func() {
 	w := setup()
 	v := w.publish(w.project(), nil, map[string]string{"a.html": "<p>copy capture</p>"})
 	note := w.note(v.ID, "a.html", nil, "snapshot body")
@@ -259,7 +259,7 @@ var _ = It("OwnerRecords stale edit after real copy capture cannot overwrite and
 	Expect(h.Items[0].ContextRef).To(Equal(note.ContextRef))
 })
 
-var _ = It("OwnerRecords Task04 multi-device personal independence, stale conflict 412, completed-receipt vs newer-peer separation, and passive-read idle preservation", Label("persistence"), func() {
+var _ = It("OwnerRecords Task04 multi-device personal independence, stale conflict 412, completed-receipt vs newer-peer separation, and passive-read idle preservation", Label("integration"), func() {
 	w := setup()
 	p2, e := w.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "second device owner", "test")
 	Expect(e).NotTo(HaveOccurred())

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-var _ = It("Lifecycle revision eleven upgrade rollback snapshot and declaration refusal", Label("persistence"), func() {
+var _ = It("Lifecycle revision eleven upgrade rollback snapshot and declaration refusal", Label("integration"), func() {
 	_, w := profile(GinkgoT())
 	manifest, hash := referenceSchema8(w)
 	db := readDB(GinkgoT(), w.Profile)
@@ -64,7 +64,7 @@ var _ = It("Lifecycle revision eleven upgrade rollback snapshot and declaration 
 	Expect(refused.db).To(BeNil())
 })
 
-var _ = It("Lifecycle startup refuses added and changed constraints on every revision twelve column", Label("persistence"), func() {
+var _ = It("Lifecycle startup refuses added and changed constraints on every revision twelve column", Label("integration"), func() {
 	for _, change := range []struct{ original, altered string }{
 		{"previous_lifecycle TEXT CHECK(previous_lifecycle IS NULL OR previous_lifecycle IN ('active','archived'))", "previous_lifecycle TEXT CHECK(previous_lifecycle IS NULL OR previous_lifecycle IN ('active','archived')) CHECK(previous_lifecycle IS NULL)"},
 		{"previous_lifecycle TEXT CHECK(previous_lifecycle IS NULL OR previous_lifecycle IN ('active','archived'))", "previous_lifecycle TEXT CHECK(previous_lifecycle IS NULL OR previous_lifecycle IN ('active'))"},

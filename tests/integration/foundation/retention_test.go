@@ -128,7 +128,7 @@ func freeLocalPort(t GinkgoTInterface) int {
 	return portband.MustPort(t)
 }
 
-var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unavailable Surfaces", Label("persistence"), func() {
+var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unavailable Surfaces", Label("integration"), func() {
 	It("T00905-DAEMON-1 continues originating-sweep committed backup custody across real production daemon restart with policy disabled while preserving uncommitted set, backup job, and exact receipt bytes (EEP-T05-03)", func() {
 		t := GinkgoT()
 		f := newFixture(t)

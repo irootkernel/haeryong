@@ -52,7 +52,7 @@ var _ = DescribeTable("CR3 G5 effective selected source digest binds verified pa
 	})
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("explicit mismatch", "explicit"), Entry("fallback mismatch", "fallback"), Entry("explicit precedence positive", "precedence"), Label("persistence"))
+}, Entry("explicit mismatch", "explicit"), Entry("fallback mismatch", "fallback"), Entry("explicit precedence positive", "precedence"), Label("integration"))
 
 var _ = DescribeTable("CR3 G5 selected Note pages join exact payload authority", func(which, page string) {
 	f := newFixture(GinkgoT())
@@ -88,7 +88,7 @@ var _ = DescribeTable("CR3 G5 selected Note pages join exact payload authority",
 
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("current missing", "current", "missing.html"), Entry("original missing", "original", "missing.html"), Entry("retained history missing", "history", "missing.html"), Entry("ordinary non HTML", "current", "asset.txt"), Entry("directory", "current", "dir"), Entry("noncanonical symlink", "current", "alias.html"), Label("persistence"))
+}, Entry("current missing", "current", "missing.html"), Entry("original missing", "original", "missing.html"), Entry("retained history missing", "history", "missing.html"), Entry("ordinary non HTML", "current", "asset.txt"), Entry("directory", "current", "dir"), Entry("noncanonical symlink", "current", "alias.html"), Label("integration"))
 
 var _ = DescribeTable("CR3 G5 stored reader pages remain canonical HTML", func(kind string) {
 	f := newFixture(GinkgoT())
@@ -114,7 +114,7 @@ var _ = DescribeTable("CR3 G5 stored reader pages remain canonical HTML", func(k
 	})
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("non HTML file", "asset.txt"), Entry("symlink", "alias"), Label("persistence"))
+}, Entry("non HTML file", "asset.txt"), Entry("symlink", "alias"), Label("integration"))
 
 var _ = DescribeTable("CR3 G5 authored wrong-document reference remains exact and unavailable", func(mode, format string) {
 	f := newFixture(GinkgoT())
@@ -185,7 +185,7 @@ var _ = DescribeTable("CR3 G5 authored wrong-document reference remains exact an
 	cr2Rewrite(destination, source, "dependencies", func(r map[string]any) bool { r["state"] = "included"; return true })
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred())
-}, Entry("wrong selected directory", "selected", "directory"), Entry("wrong selected ZIP", "selected", "zip"), Entry("wrong excluded tuple", "outside", "directory"), Entry("wrong purged tuple", "purged", "directory"), Entry("unknown tuple", "unknown", "directory"), Entry("exact selected unresolved page", "matching", "directory"), Entry("exact excluded tuple", "matching_outside", "directory"), Entry("exact purged tuple", "matching_purged", "directory"), Label("persistence"))
+}, Entry("wrong selected directory", "selected", "directory"), Entry("wrong selected ZIP", "selected", "zip"), Entry("wrong excluded tuple", "outside", "directory"), Entry("wrong purged tuple", "purged", "directory"), Entry("unknown tuple", "unknown", "directory"), Entry("exact selected unresolved page", "matching", "directory"), Entry("exact excluded tuple", "matching_outside", "directory"), Entry("exact purged tuple", "matching_purged", "directory"), Label("integration"))
 
 func cr3AddNoteDependency(destination, version, page string, target ...string) {
 	GinkgoHelper()
@@ -258,7 +258,7 @@ func cr3MaterializeReferences(f *fixture, version string) {
 	}
 }
 
-var _ = It("CR3 G5 forward selected Note pages use their target version root", Label("persistence"), func() {
+var _ = It("CR3 G5 forward selected Note pages use their target version root", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	first := f.version
 	page := "hello.html"

@@ -94,7 +94,7 @@ def test_exact_go_toolchain_reports_missing_path_go(tmp_path, monkeypatch):
         r.select_go_toolchain('1.27.1')
 
 
-@pytest.mark.parametrize('stage', ['prepare', 'unit', 'integration', 'persistence', 'e2e'])
+@pytest.mark.parametrize('stage', ['prepare', 'unit', 'integration', 'e2e'])
 def test_exact_go_toolchain_reaches_every_leaf_and_nested_child(tmp_path, monkeypatch, stage):
     import json
     from tests import run_checks as r
@@ -130,7 +130,7 @@ def test_exact_go_toolchain_reaches_every_leaf_and_nested_child(tmp_path, monkey
     assert r.main() == 0
     expected = {'prepare': ['prepare'], 'unit': ['go-unit', 'pytest-unit'],
                 'integration': ['go-integration', 'pytest-integration'],
-                'persistence': ['go-persistence'], 'e2e': ['pytest-e2e']}
+                'e2e': ['pytest-e2e']}
     assert calls == expected[stage]
     selected = json.loads((work / stage / 'environment.json').read_text())['go_toolchain']
     assert selected['version'] == 'go1.27.1' and selected['origin'] == 'module-cache'
@@ -139,7 +139,7 @@ def test_exact_go_toolchain_reaches_every_leaf_and_nested_child(tmp_path, monkey
     assert 1 <= env_doc['parallel_workers'] <= 4
     assert env_doc['port_band_offset'] == 0
 
-STAGES = ["prepare", "unit", "integration", "persistence", "e2e"]
+STAGES = ["prepare", "unit", "integration", "e2e"]
 
 
 @pytest.mark.parametrize("failure", [None, *STAGES])
@@ -215,7 +215,7 @@ def test_make_selects_local_test_python_and_preserves_explicit_override(tmp_path
     assert (tmp_path / (tmp_path / "selected").read_text()).resolve() == (explicit if override else selected)
 
 
-@pytest.mark.parametrize('target,stages', [('test', STAGES), ('test-e2e', STAGES[-2:])])
+@pytest.mark.parametrize('target,stages', [('test', STAGES), ('test-e2e', STAGES[-1:])])
 @pytest.mark.parametrize('mode', ['pass', 'ordinary', 'raw-code', 'fatal', 'cancel'])
 def test_keep_going_serial_once_and_leaf_control_results(tmp_path, target, stages, mode):
     root = Path(__file__).resolve().parents[2]
@@ -275,6 +275,9 @@ def test_prepare_keeps_all_independent_syntax_digests_and_builds_without_rewrite
         if args[:2]==['go','build'] and env['GOOS']=='darwin' and env['GOARCH']=='arm64':raise r.CheckFailure('first cross-build failed')
     monkeypatch.setattr(r,'command',command)
     monkeypatch.setattr(r,'validate_layers',lambda:None)
+    monkeypatch.setattr(r,'validate_ginkgo_dry_run',lambda work, env: None)
+    monkeypatch.setattr(r,'validate_unit_db_isolation',lambda work, env: None)
+    monkeypatch.setattr(r,'validate_upper_layer_deps',lambda work, env: None)
     work=tmp_path/'work';work.mkdir()
     before=source.read_bytes()
     with pytest.raises(r.CheckFailure):r.prepare(work,{},True)
@@ -509,19 +512,19 @@ directory = next((x.split('=', 1)[1] for x in args if x.startswith('--output-dir
 report = pathlib.Path(directory) / name.lstrip('/')
 report.parent.mkdir(parents=True, exist_ok=True)
 report.write_text(json.dumps([{'SuitePath': SUITE, 'SuiteSucceeded': True,
-    'SpecReports': [{'State': 'passed', 'LeafNodeLabels': ['persistence']}]}]))
+    'SpecReports': [{'State': 'passed', 'LeafNodeLabels': ['integration']}]}]))
 '''.replace('OBSERVED', repr(str(observed))).replace('SUITE', repr(str(suite))))
     fake.chmod(0o700)
     monkeypatch.setattr(r, 'ROOT', root)
     monkeypatch.setattr(r, 'go_packages', lambda _: ['./fixture'])
     env = os.environ | {'PATH': str(binary) + os.pathsep + os.environ['PATH']}
-    r.go_suite('persistence', work, env)
+    r.go_suite('integration', work, env)
     args = json.loads(observed.read_text())
     assert f'--output-dir={work}' in args
-    assert '--json-report=go-persistence.json' in args
-    assert (work / 'go-persistence.json').is_file()
-    assert not any(suite.rglob('go-persistence.json'))
-    status = json.loads((work / 'go-persistence.status.json').read_text())
+    assert '--json-report=go-integration.json' in args
+    assert (work / 'go-integration.json').is_file()
+    assert not any(suite.rglob('go-integration.json'))
+    status = json.loads((work / 'go-integration.status.json').read_text())
     assert status['exit_code'] == 0 and not status['timed_out']
 
 
@@ -531,7 +534,7 @@ def test_ginkgo_report_requires_every_requested_suite_and_keeps_primary_failure(
     import json
     def passed(path):
         return {'SuitePath': path, 'SuiteSucceeded': True,
-                'SpecReports': [{'State': 'passed', 'LeafNodeLabels': ['persistence']}]}
+                'SpecReports': [{'State': 'passed', 'LeafNodeLabels': ['integration']}]}
     reports = [passed('./prefix'), passed(str(r.ROOT / 'sqlite')), passed('./later')]
     if fault == 'missing-primary':
         reports.pop(1)
@@ -555,10 +558,10 @@ def test_ginkgo_report_requires_every_requested_suite_and_keeps_primary_failure(
             raise r.CheckFailure('go exit 1')
     monkeypatch.setattr(r, 'command', command)
     if fault == 'complete':
-        r.go_suite('persistence', tmp_path, {})
+        r.go_suite('integration', tmp_path, {})
         return
     with pytest.raises(r.CheckFailure) as caught:
-        r.go_suite('persistence', tmp_path, {})
+        r.go_suite('integration', tmp_path, {})
     message = str(caught.value)
     expected = {'missing-primary': 'Missing suite report: ./sqlite',
                 'failed-primary': 'SuiteSucceeded=false', 'duplicate': 'Duplicate suite report:',
@@ -577,19 +580,19 @@ def test_ginkgo_timeout_keeps_failed_and_unrun_suite_reasons_and_continues(tmp_p
     reports = [
         {"SuitePath": "./source", "SuiteSucceeded": False,
          "SpecialSuiteFailureReasons": ["Suite Timeout Elapsed"],
-         "SpecReports": [{"State": "timedout", "LeafNodeLabels": ["persistence"]}]},
+         "SpecReports": [{"State": "timedout", "LeafNodeLabels": ["integration"]}]},
         {"SuitePath": "./ai-workflows", "SuiteSucceeded": False,
          "SpecialSuiteFailureReasons": ["Suite did not run because the timeout elapsed"],
          "SpecReports": None},
     ]
     monkeypatch.setattr(r, "go_packages", lambda _: ["./source", "./ai-workflows"])
     def command(*args, **kwargs):
-        (tmp_path / "go-persistence.json").write_text(json.dumps(reports))
+        (tmp_path / "go-integration.json").write_text(json.dumps(reports))
         raise r.CheckFailure("Required command failed: go (exit 1, timeout False)")
     monkeypatch.setattr(r, "command", command)
     checks = r.Checks(tmp_path, True)
     later = []
-    checks.run("go-persistence", lambda: r.go_suite("persistence", tmp_path, {}, True))
+    checks.run("go-integration", lambda: r.go_suite("integration", tmp_path, {}, True))
     checks.run("later", lambda: later.append("ran"))
     assert later == ["ran"] and len(checks.failures) == 1
     message = checks.failures[0]["error"]
@@ -607,7 +610,11 @@ def test_malformed_manifest_retains_independent_prepare_remainder(tmp_path,monke
     (tmp_path/'tests/contracts/manifest.json').write_text(manifest)
     calls=[]
     def command(args,log,env,**kwargs):calls.append(args);log.write_text('')
-    monkeypatch.setattr(r,'command',command);monkeypatch.setattr(r,'validate_layers',lambda:None)
+    monkeypatch.setattr(r,'command',command)
+    monkeypatch.setattr(r,'validate_layers',lambda:None)
+    monkeypatch.setattr(r,'validate_ginkgo_dry_run',lambda work, env: None)
+    monkeypatch.setattr(r,'validate_unit_db_isolation',lambda work, env: None)
+    monkeypatch.setattr(r,'validate_upper_layer_deps',lambda work, env: None)
     work=tmp_path/'work';work.mkdir()
     with pytest.raises(r.CheckFailure):r.prepare(work,{},True)
     assert len([args for args in calls if args[:2]==['go','build']])==4
@@ -889,7 +896,8 @@ def test_unreaped_fatal_cleanup_keeps_unknown_raw_child_status(tmp_path, monkeyp
 
 @pytest.mark.parametrize("case", [
     "approved", "ordinary", "other_path", "missing_tag", "wrong_tag",
-    "combined_tag", "wrong_entrypoint", "missing_entrypoint", "extra_entrypoint", "unlabelled_scenario",
+    "combined_tag", "wrong_entrypoint", "missing_entrypoint", "extra_entrypoint",
+    "unlabelled_scenario", "persistence_label",
 ])
 def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypatch, case):
     from tests import run_checks as r
@@ -901,7 +909,7 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
     regular.parent.mkdir()
     regular.write_text("package regular\n" + "".join(
         f'var _ = It("{layer}", Label("{layer}"), func() {{}})\n'
-        for layer in ("unit", "integration", "persistence")))
+        for layer in ("unit", "integration")))
     relative = "cmd/haeryong/controlled_ui_launcher_test.go"
     tag = "//go:build haeryong_controlled_ui\n\n"
     entrypoints = ["TestTask06ControlledUILauncher", "TestTask09BudgetControlledUILauncher"]
@@ -924,6 +932,8 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
         entrypoints.append("TestOther")
     elif case == "unlabelled_scenario":
         extra = '\nvar _ = It("missing layer", func() {})\n'
+    elif case == "persistence_label":
+        regular.write_text('package regular\nvar _ = It("old", Label("persistence"), func() {})\n')
     selected = root / relative
     selected.parent.mkdir(parents=True, exist_ok=True)
     declarations = "".join(f"func {name}(t *testing.T) {{\n}}\n" for name in entrypoints)
@@ -1187,3 +1197,433 @@ def test_ginkgo_procs_null_container_label_entries_are_accepted_while_non_list_r
     monkeypatch.setattr(r, "command", lambda args, log, env, **k: (tmp_path / "go-unit.json").write_text(json.dumps(invalid_report)))
     with pytest.raises(r.CheckFailure, match="Required Go container labels are malformed"):
         r.go_suite("unit", tmp_path, {})
+
+
+def _real_go_env():
+    import re
+    from tests import run_checks as r
+
+    repo_root = Path(__file__).resolve().parents[2]
+    required = re.search(r"^go (\S+)$", (repo_root / "go.mod").read_text(), re.M)[1]
+    selected = r.select_go_toolchain(required)
+    env = os.environ | {
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off",
+        "GOFLAGS": "-mod=readonly",
+        "GOROOT": selected["goroot"],
+        "PATH": str(Path(selected["go"]).parent) + os.pathsep + os.environ.get("PATH", ""),
+    }
+    return repo_root, env
+
+
+def _copy_go_mod(repo_root, fixture_root):
+    for name in ("go.mod", "go.sum"):
+        (fixture_root / name).write_bytes((repo_root / name).read_bytes())
+
+
+@pytest.mark.parametrize("case,expected_error", [
+    ("valid", None),
+    ("valid_multiline_label", None),
+    ("leaf_persistence", "forbidden persistence label"),
+    ("container_persistence", "forbidden persistence label"),
+    ("unlabeled", "unlabeled spec"),
+    ("mixed_unit_integration", "invalid or mixed layer labels"),
+    ("mixed_layer_manual", "invalid or mixed layer labels"),
+    ("unknown_label", "invalid or mixed layer labels"),
+    ("const_label_selection_drift", "missed dry-run package"),
+])
+def test_guard1_ginkgo_dry_run_enforces_strict_label_set(tmp_path, case, expected_error):
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    pkg = fixture / "internal/sample"
+    pkg.mkdir(parents=True)
+    _copy_go_mod(repo_root, fixture)
+    (pkg / "suite_test.go").write_text(
+        'package sample\n'
+        'import (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "sample") }\n'
+    )
+    bodies = {
+        "valid": (
+            'var _ = It("u", Label("unit"), func() {})\n'
+            'var _ = It("i", Label("integration"), func() {})\n'
+            'var _ = Describe("c", Label("integration"), func() { It("nested", func() {}) })\n'
+            'var _ = Describe("mr", Label("manual_references"), func() { It("ref", func() {}) })\n'
+            'var _ = Describe("ms", Label("manual_sc19"), func() { It("sc", func() {}) })\n'
+        ),
+        "valid_multiline_label": (
+            'var _ = Describe("multi", Label(\n\t"unit",\n), func() { It("child", func() {}) })\n'
+        ),
+        "leaf_persistence": 'var _ = It("old", Label("persistence"), func() {})\n',
+        "container_persistence": 'var _ = Describe("old container", Label("persistence"), func() { It("child", func() {}) })\n',
+        "unlabeled": 'var _ = It("missing", func() {})\n',
+        "mixed_unit_integration": 'var _ = Describe("u", Label("unit"), func() { It("i", Label("integration"), func() {}) })\n',
+        "mixed_layer_manual": 'var _ = Describe("i", Label("integration"), func() { It("m", Label("manual_sc19"), func() {}) })\n',
+        "unknown_label": 'var _ = It("x", Label("custom"), func() {})\n',
+        "const_label_selection_drift": (
+            'const dynLayer = "unit"\n'
+            'var _ = It("dyn", Label(dynLayer), func() {})\n'
+        ),
+    }
+    (pkg / "cases_test.go").write_text(
+        'package sample\nimport . "github.com/onsi/ginkgo/v2"\n' + bodies[case]
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    if expected_error is None:
+        r.validate_ginkgo_dry_run(work, env, root=fixture)
+    else:
+        with pytest.raises(r.CheckFailure, match=expected_error):
+            r.validate_ginkgo_dry_run(work, env, root=fixture)
+
+
+def _write_guard2_baseline(fixture):
+    files = {
+        "go.mod": "module haeryong.local/haeryong\n\ngo 1.26.2\n",
+        "cmd/haeryong/main.go": (
+            'package main\n'
+            'import _ "haeryong.local/haeryong/internal/adapters/sqlite"\n'
+            'func parse() {}\nfunc run() {}\nfunc execute() {}\n'
+        ),
+        "cmd/haeryong/db_helpers_test.go": (
+            'package main\n'
+            'import _ "haeryong.local/haeryong/internal/adapters/sqlite"\n'
+            'var TestStore = 1\n'
+            'func openTestDB() {}\n'
+        ),
+        "cmd/haeryong/subprocess_helpers_test.go": (
+            'package main\n'
+            'func cliWithStderr() { _ = testBinary }\n'
+            'var invoke = cliWithStderr\n'
+            'type cmdRunner struct{}\n'
+            'func (*cmdRunner) exec() { cliWithStderr() }\n'
+            'var pkgRunner cmdRunner\n'
+            'func selection() int { return 1 }\n'
+        ),
+        "cmd/haeryong/integration_ok_test.go": (
+            'package main\n'
+            'import (\n\t. "github.com/onsi/ginkgo/v2"\n\tsqlite "haeryong.local/haeryong/internal/adapters/sqlite"\n)\n'
+            'var _ = It("int ok", Label("integration"), func() { _ = sqlite.New(); openTestDB(); run(); cli() })\n'
+        ),
+        "cmd/haeryong/clean_unit_test.go": (
+            'package main\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("pure", Label("unit"), func() { parse(); _ = selection(); openTestDB := 1; _ = openTestDB })\n'
+        ),
+        "cmd/haeryong/context_refs_test.go": (
+            'package main\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n'
+            'var _ = It("T-014-05-04 daemon entry clears context without inheriting attribution in a helper", Label("unit"), func() { run() })\n'
+            'var _ = It("T-014-05-03 C2 invalid request-file refs exit 2 before creating pending or lock files", Label("unit"), func() { run() })\n'
+        ),
+        "cmd/haeryong/doctor_unit_test.go": (
+            'package main\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", Label("unit"), func() { cli() })\n'
+        ),
+        "internal/adapters/sqlite/db_test.go": (
+            'package sqlite\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'func sqliteHelper() { Open() }\n'
+            'var _ = It("db", Label("integration"), func() { sqliteHelper() })\n'
+        ),
+        "internal/adapters/sqlite/cockpit_error_audit_test.go": (
+            'package sqlite\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("audit", Label("unit"), func() { _ = 1 })\n'
+        ),
+        "internal/adapters/foundation/store_test.go": (
+            'package foundation\n'
+            'import _ "modernc.org/sqlite"\n'
+            'func foundationHelper() {}\n'
+        ),
+        "internal/adapters/foundation/copy_context_refs_test.go": (
+            'package foundation\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("verify", Label("unit"), func() { _ = VerifyExport() })\n'
+        ),
+        "internal/adapters/localcontrol/db_test.go": (
+            'package localcontrol\n'
+            'import _ "haeryong.local/haeryong/internal/adapters/foundation"\n'
+            'func lcDBHelper() {}\n'
+        ),
+        "internal/adapters/localcontrol/cockpit_error_audit_test.go": (
+            'package localcontrol\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("audit", Label("unit"), func() { _ = 1 })\n'
+        ),
+    }
+    for rel, content in files.items():
+        path = fixture / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+
+@pytest.mark.parametrize("case,rel_path,content,expected", [
+    ("baseline_clean", None, None, None),
+    ("direct_modernc_import", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\t_ "modernc.org/sqlite"\n)\nvar _ = It("bad", Label("unit"), func() {})\n',
+     "Rule 2a"),
+    ("direct_sqlite_import", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsq "haeryong.local/haeryong/internal/adapters/sqlite"\n)\nvar _ = Describe("bad", Label("unit"), func() { It("c", func() { _ = sq.New() }) })\n',
+     "Rule 2a"),
+    ("direct_foundation_import", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tfd "haeryong.local/haeryong/internal/adapters/foundation"\n)\nvar _ = It("bad", Label("unit"), func() { _ = fd.New() })\n',
+     "Rule 2a"),
+    ("helper_symbol_cmd", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { openTestDB() })\n',
+     "Rule 2b"),
+    ("helper_symbol_sqlite", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { sqliteHelper() })\n',
+     "Rule 2b"),
+    ("helper_symbol_foundation", "internal/adapters/foundation/bad_unit_test.go",
+     'package foundation\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { foundationHelper() })\n',
+     "Rule 2b"),
+    ("helper_symbol_localcontrol", "internal/adapters/localcontrol/bad_unit_test.go",
+     'package localcontrol\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { lcDBHelper() })\n',
+     "Rule 2b"),
+    ("cmd_run_outside_allowlist", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { run() })\n',
+     "Rule 2c"),
+    ("cmd_run_in_context_refs_wrong_title", "cmd/haeryong/context_refs_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("non-allowlisted title", Label("unit"), func() { run() })\n',
+     "Rule 2c"),
+    ("cmd_cli_in_context_refs_run_only_title", "cmd/haeryong/context_refs_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { cli() })\n',
+     "Rule 2c"),
+    ("cmd_run_in_doctor_unit_cli_only_title", "cmd/haeryong/doctor_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", Label("unit"), func() { run() })\n',
+     "Rule 2c"),
+    ("cmd_execute", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { execute() })\n',
+     "Rule 2c"),
+    ("cmd_aliased_service_openwriter", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsvc "haeryong.local/haeryong/internal/application/service"\n)\nvar _ = It("bad", Label("unit"), func() { _ = svc.OpenWriter() })\n',
+     "Rule 2c"),
+    ("cmd_cli", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { cli() })\n',
+     "Rule 2c"),
+    ("cmd_initProfile", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { initProfile() })\n',
+     "Rule 2c"),
+    ("cmd_testBinary", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { _ = testBinary })\n',
+     "Rule 2c"),
+    ("cmd_cliTimeout", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { cliTimeout() })\n',
+     "Rule 2c"),
+    ("cmd_startDaemon", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { startDaemon() })\n',
+     "Rule 2c"),
+    ("cmd_subprocess_wrapper_cliWithStderr", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { cliWithStderr() })\n',
+     "Rule 2b"),
+    ("cmd_var_alias_invoke", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { invoke() })\n',
+     "Rule 2b"),
+    ("cmd_receiver_method_wrapper", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { var r cmdRunner; r.exec() })\n',
+     "Rule 2b"),
+    ("cmd_zero_value_pkg_receiver_var", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { pkgRunner.exec() })\n',
+     "Rule 2b"),
+    ("cmd_duplicate_allowlist_title", "cmd/haeryong/context_refs_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\n'
+     'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n'
+     'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n',
+     "duplicate allowlisted spec title"),
+    ("helper_var_TestStore", "cmd/haeryong/bad_unit_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { _ = TestStore })\n',
+     "Rule 2b"),
+    ("non_literal_label_var", "internal/domain/bad_test.go",
+     'package domain\nimport . "github.com/onsi/ginkgo/v2"\nconst layer = "unit"\nvar _ = It("bad", Label(layer), func() {})\n',
+     "must be a string literal"),
+    ("build_tagged_container_persistence", "internal/adapters/sqlite/provider_replay_bad_test.go",
+     '//go:build haeryong_provider_replay\n\npackage sqlite\nimport . "github.com/onsi/ginkgo/v2"\n'
+     'var _ = Describe("replay", Label("persistence"), func() { It("case", func() {}) })\n',
+     "forbidden retired Label"),
+    ("sqlite_unqualified_Open", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { Open() })\n',
+     "Rule 2c"),
+    ("sqlite_unqualified_New", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { New() })\n',
+     "Rule 2c"),
+    ("sqlite_parenthesized_New", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { (New)() })\n',
+     "Rule 2c"),
+    ("sqlite_func_value_New", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { fn := New; fn() })\n',
+     "Rule 2c"),
+    ("foundation_unqualified_Initialize", "internal/adapters/foundation/bad_unit_test.go",
+     'package foundation\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { Initialize() })\n',
+     "Rule 2c"),
+])
+def test_guard2_ast_unit_db_isolation(tmp_path, case, rel_path, content, expected):
+    from tests import run_checks as r
+
+    _, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    _write_guard2_baseline(fixture)
+    if rel_path is not None:
+        target = fixture / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    work = tmp_path / "work"
+    work.mkdir()
+    if expected is None:
+        r.validate_unit_db_isolation(work, env, root=fixture)
+    else:
+        with pytest.raises(r.CheckFailure, match=expected):
+            r.validate_unit_db_isolation(work, env, root=fixture)
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("clean_with_fixture_exception", None),
+    ("app_sqlite", "internal/adapters/sqlite"),
+    ("app_foundation", "internal/adapters/foundation"),
+    ("http_sqlite", "internal/adapters/sqlite"),
+    ("http_modernc", "modernc.org/sqlite"),
+    ("http_fixture_sibling_dot_suffix", "modernc.org/sqlite"),
+])
+def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    _copy_go_mod(repo_root, fixture)
+    files = {
+        "internal/adapters/sqlite/sqlite.go": "package sqlite\nfunc Stub() {}\n",
+        "internal/adapters/foundation/foundation.go": "package foundation\nfunc Stub() {}\n",
+        "internal/adapters/http/auth/browser/cmd/fixture/main.go": (
+            'package main\n'
+            'import (\n\t"haeryong.local/haeryong/internal/adapters/foundation"\n\t"haeryong.local/haeryong/internal/adapters/sqlite"\n)\n'
+            'func main() { sqlite.Stub(); foundation.Stub() }\n'
+        ),
+        "internal/application/demo/demo.go": "package demo\nfunc Value() int { return 1 }\n",
+        "internal/application/demo/demo_test.go": "package demo\nimport \"testing\"\nfunc TestOk(t *testing.T) { _ = Value() }\n",
+        "internal/adapters/http/demo/demo.go": "package demo\nfunc Value() int { return 1 }\n",
+        "internal/adapters/http/demo/demo_test.go": "package demo\nimport \"testing\"\nfunc TestOk(t *testing.T) { _ = Value() }\n",
+    }
+    if case == "app_sqlite":
+        files["internal/application/demo/demo_test.go"] = (
+            'package demo\nimport (\n\t"testing"\n\t"haeryong.local/haeryong/internal/adapters/sqlite"\n)\n'
+            'func TestBad(t *testing.T) { sqlite.Stub() }\n'
+        )
+    elif case == "app_foundation":
+        files["internal/application/demo/demo_test.go"] = (
+            'package demo\nimport (\n\t"testing"\n\t"haeryong.local/haeryong/internal/adapters/foundation"\n)\n'
+            'func TestBad(t *testing.T) { foundation.Stub() }\n'
+        )
+    elif case == "http_sqlite":
+        files["internal/adapters/http/demo/demo_test.go"] = (
+            'package demo\nimport (\n\t"testing"\n\t"haeryong.local/haeryong/internal/adapters/sqlite"\n)\n'
+            'func TestBad(t *testing.T) { sqlite.Stub() }\n'
+        )
+    elif case == "http_modernc":
+        files["internal/adapters/http/demo/demo_test.go"] = (
+            'package demo\nimport (\n\t"testing"\n\t_ "modernc.org/sqlite"\n)\n'
+            'func TestBad(t *testing.T) {}\n'
+        )
+    elif case == "http_fixture_sibling_dot_suffix":
+        files["internal/adapters/http/auth/browser/cmd/fixture.extra/main.go"] = (
+            'package main\nimport _ "modernc.org/sqlite"\nfunc main() {}\n'
+        )
+    for rel, text in files.items():
+        path = fixture / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    work = tmp_path / "work"
+    work.mkdir()
+    if expected is None:
+        r.validate_upper_layer_deps(work, env, root=fixture)
+    else:
+        with pytest.raises(r.CheckFailure, match=expected):
+            r.validate_upper_layer_deps(work, env, root=fixture)
+
+
+def test_guard1_rejects_build_tag_only_unit_package_selection_mismatch(tmp_path):
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    _copy_go_mod(repo_root, fixture)
+    active = fixture / "internal/active"
+    active.mkdir(parents=True)
+    (active / "suite_test.go").write_text(
+        'package active\nimport (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "active") }\n'
+    )
+    (active / "cases_test.go").write_text(
+        'package active\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("ok", Label("unit"), func() {})\n'
+    )
+    tagged_only = fixture / "internal/taggedonly"
+    tagged_only.mkdir(parents=True)
+    (tagged_only / "ignored_test.go").write_text(
+        '//go:build ignore\n\npackage taggedonly\nimport . "github.com/onsi/ginkgo/v2"\n'
+        'var _ = It("other os", Label("unit"), func() {})\n'
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(r.CheckFailure, match="selected package\\(s\\) with zero dry-run unit specs"):
+        r.validate_ginkgo_dry_run(work, env, root=fixture)
+
+
+def test_guard2_dryrun_catches_cross_file_shared_unit_label(tmp_path):
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    pkg = fixture / "cmd/haeryong"
+    pkg.mkdir(parents=True)
+    _copy_go_mod(repo_root, fixture)
+    (pkg / "suite_test.go").write_text(
+        'package main\nimport (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+        'func initProfile() {}\n'
+        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "cmd") }\n'
+    )
+    (pkg / "shared_label_test.go").write_text(
+        'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar unitLayer = Label("unit")\n'
+    )
+    (pkg / "sneaky_test.go").write_text(
+        'package main\nimport . "github.com/onsi/ginkgo/v2"\n'
+        'var _ = Describe("shared", unitLayer, func() { It("opens db", func() { initProfile() }) })\n'
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    r.validate_ginkgo_dry_run(work, env, root=fixture)
+    with pytest.raises(r.CheckFailure, match="Rule 2c"):
+        r.validate_unit_db_isolation(work, env, root=fixture)
+
+
+def test_guard2_dryrun_catches_loop_generated_duplicate_allowlist_spec(tmp_path):
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    pkg = fixture / "cmd/haeryong"
+    pkg.mkdir(parents=True)
+    _copy_go_mod(repo_root, fixture)
+    (pkg / "suite_test.go").write_text(
+        'package main\nimport (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+        'func run() {}\n'
+        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "cmd") }\n'
+    )
+    (pkg / "context_refs_test.go").write_text(
+        'package main\nimport . "github.com/onsi/ginkgo/v2"\n'
+        'var _ = Describe("loop", func() {\n'
+        '\tfor range 2 {\n'
+        '\t\tIt("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n'
+        '\t}\n'
+        '})\n'
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    r.validate_ginkgo_dry_run(work, env, root=fixture)
+    with pytest.raises(r.CheckFailure, match="duplicate runtime allowlisted spec registration"):
+        r.validate_unit_db_isolation(work, env, root=fixture)

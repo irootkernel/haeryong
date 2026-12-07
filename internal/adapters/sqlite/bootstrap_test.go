@@ -69,7 +69,7 @@ func openStore(t GinkgoTInterface, writer *service.LockedProfile, fault Fault) *
 	return s
 }
 
-var _ = It("TestBootstrapReopenIdentityAndSettings", Label("persistence"), func() {
+var _ = It("TestBootstrapReopenIdentityAndSettings", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -89,7 +89,7 @@ var _ = It("TestBootstrapReopenIdentityAndSettings", Label("persistence"), func(
 	Expect(err != nil || h.Library != again.Library).To(BeFalse(), func() string { return fmt.Sprintf("restart changed identity/epochs: %v %+v", err, again) })
 
 })
-var _ = It("TestBootstrapFaultsReuseOrRollback", Label("persistence"), func() {
+var _ = It("TestBootstrapFaultsReuseOrRollback", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []Boundary{BeforeMigrationCommit, BeforeStorageDirectorySync} {
@@ -140,7 +140,7 @@ func readDB(t GinkgoTInterface, p service.Profile) *sql.DB {
 	return db
 }
 
-var _ = It("TestReadyStorageLossNeverCreatesSubstitute", Label("persistence"), func() {
+var _ = It("TestReadyStorageLossNeverCreatesSubstitute", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, damage := range []string{"missing", "zero", "corrupt", "foreign", "newer", "partial", "checksum"} {
@@ -235,7 +235,7 @@ func (e *endpointFixture) Start(_ context.Context, _ service.Profile, id service
 func (e *endpointFixture) Close(context.Context) error { return nil }
 func (e *endpointFixture) Done() <-chan error          { return e.done }
 
-var _ = It("TestReadyMarkerFaultAndLegacyUpgrade", Label("persistence"), func() {
+var _ = It("TestReadyMarkerFaultAndLegacyUpgrade", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []string{"profile_file_sync", "profile_rename", "profile_directory_sync"} {
@@ -310,7 +310,7 @@ var _ = It("TestReadyMarkerFaultAndLegacyUpgrade", Label("persistence"), func() 
 		}()
 	}
 })
-var _ = It("TestMigrationRecoverySnapshotRetainedOnFailure", Label("persistence"), func() {
+var _ = It("TestMigrationRecoverySnapshotRetainedOnFailure", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -400,7 +400,7 @@ var _ = It("TestMigrationRecoverySnapshotRetainedOnFailure", Label("persistence"
 	Expect(err != nil || h.Library.SchemaRevision != SchemaRevision || !strings.HasPrefix(h.Library.ID, p.LibraryID)).To(BeFalse(), func() string { return fmt.Sprintf("migration retry: %v %+v", err, h) })
 
 })
-var _ = It("TestPendingUnknownStorageFailsWithoutNewDatabase", Label("persistence"), func() {
+var _ = It("TestPendingUnknownStorageFailsWithoutNewDatabase", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)

@@ -39,7 +39,7 @@ func fixtureGit(root string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-var _ = It("SCAP05 actual Git current resolves once to full immutable revision while pinned and metadata diff remain exact after branch motion/offline", Label("persistence"), func() {
+var _ = It("SCAP05 actual Git current resolves once to full immutable revision while pinned and metadata diff remain exact after branch motion/offline", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	fixtureGit(root, "init", "--initial-branch=selected")
 	Expect(os.WriteFile(filepath.Join(root, "file"), []byte("old\x00bytes\r\n"), 0600)).To(Succeed())
@@ -95,7 +95,7 @@ var _ = It("SCAP05 actual Git current resolves once to full immutable revision w
 	Expect(v["target_set_id"]).To(BeNil())
 })
 
-var _ = It("SCAP06 reference-only rereads exact approved bytes without incidental retention and revocation fences the actual consumer", Label("persistence"), func() {
+var _ = It("SCAP06 reference-only rereads exact approved bytes without incidental retention and revocation fences the actual consumer", Label("integration"), func() {
 	f, root, id := managedFixture("reference_only")
 	body := []byte("arbitrary file bytes\x00\xff")
 	Expect(os.WriteFile(filepath.Join(root, "file"), body, 0600)).To(Succeed())
@@ -129,7 +129,7 @@ var _ = It("SCAP06 reference-only rereads exact approved bytes without incidenta
 	Expect(e).NotTo(Succeed())
 })
 
-var _ = It("SCAP08 scoped capture views/reads/diffs and saved receipts hide foreign project/version and revoked source existence", Label("persistence"), func() {
+var _ = It("SCAP08 scoped capture views/reads/diffs and saved receipts hide foreign project/version and revoked source existence", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
 	mapping, _ := json.Marshal(domain.ManagedSourceMapping{SourceID: id, Kind: "files", RootPath: root, RetentionMode: "selected_snapshot", ProviderIDs: []string{}})
@@ -165,7 +165,7 @@ var _ = It("SCAP08 scoped capture views/reads/diffs and saved receipts hide fore
 	Expect(e).To(MatchError(domain.ErrNotFound))
 })
 
-var _ = It("SCAP09 coherent source-specific backup omits only reference-only temporary bytes while independent snapshot ownership and exact history survive", Label("persistence"), func() {
+var _ = It("SCAP09 coherent source-specific backup omits only reference-only temporary bytes while independent snapshot ownership and exact history survive", Label("integration"), func() {
 	for _, independent := range []bool{false, true} {
 		f, root, id := managedFixture("reference_only")
 		body := []byte("selected temporary input")
@@ -215,7 +215,7 @@ func (r *movingCaptureGit) ReadBlob(ctx context.Context, root, revision, path st
 	return stream, nil
 }
 
-var _ = It("SCAP14 branch movement between actual selected Git reads cannot retarget one capture and historical intent never forces current", Label("persistence"), func() {
+var _ = It("SCAP14 branch movement between actual selected Git reads cannot retarget one capture and historical intent never forces current", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	fixtureGit(root, "init", "--initial-branch=selected")
 	for _, name := range []string{"one", "two"} {
@@ -304,7 +304,7 @@ func (f *policyCaptureFiles) Open(ctx context.Context, root, path string) (io.Re
 	return r, e
 }
 
-var _ = It("SCAP17 policy revocation during detached first read prevents later managed reads and preserves the original unconsumed denominator", Label("persistence"), func() {
+var _ = It("SCAP17 policy revocation during detached first read prevents later managed reads and preserves the original unconsumed denominator", Label("integration"), func() {
 	f, root, id := managedFixture("reference_only")
 	for _, path := range []string{"one", "two"} {
 		Expect(os.WriteFile(filepath.Join(root, path), []byte(path), 0600)).To(Succeed())
@@ -339,7 +339,7 @@ var _ = It("SCAP17 policy revocation during detached first read prevents later m
 	}
 })
 
-var _ = It("SCAP18 a later matched posthoc check never reconstructs unobserved attempt inputs or authorizes legacy hash-only managed submission", Label("persistence"), func() {
+var _ = It("SCAP18 a later matched posthoc check never reconstructs unobserved attempt inputs or authorizes legacy hash-only managed submission", Label("integration"), func() {
 	f := newVerificationFixture(GinkgoT())
 	body := "later exact target bytes\n"
 	f.reader.blobs[gitRevision+"\x00f.txt"] = body
@@ -422,7 +422,7 @@ var _ = It("SCAP18 a later matched posthoc check never reconstructs unobserved a
 	Expect(j.Error).To(Equal("authority_reconciliation_required"))
 })
 
-var _ = It("SCAP22 captured read and exact-byte diff inventories paginate without rereading offline sources or losing selected units", Label("persistence"), func() {
+var _ = It("SCAP22 captured read and exact-byte diff inventories paginate without rereading offline sources or losing selected units", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	paths := []string{}
 	for n := 0; n < 67; n++ {
@@ -478,7 +478,7 @@ func (b *countedCaptureBytes) Read(ctx context.Context, o domain.Object, p domai
 	return b.CaptureBytes.Read(ctx, o, p, consume)
 }
 
-var _ = It("SCAP23 a pinned retained read cannot cross projects under a reused source ID/path and a broader provider disclosure choice", Label("persistence"), func() {
+var _ = It("SCAP23 a pinned retained read cannot cross projects under a reused source ID/path and a broader provider disclosure choice", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "file"), []byte("project A source; never disclosed to codex"), 0600)).To(Succeed())
 	mapping := domain.ManagedSourceMapping{SourceID: id, Kind: "files", RootPath: root, RetentionMode: "selected_snapshot", ProviderIDs: []string{}}

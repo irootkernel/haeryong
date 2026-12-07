@@ -28,7 +28,7 @@ func (b managementObjectBytes) Read(c context.Context, o domain.Object, _ domain
 	return b.objects.VerifiedRead(c, contentstore.Object{Hash: o.Hash, Size: o.Size}, consume)
 }
 
-var _ = DescribeTable("T00804 guarded production maintenance pipeline applies only effective category modes and never publishes content", Label("persistence"), func(mode string, restrict bool) {
+var _ = DescribeTable("T00804 guarded production maintenance pipeline applies only effective category modes and never publishes content", Label("integration"), func(mode string, restrict bool) {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "Task04 offline pipeline")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}

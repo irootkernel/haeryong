@@ -99,7 +99,7 @@ var _ = DescribeTable("CR3 G2 every owned physical side fences new aliases", fun
 		Expect(e).NotTo(HaveOccurred())
 		Expect(result["state"]).To(Equal("complete"))
 	}
-}, Entry("before moves", "switch_record"), Entry("old moved", "old_renamed"), Entry("incoming active", "new_renamed"), Entry("profile bound", "profile_bound"), Entry("committing", "committing"), Entry("latest completed alias", "complete"), Entry("rollback incoming active", "rollback_move_incoming"), Entry("rollback incoming saved", "rollback_incoming_moved"), Entry("rollback prior absent", "rollback_move_prior"), Entry("rollback prior active", "rollback_prior_moved"), Entry("rollback profile", "rollback_profile_restored"), Label("persistence"))
+}, Entry("before moves", "switch_record"), Entry("old moved", "old_renamed"), Entry("incoming active", "new_renamed"), Entry("profile bound", "profile_bound"), Entry("committing", "committing"), Entry("latest completed alias", "complete"), Entry("rollback incoming active", "rollback_move_incoming"), Entry("rollback incoming saved", "rollback_incoming_moved"), Entry("rollback prior absent", "rollback_move_prior"), Entry("rollback prior active", "rollback_prior_moved"), Entry("rollback profile", "rollback_profile_restored"), Label("integration"))
 
 var _ = DescribeTable("CR3 G2 terminal replay ignores later dataset collisions", func(failed bool) {
 	ctx := context.Background()
@@ -163,7 +163,7 @@ var _ = DescribeTable("CR3 G2 terminal replay ignores later dataset collisions",
 	} else {
 		Expect(e).NotTo(HaveOccurred())
 	}
-}, Entry("success", false), Entry("rolled-back failure", true), Label("persistence"))
+}, Entry("success", false), Entry("rolled-back failure", true), Label("integration"))
 
 var _ = DescribeTable("CR3 G1 admitted staging survives preview TTL with original guards", func(phase, change string) {
 	ctx := context.Background()
@@ -211,7 +211,7 @@ var _ = DescribeTable("CR3 G1 admitted staging survives preview TTL with origina
 	after, e := sqlite.CopyLibrary(ctx, filepath.Join(selection.DataDir, "storage", "library.sqlite"))
 	Expect(e).NotTo(HaveOccurred())
 	Expect(after).To(Equal(lib))
-}, Entry("staged bytes after expiry", "staged_bytes", ""), Entry("protected database after expiry", "protected_database", ""), Entry("changed input", "staged_bytes", "input"), Entry("changed destination", "staged_bytes", "state"), Entry("foreign staging journal", "staged_bytes", "journal"), Label("persistence"))
+}, Entry("staged bytes after expiry", "staged_bytes", ""), Entry("protected database after expiry", "protected_database", ""), Entry("changed input", "staged_bytes", "input"), Entry("changed destination", "staged_bytes", "state"), Entry("foreign staging journal", "staged_bytes", "journal"), Label("integration"))
 
 var _ = DescribeTable("CR3 G2 rollback incoming namespace remains owned at failed path", func(phase string) {
 	ctx := context.Background()
@@ -243,7 +243,7 @@ var _ = DescribeTable("CR3 G2 rollback incoming namespace remains owned at faile
 	Expect(os.IsNotExist(e)).To(BeTrue())
 	_, e = ApplyRestore(ctx, selection, plan.ID, config.Validate)
 	Expect(e).To(MatchError("restore_health_failed"))
-}, Entry("incoming saved", "rollback_incoming_moved"), Entry("prior restored", "rollback_prior_moved"), Entry("profile restored", "rollback_profile_restored"), Label("persistence"))
+}, Entry("incoming saved", "rollback_incoming_moved"), Entry("prior restored", "rollback_prior_moved"), Entry("profile restored", "rollback_profile_restored"), Label("integration"))
 
 var _ = DescribeTable("CR3 G2 owned role and profile identity refuse foreign adoption", func(mode string) {
 	ctx := context.Background()
@@ -283,7 +283,7 @@ var _ = DescribeTable("CR3 G2 owned role and profile identity refuse foreign ado
 	_, e = os.Stat(filepath.Join(selection.DataDir, "runtime", "restore-operation-"+fresh+".json"))
 	Expect(os.IsNotExist(e)).To(BeTrue())
 	Expect(cr3State(selection)).To(Equal(state))
-}, Entry("prior identity", "prior"), Entry("incoming identity", "incoming"), Entry("profile identity", "profile"), Label("persistence"))
+}, Entry("prior identity", "prior"), Entry("incoming identity", "incoming"), Entry("profile identity", "profile"), Label("integration"))
 
 func cr3TrialRows(data string) []string {
 	GinkgoHelper()

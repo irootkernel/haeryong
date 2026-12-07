@@ -62,7 +62,7 @@ func renamePurposeProject(f *fixture, name string) {
 	Expect(project.Name).To(Equal(name))
 }
 
-var _ = It("T011P01 import admission freezes every purpose and project name through rename replay revision restart export and protected recovery", Label("persistence"), func() {
+var _ = It("T011P01 import admission freezes every purpose and project name through rename replay revision restart export and protected recovery", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	saved := []domain.Version{}
 	for index, purpose := range []string{"plan", "result_report", "decision_request", "investigation", "explanation", ""} {
@@ -205,7 +205,7 @@ var _ = It("T011P01 import admission freezes every purpose and project name thro
 	}
 })
 
-var _ = It("T011P02 optional purpose rejects malformed values and forged names without changing immutable content evidence or Review", Label("persistence"), func() {
+var _ = It("T011P02 optional purpose rejects malformed values and forged names without changing immutable content evidence or Review", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	purpose := "plan"
 	v := purposeImport(f, nil, nil, &purpose)
@@ -238,7 +238,7 @@ var _ = It("T011P02 optional purpose rejects malformed values and forged names w
 	Expect(f.core.Process(ctx, decoded(GinkgoT(), response)["job_id"])).To(Succeed())
 })
 
-var _ = It("T011P03 authenticated HTTP generation admission and service draft replacement publication retain purpose and admission project label without a second Execute", Label("persistence"), func() {
+var _ = It("T011P03 authenticated HTTP generation admission and service draft replacement publication retain purpose and admission project label without a second Execute", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	for _, purpose := range []string{"plan", "result_report", "decision_request", "investigation", "explanation"} {
@@ -323,7 +323,7 @@ var _ = It("T011P03 authenticated HTTP generation admission and service draft re
 	}
 })
 
-var _ = It("T011P04 finding-bound maintenance revision inherits the selected plan purpose without manufacturing result-report classification", Label("persistence"), func() {
+var _ = It("T011P04 finding-bound maintenance revision inherits the selected plan purpose without manufacturing result-report classification", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, _, finding := findingGenerationFixtureWithPurpose(f, "disabled", "new_version_proposal", "plan")
 	input := selectedGeneration(f, finding)
@@ -342,7 +342,7 @@ var _ = It("T011P04 finding-bound maintenance revision inherits the selected pla
 	Expect(g.DocumentPurpose).To(Equal("plan"))
 })
 
-var _ = It("T011P05 a pre-extension saved generation remains unclassified without inventing a producing-time project name", Label("persistence"), func() {
+var _ = It("T011P05 a pre-extension saved generation remains unclassified without inventing a producing-time project name", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	g := generationJob(f, "draft", nil, nil)
 	renamePurposeProject(f, "later name is not historical evidence")
@@ -366,7 +366,7 @@ var _ = It("T011P05 a pre-extension saved generation remains unclassified withou
 	Expect(summary["document"]).NotTo(HaveKey("project_name_snapshot"))
 })
 
-var _ = It("T011P06 identical explicit versions converge after rename and changed inherited defaults without rewriting history or Review", Label("persistence"), func() {
+var _ = It("T011P06 identical explicit versions converge after rename and changed inherited defaults without rewriting history or Review", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	plan, report := "plan", "result_report"
 	first := purposeImport(f, nil, nil, &plan)
@@ -424,7 +424,7 @@ var _ = It("T011P06 identical explicit versions converge after rename and change
 	Expect(err).To(MatchError(importer.ErrVersionConflict))
 })
 
-var _ = It("T011P07 a consistently pre-extension import publishes an absent snapshot and permits identical explicit reimport", Label("persistence"), func() {
+var _ = It("T011P07 a consistently pre-extension import publishes an absent snapshot and permits identical explicit reimport", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	operation := keyUUID()
 	response, err := f.core.Import(ctx, f.token, operation, importer.ImportRequest{UploadID: f.sealed(GinkgoT(), nil, "complete unchanged purpose payload"), DocumentPresent: true})
@@ -491,7 +491,7 @@ func admitPurposeGeneration(f *fixture, intent string, document, base, purpose *
 	return g
 }
 
-var _ = It("T011P08 explicit revision generation and replacement purposes override inheritance while retaining snapshot and independent version state", Label("persistence"), func() {
+var _ = It("T011P08 explicit revision generation and replacement purposes override inheritance while retaining snapshot and independent version state", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	plan, report, investigation, decision := "plan", "result_report", "investigation", "decision_request"
 	base := purposeImport(f, nil, nil, &plan)
@@ -549,7 +549,7 @@ var _ = It("T011P08 explicit revision generation and replacement purposes overri
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("T011P09 post-extension absent and classified generation preserve ready intent draft and published exports through restart and protected recovery", Label("persistence"), func() {
+var _ = It("T011P09 post-extension absent and classified generation preserve ready intent draft and published exports through restart and protected recovery", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	classified := "explanation"
 	absent := admitPurposeGeneration(f, "draft", nil, nil, nil)
@@ -680,7 +680,7 @@ func purposeAdmissionCounts(f *fixture) []int {
 	return out
 }
 
-var _ = It("T011P10 authenticated malformed and forged generation and invalid replacement preserve receipts jobs drafts publication evidence and Review", Label("persistence"), func() {
+var _ = It("T011P10 authenticated malformed and forged generation and invalid replacement preserve receipts jobs drafts publication evidence and Review", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	purpose := "plan"
 	v := purposeImport(f, nil, nil, &purpose)

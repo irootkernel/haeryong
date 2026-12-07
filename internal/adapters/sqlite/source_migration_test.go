@@ -16,7 +16,7 @@ import (
 
 func nowStamp() string { return time.Now().UTC().Format(time.RFC3339Nano) }
 
-var _ = Describe("schema7 source records", Label("persistence"), func() {
+var _ = Describe("schema7 source records", Label("integration"), func() {
 	t := GinkgoT()
 	It("migrates to revision 7 and validates the new tables", func() {
 		_, w := profile(t)
@@ -237,7 +237,7 @@ var _ = Describe("schema7 source records", Label("persistence"), func() {
 	})
 })
 
-var _ = Describe("populated schema-6 upgrade to schema 7", Label("persistence"), func() {
+var _ = Describe("populated schema-6 upgrade to schema 7", Label("integration"), func() {
 	t := GinkgoT()
 	It("preserves populated rows through the upgrade, restart and recovery snapshot (C15)", func() {
 		_, w := profile(t)

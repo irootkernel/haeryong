@@ -103,7 +103,7 @@ func seedTrashedDoc(s *Store, docID, versionID string, trashedAt time.Time) int6
 	return rev
 }
 
-var _ = Describe("T00905 SQLite Retention Persistence, Migration, Trimming & Clock Safeguards", Label("persistence"), func() {
+var _ = Describe("T00905 SQLite Retention Persistence, Migration, Trimming & Clock Safeguards", Label("integration"), func() {
 	It("T00905-P1 revision 28->29 upgrade backfills legacy confirmed receipt and blocks unconfirmed out-of-band edits", func() {
 		_, writer := profile(GinkgoT())
 		dbPath := filepath.Join(writer.Profile.DataDir, "storage", "library.sqlite")

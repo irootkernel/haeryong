@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var _ = It("PA33 actual first input observation is timed once while capture-only and rejected evidence stay null", Label("persistence"), func() {
+var _ = It("PA33 actual first input observation is timed once while capture-only and rejected evidence stay null", Label("integration"), func() {
 	s, a := providerFixture()
 	var input domain.ProviderInput
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -77,7 +77,7 @@ var _ = It("PA33 actual first input observation is timed once while capture-only
 	}
 })
 
-var _ = It("PA34 final-only actual input evidence receives its first receipt time without accepting a backdated driver stamp", Label("persistence"), func() {
+var _ = It("PA34 final-only actual input evidence receives its first receipt time without accepting a backdated driver stamp", Label("integration"), func() {
 	s, a := providerFixture(false)
 	var afterProgress time.Time
 	backdated := "2000-01-01T00:00:00Z"
@@ -115,7 +115,7 @@ var _ = It("PA34 final-only actual input evidence receives its first receipt tim
 	})).To(Succeed())
 })
 
-var _ = It("PA35 repeated older orphan inventories preserve first observation pairs chronologically without timing legacy evidence", Label("persistence"), func() {
+var _ = It("PA35 repeated older orphan inventories preserve first observation pairs chronologically without timing legacy evidence", Label("integration"), func() {
 	s, a := providerFixture()
 	older := filepath.Join(GinkgoT().TempDir(), "older.sqlite")
 	Expect(s.SnapshotDatabase(ctx, older)).To(Succeed())

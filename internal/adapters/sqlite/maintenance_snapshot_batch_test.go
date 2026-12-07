@@ -8,7 +8,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = It("T06REPORT SQL batches only the captured scan contributions without duplicating members or collapsing target page region provenance", Label("persistence"), func() {
+var _ = It("T06REPORT SQL batches only the captured scan contributions without duplicating members or collapsing target page region provenance", Label("integration"), func() {
 	db, err := sql.Open("sqlite", ":memory:")
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(db.Close)

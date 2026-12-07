@@ -12,7 +12,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestReadNeverReleasesPreexistingOwnerPin", Label("persistence"), func() {
+var _ = It("TestReadNeverReleasesPreexistingOwnerPin", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)
@@ -39,7 +39,7 @@ var _ = It("TestReadNeverReleasesPreexistingOwnerPin", Label("persistence"), fun
 	}
 
 })
-var _ = It("TestOverlappingReadsWithSameDescriptorRemainIndependentlyPinned", Label("persistence"), func() {
+var _ = It("TestOverlappingReadsWithSameDescriptorRemainIndependentlyPinned", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)

@@ -34,7 +34,7 @@ func (b authoringIntegrityBytes) Put(c context.Context, r io.Reader, commit func
 	return b.Bytes.Put(c, r, func(tx app.WriteTx, o domain.Object) error { o.Size++; return commit(tx, o) })
 }
 
-var _ = Describe("Task01102 saved material error propagation", Label("persistence"), func() {
+var _ = Describe("Task01102 saved material error propagation", Label("integration"), func() {
 	for _, action := range []string{"reopen", "materialize"} {
 		for _, mode := range []string{"integrity", "unavailable", "context", "destination"} {
 			It("AW46 signed saved "+action+" "+mode+" preserves diagnosis, exact material and safe retry", func() {
@@ -127,7 +127,7 @@ var _ = Describe("Task01102 saved material error propagation", Label("persistenc
 	}
 })
 
-var _ = Describe("Task01102 canonical authoring failures", Label("persistence"), func() {
+var _ = Describe("Task01102 canonical authoring failures", Label("integration"), func() {
 	for _, mode := range []string{"version", "journal", "package", "integrity", "unavailable"} {
 		It("AW35 signed "+mode+" preserves canonical recovery code and no work mutation", func() {
 			f := newAuthoringFixture()

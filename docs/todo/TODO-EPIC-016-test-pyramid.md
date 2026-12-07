@@ -10,7 +10,7 @@ and canonical Epic/Task frontmatter remain authoritative. Follow the
 [execution protocol](../execution-protocol.md) and the
 [2026-12-05 owner amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
 
-EPIC-016 is `in_progress`, `TASK-016-01`, `TASK-016-02`, `TASK-016-03`, `TASK-016-04`, and `TASK-016-05` are `done` (accepted member deliveries), and `TASK-016-06` through `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
+EPIC-016 is `in_progress`, `TASK-016-01`, `TASK-016-02`, `TASK-016-03`, `TASK-016-04`, `TASK-016-05`, and `TASK-016-06` are `done` (accepted member deliveries), and `TASK-016-07` through `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
 accepted `EPIC-001` through `EPIC-014` historical records retain their original
 qualifications and remain unmodified. Execution rechecks committed `EPIC-014`
 (`93391df` / closeout `1f612e7`) at entry.
@@ -47,6 +47,7 @@ binding technical constraints:
 | H4 / M-e | Composable `app.Store`/`app.WriteTx` embedding fakes in `internal/application/storage/storagetest` (no monolithic 187-method fake DB). Relocate genuine real-DB/EXDEV/pin tests from `http/*` and `application/*` to `tests/integration/<domain>` (extracting private fixtures like `newHTTPFixture` without leaking production exports). Convert `cmd/haeryong/suite_test.go` to `SynchronizedBeforeSuite`/`SynchronizedAfterSuite`. |
 | H5 | Restrict `nomination.go` optimization strictly to byte-for-byte output-identical per-card caching + additive envelope math, verified with a test-local copy of the original algorithm (`stored`, `projected`, `prompt`, `CardPayloadDigest` exact equality) after `go test -cpuprofile`. |
 | M2 | Preserve `TESTING.md:169`: elapsed time is strictly informational and never an acceptance criterion. |
+| 2026-12-07 owner clarification | Master explicitly dropped the raw spec-count inequality `unit > integration > e2e` in favor of the **lowest-sufficient-layer** rule: cover invariants in `unit` first whenever provable without real DB/filesystem/network/process boundaries, in `integration` when adapter/wire/SQLite/filesystem/concurrency/crash contracts require it, and in `e2e` only for lean user happy paths and black-box-only invariants, preserving dedicated `integration`-specific and `e2e`-specific verification tests alongside `H4`, `B2`, permanent 3-tier guards, and zero silent coverage drops. |
 
 ## Ordered ownership and acceptance
 

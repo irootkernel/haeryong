@@ -70,7 +70,7 @@ func (f *fixture) pinCount(query string, args ...any) int {
 	return n
 }
 
-var _ = It("TestContextsDirectUploadReplayScopeAndLifecycle", Label("persistence"), func() {
+var _ = It("TestContextsDirectUploadReplayScopeAndLifecycle", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	v := key(t)
@@ -226,7 +226,7 @@ func (f *fixture) seedScoped(t GinkgoTInterface, scope domain.CredentialScope) s
 	return token
 }
 
-var _ = It("TestContextsHTTPAdapterQueryDiscipline", Label("persistence"), func() {
+var _ = It("TestContextsHTTPAdapterQueryDiscipline", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	v := key(t)
@@ -250,7 +250,7 @@ var _ = It("TestContextsHTTPAdapterQueryDiscipline", Label("persistence"), func(
 	Expect(request("/api/v1/contexts?version_id="+version, "text/plain", "plain text").Code != 201).To(BeFalse(), func() string { return "valid direct creation failed" })
 })
 
-var _ = It("TestContextsHTTPFreshBindingProofMode", Label("persistence"), func() {
+var _ = It("TestContextsHTTPFreshBindingProofMode", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	u := f.sealed(t, nil, "<html>proof mode</html>")
@@ -375,7 +375,7 @@ func strPtr(v string) *string { return &v }
 // publish no ContextRecord or context pin through the real store, an existing
 // owned upload pin is untouched, and the identical bytes remain valid
 // text/plain content with preserved media classification.
-var _ = It("TestContextsDeclaredJSONFailurePublishesNothingAndTextPreserved", Label("persistence"), func() {
+var _ = It("TestContextsDeclaredJSONFailurePublishesNothingAndTextPreserved", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	v := key(t)

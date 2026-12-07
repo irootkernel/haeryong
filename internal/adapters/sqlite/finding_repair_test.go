@@ -10,7 +10,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = DescribeTable("T00805 owner repair is pending until actual guarded deterministic completion", Label("persistence"), func(restrict bool) {
+var _ = DescribeTable("T00805 owner repair is pending until actual guarded deterministic completion", Label("integration"), func(restrict bool) {
 	f, core, token, record := decisionFixture("backlink_index_repair")
 	version := *record.VersionID
 	f.run(version, "search")

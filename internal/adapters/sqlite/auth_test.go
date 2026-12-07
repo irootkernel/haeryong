@@ -70,7 +70,7 @@ func configureExpiry(t GinkgoTInterface, s *Store, idle, absolute *int64) {
 
 }
 
-var _ = It("TestOwnerSingleUseHashedPersistenceAndRecovery", Label("persistence"), func() {
+var _ = It("TestOwnerSingleUseHashedPersistenceAndRecovery", Label("integration"), func() {
 	t := GinkgoT()
 
 	s, core, w, clock := authFixture(t)
@@ -159,7 +159,7 @@ var _ = It("TestOwnerSingleUseHashedPersistenceAndRecovery", Label("persistence"
 	}
 
 })
-var _ = It("TestPairingDecisionCASReplayAndRedemptionRace", Label("persistence"), func() {
+var _ = It("TestPairingDecisionCASReplayAndRedemptionRace", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, core, _, _ := authFixture(t)
@@ -263,7 +263,7 @@ var _ = It("TestPairingDecisionCASReplayAndRedemptionRace", Label("persistence")
 	}
 
 })
-var _ = It("TestSessionExpiryPrecommitRollbackAndCurrentReplayVisibility", Label("persistence"), func() {
+var _ = It("TestSessionExpiryPrecommitRollbackAndCurrentReplayVisibility", Label("integration"), func() {
 	t := GinkgoT()
 
 	s, core, _, clock := authFixture(t)
@@ -354,7 +354,7 @@ var _ = It("TestSessionExpiryPrecommitRollbackAndCurrentReplayVisibility", Label
 	}
 
 })
-var _ = It("TestReadySchemaTwoRecoveryIncludesExactImmutableCopies", Label("persistence"), func() {
+var _ = It("TestReadySchemaTwoRecoveryIncludesExactImmutableCopies", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, fault := range []Boundary{"", BeforeSnapshotObjectCopy, BeforeSnapshotObjectSync, BeforeMigrationCommit} {
@@ -463,7 +463,7 @@ func (a pausedAuth) Authorize(c context.Context, r domain.Request) error {
 	return nil
 }
 
-var _ = It("TestCurrentSessionRecheckedAfterRealWriterWaitBeforeReceipt", Label("persistence"), func() {
+var _ = It("TestCurrentSessionRecheckedAfterRealWriterWaitBeforeReceipt", Label("integration"), func() {
 	t := GinkgoT()
 
 	s, core, _, _ := authFixture(t)
@@ -531,7 +531,7 @@ var _ = It("TestCurrentSessionRecheckedAfterRealWriterWaitBeforeReceipt", Label(
 	Expect(applied.Load()).To(BeFalse(), func() string { return fmt.Sprint("replayed a mutation") })
 
 })
-var _ = It("TestSchemaTwoForeignKeyDamageCannotProduceCompleteRecoveryOrMigrate", Label("persistence"), func() {
+var _ = It("TestSchemaTwoForeignKeyDamageCannotProduceCompleteRecoveryOrMigrate", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -654,7 +654,7 @@ func priorSchemaTwo(t GinkgoTInterface, s *Store) {
 
 }
 
-var _ = It("TestDurableJobSessionRevisionsAndAtomicCurrentEvents", Label("persistence"), func() {
+var _ = It("TestDurableJobSessionRevisionsAndAtomicCurrentEvents", Label("integration"), func() {
 	t := GinkgoT()
 
 	store, core, writer, clock := authFixture(t)
@@ -820,7 +820,7 @@ var _ = It("TestDurableJobSessionRevisionsAndAtomicCurrentEvents", Label("persis
 	}
 
 })
-var _ = It("TestStartupRecoveryCommitFailureRollsBackAndRetryAppliesOnce", Label("persistence"), func() {
+var _ = It("TestStartupRecoveryCommitFailureRollsBackAndRetryAppliesOnce", Label("integration"), func() {
 	t := GinkgoT()
 
 	store, _, writer, _ := authFixture(t)

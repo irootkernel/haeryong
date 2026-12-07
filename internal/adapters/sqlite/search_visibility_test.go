@@ -60,7 +60,7 @@ func quarantineSearchVersion(s *Store, version, state string) {
 	})).To(Succeed())
 }
 
-var _ = Describe("selection-specific search projection commits", Label("persistence"), func() {
+var _ = Describe("selection-specific search projection commits", Label("integration"), func() {
 	It("K1 hidden same-document publications between snapshot slices preserve the scoped all-version projection", func() {
 		s, a, _, p := searchFixture()
 		v := seedSearchRows(s, p, 193)

@@ -130,7 +130,7 @@ func selectedGeneration(f *fixture, finding domain.Finding) generation.Request {
 	return input
 }
 
-var _ = It("T806GEN01 explicit owner admission and new-linked rejected retry retain exact CAS/base/root and durable replay without the completed scan clock", Label("persistence"), func() {
+var _ = It("T806GEN01 explicit owner admission and new-linked rejected retry retain exact CAS/base/root and durable replay without the completed scan clock", Label("integration"), func() {
 	for _, kind := range []string{"new_version_proposal", "new_document_proposal"} {
 		f := newFixture(GinkgoT())
 		gen, worker, finding := findingGenerationFixture(f, "disabled", kind)
@@ -207,7 +207,7 @@ var _ = It("T806GEN01 explicit owner admission and new-linked rejected retry ret
 	}
 })
 
-var _ = It("T806GEN02 draft policy admits through the existing dispatcher and parent waits for the actual automatic child; propose never dispatches", Label("persistence"), func() {
+var _ = It("T806GEN02 draft policy admits through the existing dispatcher and parent waits for the actual automatic child; propose never dispatches", Label("integration"), func() {
 	for _, mode := range []string{"propose", "draft"} {
 		f := newFixture(GinkgoT())
 		_, worker, finding := findingGenerationFixture(f, mode, "new_version_proposal")
@@ -269,7 +269,7 @@ var _ = It("T806GEN02 draft policy admits through the existing dispatcher and pa
 	}
 })
 
-var _ = It("T806PREVIEW01 unpublished multi-page candidate uses isolated permanent origin and exact close; reject invalidates reads without publishing", Label("persistence"), func() {
+var _ = It("T806PREVIEW01 unpublished multi-page candidate uses isolated permanent origin and exact close; reject invalidates reads without publishing", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	g, driver := readyGeneration(f, nil, nil)
 	draft, e := f.core.Draft(ctx, f.token, g.DraftID)
@@ -370,7 +370,7 @@ func scanGenerationTurn(f *fixture, worker *scan.Worker, id string) {
 	Expect(worker.Process(ctx, id)).To(Succeed())
 }
 
-var _ = It("T806EOJ01 owner rejects a finding-linked preparing draft after cancelled saved output and retries a new exact-base successor across restart", Label("persistence"), func() {
+var _ = It("T806EOJ01 owner rejects a finding-linked preparing draft after cancelled saved output and retries a new exact-base successor across restart", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	gen, worker, finding := findingGenerationFixture(f, "disabled", "new_version_proposal")
 	for i := 0; i < 100; i++ {

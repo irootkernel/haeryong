@@ -46,7 +46,7 @@ func freshnessTestPolicy(s *Store, project, mode string) {
 	})).To(Succeed())
 }
 
-var _ = DescribeTable("T-008-03 persists every captured version before freshness admission gates", Label("persistence"), func(gate, prior string) {
+var _ = DescribeTable("T-008-03 persists every captured version before freshness admission gates", Label("integration"), func(gate, prior string) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "fixed membership owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -230,7 +230,7 @@ var _ = DescribeTable("T-008-03 persists every captured version before freshness
 	}
 }, Entry("attempt budget with no earlier observation", "budget", ""), Entry("provider removed after one unit, prior observation retained", "provider", "observation"), Entry("later version lifecycle fence with prior capture", "fence", "capture"))
 
-var _ = DescribeTable("T-008-03 preserves observation composition across unattempted freshness membership", Label("persistence"), func(order string) {
+var _ = DescribeTable("T-008-03 preserves observation composition across unattempted freshness membership", Label("integration"), func(order string) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "observation preservation owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -381,7 +381,7 @@ var _ = DescribeTable("T-008-03 preserves observation composition across unattem
 	}
 }, Entry("preserves an existing current observation", "before"), Entry("an older scan cannot replace a newer observation", "after"), Entry("retains the latest blocked attempt and earlier C locator", "blocked"), Entry("keeps genuine no-observation membership discoverable", "none"))
 
-var _ = It("T-008-03 orders published contributions and trigger cutoffs by the full timestamp instant", Label("persistence"), func() {
+var _ = It("T-008-03 orders published contributions and trigger cutoffs by the full timestamp instant", Label("integration"), func() {
 	s, _, writer, _ := authFixture(GinkgoT())
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
 	v := f.publish(nil, "<p>saved</p>")
@@ -441,7 +441,7 @@ var _ = It("T-008-03 orders published contributions and trigger cutoffs by the f
 	})).To(Succeed())
 })
 
-var _ = DescribeTable("T-008-03 explicit completed capture context stays exact and implicit selection stays cited-file bounded", Label("persistence"), func(explicit, revoke bool) {
+var _ = DescribeTable("T-008-03 explicit completed capture context stays exact and implicit selection stays cited-file bounded", Label("integration"), func(explicit, revoke bool) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "explicit context owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -581,7 +581,7 @@ var _ = DescribeTable("T-008-03 explicit completed capture context stays exact a
 	})).To(Succeed())
 }, Entry("explicit full context", true, false), Entry("implicit cited files only despite ambient completed capture", false, false), Entry("current provider authority removed", true, true))
 
-var _ = It("T-008-03 freshness-only guarded capture, complete-file provenance, auto history and propose nonapplication", Label("persistence"), func() {
+var _ = It("T-008-03 freshness-only guarded capture, complete-file provenance, auto history and propose nonapplication", Label("integration"), func() {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "freshness owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -734,7 +734,7 @@ var _ = It("T-008-03 freshness-only guarded capture, complete-file provenance, a
 	Expect(aligned.Semantic.Complete).To(BeTrue())
 })
 
-var _ = It("T-008-03 fixed tuple contributions do not sum regions or let older results replace newer page scope", Label("persistence"), func() {
+var _ = It("T-008-03 fixed tuple contributions do not sum regions or let older results replace newer page scope", Label("integration"), func() {
 	s, _, writer, _ := authFixture(GinkgoT())
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
 	v := f.publish(nil, "<p>saved</p>")
@@ -770,7 +770,7 @@ var _ = It("T-008-03 fixed tuple contributions do not sum regions or let older r
 	})).To(Succeed())
 })
 
-var _ = It("T-008-03 retains every required tuple beyond storage batching and refuses a truncated contribution", Label("persistence"), func() {
+var _ = It("T-008-03 retains every required tuple beyond storage batching and refuses a truncated contribution", Label("integration"), func() {
 	s, _, writer, _ := authFixture(GinkgoT())
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
 	v := f.publish(nil, "<p>saved</p>")
@@ -805,7 +805,7 @@ var _ = It("T-008-03 retains every required tuple beyond storage batching and re
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.PutAssessment(a, units) })).To(Succeed())
 })
 
-var _ = It("T-008-03 offline indirect configuration context is derived from the exact committed observation dependency scope", Label("persistence"), func() {
+var _ = It("T-008-03 offline indirect configuration context is derived from the exact committed observation dependency scope", Label("integration"), func() {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "offline config owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -903,7 +903,7 @@ var _ = It("T-008-03 offline indirect configuration context is derived from the 
 	Expect(driver.executeCalls).To(Equal(1))
 })
 
-var _ = It("T-008-03 actually commits the first page then interrupts before the next admission, preserving the full denominator and separate target history", Label("persistence"), func() {
+var _ = It("T-008-03 actually commits the first page then interrupts before the next admission, preserving the full denominator and separate target history", Label("integration"), func() {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "partial freshness owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -1111,7 +1111,7 @@ func publishFreshnessPages(f *referenceWorld, projectID string, pages map[string
 	return version
 }
 
-var _ = DescribeTable("T-008-03 saved freshness continuation obeys current policy and never repeats Execute", Label("persistence"), func(invalid bool) {
+var _ = DescribeTable("T-008-03 saved freshness continuation obeys current policy and never repeats Execute", Label("integration"), func(invalid bool) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "saved freshness owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -1224,7 +1224,7 @@ var _ = DescribeTable("T-008-03 saved freshness continuation obeys current polic
 	Expect(view["applicable"].(map[string]any)["status"]).To(Equal("aligned_within_scope"))
 }, Entry("validated saved result resumes without another dispatch", false), Entry("foreign unit output remains rejected on repeated Continue", true))
 
-var _ = DescribeTable("T-008-03 actual missing or denied source retains unavailable full coverage without dispatch", Label("persistence"), func(denied bool) {
+var _ = DescribeTable("T-008-03 actual missing or denied source retains unavailable full coverage without dispatch", Label("integration"), func(denied bool) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "source fault owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -1320,7 +1320,7 @@ var _ = DescribeTable("T-008-03 actual missing or denied source retains unavaila
 	}
 }, Entry("missing approved root", false), Entry("approved checkout permission denied", true))
 
-var _ = It("T-008-03 reuses an exact complete retained pinned snapshot after the live files disappear", Label("persistence"), func() {
+var _ = It("T-008-03 reuses an exact complete retained pinned snapshot after the live files disappear", Label("integration"), func() {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "snapshot freshness owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -1415,7 +1415,7 @@ func (t ownerFenceApplyTx) ClearAssessmentTriggers(a domain.Assessment) error {
 	return t.WriteTx.ClearAssessmentTriggers(a)
 }
 
-var _ = DescribeTable("E008INT01 exact-key owner decision fences saved freshness apply", Label("persistence"), func(change string) {
+var _ = DescribeTable("E008INT01 exact-key owner decision fences saved freshness apply", Label("integration"), func(change string) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "freshness decision interleave")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -1740,7 +1740,7 @@ var _ = DescribeTable("E008INT01 exact-key owner decision fences saved freshness
 	}
 }, Entry("same-key approve after admission", "same"), Entry("unchanged approved key", "unchanged"), Entry("unrelated page-key approve", "unrelated"))
 
-var _ = It("T-008-03 unknown fixed scope on regionless HTML+binary and plain-text-only packages remains readable with zero attempts and independent of Review", Label("persistence"), func() {
+var _ = It("T-008-03 unknown fixed scope on regionless HTML+binary and plain-text-only packages remains readable with zero attempts and independent of Review", Label("integration"), func() {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "t00803 unknown scope owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}

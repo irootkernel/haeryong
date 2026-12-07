@@ -71,7 +71,7 @@ func (*sourcePurgeDriver) Reconcile(context.Context, domain.ProviderAttempt, boo
 	return work.ProviderOutcome{State: "outcome_unknown"}, nil
 }
 
-var _ = It("SCAP20 version snapshot purge preserves active reads/project snapshots and project-target job uncertainty before actual eligible GC", Label("persistence"), func() {
+var _ = It("SCAP20 version snapshot purge preserves active reads/project snapshots and project-target job uncertainty before actual eligible GC", Label("integration"), func() {
 	for _, independent := range []bool{false, true} {
 		f, core, root := sourcePurgeFixture()
 		Expect(os.WriteFile(filepath.Join(root, "version"), []byte("version-only source bytes"), 0600)).To(Succeed())
@@ -208,7 +208,7 @@ var _ = It("SCAP20 version snapshot purge preserves active reads/project snapsho
 	}
 })
 
-var _ = It("SCAP21 version purge waits for an in-flight capture to refuse stale publication and release its own temporary bytes", Label("persistence"), func() {
+var _ = It("SCAP21 version purge waits for an in-flight capture to refuse stale publication and release its own temporary bytes", Label("integration"), func() {
 	f, core, root := sourcePurgeFixture()
 	body := []byte("in-flight unpublished capture")
 	Expect(os.WriteFile(filepath.Join(root, "active"), body, 0600)).To(Succeed())
@@ -267,7 +267,7 @@ var _ = It("SCAP21 version purge waits for an in-flight capture to refuse stale 
 	Expect(j.State).To(Equal("completed"))
 })
 
-var _ = It("SCAP40 purge impact counts actual version snapshot owners rather than reference-only digest history", Label("persistence"), func() {
+var _ = It("SCAP40 purge impact counts actual version snapshot owners rather than reference-only digest history", Label("integration"), func() {
 	for _, independent := range []bool{false, true} {
 		f, core, root := sourcePurgeFixture()
 		Expect(os.WriteFile(filepath.Join(root, "snapshot"), []byte("version snapshot exact"), 0600)).To(Succeed())

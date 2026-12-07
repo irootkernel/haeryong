@@ -60,7 +60,7 @@ func referenceHTTP(h *httpv1.Handler, method, token, target string) *httptest.Re
 	return w
 }
 
-var _ = Describe("RF03 ordered reference projections", Ordered, Label("persistence"), func() {
+var _ = Describe("RF03 ordered reference projections", Ordered, Label("integration"), func() {
 	var f *referenceWorld
 	var auth *appauth.Service
 	var q *query.Service

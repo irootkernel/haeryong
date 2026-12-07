@@ -18,7 +18,7 @@ const dropGenerationSchema = dropQuestionSchema + `DROP TABLE IF EXISTS workflow
 
 const dropProviderSchema = dropGenerationSchema + `DROP TABLE IF EXISTS provider_transport;DROP TABLE IF EXISTS job_inputs;DROP TABLE IF EXISTS source_capture_reads;DROP TABLE IF EXISTS source_captures;DROP TABLE IF EXISTS provider_inputs;DROP TABLE IF EXISTS provider_reconcile_intents;DROP TABLE IF EXISTS provider_retry_authorizations;DROP TABLE IF EXISTS provider_linked_retry_authorizations;DROP TABLE IF EXISTS provider_orphans;DROP TABLE IF EXISTS provider_attempts;`
 
-var _ = It("PA12 revision14 migration fails atomically and upgrades to exact provider declarations", Label("persistence"), func() {
+var _ = It("PA12 revision14 migration fails atomically and upgrades to exact provider declarations", Label("integration"), func() {
 	_, w := profile(GinkgoT())
 	referenceSchema8(w)
 	db := readDB(GinkgoT(), w.Profile)

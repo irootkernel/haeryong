@@ -51,7 +51,7 @@ func (s decisionLinkFaultStore) Write(c context.Context, apply func(app.WriteTx)
 	return s.Store.Write(c, func(tx app.WriteTx) error { return apply(&decisionLinkFaultTx{WriteTx: tx}) })
 }
 
-var _ = It("T00805 rollback includes every linked finding effect memory and receipt", Label("persistence"), func() {
+var _ = It("T00805 rollback includes every linked finding effect memory and receipt", Label("integration"), func() {
 	f, s, token, first := decisionFixture("related_explanation")
 	response, e := s.FindingAction(ctx, token, f.id(), first.ID, domain.FindingETag(first), "approve", []byte(`{"decision":"approve"}`))
 	Expect(e).NotTo(HaveOccurred())
@@ -110,7 +110,7 @@ var _ = It("T00805 rollback includes every linked finding effect memory and rece
 		return nil
 	})).To(Succeed())
 })
-var _ = It("T00805 current pin and Topic rejection preserve legal linked history and obsolete classifications", Label("persistence"), func() {
+var _ = It("T00805 current pin and Topic rejection preserve legal linked history and obsolete classifications", Label("integration"), func() {
 	f, s, token, first := decisionFixture("topic_assignment")
 	response, e := s.FindingAction(ctx, token, f.id(), first.ID, domain.FindingETag(first), "approve", []byte(`{"decision":"approve"}`))
 	Expect(e).NotTo(HaveOccurred())
@@ -171,7 +171,7 @@ var _ = It("T00805 current pin and Topic rejection preserve legal linked history
 		return e
 	})).To(Succeed())
 })
-var _ = It("T00805 policy changes during pinned retained-byte verification commit blocked failure without effect", Label("persistence"), func() {
+var _ = It("T00805 policy changes during pinned retained-byte verification commit blocked failure without effect", Label("integration"), func() {
 	f, s, token, record := decisionFixture("related_explanation")
 	changed := false
 	f.bytes.onRead = func(string) {
@@ -218,7 +218,7 @@ var _ = It("T00805 policy changes during pinned retained-byte verification commi
 	Expect(e).NotTo(HaveOccurred())
 	Expect(replay.Body).To(Equal(response.Body))
 })
-var _ = It("T00805 exact finding origin and revision survive coalescing replay and stale admission", Label("persistence"), func() {
+var _ = It("T00805 exact finding origin and revision survive coalescing replay and stale admission", Label("integration"), func() {
 	f, s, token, first := decisionFixture("topic_assignment")
 	revision := first.Revision
 	request := domain.ScanRequest{Scope: "selected_projects", ProjectIDs: []string{first.ProjectID}, DocumentID: *first.DocumentID, VersionID: *first.VersionID, Depth: "full_scope", SourceMode: "pinned", FindingID: first.ID, ExpectedFindingRevision: &revision}

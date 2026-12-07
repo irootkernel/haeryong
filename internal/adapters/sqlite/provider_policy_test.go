@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-var _ = It("PA17 terminal settled attempts release only temporary inputs and retain metadata and result ownership through GC", Label("persistence"), func() {
+var _ = It("PA17 terminal settled attempts release only temporary inputs and retain metadata and result ownership through GC", Label("integration"), func() {
 	s, a := providerFixture()
 	var input domain.ProviderInput
 	result := domain.Object{Hash: strings.Repeat("c", 64), Size: 6, State: "ready"}
@@ -98,7 +98,7 @@ var _ = It("PA17 terminal settled attempts release only temporary inputs and ret
 
 })
 
-var _ = It("PA18 older prepared snapshots retain newer unknown orphan inputs independently of cancelled temporary pins", Label("persistence"), func() {
+var _ = It("PA18 older prepared snapshots retain newer unknown orphan inputs independently of cancelled temporary pins", Label("integration"), func() {
 	s, a := providerFixture()
 	var firstObserved string
 	older := filepath.Join(GinkgoT().TempDir(), "older.sqlite")
@@ -235,7 +235,7 @@ func providerClone(s *Store, a domain.ProviderAttempt, sha, parent string, autho
 	return next, e
 }
 
-var _ = It("PA19 fresh IDs cannot bypass equivalent uncertainty but deliberate linked predecessor sets and changed requests can proceed", Label("persistence"), func() {
+var _ = It("PA19 fresh IDs cannot bypass equivalent uncertainty but deliberate linked predecessor sets and changed requests can proceed", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
 		if e := tx.DispatchProviderAttempt(a.ID); e != nil {
@@ -270,7 +270,7 @@ var _ = It("PA19 fresh IDs cannot bypass equivalent uncertainty but deliberate l
 	Expect(old.CancelRequested).To(BeTrue())
 })
 
-var _ = It("PA24 protected same-ID restore composes review and linked retry without reviving cancellation", Label("persistence"), func() {
+var _ = It("PA24 protected same-ID restore composes review and linked retry without reviving cancellation", Label("integration"), func() {
 	s, a := providerFixture()
 	older := filepath.Join(GinkgoT().TempDir(), "protected.sqlite")
 	Expect(s.SnapshotDatabase(ctx, older)).To(Succeed())

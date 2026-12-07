@@ -39,7 +39,7 @@ func (d *automaticPromptCapture) Execute(c context.Context, a domain.ProviderAtt
 	return d.generationDriver.Execute(c, a, inputs, send, ack)
 }
 
-var _ = It("T806PROMPT01 automatic draft dispatch supplies actual retained prompt bytes with real field newlines to the controlled provider", Label("persistence"), func() {
+var _ = It("T806PROMPT01 automatic draft dispatch supplies actual retained prompt bytes with real field newlines to the controlled provider", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	_, worker, finding := findingGenerationFixture(f, "draft", "new_version_proposal")
 	Expect(worker.Process(ctx, finding.JobID)).To(Succeed())

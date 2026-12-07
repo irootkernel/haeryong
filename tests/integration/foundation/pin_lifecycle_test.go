@@ -59,7 +59,7 @@ func pinProtected(t GinkgoTInterface, f *fixture, o domain.Object) {
 
 }
 
-var _ = It("TestPinLifecycleReadOutlivesRecoveredJobCancellationAndStaging", Label("persistence"), func() {
+var _ = It("TestPinLifecycleReadOutlivesRecoveredJobCancellationAndStaging", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -147,7 +147,7 @@ var _ = It("TestPinLifecycleReadOutlivesRecoveredJobCancellationAndStaging", Lab
 	pinProtected(t, f, o)
 	// The deferred cleanup checks that collection succeeds only after delivery ends.
 })
-var _ = It("TestPinLifecycleReassignmentFencesOwnershipAndOutboxEffects", Label("persistence"), func() {
+var _ = It("TestPinLifecycleReassignmentFencesOwnershipAndOutboxEffects", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -217,7 +217,7 @@ var _ = It("TestPinLifecycleReassignmentFencesOwnershipAndOutboxEffects", Label(
 	}
 
 })
-var _ = It("TestPinLifecycleRollbackOrphanRequiresFreshVerifiedAdoption", Label("persistence"), func() {
+var _ = It("TestPinLifecycleRollbackOrphanRequiresFreshVerifiedAdoption", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

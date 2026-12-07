@@ -18,7 +18,7 @@ import (
 	"strings"
 )
 
-var _ = It("C03W4COMPOSE actual completed Summary survives failed full RPC and cold restart recovers exact output without another turn", Label("persistence"), func() {
+var _ = It("C03W4COMPOSE actual completed Summary survives failed full RPC and cold restart recovers exact output without another turn", Label("integration"), func() {
 	for _, lookupAuditFailure := range []bool{false, true} {
 		f, root, id := managedFixture("selected_snapshot")
 		ctx := context.Background()

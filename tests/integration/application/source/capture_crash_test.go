@@ -143,7 +143,7 @@ func captureCrashChild() error {
 	return errors.New("capture unexpectedly completed")
 }
 
-var _ = It("SCAP10 actual process kill/reap and exclusive reopen settle interrupted capture ownership and reclaim only dead capture reader pins", Label("persistence"), func() {
+var _ = It("SCAP10 actual process kill/reap and exclusive reopen settle interrupted capture ownership and reclaim only dead capture reader pins", Label("integration"), func() {
 	for _, mode := range []string{"capture", "reader"} {
 		root := GinkgoT().TempDir()
 		body := []byte("actual crash source bytes")

@@ -44,7 +44,7 @@ func purgeTurns(f *fixture, p *work.Purger, id string, n int) domain.Job {
 	return j
 }
 
-var _ = It("Purge T-005-04-01 exact irreversible winner replay and parallel confirmation", Label("persistence"), func() {
+var _ = It("Purge T-005-04-01 exact irreversible winner replay and parallel confirmation", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	lifecycleCommit(f, lifecyclePlan(f, "trash"))
 	p := lifecyclePlan(f, "purge")
@@ -121,7 +121,7 @@ func abandonPurgeUploads(f *fixture) {
 	}
 }
 
-var _ = It("Purge PR1-F1 live IO recovery pin release and terminal immutability X10 X14", Label("persistence"), func() {
+var _ = It("Purge PR1-F1 live IO recovery pin release and terminal immutability X10 X14", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	_, r := purgeAccept(f)
 	// A real immutable version manifest becomes collectible after target removal.
@@ -202,7 +202,7 @@ var _ = It("Purge PR1-F1 live IO recovery pin release and terminal immutability 
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { _, e := tx.Object(manifest.Hash); return e })).To(MatchError(domain.ErrNotFound))
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { _, e := tx.Object(hash("<html>main</html>")); return e })).To(MatchError(domain.ErrNotFound))
 })
-var _ = It("Purge history ownership title minimization fresh reader rows and permanent version IDs", Label("persistence"), func() {
+var _ = It("Purge history ownership title minimization fresh reader rows and permanent version IDs", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	n, e := noteMutation(f, key(GinkgoT()), "POST", f.version, "", noteBody(func() *string { v := "hello.html"; return &v }(), nil, "SensitiveNoteMarker"))
 	Expect(e).NotTo(HaveOccurred())
@@ -242,7 +242,7 @@ var _ = It("Purge history ownership title minimization fresh reader rows and per
 
 })
 
-var _ = It("Purge freshness includes late reader rows rather than the preserving lifecycle exclusion", Label("persistence"), func() {
+var _ = It("Purge freshness includes late reader rows rather than the preserving lifecycle exclusion", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	var owner string
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { a, e := tx.AuthState(); owner = a.OwnerID; return e })).To(Succeed())
@@ -259,7 +259,7 @@ var _ = It("Purge freshness includes late reader rows rather than the preserving
 	Expect(d.Lifecycle).To(Equal("trash"))
 })
 
-var _ = It("Purge all interleaved note history revision pins cross the bounded deletion batch", Label("persistence"), func() {
+var _ = It("Purge all interleaved note history revision pins cross the bounded deletion batch", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	a, e := noteMutation(f, key(GinkgoT()), "POST", f.version, "", noteBody(&page, nil, "first"))
@@ -290,7 +290,7 @@ var _ = It("Purge all interleaved note history revision pins cross the bounded d
 	}
 })
 
-var _ = It("Purge minimizes uncertain note receipts without forgetting fingerprint or dispatching equivalence", Label("persistence"), func() {
+var _ = It("Purge minimizes uncertain note receipts without forgetting fingerprint or dispatching equivalence", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	saveKey := key(GinkgoT())
@@ -325,7 +325,7 @@ var _ = It("Purge minimizes uncertain note receipts without forgetting fingerpri
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { _, _, err := tx.ReserveOperation(changed, nil); return err })).To(MatchError(domain.ErrConflict))
 })
 
-var _ = It("Purge queue selects due waits without starving later paused cleanup", Label("persistence"), func() {
+var _ = It("Purge queue selects due waits without starving later paused cleanup", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	_, r := purgeAccept(f)
 	worker := &work.Purger{Store: f.store, Bytes: f.store}
@@ -361,7 +361,7 @@ var _ = It("Purge queue selects due waits without starving later paused cleanup"
 	Expect(selected()).To(BeTrue())
 })
 
-var _ = It("Purge minimizes past keyed preview paths while preserving receipt plan status and fingerprint", Label("persistence"), func() {
+var _ = It("Purge minimizes past keyed preview paths while preserving receipt plan status and fingerprint", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	note, e := noteMutation(f, key(GinkgoT()), "POST", f.version, "", noteBody(&page, nil, "private preview note"))

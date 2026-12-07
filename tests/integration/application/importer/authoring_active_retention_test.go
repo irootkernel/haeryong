@@ -57,7 +57,7 @@ func seedAgedTrashedAuthoringDoc(f *authoringFixture, clk *retention.FakeClock) 
 	return docID
 }
 
-var _ = Describe("TASK-009-05 Dossier 3.6 item 5 live authoring lifecycles during enabled retention", Label("persistence"), func() {
+var _ = Describe("TASK-009-05 Dossier 3.6 item 5 live authoring lifecycles during enabled retention", Label("integration"), func() {
 	It("T00905-E8-1 preserves open authoring root across superseded lease takeover, RecoverSpool, and active retention sweep completing eligible trash purge", func() {
 		f := newAuthoringFixture()
 		baseTime := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)

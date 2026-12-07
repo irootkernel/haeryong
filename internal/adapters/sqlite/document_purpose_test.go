@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-var _ = It("T011M01 schema25 upgrade and interrupted migration retain historical unclassified versions and exact manifest bytes", Label("persistence"), func() {
+var _ = It("T011M01 schema25 upgrade and interrupted migration retain historical unclassified versions and exact manifest bytes", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	manifest, hash := referenceSchema8(writer)
 	db := readDB(GinkgoT(), writer.Profile)
@@ -65,7 +65,7 @@ var _ = It("T011M01 schema25 upgrade and interrupted migration retain historical
 	Expect(after).To(Equal(v))
 })
 
-var _ = It("T011M02 startup refuses a missing project-name snapshot column and SQL rejects a malformed persisted classification", Label("persistence"), func() {
+var _ = It("T011M02 startup refuses a missing project-name snapshot column and SQL rejects a malformed persisted classification", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	store := openStore(GinkgoT(), writer, nil)
 	_, err := store.db.Exec(`INSERT INTO document_versions(version_id,document_id,content_set_id,title_snapshot,viewer_profile,source_basis,document_purpose) VALUES('bad','missing','missing','','html_js_v1','unverified','made_up')`)

@@ -27,7 +27,7 @@ func decodeOrderCursor(c *string) map[string]any {
 	return out
 }
 
-var _ = Describe("A1 scoped page diversification", Label("persistence"), func() {
+var _ = Describe("A1 scoped page diversification", Label("integration"), func() {
 	It("A1 traverses alternating regions at several page sizes without duplication or omission (reversal A1-ordinal-key)", func() {
 		s, a, owner, p := searchFixture()
 		v, _, b := seedSearchTree(s, p, "", "", map[string]string{"a.html": "<div id='a1'>needle</div><div id='a2'>needle</div><div id='a3'>needle</div><div id='a4'>needle</div>", "b.html": "<div id='b1'>needle</div><div id='b2'>needle</div>"})

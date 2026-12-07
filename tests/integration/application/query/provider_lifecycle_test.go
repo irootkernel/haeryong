@@ -12,7 +12,7 @@ import (
 	"strings"
 )
 
-var _ = It("PA15 Trash fences provider results and purge waits for actual unresolved external work", Label("persistence"), func() {
+var _ = It("PA15 Trash fences provider results and purge waits for actual unresolved external work", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	jobID, attemptID := key(GinkgoT()), key(GinkgoT())
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
@@ -177,4 +177,4 @@ var _ = DescribeTable("PA28 terminal local jobs and restored orphan uncertainty 
 		Expect(intent.MetadataRemoved).To(BeTrue())
 		return nil
 	})).To(Succeed())
-}, Entry("terminal job", "terminal job"), Entry("restored orphan", "restored orphan"), Label("persistence"))
+}, Entry("terminal job", "terminal job"), Entry("restored orphan", "restored orphan"), Label("integration"))

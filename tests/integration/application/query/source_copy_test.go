@@ -30,7 +30,7 @@ func (interruptedSourceFiles) Open(context.Context, string, string) (io.ReadClos
 	return nil, context.DeadlineExceeded
 }
 
-var _ = It("SCAP15 production coherent backup/protected restore and opt-in export preserve selected source bytes while reference-only stays uncopied", Label("persistence"), func() {
+var _ = It("SCAP15 production coherent backup/protected restore and opt-in export preserve selected source bytes while reference-only stays uncopied", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	root := GinkgoT().TempDir()
 	snapshotBytes := []byte("additional exact selected source\x00\xff")

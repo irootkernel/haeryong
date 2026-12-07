@@ -37,7 +37,7 @@ func lifecycleCommit(f *fixture, p domain.LifecyclePage) domain.LifecycleResult 
 	return v
 }
 
-var _ = It("Lifecycle atomic rollback alias collision concurrent replay and late synthetic maintenance", Label("persistence"), func() {
+var _ = It("Lifecycle atomic rollback alias collision concurrent replay and late synthetic maintenance", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	p := lifecyclePlan(f, "trash")
 	db, e := sql.Open("sqlite", f.dbPath)

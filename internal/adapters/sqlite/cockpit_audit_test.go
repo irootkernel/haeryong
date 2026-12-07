@@ -14,7 +14,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("T-014-02-08 upgrades a populated revision 29 profile losslessly after a fault and retains the pre-migration snapshot", Label("persistence"), func() {
+var _ = It("T-014-02-08 upgrades a populated revision 29 profile losslessly after a fault and retains the pre-migration snapshot", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	s := openStore(GinkgoT(), writer, nil)
 	token, owner := bootstrapOwnerToken(s)
@@ -70,7 +70,7 @@ var _ = It("T-014-02-08 upgrades a populated revision 29 profile losslessly afte
 	Expect(s.validateTables(ctx, SchemaRevision)).To(Succeed())
 })
 
-var _ = It("T-014-02-06 retains protected audit rows across restart without events and ages them through diagnostic data", Label("persistence"), func() {
+var _ = It("T-014-02-06 retains protected audit rows across restart without events and ages them through diagnostic data", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	s := openStore(GinkgoT(), writer, nil)
 	now := time.Now().UTC().Truncate(time.Millisecond)

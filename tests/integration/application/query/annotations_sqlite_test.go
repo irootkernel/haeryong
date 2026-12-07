@@ -32,7 +32,7 @@ func noteMutation(f *fixture, k, method, id, tag string, body []byte) (query.Ann
 	return v, e
 }
 
-var _ = It("Annotations T-005-02-02 concurrent CAS replay and rollback of history pins events receipts", Label("persistence"), func() {
+var _ = It("Annotations T-005-02-02 concurrent CAS replay and rollback of history pins events receipts", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	page := "hello.html"
 	body := noteBody(&page, nil, "base")
@@ -111,7 +111,7 @@ func (t *noteBarrierTx) AcquirePin(pin domain.Pin) error {
 	return t.WriteTx.AcquirePin(pin)
 }
 
-var _ = It("Annotations Save context lifetime wins a concurrent collection reservation", Label("persistence"), func() {
+var _ = It("Annotations Save context lifetime wins a concurrent collection reservation", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	barrier := &noteBarrierStore{Store: f.store, entered: make(chan domain.Pin, 1), release: make(chan struct{})}
 	f.queries.Store = barrier
@@ -185,7 +185,7 @@ func annotationStateCounts(db *sql.DB) map[string]int {
 	return counts
 }
 
-var _ = It("Annotations RR1-F3 receipt identity retains body operation target and context binding on create and edit", Label("persistence"), func() {
+var _ = It("Annotations RR1-F3 receipt identity retains body operation target and context binding on create and edit", Label("integration"), func() {
 	for _, action := range []string{"create", "edit"} {
 		f := newFixture(GinkgoT())
 		page := "hello.html"
@@ -270,7 +270,7 @@ func noteOwnerSession(f *fixture) string {
 	return poll.Token
 }
 
-var _ = It("Annotations RR2-A-1 inline and saved context representations share stored binding on create and edit", Label("persistence"), func() {
+var _ = It("Annotations RR2-A-1 inline and saved context representations share stored binding on create and edit", Label("integration"), func() {
 	for _, action := range []string{"create", "edit"} {
 		f := newFixture(GinkgoT())
 		page, other := "hello.html", "pages/nested.html"
@@ -380,7 +380,7 @@ func (s *inlineContextRaceStore) Write(ctx context.Context, fn func(app.WriteTx)
 	return err
 }
 
-var _ = It("Annotations RR2-A-1 concurrent inline sessions replay the first committed implicit binding", Label("persistence"), func() {
+var _ = It("Annotations RR2-A-1 concurrent inline sessions replay the first committed implicit binding", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	another := noteOwnerSession(f)
 	operation := key(GinkgoT())
@@ -465,7 +465,7 @@ func annotationReaderToken(f *fixture) string {
 	return token
 }
 
-var _ = It("Annotations Revisit EE1-1 active archived writes and exact blocked lifecycle with no durable mutation", Label("persistence"), func() {
+var _ = It("Annotations Revisit EE1-1 active archived writes and exact blocked lifecycle with no durable mutation", Label("integration"), func() {
 	for _, life := range []string{"active", "archived", "trash", "purged"} {
 		f := newFixture(GinkgoT())
 		page, other := "hello.html", "pages/nested.html"

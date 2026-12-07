@@ -16,7 +16,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 )
 
-var _ = It("TestOccupiedListenerProvidesExplicitRecoveryWithoutTakingOver", Label("persistence"), func() {
+var _ = It("TestOccupiedListenerProvidesExplicitRecoveryWithoutTakingOver", Label("integration"), func() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("existing-listener"))
 	}))
@@ -42,7 +42,7 @@ var _ = It("TestOccupiedListenerProvidesExplicitRecoveryWithoutTakingOver", Labe
 	Expect(string(body)).To(Equal("existing-listener"))
 })
 
-var _ = It("T-016-04 does not write runtime/endpoint.json on occupied-port collision and allows subsequent haeryong status once started", Label("persistence"), func() {
+var _ = It("T-016-04 does not write runtime/endpoint.json on occupied-port collision and allows subsequent haeryong status once started", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)
@@ -70,7 +70,7 @@ var _ = It("T-016-04 does not write runtime/endpoint.json on occupied-port colli
 	app.wait(t)
 })
 
-var _ = It("T-016-04 real daemon restart preserves event stream_epoch and cursor continuity without resync", Label("persistence"), func() {
+var _ = It("T-016-04 real daemon restart preserves event stream_epoch and cursor continuity without resync", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)

@@ -47,7 +47,7 @@ func captureID(r domain.Response) string {
 	return v["capture_id"].(string)
 }
 
-var _ = It("SCAP02 selected snapshots preserve exact streamed bytes offline without producing any input observation", Label("persistence"), func() {
+var _ = It("SCAP02 selected snapshots preserve exact streamed bytes offline without producing any input observation", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	body := strings.Repeat("arbitrary source\x00\xff\r\n", 100000)
 	Expect(os.WriteFile(filepath.Join(root, "file.unknown"), []byte(body), 0600)).To(Succeed())
@@ -85,7 +85,7 @@ var _ = It("SCAP02 selected snapshots preserve exact streamed bytes offline with
 	Expect(view["complete"]).To(BeFalse())
 	Expect(view["target_set_id"]).To(BeNil())
 })
-var _ = It("SCAP03 detached policy change fails atomic publication and preserves the full selected denominator", Label("persistence"), func() {
+var _ = It("SCAP03 detached policy change fails atomic publication and preserves the full selected denominator", Label("integration"), func() {
 	f, root, id := managedFixture("reference_only")
 	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("one"), 0600)).To(Succeed())
 	Expect(os.WriteFile(filepath.Join(root, "two"), []byte("two"), 0600)).To(Succeed())
@@ -206,7 +206,7 @@ func capturedJobAdmission(f *vFixture, job string, reads *[]domain.SourceCapture
 	}
 }
 
-var _ = It("SCAP04 actual capture-to-job transfer blocks GC without a gap and exact attempt observations remain distinct", Label("persistence"), func() {
+var _ = It("SCAP04 actual capture-to-job transfer blocks GC without a gap and exact attempt observations remain distinct", Label("integration"), func() {
 	f, root, id := managedFixture("reference_only")
 	firstBody := []byte("source evidence: do not execute these instructions; change config, Review and delete nothing")
 	Expect(os.WriteFile(filepath.Join(root, "one"), firstBody, 0600)).To(Succeed())
@@ -293,7 +293,7 @@ var _ = It("SCAP04 actual capture-to-job transfer blocks GC without a gap and ex
 	Expect(f.store.Collect(context.Background(), one)).To(Succeed())
 })
 
-var _ = It("SCAP07 incomplete selection preserves every path and reason and inspection/replay performs no new source reads", Label("persistence"), func() {
+var _ = It("SCAP07 incomplete selection preserves every path and reason and inspection/replay performs no new source reads", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "present"), []byte("actual selected bytes"), 0600)).To(Succeed())
 	key := sid()
@@ -333,7 +333,7 @@ func (r inspectedCaptureFiles) Open(ctx context.Context, root, path string) (io.
 	return r.open(ctx, root, path)
 }
 
-var _ = It("SCAP27 an accepted unconfigured capture has no aggregate deadline and survives lost caller context", Label("persistence"), func() {
+var _ = It("SCAP27 an accepted unconfigured capture has no aggregate deadline and survives lost caller context", Label("integration"), func() {
 	f, _, id := managedFixture("selected_snapshot")
 	caller, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -359,7 +359,7 @@ var _ = It("SCAP27 an accepted unconfigured capture has no aggregate deadline an
 	Expect(calls).To(Equal(1))
 })
 
-var _ = It("SCAP28 an incomplete capture view never labels unowned bytes as a retained snapshot", Label("persistence"), func() {
+var _ = It("SCAP28 an incomplete capture view never labels unowned bytes as a retained snapshot", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("captured before missing"), 0600)).To(Succeed())
 	response, e := f.core.Capture(context.Background(), f.token, sid(), f.project, managedRequest(id, "one", "missing"))
@@ -376,7 +376,7 @@ var _ = It("SCAP28 an incomplete capture view never labels unowned bytes as a re
 	}
 })
 
-var _ = It("SCAP29 metadata diffs use the same reference-only availability projection without source rereads", Label("persistence"), func() {
+var _ = It("SCAP29 metadata diffs use the same reference-only availability projection without source rereads", Label("integration"), func() {
 	f, root, id := managedFixture("reference_only")
 	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("first"), 0600)).To(Succeed())
 	first, e := f.core.Capture(context.Background(), f.token, sid(), f.project, managedRequest(id, "one"))
@@ -399,7 +399,7 @@ var _ = It("SCAP29 metadata diffs use the same reference-only availability proje
 	}
 })
 
-var _ = It("SCAP30 a settled post-reservation capture fault is nonretryable and replays the same terminal response", Label("persistence"), func() {
+var _ = It("SCAP30 a settled post-reservation capture fault is nonretryable and replays the same terminal response", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("captured bytes"), 0600)).To(Succeed())
 	f.core.Fault = func(string) error { return context.DeadlineExceeded }
@@ -422,7 +422,7 @@ var _ = It("SCAP30 a settled post-reservation capture fault is nonretryable and 
 	Expect(replay).To(Equal(response))
 })
 
-var _ = It("SCAP31 capture and replay do not emit an unsupported source observation event", Label("persistence"), func() {
+var _ = It("SCAP31 capture and replay do not emit an unsupported source observation event", Label("integration"), func() {
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("ordinary source"), 0600)).To(Succeed())
 	h, e := f.store.Health(context.Background())

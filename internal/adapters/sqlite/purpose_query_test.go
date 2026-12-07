@@ -18,7 +18,7 @@ func purposeSeed(s *Store, project, document, base, purpose string) (string, str
 	return v, d
 }
 
-var _ = Describe("purpose discovery", Label("persistence"), func() {
+var _ = Describe("purpose discovery", Label("integration"), func() {
 	It("T011D01 all six selectors precede ordinary Review Revisit pagination and ignore an unpublished candidate", func() {
 		s, a, owner, p := searchFixture()
 		purposes := []string{"plan", "result_report", "decision_request", "investigation", "explanation", ""}

@@ -27,7 +27,7 @@ func authoringCaptureCount(f *fixture) {
 	Expect(pins).To(BeZero())
 }
 
-var _ = It("Task01102 AW12 capture cleanup releases failed/saved pins and exclusive restart reclaims interrupted empty/nonempty staging without deleting work", Label("persistence"), func() {
+var _ = It("Task01102 AW12 capture cleanup releases failed/saved pins and exclusive restart reclaims interrupted empty/nonempty staging without deleting work", Label("integration"), func() {
 	f := newAuthoringFixture()
 	f.write("overview.html", "saved complete bytes")
 	r, e := f.submit(key(GinkgoT()))

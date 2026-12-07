@@ -22,7 +22,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = It("TestExistingNativeGeneratedResultDirectoriesPublishAndReopenExactly", Label("persistence"), func() {
+var _ = It("TestExistingNativeGeneratedResultDirectoriesPublishAndReopenExactly", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

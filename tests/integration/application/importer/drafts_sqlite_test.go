@@ -15,7 +15,7 @@ import (
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("GDF07 draft publication commit failure rolls back candidate state and version together and exact retry does not Execute", Label("persistence"), func() {
+var _ = It("GDF07 draft publication commit failure rolls back candidate state and version together and exact retry does not Execute", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	g, driver := readyGeneration(f, nil, nil)
 	before, e := f.core.Draft(ctx, f.token, g.DraftID)
@@ -41,7 +41,7 @@ var _ = It("GDF07 draft publication commit failure rolls back candidate state an
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("GDF08 exact draft_replace metadata remains optional, validates consuming operation and survives actual store reopen with its indexed publication", Label("persistence"), func() {
+var _ = It("GDF08 exact draft_replace metadata remains optional, validates consuming operation and survives actual store reopen with its indexed publication", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	g, driver := readyGeneration(f, nil, nil)
 	other, _ := readyGeneration(f, nil, nil)

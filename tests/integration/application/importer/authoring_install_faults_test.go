@@ -95,7 +95,7 @@ func readyAuthoringManaged(f *authoringFixture) domain.DraftView {
 	return draft
 }
 
-var _ = Describe("Task01102 interrupted install", Label("persistence"), func() {
+var _ = Describe("Task01102 interrupted install", Label("integration"), func() {
 	for _, mode := range []string{"commit", "missing-prepared"} {
 		mode := mode
 		It("AW11 explicit reopen recovers "+mode+" without losing the retained displaced tree or requiring Execute", func() {

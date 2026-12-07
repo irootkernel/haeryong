@@ -11,7 +11,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestUploadStatsMatchesAllCursorPinsAndDeduplicatesSharedBytes", Label("persistence"), func() {
+var _ = It("TestUploadStatsMatchesAllCursorPinsAndDeduplicatesSharedBytes", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

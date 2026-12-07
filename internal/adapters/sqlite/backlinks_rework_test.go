@@ -62,7 +62,7 @@ func (t *backlinkAuditTx) SearchAuditAnchors(v, page, after string, limit int) (
 	return rows, err
 }
 
-var _ = Describe("BL RR1 deterministic corrections", Label("persistence"), func() {
+var _ = Describe("BL RR1 deterministic corrections", Label("integration"), func() {
 	It("F1 rejoins returned references after a target changes between row validation and counts", func() {
 		s, auth, w, _ := authFixture(GinkgoT())
 		_, owner := pairOwner(GinkgoT(), auth, "F1 owner")

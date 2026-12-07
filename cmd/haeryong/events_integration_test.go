@@ -241,7 +241,7 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 	// Simulated restart + handler rebuild exercises preserved stream epoch and cursor across
 	// HTTP handler reload (RuntimeGeneration stays unchanged per sqlite/generation_test.go:87).
 	// Real daemon process restart stream_epoch and cursor continuity without resync is verified
-	// under Label("persistence") in cmd/haeryong/listener_recovery_test.go (alongside real SQLite
+	// under Label("integration") in cmd/haeryong/listener_recovery_test.go (alongside real SQLite
 	// reopen stream_epoch preservation in internal/adapters/sqlite/bootstrap_test.go:89).
 	f.store.SimulateRestart()
 	f.rebuildHandler(t)

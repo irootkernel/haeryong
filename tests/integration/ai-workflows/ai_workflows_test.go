@@ -653,7 +653,7 @@ func savedReads(w *world, a admitted, expectedSource string) questions.AnswerVie
 	return answer
 }
 
-var _ = It("AIWF01 ordinary source-backed Generation and prior context compose with pinned runtime-region Ask and exact durable zero-repeat saved reads", Label("persistence"), func() {
+var _ = It("AIWF01 ordinary source-backed Generation and prior context compose with pinned runtime-region Ask and exact durable zero-repeat saved reads", Label("integration"), func() {
 	w := freshWorld()
 	priorProject := w.project("prior explanation context")
 	prior := seedVersion(w, priorProject)
@@ -789,8 +789,8 @@ func exerciseSavedContinuation(kind string) {
 	}
 }
 
-var _ = It("AIWF02G saved Generation survives save prepare and rolled-back apply failures with one original attempt and no second Execute", Label("persistence"), func() { exerciseSavedContinuation("generation") })
-var _ = It("AIWF02Q saved Question survives save prepare and rolled-back apply failures with one original answer identity and no second Execute", Label("persistence"), func() { exerciseSavedContinuation("question") })
+var _ = It("AIWF02G saved Generation survives save prepare and rolled-back apply failures with one original attempt and no second Execute", Label("integration"), func() { exerciseSavedContinuation("generation") })
+var _ = It("AIWF02Q saved Question survives save prepare and rolled-back apply failures with one original answer identity and no second Execute", Label("integration"), func() { exerciseSavedContinuation("question") })
 
 func exerciseCancellation(kind string) {
 	for _, phase := range []string{"before-send", "after-ack", "after-prepare"} {
@@ -876,10 +876,10 @@ func exerciseCancellation(kind string) {
 	}
 }
 
-var _ = It("AIWF03G same-daemon Generation cancellation fences before-send and late acknowledged or prepared results", Label("persistence"), func() { exerciseCancellation("generation") })
-var _ = It("AIWF03Q same-daemon Question cancellation fences before-send and late acknowledged or prepared answers", Label("persistence"), func() { exerciseCancellation("question") })
+var _ = It("AIWF03G same-daemon Generation cancellation fences before-send and late acknowledged or prepared results", Label("integration"), func() { exerciseCancellation("generation") })
+var _ = It("AIWF03Q same-daemon Question cancellation fences before-send and late acknowledged or prepared answers", Label("integration"), func() { exerciseCancellation("question") })
 
-var _ = It("AIWF03U unknown acknowledged Question remains inspectable and original receipt reads cannot dispatch a replacement", Label("persistence"), func() {
+var _ = It("AIWF03U unknown acknowledged Question remains inspectable and original receipt reads cannot dispatch a replacement", Label("integration"), func() {
 	w := freshWorld()
 	a := admit(w, "question")
 	a.driver.failureStage = "unknown"
@@ -909,7 +909,7 @@ var _ = It("AIWF03U unknown acknowledged Question remains inspectable and origin
 	a.assertUnapplied(w)
 })
 
-var _ = It("AIWF04W the same normally issued generation credential cannot obey source injection by changing Review lifecycle source scope or publication authority", Label("persistence"), func() {
+var _ = It("AIWF04W the same normally issued generation credential cannot obey source injection by changing Review lifecycle source scope or publication authority", Label("integration"), func() {
 	w := freshWorld()
 	project := w.project("scoped workflow")
 	other := w.project("outside workflow")
@@ -963,7 +963,7 @@ var _ = It("AIWF04W the same normally issued generation credential cannot obey s
 	Expect(d.inputReads.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("AIWF04S normal disclosure narrowing fences captured Generation and Question before send or after preparation", Label("persistence"), func() {
+var _ = It("AIWF04S normal disclosure narrowing fences captured Generation and Question before send or after preparation", Label("integration"), func() {
 	for _, kind := range []string{"generation", "question"} {
 		for _, phase := range []string{"before-send", "after-prepare"} {
 			w := freshWorld()
@@ -1024,7 +1024,7 @@ var _ = It("AIWF04S normal disclosure narrowing fences captured Generation and Q
 	}
 })
 
-var _ = It("AIWF04T normal Trash preserves a late Question cancellation fence and independent completed saved answers reopen exactly", Label("persistence"), func() {
+var _ = It("AIWF04T normal Trash preserves a late Question cancellation fence and independent completed saved answers reopen exactly", Label("integration"), func() {
 	w := freshWorld()
 	a := admit(w, "question")
 	p := w.coordinator(a.driver)
@@ -1123,7 +1123,7 @@ var _ = It("AIWF04T normal Trash preserves a late Question cancellation fence an
 	a.assertUnapplied(w)
 })
 
-var _ = It("AIWF04P Trashing an admitted prior explanation before dispatch supplies no new Generation input or output", Label("persistence"), func() {
+var _ = It("AIWF04P Trashing an admitted prior explanation before dispatch supplies no new Generation input or output", Label("integration"), func() {
 	w := freshWorld()
 	project := w.project("prior scope")
 	prior := seedVersion(w, project)
@@ -1200,8 +1200,8 @@ func exerciseUnavailable(reason, stage string) {
 	}
 }
 
-var _ = It("AIWF05A controlled pre-dispatch auth refusal leaves exact Generation and Question scope visible with local Reader and owner Review usable", Label("persistence"), func() { exerciseUnavailable("auth_required", "prepare") })
-var _ = It("AIWF05Q controlled acknowledged quota failure leaves exact Generation and Question scope visible with local Reader and owner Review usable", Label("persistence"), func() { exerciseUnavailable("quota_exhausted", "acknowledged") })
+var _ = It("AIWF05A controlled pre-dispatch auth refusal leaves exact Generation and Question scope visible with local Reader and owner Review usable", Label("integration"), func() { exerciseUnavailable("auth_required", "prepare") })
+var _ = It("AIWF05Q controlled acknowledged quota failure leaves exact Generation and Question scope visible with local Reader and owner Review usable", Label("integration"), func() { exerciseUnavailable("quota_exhausted", "acknowledged") })
 
 func completeBackup(w *world) domain.CopySet {
 	r, e := w.copies.Submit(w.ctx, w.owner, id(), domain.CopyRequest{Action: "backup.create", Destination: filepath.Join(GinkgoT().TempDir(), "backups")})
@@ -1255,7 +1255,7 @@ func reviewRestoredChoices(w *world) {
 	})).To(Succeed())
 }
 
-var _ = It("AIWF06R normal older protected restore rotates epochs preserves saved answers and remembered choices and retains a later uncertain attempt without redispatch", Label("persistence"), func() {
+var _ = It("AIWF06R normal older protected restore rotates epochs preserves saved answers and remembered choices and retains a later uncertain attempt without redispatch", Label("integration"), func() {
 	w := freshWorld()
 	project := w.project("restore composition")
 	mapping, selected, _ := sourceFixture(w, project, "selected_snapshot")
@@ -1382,7 +1382,7 @@ func retainedSourceOwnerCount(w *world, hash string) int {
 	return count
 }
 
-var _ = It("AIWF06P actual active source-read ownership survives concurrent GC and coherent backup then releases only its own read pin", Label("persistence"), func() {
+var _ = It("AIWF06P actual active source-read ownership survives concurrent GC and coherent backup then releases only its own read pin", Label("integration"), func() {
 	w := freshWorld()
 	a := admit(w, "generation")
 	hold := newBarrier()
@@ -1417,7 +1417,7 @@ var _ = It("AIWF06P actual active source-read ownership survives concurrent GC a
 	Expect(a.driver.inputReads.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("AIWF07P Task04 Ask and Generation lost-ACK and client-absence recovery reconcile via original operation receipts with Execute count one", Label("persistence"), func() {
+var _ = It("AIWF07P Task04 Ask and Generation lost-ACK and client-absence recovery reconcile via original operation receipts with Execute count one", Label("integration"), func() {
 	w := freshWorld()
 	pair2, e := w.auth.CreatePairing(w.ctx, "http://127.0.0.1:9270", "reconnected peer session", "test-peer")
 	Expect(e).NotTo(HaveOccurred())

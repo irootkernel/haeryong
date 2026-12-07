@@ -78,7 +78,7 @@ var _ = DescribeTable("CR2 G2 natural alias receipt namespace", func(mode string
 	replay, e := ApplyRestore(ctx, selection, first.ID, config.Validate, first.ID)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(replay).To(Equal(result))
-}, Entry("completed natural", "completed"), Entry("unexecuted natural", "planned"), Entry("current owner unrelated receipt", "receipt"), Label("persistence"))
+}, Entry("completed natural", "completed"), Entry("unexecuted natural", "planned"), Entry("current owner unrelated receipt", "receipt"), Label("integration"))
 
 var _ = DescribeTable("CR2 G8 visible older record adoption must repeat failed parent sync", func(kind string) {
 	ctx := context.Background()
@@ -107,9 +107,9 @@ var _ = DescribeTable("CR2 G8 visible older record adoption must repeat failed p
 		Expect(e).NotTo(HaveOccurred())
 		Expect(replay).To(Equal(result))
 	}
-}, Entry("alias", "operation"), Entry("terminal", "result"), Label("persistence"))
+}, Entry("alias", "operation"), Entry("terminal", "result"), Label("integration"))
 
-var _ = It("CR2 G1 damaged prior health rollback terminalizes actual failure and admits a later healthy restore", Label("persistence"), func() {
+var _ = It("CR2 G1 damaged prior health rollback terminalizes actual failure and admits a later healthy restore", Label("integration"), func() {
 	ctx := context.Background()
 	source := newFixture(GinkgoT(), nil)
 	source.publish("healthy backup", "source")
@@ -174,7 +174,7 @@ var _ = It("CR2 G1 damaged prior health rollback terminalizes actual failure and
 	Expect(strings.Contains(terminal.Result["state"].(string), "rolled_back")).To(BeTrue())
 })
 
-var _ = It("CR2 G2 all namespace bindings are preflighted and natural admission cannot follow a foreign alias", Label("persistence"), func() {
+var _ = It("CR2 G2 all namespace bindings are preflighted and natural admission cannot follow a foreign alias", Label("integration"), func() {
 	ctx := context.Background()
 	selection, input, first, _, second := cr2RestorePair()
 	fresh, _ := service.NewID()
@@ -226,7 +226,7 @@ var _ = DescribeTable("CR2 G8 every private restore record adoption sync failure
 	Expect(after).To(Equal(before))
 	_, e = ApplyRestore(ctx, selection, selected, config.Validate)
 	Expect(e).NotTo(HaveOccurred())
-}, Entry("plan", "plan"), Entry("active journal", "active"), Label("persistence"))
+}, Entry("plan", "plan"), Entry("active journal", "active"), Label("integration"))
 
 var _ = DescribeTable("CR2 G1 compound rollback preserves truthful failure across trial and terminal IO faults", func(phase string) {
 	ctx := context.Background()
@@ -272,7 +272,7 @@ var _ = DescribeTable("CR2 G1 compound rollback preserves truthful failure acros
 	Expect(e).NotTo(HaveOccurred())
 	_, e = ApplyRestore(ctx, selection, next.ID, config.Validate)
 	Expect(e).NotTo(HaveOccurred())
-}, Entry("actual trial write boundary", "rollback_trial_record"), Entry("external terminal write boundary", "rollback_terminal"), Entry("external terminal visible unsynced", "terminal_sync"), Label("persistence"))
+}, Entry("actual trial write boundary", "rollback_trial_record"), Entry("external terminal write boundary", "rollback_terminal"), Entry("external terminal visible unsynced", "terminal_sync"), Label("integration"))
 
 // Trial failure changes only its own resource/outbox projection. These original
 // authoritative rows (including credentials and operation identities) stay exact.
@@ -307,7 +307,7 @@ func cr2PriorRows(root string) map[string][]string {
 	return out
 }
 
-var _ = It("CR2 G2 current receipt uncertainty is not negative knowledge and other principals retain their namespaces", Label("persistence"), func() {
+var _ = It("CR2 G2 current receipt uncertainty is not negative knowledge and other principals retain their namespaces", Label("integration"), func() {
 	ctx := context.Background()
 	selection, _, first, result, _ := cr2RestorePair()
 	uncertain, _ := service.NewID()
@@ -402,4 +402,4 @@ var _ = DescribeTable("CR2 G2 incoming owner receipts refuse conflicting aliases
 	retained, e := s.Receipt(ctx, original.Key)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(retained).To(Equal(original))
-}, Entry("new application", "new"), Entry("owned staged incoming after interruption", "switching"), Label("persistence"))
+}, Entry("new application", "new"), Entry("owned staged incoming after interruption", "switching"), Label("integration"))

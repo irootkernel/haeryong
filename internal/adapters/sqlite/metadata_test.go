@@ -14,7 +14,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestCurrentMetadataExactAnchorsInventoryAndPublication", Label("persistence"), func() {
+var _ = It("TestCurrentMetadataExactAnchorsInventoryAndPublication", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)

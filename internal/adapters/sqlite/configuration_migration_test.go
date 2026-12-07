@@ -40,7 +40,7 @@ DELETE FROM schema_migrations WHERE revision>4;UPDATE libraries SET schema_revis
 	}
 }
 
-var _ = It("TestConfigurationSchemaFourUpgradePreservesReferencesSessionsAndRecovery", Label("persistence"), func() {
+var _ = It("TestConfigurationSchemaFourUpgradePreservesReferencesSessionsAndRecovery", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, fault := range []Boundary{"", BeforeSnapshotObjectCopy, BeforeSnapshotObjectSync, BeforeMigrationCommit} {

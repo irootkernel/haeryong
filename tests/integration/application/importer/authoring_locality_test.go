@@ -21,7 +21,7 @@ func authoringCounts(f *fixture) map[string]int {
 	return out
 }
 
-var _ = Describe("Task01102 physical locality observations", Label("persistence"), func() {
+var _ = Describe("Task01102 physical locality observations", Label("integration"), func() {
 	for _, mode := range []string{"empty-caller", "relative-caller", "missing-caller", "spool-alias", "project-alias", "missing-source"} {
 		It("AW37 "+mode+" refuses before allocation and preserves physical profile and source state", func() {
 			f := newFixture(GinkgoT())

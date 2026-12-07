@@ -106,9 +106,9 @@ var _ = DescribeTable("CR2 G5 Review declared semantic corpus", func(mode string
 	})
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred(), mode)
-}, Entry("action enum", "action"), Entry("old enum", "old"), Entry("new enum", "new"), Entry("effective transition", "transition"), Entry("no no-op event", "noop"), Entry("reviewed stamp", "missing_stamp"), Entry("other state stamp", "extra_stamp"), Label("persistence"))
+}, Entry("action enum", "action"), Entry("old enum", "old"), Entry("new enum", "new"), Entry("effective transition", "transition"), Entry("no no-op event", "noop"), Entry("reviewed stamp", "missing_stamp"), Entry("other state stamp", "extra_stamp"), Label("integration"))
 
-var _ = It("CR2 G5 selected Note anchors cannot select another document with matching context", Label("persistence"), func() {
+var _ = It("CR2 G5 selected Note anchors cannot select another document with matching context", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	first := f.version
 	page := "hello.html"
@@ -206,9 +206,9 @@ var _ = DescribeTable("CR2 G7 stale cancelled selection cannot mutate retry or a
 		Expect(f.store.Write(ctx, func(tx app.WriteTx) error { var e error; after, e = tx.CopySet(first.ID); return e })).To(Succeed())
 		Expect(after.Stage).To(Equal("complete"))
 	}
-}, Entry("backup retry", "backup", "retry"), Entry("export retry", "export", "retry"), Entry("backup abandon", "backup", "abandon"), Entry("export abandon", "export", "abandon"), Label("persistence"))
+}, Entry("backup retry", "backup", "retry"), Entry("export retry", "export", "retry"), Entry("backup abandon", "backup", "abandon"), Entry("export abandon", "export", "abandon"), Label("integration"))
 
-var _ = It("CR2 G7 actual access configuration change drains held export into durable failure retaining pins", Label("persistence"), func() {
+var _ = It("CR2 G7 actual access configuration change drains held export into durable failure retaining pins", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	core := recovery.New(f.store, f.auth, f.store)
 	destination := filepath.Join(GinkgoT().TempDir(), "copy")
@@ -274,7 +274,7 @@ type cr2Paths struct{}
 
 func (cr2Paths) Canonical(p string, _ bool) (string, error) { return filepath.EvalSymlinks(p) }
 
-var _ = It("CR2 G5 declared dependency membership and document relationships use the entire index", Label("persistence"), func() {
+var _ = It("CR2 G5 declared dependency membership and document relationships use the entire index", Label("integration"), func() {
 	for _, mode := range []string{"selected_wrong_document", "selected_excluded", "outside_included"} {
 		f := newFixture(GinkgoT())
 		version := f.version
@@ -303,7 +303,7 @@ var _ = It("CR2 G5 declared dependency membership and document relationships use
 	}
 })
 
-var _ = It("CR2 G5 legitimate Review effective transitions and all current states verify without weakening history", Label("persistence"), func() {
+var _ = It("CR2 G5 legitimate Review effective transitions and all current states verify without weakening history", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	tag := ""
 	for i, action := range []string{"start", "complete", "reopen", "clear", "complete", "clear"} {
@@ -351,7 +351,7 @@ var _ = DescribeTable("CR2 G5 source dependency preserves its declared local ide
 	})
 	_, e := foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred(), mode)
-}, Entry("inner local identity", "id"), Entry("declared kind", "kind"), Entry("reference only state", "state"), Entry("uppercase snapshot hash", "snapshot_case"), Entry("uppercase Git revision", "revision_case"), Label("persistence"))
+}, Entry("inner local identity", "id"), Entry("declared kind", "kind"), Entry("reference only state", "state"), Entry("uppercase snapshot hash", "snapshot_case"), Entry("uppercase Git revision", "revision_case"), Label("integration"))
 
 func cr2ChangeAccess(f *fixture) {
 	GinkgoHelper()
@@ -427,7 +427,7 @@ var _ = DescribeTable("CR2 G7 revoked authority stops both admission and worker-
 	} else {
 		Expect(set.Stage).To(Equal("failed"))
 	}
-}, Entry("preclaim admission", "admission"), Entry("worker sees denial before polling", "worker"), Entry("cancel intent wins over failure", "cancel"), Label("persistence"))
+}, Entry("preclaim admission", "admission"), Entry("worker sees denial before polling", "worker"), Entry("cancel intent wins over failure", "cancel"), Label("integration"))
 
 var _ = DescribeTable("CR2 G5 whole-version navigation and deleted Note null coupling", func(mode string) {
 	f := newFixture(GinkgoT())
@@ -493,7 +493,7 @@ var _ = DescribeTable("CR2 G5 whole-version navigation and deleted Note null cou
 	})
 	_, e = foundation.VerifyExport(ctx, destination, "")
 	Expect(e).To(HaveOccurred(), mode)
-}, Entry("whole current query", "current_query"), Entry("whole original fragment", "original_fragment"), Entry("tombstone body", "deleted_body"), Entry("tombstone body object", "deleted_object"), Entry("tombstone saved context", "deleted_context"), Entry("tombstone selected text", "deleted_selected"), Entry("live body required", "live_null_body"), Entry("declared action", "live_action"), Entry("declared actor identity", "live_actor"), Entry("declared operation identity", "live_operation"), Entry("delete action is tombstone", "live_delete_action"), Label("persistence"))
+}, Entry("whole current query", "current_query"), Entry("whole original fragment", "original_fragment"), Entry("tombstone body", "deleted_body"), Entry("tombstone body object", "deleted_object"), Entry("tombstone saved context", "deleted_context"), Entry("tombstone selected text", "deleted_selected"), Entry("live body required", "live_null_body"), Entry("declared action", "live_action"), Entry("declared actor identity", "live_actor"), Entry("declared operation identity", "live_operation"), Entry("delete action is tombstone", "live_delete_action"), Label("integration"))
 
 var _ = DescribeTable("CR2 G5 valid source descriptor variants retain distinct dependency meanings", func(mode string) {
 	f := newFixture(GinkgoT())
@@ -553,4 +553,4 @@ var _ = DescribeTable("CR2 G5 valid source descriptor variants retain distinct d
 		}
 	}
 	Expect(found).To(BeTrue())
-}, Entry("reference snapshot", "snapshot_reference"), Entry("reference Git", "git_reference"), Entry("included snapshot", "snapshot_included"), Entry("included Git", "git_included"), Entry("missing selected snapshot asset refuses import", "snapshot_missing"), Label("persistence"))
+}, Entry("reference snapshot", "snapshot_reference"), Entry("reference Git", "git_reference"), Entry("included snapshot", "snapshot_included"), Entry("included Git", "git_included"), Entry("missing selected snapshot asset refuses import", "snapshot_missing"), Label("integration"))

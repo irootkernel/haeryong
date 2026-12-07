@@ -23,7 +23,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestSealFilesystemFaultsRetainUnpublishedRetryableInput", Label("persistence"), func() {
+var _ = It("TestSealFilesystemFaultsRetainUnpublishedRetryableInput", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, boundary := range []contentstore.Boundary{contentstore.Write, contentstore.FileSync, contentstore.FileClose, contentstore.Rename, contentstore.DirectorySync} {
@@ -69,7 +69,7 @@ var _ = It("TestSealFilesystemFaultsRetainUnpublishedRetryableInput", Label("per
 		}()
 	}
 })
-var _ = It("TestPublicationDatabaseCommitFaultRollsBackVersionEventAndJobResult", Label("persistence"), func() {
+var _ = It("TestPublicationDatabaseCommitFaultRollsBackVersionEventAndJobResult", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -142,7 +142,7 @@ var _ = It("TestPublicationDatabaseCommitFaultRollsBackVersionEventAndJobResult"
 	Expect(e != nil || v.Sequence != 1).To(BeFalse(), func() string { return fmt.Sprint("retry did not produce exactly one first version", e) })
 
 })
-var _ = It("TestSealCancelAbandonFencesAndCheckpointKeys", Label("persistence"), func() {
+var _ = It("TestSealCancelAbandonFencesAndCheckpointKeys", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, abandon := range []bool{false, true} {
@@ -241,7 +241,7 @@ var _ = It("TestSealCancelAbandonFencesAndCheckpointKeys", Label("persistence"),
 	}
 })
 
-var _ = It("TestInlineMetadataPinCleanupSurvivesRevocationAfterDurablePut", Label("persistence"), func() {
+var _ = It("TestInlineMetadataPinCleanupSurvivesRevocationAfterDurablePut", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -263,7 +263,7 @@ var _ = It("TestInlineMetadataPinCleanupSurvivesRevocationAfterDurablePut", Labe
 	}
 
 })
-var _ = It("TestQueuedImportCancellationReleasesOnlyStoppedJobPins", Label("persistence"), func() {
+var _ = It("TestQueuedImportCancellationReleasesOnlyStoppedJobPins", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -308,7 +308,7 @@ var _ = It("TestQueuedImportCancellationReleasesOnlyStoppedJobPins", Label("pers
 
 })
 
-var _ = It("TestMetadataSemanticValidationIsSharedByPreviewAndAdmission", Label("persistence"), func() {
+var _ = It("TestMetadataSemanticValidationIsSharedByPreviewAndAdmission", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -342,7 +342,7 @@ var _ = It("TestMetadataSemanticValidationIsSharedByPreviewAndAdmission", Label(
 	}
 })
 
-var _ = It("TestMetadataPreparationRestartReclaimsOnlyDeadCallOwnership", Label("persistence"), func() {
+var _ = It("TestMetadataPreparationRestartReclaimsOnlyDeadCallOwnership", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -397,7 +397,7 @@ var _ = It("TestMetadataPreparationRestartReclaimsOnlyDeadCallOwnership", Label(
 	}
 
 })
-var _ = It("TestInterruptedImportCancelRecoveryReleasesOwnedIndexAndPins", Label("persistence"), func() {
+var _ = It("TestInterruptedImportCancelRecoveryReleasesOwnedIndexAndPins", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -440,7 +440,7 @@ var _ = It("TestInterruptedImportCancelRecoveryReleasesOwnedIndexAndPins", Label
 
 })
 
-var _ = It("TestInterruptedSealCancellationReclaimsOnlyStoppedPartialOwnership", Label("persistence"), func() {
+var _ = It("TestInterruptedSealCancellationReclaimsOnlyStoppedPartialOwnership", Label("integration"), func() {
 	t := GinkgoT()
 
 	for _, abandon := range []bool{false, true} {

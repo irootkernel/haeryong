@@ -74,7 +74,7 @@ func runProviderLookupChild() {
 	panic("lookup unexpectedly completed")
 }
 
-var _ = It("PA42 real process death during claimed status lookup reclaims pending work including terminal jobs without overlapping live admission", Label("persistence"), func() {
+var _ = It("PA42 real process death during claimed status lookup reclaims pending work including terminal jobs without overlapping live admission", Label("integration"), func() {
 	for _, terminalJob := range []bool{false, true} {
 		s, core, w, _ := authFixture(GinkgoT())
 		pairOwner(GinkgoT(), core, "lookup-crash")
@@ -258,7 +258,7 @@ func (b providerAfterSaveBytes) Put(ctx context.Context, r io.Reader, commit fun
 	return o, e
 }
 
-var _ = It("PA39 result persistence barriers isolate cancellation reassignment and current authority before application", Label("persistence"), func() {
+var _ = It("PA39 result persistence barriers isolate cancellation reassignment and current authority before application", Label("integration"), func() {
 	for _, mode := range []string{"cancel", "reassign", "permission"} {
 		s, a := providerFixture(false)
 		driver := &providerFake{cancelled: make(chan struct{})}
@@ -337,7 +337,7 @@ var _ = It("PA39 result persistence barriers isolate cancellation reassignment a
 	}
 })
 
-var _ = It("PA40 identical and unrelated configuration commits preserve captured work while current project restrictions still fence saved results", Label("persistence"), func() {
+var _ = It("PA40 identical and unrelated configuration commits preserve captured work while current project restrictions still fence saved results", Label("integration"), func() {
 	s, a := providerFixture()
 	for _, unrelated := range []bool{false, true} {
 		Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -382,7 +382,7 @@ var _ = It("PA40 identical and unrelated configuration commits preserve captured
 	Expect(called).To(BeFalse())
 })
 
-var _ = It("PA41 durable missing input pauses without monopolizing the provider slot and nil transport never dispatches", Label("persistence"), func() {
+var _ = It("PA41 durable missing input pauses without monopolizing the provider slot and nil transport never dispatches", Label("integration"), func() {
 	s, a := providerFixture(false)
 	j, e := s.Job(ctx, a.JobID)
 	Expect(e).NotTo(HaveOccurred())
@@ -416,7 +416,7 @@ var _ = It("PA41 durable missing input pauses without monopolizing the provider 
 	Expect(progress.State).To(Equal("completed"))
 })
 
-var _ = It("PA43 restored terminal lookups wait for global owner review and explicit job release then the dispatcher collects status-only reconciliation", Label("persistence"), func() {
+var _ = It("PA43 restored terminal lookups wait for global owner review and explicit job release then the dispatcher collects status-only reconciliation", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "held-status")
 	a, e := providerEmptyJob(s)
@@ -493,7 +493,7 @@ var _ = It("PA43 restored terminal lookups wait for global owner review and expl
 	Expect(j.ProviderAttempts.Unknown).To(BeZero())
 })
 
-var _ = It("PA36 protected restore before the original job preserves orphan-only barriers and permits explicit finite status and retry admission", Label("persistence"), func() {
+var _ = It("PA36 protected restore before the original job preserves orphan-only barriers and permits explicit finite status and retry admission", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "orphan-only")
 	older := filepath.Join(GinkgoT().TempDir(), "before-job.sqlite")
@@ -551,7 +551,7 @@ var _ = It("PA36 protected restore before the original job preserves orphan-only
 	Expect(CheckCopyDatabase(ctx, older)).To(Succeed())
 })
 
-var _ = It("PA37 cancel after a prepared snapshot restore cannot erase same-ID dispatch uncertainty or its identifiers on another restore", Label("persistence"), func() {
+var _ = It("PA37 cancel after a prepared snapshot restore cannot erase same-ID dispatch uncertainty or its identifiers on another restore", Label("integration"), func() {
 	s, a := providerFixture()
 	older := filepath.Join(GinkgoT().TempDir(), "prepared.sqlite")
 	Expect(s.SnapshotDatabase(ctx, older)).To(Succeed())
@@ -604,7 +604,7 @@ var _ = It("PA37 cancel after a prepared snapshot restore cannot erase same-ID d
 
 })
 
-var _ = It("PA38 orphan merge preserves independent cancellation terminal identity conflicts and every available result owner", Label("persistence"), func() {
+var _ = It("PA38 orphan merge preserves independent cancellation terminal identity conflicts and every available result owner", Label("integration"), func() {
 	s, a := providerFixture()
 	path := s.profile.DataDir + "/storage/library.sqlite"
 	for _, hash := range []string{strings.Repeat("c", 64), strings.Repeat("d", 64)} {
@@ -632,7 +632,7 @@ var _ = It("PA38 orphan merge preserves independent cancellation terminal identi
 	Expect(pins).To(Equal(2))
 })
 
-var _ = It("PA47 already settled or settled before lookup status-only carriers never become dispatchable on repeated dispatcher turns", Label("persistence"), func() {
+var _ = It("PA47 already settled or settled before lookup status-only carriers never become dispatchable on repeated dispatcher turns", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
 		if e := tx.DispatchProviderAttempt(a.ID); e != nil {
@@ -688,7 +688,7 @@ var _ = It("PA47 already settled or settled before lookup status-only carriers n
 	}
 })
 
-var _ = It("PA49 same-ID live continuation keeps input ownership until its own explicit terminal transition", Label("persistence"), func() {
+var _ = It("PA49 same-ID live continuation keeps input ownership until its own explicit terminal transition", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.DispatchProviderAttempt(a.ID) })).To(Succeed())
 	var input domain.ProviderInput
@@ -733,7 +733,7 @@ var _ = It("PA49 same-ID live continuation keeps input ownership until its own e
 	})).To(Succeed())
 })
 
-var _ = It("PA50 local prepared failures cannot settle dispatched uncertainty while a correlated backend failure can", Label("persistence"), func() {
+var _ = It("PA50 local prepared failures cannot settle dispatched uncertainty while a correlated backend failure can", Label("integration"), func() {
 	for _, reason := range []string{"provider_unavailable", "auth_required", "quota_exhausted", "provider_failed"} {
 		s, a := providerFixture()
 		older, local := filepath.Join(GinkgoT().TempDir(), "external.sqlite"), filepath.Join(GinkgoT().TempDir(), "local.sqlite")
@@ -836,7 +836,7 @@ var _ = It("PA50 local prepared failures cannot settle dispatched uncertainty wh
 	}
 })
 
-var _ = It("PA51 status admission rejects existing semantic attempts results and retry authority while a fresh carrier commits atomically", Label("persistence"), func() {
+var _ = It("PA51 status admission rejects existing semantic attempts results and retry authority while a fresh carrier commits atomically", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "fresh-status-only")
 	a, e := providerEmptyJob(s)
@@ -906,7 +906,7 @@ var _ = It("PA51 status admission rejects existing semantic attempts results and
 	Expect(j.Result).To(BeEmpty())
 })
 
-var _ = It("PA20 acknowledged acceptance identifiers survive loss of the entire Execute result", Label("persistence"), func() {
+var _ = It("PA20 acknowledged acceptance identifiers survive loss of the entire Execute result", Label("integration"), func() {
 	s, a := providerFixture(false)
 	profile := s.profile
 	var firstObserved string
@@ -963,7 +963,7 @@ func (b providerBrokenBytes) Put(context.Context, io.Reader, func(app.WriteTx, d
 	return domain.Object{}, b.failure
 }
 
-var _ = It("PA21 output persistence failure retains accepted identities and pauses without implicit retry", Label("persistence"), func() {
+var _ = It("PA21 output persistence failure retains accepted identities and pauses without implicit retry", Label("integration"), func() {
 	s, a := providerFixture(false)
 	failure := errors.New("fixture result persistence failure")
 	d := &providerFake{}
@@ -989,7 +989,7 @@ var _ = It("PA21 output persistence failure retains accepted identities and paus
 	Expect(d.calls).To(Equal(1))
 })
 
-var _ = It("PA22 terminal retry output cannot release inputs while an earlier attempt remains uncertain", Label("persistence"), func() {
+var _ = It("PA22 terminal retry output cannot release inputs while an earlier attempt remains uncertain", Label("integration"), func() {
 	s, a := providerFixture()
 	var current domain.ProviderAttempt
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -1107,7 +1107,7 @@ type providerCountedBody struct{ reads, closed int }
 func (b *providerCountedBody) Read([]byte) (int, error) { b.reads++; return 0, io.EOF }
 func (b *providerCountedBody) Close() error             { b.closed++; return nil }
 
-var _ = It("PA25 hidden-target reconciliation requests status only and closes an unexpected output without reading", Label("persistence"), func() {
+var _ = It("PA25 hidden-target reconciliation requests status only and closes an unexpected output without reading", Label("integration"), func() {
 	s, a := providerFixture(false)
 	document := id(GinkgoT())
 	var capturedScope []byte
@@ -1237,7 +1237,7 @@ func (p providerLocalProcessor) Process(ctx context.Context, id string) error {
 	return e
 }
 
-var _ = It("PA26 one dispatcher advances local work during a slow provider and drains its owned phase with honest unknown accounting", Label("persistence"), func() {
+var _ = It("PA26 one dispatcher advances local work during a slow provider and drains its owned phase with honest unknown accounting", Label("integration"), func() {
 	s, a := providerFixture(false)
 	turn, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1283,7 +1283,7 @@ var _ = It("PA26 one dispatcher advances local work during a slow provider and d
 	})).To(Succeed())
 })
 
-var _ = It("PA27 output EOF without explicit backend completion cannot save or apply a result", Label("persistence"), func() {
+var _ = It("PA27 output EOF without explicit backend completion cannot save or apply a result", Label("integration"), func() {
 	s, a := providerFixture(false)
 	d := &providerFake{withoutCompletion: true}
 	p := work.ProviderCoordinator{Store: s, Driver: d, Bytes: providerFixtureBytes{s}}
@@ -1322,7 +1322,7 @@ func (b providerContinuationFixtureBytes) Read(ctx context.Context, o domain.Obj
 	return consume(strings.NewReader("synthetic verified-byte callback"))
 }
 
-var _ = It("PA52 output obtained by explicit reconciliation after actual Store close and reopen remains reusable without redispatch", Label("persistence"), func() {
+var _ = It("PA52 output obtained by explicit reconciliation after actual Store close and reopen remains reusable without redispatch", Label("integration"), func() {
 	s, a := providerFixture()
 	profile := s.profile
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -1370,7 +1370,7 @@ var _ = It("PA52 output obtained by explicit reconciliation after actual Store c
 	Expect(applied).To(Equal(1))
 })
 
-var _ = It("PA53 explicit no-call restore facts settle raw prepared ledgers through retention and re-export", Label("persistence"), func() {
+var _ = It("PA53 explicit no-call restore facts settle raw prepared ledgers through retention and re-export", Label("integration"), func() {
 	for _, reverse := range []bool{false, true} {
 		s, a := providerFixture()
 		older := filepath.Join(GinkgoT().TempDir(), "prepared.sqlite")
@@ -1413,7 +1413,7 @@ var _ = It("PA53 explicit no-call restore facts settle raw prepared ledgers thro
 	}
 })
 
-var _ = It("PA54 both retained unknown conflict chains survive union and identical replay without fact growth", Label("persistence"), func() {
+var _ = It("PA54 both retained unknown conflict chains survive union and identical replay without fact growth", Label("integration"), func() {
 	s, a := providerFixture()
 	hashes := []string{strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64)}
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -1455,7 +1455,7 @@ var _ = It("PA54 both retained unknown conflict chains survive union and identic
 	Expect(pins).To(Equal(4))
 })
 
-var _ = It("PA55 repeated owner retry reuses exactly one unconsumed generation grant", Label("persistence"), func() {
+var _ = It("PA55 repeated owner retry reuses exactly one unconsumed generation grant", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "retry-unconsumed")
 	a, e := providerEmptyJob(s)
@@ -1483,7 +1483,7 @@ var _ = It("PA55 repeated owner retry reuses exactly one unconsumed generation g
 	Expect(j.AttemptGeneration).To(Equal(generation))
 })
 
-var _ = It("PA56 recovered pending lookup commits interrupted to reconciling before external status work", Label("persistence"), func() {
+var _ = It("PA56 recovered pending lookup commits interrupted to reconciling before external status work", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "normalize-lookup")
 	a, e := providerEmptyJob(s)
@@ -1558,7 +1558,7 @@ func providerResume(s *Store, job, decision string) error {
 	})
 }
 
-var _ = It("PA57 unconsumed continuation survives rolled-back claim and honors both last owner-choice directions", Label("persistence"), func() {
+var _ = It("PA57 unconsumed continuation survives rolled-back claim and honors both last owner-choice directions", Label("integration"), func() {
 	for _, last := range []string{"continue", "retry"} {
 		s, a := providerSavedEmptyFixture()
 		before, e := s.Job(ctx, a.JobID)
@@ -1604,7 +1604,7 @@ var _ = It("PA57 unconsumed continuation survives rolled-back claim and honors b
 	}
 })
 
-var _ = It("PA59 literal prepared and no-call inventory orders converge and both conflict chains survive ledger-first re-export", Label("persistence"), func() {
+var _ = It("PA59 literal prepared and no-call inventory orders converge and both conflict chains survive ledger-first re-export", Label("integration"), func() {
 	s, a := providerFixture()
 	var prepared []byte
 	Expect(s.db.QueryRow(providerAttemptInventory+` WHERE a.attempt_id=?`, a.ID).Scan(&prepared)).To(Succeed())
@@ -1689,7 +1689,7 @@ var _ = It("PA59 literal prepared and no-call inventory orders converge and both
 	}
 })
 
-var _ = It("PA60 a restored terminal intent that becomes definite can clear its finite hold without any external operation", Label("persistence"), func() {
+var _ = It("PA60 a restored terminal intent that becomes definite can clear its finite hold without any external operation", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "settled-held")
 	a, e := providerEmptyJob(s)
@@ -1750,7 +1750,7 @@ var _ = It("PA60 a restored terminal intent that becomes definite can clear its 
 	Expect(providerResume(restored, a.JobID, "reconcile_only")).To(MatchError(domain.ErrTransition))
 })
 
-var _ = It("PA61 durable cancellation while Execute is blocked invokes Cancel before late output and never applies it", Label("persistence"), func() {
+var _ = It("PA61 durable cancellation while Execute is blocked invokes Cancel before late output and never applies it", Label("integration"), func() {
 	s, a := providerFixture(false)
 	entered, abort := make(chan struct{}), make(chan struct{})
 	defer close(abort)
@@ -1788,7 +1788,7 @@ var _ = It("PA61 durable cancellation while Execute is blocked invokes Cancel be
 	Expect(j.Result).To(BeEmpty())
 })
 
-var _ = It("PA62 fresh carrier admission isolates captured parent finite-grant predicates and rolls back partial finite admission", Label("persistence"), func() {
+var _ = It("PA62 fresh carrier admission isolates captured parent finite-grant predicates and rolls back partial finite admission", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "carrier-guards")
 	source, e := providerEmptyJob(s)
@@ -1894,7 +1894,7 @@ func (s *Store) execFixtureScope(tx app.WriteTx, id string, scope domain.Provide
 	return tx.(*writeTx).exec(`UPDATE jobs SET scope=? WHERE job_id=?`, jsonBytes(scope), id)
 }
 
-var _ = It("PA63 a real preparation rollback pauses outside WorkJobs while the dispatcher advances eligible provider and local jobs", Label("persistence"), func() {
+var _ = It("PA63 a real preparation rollback pauses outside WorkJobs while the dispatcher advances eligible provider and local jobs", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "prepare-rollback")
 	bad, e := providerEmptyJob(s)
@@ -1948,7 +1948,7 @@ var _ = It("PA63 a real preparation rollback pauses outside WorkJobs while the d
 	Expect(d.calls).To(Equal(1))
 })
 
-var _ = It("PA67 queued continuation restart is reusable but protected restore keeps the old runtime ineligible", Label("persistence"), func() {
+var _ = It("PA67 queued continuation restart is reusable but protected restore keeps the old runtime ineligible", Label("integration"), func() {
 	for _, mode := range []string{"queued", "claimed", "protected"} {
 		s, a := providerSavedEmptyFixture()
 		Expect(providerResume(s, a.JobID, "continue")).To(Succeed())
@@ -2008,7 +2008,7 @@ var _ = It("PA67 queued continuation restart is reusable but protected restore k
 	}
 })
 
-var _ = It("PA68 cancelled and status-carrier restart branches preserve interrupted reconciliation before resolution", Label("persistence"), func() {
+var _ = It("PA68 cancelled and status-carrier restart branches preserve interrupted reconciliation before resolution", Label("integration"), func() {
 	for _, carrier := range []bool{false, true} {
 		s, core, _, _ := authFixture(GinkgoT())
 		pairOwner(GinkgoT(), core, "normalize-all")
@@ -2081,7 +2081,7 @@ func providerCollectPhase(p *work.ProviderCoordinator, s *Store) {
 	}, 30*time.Second).Should(MatchError(domain.ErrTransition))
 }
 
-var _ = It("PA70 actual Poll preserves a successful recovered normalization instead of inserting a paused state", Label("persistence"), func() {
+var _ = It("PA70 actual Poll preserves a successful recovered normalization instead of inserting a paused state", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "collector-normalization")
 	a, e := providerEmptyJob(s)
@@ -2106,7 +2106,7 @@ var _ = It("PA70 actual Poll preserves a successful recovered normalization inst
 	Expect(p.StopProviders()).To(Succeed())
 })
 
-var _ = It("PA71 public cancel normalizes recovered work atomically and preserves an existing cancel generation", Label("persistence"), func() {
+var _ = It("PA71 public cancel normalizes recovered work atomically and preserves an existing cancel generation", Label("integration"), func() {
 	for _, dispatched := range []bool{false, true} {
 		for _, priorCancel := range []bool{false, true} {
 			s, core, _, _ := authFixture(GinkgoT())
@@ -2181,7 +2181,7 @@ var _ = It("PA71 public cancel normalizes recovered work atomically and preserve
 	}
 })
 
-var _ = It("PA72 failed normalization commit leaves interrupted work reconstructible without a direct paused cleanup", Label("persistence"), func() {
+var _ = It("PA72 failed normalization commit leaves interrupted work reconstructible without a direct paused cleanup", Label("integration"), func() {
 	s, a := providerFixture()
 	var e error
 	profile := s.profile
@@ -2243,7 +2243,7 @@ var _ = It("PA72 failed normalization commit leaves interrupted work reconstruct
 	Expect(d.lookups).To(BeZero())
 })
 
-var _ = It("PA73 orphan-only saved results with independently ready bytes refuse continuation as a permanent transition", Label("persistence"), func() {
+var _ = It("PA73 orphan-only saved results with independently ready bytes refuse continuation as a permanent transition", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "orphan-dedup")
 	a, e := providerEmptyJob(s)
@@ -2277,7 +2277,7 @@ var _ = It("PA73 orphan-only saved results with independently ready bytes refuse
 	Expect(after).To(Equal(before))
 })
 
-var _ = It("PA74 cached Apply rollback reports its local failure rather than unavailable saved bytes", Label("persistence"), func() {
+var _ = It("PA74 cached Apply rollback reports its local failure rather than unavailable saved bytes", Label("integration"), func() {
 	s, a := providerSavedEmptyFixture()
 	Expect(providerResume(s, a.JobID, "continue")).To(Succeed())
 	sentinel := errors.New("local apply rollback")
@@ -2317,7 +2317,7 @@ func (d *providerReconcileBoundary) Reconcile(ctx context.Context, a domain.Prov
 	return d.providerFake.Reconcile(ctx, a, allowed)
 }
 
-var _ = It("PA77 actual Dispatcher keeps finite restarted status work reconciling between lookups and never admits retry", Label("persistence"), func() {
+var _ = It("PA77 actual Dispatcher keeps finite restarted status work reconciling between lookups and never admits retry", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "finite-dispatcher")
 	carrier, e := providerEmptyJob(s)
@@ -2397,7 +2397,7 @@ var _ = It("PA77 actual Dispatcher keeps finite restarted status work reconcilin
 	Expect(d.lookups).To(Equal(2))
 })
 
-var _ = It("PA78 a single incoming terminal inventory record cannot erase an already retained conflict or grow it on identical replay", Label("persistence"), func() {
+var _ = It("PA78 a single incoming terminal inventory record cannot erase an already retained conflict or grow it on identical replay", Label("integration"), func() {
 	s, core, _, _ := authFixture(GinkgoT())
 	pairOwner(GinkgoT(), core, "single-terminal-conflict")
 	a, e := providerEmptyJob(s)

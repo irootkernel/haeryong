@@ -54,8 +54,7 @@ selection origin.
 | `make test-prepare` | `$(PYTHON) -B tests/run_checks.py prepare` |
 | `make test-unit` | `$(PYTHON) -B tests/run_checks.py unit` |
 | `make test-int` | `$(PYTHON) -B tests/run_checks.py integration` |
-| `make test-e2e` | `make test-persistence`, then `$(PYTHON) -B tests/run_checks.py e2e` |
-| `make test-persistence` | `$(PYTHON) -B tests/run_checks.py persistence`; additional internal storage gate |
+| `make test-e2e` | `$(PYTHON) -B tests/run_checks.py e2e` (pure black-box E2E only) |
 
 Set `PYTHON=<venv>/bin/python` to select another prepared environment. The
 existing `bash tests/integration/foundation/check-headless.sh` is an offline
@@ -67,9 +66,9 @@ that Make could run concurrently, and no ignored failures or reverse edges.
 
 Default `make test` and `KEEP_GOING=0` remain fail-fast. Use
 `make test KEEP_GOING=1` for the native completion selection that continues after
-ordinary failures. The stages are prepare, unit, integration, persistence, then
+ordinary failures. The stages are prepare, unit, integration, then
 E2E, serially once even with `-j`. Standalone `make test-e2e KEEP_GOING=1`
-runs persistence and E2E once each. Each other leaf accepts the same Make option;
+runs E2E only. Each leaf accepts the same Make option;
 `tests/run_checks.py STAGE --keep-going` selects it directly.
 
 In this mode Ginkgo adds `--keep-going`, pytest omits `-x`, and a Go failure
@@ -87,9 +86,12 @@ continue only after cleanup. No retries, relaxed collection, new skips or budget
 changes are implied. Missing/failed reports remain failures; unexecuted required
 scenario steps remain obligations, not passes.
 
-The [EPIC-005 verification profile](docs/testing/epic-harmony-verification-profile.md)
-selects this native mode and the separately owned frontend/desktop/campaign checks.
-Historical runtime adapters are not the post-change completion command.
+The [EPIC-016 verification profile (vp-7)](docs/testing/epic-016-verification-profile.md)
+selects this four-stage native mode and permanent three-tier structural guards
+alongside the separately owned frontend/desktop/campaign checks (historical
+[EPIC-005 verification profile (vp-6)](docs/testing/epic-harmony-verification-profile.md)
+remains preserved for historical `EPIC-005`–`EPIC-014` records). Historical
+runtime adapters are not the post-change completion command.
 
 ## Console progress
 
@@ -111,31 +113,27 @@ fail-fast/keep-going behavior or process cleanup.
 
 | Stage | Concrete ownership and isolation |
 | --- | --- |
-| prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; check layer declarations, documentation and selected-contract digests; `go mod verify`; `go vet ./...`; domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
-| unit | Ginkgo specs labelled `unit`: configuration, checkpoint/fingerprint and inventory identity, client snapshots, ZIP codec and the isolated filesystem object-store unit. Temporary files belong to each unit's interface. Pytest `tests/unit` verifies actual serial/fail-fast Make behavior, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) without starting a build, product or database. |
-| integration | Ginkgo specs labelled `integration`: client/control adapters with loopback fakes and lifecycle/profile cooperation with fake storage/endpoint ports. No real SQLite, container, provider or separately managed service. Native pytest assertions execute `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
-| additional persistence | Ginkgo specs labelled `persistence` retain internal SQLite/filesystem, migration, typed job/receipt/pin/GC and fault/recovery checks, including test-only process barriers and internal fixture state. These white-box results are explicitly distinct from black-box E2E evidence. They are an additional named gate inside the nearest common stage, not another aggregate stage. |
-| E2E | Pytest `tests/e2e` builds the real `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions use public responses, process outcomes and delivered file bytes. |
+| prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels and only `unit`, `integration`, or approved `manual_references`/`manual_sc19`; `go/parser` AST file-level `unit` DB isolation via `tests/tools/checklayers` with the closed 4-spec pre-DB allowlist; `go list -test -deps` upper-layer DB ban across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
+| unit | Ginkgo specs labelled `unit`: pure domain logic, codecs, schedulers, policy evaluators, configuration, inventory identity, client snapshots, and `internal/application/*` business rules/state machines driven by composable `storagetest` fakes (zero real SQLite or filesystem store fixtures). Pytest `tests/unit` verifies actual serial/fail-fast Make behavior, permanent three-tier structural guards, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) without starting a build, product or database. |
+| integration | Ginkgo specs labelled `integration`: adapter/wire/protocol tests (`internal/adapters/http/*`, `cmd/haeryong` loopback CLI, `internal/adapters/ai/codex`, `internal/adapters/gitreader`, `internal/adapters/localcontrol`, `internal/adapters/client`) AND genuine SQLite/filesystem/migration/pin/GC/crash-recovery/daemon-lock contracts restricted strictly to allowlisted directories (`internal/adapters/sqlite`, `internal/adapters/foundation`, `tests/integration/...`, and genuine spawned-binary/daemon-lock files in `cmd/haeryong`). Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
+| E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions use public responses, process outcomes and delivered file bytes. |
 
-The additional persistence gate does not waive unit/integration isolation or
-claim that its direct internal assertions are E2E. Public CLI orchestration is
-migrated to pytest; low-level persistence and injected-boundary checks retain
-their own evidence. No GC API, provider, future grant issuer or alternate
-production coordinator is introduced for setup.
+The retired `persistence` stage is folded atomically into `integration` in
+`TASK-016-06` under Master's 2026-12-07 lowest-sufficient-layer rule (cover each
+invariant in `unit` when provable without real DB/filesystem/network/process
+boundaries, in `integration` when adapter/wire/DB/filesystem/crash contracts
+require it, and in `e2e` only for user happy paths and black-box-only
+invariants). White-box SQLite/filesystem checks under `integration` remain
+distinct from black-box E2E evidence. No GC API, provider, future grant issuer
+or alternate production coordinator is introduced for setup.
 
-`tests/integration/owner-records` is persistence-labelled and is selected by
-`make test-persistence`/`make test-e2e`, not `make test-int` alone. Its public
-counterpart is `tests/e2e/test_owner_records.py`. Separate actual browser/Wails
-commands and current limits are in [the Task6 record](docs/testing/owner-records.md).
-`tests/integration/ai-workflows` also uses `persistence`: it composes real
-foundation/SQLite, source/config authority, Generation/Question, saved-result
-continuation, cancellation and protected backup/restore through normal services.
-Its controlled provider makes no native/model call. [The AI workflow record](docs/testing/ai-workflows.md)
-separates focused results from actual common, provider, browser/Wails and quality
-gates. These scenarios are selected by `make test-persistence`/`make test-e2e`,
-not `make test-int` alone.
-Recovery/storage consumer specs use `unit`; a `persistence` filter does not cover
-them. Required final gates retain complete registered layers.
+`tests/integration/owner-records` and `tests/integration/ai-workflows` are
+`integration`-labelled and selected by `make test-int` (with public E2E
+counterparts in `tests/e2e/test_owner_records.py` and controlled offline
+provider fixtures). Separate actual browser/Wails commands and current limits
+remain in [the Task6 record](docs/testing/owner-records.md) and
+[the AI workflow record](docs/testing/ai-workflows.md). Required final gates
+retain complete registered layers.
 
 Go leaf execution is `go tool ginkgo --race --procs=<N> --fail-on-empty
 --fail-on-pending --no-color --timeout=<budget> --label-filter=<layer>
@@ -149,19 +147,15 @@ Go `unit` duration of `123.59s–132.28s` across `644–669` specs after migrati
 `test-unit` `timeout_sec: 480` covering about three times the slowest observed
 `154.86s` combined `go-unit` + `pytest-unit` wall clock as the outer Gaori
 ceiling while `run_checks.py`'s internal `pytest` timeout remains `1800s` until
-`TASK-016-08`), `390s` for `integration` (recalibrated in `TASK-016-04` to about three
-times the observed passing Go `integration` duration of `114.33s–125.93s` across
-`354–355` specs after migrating `cmd/haeryong`, `localcontrol`, and `client`, with
-`.gaori/tester.yaml` `test-int` `timeout_sec: 480` covering about three times
-the slowest observed `153.18s` combined `go-integration` + `pytest-integration`
-wall clock as the outer Gaori ceiling while `run_checks.py`'s internal `pytest`
-timeout remains `1800s` until `TASK-016-08`), and `8400s` for the additional persistence gate. Ginkgo uses
-one deadline for compilation and the complete selected package list, not that
-budget per package. The persistence bound rounds about three times the slowest
-retained successful complete persistence interval (about 2,754 seconds) upward;
-the earlier 3,600-second exhaustion remains a failed run, not calibration for a
-passing duration. These prior timings cover nineteen suites; the current full
-selection, including AI workflow composition, still requires its own execution.
+`TASK-016-08`), and `4200s` for folded `integration` (recalibrated in
+`TASK-016-06` to about three times the observed passing Go `integration`
+duration of `1329.33s` (`22m9.33s`) across all `1,340` folded specs across `26`
+suites, with native command watchdog `4700s` (`4200s + 500s`) and
+`.gaori/tester.yaml` `test-int` `timeout_sec: 4800` letting the native Go
+watchdog, `pytest-integration` (`22.82s`), and evidence finalization settle
+while `run_checks.py`'s internal `pytest` timeout remains `1800s` until
+`TASK-016-08`). Ginkgo uses one deadline for compilation and the complete
+selected package list, not that budget per package.
 Ginkgo builds/runs its test executables without Go result caching. Required
 selected specs must pass; other-layer filtered specs are not required skips.
 A timed-out or unstarted suite remains failed. Its explicit Ginkgo failure reason
@@ -169,10 +163,11 @@ is retained even when Ginkgo emits a null `SpecReports` for a suite it could not
 start; null reports without a terminal failure reason remain malformed.
 
 The native command watchdog remains the selected Go budget plus 500 seconds.
-Configured Gaori `test` and `test-e2e` outer bounds are 18,900 seconds, rounded
-from about three times the slowest retained complete common duration (about
-6,286 seconds). The configured persistence outer bound is 9,000 seconds so its
-8,900-second native watchdog and evidence finalization can settle. These outer
+Configured Gaori `test` and `test-e2e` outer bounds remain `18900s` (pending
+`TASK-016-08` final 4-stage recalibration after `TASK-016-07` E2E slimming),
+`test-prepare` is `600s` (covering the `300s` Guard 1 dry-run watchdog plus AST,
+dependency, and four cross-build checks; observed `28.20s` total with `19.97s`
+`layers-dryrun`), `test-unit` is `480s`, and `test-int` is `4800s`. These outer
 bounds do not replace or override inner Ginkgo guards. The canonical Make/helper
 entrypoint exposes no ambient or per-invocation timeout override; changing a
 budget requires a reviewed canonical change and separately bound execution.
@@ -213,14 +208,14 @@ required stage. Selected contract rows/groups must each resolve to one actual
 collected test, with source-bound JSON reports through the pytest contract hook.
 The default AI-OFF baseline enrolls `internal/application/configuration/ai_toggle_test.go`
 under `unit`, `S2AIOFF01`..`S2AIOFF04` (`cmd/haeryong/ai_off_daemon_test.go`)
-under `persistence`, and `tests/e2e/test_ai_off_viewer.py` under `e2e`; all run
+under `integration`, and `tests/e2e/test_ai_off_viewer.py` under `e2e`; all run
 strictly offline with zero live Codex calls.
 
 ## Test Frameworks
 
 | Language/layer | Framework and dependency authority | Runner |
 | --- | --- | --- |
-| Go unit/integration/additional persistence | Ginkgo v2.33.0 and Gomega v1.43.1 pinned in root `go.mod` and `go.sum`; the Ginkgo CLI is a module-managed Go tool. Native `testing.T` remains only for suite bootstrap and the existing subprocess fixture dispatcher, not a second scenario runner. The separately selected controlled UI launcher has the narrow exception below. | Ginkgo CLI above; native Gomega assertions and Ginkgo specs |
+| Go unit/integration | Ginkgo v2.33.0 and Gomega v1.43.1 pinned in root `go.mod` and `go.sum`; the Ginkgo CLI is a module-managed Go tool. Native `testing.T` remains only for suite bootstrap and the existing subprocess fixture dispatcher, not a second scenario runner. The separately selected controlled UI launcher has the narrow exception below. | Ginkgo CLI above; native Gomega assertions and Ginkgo specs |
 | Python unit/integration/E2E | `pytest>=9.1.1`, `PyYAML>=6.0.3`, `pytest-xdist>=3.6.0` and `filelock>=3.16.0` in `requirements-test.txt`; strict root `pytest.ini`; no Python lockfile or upper framework bound is introduced. | Native pytest collection, fixtures and assertions (`-p xdist` for `e2e` only) |
 
 The layer inspector additionally permits only
@@ -257,8 +252,7 @@ Gaori is optional and never changes the underlying command result.
 | test-prepare | `make test-prepare` | Formatter/static/build summaries | generic |
 | test-unit | `make test-unit` | Ginkgo and pytest stage summaries | generic |
 | test-int | `make test-int` | Ginkgo, pytest and contract summaries | generic |
-| test-e2e | `make test-e2e` | Additional persistence and E2E summaries | generic |
-| test-persistence | `make test-persistence` | Driver and internal-storage summaries | generic |
+| test-e2e | `make test-e2e` | E2E summaries | generic |
 
 Native detailed reports remain private. A specialized parser is not selected
 from the source language or from Ginkgo/pytest labels alone. Installed parser
@@ -328,7 +322,7 @@ JSON), `HAERYONG_TASK006_REAL_INPUT_REPORT` (Go `os.WriteFile` `0600` JSON),
 
 Required toolchain/cache/compiler/port/mount-input failures fail the gate. The
 actual cross-filesystem regression cannot silently skip when its required input
-is absent. Effectful database/process E2E and the internal persistence gate need
+is absent. Effectful database/process E2E and real-DB/process integration checks need
 execution authorization separate from approval of setup files.
 
 ## Language Diagnostics
@@ -357,7 +351,8 @@ retain their separate historical identity; they are not newly enrolled layers.
 
 ## Task05 focused decision checks
 
-The persistence-labelled T00805 specs exercise owner decisions, all-linked Undo,
+The `integration`-labelled T00805 specs (folded from the retired `persistence`
+stage in `TASK-016-06`) exercise owner decisions, all-linked Undo,
 rollback, pin/classification conflicts, preparation policy races, origin-aware
 coalescing and actual deterministic repair completion/restriction. Existing
 RF06/SC10 selections include every schema24 table and meaningful historical
@@ -368,7 +363,8 @@ maintenance_task05_probe.js require exact CO-bound controlled cases, immutable
 consumer binaries/prepared bundles and a separate runtime grant; ordinary
 checks do not run them. See [finding decisions](docs/testing/finding-decisions.md).
 
-E008INT01 adds three automatically selected persistence members to the existing
+E008INT01 adds three automatically selected `integration` members (folded from
+the retired `persistence` stage in `TASK-016-06`) to the existing
 SQLite freshness suite: actual same-key owner approval after saved preparation,
 an unchanged already-approved positive revision, and a different page key on the
 same version. It observes real delegated assessment/trigger writes, saved result
@@ -380,9 +376,11 @@ three entries without changes to the runner or orchestration-test framework.
 
 ## Task06 focused composition checks
 
-T806GEN01/02, T806PREVIEW01 and T806LIVE51 are persistence-labelled real-store
-specs under internal/application/import. T806SCOPE01–05 are also registered
-persistence specs there, exercising existing exact-draft grant reads, current
+T806GEN01/02, T806PREVIEW01 and T806LIVE51 are `integration`-labelled real-store
+specs (relocated from `internal/application/import` to
+`tests/integration/application/importer` in `TASK-016-05` and folded from
+`persistence` in `TASK-016-06`). T806SCOPE01–05 are also registered
+`integration` specs there, exercising existing exact-draft grant reads, current
 revocation/expiry/restriction, closed receipt delivery and published delivery
 preservation. T806C01PUB01/02, LIFE01, BUDGET01, WORKFLOW01, RESUME01 and
 RACE01 cover linked publication barriers, unobserved output/origin Trash-Restore,
@@ -396,7 +394,7 @@ provider; GGEN09 retains its original cancelled-job/saved-result/preparing-draft
 expectation. T806EOJ01 extends that normal saved-result cancellation path with a
 finding-linked preparing candidate: explicit Reject, NEW linked Retry, exact
 base/request/history across restart, and no old Execute or late Apply. These are
-labelled persistence cases, not provider/UI gate evidence.
+labelled `integration` cases, not provider/UI gate evidence.
 T806SAT01–04 distinguish maintenance-only saturation settlement, actual unknown
 child/parent pause, shared Coordinator execution through collection, and a normal
 Dispatcher/WorkJobs interleaving with an automatic generation queued behind
@@ -428,7 +426,8 @@ exit alone is not feature acceptance.
 
 ## EPIC-011 purpose discovery regressions
 
-TASK-011-03 adds the automatically discovered persistence-labelled T011D01–03
+TASK-011-03 adds the automatically discovered `integration`-labelled T011D01–03
+(folded from the retired `persistence` stage in `TASK-016-06`)
 for pre-pagination purpose/personal filters, exact readable-version metadata and
 historical search corpus/count/cache/cursor semantics. Public
 `tests/e2e/test_purpose_discovery.py` uses the production binary, real
@@ -447,7 +446,8 @@ new full common or assembled Epic pass.
 ## EPIC-011 owned-guidance upgrade regression
 
 T011SK01 in `tests/integration/ai-workflows/owned_guidance_test.go` is
-automatically enrolled as persistence. It admits exact historical v1.0.0
+automatically enrolled under `integration` (folded from the retired `persistence`
+stage in `TASK-016-06`). It admits exact historical v1.0.0
 guidance through real SQLite and the production Codex adapter with an offline
 protocol peer, saves complete output before an injected preparation failure,
 reopens under current packaging, verifies original native/admitted identity and
@@ -460,7 +460,8 @@ owns those boundaries.
 ## EPIC-011 assembled authoring composition
 
 T011WF01/02 in `tests/integration/ai-workflows/purpose_authoring_test.go` are
-automatically discovered persistence specs using the existing real-SQLite world.
+automatically discovered `integration` specs (folded from the retired
+`persistence` stage in `TASK-016-06`) using the existing real-SQLite world.
 They check same-plan/separate-report revisions with personal records created
 before successors, nonempty exact references/backlinks, restart and saved-only
 protected restore. `tests/e2e/test_purpose_authoring.py` adds one public signed
@@ -511,7 +512,7 @@ Reader campaigns.
 
 ## EPIC-011 metadata regressions
 
-TASK-011-01 adds persistence-labelled T011P01–05 in the import application and T011M01/M02 in SQLite, plus pure T011ID01 generation identity under unit. The normal collectors discover these specs and `tests/e2e/test_document_purpose.py`; there is no additional test runner. Original-schema migration fixtures construct and compare original columns while current readers use revision26 after upgrade. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.
+TASK-011-01 adds `integration`-labelled T011P01–05 (relocated to `tests/integration/application/importer` in `TASK-016-05` and folded from `persistence` in `TASK-016-06`) and T011M01/M02 in SQLite, plus pure T011ID01 generation identity under `unit`. The normal collectors discover these specs and `tests/e2e/test_document_purpose.py`; there is no additional test runner. Original-schema migration fixtures construct and compare original columns while current readers use revision26 after upgrade. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.
 
 ## EPIC-009 scheduling and policy regressions
 

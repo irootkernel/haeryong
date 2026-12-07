@@ -7,7 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = It("Task01102 AWM01 populated schema26 upgrade preserves immutable versions and rolls back all new authoring tables together", Label("persistence"), func() {
+var _ = It("Task01102 AWM01 populated schema26 upgrade preserves immutable versions and rolls back all new authoring tables together", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	manifest, hash := referenceSchema8(writer)
 	db := readDB(GinkgoT(), writer.Profile)

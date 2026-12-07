@@ -85,7 +85,7 @@ func referenceEdge(s *Store, r domain.AuthoredReference) domain.AuthoredEdge {
 	return domain.AuthoredEdge{ID: id, FromVersionID: r.FromVersionID, ReferenceID: r.ID, FromPagePath: r.FromPagePath, FromRegionID: r.FromRegionID, TargetProjectID: h.Library.UnfiledProjectID, TargetDocumentID: r.TargetDocumentID, TargetVersionID: r.TargetVersionID, TargetPagePath: r.TargetPagePath, TargetRegionID: r.TargetRegionID, FromPageSHA: hash, FromAnchorSHA: hash, TargetPageSHA: hash, TargetAnchorSHA: hash, AnchorRevision: domain.SearchExtractorRevision}
 }
 
-var _ = Describe("RF06 reference persistence", Label("persistence"), func() {
+var _ = Describe("RF06 reference persistence", Label("integration"), func() {
 	It("round-trips immutable declarations and stable edges with bounded outgoing/incoming cursors (RV-PIN: immutable conflict guard)", func() {
 		_, w := profile(GinkgoT())
 		s := openStore(GinkgoT(), w, nil)

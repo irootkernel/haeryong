@@ -18,7 +18,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("Task01102 reopen guards", Label("persistence"), func() {
+var _ = Describe("Task01102 reopen guards", Label("integration"), func() {
 	It("AW13 legacy exact material is lazily bound and Trash during reopen preparation preserves all original edits", func() {
 		f := newFixture(GinkgoT())
 		document, version := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "exact legacy bytes"), key(GinkgoT()))
@@ -150,7 +150,7 @@ func initialAuthoringPrior(f *fixture) (string, string) {
 	return f.imported(GinkgoT(), upload, key(GinkgoT()))
 }
 
-var _ = Describe("Task01102 initial prior recovery", Label("persistence"), func() {
+var _ = Describe("Task01102 initial prior recovery", Label("integration"), func() {
 	for _, mode := range []string{"retry", "restart", "cancel", "edited"} {
 		It("AW26 "+mode+" after initial prior read failure never issues an empty legacy workspace", func() {
 			f := newFixture(GinkgoT())
@@ -248,7 +248,7 @@ func (s *initialAuthoringLeaseFault) Write(ctx context.Context, apply func(app.W
 	})
 }
 
-var _ = It("AW27 initial lease commit retry reuses exact installed prior while unissued owner edits remain guarded", Label("persistence"), func() {
+var _ = It("AW27 initial lease commit retry reuses exact installed prior while unissued owner edits remain guarded", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	document, version := initialAuthoringPrior(f)
 	prior, e := f.store.Version(ctx, version)

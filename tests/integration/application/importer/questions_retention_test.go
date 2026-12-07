@@ -49,7 +49,7 @@ func questionCopy(f *fixture, request domain.CopyRequest) domain.CopySet {
 	return set
 }
 
-var _ = It("T5QA12 saved question bodies obey normal Trash restore and permanent purge without replaying provider work", Label("persistence"), func() {
+var _ = It("T5QA12 saved question bodies obey normal Trash restore and permanent purge without replaying provider work", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	s, version, input := askFixture(f)
 	input.DisplayState = json.RawMessage(`{"selected_text":"original full saved context","scroll":27}`)
@@ -148,7 +148,7 @@ var _ = It("T5QA12 saved question bodies obey normal Trash restore and permanent
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("T5QA13 explicit question export and coherent backup protected restore retain complete owned bytes without source or provider fabrication", Label("persistence"), func() {
+var _ = It("T5QA13 explicit question export and coherent backup protected restore retain complete owned bytes without source or provider fabrication", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	s, version, input := askFixture(f)
 	input.Question = strings.Repeat("independent retained question α\n", 2048)
@@ -300,7 +300,7 @@ var _ = It("T5QA13 explicit question export and coherent backup protected restor
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("T5QA14 real question outbox replay and final event redelivery obey current owner and Trash visibility", Label("persistence"), func() {
+var _ = It("T5QA14 real question outbox replay and final event redelivery obey current owner and Trash visibility", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	s, version, input := askFixture(f)
 	epoch, after, e := f.auth.EventHead(ctx, f.token)

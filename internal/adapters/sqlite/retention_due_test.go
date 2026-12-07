@@ -74,7 +74,7 @@ func (b *countingContinueBackupStub) ContinueBackupRetirement(_ context.Context,
 	return "skipped", "noop", nil
 }
 
-var _ = Describe("T00905 Bounded Scheduled Due-Work Probe & Populated No-Work Fairness", Label("persistence"), func() {
+var _ = Describe("T00905 Bounded Scheduled Due-Work Probe & Populated No-Work Fairness", Label("integration"), func() {
 	It("T00905-DUE-1 proves exact SQLite index-seek plans, bounds physical rows on populated no-work histories, rotates past skipped/expired/trimmed pages, preserves independent writer progress, and keeps exact public reporting", func() {
 		_, writer := profile(GinkgoT())
 		s := openStore(GinkgoT(), writer, nil)

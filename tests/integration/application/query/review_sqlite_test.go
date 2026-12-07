@@ -22,7 +22,7 @@ func reviewPut(f *fixture, key, action, etag string, create bool) (query.ReviewV
 	return view, err
 }
 
-var _ = It("Review rolls back state history audit and receipt at each failed storage boundary", Label("persistence"), func() {
+var _ = It("Review rolls back state history audit and receipt at each failed storage boundary", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	db, err := sql.Open("sqlite", f.dbPath)
 	Expect(err).NotTo(HaveOccurred())
@@ -59,7 +59,7 @@ var _ = It("Review rolls back state history audit and receipt at each failed sto
 	}
 })
 
-var _ = It("Review X11 concurrent duplicate is one transition and competing edit stays stale", Label("persistence"), func() {
+var _ = It("Review X11 concurrent duplicate is one transition and competing edit stays stale", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	k := key(GinkgoT())
 	var group sync.WaitGroup

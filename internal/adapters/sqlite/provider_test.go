@@ -58,7 +58,7 @@ func providerFixture(prepare ...bool) (s *Store, a domain.ProviderAttempt) {
 	return
 }
 
-var _ = It("PA01 cancellation before dispatch makes the call ineligible and never invents input observation", Label("persistence"), func() {
+var _ = It("PA01 cancellation before dispatch makes the call ineligible and never invents input observation", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
 		inputs, e := tx.ProviderInputs(a.ID)
@@ -77,7 +77,7 @@ var _ = It("PA01 cancellation before dispatch makes the call ineligible and neve
 	Expect(j.State).To(Equal("cancelled"))
 })
 
-var _ = It("PA02 old results reconcile their own attempt after same-daemon cancellation without applying", Label("persistence"), func() {
+var _ = It("PA02 old results reconcile their own attempt after same-daemon cancellation without applying", Label("integration"), func() {
 	s, a := providerFixture()
 	result := domain.Object{Hash: strings.Repeat("c", 64), Size: 6, State: "ready"}
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.DispatchProviderAttempt(a.ID) })).To(Succeed())
@@ -120,7 +120,7 @@ var _ = It("PA02 old results reconcile their own attempt after same-daemon cance
 	Expect(j.State).To(Equal("cancelled"))
 })
 
-var _ = It("PA03 explicit retry retains uncertain old attempts and fences reassigned results", Label("persistence"), func() {
+var _ = It("PA03 explicit retry retains uncertain old attempts and fences reassigned results", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.DispatchProviderAttempt(a.ID) })).To(Succeed())
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
@@ -187,7 +187,7 @@ var _ = It("PA03 explicit retry retains uncertain old attempts and fences reassi
 	})).To(MatchError(domain.ErrStaleWorker))
 })
 
-var _ = It("PA04 identical configuration permits dispatch and an uncaptured read observation is refused", Label("persistence"), func() {
+var _ = It("PA04 identical configuration permits dispatch and an uncaptured read observation is refused", Label("integration"), func() {
 	s, a := providerFixture()
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {
 		c, e := tx.Configuration()
@@ -200,7 +200,7 @@ var _ = It("PA04 identical configuration permits dispatch and an uncaptured read
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.ObserveProviderInput(a.ID, "not-captured", "daemon_supplied") })).To(MatchError(domain.ErrNotFound))
 })
 
-var _ = It("PA05 retained orphan metadata composes with an existing same-request prepared barrier", Label("persistence"), func() {
+var _ = It("PA05 retained orphan metadata composes with an existing same-request prepared barrier", Label("integration"), func() {
 	s, a := providerFixture()
 	path := s.profile.DataDir + "/storage/library.sqlite"
 	orphan := jsonBytes(map[string]any{"attempt_id": "newer-attempt", "request_sha256": a.RequestSHA, "state": "outcome_unknown", "provider_request_id": "retained-native-id"})
@@ -235,7 +235,7 @@ var _ = It("PA05 retained orphan metadata composes with an existing same-request
 	})).To(MatchError(domain.ErrReconciliation))
 })
 
-var _ = It("PA08 repeated older restore retains newer definite orphan evidence and identities", Label("persistence"), func() {
+var _ = It("PA08 repeated older restore retains newer definite orphan evidence and identities", Label("integration"), func() {
 	s, a := providerFixture()
 	path := s.profile.DataDir + "/storage/library.sqlite"
 	for _, state := range []string{"outcome_unknown", "result_saved", "outcome_unknown"} {
@@ -249,7 +249,7 @@ var _ = It("PA08 repeated older restore retains newer definite orphan evidence a
 	Expect(value).To(ContainSubstring("known-result"))
 })
 
-var _ = It("PA09 explicit continued saved output after normal restart rebinds application without another dispatch", Label("persistence"), func() {
+var _ = It("PA09 explicit continued saved output after normal restart rebinds application without another dispatch", Label("integration"), func() {
 	s, a := providerFixture()
 	p := s.profile
 	Expect(s.Write(ctx, func(tx app.WriteTx) error {

@@ -16,7 +16,7 @@ const dropContextRefsSchema = `ALTER TABLE import_intents DROP COLUMN context_re
 ALTER TABLE document_versions DROP COLUMN context_refs;
 ALTER TABLE jobs DROP COLUMN context_refs;`
 
-var _ = It("T-014-05-08 populated revision 30 migrates exact version hashes and receipts and resumes a frozen rev 30 snapshot", Label("persistence"), func() {
+var _ = It("T-014-05-08 populated revision 30 migrates exact version hashes and receipts and resumes a frozen rev 30 snapshot", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	s := openStore(GinkgoT(), writer, nil)
 	token, owner := bootstrapOwnerToken(s)

@@ -147,7 +147,7 @@ func pipelineAttempt(f *vFixture, job string) domain.ProviderAttempt {
 	return a
 }
 
-var _ = It("C04COMPOSE1 real admitted production adapter and SQLite preserve saved whole tree across selective audit failure storage reopen and no-Execute publication", Label("persistence"), func() {
+var _ = It("C04COMPOSE1 real admitted production adapter and SQLite preserve saved whole tree across selective audit failure storage reopen and no-Execute publication", Label("integration"), func() {
 	ctx := context.Background()
 	f, job, driver, _, p, e := pipelineFixture(true)
 	Expect(e).To(MatchError(generationAuditFailure))
@@ -223,7 +223,7 @@ func oneProviderFact(db, attempt string) json.RawMessage {
 	return found
 }
 
-var _ = It("C04COMPOSE2 actual accepted and completed generation audit snapshots merge monotonically in real SQLite restore with conflicting native final facts retained", Label("persistence"), func() {
+var _ = It("C04COMPOSE2 actual accepted and completed generation audit snapshots merge monotonically in real SQLite restore with conflicting native final facts retained", Label("integration"), func() {
 	ctx := context.Background()
 	f, job, _, store, _, e := pipelineFixture(false)
 	Expect(e).NotTo(HaveOccurred())
@@ -293,7 +293,7 @@ var _ = It("C04COMPOSE2 actual accepted and completed generation audit snapshots
 	}
 })
 
-var _ = It("T4R3PREP01 typed prepared generation retry refuses before assignment while exact saved continuation and a new linked request remain usable", Label("persistence"), func() {
+var _ = It("T4R3PREP01 typed prepared generation retry refuses before assignment while exact saved continuation and a new linked request remain usable", Label("integration"), func() {
 	ctx := context.Background()
 	f, _, _ := managedFixture("selected_snapshot")
 	ref := publishedGenerationContext(f)
@@ -423,7 +423,7 @@ var _ = It("T4R3PREP01 typed prepared generation retry refuses before assignment
 	Expect(final.State).To(Equal("completed"))
 })
 
-var _ = It("T4R3PREP02 a typed generation without prepared candidate can explicitly retry and apply its fresh result", Label("persistence"), func() {
+var _ = It("T4R3PREP02 a typed generation without prepared candidate can explicitly retry and apply its fresh result", Label("integration"), func() {
 	ctx := context.Background()
 	f, _, _ := managedFixture("selected_snapshot")
 	input := generation.Request{ProjectID: f.project, DocumentPresent: true, ProviderID: "codex", Intent: "draft", Prompt: "Retry only a candidate which has not been prepared"}

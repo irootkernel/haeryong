@@ -50,7 +50,7 @@ func publishedGenerationContext(f *vFixture) domain.ExplanationReference {
 	return ref
 }
 
-var _ = It("GGEN16 selected immutable explanation context is actually delivered and acknowledged separately from source inputs through production adapter and SQLite", Label("persistence"), func() {
+var _ = It("GGEN16 selected immutable explanation context is actually delivered and acknowledged separately from source inputs through production adapter and SQLite", Label("integration"), func() {
 	ctx := context.Background()
 	f, _, _ := managedFixture("selected_snapshot")
 	ref := publishedGenerationContext(f)
@@ -161,7 +161,7 @@ var _ = It("GGEN16 selected immutable explanation context is actually delivered 
 		return e
 	})).To(Succeed())
 })
-var _ = It("GGEN17 prior-context authority uses captured and current exact version scope independently of source.read and accepted bearer expiry", Label("persistence"), func() {
+var _ = It("GGEN17 prior-context authority uses captured and current exact version scope independently of source.read and accepted bearer expiry", Label("integration"), func() {
 	for _, mode := range []string{"version-revoked", "source-read-removed", "expired"} {
 		ctx := context.Background()
 		f, _, _ := managedFixture("selected_snapshot")
@@ -202,7 +202,7 @@ var _ = It("GGEN17 prior-context authority uses captured and current exact versi
 	}
 })
 
-var _ = It("GGEN20 cancelled queued or failed-capture admission releases temporary request pins without creating source input facts", Label("persistence"), func() {
+var _ = It("GGEN20 cancelled queued or failed-capture admission releases temporary request pins without creating source input facts", Label("integration"), func() {
 	for _, selected := range []bool{false, true} {
 		ctx := context.Background()
 		f, _, sourceID := managedFixture("selected_snapshot")

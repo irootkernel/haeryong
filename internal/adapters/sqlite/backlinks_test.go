@@ -112,7 +112,7 @@ func damageReverseIndexWith(s *Store, path, target string, transform func(string
 	})
 }
 
-var _ = Describe("BL C06 intact-definition reverse index", Label("persistence"), func() {
+var _ = Describe("BL C06 intact-definition reverse index", Label("integration"), func() {
 	It("refuses startup with a reordered reverse-index definition", func() {
 		_, w := profile(GinkgoT())
 		s := openStore(GinkgoT(), w, nil)
@@ -220,7 +220,7 @@ var _ = Describe("BL C06 intact-definition reverse index", Label("persistence"),
 	})
 })
 
-var _ = Describe("BL selected-scope projections and recovery", Label("persistence"), func() {
+var _ = Describe("BL selected-scope projections and recovery", Label("integration"), func() {
 	It("reconciles edges/documents, masks hidden sources and re-enters terminal work with receipts", func() {
 		s, auth, w, _ := authFixture(GinkgoT())
 		_, poll := pairOwner(GinkgoT(), auth, "backlink reader")
@@ -375,7 +375,7 @@ var _ = Describe("BL selected-scope projections and recovery", Label("persistenc
 	})
 })
 
-var _ = Describe("BL physical edge slices", Label("persistence"), func() {
+var _ = Describe("BL physical edge slices", Label("integration"), func() {
 	It("advances across NULL anchors in 64-raw-row slices and seeks exact target scopes", func() {
 		_, w := profile(GinkgoT())
 		s := openStore(GinkgoT(), w, nil)

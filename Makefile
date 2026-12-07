@@ -14,11 +14,11 @@ ifeq ($(KEEP_GOING),1)
 LEAF_FLAGS = --keep-going
 endif
 
-.PHONY: test-deps test test-prepare test-unit test-int test-e2e test-persistence
+.PHONY: test-deps test test-prepare test-unit test-int test-e2e
 
 test:
 ifeq ($(KEEP_GOING),1)
-	$(call keep-going-stages,prepare unit integration persistence e2e)
+	$(call keep-going-stages,prepare unit integration e2e)
 else
 	$(MAKE) test-prepare
 	$(MAKE) test-unit
@@ -41,13 +41,4 @@ test-int:
 	$(PYTHON) -B tests/run_checks.py integration $(LEAF_FLAGS)
 
 test-e2e:
-ifeq ($(KEEP_GOING),1)
-	$(call keep-going-stages,persistence e2e)
-else
-	$(MAKE) test-persistence
-	$(PYTHON) -B tests/run_checks.py e2e
-endif
-
-# Additional internal-storage gate; its results are not black-box E2E evidence.
-test-persistence:
-	$(PYTHON) -B tests/run_checks.py persistence $(LEAF_FLAGS)
+	$(PYTHON) -B tests/run_checks.py e2e $(LEAF_FLAGS)

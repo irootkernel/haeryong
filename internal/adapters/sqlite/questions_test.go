@@ -7,7 +7,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = It("T5QSQL01 revision19 Q&A migration rolls back atomically preserves all prior checksums and refuses altered declarations", Label("persistence"), func() {
+var _ = It("T5QSQL01 revision19 Q&A migration rolls back atomically preserves all prior checksums and refuses altered declarations", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	s := openStore(GinkgoT(), writer, nil)
 	old, e := s.Health(ctx)

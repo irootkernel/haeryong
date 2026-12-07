@@ -666,6 +666,8 @@ Tasks and six-round independent plan-review resolutions.
    no SQLite template DB cloning is permitted. Elapsed wall-clock time remains
    strictly informational and never an acceptance criterion per
    [TESTING.md](../TESTING.md).
+8. **2026-12-07 owner clarification — lowest-sufficient-layer placement over raw spec-count inequality.**
+   Following completion of `TASK-016-05` (when fixed non-application adapter/HTTP/CLI/contract `integration` specs alone totaled `1,062` against `786` `unit` specs alongside `424` relocated real-DB/ZIP/Git/filesystem application specs), Master explicitly removed the raw spec-count inequality `unit > integration > e2e` as an exit requirement. Instead, Haeryong enforces the **lowest-sufficient-layer** rule: cover each invariant in `unit` whenever provable without real DB/filesystem/network/process boundaries, in `integration` when adapter/wire/SQLite/filesystem/concurrency/crash contracts require it, and in `e2e` only for end-to-end user happy paths and black-box-only invariants unprovable in lower layers—preserving dedicated `integration`-specific and `e2e`-specific verification tests, permanent three-tier structural guards, `H4` (no monolithic fake DB), `B2` (no template DB cloning), and zero silent coverage drops.
 
 Registration is planning only: no member has started, no test, runner,
 dependency, or `TESTING.md` stage changes until the implementing Tasks deliver,

@@ -44,7 +44,7 @@ func (d *orphanStatusDriver) Reconcile(_ context.Context, a domain.ProviderAttem
 	return work.ProviderOutcome{State: "cancelled", Reason: "cancel_confirmed"}, nil
 }
 
-var _ = It("PA48 terminal orphan-only resolution releases only execution inputs through actual GC restart and repeated older restores", Label("persistence"), func() {
+var _ = It("PA48 terminal orphan-only resolution releases only execution inputs through actual GC restart and repeated older restores", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	put := func(text string, pin bool) domain.Object {
 		o, e := f.store.Put(ctx, strings.NewReader(text), func(tx app.WriteTx, o domain.Object) error {
@@ -176,7 +176,7 @@ var _ = It("PA48 terminal orphan-only resolution releases only execution inputs 
 	Expect(restarted.Collect(ctx, unknown)).To(MatchError(domain.ErrPinned))
 })
 
-var _ = It("PA32 actual protected restore retains only verified copied orphan bytes despite unowned ready metadata", Label("persistence"), func() {
+var _ = It("PA32 actual protected restore retains only verified copied orphan bytes despite unowned ready metadata", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	ownedText, unownedText := "independently retained source", "ready but outside backup ownership"
 	owned, e := f.store.Put(ctx, strings.NewReader(ownedText), func(tx app.WriteTx, object domain.Object) error {
@@ -290,7 +290,7 @@ func (b providerContinuationReadBoundary) Read(ctx context.Context, o domain.Obj
 	})
 }
 
-var _ = It("PA58 last continue never dispatches when real saved bytes or inputs vanish and stale read callbacks cannot change a newer owner", Label("persistence"), func() {
+var _ = It("PA58 last continue never dispatches when real saved bytes or inputs vanish and stale read callbacks cannot change a newer owner", Label("integration"), func() {
 	for _, change := range []string{"missing-result", "corrupt-result", "missing-input", "corrupt-input", "permissions", "assignment", "cancel"} {
 		f := newFixture(GinkgoT())
 		source, e := f.store.Put(ctx, strings.NewReader("exact captured continuation source"), func(app.WriteTx, domain.Object) error { return nil })
@@ -441,7 +441,7 @@ var _ = It("PA58 last continue never dispatches when real saved bytes or inputs 
 	}
 })
 
-var _ = It("PA66 settled never-dispatched orphan carriers release only execution pins through real GC and older snapshot retention", Label("persistence"), func() {
+var _ = It("PA66 settled never-dispatched orphan carriers release only execution pins through real GC and older snapshot retention", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	loose, e := f.store.Put(ctx, strings.NewReader("never-dispatched execution input"), func(app.WriteTx, domain.Object) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
@@ -541,7 +541,7 @@ func init() {
 	panic("read barrier unexpectedly completed")
 }
 
-var _ = It("PA69 actual SIGKILL during verified continuation Read reclaims only dead reader pins at exclusive reopen", Label("persistence"), func() {
+var _ = It("PA69 actual SIGKILL during verified continuation Read reclaims only dead reader pins at exclusive reopen", Label("integration"), func() {
 	selection := service.Selection{Profile: "continuation-crash", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
 	_, e := service.Initialize(selection)
 	Expect(e).NotTo(HaveOccurred())
@@ -729,7 +729,7 @@ func providerRealSavedFixture(f *fixture) (domain.ProviderAttempt, domain.Object
 	return a, source, result
 }
 
-var _ = It("PA75 real Foundation continuation verifies exact bytes then atomically claims applies and releases every reader pin", Label("persistence"), func() {
+var _ = It("PA75 real Foundation continuation verifies exact bytes then atomically claims applies and releases every reader pin", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	a, source, result := providerRealSavedFixture(f)
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
@@ -784,7 +784,7 @@ var _ = It("PA75 real Foundation continuation verifies exact bytes then atomical
 	Expect(f.store.Collect(ctx, result)).To(MatchError(domain.ErrPinned))
 })
 
-var _ = It("PA76 normal preclaim context stop preserves the queued reservation and actual Foundation read-pin cleanup", Label("persistence"), func() {
+var _ = It("PA76 normal preclaim context stop preserves the queued reservation and actual Foundation read-pin cleanup", Label("integration"), func() {
 	for _, stopPhase := range []bool{false, true} {
 		f := newFixture(GinkgoT())
 		a, _, result := providerRealSavedFixture(f)
@@ -851,7 +851,7 @@ func (*providerBeforeSendBackup) Reconcile(context.Context, domain.ProviderAttem
 	return work.ProviderOutcome{}, domain.ErrTransition
 }
 
-var _ = It("PA79 actual prepared backup plus explicit no-call retention releases execution inputs only after normal owner terminalization", Label("persistence"), func() {
+var _ = It("PA79 actual prepared backup plus explicit no-call retention releases execution inputs only after normal owner terminalization", Label("integration"), func() {
 	f, selection, w, closeStore := providerOwnedProfileFixture()
 	store := f.store
 	var e error
@@ -1058,7 +1058,7 @@ func (*providerDedupResultDriver) Reconcile(context.Context, domain.ProviderAtte
 	return work.ProviderOutcome{}, domain.ErrTransition
 }
 
-var _ = It("PA83 real protected older restore retains a later orphan-only result whose identical bytes already have an independent owner", Label("persistence"), func() {
+var _ = It("PA83 real protected older restore retains a later orphan-only result whose identical bytes already have an independent owner", Label("integration"), func() {
 	f, selection, w, closeStore := providerOwnedProfileFixture()
 	const body = "independently retained bytes equal later fake provider output"
 	object, e := f.store.Put(ctx, strings.NewReader(body), func(tx app.WriteTx, o domain.Object) error {

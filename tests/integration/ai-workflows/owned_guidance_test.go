@@ -100,7 +100,7 @@ func generationScope(w *world, job string) domain.ProviderScope {
 	return scope
 }
 
-var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance after package upgrade and completes saved bytes without Execute", Label("persistence"), func() {
+var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance after package upgrade and completes saved bytes without Execute", Label("integration"), func() {
 	// Exact original repository-owned v1.0.0 bytes, retained solely as historical
 	// test input. This is not another discoverable/current product skill.
 	oldBytes, e := os.ReadFile("testdata/use-haeryong-1.0.0.txt")

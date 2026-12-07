@@ -15,7 +15,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestActualConfigurationPlanNaturalReplayAliasAndRollback", Label("persistence"), func() {
+var _ = It("TestActualConfigurationPlanNaturalReplayAliasAndRollback", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

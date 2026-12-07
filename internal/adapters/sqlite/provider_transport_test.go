@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-var _ = It("C03R migration17 transport audit survives inventory/restore and cannot rewrite accepted identity", Label("persistence"), func() {
+var _ = It("C03R migration17 transport audit survives inventory/restore and cannot rewrite accepted identity", Label("integration"), func() {
 	s, a := providerFixture()
 	older := filepath.Join(GinkgoT().TempDir(), "older.sqlite")
 	Expect(s.SnapshotDatabase(ctx, older)).To(Succeed())
@@ -80,7 +80,7 @@ var _ = It("C03R migration17 transport audit survives inventory/restore and cann
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.GuardProviderPayload(a.JobID, a.ID, false) })).To(MatchError(domain.ErrStaleWorker))
 })
 
-var _ = It("C03R migration17 rejects altered or absent transport declarations", Label("persistence"), func() {
+var _ = It("C03R migration17 rejects altered or absent transport declarations", Label("integration"), func() {
 	s, _ := providerFixture()
 	_, e := s.db.Exec(`DROP TABLE provider_transport`)
 	Expect(e).NotTo(HaveOccurred())
@@ -90,7 +90,7 @@ var _ = It("C03R migration17 rejects altered or absent transport declarations", 
 	Expect(s.validateTables(ctx, SchemaRevision)).To(MatchError("changed provider transport schema declaration"))
 })
 
-var _ = It("C03R revision16 migration preserves old attempt facts without inventing transport or input observations", Label("persistence"), func() {
+var _ = It("C03R revision16 migration preserves old attempt facts without inventing transport or input observations", Label("integration"), func() {
 	s, a := providerFixture()
 	profile := s.profile
 	Expect(s.Close()).To(Succeed())

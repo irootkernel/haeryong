@@ -21,7 +21,7 @@ import (
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("T-014-02 fences cockpit search with current owner authority without a device session", Label("persistence"), func() {
+var _ = It("T-014-02 fences cockpit search with current owner authority without a device session", Label("integration"), func() {
 	_, writer := profile(GinkgoT())
 	store := openStore(GinkgoT(), writer, nil)
 	core := auth.New(store)
@@ -147,7 +147,7 @@ func seedSearchRows(s *Store, p string, n int) string {
 	return v
 }
 
-var _ = Describe("bounded snapshot and authority continuity", Label("persistence"), func() {
+var _ = Describe("bounded snapshot and authority continuity", Label("integration"), func() {
 	It("I1 yields while an empty-query large metadata snapshot is computed and fences a change between pages", func() {
 		s, a, owner, p := searchFixture()
 		seedSearchRows(s, p, 193)
@@ -337,7 +337,7 @@ func (t regionWindowObservedTx) PutSearchChunk(c domain.SearchChunk) error {
 	return e
 }
 
-var _ = It("I2 replays every derived region metadata window after interruption and preserves supplied provenance", Label("persistence"), func() {
+var _ = It("I2 replays every derived region metadata window after interruption and preserves supplied provenance", Label("integration"), func() {
 	s, a, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), a, "region restart")
 	health, e := s.Health(ctx)

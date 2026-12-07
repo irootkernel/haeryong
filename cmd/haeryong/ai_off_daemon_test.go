@@ -138,7 +138,7 @@ func assertZeroSchedulerRows(t GinkgoTInterface, dataDir string) {
 	Expect(occCount).To(Equal(0), "schedule_occurrences must remain empty under AI OFF")
 }
 
-var _ = It("S2AIOFF01 clean AI-OFF daemon spawns zero provider processes, leaves scheduler tables untouched, fails all AI routes closed, and runs full non-AI viewer/draft/authoring workflows", Label("persistence"), func() {
+var _ = It("S2AIOFF01 clean AI-OFF daemon spawns zero provider processes, leaves scheduler tables untouched, fails all AI routes closed, and runs full non-AI viewer/draft/authoring workflows", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	initProfile(t, s)
@@ -440,7 +440,7 @@ var _ = It("S2AIOFF01 clean AI-OFF daemon spawns zero provider processes, leaves
 	assertZeroSchedulerRows(t, s.DataDir)
 })
 
-var _ = It("S2AIOFF02 pending AI and scan jobs settle safely under AI OFF with zero data loss, blocked resume, empty scheduler tables, and clean shutdown", Label("persistence"), func() {
+var _ = It("S2AIOFF02 pending AI and scan jobs settle safely under AI OFF with zero data loss, blocked resume, empty scheduler tables, and clean shutdown", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	s := selection(t)
@@ -824,7 +824,7 @@ var _ = It("S2AIOFF02 pending AI and scan jobs settle safely under AI OFF with z
 	Expect(verifyWriter.Close()).To(Succeed())
 })
 
-var _ = It("S2AIOFF03 toggling ai.enabled false -> true -> false via controlled restart updates capabilities, status, routes, and owned-skills without invoking live Codex", Label("persistence"), func() {
+var _ = It("S2AIOFF03 toggling ai.enabled false -> true -> false via controlled restart updates capabilities, status, routes, and owned-skills without invoking live Codex", Label("integration"), func() {
 	t := GinkgoT()
 	s := selection(t)
 	profile := initProfile(t, s)
@@ -1025,7 +1025,7 @@ var _ = It("S2AIOFF03 toggling ai.enabled false -> true -> false via controlled 
 	d.wait(t)
 })
 
-var _ = It("S2AIOFF04 pre-S1 SQLite configuration missing the ai key boots safely into AI OFF with zero spawns and no-op explicit false commit", Label("persistence"), func() {
+var _ = It("S2AIOFF04 pre-S1 SQLite configuration missing the ai key boots safely into AI OFF with zero spawns and no-op explicit false commit", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	s := selection(t)

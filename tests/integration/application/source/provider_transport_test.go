@@ -75,7 +75,7 @@ func (t codexLookupFaultTx) RecordProviderLookup(id, carrier string, v domain.Pr
 	return t.WriteTx.RecordProviderLookup(id, carrier, v)
 }
 
-var _ = It("C03COMPOSE actual production driver EOF pauses durable work and exact-ID metadata reconciliation never resends", Label("persistence"), func() {
+var _ = It("C03COMPOSE actual production driver EOF pauses durable work and exact-ID metadata reconciliation never resends", Label("integration"), func() {
 	for _, auditFailure := range []bool{false, true} {
 		f, root, id := managedFixture("selected_snapshot")
 		ctx := context.Background()
@@ -301,7 +301,7 @@ for line in sys.stdin:
 	return f, job, binary, d, faults
 }
 
-var _ = It("C03L6 actual pre-audit production cleanup permits only durably handled collected restart diagnostics without invented native audit", Label("persistence"), func() {
+var _ = It("C03L6 actual pre-audit production cleanup permits only durably handled collected restart diagnostics without invented native audit", Label("integration"), func() {
 	f, job, binary, driver, faults := localSetupFixture("ready")
 	faults.disclosureFault = true
 	p := &work.ProviderCoordinator{Store: faults, Bytes: f.store, Driver: driver}
@@ -359,7 +359,7 @@ func localSetupDrained(binary string, out work.ProviderOutcome) {
 	Expect(syscall.Kill(pid, 0)).To(Equal(syscall.ESRCH))
 }
 
-var _ = It("C03L6 public production setup and late caller stop persist exact no-send facts through trusted admission and real Foundation", Label("persistence"), func() {
+var _ = It("C03L6 public production setup and late caller stop persist exact no-send facts through trusted admission and real Foundation", Label("integration"), func() {
 	for _, mode := range []string{"internal", "caller_cancel", "caller_deadline"} {
 		f, job, binary, driver, faults := localSetupFixture("stall")
 		record := &localRecordedDriver{Driver: driver}
@@ -427,7 +427,7 @@ var _ = It("C03L6 public production setup and late caller stop persist exact no-
 		Expect(string(trace)).NotTo(ContainSubstring("turn/start\n"))
 	}
 })
-var _ = It("C03L6 real no-observation reconciliation carries local drain through failed required accounting without resending", Label("persistence"), func() {
+var _ = It("C03L6 real no-observation reconciliation carries local drain through failed required accounting without resending", Label("integration"), func() {
 	f, job, binary, driver, faults := localSetupFixture("ready")
 	record := &localRecordedDriver{Driver: driver}
 	p := &work.ProviderCoordinator{Store: faults, Bytes: f.store, Driver: record}

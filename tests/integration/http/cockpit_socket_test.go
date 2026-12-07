@@ -38,7 +38,7 @@ func newAuthDBFixture(t GinkgoTInterface) (*foundation.Store, string) {
 	return store, filepath.Join(writer.Profile.DataDir, "storage", "library.sqlite")
 }
 
-var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the real cockpit socket", Label("persistence"), func() {
+var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the real cockpit socket", Label("integration"), func() {
 	store, dbPath := newAuthDBFixture(GinkgoT())
 	ctx := context.Background()
 	handler, err := httpauth.NewCockpit(appauth.New(store), http.NotFoundHandler(), "instance", "version", nil)

@@ -11,7 +11,7 @@ import (
 	"net/http/httptest"
 )
 
-var _ = It("T00805 HTTP adapter uses real persisted owner mutations validators and exact replay", Label("persistence"), func() {
+var _ = It("T00805 HTTP adapter uses real persisted owner mutations validators and exact replay", Label("integration"), func() {
 	f, core, token, record := decisionFixture("topic_assignment")
 	handler := scanhttp.New(core)
 	call := func(method, path, etag, key, body string) *httptest.ResponseRecorder {

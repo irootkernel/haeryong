@@ -28,7 +28,7 @@ func generationOwnedFixture(s *Store, a domain.ProviderAttempt) []domain.Object 
 	return objects
 }
 
-var _ = It("GGEN18 typed prompt/context execution pins release only after terminal settled jobs and remain through paused or unknown work", Label("persistence"), func() {
+var _ = It("GGEN18 typed prompt/context execution pins release only after terminal settled jobs and remain through paused or unknown work", Label("integration"), func() {
 	// The policy fixture uses real typed SQLite rows/pins. Actual generation
 	// construction and filesystem ownership are covered by GGEN16 separately.
 	for _, mode := range []string{"paused", "unknown", "terminal"} {
@@ -82,7 +82,7 @@ var _ = It("GGEN18 typed prompt/context execution pins release only after termin
 		}
 	}
 })
-var _ = It("GGEN19 restored typed prompt/context orphan pins retain unknown and conflict facts and release only after the matching real job settles", Label("persistence"), func() {
+var _ = It("GGEN19 restored typed prompt/context orphan pins retain unknown and conflict facts and release only after the matching real job settles", Label("integration"), func() {
 	for _, conflict := range []bool{false, true} {
 		s, a := providerFixture()
 		objects := generationOwnedFixture(s, a)

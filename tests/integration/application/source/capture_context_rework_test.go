@@ -63,7 +63,7 @@ func versionSnapshot(f *vFixture, root, sourceID, version string) source.Capture
 	return request
 }
 
-var _ = It("T4R2SOURCE01 Trash before retained generation cannot launder a version snapshot into a new project-only input", Label("persistence"), func() {
+var _ = It("T4R2SOURCE01 Trash before retained generation cannot launder a version snapshot into a new project-only input", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -84,7 +84,7 @@ var _ = It("T4R2SOURCE01 Trash before retained generation cannot launder a versi
 	Expect(j.State).NotTo(Equal("completed"))
 })
 
-var _ = It("T4R2SOURCE12 current principal scope cannot widen an accepted credential missing the original snapshot version", Label("persistence"), func() {
+var _ = It("T4R2SOURCE12 current principal scope cannot widen an accepted credential missing the original snapshot version", Label("integration"), func() {
 	for _, capturedVersion := range []bool{false, true} {
 		ctx := context.Background()
 		f, root, sourceID := managedFixture("selected_snapshot")
@@ -140,7 +140,7 @@ var _ = It("T4R2SOURCE12 current principal scope cannot widen an accepted creden
 	}
 })
 
-var _ = It("T4R2SOURCE10 selected retained-source export checks inherited visibility at snapshot and publication without changing ordinary payload export", Label("persistence"), func() {
+var _ = It("T4R2SOURCE10 selected retained-source export checks inherited visibility at snapshot and publication without changing ordinary payload export", Label("integration"), func() {
 	for _, mode := range []string{"eligible", "trash-before", "trash-before-publication", "payload-only"} {
 		ctx := context.Background()
 		f, root, sourceID := managedFixture("selected_snapshot")
@@ -221,7 +221,7 @@ func (d *sourceContextRevokingDriver) Execute(ctx context.Context, a domain.Prov
 	return out, e
 }
 
-var _ = It("T4R2SOURCE11 Trash after actual controlled delivery retains its observation but fences result application", Label("persistence"), func() {
+var _ = It("T4R2SOURCE11 Trash after actual controlled delivery retains its observation but fences result application", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -258,7 +258,7 @@ var _ = It("T4R2SOURCE11 Trash after actual controlled delivery retains its obse
 	})).To(Succeed())
 })
 
-var _ = It("T4R2SOURCE02 Trash and restore before capture admission cannot resurrect accepted source preparation", Label("persistence"), func() {
+var _ = It("T4R2SOURCE02 Trash and restore before capture admission cannot resurrect accepted source preparation", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -316,7 +316,7 @@ func (r *sourceContextByteBarrier) Read(p []byte) (int, error) {
 	return n, e
 }
 
-var _ = It("T4R2SOURCE03 Trash during retained-byte copy fences the next read and prevents admission and Execute", Label("persistence"), func() {
+var _ = It("T4R2SOURCE03 Trash during retained-byte copy fences the next read and prevents admission and Execute", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -338,7 +338,7 @@ var _ = It("T4R2SOURCE03 Trash during retained-byte copy fences the next read an
 	Expect(driver.calls).To(BeZero())
 })
 
-var _ = It("T4R2SOURCE04 copied ancestry remains version-owned through subsequent reads and queued dispatch", Label("persistence"), func() {
+var _ = It("T4R2SOURCE04 copied ancestry remains version-owned through subsequent reads and queued dispatch", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -368,7 +368,7 @@ var _ = It("T4R2SOURCE04 copied ancestry remains version-owned through subsequen
 	Expect(driver.calls).To(BeZero())
 })
 
-var _ = It("T4R2SOURCE05 accepted scoped snapshot uses captured and current version scope without requiring the original bearer lifetime", Label("persistence"), func() {
+var _ = It("T4R2SOURCE05 accepted scoped snapshot uses captured and current version scope without requiring the original bearer lifetime", Label("integration"), func() {
 	for _, mode := range []string{"expired", "current-version-removed", "foreign-capture"} {
 		ctx := context.Background()
 		f, root, sourceID := managedFixture("selected_snapshot")
@@ -411,7 +411,7 @@ var _ = It("T4R2SOURCE05 accepted scoped snapshot uses captured and current vers
 	}
 })
 
-var _ = It("T4R2SOURCE06 copied owner metadata stays scrubbed and inspectable after source revocation while bytes and provider use are denied", Label("persistence"), func() {
+var _ = It("T4R2SOURCE06 copied owner metadata stays scrubbed and inspectable after source revocation while bytes and provider use are denied", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -452,7 +452,7 @@ func (b sourceBeforeReadBarrier) Read(ctx context.Context, o domain.Object, pin 
 	return b.CaptureBytes.Read(ctx, o, pin, consume)
 }
 
-var _ = It("T4R2SOURCE07 active public pinned copy blocks dependent purge before its first Put and independent snapshots remain owned", Label("persistence"), func() {
+var _ = It("T4R2SOURCE07 active public pinned copy blocks dependent purge before its first Put and independent snapshots remain owned", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	version := publishedGenerationContext(f).VersionID
@@ -492,7 +492,7 @@ var _ = It("T4R2SOURCE07 active public pinned copy blocks dependent purge before
 	Expect(string(body)).To(Equal("retained version-context source"))
 })
 
-var _ = It("T4R2SOURCE08 ignored current and pinned Git read IDs create no inherited cancellation or purge dependency", Label("persistence"), func() {
+var _ = It("T4R2SOURCE08 ignored current and pinned Git read IDs create no inherited cancellation or purge dependency", Label("integration"), func() {
 	for _, mode := range []string{"current", "pinned-git"} {
 		ctx := context.Background()
 		f, root, sourceID := managedFixture("selected_snapshot")
@@ -538,7 +538,7 @@ var _ = It("T4R2SOURCE08 ignored current and pinned Git read IDs create no inher
 	}
 })
 
-var _ = It("T4R2SOURCE09 a real multi-context copy preserves every version owner in provider audit without changing immediate-context meaning", Label("persistence"), func() {
+var _ = It("T4R2SOURCE09 a real multi-context copy preserves every version owner in provider audit without changing immediate-context meaning", Label("integration"), func() {
 	ctx := context.Background()
 	f, root, sourceID := managedFixture("selected_snapshot")
 	v1 := publishedGenerationContext(f).VersionID

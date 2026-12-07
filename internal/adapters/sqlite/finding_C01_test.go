@@ -37,7 +37,7 @@ func c01Approve(f *referenceWorld, s *scan.Service, token string, record domain.
 	return actionResult(response)
 }
 
-var _ = It("T00805 C01 independent pre-existing sibling topics and relation remain actionable", Label("persistence"), func() {
+var _ = It("T00805 C01 independent pre-existing sibling topics and relation remain actionable", Label("integration"), func() {
 	f, s, token, a := decisionFixture("topic_assignment")
 	b := a
 	b.ID = f.id()
@@ -56,7 +56,7 @@ var _ = It("T00805 C01 independent pre-existing sibling topics and relation rema
 	c01Approve(f, s, token, b)
 	c01Approve(f, s, token, relation)
 })
-var _ = DescribeTable("T00805 C01 rejected Topic reactivation honors current policy and permissions", Label("persistence"), func(change string) {
+var _ = DescribeTable("T00805 C01 rejected Topic reactivation honors current policy and permissions", Label("integration"), func(change string) {
 	f, s, token, a := decisionFixture("topic_assignment")
 	m := c01Approve(f, s, token, a).Effect
 	pin := false
@@ -84,7 +84,7 @@ var _ = DescribeTable("T00805 C01 rejected Topic reactivation honors current pol
 		return e
 	})).To(Succeed())
 }, Entry("policy", "policy"), Entry("permissions", "permissions"))
-var _ = It("T00805 C01 owner-linked approval invalidates stale Undo and Topic PUT", Label("persistence"), func() {
+var _ = It("T00805 C01 owner-linked approval invalidates stale Undo and Topic PUT", Label("integration"), func() {
 	f, s, token, a := decisionFixture("topic_assignment")
 	first := c01Approve(f, s, token, a).Effect
 	b := a
@@ -127,7 +127,7 @@ var _ = It("T00805 C01 owner-linked approval invalidates stale Undo and Topic PU
 	Expect(e).NotTo(HaveOccurred())
 	Expect(actionResult(r).Effect.Decision).To(Equal("undone"))
 })
-var _ = It("T00805 C01 manual new application retains capture and final config with owner reason and replay", Label("persistence"), func() {
+var _ = It("T00805 C01 manual new application retains capture and final config with owner reason and replay", Label("integration"), func() {
 	f, s, token, a := decisionFixture("topic_assignment")
 	saveDecisionTestFinding(f, a, false)
 	current := c01Policy(f, "topic_assignment", "propose")
@@ -145,7 +145,7 @@ var _ = It("T00805 C01 manual new application retains capture and final config w
 	Expect(replay.Body).To(Equal(r.Body))
 })
 
-var _ = DescribeTable("T00805 C01 current linked material survives owner Undo or rejection", Label("persistence"), func(action string) {
+var _ = DescribeTable("T00805 C01 current linked material survives owner Undo or rejection", Label("integration"), func(action string) {
 	f, s, token, a := decisionFixture("topic_assignment")
 	initial := c01Approve(f, s, token, a).Effect
 	support := f.publish(nil, "<h1>Material B retained support</h1>")
@@ -191,7 +191,7 @@ var _ = DescribeTable("T00805 C01 current linked material survives owner Undo or
 	})).To(Succeed())
 }, Entry("Undo", "undo"), Entry("Topic rejection", "reject"))
 
-var _ = It("T00805 C01 nonfocal project permission change during retained verification blocks approval", Label("persistence"), func() {
+var _ = It("T00805 C01 nonfocal project permission change during retained verification blocks approval", Label("integration"), func() {
 	f, s, token, a := decisionFixture("related_explanation")
 	project := f.id()
 	Expect(f.s.Write(ctx, func(tx app.WriteTx) error {

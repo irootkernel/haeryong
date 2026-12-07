@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-var _ = It("Purge authentic twelve to thirteen rollback recovery and every declaration remains reachable", Label("persistence"), func() {
+var _ = It("Purge authentic twelve to thirteen rollback recovery and every declaration remains reachable", Label("integration"), func() {
 	_, w := profile(GinkgoT())
 	manifest, hash := referenceSchema8(w)
 	db := readDB(GinkgoT(), w.Profile)

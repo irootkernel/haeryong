@@ -19,7 +19,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("TestDurableRangeLedgerInterruptionResumeAndNaturalIdentity", Label("persistence"), func() {
+var _ = It("TestDurableRangeLedgerInterruptionResumeAndNaturalIdentity", Label("integration"), func() {
 	t := GinkgoT()
 
 	var armed atomic.Bool
@@ -148,7 +148,7 @@ var _ = It("TestDurableRangeLedgerInterruptionResumeAndNaturalIdentity", Label("
 	Expect(!complete.Complete || complete.Generation != 4 || complete.AcceptedBytes != "3145728").To(BeFalse(), func() string { return fmt.Sprint(fmt.Sprint("completion changed accepted bytes: ", complete)) })
 
 })
-var _ = It("TestAbandonedRangeHistoryDoesNotRetainOrReviveObjects", Label("persistence"), func() {
+var _ = It("TestAbandonedRangeHistoryDoesNotRetainOrReviveObjects", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t, nil)

@@ -129,7 +129,7 @@ func daemonJSON(t GinkgoTInterface, endpoint, token, method, path, operation str
 	return response.StatusCode
 }
 
-var _ = It("TestActualProductionDaemonRecoversAcceptedClientExitAndSurvivesSIGKILL", Label("persistence"), func() {
+var _ = It("TestActualProductionDaemonRecoversAcceptedClientExitAndSurvivesSIGKILL", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

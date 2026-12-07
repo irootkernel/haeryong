@@ -551,7 +551,7 @@ func runPurgeTurns(s *Store, bytes *searchBytes, purgeJobID string, maxTurns int
 	return j
 }
 
-var _ = It("T-008-01-01 freezes captured scan denominator across post-capture version publish, metadata edit, Git commit, permissions change, trash and purge", Label("persistence"), func() {
+var _ = It("T-008-01-01 freezes captured scan denominator across post-capture version publish, metadata edit, Git commit, permissions change, trash and purge", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "T-008-01-01 owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -924,7 +924,7 @@ var _ = It("T-008-01-01 freezes captured scan denominator across post-capture ve
 	}
 })
 
-var _ = It("T-008-01-02 repairs or proposes deterministic reference divergence by policy with zero provider attempts", Label("persistence"), func() {
+var _ = It("T-008-01-02 repairs or proposes deterministic reference divergence by policy with zero provider attempts", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "T-008-01-02 owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -1310,7 +1310,7 @@ var _ = It("T-008-01-02 repairs or proposes deterministic reference divergence b
 	Expect(providerAttemptsCount).To(BeZero(), "deterministic scan and backlink repair must never create provider attempts")
 })
 
-var _ = It("T-008-01-03 never rediscovers or restores trashed, purged or denied items across scan, repair, restart and checkpoint resumption", Label("persistence"), func() {
+var _ = It("T-008-01-03 never rediscovers or restores trashed, purged or denied items across scan, repair, restart and checkpoint resumption", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "T-008-01-03 owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -1835,7 +1835,7 @@ var _ = It("T-008-01-03 never rediscovers or restores trashed, purged or denied 
 	Expect(firstItemAfter.UpdatedAt).To(Equal(firstItemBefore.UpdatedAt), "completed unit before restart must not be re-executed after resume")
 })
 
-var _ = It("SCAN-GUARDS-01 enforces revision 20 scan schema declarations, early cancel materialization, child repair fencing, active-child protected restore and duration budget", Label("persistence"), func() {
+var _ = It("SCAN-GUARDS-01 enforces revision 20 scan schema declarations, early cancel materialization, child repair fencing, active-child protected restore and duration budget", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "SCAN-GUARDS-01 owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -2194,7 +2194,7 @@ var _ = It("SCAN-GUARDS-01 enforces revision 20 scan schema declarations, early 
 	Expect(runProjBudgetPost.ConfigRevision).To(Equal(capturedRev), "captured config revision must remain immutable")
 })
 
-var _ = It("SCAN-GUARDS-01 resolves EE-P01 source precedence, multi-source selectors, managed files capture/mutation coalescing and >256 batch pagination", Label("persistence"), func() {
+var _ = It("SCAN-GUARDS-01 resolves EE-P01 source precedence, multi-source selectors, managed files capture/mutation coalescing and >256 batch pagination", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "EE-P01 owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -2964,7 +2964,7 @@ func publishInProjectWithSourcesAndEvidence(f *referenceWorld, projectID string,
 	return version
 }
 
-var _ = It("evaluates bounded relationship, topic, and content-gap candidates with four-boundary target fences, >256KiB source dependency verification, and parent/child settlement (TASK-008-02)", Label("persistence"), func() {
+var _ = It("evaluates bounded relationship, topic, and content-gap candidates with four-boundary target fences, >256KiB source dependency verification, and parent/child settlement (TASK-008-02)", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-task02-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -3758,7 +3758,7 @@ func (testExecGitReader) ReadBlob(ctx context.Context, root, revision, p string)
 	return io.NopCloser(strings.NewReader(string(out))), nil
 }
 
-var _ = It("enforces B01..B12 batch-1 invariants across git drift, region-scoped source evidence, origin_unit lifecycle/pagination, mixed-page granularity, K<=6 candidate cap, budget/retry guards, and restore ordering (TASK-008-02)", Label("persistence"), func() {
+var _ = It("enforces B01..B12 batch-1 invariants across git drift, region-scoped source evidence, origin_unit lifecycle/pagination, mixed-page granularity, K<=6 candidate cap, budget/retry guards, and restore ordering (TASK-008-02)", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-task02-batch1-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -4208,7 +4208,7 @@ var _ = It("enforces B01..B12 batch-1 invariants across git drift, region-scoped
 	})).To(Succeed())
 })
 
-var _ = It("enforces B08 worker budget/revocation settlement after completed child vs unknown protection and B10 restored-scan ordering with zero or unknown maintenance children (TASK-008-02-B08-B10)", Label("persistence"), func() {
+var _ = It("enforces B08 worker budget/revocation settlement after completed child vs unknown protection and B10 restored-scan ordering with zero or unknown maintenance children (TASK-008-02-B08-B10)", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-task02-b08-b10-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -4608,7 +4608,7 @@ var _ = It("enforces B08 worker budget/revocation settlement after completed chi
 	Expect(unkChildHoldRemaining).To(BeTrue(), "unknown maintenance child must retain its restore_job_hold row across ReviewRecovery (B10)")
 })
 
-var _ = It("verifies TASK-008-02 quality repair QR1..QR5: 24-region acquisition across 4 pages with source0 qualification, distinct same-pair mechanisms without overwrite, paraphrase topic grounding, focal-only gap direction, and semantic.assessed==0", Label("persistence"), func() {
+var _ = It("verifies TASK-008-02 quality repair QR1..QR5: 24-region acquisition across 4 pages with source0 qualification, distinct same-pair mechanisms without overwrite, paraphrase topic grounding, focal-only gap direction, and semantic.assessed==0", Label("integration"), func() {
 	ctx := context.Background()
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-task02-qr-owner")
@@ -5100,7 +5100,7 @@ var _ = It("verifies TASK-008-02 quality repair QR1..QR5: 24-region acquisition 
 	))
 })
 
-var _ = It("enforces two-stage semantic nomination prephase worker order (B), AuthorizeMaintenance strict Prompt/card guards (A/N1), PV01 malformed-JSON no-repeat hold, N4/PV02 secondary-card purge tombstone and result pin reclamation, and (C) child cancellation error propagation (TASK-008-02)", Label("persistence"), func() {
+var _ = It("enforces two-stage semantic nomination prephase worker order (B), AuthorizeMaintenance strict Prompt/card guards (A/N1), PV01 malformed-JSON no-repeat hold, N4/PV02 secondary-card purge tombstone and result pin reclamation, and (C) child cancellation error propagation (TASK-008-02)", Label("integration"), func() {
 	ctx := context.Background()
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-task02-nomination-owner")
@@ -6262,7 +6262,7 @@ var _ = It("enforces two-stage semantic nomination prephase worker order (B), Au
 	Expect(wkr.Process(ctx, scanJobCancelErr)).To(MatchError(domain.ErrNotFound), "expected missing child job in cancelActiveRepairChildren to propagate ErrNotFound (C)")
 })
 
-var _ = It("T00902-P1 upgrades SchemaRevision 27 to 28, validates schedule DDL, and enforces atomic Phase 3 admission, zero orphan target_sets on coalesced_active, ActiveCoalescedScan states, and non-equivalent admission", Label("persistence"), func() {
+var _ = It("T00902-P1 upgrades SchemaRevision 27 to 28, validates schedule DDL, and enforces atomic Phase 3 admission, zero orphan target_sets on coalesced_active, ActiveCoalescedScan states, and non-equivalent admission", Label("integration"), func() {
 	// 1. Upgrade from SchemaRevision 27 -> 28 and validate schedule DDL.
 	_, migWriter := profile(GinkgoT())
 	referenceSchema8(migWriter)
@@ -6522,7 +6522,7 @@ var _ = It("T00902-P1 upgrades SchemaRevision 27 to 28, validates schedule DDL, 
 	})).To(Succeed())
 })
 
-var _ = It("T00902-P2 enforces library scope ceiling on project overrides, non-job outcomes, ProtectRestoredDatabase hold safety, durable unchecked windows, and non-blocking Dispatcher Phase 2", Label("persistence"), func() {
+var _ = It("T00902-P2 enforces library scope ceiling on project overrides, non-job outcomes, ProtectRestoredDatabase hold safety, durable unchecked windows, and non-blocking Dispatcher Phase 2", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "t00902-p2-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -6790,7 +6790,7 @@ var _ = It("T00902-P2 enforces library scope ceiling on project overrides, non-j
 	Eventually(dispDone, 3*time.Second).Should(Receive(BeNil()))
 })
 
-var _ = It("TestScanAIProviderAttempts_T00903_P1 enforces dispatched-only attempt counting, reservation vs exhaustion separation, no-send retry allowance, and scan_policy generation resume guards", Label("persistence"), func() {
+var _ = It("TestScanAIProviderAttempts_T00903_P1 enforces dispatched-only attempt counting, reservation vs exhaustion separation, no-send retry allowance, and scan_policy generation resume guards", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-t00903-p1-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -7003,7 +7003,7 @@ var _ = It("TestScanAIProviderAttempts_T00903_P1 enforces dispatched-only attemp
 	})).To(Succeed())
 })
 
-var _ = It("TestScanAIRunBudget_T00903_P2 folds active elapsed_ms across pause/resume, fences running and interrupted scans via PollScanDeadlines, and finalizes exhausted scans after reconcile_only", Label("persistence"), func() {
+var _ = It("TestScanAIRunBudget_T00903_P2 folds active elapsed_ms across pause/resume, fences running and interrupted scans via PollScanDeadlines, and finalizes exhausted scans after reconcile_only", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-t00903-p2-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -7205,7 +7205,7 @@ var _ = It("TestScanAIRunBudget_T00903_P2 folds active elapsed_ms across pause/r
 	Expect(runIntDone.StartedAt).To(BeNil())
 })
 
-var _ = It("TestScanAIProviderStopReasons_T00903_P3 preserves completed work and exact semantic reasons on quota/allowance stops, pauses on auth/rate-limit, and excludes exhausted scans from ActiveCoalescedScan", Label("persistence"), func() {
+var _ = It("TestScanAIProviderStopReasons_T00903_P3 preserves completed work and exact semantic reasons on quota/allowance stops, pauses on auth/rate-limit, and excludes exhausted scans from ActiveCoalescedScan", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-t00903-p3-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -7298,7 +7298,7 @@ var _ = It("TestScanAIProviderStopReasons_T00903_P3 preserves completed work and
 	})).To(Succeed())
 })
 
-var _ = It("TestScanAIConcurrencyAndOwnerIsolation_T00903_P4 resolves multi-project stricter bounds across captured project sets without paging when RequestedScope.ProjectIDs is present", Label("persistence"), func() {
+var _ = It("TestScanAIConcurrencyAndOwnerIsolation_T00903_P4 resolves multi-project stricter bounds across captured project sets without paging when RequestedScope.ProjectIDs is present", Label("integration"), func() {
 	s, auth, _, _ := authFixture(GinkgoT())
 	_, _ = pairOwner(GinkgoT(), auth, "scan-t00903-p4-owner")
 	projA := mustUnfiledProject(s)
@@ -7443,7 +7443,7 @@ func (d *p6RecordingDriver) Reconcile(_ context.Context, a domain.ProviderAttemp
 	}, nil
 }
 
-var _ = It("TestScanAIElapsedStructuralAndAuditSeparation_T00903_P5 preserves run_budget_exhausted and structural fault counts when a scan with earlier structural failures crosses max_run_seconds while keeping prepared audit counts separate from dispatched metrics", Label("persistence"), func() {
+var _ = It("TestScanAIElapsedStructuralAndAuditSeparation_T00903_P5 preserves run_budget_exhausted and structural fault counts when a scan with earlier structural failures crosses max_run_seconds while keeping prepared audit counts separate from dispatched metrics", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "scan-t00903-p5-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -8024,7 +8024,7 @@ func (s *firstMixedDeadlineWriteObservation) Write(ctx context.Context, action f
 	return err
 }
 
-var _ = It("TestScanAIBoundedExpiryCursorWrapAndRecovery_T00903_P6 wraps >64 active parent scans without skipping adjacent IDs, drains multi-page parent expiry in <=64-unit slices across restart with StartedAt==nil, and preserves owner Ask and status-only Reconcile(outputAllowed=false)", Label("persistence"), func() {
+var _ = It("TestScanAIBoundedExpiryCursorWrapAndRecovery_T00903_P6 wraps >64 active parent scans without skipping adjacent IDs, drains multi-page parent expiry in <=64-unit slices across restart with StartedAt==nil, and preserves owner Ask and status-only Reconcile(outputAllowed=false)", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, _ = pairOwner(GinkgoT(), auth, "scan-t00903-p6-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -8610,7 +8610,7 @@ var _ = It("TestScanAIBoundedExpiryCursorWrapAndRecovery_T00903_P6 wraps >64 act
 	Expect(units130[0].Reason).To(Equal("run_budget_exhausted"))
 })
 
-var _ = It("TestScanAISevereHistoryBoundedChildCancelAndPinRelease_T00903_P7 bounds child cancel evidence inspection and pin release across >64 attempts, linked/standalone orphans, and >64 pins without intermediate false outcome_unknown or full orphan/pin table scans", Label("persistence"), func() {
+var _ = It("TestScanAISevereHistoryBoundedChildCancelAndPinRelease_T00903_P7 bounds child cancel evidence inspection and pin release across >64 attempts, linked/standalone orphans, and >64 pins without intermediate false outcome_unknown or full orphan/pin table scans", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, ownerSession := pairOwner(GinkgoT(), auth, "scan-t00903-p7-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -10429,7 +10429,7 @@ func (d *t00904BarrierDriver) Reconcile(_ context.Context, a domain.ProviderAtte
 	}, nil
 }
 
-var _ = It("TestScanRevokedSourcePermissionInFlightChildren_T00904_P1 stops new affected reads/sends, cancels active scheduled children with cancel_confirmed and outcome_unknown, blocks saved-result Prepare before opening bytes, leaves manual children untouched by scheduled poll, and completes sibling project B", Label("persistence"), func() {
+var _ = It("TestScanRevokedSourcePermissionInFlightChildren_T00904_P1 stops new affected reads/sends, cancels active scheduled children with cancel_confirmed and outcome_unknown, blocks saved-result Prepare before opening bytes, leaves manual children untouched by scheduled poll, and completes sibling project B", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, _ = pairOwner(GinkgoT(), auth, "scan-t00904-p1-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -11162,7 +11162,7 @@ var _ = It("TestScanRevokedSourcePermissionInFlightChildren_T00904_P1 stops new 
 	Expect(openedSourceHashes).To(Equal([]string{hashSrc1}), "second retained source read must never be opened after authority is revoked mid-PrepareMaintenance")
 })
 
-var _ = It("TestScanMidRunPolicyNarrowingAndNoRetroactiveExpansion_T00904_P2 enforces F-009-04-TP-04 same-project vs cross-project nomination guards, leaves narrowed proposals pending, fences previously evaluated pending auto-draft proposals against later re-expansion, admits eligible sibling drafts, and preserves owner decisions", Label("persistence"), func() {
+var _ = It("TestScanMidRunPolicyNarrowingAndNoRetroactiveExpansion_T00904_P2 enforces F-009-04-TP-04 same-project vs cross-project nomination guards, leaves narrowed proposals pending, fences previously evaluated pending auto-draft proposals against later re-expansion, admits eligible sibling drafts, and preserves owner decisions", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p2-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -12568,7 +12568,7 @@ var _ = It("TestScanMidRunPolicyNarrowingAndNoRetroactiveExpansion_T00904_P2 enf
 	})).To(Succeed())
 })
 
-var _ = It("TestScanPreElapsedAuthorityLossBoundedStop_T00904_P3 keeps deterministic no-provider revocation on its one-turn path and bounds pre-elapsed authority loss on scheduled scans with active provider children across >64 pins and items with BudgetExhausted=false and first-cause preservation", Label("persistence"), func() {
+var _ = It("TestScanPreElapsedAuthorityLossBoundedStop_T00904_P3 keeps deterministic no-provider revocation on its one-turn path and bounds pre-elapsed authority loss on scheduled scans with active provider children across >64 pins and items with BudgetExhausted=false and first-cause preservation", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p3-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -14369,7 +14369,7 @@ var _ = It("TestScanPreElapsedAuthorityLossBoundedStop_T00904_P3 keeps determini
 	}
 })
 
-var _ = It("TestScanUnfencedScheduledCancelAndFirstCausePreservation_T00904_P4 commits O(1) CancelJob on active unfenced scheduled scan with active provider child, serves replay and saved Operation receipt with zero full parent reads, preserves cancelled first cause when authority is revoked later, and keeps manual/queued cancel paths unchanged", Label("persistence"), func() {
+var _ = It("TestScanUnfencedScheduledCancelAndFirstCausePreservation_T00904_P4 commits O(1) CancelJob on active unfenced scheduled scan with active provider child, serves replay and saved Operation receipt with zero full parent reads, preserves cancelled first cause when authority is revoked later, and keeps manual/queued cancel paths unchanged", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p4-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -14715,7 +14715,7 @@ var _ = It("TestScanUnfencedScheduledCancelAndFirstCausePreservation_T00904_P4 c
 	})).To(Succeed())
 })
 
-var _ = It("TestScanUpdatedTrashedTargetAndOwnerDecisionSurvival_T00904_P5 rejects obsolete results on updated or trashed documents under restart and lease races without opening unauthorized saved bytes in Prepare, completes valid sibling work, and preserves rejected same-evidence suppression, pinned topics, and Review", Label("persistence"), func() {
+var _ = It("TestScanUpdatedTrashedTargetAndOwnerDecisionSurvival_T00904_P5 rejects obsolete results on updated or trashed documents under restart and lease races without opening unauthorized saved bytes in Prepare, completes valid sibling work, and preserves rejected same-evidence suppression, pinned topics, and Review", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, ownerSess := pairOwner(GinkgoT(), auth, "scan-t00904-p5-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -15421,7 +15421,7 @@ var _ = It("TestScanUpdatedTrashedTargetAndOwnerDecisionSurvival_T00904_P5 rejec
 	})).To(Succeed())
 })
 
-var _ = It("TestScanProtectedRestoreRecovery_T00904_P6 separates deterministic repair cancellation from semantic maintenance and scan_policy generation children across ProtectRestoredDatabase and ReviewRecovery", Label("persistence"), func() {
+var _ = It("TestScanProtectedRestoreRecovery_T00904_P6 separates deterministic repair cancellation from semantic maintenance and scan_policy generation children across ProtectRestoredDatabase and ReviewRecovery", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, _ = pairOwner(GinkgoT(), auth, "scan-t00904-p6-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}
@@ -15854,7 +15854,7 @@ var _ = It("TestScanProtectedRestoreRecovery_T00904_P6 separates deterministic r
 	Expect(recDriver.reconcileCalls).To(Equal(1))
 })
 
-var _ = It("T00904_C10_RESTART_TYPED_CLOCK preserves nil fence clock and WorkJobs raw parent selection and child suppression across Store restart and PollScanDeadlines resume on a non-cancelled typed authority_revoked scheduled scan", Label("persistence"), func() {
+var _ = It("T00904_C10_RESTART_TYPED_CLOCK preserves nil fence clock and WorkJobs raw parent selection and child suppression across Store restart and PollScanDeadlines resume on a non-cancelled typed authority_revoked scheduled scan", Label("integration"), func() {
 	s, auth, w, _ := authFixture(GinkgoT())
 	_, _ = pairOwner(GinkgoT(), auth, "scan-t00904-c10-restart-typed-clock-owner")
 	f := &referenceWorld{s: s, writer: w, bytes: &searchBytes{files: map[string]string{}}}

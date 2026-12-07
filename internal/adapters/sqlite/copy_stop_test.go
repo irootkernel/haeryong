@@ -156,7 +156,7 @@ var _ = DescribeTable("CR5 stop unowned generic ledger retains cancellation reco
 		}
 	}
 	return entries
-}(), Label("persistence"))
+}(), Label("integration"))
 
 var _ = DescribeTable("CR5 stop owned copy preserves checkpoints pins barriers and repeated stop is atomic noop", func(kind, stage string) {
 	s, _ := cr5OwnedStore()
@@ -193,7 +193,7 @@ var _ = DescribeTable("CR5 stop owned copy preserves checkpoints pins barriers a
 		}
 	}
 	return entries
-}(), Label("persistence"))
+}(), Label("integration"))
 
 var _ = DescribeTable("CR5 stop malformed declared or reverse ownership rolls back all effects", func(kind, damage string) {
 	s, _ := cr5OwnedStore()
@@ -265,7 +265,7 @@ var _ = DescribeTable("CR5 stop malformed declared or reverse ownership rolls ba
 		}
 	}
 	return entries
-}(), Label("persistence"))
+}(), Label("integration"))
 
 var _ = DescribeTable("CR5 stop stale attempts and old linked jobs cannot mutate current copy", func(kind string) {
 	s, _ := cr5OwnedStore()
@@ -292,7 +292,7 @@ var _ = DescribeTable("CR5 stop stale attempts and old linked jobs cannot mutate
 		Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.ConfirmStop(j.ID, cancelling.AttemptGeneration) })).To(Succeed())
 		Expect(cr5StopRows(s)).To(Equal(before))
 	}
-}, Entry("backup", "backup"), Entry("export", "export"), Label("persistence"))
+}, Entry("backup", "backup"), Entry("export", "export"), Label("integration"))
 
 var _ = DescribeTable("CR5 stop commit rollback and reopen retain ownership until durable confirmation", func(kind string) {
 	s, w := cr5OwnedStore()
@@ -325,7 +325,7 @@ var _ = DescribeTable("CR5 stop commit rollback and reopen retain ownership unti
 	cr5CurrentEvent(s, current)
 	Expect(s.Write(ctx, func(tx app.WriteTx) error { return tx.ConfirmStop(j.ID, current.AttemptGeneration) })).To(Succeed())
 	Expect(cr5StopRows(s)).To(Equal(after))
-}, Entry("backup", "backup"), Entry("export", "export"), Label("persistence"))
+}, Entry("backup", "backup"), Entry("export", "export"), Label("integration"))
 
 var _ = DescribeTable("CR5 definite failure and stale finish keep precise copy failure without cancellation", func(kind string) {
 	s, _ := cr5OwnedStore()
@@ -357,7 +357,7 @@ var _ = DescribeTable("CR5 definite failure and stale finish keep precise copy f
 	}
 	cr5Cancel(s, j.ID)
 	Expect(cr5StopRows(s)).To(Equal(after))
-}, Entry("backup", "backup"), Entry("export", "export"), Label("persistence"))
+}, Entry("backup", "backup"), Entry("export", "export"), Label("integration"))
 
 var _ = DescribeTable("CR5 generic finish and linked retry retain kernel revisions without copy ownership", func(kind string) {
 	_, w := profile(GinkgoT())
@@ -391,4 +391,4 @@ var _ = DescribeTable("CR5 generic finish and linked retry retain kernel revisio
 	}
 	cr5Cancel(s, next.ID)
 	Expect(cr5StopRows(s)).To(Equal(before))
-}, Entry("backup", "backup"), Entry("export", "export"), Label("persistence"))
+}, Entry("backup", "backup"), Entry("export", "export"), Label("integration"))

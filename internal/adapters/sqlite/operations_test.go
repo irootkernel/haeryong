@@ -24,7 +24,7 @@ type fixtureAuthority struct {
 	calls       atomic.Int64
 }
 
-var _ = DescribeTable("Event replay excludes retained prior epochs", Label("persistence"), func(transactional bool) {
+var _ = DescribeTable("Event replay excludes retained prior epochs", Label("integration"), func(transactional bool) {
 	t := GinkgoT()
 	_, writer := profile(t)
 	s := openStore(t, writer, nil)
@@ -118,7 +118,7 @@ func request(t GinkgoTInterface) domain.Request {
 	return domain.Request{Key: domain.OperationKey{PrincipalID: id(t), OperationID: id(t)}, Method: "PUT", Target: "/api/v1/resource/exact", Body: []byte(`{"value":"first"}`), Preconditions: map[string]string{"If-None-Match": "*"}, Omitted: []string{"created_at", "version_id"}}
 }
 
-var _ = It("TestOperationAtomicContentionReplayAndOmissions", Label("persistence"), func() {
+var _ = It("TestOperationAtomicContentionReplayAndOmissions", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -229,7 +229,7 @@ var _ = It("TestOperationAtomicContentionReplayAndOmissions", Label("persistence
 	}
 
 })
-var _ = It("TestOperationCommitFaultRollsBackAllAndPrincipalNamespace", Label("persistence"), func() {
+var _ = It("TestOperationCommitFaultRollsBackAllAndPrincipalNamespace", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -289,7 +289,7 @@ var _ = It("TestOperationCommitFaultRollsBackAllAndPrincipalNamespace", Label("p
 	}
 
 })
-var _ = It("TestReceiptReservationDefinitiveFailureAndCompleted202", Label("persistence"), func() {
+var _ = It("TestReceiptReservationDefinitiveFailureAndCompleted202", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -365,7 +365,7 @@ var _ = It("TestReceiptReservationDefinitiveFailureAndCompleted202", Label("pers
 	Expect(err != nil || !reflect.DeepEqual(response, again)).To(BeFalse(), func() string { return fmt.Sprint("later job failure rewrote completed202") })
 
 })
-var _ = It("TestAuthorityDenialPreventsObjectAdoption", Label("persistence"), func() {
+var _ = It("TestAuthorityDenialPreventsObjectAdoption", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)
@@ -412,7 +412,7 @@ func (a *fixtureAuthority) AuthorizeWrite(_ context.Context, tx app.WriteTx, _ d
 	return nil
 }
 
-var _ = It("TestAuthorityRechecksWriterWaitAndRollsBackPrecommitRevocation", Label("persistence"), func() {
+var _ = It("TestAuthorityRechecksWriterWaitAndRollsBackPrecommitRevocation", Label("integration"), func() {
 	t := GinkgoT()
 
 	_, writer := profile(t)

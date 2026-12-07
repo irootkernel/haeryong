@@ -22,7 +22,7 @@ import (
 	"time"
 )
 
-var _ = It("T-014-02-08 Copies protected restore resumes each durable switch boundary with protected cockpit audit rows", Label("persistence"), func() {
+var _ = It("T-014-02-08 Copies protected restore resumes each durable switch boundary with protected cockpit audit rows", Label("integration"), func() {
 	ctx := context.Background()
 	f := newFixture(GinkgoT(), nil)
 	a := auth.New(f.s)
@@ -169,7 +169,7 @@ var _ = It("T-014-02-08 Copies protected restore resumes each durable switch bou
 	}
 })
 
-var _ = It("Copies restore expired unexecuted plans fail while completed replay ignores expired changed or unavailable input and aliases cannot retarget", Label("persistence"), func() {
+var _ = It("Copies restore expired unexecuted plans fail while completed replay ignores expired changed or unavailable input and aliases cannot retarget", Label("integration"), func() {
 	ctx := context.Background()
 	f := newFixture(GinkgoT(), nil)
 	a := auth.New(f.s)

@@ -14,7 +14,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = Describe("Task01102 current finding and locality", Label("persistence"), func() {
+var _ = Describe("Task01102 current finding and locality", Label("integration"), func() {
 	It("AW16 local complete replacement preserves finding lineage and rechecks owner authority before and during capture", func() {
 		for _, timing := range []string{"current", "before", "during"} {
 			f := newAuthoringFixture()

@@ -42,7 +42,7 @@ func (b *heldQuestionPreparation) Put(ctx context.Context, reader io.Reader, com
 	return object, nil
 }
 
-var _ = It("T5QA22 terminal source refusal fences a surviving same-key preparation after disclosure restores and only new explicit intent admits", Label("persistence"), func() {
+var _ = It("T5QA22 terminal source refusal fences a surviving same-key preparation after disclosure restores and only new explicit intent admits", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	s, version, input := askFixture(f)
 	sourceID, root := questionSource(f, s, &input)

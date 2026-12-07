@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var _ = It("Purge C1 F1 exact reader ownership preserves another version path containing the target UUID", Label("persistence"), func() {
+var _ = It("Purge C1 F1 exact reader ownership preserves another version path containing the target UUID", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	targetDoc, targetVersion := f.document, f.version
 	_, e := f.put(GinkgoT(), query.PagePosition, "hello.html", query.PersonalView{}, true, `{"page_query":"","page_fragment":"","position":{"top":12}}`)
@@ -50,7 +50,7 @@ var _ = It("Purge C1 F1 exact reader ownership preserves another version path co
 	Expect(count).To(Equal(1))
 })
 
-var _ = It("Purge C1 F2 abandon before purge collects unique payload with and without supplied metadata", Label("persistence"), func() {
+var _ = It("Purge C1 F2 abandon before purge collects unique payload with and without supplied metadata", Label("integration"), func() {
 	for _, metadata := range []string{"", `{"schema_version":"1.0","document":{"title":"Private supplied metadata"}}`} {
 		f := newFixture(GinkgoT())
 		payload := "<p>unique C1 payload " + key(GinkgoT()) + "</p>"
@@ -76,7 +76,7 @@ var _ = It("Purge C1 F2 abandon before purge collects unique payload with and wi
 	}
 })
 
-var _ = It("Purge C1 F6 nonterminal checkpoint reopens and fences the stale continuation", Label("persistence"), func() {
+var _ = It("Purge C1 F6 nonterminal checkpoint reopens and fences the stale continuation", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	plan, r := purgeAccept(f)
 	clock := time.Now()

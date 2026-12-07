@@ -20,7 +20,7 @@ import (
 
 // M1 experiment: the test-owned collation pauses the real VACUUM statement
 // while its snapshot is being copied, rather than merely before dispatch.
-var _ = It("Copy snapshot dedicated VACUUM permits a live store write and keeps one snapshot", Label("persistence"), func() {
+var _ = It("Copy snapshot dedicated VACUUM permits a live store write and keeps one snapshot", Label("integration"), func() {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var enabled atomic.Bool
 	var enter, unblock sync.Once
@@ -69,7 +69,7 @@ var _ = It("Copy snapshot dedicated VACUUM permits a live store write and keeps 
 	Expect(n).To(Equal(1))
 })
 
-var _ = It("Copies snapshot owner closure deduplicates and crosses every 64 item cursor boundary without omitting missing owners", Label("persistence"), func() {
+var _ = It("Copies snapshot owner closure deduplicates and crosses every 64 item cursor boundary without omitting missing owners", Label("integration"), func() {
 	_, w := profile(GinkgoT())
 	s := openStore(GinkgoT(), w, nil)
 	snapshot := filepath.Join(GinkgoT().TempDir(), "snapshot.sqlite")

@@ -324,7 +324,7 @@ func assertExactEdges(w *world, version string, expected []map[string]any) {
 	Expect(seen).To(HaveLen(len(expected)))
 }
 
-var _ = It("T011WF01 real plan and separate report revisions preserve pre-existing personal histories and exact canonical links through reopen", Label("persistence"), func() {
+var _ = It("T011WF01 real plan and separate report revisions preserve pre-existing personal histories and exact canonical links through reopen", Label("integration"), func() {
 	w := freshWorld()
 	project := w.project("Purpose composition")
 	plan := openMaterial(w, project)
@@ -388,7 +388,7 @@ var _ = It("T011WF01 real plan and separate report revisions preserve pre-existi
 	AddReportEntry("ordered old-record preservation", map[string]any{"plan_old": p2.ID, "plan_successor": p3.ID, "plan_note": p2personal.note.AnnotationID, "report_old": r1.ID, "report_successor": r2.ID, "report_note": r1personal.note.AnnotationID, "record_setup": "normal mutations before each successor", "provider_calls": 0})
 })
 
-var _ = It("T011WF02 protected restore keeps purpose-aware saved revision and nonempty old records while invalidating the old authoring identity", Label("persistence"), func() {
+var _ = It("T011WF02 protected restore keeps purpose-aware saved revision and nonempty old records while invalidating the old authoring identity", Label("integration"), func() {
 	w := freshWorld()
 	project := w.project("Saved authoring recovery")
 	plan := openMaterial(w, project)

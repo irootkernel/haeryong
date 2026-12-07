@@ -135,7 +135,7 @@ func toExtract(s *Store, w *search.Worker, id string) {
 	Fail("inventory failed to advance")
 }
 
-var _ = Describe("durable search work SC12–SC15", Label("persistence"), func() {
+var _ = Describe("durable search work SC12–SC15", Label("integration"), func() {
 	It("SC12 atomically enqueues once, reports decimal checkpoints and completes every page without following attachments", func() {
 		_, p := profile(GinkgoT())
 		s := openStore(GinkgoT(), p, nil)
@@ -297,7 +297,7 @@ var _ = Describe("durable search work SC12–SC15", Label("persistence"), func()
 	})
 })
 
-var _ = It("SC12 inventories region tuples without separator collisions or path normalization", Label("persistence"), func() {
+var _ = It("SC12 inventories region tuples without separator collisions or path normalization", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	_, b := workerSeed(s)
@@ -333,7 +333,7 @@ var _ = It("SC12 inventories region tuples without separator collisions or path 
 	Expect(seen).To(HaveLen(5))
 })
 
-var _ = It("SC14 classifies read failure safely and startup backfills an upgraded publication without work", Label("persistence"), func() {
+var _ = It("SC14 classifies read failure safely and startup backfills an upgraded publication without work", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, b := workerSeed(s)
@@ -366,7 +366,7 @@ var _ = It("SC14 classifies read failure safely and startup backfills an upgrade
 	}
 })
 
-var _ = It("SC12 selects all three kinds fairly even when derived continuations fill the batch", Label("persistence"), func() {
+var _ = It("SC12 selects all three kinds fairly even when derived continuations fill the batch", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, _ := workerSeed(s)
@@ -409,7 +409,7 @@ func replaceWorkerHTML(s *Store, b *searchBytes, path, text string) {
 	Expect(err).NotTo(HaveOccurred())
 }
 
-var _ = It("G1 revalidates unrelated settings and pauses narrower authority without losing resumable checkpoints (reversal: searchAuthority/SuspendSearch/ResumeSearch)", Label("persistence"), func() {
+var _ = It("G1 revalidates unrelated settings and pauses narrower authority without losing resumable checkpoints (reversal: searchAuthority/SuspendSearch/ResumeSearch)", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, b := workerSeed(s)
@@ -474,7 +474,7 @@ var _ = It("G1 revalidates unrelated settings and pauses narrower authority with
 	Expect(done.AttemptGeneration).To(BeNumerically(">", generation))
 })
 
-var _ = It("G2 indexes exact page-local DOM regions without supplied metadata and excludes ambiguous anchors (reversal: derived region creation)", Label("persistence"), func() {
+var _ = It("G2 indexes exact page-local DOM regions without supplied metadata and excludes ambiguous anchors (reversal: derived region creation)", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, b := workerSeed(s)
@@ -516,7 +516,7 @@ var _ = It("G2 indexes exact page-local DOM regions without supplied metadata an
 	})).To(Succeed())
 })
 
-var _ = It("G3 indexes undeclared UTF-8 Korean text and anchor ids after the 1024-byte prescan (reversal: shared Reader decoding)", Label("persistence"), func() {
+var _ = It("G3 indexes undeclared UTF-8 Korean text and anchor ids after the 1024-byte prescan (reversal: shared Reader decoding)", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, b := workerSeed(s)
@@ -530,7 +530,7 @@ var _ = It("G3 indexes undeclared UTF-8 Korean text and anchor ids after the 102
 	Expect(searchCount(s, `SELECT count(*) FROM search_chunks c JOIN search_units u USING(unit_id) WHERE u.kind='page' AND u.page_path='a.html' AND c.ordinal%2=0 AND instr(c.display_body,'한글 본문')>0`)).To(Equal(1))
 })
 
-var _ = It("G4 classifies wrapped EDQUOT as resource_exhausted in job and index (reversal: EDQUOT admission)", Label("persistence"), func() {
+var _ = It("G4 classifies wrapped EDQUOT as resource_exhausted in job and index (reversal: EDQUOT admission)", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, b := workerSeed(s)
@@ -549,7 +549,7 @@ var _ = It("G4 classifies wrapped EDQUOT as resource_exhausted in job and index 
 	})).To(Succeed())
 })
 
-var _ = It("commits search.index_updated into SQLite events outbox with exact version resource and empty body", Label("persistence"), func() {
+var _ = It("commits search.index_updated into SQLite events outbox with exact version resource and empty body", Label("integration"), func() {
 	_, p := profile(GinkgoT())
 	s := openStore(GinkgoT(), p, nil)
 	id, b := workerSeed(s)

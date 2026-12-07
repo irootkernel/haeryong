@@ -300,14 +300,14 @@ def command_progress(output, timeout, progress):
         observer.join()
 
 
-def command(args, output, env, *, timeout=120, progress=None):
+def command(args, output, env, *, timeout=120, progress=None, cwd=None):
     result = {"argv": args, "exit_code": None, "signal": None, "timed_out": False}
     child = None
     try:
         with output.open("xb") as stream:
             print(f"START {output.stem}: timeout={timeout}s; private log={output}", flush=True)
             try:
-                child = subprocess.Popen(args, cwd=ROOT, env=env, stdout=stream,
+                child = subprocess.Popen(args, cwd=ROOT if cwd is None else cwd, env=env, stdout=stream,
                                          stderr=subprocess.STDOUT, start_new_session=True)
             except OSError as error:
                 raise FatalSetup(f"Cannot start required tool: {args[0]}") from error
@@ -372,25 +372,35 @@ class Checks:
 
 
 
-def go_packages(layer):
+def _discover_go_packages(layer, root=None):
+    target_root = ROOT if root is None else Path(root)
+    pattern = re.compile(r'\bLabel\s*\(\s*"' + re.escape(layer) + r'"\s*,?\s*\)')
     packages = set()
     for base in ("cmd", "internal", "tests/integration"):
-        for path in (ROOT / base).rglob("*_test.go"):
+        base_dir = target_root / base
+        if not base_dir.exists():
+            continue
+        for path in base_dir.rglob("*_test.go"):
             text = path.read_text()
-            if f'Label("{layer}")' in text:
-                packages.add("./" + str(path.parent.relative_to(ROOT)))
+            if pattern.search(text):
+                packages.add("./" + str(path.parent.relative_to(target_root)))
+    return sorted(packages)
+
+
+def go_packages(layer, root=None):
+    packages = _discover_go_packages(layer, root=root)
     if not packages:
         raise RuntimeError(f"No meaningful Go suite selected for {layer}")
-    return sorted(packages)
+    return packages
 
 
 def go_suite(layer, work, env, keep_going=False):
     report = work / f"go-{layer}.json"
     # Ginkgo applies one deadline to compilation and all selected package suites.
-    # The persistence bound is about 3x the slowest retained complete PASS interval;
-    # integration is recalibrated in TASK-016-04 (~3x 125.93s -> 390s) and unit is
-    # recalibrated in TASK-016-05 (~3x observed Go unit PASS duration -> 420s).
-    budget = 8400 if layer == "persistence" else (390 if layer == "integration" else 420)
+    # Folded integration holds 4200s (~3.16x the observed 1329.33s passing run
+    # across 1,340 specs in TASK-016-06; native watchdog 4700s settles inside
+    # .gaori/tester.yaml test-int 4800s); unit retains 420s.
+    budget = 4200 if layer == "integration" else 420
     workers = parallel_workers()
     offset = port_band_offset(env)
     packages = go_packages(layer)
@@ -476,6 +486,9 @@ def prepare(work, env, keep_going=False):
     for path in python:
         checks.run("syntax:"+str(path.relative_to(ROOT)), lambda path=path: ast.parse(path.read_text(), filename=str(path)))
     checks.run("layers", validate_layers)
+    checks.run("layers-dryrun", lambda: validate_ginkgo_dry_run(work, env))
+    checks.run("layers-ast", lambda: validate_unit_db_isolation(work, env))
+    checks.run("layers-deps", lambda: validate_upper_layer_deps(work, env))
     checks.run("docs", lambda: command([sys.executable, "-B", "docs/testing/validate_docs.py"], work / "docs.log", env))
     manifest = []
     def read_manifest():
@@ -513,16 +526,31 @@ def prepare(work, env, keep_going=False):
         raise CheckFailure("Required prepare checks failed")
 
 
-def validate_layers():
-    allowed = {"unit", "integration", "persistence"}
-    for base in ("cmd", "internal", "tests/integration"):
-        for path in (ROOT / base).rglob("*_test.go"):
+ALLOWED_GINKGO_LABELS = frozenset({"unit", "integration", "manual_references", "manual_sc19"})
+
+
+def _go_module_path(root):
+    go_mod = root / "go.mod"
+    if go_mod.is_file():
+        match = re.search(r"^module\s+(\S+)$", go_mod.read_text(), re.M)
+        if match:
+            return match.group(1).strip('"')
+    return "haeryong.local/haeryong"
+
+
+def validate_layers(root=None):
+    target_root = ROOT if root is None else Path(root)
+    for base in ("cmd", "internal", "tests"):
+        base_dir = target_root / base
+        if not base_dir.exists():
+            continue
+        for path in base_dir.rglob("*_test.go"):
             text = path.read_text()
             registrations = re.findall(r'var _ = It\("([^"]+)", Label\("([^"]+)"\)', text)
-            if text.count("var _ = It(") != len(registrations) or any(layer not in allowed for _, layer in registrations):
-                raise RuntimeError("Every Go scenario needs one explicit layer: " + str(path.relative_to(ROOT)))
+            if text.count("var _ = It(") != len(registrations) or any(layer not in ALLOWED_GINKGO_LABELS for _, layer in registrations):
+                raise RuntimeError("Every Go scenario needs one explicit layer: " + str(path.relative_to(target_root)))
             controlled_launcher = (
-                path.relative_to(ROOT).as_posix() == "cmd/haeryong/controlled_ui_launcher_test.go"
+                path.relative_to(target_root).as_posix() == "cmd/haeryong/controlled_ui_launcher_test.go"
                 and text.startswith("//go:build haeryong_controlled_ui\n\n")
                 and re.findall(r"^//go:build.*$", text, re.M) == ["//go:build haeryong_controlled_ui"]
                 and re.findall(r"\bfunc\s+(Test\w*)\s*\(", text) == [
@@ -533,14 +561,182 @@ def validate_layers():
                 and "\nfunc TestTask09BudgetControlledUILauncher(t *testing.T) {\n" in text
             )
             if path.name != "suite_test.go" and "func Test" in text and not controlled_launcher:
-                raise RuntimeError("Legacy Go test entrypoint remains: " + str(path.relative_to(ROOT)))
-    # Boundary checks are structural guards, not evidence of semantic coverage.
+                raise RuntimeError("Legacy Go test entrypoint remains: " + str(path.relative_to(target_root)))
+
+
+def validate_ginkgo_dry_run(work, env, root=None):
+    """Guard 1: serial Ginkgo dry-run over all test-bearing packages from go list ./..."""
+    target_root = ROOT if root is None else Path(root)
+    list_log = work / "layers-dryrun-packages.log"
+    command(
+        ["go", "list", "-f",
+         "{{if or (gt (len .TestGoFiles) 0) (gt (len .XTestGoFiles) 0)}}{{.Dir}}{{end}}",
+         "./..."],
+        list_log, env, timeout=120, cwd=target_root,
+    )
+    resolved_root = target_root.resolve()
+    packages = []
+    for line in list_log.read_text().splitlines():
+        raw = line.strip()
+        if not raw:
+            continue
+        rel = Path(raw).resolve().relative_to(resolved_root).as_posix()
+        packages.append("." if rel == "." else "./" + rel)
+    packages = sorted(set(packages))
+    if not packages:
+        raise CheckFailure("Guard 1: no test-bearing Go packages discovered from go list ./...")
+
+    report = work / "layers-dryrun.json"
+    command(
+        ["go", "tool", "ginkgo", "--dry-run", "--no-color",
+         f"--output-dir={work}", f"--json-report={report.name}", *packages],
+        work / "layers-dryrun.log", env, timeout=300, cwd=target_root,
+    )
+    try:
+        reports = json.loads(report.read_text())
+    except (OSError, ValueError) as error:
+        raise CheckFailure("Guard 1: Ginkgo dry-run report unavailable or malformed") from error
+    if not isinstance(reports, list) or not reports:
+        raise CheckFailure("Guard 1: Ginkgo dry-run report must contain suites")
+
+    expected = {str((target_root / pkg).resolve()): pkg for pkg in packages}
+    seen = set()
+    observed_layer_pkgs = {"unit": set(), "integration": set()}
+    violations = []
+    spec_count = 0
+    for suite in reports:
+        if not isinstance(suite, dict):
+            raise CheckFailure("Guard 1: malformed suite entry in dry-run report")
+        suite_path = suite.get("SuitePath")
+        if not isinstance(suite_path, str) or not suite_path:
+            raise CheckFailure("Guard 1: suite report missing SuitePath")
+        identity = str((target_root / suite_path).resolve())
+        if identity not in expected:
+            violations.append(f"Unexpected suite in dry-run report: {suite_path}")
+        if identity in seen:
+            violations.append(f"Duplicate suite in dry-run report: {suite_path}")
+        seen.add(identity)
+        reasons = suite.get("SpecialSuiteFailureReasons") or []
+        if reasons:
+            violations.append(f"{suite_path}: {'; '.join(map(str, reasons))}")
+        if suite.get("SuiteSucceeded") is False:
+            violations.append(f"{suite_path}: dry-run SuiteSucceeded=false")
+        specs = suite.get("SpecReports")
+        if not isinstance(specs, list):
+            violations.append(f"{suite_path}: missing SpecReports in dry-run report")
+            continue
+        for spec in specs:
+            if not isinstance(spec, dict):
+                raise CheckFailure("Guard 1: malformed spec entry in dry-run report")
+            if spec.get("LeafNodeType") not in {"It", "Specify"}:
+                continue
+            spec_count += 1
+            leaf_labels = spec.get("LeafNodeLabels") or []
+            container_groups = spec.get("ContainerHierarchyLabels") or []
+            if not isinstance(leaf_labels, list) or any(not isinstance(x, str) for x in leaf_labels):
+                raise CheckFailure("Guard 1: malformed LeafNodeLabels in dry-run report")
+            if not isinstance(container_groups, list) or any(
+                group is not None and (not isinstance(group, list) or any(not isinstance(x, str) for x in group))
+                for group in container_groups
+            ):
+                raise CheckFailure("Guard 1: malformed ContainerHierarchyLabels in dry-run report")
+            combined = set(leaf_labels)
+            for group in container_groups:
+                if group:
+                    combined.update(group)
+            full_text = spec.get("FullText") or spec.get("LeafNodeText") or "<unnamed>"
+            if not combined:
+                violations.append(f"{suite_path}: unlabeled spec: {full_text}")
+            elif "persistence" in combined:
+                violations.append(f"{suite_path}: forbidden persistence label {sorted(combined)}: {full_text}")
+            elif len(combined) != 1 or not combined.issubset(ALLOWED_GINKGO_LABELS):
+                violations.append(f"{suite_path}: invalid or mixed layer labels {sorted(combined)}: {full_text}")
+            else:
+                only_label = next(iter(combined))
+                if only_label in observed_layer_pkgs and identity in expected:
+                    observed_layer_pkgs[only_label].add(expected[identity])
+    missing = [pkg for identity, pkg in expected.items() if identity not in seen]
+    if missing:
+        violations.insert(0, "Missing suite(s) in dry-run report: " + ", ".join(missing))
+    if spec_count == 0:
+        violations.append("No It/Specify specs observed in Ginkgo dry-run report")
+    # Verify go_packages(layer) execution selection agrees exactly with dry-run resolved labels
+    # across the entire discovered package set (no build-tag exclusion mismatch).
     for layer in ("unit", "integration"):
-        for package in go_packages(layer):
-            for path in (ROOT / package[2:]).glob("*_test.go"):
-                text = path.read_text()
-                if f'Label("{layer}")' in text and any(value in text for value in ('"modernc.org/sqlite"', 'foundation.New(', 'sqlite.New(')):
-                    raise RuntimeError("Real database dependency in isolated layer: " + str(path.relative_to(ROOT)))
+        selected_pkgs = set(_discover_go_packages(layer, root=target_root))
+        dry_pkgs = observed_layer_pkgs[layer]
+        missed = sorted(dry_pkgs - selected_pkgs)
+        extra = sorted(selected_pkgs - dry_pkgs)
+        if missed:
+            violations.append(f"go_packages({layer!r}) missed dry-run package(s): {', '.join(missed)}")
+        if extra:
+            violations.append(f"go_packages({layer!r}) selected package(s) with zero dry-run {layer} specs: {', '.join(extra)}")
+    if violations:
+        raise CheckFailure("Guard 1 (Ginkgo dry-run labels) failed: " + " | ".join(violations[:10]))
+
+
+def validate_unit_db_isolation(work, env, root=None, dryrun_report=None):
+    """Guard 2: go/parser AST file-level unit DB isolation check."""
+    target_root = ROOT if root is None else Path(root)
+    tool_root = Path(__file__).resolve().parents[1]
+    log = work / "layers-ast.log"
+    if dryrun_report is None:
+        candidate = work / "layers-dryrun.json"
+        if candidate.is_file():
+            dryrun_report = candidate
+    cmd = ["go", "run", "./tests/tools/checklayers", "-root", str(target_root.resolve())]
+    if dryrun_report is not None:
+        cmd.extend(["-dryrun", str(Path(dryrun_report).resolve())])
+    try:
+        command(cmd, log, env, timeout=120, cwd=tool_root)
+    except CheckFailure as error:
+        details = log.read_text().strip() if log.is_file() else ""
+        suffix = f": {details}" if details else ""
+        raise CheckFailure(f"Guard 2 (AST unit DB isolation) failed{suffix}") from error
+
+
+def validate_upper_layer_deps(work, env, root=None):
+    """Guard 3: go list -test -deps upper-layer DB dependency ban."""
+    target_root = ROOT if root is None else Path(root)
+    module_path = _go_module_path(target_root)
+    banned = {
+        "modernc.org/sqlite",
+        "haeryong.local/haeryong/internal/adapters/sqlite",
+        "haeryong.local/haeryong/internal/adapters/foundation",
+        f"{module_path}/internal/adapters/sqlite",
+        f"{module_path}/internal/adapters/foundation",
+    }
+    fixture_pkg = f"{module_path}/internal/adapters/http/auth/browser/cmd/fixture"
+    fixture_exact = {
+        fixture_pkg,
+        f"{fixture_pkg}.test",
+        f"{fixture_pkg} [{fixture_pkg}.test]",
+        f"{fixture_pkg}_test [{fixture_pkg}.test]",
+    }
+    patterns = ["./internal/application/...", "./internal/adapters/http/..."]
+    if root is not None:
+        patterns = [p for p in patterns if (target_root / p.removeprefix("./").removesuffix("/...")).exists()]
+        if not patterns:
+            raise CheckFailure("Guard 3: no upper-layer directories exist in target root")
+
+    violations = []
+    for tag_name, extra in (("default", []), ("provider-live", ["-tags", "haeryong_provider_live"])):
+        log = work / f"layers-deps-{tag_name}.log"
+        command(
+            ["go", "list", "-test", *extra, "-f", '{{.ImportPath}}\t{{join .Deps " "}}', *patterns],
+            log, env, timeout=120, cwd=target_root,
+        )
+        for line in log.read_text().splitlines():
+            if not line.strip():
+                continue
+            pkg, _, deps_text = line.partition("\t")
+            if pkg in fixture_exact:
+                continue
+            bad = sorted(set(deps_text.split()) & banned)
+            if bad:
+                violations.append(f"{pkg} ({tag_name}) depends on {', '.join(bad)}")
+    if violations:
+        raise CheckFailure("Guard 3 (upper-layer test DB ban) failed: " + " | ".join(violations[:10]))
 
 
 def pytest_suite(layer, paths, work, env, keep_going=False):
@@ -561,7 +757,7 @@ def pytest_suite(layer, paths, work, env, keep_going=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["new-run", "prepare", "unit", "integration", "persistence", "e2e"])
+    parser.add_argument("stage", choices=["new-run", "prepare", "unit", "integration", "e2e"])
     parser.add_argument("--keep-going", action="store_true", help="continue independent checks; retain every failure")
     args = parser.parse_args()
     if args.stage == "new-run":
@@ -605,10 +801,9 @@ def main():
     checks = Checks(work, args.keep_going)
     if args.stage == "prepare":
         checks.run("prepare", lambda: prepare(work, env, args.keep_going))
-    elif args.stage in {"unit", "persistence"}:
-        checks.run("go-"+args.stage, lambda: go_suite(args.stage, work, env, args.keep_going))
-        if args.stage == "unit":
-            checks.run("pytest-unit", lambda: pytest_suite("unit", ["tests/unit"], work, env, args.keep_going))
+    elif args.stage == "unit":
+        checks.run("go-unit", lambda: go_suite("unit", work, env, args.keep_going))
+        checks.run("pytest-unit", lambda: pytest_suite("unit", ["tests/unit"], work, env, args.keep_going))
     elif args.stage == "integration":
         checks.run("go-integration", lambda: go_suite("integration", work, env, args.keep_going))
         checks.run("pytest-integration", lambda: pytest_suite("integration", ["tests/contracts", "docs/testing/test_validate_docs.py"], work, env, args.keep_going))

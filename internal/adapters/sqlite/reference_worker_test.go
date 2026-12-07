@@ -204,7 +204,7 @@ func (b *referenceBarrier) Write(ctx context.Context, apply func(app.WriteTx) er
 	return err
 }
 
-var _ = Describe("RF07 ordered reference work", Ordered, Label("persistence"), func() {
+var _ = Describe("RF07 ordered reference work", Ordered, Label("integration"), func() {
 	var f *referenceWorld
 	BeforeAll(func() {
 		_, w := profile(GinkgoT())

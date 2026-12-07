@@ -22,7 +22,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("T5QA02 complete and partial answers retain producing attempt and saved body while read and restart execute no provider", Label("persistence"), func() {
+var _ = It("T5QA02 complete and partial answers retain producing attempt and saved body while read and restart execute no provider", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	for _, state := range []string{"final", "partial"} {
@@ -54,7 +54,7 @@ var _ = It("T5QA02 complete and partial answers retain producing attempt and sav
 // Both identities below come from public application seams: normal import and
 // Verify preserve authored source metadata, while accepted question capture
 // stores the canonical managed source identity without that metadata wrapper.
-var _ = It("T5QA10 normal imported Git verification corroborates only the exact accepted unobserved source identity", Label("persistence"), func() {
+var _ = It("T5QA10 normal imported Git verification corroborates only the exact accepted unobserved source identity", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	root := GinkgoT().TempDir()
 	git := func(args ...string) string {
@@ -197,7 +197,7 @@ var _ = It("T5QA10 normal imported Git verification corroborates only the exact 
 	})).To(Succeed())
 })
 
-var _ = It("T5QA16 default question selection captures canonical imported Git evidence in pinned and current modes without explicit sources", Label("persistence"), func() {
+var _ = It("T5QA16 default question selection captures canonical imported Git evidence in pinned and current modes without explicit sources", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	root := GinkgoT().TempDir()
 	git := func(args ...string) string {
