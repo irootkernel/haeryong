@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -29,6 +30,8 @@ type QueryMemory struct {
 	AnnotationHistory map[string][]domain.Annotation
 	Revisits          map[string]domain.Revisit // owner\x00docID -> revisit
 	CoverageSets      map[string]domain.CoverageSet
+	CoverageSetOrder  map[string]int64
+	NextCoverageRowID int64
 	RequiredUnits     map[string][]domain.RequiredUnit
 	Assessments       map[string][]domain.Assessment // versionID -> assessments
 	AssessmentUnits   map[string][]domain.AssessmentUnit
@@ -52,6 +55,7 @@ func newQueryMemory() QueryMemory {
 		AnnotationHistory: map[string][]domain.Annotation{},
 		Revisits:          map[string]domain.Revisit{},
 		CoverageSets:      map[string]domain.CoverageSet{},
+		CoverageSetOrder:  map[string]int64{},
 		RequiredUnits:     map[string][]domain.RequiredUnit{},
 		Assessments:       map[string][]domain.Assessment{},
 		AssessmentUnits:   map[string][]domain.AssessmentUnit{},
@@ -76,6 +80,8 @@ func (q *QueryMemory) clone() QueryMemory {
 		AnnotationHistory: make(map[string][]domain.Annotation, len(q.AnnotationHistory)),
 		Revisits:          maps.Clone(q.Revisits),
 		CoverageSets:      maps.Clone(q.CoverageSets),
+		CoverageSetOrder:  maps.Clone(q.CoverageSetOrder),
+		NextCoverageRowID: q.NextCoverageRowID,
 		RequiredUnits:     make(map[string][]domain.RequiredUnit, len(q.RequiredUnits)),
 		Assessments:       make(map[string][]domain.Assessment, len(q.Assessments)),
 		AssessmentUnits:   make(map[string][]domain.AssessmentUnit, len(q.AssessmentUnits)),
@@ -590,6 +596,17 @@ func (t *memoryTx) Annotation(id string) (domain.Annotation, error) {
 	return n, nil
 }
 
+func (t *memoryTx) AnnotationTarget(id string) (domain.AnnotationTarget, error) {
+	n, err := t.Annotation(id)
+	return domain.AnnotationTarget{
+		ID:        id,
+		VersionID: n.Anchor.VersionID,
+		PagePath:  n.Anchor.PagePath,
+		Deleted:   n.DeletedAt != nil,
+		Revision:  n.Revision,
+	}, err
+}
+
 func (t *memoryTx) AnnotationRevision(id string, rev int64) (domain.Annotation, error) {
 	owner := ""
 	if cur, ok := t.s.Query.Annotations[id]; ok {
@@ -748,50 +765,244 @@ func (t *memoryTx) CoverageSetsByVersion(version, target string) ([]domain.Cover
 	return out, nil
 }
 
-func (t *memoryTx) CoverageSetsByVersionAfter(version, afterID string, limit int) ([]domain.CoverageSet, error) {
-	out := []domain.CoverageSet{}
-	for _, c := range t.s.Query.CoverageSets {
-		if c.VersionID == version && c.ID > afterID {
-			out = append(out, c)
+func assessmentInstantKey(stamp string) string {
+	if at, err := time.Parse(time.RFC3339Nano, stamp); err == nil {
+		return at.UTC().Format("2006-01-02T15:04:05.000000000")
+	}
+	return stamp
+}
+
+func (t *memoryTx) PutAssessment(a domain.Assessment, units []domain.AssessmentUnit) error {
+	set, err := t.CoverageSetByID(a.CoverageSetID)
+	if err != nil {
+		return err
+	}
+	if a.ID == "" || set.VersionID != a.VersionID || set.TargetSetID != a.TargetSetID || string(set.ScopeJSON) != string(a.ScopeJSON) || len(units) == 0 {
+		return domain.ErrInvalidTarget
+	}
+	for _, list := range t.s.Query.Assessments {
+		for _, existing := range list {
+			if existing.ID == a.ID {
+				return domain.ErrConflict
+			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	max := clampBatch(limit)
-	if len(out) > max {
-		out = out[:max]
+	required, err := app.AllRequiredUnits(t, set.ID)
+	if err != nil {
+		return err
+	}
+	if len(required) != len(units) {
+		return domain.ErrInvalidTarget
+	}
+	seen := map[string]bool{}
+	stored := make([]domain.AssessmentUnit, 0, len(units))
+	for _, u := range units {
+		key := u.Kind + "\x00" + u.PagePath + "\x00" + u.RegionID
+		if seen[key] || u.AssessmentID != a.ID || u.CoverageSetID != set.ID || u.TargetSetID != set.TargetSetID {
+			return domain.ErrInvalidTarget
+		}
+		seen[key] = true
+		found := false
+		for _, r := range required {
+			if r.Kind == u.Kind && r.PagePath == u.PagePath && r.RegionID == u.RegionID {
+				found = true
+				break
+			}
+		}
+		if !found || (u.Outcome != "assessed" && u.Outcome != "partial" && u.Outcome != "blocked" && u.Outcome != "not_checked") || (u.Outcome != "assessed" && u.Reason == "") {
+			return domain.ErrInvalidTarget
+		}
+		stored = append(stored, u)
+	}
+	t.s.Query.Assessments[a.VersionID] = append(t.s.Query.Assessments[a.VersionID], a)
+	t.s.Query.AssessmentUnits[a.ID] = stored
+	return nil
+}
+
+func (t *memoryTx) ClearAssessmentTriggers(a domain.Assessment) error {
+	at, err := time.Parse(time.RFC3339Nano, a.AssessedAt)
+	if err != nil {
+		return domain.ErrContentIntegrity
+	}
+	cutoff := at.UTC().Format("2006-01-02T15:04:05.000000000")
+	aUnits := t.s.Query.AssessmentUnits[a.ID]
+	for _, g := range t.s.Source.ReassessmentTriggers {
+		if g.VersionID != a.VersionID || g.TargetSetID != a.TargetSetID || assessmentInstantKey(g.CreatedAt) > cutoff {
+			continue
+		}
+		if t.s.Source.TriggerResolutions[g.ID] != "" {
+			continue
+		}
+		for _, u := range aUnits {
+			if u.Outcome != "assessed" {
+				continue
+			}
+			matched := u.Kind == "version" ||
+				(u.Kind == "page" && (g.AnchorKind == "page" || g.AnchorKind == "region") && g.PagePath == u.PagePath) ||
+				(u.Kind == "region" && g.AnchorKind == "region" && g.PagePath == u.PagePath && g.RegionID == u.RegionID)
+			if matched {
+				t.s.Source.TriggerResolutions[g.ID] = a.ID
+				break
+			}
+		}
+	}
+	sets, err := t.CoverageSetsByVersion(a.VersionID, a.TargetSetID)
+	if err != nil {
+		return err
+	}
+	for _, set := range sets {
+		var scope struct {
+			Kind string `json:"kind"`
+		}
+		if json.Unmarshal(set.ScopeJSON, &scope) != nil {
+			return domain.ErrContentIntegrity
+		}
+		if scope.Kind != "version" {
+			continue
+		}
+		units, err := app.AllRequiredUnits(t, set.ID)
+		if err != nil {
+			return err
+		}
+		complete := len(units) > 0
+		for _, r := range units {
+			u, ok, err := t.LatestAssessmentUnit(a.VersionID, a.TargetSetID, r)
+			if err != nil {
+				return err
+			}
+			if !ok || u.Outcome != "assessed" {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			for _, g := range t.s.Source.ReassessmentTriggers {
+				if g.VersionID == a.VersionID && g.TargetSetID == a.TargetSetID && g.AnchorKind == "version" && assessmentInstantKey(g.CreatedAt) <= cutoff {
+					if t.s.Source.TriggerResolutions[g.ID] == "" {
+						t.s.Source.TriggerResolutions[g.ID] = a.ID
+					}
+				}
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+func (t *memoryTx) CoverageSetsByVersionAfter(version, afterID string, limit int) ([]domain.CoverageSet, error) {
+	capLimit := clampBatch(limit)
+	type orderedSet struct {
+		set   domain.CoverageSet
+		rowID int64
+	}
+	all := []orderedSet{}
+	for _, c := range t.s.Query.CoverageSets {
+		if c.VersionID != version || c.TargetSetID == "" {
+			continue
+		}
+		all = append(all, orderedSet{set: c, rowID: t.s.Query.CoverageSetOrder[c.ID]})
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].set.TargetSetID != all[j].set.TargetSetID {
+			return all[i].set.TargetSetID < all[j].set.TargetSetID
+		}
+		if all[i].rowID != all[j].rowID {
+			return all[i].rowID < all[j].rowID
+		}
+		return all[i].set.ID < all[j].set.ID
+	})
+	var anchorTarget string
+	var anchorRowID int64
+	hasAnchor := false
+	if afterID != "" {
+		if anchor, ok := t.s.Query.CoverageSets[afterID]; ok && anchor.VersionID == version && anchor.TargetSetID != "" {
+			anchorTarget = anchor.TargetSetID
+			anchorRowID = t.s.Query.CoverageSetOrder[afterID]
+			hasAnchor = true
+		}
+	}
+	out := make([]domain.CoverageSet, 0, capLimit)
+	for _, item := range all {
+		if hasAnchor {
+			if item.set.TargetSetID < anchorTarget || (item.set.TargetSetID == anchorTarget && item.rowID <= anchorRowID) {
+				continue
+			}
+		}
+		out = append(out, item.set)
+		if len(out) >= capLimit {
+			break
+		}
 	}
 	return out, nil
 }
 
-func (t *memoryTx) AssessmentsByVersion(version, target, afterID string, limit int) ([]domain.Assessment, error) {
-	out := []domain.Assessment{}
-	for _, a := range t.s.Query.Assessments[version] {
-		if target != "" && a.TargetSetID != target {
-			continue
+func (t *memoryTx) AssessmentsByVersion(version, afterTime, afterID string, limit int) ([]domain.Assessment, error) {
+	afterKey := ""
+	if afterTime != "" {
+		at, err := time.Parse(time.RFC3339Nano, afterTime)
+		if err != nil {
+			return nil, domain.ErrInvalidTarget
 		}
-		if a.ID <= afterID {
-			continue
-		}
-		out = append(out, a)
+		afterKey = at.UTC().Format("2006-01-02T15:04:05.000000000")
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	max := clampBatch(limit)
-	if len(out) > max {
-		out = out[:max]
+	type row struct {
+		key string
+		a   domain.Assessment
+	}
+	rows := []row{}
+	for _, a := range t.s.Query.Assessments[version] {
+		k := assessmentInstantKey(a.AssessedAt)
+		if afterKey != "" || afterID != "" {
+			if k < afterKey || (k == afterKey && a.ID <= afterID) {
+				continue
+			}
+		}
+		rows = append(rows, row{key: k, a: a})
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].key != rows[j].key {
+			return rows[i].key < rows[j].key
+		}
+		return rows[i].a.ID < rows[j].a.ID
+	})
+	if limit >= 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	out := make([]domain.Assessment, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.a)
 	}
 	return out, nil
 }
 
 func (t *memoryTx) LatestAssessmentUnit(version, target string, r domain.RequiredUnit) (domain.AssessmentUnit, bool, error) {
 	var best domain.AssessmentUnit
+	var bestKey, bestID string
 	found := false
 	for _, a := range t.s.Query.Assessments[version] {
-		if target != "" && a.TargetSetID != target {
+		if a.TargetSetID != target {
 			continue
 		}
+		aKey := assessmentInstantKey(a.AssessedAt)
 		for _, u := range t.s.Query.AssessmentUnits[a.ID] {
-			if u.Kind == r.Kind && u.PagePath == r.PagePath && u.RegionID == r.RegionID {
+			if u.TargetSetID != target || u.Kind != r.Kind || u.PagePath != r.PagePath || u.RegionID != r.RegionID {
+				continue
+			}
+			inRequired := false
+			for _, req := range t.s.Query.RequiredUnits[u.CoverageSetID] {
+				if req.Kind == u.Kind && req.PagePath == u.PagePath && req.RegionID == u.RegionID {
+					inRequired = true
+					break
+				}
+			}
+			if !inRequired {
+				continue
+			}
+			if !found || aKey > bestKey || (aKey == bestKey && a.ID > bestID) {
+				u.AssessedAt = a.AssessedAt
 				best = u
+				bestKey = aKey
+				bestID = a.ID
 				found = true
 			}
 		}

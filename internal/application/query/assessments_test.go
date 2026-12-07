@@ -162,7 +162,7 @@ func (v *assessmentsView) seedScopedReader(t GinkgoTInterface, projectID string)
 	return secret
 }
 
-var _ = Describe("assessments selection", Label("persistence"), func() {
+var _ = Describe("assessments selection", Label("unit"), func() {
 	t := GinkgoT()
 
 	// §7.1 step 4: a version with evidence but no runs composes the
@@ -366,7 +366,7 @@ func (v *assessmentsView) pinnedCapture(t GinkgoTInterface, revision, capturedAt
 	return target
 }
 
-var _ = Describe("assessments validation", Label("persistence"), func() {
+var _ = Describe("assessments validation", Label("unit"), func() {
 	t := GinkgoT()
 
 	It("T806COVER01 isolates scan contributions and binds coverage cursors to their selectors and filters", func() {

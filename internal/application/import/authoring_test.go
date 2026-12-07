@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -80,7 +79,7 @@ func authoringFileBytes(f *fixture, set string) map[string]string {
 	}
 }
 
-var _ = Describe("Task01102 local authoring", Label("persistence"), func() {
+var _ = Describe("Task01102 local authoring", Label("unit"), func() {
 	It("AW01 saves direct complete pending material with zero attempts and receipt-bound first publication then same-document revision", func() {
 		f := newAuthoringFixture()
 		f.write("overview.html", "first")
@@ -202,26 +201,6 @@ var _ = Describe("Task01102 local authoring", Label("persistence"), func() {
 		fresh := f.saved(third)
 		Expect(fresh.ID).NotTo(Equal(d.ID))
 		Expect(fresh.DocumentID).To(BeNil())
-	})
-	It("AW04 refuses checkout-contained and aliased targets before creating payload directories", func() {
-		f := newFixture(GinkgoT())
-		a := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: key(GinkgoT())}
-		_, e := a.Request(ctx, f.token, key(GinkgoT()), filepath.Dir(f.profile.DataDir), importer.AuthoringRequest{Action: "open", ProjectID: f.project})
-		Expect(e).To(MatchError(domain.ErrDenied))
-		_, e = os.Stat(filepath.Join(f.profile.DataDir, "storage", "provider-spool"))
-		Expect(os.IsNotExist(e)).To(BeTrue())
-		alias := strings.Replace(filepath.Dir(f.profile.DataDir), "/private/tmp/", "/private/TMP/", 1)
-		if alias != filepath.Dir(f.profile.DataDir) {
-			ordinary, e1 := os.Stat(filepath.Dir(f.profile.DataDir))
-			aliased, e2 := os.Stat(alias)
-			if e1 == nil && e2 == nil && os.SameFile(ordinary, aliased) {
-				_, e = a.Request(ctx, f.token, key(GinkgoT()), alias, importer.AuthoringRequest{Action: "open", ProjectID: f.project})
-				Expect(e).To(MatchError(domain.ErrDenied))
-			}
-		}
-		a.Profile.StorageState = "pending"
-		_, e = a.Request(ctx, f.token, key(GinkgoT()), GinkgoT().TempDir(), importer.AuthoringRequest{Action: "open", ProjectID: f.project})
-		Expect(e).To(MatchError(domain.ErrDenied))
 	})
 	It("AW05 a released writer cannot submit and managed admission requires its exact released complete baseline", func() {
 		f := newAuthoringFixture()

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,7 +23,9 @@ import (
 )
 
 func generationHTTP(f *fixture) http.Handler {
-	path, owned, e := skills.Materialize(GinkgoT().TempDir())
+	root, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	Expect(e).NotTo(HaveOccurred())
+	path, owned, e := skills.Materialize(root)
 	Expect(e).NotTo(HaveOccurred())
 	gen := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, httpimports.NewGeneration(f.core, gen))
@@ -46,7 +49,7 @@ func generationHTTPRequest(handler http.Handler, f *fixture, method, path, key, 
 	return w
 }
 
-var _ = It("GHTTPGEN01 authenticated public generation/draft routes retain explicit-null intent and reject closed-shape and conditional-write violations", Label("persistence"), func() {
+var _ = It("GHTTPGEN01 authenticated public generation/draft routes retain explicit-null intent and reject closed-shape and conditional-write violations", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	request := map[string]any{"project_id": f.project, "document_id": nil, "intent": "draft", "provider_id": "codex", "prompt": "Create a complete useful explanation", "source_selection": map[string]any{"selections": []any{}}}
@@ -102,7 +105,7 @@ var _ = It("GHTTPGEN01 authenticated public generation/draft routes retain expli
 
 func keyUUID() string { return key(GinkgoT()) }
 
-var _ = It("GHTTPGEN02 public draft replacement and explicit publication consume only the current saved whole candidate", Label("persistence"), func() {
+var _ = It("GHTTPGEN02 public draft replacement and explicit publication consume only the current saved whole candidate", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	g, driver := readyGeneration(f, nil, nil)
@@ -129,7 +132,7 @@ var _ = It("GHTTPGEN02 public draft replacement and explicit publication consume
 	Expect(p.Process(ctx, g.JobID)).To(MatchError(domain.ErrTransition))
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })
-var _ = It("GHTTPGEN03 actual multi-page draft cursor is bound to project and resource while authorized results enumerate beyond one internal batch", Label("persistence"), func() {
+var _ = It("GHTTPGEN03 actual multi-page draft cursor is bound to project and resource while authorized results enumerate beyond one internal batch", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	for i := 0; i < 65; i++ {
@@ -162,7 +165,7 @@ var _ = It("GHTTPGEN03 actual multi-page draft cursor is bound to project and re
 	})).To(Succeed())
 })
 
-var _ = It("GHTTPGEN04 owner unfiltered draft cursor binds actual current permissions of every visible project and refuses reuse after a permission change", Label("persistence"), func() {
+var _ = It("GHTTPGEN04 owner unfiltered draft cursor binds actual current permissions of every visible project and refuses reuse after a permission change", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	for i := 0; i < 64; i++ {
@@ -189,7 +192,7 @@ var _ = It("GHTTPGEN04 owner unfiltered draft cursor binds actual current permis
 	Expect(r.Code).To(Equal(400), r.Body.String())
 })
 
-var _ = It("GHTTPGEN05 owner-derived generation workflow can follow and cancel only its own current authorized job without gaining draft publication authority", Label("persistence"), func() {
+var _ = It("GHTTPGEN05 owner-derived generation workflow can follow and cancel only its own current authorized job without gaining draft publication authority", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	ownerToken := f.token
@@ -237,7 +240,7 @@ var _ = It("GHTTPGEN05 owner-derived generation workflow can follow and cancel o
 	Expect(e).To(HaveOccurred())
 	f.token = ownerToken
 })
-var _ = It("GHTTPGEN06 draft HEAD carries the GET representation media type and malformed non-single strong If-Match is invalid rather than stale", Label("persistence"), func() {
+var _ = It("GHTTPGEN06 draft HEAD carries the GET representation media type and malformed non-single strong If-Match is invalid rather than stale", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	handler := generationHTTP(f)
 	g := generationJob(f, "draft", nil, nil)

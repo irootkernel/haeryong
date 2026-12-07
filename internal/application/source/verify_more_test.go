@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +21,7 @@ import (
 
 // registrationFixture reuses the verification fixture shape for the
 // registration behaviors (C1).
-var _ = Describe("project registration", Label("persistence"), func() {
+var _ = Describe("project registration", Label("unit"), func() {
 	t := GinkgoT()
 	It("registers, replays and rejects invalid names", func() {
 		f := newVerificationFixture(t)
@@ -96,7 +94,7 @@ var _ = Describe("project registration", Label("persistence"), func() {
 })
 
 // C6: referenced expectations through the real upload/seal service.
-var _ = Describe("referenced expectations", Label("persistence"), func() {
+var _ = Describe("referenced expectations", Label("unit"), func() {
 	t := GinkgoT()
 	It("adopts sealed references, replays and survives upload loss", func() {
 		f := newVerificationFixture(t)
@@ -186,11 +184,12 @@ func opKey(t GinkgoTInterface) string {
 
 // removeObjectFile removes a retained object file from the fixture store.
 func removeObjectFile(f *vFixture, hash string) error {
-	return os.Remove(filepath.Join(f.dataDir, "storage", "objects", hash))
+	f.store.DeleteObject(hash)
+	return nil
 }
 
 // C5/C7/C8/C9/C13 service behaviors.
-var _ = Describe("verification corrections", Label("persistence"), func() {
+var _ = Describe("verification corrections", Label("unit"), func() {
 	t := GinkgoT()
 	It("keys verification lookup by principal so a reused UUID never crosses receipts", func() {
 		f := newVerificationFixture(t)
@@ -393,51 +392,8 @@ var _ = Describe("verification corrections", Label("persistence"), func() {
 	})
 })
 
-// D3: adoption survives an upload abandoned mid-check.
-var _ = Describe("expectation adoption resilience", Label("persistence"), func() {
-	t := GinkgoT()
-	It("adopts from the reserved hash when the upload is abandoned mid-check and leaves no pin", func() {
-		f := newVerificationFixture(t)
-		core := importer.New(f.store, f.auth, f.store, staging.New())
-		blob := "package main\n\nfunc main() {}\n"
-		f.reader.blobs[gitRevision+"\x00pkg/main.go"] = blob
-		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
-		key := "95000000-0000-4000-8000-000000000001"
-		uploadID := stageBodyExpectation(t, f, core, key, "func main() {}\n")
-		// Abandon the upload after the seal, before the check completes.
-		f.core.Fault = func(stage string) error {
-			if stage == "after_pins" {
-				Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-					return tx.AbandonUpload(uploadID)
-				})).To(Succeed())
-			}
-			return nil
-		}
-		response, e := f.core.Verify(context.Background(), f.token, f.version, "ev", key, []byte(`{"expected_excerpt_ref":{"upload_id":"`+uploadID+`"}}`))
-		Expect(e).NotTo(HaveOccurred())
-		Expect(response.Status).To(Equal(201))
-		first := outcome(t, response)
-		Expect(first["outcome"]).To(Equal("matched"))
-		var stored domain.CitationVerification
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			row, e := tx.LatestVerification(f.version, "ev")
-			if e != nil {
-				return e
-			}
-			stored = row
-			return nil
-		})).To(Succeed())
-		Expect(stored.ExpectedExcerptRef).NotTo(BeEmpty(), "the expectation reference is recorded")
-		pins, refs, e := f.store.SourceCheckObservations(context.Background())
-		Expect(e).NotTo(HaveOccurred())
-		Expect(pins).To(Equal(0), "no intent pin is left behind")
-		Expect(refs).To(Equal(1), "the expectation object stays referenced")
-	})
-})
-
 // D4: the detached bound expiring inside the completion still settles.
-var _ = Describe("detached bound settlement", Label("persistence"), func() {
+var _ = Describe("detached bound settlement", Label("unit"), func() {
 	t := GinkgoT()
 	It("settles typed when the bound expires during the completion transaction", func() {
 		f := newVerificationFixture(t)

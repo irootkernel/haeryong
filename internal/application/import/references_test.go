@@ -89,7 +89,7 @@ var _ = Describe("RF01 reference decoder and identity", Label("unit"), func() {
 	})
 })
 
-var _ = It("RF01 full Validate and Import preserve nonfirst reference diagnostic indexes (RV-REFERENCE-POINTER)", Label("persistence"), func() {
+var _ = It("RF01 full Validate and Import preserve nonfirst reference diagnostic indexes (RV-REFERENCE-POINTER)", Label("unit"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	upload := f.sealed(t, nil, "<html>reference diagnostics</html>")

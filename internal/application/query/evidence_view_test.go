@@ -72,7 +72,7 @@ func newEvidenceView(t GinkgoTInterface, sourceMeta string) *evidenceView {
 	return &evidenceView{fixture: f, versionID: version}
 }
 
-var _ = Describe("evidence view states", Label("persistence"), func() {
+var _ = Describe("evidence view states", Label("unit"), func() {
 	t := GinkgoT()
 
 	It("serves the retained excerpt for snapshot-kind evidence (state 2)", func() {
@@ -138,7 +138,7 @@ func (r *revokingBytes) Read(ctx context.Context, object domain.Object, pin doma
 // S7/S8: the view uses the shared helper; the recheck returns errors for
 // lost sessions/visibility and withholds only the excerpt on a permission
 // move (already covered by the mid-read revocation spec).
-var _ = Describe("evidence view states (W2c)", Label("persistence"), func() {
+var _ = Describe("evidence view states (W2c)", Label("unit"), func() {
 	t := GinkgoT()
 
 	It("returns state 1 denied for a scoped reader without source.read", func() {

@@ -3,11 +3,9 @@ package importer_test
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,52 +20,6 @@ import (
 	"haeryong.local/haeryong/skills"
 )
 
-// This controlled in-process driver supplies explicitly synthetic transport
-// facts to exercise consumers; it proves no native process or real provider.
-type authoringManagedDriver struct {
-	generationDriver
-	f   *fixture
-	cwd string
-}
-
-func (d *authoringManagedDriver) Execute(ctx context.Context, a domain.ProviderAttempt, inputs []domain.ProviderInput, send func() error, ack func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
-	// Deliberately separate native scaffolding and an abandoned output sentinel
-	// from the controlled complete ZIP consumed by the production pipeline.
-	for _, name := range []string{".agents/skills/use-haeryong/SKILL.md", "abandoned-attempt/old.html"} {
-		path := filepath.Join(d.cwd, filepath.FromSlash(name))
-		if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-			return work.ProviderOutcome{}, e
-		}
-		if e := os.WriteFile(path, []byte("private excluded sentinel"), 0600); e != nil {
-			return work.ProviderOutcome{}, e
-		}
-	}
-	out, e := d.generationDriver.Execute(ctx, a, inputs, send, ack)
-	if e != nil {
-		return out, e
-	}
-	j, e := d.f.store.Job(ctx, a.JobID)
-	if e != nil {
-		return out, e
-	}
-	var s domain.ProviderScope
-	_ = json.Unmarshal(j.Scope, &s)
-	g := s.Invocation.Generation
-	out.Transport = &domain.ProviderTransport{Provider: "codex", Version: "0.164.0", BinarySHA: strings.Repeat("a", 64), PreparedAt: "2026-11-14T00:00:00Z", AcceptedAt: "2026-11-14T00:00:01Z", AuthMode: "chatgpt", Approval: "never", Sandbox: "workspace-write", CWD: d.cwd, LocalClosed: true, CleanupState: "drained", CleanupReason: "natural_exit", Generation: &domain.GenerationTransport{Format: "directory_zip", SkillSHA: g.SkillSHA, SkillVersion: g.SkillVersion, AdmittedSkillPath: g.SkillPath, NativeSkillPath: filepath.Join(d.cwd, ".agents", "skills", "use-haeryong", "SKILL.md"), OutputDirectory: filepath.Join(d.cwd, "result"), SkillDiscovered: true, SkillInputAcknowledged: true, Prompt: s.Invocation.PromptRef, PromptInputAcknowledged: true, References: g.References, PublicFinalSHA: strings.Repeat("b", 64), PublicFinalSize: 12, CapturedAt: "2026-11-14T00:00:02Z"}}
-	return out, nil
-}
-
-type authoringReadBytes struct {
-	importer.Bytes
-	once   sync.Once
-	change func()
-}
-
-func (b *authoringReadBytes) Read(ctx context.Context, o domain.Object, p domain.Pin, fn func(io.ReadSeeker) error) error {
-	b.once.Do(b.change)
-	return b.Bytes.Read(ctx, o, p, fn)
-}
-
 var _ = Describe("Task01102 managed authoring", Label("persistence"), func() {
 	It("AW10 release then real admission captures binding revision and drains controlled saved output before guarded complete-tree install", func() {
 		for _, lateEdit := range []bool{false, true} {
@@ -77,7 +29,9 @@ var _ = Describe("Task01102 managed authoring", Label("persistence"), func() {
 			path := f.view.AbsolutePath
 			Expect(json.Unmarshal(released.Body, &f.view)).To(Succeed())
 			f.view.AbsolutePath = path
-			pathSkill, owned, e := skills.Materialize(GinkgoT().TempDir())
+			skillRoot, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+			Expect(e).To(Succeed())
+			pathSkill, owned, e := skills.Materialize(skillRoot)
 			Expect(e).To(Succeed())
 			gen := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: pathSkill, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 			admissionPrecondition := f.view.Precondition
@@ -214,5 +168,26 @@ var _ = Describe("Task01102 managed authoring", Label("persistence"), func() {
 			Expect(replay.Body).To(Equal(admitted.Body))
 			Expect(driver.calls.Load()).To(Equal(int32(1)))
 		}
+	})
+
+	It("AW04 refuses checkout-contained and aliased targets before creating payload directories", func() {
+		f := newFixture(GinkgoT())
+		a := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: key(GinkgoT())}
+		_, e := a.Request(ctx, f.token, key(GinkgoT()), filepath.Dir(f.profile.DataDir), importer.AuthoringRequest{Action: "open", ProjectID: f.project})
+		Expect(e).To(MatchError(domain.ErrDenied))
+		_, e = os.Stat(filepath.Join(f.profile.DataDir, "storage", "provider-spool"))
+		Expect(os.IsNotExist(e)).To(BeTrue())
+		alias := strings.Replace(filepath.Dir(f.profile.DataDir), "/private/tmp/", "/private/TMP/", 1)
+		if alias != filepath.Dir(f.profile.DataDir) {
+			ordinary, e1 := os.Stat(filepath.Dir(f.profile.DataDir))
+			aliased, e2 := os.Stat(alias)
+			if e1 == nil && e2 == nil && os.SameFile(ordinary, aliased) {
+				_, e = a.Request(ctx, f.token, key(GinkgoT()), alias, importer.AuthoringRequest{Action: "open", ProjectID: f.project})
+				Expect(e).To(MatchError(domain.ErrDenied))
+			}
+		}
+		a.Profile.StorageState = "pending"
+		_, e = a.Request(ctx, f.token, key(GinkgoT()), GinkgoT().TempDir(), importer.AuthoringRequest{Action: "open", ProjectID: f.project})
+		Expect(e).To(MatchError(domain.ErrDenied))
 	})
 })

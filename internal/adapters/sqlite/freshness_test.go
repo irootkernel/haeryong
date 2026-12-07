@@ -441,7 +441,7 @@ var _ = It("T-008-03 orders published contributions and trigger cutoffs by the f
 	})).To(Succeed())
 })
 
-var _ = DescribeTable("T-008-03 explicit completed capture context stays exact and implicit selection stays cited-file bounded", func(explicit, revoke bool) {
+var _ = DescribeTable("T-008-03 explicit completed capture context stays exact and implicit selection stays cited-file bounded", Label("persistence"), func(explicit, revoke bool) {
 	s, auth, writer, _ := authFixture(GinkgoT())
 	_, owner := pairOwner(GinkgoT(), auth, "explicit context owner")
 	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
@@ -1739,3 +1739,196 @@ var _ = DescribeTable("E008INT01 exact-key owner decision fences saved freshness
 		Expect(finding.AppliedRef).NotTo(BeEmpty())
 	}
 }, Entry("same-key approve after admission", "same"), Entry("unchanged approved key", "unchanged"), Entry("unrelated page-key approve", "unrelated"))
+
+var _ = It("T-008-03 unknown fixed scope on regionless HTML+binary and plain-text-only packages remains readable with zero attempts and independent of Review", Label("persistence"), func() {
+	s, auth, writer, _ := authFixture(GinkgoT())
+	_, owner := pairOwner(GinkgoT(), auth, "t00803 unknown scope owner")
+	f := &referenceWorld{s: s, writer: writer, bytes: &searchBytes{files: map[string]string{}}}
+	project := mustUnfiledProject(s)
+	// Enable AI explicitly without configuring a provider on the project, and wire
+	// a real codex driver pointed at a nonexistent binary path to prove zero spawns.
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		cfg, e := tx.Configuration()
+		if e != nil {
+			return e
+		}
+		var v map[string]any
+		if e = json.Unmarshal(cfg.Value, &v); e != nil {
+			return e
+		}
+		v["ai"] = map[string]any{"enabled": true}
+		cfg.Value = jsonBytes(v)
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+
+	absentBinary := filepath.Join(GinkgoT().TempDir(), "missing-provider-binary")
+	bytes := testCaptureBytes{s: s, bytes: f.bytes}
+	sources := appsource.New(s, auth, bytes, gitreader.New())
+	queries := query.New(s, auth, f.bytes)
+	scans := scan.New(s, auth, f.bytes, nil)
+	w := scan.NewWorker(s, f.bytes)
+	w.Sources, w.Identity = sources, codex.SemanticRequestSHA
+	driver := codex.New(s, bytes, GinkgoT().TempDir())
+	driver.Binary = absentBinary
+	coordinator := &work.ProviderCoordinator{
+		Store:   s,
+		Bytes:   bytes,
+		Driver:  driver,
+		Prepare: w.PrepareMaintenance,
+		Apply:   w.ApplyMaintenance,
+	}
+
+	runScanToComplete := func(versionID string) domain.ScanReport {
+		GinkgoHelper()
+		jobID := startScanJob(scans, owner.Token, domain.ScanRequest{VersionID: versionID, Depth: "full_scope"})
+		runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		dispatcher := &work.Dispatcher{
+			Store:    s,
+			Derived:  work.NewMaintenance(s, f.bytes),
+			Scans:    w,
+			Provider: coordinator,
+		}
+		errCh := make(chan error, 1)
+		go func() { errCh <- dispatcher.Run(runCtx) }()
+		var finalJob domain.Job
+		Eventually(func() string {
+			j, e := s.Job(ctx, jobID)
+			Expect(e).NotTo(HaveOccurred())
+			finalJob = j
+			return j.State
+		}, 20*time.Second, 20*time.Millisecond).Should(Equal("completed"))
+		cancel()
+		<-errCh
+		var report domain.ScanReport
+		Expect(json.Unmarshal(finalJob.Result, &report)).To(Succeed())
+		return report
+	}
+
+	type unitTuple struct {
+		kind   string
+		page   any
+		region any
+	}
+	assertUnknownUnits := func(versionID string, freshnessAny any, expected []unitTuple) {
+		GinkgoHelper()
+		var freshness map[string]any
+		Expect(json.Unmarshal(jsonBytes(freshnessAny), &freshness)).To(Succeed())
+		Expect(freshness["status"]).To(Equal("not_assessed"))
+		Expect(freshness["target_set_id"]).To(BeNil())
+		Expect(freshness["captured_at"]).To(BeNil())
+		Expect(freshness["assessed_at"]).To(BeNil())
+		Expect(freshness["reassessment_required"]).To(BeFalse())
+		Expect(freshness["scope"]).To(Equal(map[string]any{"kind": "version", "page_path": nil, "region_id": nil}))
+
+		coverage := freshness["coverage"].(map[string]any)
+		setID, _ := coverage["coverage_set_id"].(string)
+		Expect(setID).NotTo(BeEmpty())
+		Expect(coverage["unit_kind"]).To(Equal(expected[0].kind))
+		Expect(coverage["eligible"]).To(BeNumerically("==", len(expected)))
+		Expect(coverage["assessed"]).To(BeNumerically("==", 0))
+		Expect(coverage["complete"]).To(BeFalse())
+		unitsURL, _ := coverage["units_url"].(string)
+		Expect(unitsURL).NotTo(BeEmpty())
+
+		var units []map[string]any
+		cursor := ""
+		seen := map[string]bool{}
+		for {
+			page, e := queries.AssessmentCoverage(ctx, owner.Token, versionID, setID, "", query.Options{Limit: 1, Cursor: cursor})
+			Expect(e).NotTo(HaveOccurred())
+			units = append(units, page.Items...)
+			if page.NextCursor == nil {
+				break
+			}
+			Expect(seen[*page.NextCursor]).To(BeFalse(), "repeating cursor")
+			seen[*page.NextCursor] = true
+			cursor = *page.NextCursor
+		}
+		Expect(units).To(HaveLen(len(expected)))
+		gotTuples := make([]unitTuple, 0, len(units))
+		for _, u := range units {
+			var norm map[string]any
+			Expect(json.Unmarshal(jsonBytes(u), &norm)).To(Succeed())
+			Expect(norm["outcome"]).To(Equal("not_checked"))
+			Expect(norm["reason"]).To(Equal("provider_unavailable"))
+			Expect(norm["assessment_id"]).To(BeNil())
+			Expect(norm["target_set_id"]).To(BeNil())
+			Expect(norm["discrepancy"]).To(BeNil())
+			gotTuples = append(gotTuples, unitTuple{kind: norm["kind"].(string), page: norm["page_path"], region: norm["region_id"]})
+		}
+		Expect(gotTuples).To(ConsistOf(expected))
+	}
+
+	// Package 1: ordinary regionless 2-HTML + .bin directory with no sources/evidence.
+	v1 := publishFreshnessPages(f, project, map[string]string{
+		"a.html":         "<h1>Ordinary page A</h1><p>No author metadata.</p>",
+		"nested/b.html":  "<h1>Ordinary page B</h1>",
+		"attachment.bin": "\x00ordinary attachment\xff",
+	}, nil, nil, nil)
+	ver1, e := s.Version(ctx, v1)
+	Expect(e).NotTo(HaveOccurred())
+	doc1 := ver1.DocumentID
+
+	report1 := runScanToComplete(v1)
+	Expect(report1.Captured.Pages).To(Equal(2))
+	Expect(report1.Captured.Regions).To(Equal(0))
+	Expect(report1.Semantic.Eligible).To(Equal(2))
+	Expect(report1.Semantic.Assessed).To(Equal(0))
+	Expect(report1.Semantic.Complete).To(BeFalse())
+	Expect(report1.Semantic.Status).NotTo(Equal("aligned_within_scope"))
+	Expect(report1.ProviderAttempts).To(Equal(0))
+	Expect(report1.InspectedCandidateRelations).To(Equal(0))
+	var attemptCount int
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM provider_attempts`).Scan(&attemptCount)).To(Succeed())
+	Expect(attemptCount).To(Equal(0))
+
+	beforeDoc, e := queries.Document(ctx, owner.Token, doc1)
+	Expect(e).NotTo(HaveOccurred())
+	assertUnknownUnits(v1, beforeDoc.Freshness, []unitTuple{
+		{kind: "page", page: "a.html", region: nil},
+		{kind: "page", page: "nested/b.html", region: nil},
+	})
+	history1, e := queries.Assessments(ctx, owner.Token, v1, query.AssessmentQuery{})
+	Expect(e).NotTo(HaveOccurred())
+	Expect(history1["items"]).To(BeEmpty())
+	Expect(history1["next_cursor"]).To(BeNil())
+	Expect(jsonBytes(history1["applicable"])).To(MatchJSON(jsonBytes(beforeDoc.Freshness)))
+
+	// Personal Review changes neither source evidence nor unknown freshness while rotating document ETag.
+	_, e = queries.ReviewPut(ctx, owner.Token, f.id(), v1, "", true, []byte(`{"action":"complete","state":"reviewed"}`))
+	Expect(e).NotTo(HaveOccurred())
+	afterDoc, e := queries.Document(ctx, owner.Token, doc1)
+	Expect(e).NotTo(HaveOccurred())
+	Expect(jsonBytes(afterDoc.Freshness)).To(MatchJSON(jsonBytes(beforeDoc.Freshness)))
+	Expect(afterDoc.ETag).NotTo(Equal(beforeDoc.ETag))
+	revView, e := queries.ReviewGet(ctx, owner.Token, v1)
+	Expect(e).NotTo(HaveOccurred())
+	Expect(revView.Value.State).To(Equal("reviewed"))
+	history1After, e := queries.Assessments(ctx, owner.Token, v1, query.AssessmentQuery{})
+	Expect(e).NotTo(HaveOccurred())
+	Expect(history1After["items"]).To(BeEmpty())
+
+	// Package 2: ordinary plain-text-only result without HTML has one whole-version required unit.
+	v2 := publishFreshnessPages(f, project, map[string]string{
+		"notes.txt": "A complete ordinary result without HTML.",
+	}, nil, nil, nil)
+	report2 := runScanToComplete(v2)
+	Expect(report2.Captured.Pages).To(Equal(0))
+	Expect(report2.Semantic.Eligible).To(Equal(1))
+	Expect(report2.Semantic.Assessed).To(Equal(0))
+	Expect(report2.Semantic.Complete).To(BeFalse())
+	Expect(report2.ProviderAttempts).To(Equal(0))
+	Expect(s.db.QueryRowContext(ctx, `SELECT count(*) FROM provider_attempts`).Scan(&attemptCount)).To(Succeed())
+	Expect(attemptCount).To(Equal(0))
+
+	history2, e := queries.Assessments(ctx, owner.Token, v2, query.AssessmentQuery{})
+	Expect(e).NotTo(HaveOccurred())
+	Expect(history2["items"]).To(BeEmpty())
+	Expect(history2["next_cursor"]).To(BeNil())
+	assertUnknownUnits(v2, history2["applicable"], []unitTuple{
+		{kind: "version", page: nil, region: nil},
+	})
+	_, statErr := os.Stat(absentBinary)
+	Expect(os.IsNotExist(statErr)).To(BeTrue())
+})

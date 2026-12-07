@@ -1,142 +1,23 @@
 package importer_test
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
-	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
-	"haeryong.local/haeryong/internal/application/auth"
+	auth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-	"haeryong.local/haeryong/internal/testutil/portband"
 )
-
-type draftReadGrant struct{ token, binding, principal string }
-
-func draftReadCredential(f *fixture, kind, draft string, expires *time.Time) draftReadGrant {
-	GinkgoHelper()
-	token, err := sec.Secret()
-	Expect(err).NotTo(HaveOccurred())
-	g := draftReadGrant{token: token, binding: keyUUID()}
-	r, err := f.auth.IssueWorkflowGrant(ctx, f.token, keyUUID(), auth.WorkflowGrantRequest{
-		BindingID: g.binding, CredentialID: keyUUID(), TokenVerifier: sec.Verifier("workflow", token),
-		Workflow: kind, ProjectID: f.project, DraftIDs: []string{draft}, ExpiresAt: expires,
-	})
-	Expect(err).NotTo(HaveOccurred())
-	var view auth.WorkflowGrant
-	Expect(json.Unmarshal(r.Body, &view)).To(Succeed())
-	g.principal = view.PrincipalID
-	return g
-}
-
-// Use the existing real SQLite/object/import fixtures and production handlers.
-// Render owns a disposable bound socket, but no HTTP service is served: all
-// management, handoff and authored-byte requests run through httptest recorders.
-func draftReadHTTP(f *fixture) (*render.Service, http.Handler) {
-	GinkgoHelper()
-	port := portband.MustPort(GinkgoT())
-	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
-		cfg, err := tx.Configuration()
-		if err != nil {
-			return err
-		}
-		var value map[string]any
-		if err := json.Unmarshal(cfg.Value, &value); err != nil {
-			return err
-		}
-		value["network"].(map[string]any)["renderer_pool"] = map[string]any{"base_port": port, "count": 1}
-		cfg.Value, err = json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		return tx.SetConfiguration(cfg, cfg.Revision)
-	})).To(Succeed())
-	renderer, err := render.New(f.store, f.auth, f.store, render.Options{AppStateDir: filepath.Join(GinkgoT().TempDir(), "origins")})
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(renderer.Shutdown()).To(Succeed()) })
-	lazy := render.NewLazy(func() (*render.Service, error) { return renderer, nil })
-	h := (&httpv1.Handler{Render: lazy}).DraftPreviewHandler(f.core)
-	guarded, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, h)
-	Expect(err).NotTo(HaveOccurred())
-	return renderer, guarded
-}
-
-func draftReadRequest(h http.Handler, token, method, path, key, etag string, body []byte) *httptest.ResponseRecorder {
-	GinkgoHelper()
-	r := httptest.NewRequest(method, "http://127.0.0.1:9270"+path, bytes.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+token)
-	if key != "" {
-		r.Header.Set("Idempotency-Key", key)
-	}
-	if etag != "" {
-		r.Header.Set("If-Match", etag)
-	}
-	if len(body) > 0 {
-		r.Header.Set("Content-Type", "application/json")
-	}
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	return w
-}
-
-type draftReadDelivery struct {
-	Channel string                       `json:"version_id"`
-	Session string                       `json:"session_id"`
-	Origin  string                       `json:"render_origin"`
-	Handoff struct{ URL, Secret string } `json:"handoff"`
-}
-
-func draftReadOpen(h http.Handler, token string, draft importer.DraftView, key string) draftReadDelivery {
-	GinkgoHelper()
-	w := draftReadRequest(h, token, "POST", "/api/v1/drafts/"+draft.ID+"/render-sessions", key, draft.ETag, []byte(`{"page_path":"read.html"}`))
-	Expect(w.Code).To(Equal(201), w.Body.String())
-	var response struct {
-		Data draftReadDelivery `json:"data"`
-	}
-	Expect(json.Unmarshal(w.Body.Bytes(), &response)).To(Succeed())
-	Expect(response.Data.Session).NotTo(BeEmpty())
-	return response.Data
-}
-
-func draftReadFrame(renderer *render.Service, d draftReadDelivery) (*httprenderer.Handler, *http.Cookie) {
-	GinkgoHelper()
-	binding, found := renderer.BindingFor(d.Channel)
-	Expect(found).To(BeTrue())
-	h := &httprenderer.Handler{Core: renderer, Origin: d.Origin, Binding: binding}
-	r := httptest.NewRequest("POST", d.Handoff.URL+"?page="+url.QueryEscape("/read.html"), strings.NewReader(url.Values{"secret": {d.Handoff.Secret}}.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	Expect(w.Code).To(Equal(200))
-	Expect(w.Result().Cookies()).To(HaveLen(1))
-	return h, w.Result().Cookies()[0]
-}
-
-func draftReadAsset(h http.Handler, d draftReadDelivery, cookie *http.Cookie) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("GET", d.Origin+"/assets/app.js", nil)
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.AddCookie(cookie)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	return w
-}
 
 var _ = It("T806SCOPE01 owner and existing exact draft-write/publish grants read sealed files and recover isolated preview receipts without published-version authority", Label("persistence"), func() {
 	for _, kind := range []string{"owner", "draft_write", "draft_publish"} {

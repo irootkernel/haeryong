@@ -65,7 +65,7 @@ func (f *observationFixture) intentStateOf(t GinkgoTInterface, key string) strin
 	return readObservationState(t, f, key).intent
 }
 
-var _ = Describe("observation recovery", Label("persistence"), func() {
+var _ = Describe("observation recovery", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L12: the accepted-with-rows branch recomposes the 201 with the same

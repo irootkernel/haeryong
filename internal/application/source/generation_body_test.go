@@ -42,7 +42,7 @@ func sealedGenerationBody(f *vFixture, operation string, data []byte) *generatio
 	return &generation.BodyRef{ID: created.ID, Hash: hash, Size: strconv.FormatInt(size, 10), MediaType: "text/plain"}
 }
 
-var _ = It("GGEN14 large generation prompt is a retained exact object and inline/body_ref normalize to one original receipt without raw author body in control state", Label("persistence"), func() {
+var _ = It("GGEN14 large generation prompt is a retained exact object and inline/body_ref normalize to one original receipt without raw author body in control state", Label("unit"), func() {
 	ctx := context.Background()
 	f, _, _ := managedFixture("selected_snapshot")
 	core := generationService(f)
@@ -92,7 +92,7 @@ var _ = It("GGEN14 large generation prompt is a retained exact object and inline
 	_, e = core.Start(ctx, f.token, sid(), input)
 	Expect(e).To(HaveOccurred())
 })
-var _ = It("GGEN15 fresh body_ref requires matching target, sealed UTF-8 bytes and exact descriptor and rejects changed-body replay", Label("persistence"), func() {
+var _ = It("GGEN15 fresh body_ref requires matching target, sealed UTF-8 bytes and exact descriptor and rejects changed-body replay", Label("unit"), func() {
 	ctx := context.Background()
 	f, _, _ := managedFixture("selected_snapshot")
 	core := generationService(f)

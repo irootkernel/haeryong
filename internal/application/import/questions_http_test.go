@@ -20,7 +20,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("T5QA07 real authenticated HTTP exposes captured question scope and saved answer streams without dispatch on reopen", Label("persistence"), func() {
+var _ = It("T5QA07 real authenticated HTTP exposes captured question scope and saved answer streams without dispatch on reopen", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, httpimports.NewQuestions(f.core, nil, s))
@@ -119,7 +119,7 @@ var _ = It("T5QA07 real authenticated HTTP exposes captured question scope and s
 	Expect(d.calls.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("T5QA19 authenticated citation streams preserve exact retained bytes and current source denial without changing observation basis", Label("persistence"), func() {
+var _ = It("T5QA19 authenticated citation streams preserve exact retained bytes and current source denial without changing observation basis", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	sourceID, root := questionSource(f, s, &input)
@@ -188,7 +188,7 @@ var _ = It("T5QA19 authenticated citation streams preserve exact retained bytes 
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })
 
-var _ = It("T5QA20 HTTP admission refusal carries exact original key runtime and owner only for new source-policy normalization", Label("persistence"), func() {
+var _ = It("T5QA20 HTTP admission refusal carries exact original key runtime and owner only for new source-policy normalization", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	sourceID, root := questionSource(f, s, &input)
@@ -252,7 +252,7 @@ func (f *countingQuestionFiles) Open(ctx context.Context, root, path string) (io
 	return f.FileReader.Open(ctx, root, path)
 }
 
-var _ = It("T5QA21 reference-only citation remains honestly not retained and source inspection refuses without re-collection", Label("persistence"), func() {
+var _ = It("T5QA21 reference-only citation remains honestly not retained and source inspection refuses without re-collection", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	sourceID, root := questionSource(f, s, &input)

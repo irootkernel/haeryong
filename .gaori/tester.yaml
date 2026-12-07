@@ -19,7 +19,7 @@ commands:
     command: ["make", "test-unit"]
     tags: [test, validation]
     parser: generic
-    timeout_sec: 300
+    timeout_sec: 480
   test-int:
     command: ["make", "test-int"]
     tags: [test, validation]

@@ -18,7 +18,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-var _ = It("T5QA17 normal metadata-free import accepts exact runtime regions on separate pages and retains full context through ongoing authority", Label("persistence"), func() {
+var _ = It("T5QA17 normal metadata-free import accepts exact runtime regions on separate pages and retains full context through ongoing authority", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, _, input := askFixture(f)
 	target, _ := json.Marshal(map[string]any{"project_id": f.project, "document_id": nil})
@@ -106,7 +106,7 @@ var _ = It("T5QA17 normal metadata-free import accepts exact runtime regions on 
 	Expect(e).To(HaveOccurred())
 })
 
-var _ = It("T5QA18 source-policy refusal commits a terminal failed receipt without a Question or job and preserves accepted keys", Label("persistence"), func() {
+var _ = It("T5QA18 source-policy refusal commits a terminal failed receipt without a Question or job and preserves accepted keys", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	id, root := questionSource(f, s, &input)

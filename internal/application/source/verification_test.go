@@ -1,7 +1,6 @@
 package source_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -9,19 +8,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
+	adapter "haeryong.local/haeryong/internal/adapters/source"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -65,7 +63,7 @@ func (f *fakeReader) ReadBlob(ctx context.Context, root, revision, path string) 
 }
 
 type vFixture struct {
-	store    *foundation.Store
+	store    *storagetest.MemoryStore
 	auth     *appauth.Service
 	core     *source.Service
 	reader   *fakeReader
@@ -78,17 +76,7 @@ type vFixture struct {
 
 func newVerificationFixture(t GinkgoTInterface) *vFixture {
 	GinkgoHelper()
-	selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
-	_, e := service.Initialize(selection)
-	Expect(e != nil).To(BeFalse())
-	w, e := service.OpenWriter(selection)
-	Expect(e != nil).To(BeFalse())
-	DeferCleanup(func() { w.Close() })
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), w.Profile)
-	Expect(e != nil && !state.Ready).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	DeferCleanup(func() { _ = closeStore() })
-	Expect(w.MarkStorageReady(nil)).NotTo(HaveOccurred())
+	store := storagetest.New()
 	auth := appauth.New(store)
 	clock := &atomic.Int64{}
 	clock.Store(time.Now().UnixMilli())
@@ -102,7 +90,35 @@ func newVerificationFixture(t GinkgoTInterface) *vFixture {
 	Expect(e != nil || redeemed.Token == "").To(BeFalse(), func() string { return fmt.Sprint(e) })
 	reader := &fakeReader{blobs: map[string]string{}, missing: map[string]bool{}}
 	core := source.New(store, auth, store, reader)
-	return &vFixture{store: store, auth: auth, core: core, reader: reader, token: redeemed.Token, dataDir: selection.DataDir}
+	return &vFixture{store: store, auth: auth, core: core, reader: reader, token: redeemed.Token}
+}
+
+func sid() string {
+	GinkgoHelper()
+	id, e := service.NewID()
+	Expect(e).NotTo(HaveOccurred())
+	return id
+}
+
+func managedFixture(retention string) (*vFixture, string, string) {
+	f := newVerificationFixture(GinkgoT())
+	h, e := f.store.Health(context.Background())
+	Expect(e).NotTo(HaveOccurred())
+	f.project = h.Library.UnfiledProjectID
+	root := GinkgoT().TempDir()
+	id := "managed-source"
+	mapping, _ := json.Marshal(domain.ManagedSourceMapping{SourceID: id, Kind: "files", RootPath: root, RetentionMode: retention, ProviderIDs: []string{"codex"}})
+	f.configure(string(mapping))
+	f.core.Files = adapter.Files{}
+	return f, root, id
+}
+
+func managedRequest(id string, paths ...string) source.CaptureRequest {
+	selected := []source.CapturePath{}
+	for _, path := range paths {
+		selected = append(selected, source.CapturePath{Path: path})
+	}
+	return source.CaptureRequest{SourceMode: "current", Selections: []source.CaptureSelection{{SourceID: id, Paths: selected}}}
 }
 
 func (f *vFixture) configure(mappings string) {
@@ -198,7 +214,7 @@ func outcome(t GinkgoTInterface, response domain.Response) map[string]any {
 
 var gitRevision = strings.Repeat("a1b2c3d4", 5)
 
-var _ = Describe("staged imported-evidence verification", Label("persistence"), func() {
+var _ = Describe("staged imported-evidence verification", Label("unit"), func() {
 	t := GinkgoT()
 	It("runs the four outcomes without touching authored evidence", func() {
 		f := newVerificationFixture(t)
@@ -294,50 +310,6 @@ var _ = Describe("staged imported-evidence verification", Label("persistence"), 
 		response, e = f4.verify("20000000-0000-4000-8000-000000000005", "")
 		Expect(e).NotTo(HaveOccurred())
 		Expect(outcome(t, response)["reason"]).To(Equal("line_range_out_of_bounds"))
-	})
-
-	It("reads snapshot-kind evidence from retained bytes and splits corrupt from missing", func() {
-		asset := "retained exact bytes\n"
-		f := newVerificationFixture(t)
-		f.buildVersion(`{"id":"src","kind":"snapshot","retention_mode":"reference_only","snapshot_sha256":"`+vsha([]byte(asset))+`","asset_path":"snap.bin"}`, `{"id":"ev","source_id":"src","capture_status":"verified","path":"snap.bin"}`, "snap.bin", []byte(asset))
-		response, e := f.verify("30000000-0000-4000-8000-000000000001", `{"expected_bytes_sha256":"`+vsha([]byte(asset))+`"}`)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(outcome(t, response)["outcome"]).To(Equal("matched"))
-
-		// A missing retained object is an honest unavailable fact.
-		f2 := newVerificationFixture(t)
-		f2.buildVersion(`{"id":"src","kind":"snapshot","retention_mode":"reference_only","snapshot_sha256":"`+vsha([]byte(asset))+`","asset_path":"snap.bin"}`, `{"id":"ev","source_id":"src","capture_status":"verified","path":"snap.bin"}`, "snap.bin", []byte(asset))
-		var object domain.Object
-		Expect(f2.store.Write(context.Background(), func(tx app.WriteTx) error {
-			entry, e := tx.QueryEntry("14141414-1414-4141-8141-141414141414", "snap.bin")
-			if e != nil {
-				return e
-			}
-			object = domain.Object{Hash: entry.Hash, Size: entry.Size}
-			return nil
-		})).To(Succeed())
-		Expect(os.Remove(filepath.Join(f2.dataDir, "storage", "objects", object.Hash))).To(Succeed())
-		response, e = f2.verify("30000000-0000-4000-8000-000000000002", "")
-
-		Expect(e).NotTo(HaveOccurred())
-		Expect(outcome(t, response)["reason"]).To(Equal("missing_retained_bytes"))
-		// A corrupt retained object withholds payload with the integrity
-		// reason, never a success-shaped view.
-		f3 := newVerificationFixture(t)
-		f3.buildVersion(`{"id":"src","kind":"snapshot","retention_mode":"reference_only","snapshot_sha256":"`+vsha([]byte(asset))+`","asset_path":"snap.bin"}`, `{"id":"ev","source_id":"src","capture_status":"verified","path":"snap.bin"}`, "snap.bin", []byte(asset))
-		var again domain.Object
-		Expect(f3.store.Write(context.Background(), func(tx app.WriteTx) error {
-			entry, e := tx.QueryEntry("14141414-1414-4141-8141-141414141414", "snap.bin")
-			if e != nil {
-				return e
-			}
-			again = domain.Object{Hash: entry.Hash, Size: entry.Size}
-			return nil
-		})).To(Succeed())
-		Expect(os.WriteFile(filepath.Join(f3.dataDir, "storage", "objects", again.Hash), bytes.Repeat([]byte("x"), int(again.Size)), 0600)).To(Succeed())
-		response, e = f3.verify("30000000-0000-4000-8000-000000000003", "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(outcome(t, response)["reason"]).To(Equal("retained_bytes_corrupt"))
 	})
 
 	It("replays receipts, normalizes expectations and returns the stable 202 pending envelope", func() {

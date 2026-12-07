@@ -388,9 +388,9 @@ def go_suite(layer, work, env, keep_going=False):
     report = work / f"go-{layer}.json"
     # Ginkgo applies one deadline to compilation and all selected package suites.
     # The persistence bound is about 3x the slowest retained complete PASS interval;
-    # integration is recalibrated in TASK-016-04 to ~3x observed Go integration PASS
-    # duration after cmd/haeryong, localcontrol, and client migration (125.93s -> 390s).
-    budget = 8400 if layer == "persistence" else (390 if layer == "integration" else 1000)
+    # integration is recalibrated in TASK-016-04 (~3x 125.93s -> 390s) and unit is
+    # recalibrated in TASK-016-05 (~3x observed Go unit PASS duration -> 420s).
+    budget = 8400 if layer == "persistence" else (390 if layer == "integration" else 420)
     workers = parallel_workers()
     offset = port_band_offset(env)
     packages = go_packages(layer)

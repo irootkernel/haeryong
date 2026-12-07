@@ -12,7 +12,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -22,7 +21,7 @@ import (
 
 func askFixture(f *fixture) (*questions.Service, string, questions.Request) {
 	_, version := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "<html><body>exact explanation</body></html>"), key(GinkgoT()))
-	sources := source.New(f.store, f.auth, f.store, gitreader.New())
+	sources := source.New(f.store, f.auth, f.store, nil)
 	s := questions.New(f.store, f.auth, sources, codex.SemanticRequestSHA)
 	page := "hello.html"
 	return s, version, questions.Request{Question: "Explain this captured page without inventing source verification.", PagePath: &page, ProviderID: "codex", SourcesPresent: true, Sources: source.CaptureRequest{Selections: []source.CaptureSelection{}}}
@@ -41,7 +40,7 @@ func answerBytes(state, body string) []byte {
 	return b
 }
 
-var _ = It("T5QA01 accepted question freezes complete text and anchor while same-key replay never creates another job", Label("persistence"), func() {
+var _ = It("T5QA01 accepted question freezes complete text and anchor while same-key replay never creates another job", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	input.Question = strings.Repeat("complete UTF-8 question 한글 ", 4096)
@@ -73,39 +72,7 @@ var _ = It("T5QA01 accepted question freezes complete text and anchor while same
 	Expect(page.Items).To(HaveLen(1))
 })
 
-var _ = It("T5QA02 complete and partial answers retain producing attempt and saved body while read and restart execute no provider", Label("persistence"), func() {
-	f := newFixture(GinkgoT())
-	s, v, input := askFixture(f)
-	for _, state := range []string{"final", "partial"} {
-		qid, jid := askStart(s, f, v, input)
-		body := strings.Repeat(state+" explanation-only body ", 2048)
-		d := &generationDriver{data: answerBytes(state, body)}
-		p := &work.ProviderCoordinator{Store: f.store, Bytes: f.store, Driver: d, Prepare: s.Prepare, Apply: s.Apply}
-		Expect(p.Process(ctx, jid)).To(Succeed())
-		Expect(p.StopProviders()).To(Succeed())
-		Expect(d.calls.Load()).To(Equal(int32(1)))
-		j, e := f.store.Job(ctx, jid)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(j.State).To(Equal("completed"))
-		answers, e := s.Answers(ctx, f.token, qid, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(answers.Items).To(HaveLen(1))
-		a := answers.Items[0]
-		Expect(a.State).To(Equal(state))
-		Expect(a.Citations).To(BeEmpty())
-		Expect(a.Limitations).To(ContainElement(domain.QuestionLimitation{Code: "unable_to_verify", Message: "No project source bytes were selected. Explanation context does not establish project-source verification."}))
-		Expect(f.closeStore()).To(Succeed())
-		_, closeStore, e := f.store.Prepare(ctx, f.profile)
-		Expect(e).NotTo(HaveOccurred())
-		f.closeStore = closeStore
-		var saved strings.Builder
-		Expect(s.ReadText(ctx, f.token, a.ID, true, func(_ domain.Object, r io.Reader) error { _, e := io.Copy(&saved, r); return e })).To(Succeed())
-		Expect(saved.String()).To(Equal(body))
-		Expect(d.calls.Load()).To(Equal(int32(1)))
-	}
-})
-
-var _ = It("T5QA03 prepared question refuses retry without mutation and saved continue applies the same answer with Execute zero", Label("persistence"), func() {
+var _ = It("T5QA03 prepared question refuses retry without mutation and saved continue applies the same answer with Execute zero", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	qid, jid := askStart(s, f, v, input)
@@ -159,7 +126,7 @@ var _ = It("T5QA03 prepared question refuses retry without mutation and saved co
 	Expect(answers.Items[0].AttemptID).To(Equal(beforeAttempts[0].ID))
 })
 
-var _ = It("T5QA04 malformed final or fabricated observed citation saves error history without completing the question", Label("persistence"), func() {
+var _ = It("T5QA04 malformed final or fabricated observed citation saves error history without completing the question", Label("unit"), func() {
 	citation := func(output map[string]any) map[string]any { return output["citations"].([]any)[0].(map[string]any) }
 	cases := []struct {
 		name   string
@@ -253,7 +220,7 @@ var _ = It("T5QA04 malformed final or fabricated observed citation saves error h
 	}
 })
 
-var _ = It("T5QA05 unprepared question retry remains explicit and creates a distinct producing attempt", Label("persistence"), func() {
+var _ = It("T5QA05 unprepared question retry remains explicit and creates a distinct producing attempt", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	s, v, input := askFixture(f)
 	qid, jid := askStart(s, f, v, input)

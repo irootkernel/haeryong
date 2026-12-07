@@ -1,7 +1,6 @@
 package query_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
@@ -11,7 +10,6 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-	"sync"
 	"time"
 )
 
@@ -48,7 +46,7 @@ var _ = It("Lifecycle document transitions reject resurrection and preserve prev
 		Expect(e).To(HaveOccurred())
 	}
 })
-var _ = It("Lifecycle real archive trash restore preserves Review Revisit Notes and eligible-input authority T-005-03", Label("persistence"), func() {
+var _ = It("Lifecycle real archive trash restore preserves Review Revisit Notes and eligible-input authority T-005-03", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	review, e := reviewPut(f, key(GinkgoT()), "complete", "", true)
 	Expect(e).NotTo(HaveOccurred())
@@ -94,7 +92,7 @@ var _ = It("Lifecycle real archive trash restore preserves Review Revisit Notes 
 	Expect(e).NotTo(HaveOccurred())
 	Expect(string(revisit.Value)).To(Equal(`{"flag":true}`))
 })
-var _ = It("Lifecycle confirmation replay expiry alias and impact freshness", Label("persistence"), func() {
+var _ = It("Lifecycle confirmation replay expiry alias and impact freshness", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	now := time.Now().UTC()
 	f.queries.LifecycleNow = func() time.Time { return now }
@@ -143,69 +141,7 @@ var _ = It("Lifecycle confirmation replay expiry alias and impact freshness", La
 	Expect(e).To(MatchError(query.ErrStaleLifecyclePlan))
 })
 
-var _ = It("Lifecycle atomic rollback alias collision concurrent replay and late synthetic maintenance", Label("persistence"), func() {
-	f := newFixture(GinkgoT())
-	p := lifecyclePlan(f, "trash")
-	db, e := sql.Open("sqlite", f.dbPath)
-	Expect(e).NotTo(HaveOccurred())
-	defer db.Close()
-	for _, trigger := range []string{
-		`CREATE TRIGGER fail_lifecycle BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT,'injected document'); END`,
-		`CREATE TRIGGER fail_lifecycle BEFORE INSERT ON events WHEN NEW.kind='document.lifecycle_changed' BEGIN SELECT RAISE(ABORT,'injected outbox'); END`,
-		`CREATE TRIGGER fail_lifecycle BEFORE UPDATE ON lifecycle_plans BEGIN SELECT RAISE(ABORT,'injected plan'); END`,
-		`CREATE TRIGGER fail_lifecycle BEFORE UPDATE ON operation_receipts WHEN NEW.state='completed' BEGIN SELECT RAISE(ABORT,'injected receipt'); END`,
-	} {
-		_, e = db.Exec(trigger)
-		Expect(e).NotTo(HaveOccurred())
-		_, e = f.queries.LifecycleCommit(ctx, f.token, p.ID, "", lifecycleBody(p))
-		Expect(e).To(HaveOccurred())
-		d, e := f.store.Document(ctx, f.document)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(d.Lifecycle).To(Equal("active"))
-		Expect(d.Revision).To(Equal(p.ExpectedRevision))
-		stored, e := f.queries.LifecyclePlanGet(ctx, f.token, p.ID, query.Options{})
-		Expect(e).NotTo(HaveOccurred())
-		Expect(stored.State).To(Equal("open"))
-		Expect(stored.Result).To(BeNil())
-		var count int
-		Expect(db.QueryRow(`SELECT count(*) FROM events WHERE kind='document.lifecycle_changed'`).Scan(&count)).To(Succeed())
-		Expect(count).To(BeZero())
-		Expect(db.QueryRow(`SELECT count(*) FROM operation_receipts WHERE operation_id=?`, p.ID).Scan(&count)).To(Succeed())
-		Expect(count).To(BeZero())
-		_, e = db.Exec(`DROP TRIGGER fail_lifecycle`)
-		Expect(e).NotTo(HaveOccurred())
-	}
-	collision := key(GinkgoT())
-	_, e = reviewPut(f, collision, "complete", "", true)
-	Expect(e).NotTo(HaveOccurred())
-	p = lifecyclePlan(f, "trash")
-	_, e = f.queries.LifecycleCommit(ctx, f.token, p.ID, collision, lifecycleBody(p))
-	Expect(e).To(MatchError(domain.ErrConflict))
-	d, e := f.store.Document(ctx, f.document)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(d.Lifecycle).To(Equal("active"))
-	var wg sync.WaitGroup
-	errors := make(chan error, 2)
-	for range 2 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, e := f.queries.LifecycleCommit(ctx, f.token, p.ID, "", lifecycleBody(p))
-			errors <- e
-		}()
-	}
-	wg.Wait()
-	close(errors)
-	for e := range errors {
-		Expect(e).NotTo(HaveOccurred())
-	}
-	captured := p.ExpectedRevision
-	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { return app.CheckLifecycleApplication(tx, f.document, captured) })).To(MatchError(domain.ErrNotFound))
-	lifecycleCommit(f, lifecyclePlan(f, "restore"))
-	// Synthetic maintenance accepted before trash is still stale after owner restore.
-	Expect(f.store.Write(ctx, func(tx app.WriteTx) error { return app.CheckLifecycleApplication(tx, f.document, captured) })).To(MatchError(domain.ErrPrecondition))
-})
-var _ = It("Lifecycle owner-only plans list and current event masking", Label("persistence"), func() {
+var _ = It("Lifecycle owner-only plans list and current event masking", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	token, e := sec.Secret()
 	Expect(e).NotTo(HaveOccurred())

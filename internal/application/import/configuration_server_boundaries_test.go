@@ -28,7 +28,7 @@ func (p configurationPathsBarrier) Canonical(path string, _ bool) (string, error
 	return path, nil
 }
 
-var _ = It("TestConfigurationPlanCannotUseFutureRevisionToApproveStaleSnapshot", Label("persistence"), func() {
+var _ = It("TestConfigurationPlanCannotUseFutureRevisionToApproveStaleSnapshot", Label("unit"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -99,7 +99,7 @@ var _ = It("TestConfigurationPlanCannotUseFutureRevisionToApproveStaleSnapshot",
 	Expect(e != nil || current.ConfigRevision != baseline.ConfigRevision+1 || !bytes.Contains(current.Value, []byte(`"remember_device_default":false`))).To(BeFalse(), func() string { return fmt.Sprint("competing configuration was changed", e) })
 
 })
-var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks", Label("persistence"), func() {
+var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks", Label("unit"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -167,7 +167,7 @@ var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks",
 	Expect(e != nil || final.ConfigRevision != view.ConfigRevision+1).To(BeFalse(), func() string { return fmt.Sprint("natural commit did not apply once", e) })
 
 })
-var _ = It("TestConfigurationExpiryAppliesAfterDurableCommitAndKeepsOriginalReceipt", Label("persistence"), func() {
+var _ = It("TestConfigurationExpiryAppliesAfterDurableCommitAndKeepsOriginalReceipt", Label("unit"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
@@ -228,7 +228,7 @@ var _ = It("TestConfigurationExpiryAppliesAfterDurableCommitAndKeepsOriginalRece
 
 })
 
-var _ = It("TestConfigurationEffectiveEndpointCollisionFailsPlanAndCommit", Label("persistence"), func() {
+var _ = It("TestConfigurationEffectiveEndpointCollisionFailsPlanAndCommit", Label("unit"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	plain := config.New(f.store, f.auth, nil)

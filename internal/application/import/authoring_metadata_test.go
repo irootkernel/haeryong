@@ -8,7 +8,7 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 )
 
-var _ = It("Task01102 AW18 complete ready replacement inherits the current candidate purpose and title rather than its original admission defaults", Label("persistence"), func() {
+var _ = It("Task01102 AW18 complete ready replacement inherits the current candidate purpose and title rather than its original admission defaults", Label("unit"), func() {
 	f := newAuthoringFixture()
 	f.write("overview.html", "original")
 	save := func(title string, purpose *string) {

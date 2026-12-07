@@ -28,7 +28,7 @@ func (b *failingBytes) Read(ctx context.Context, object domain.Object, pin domai
 	return b.inner.Read(ctx, object, pin, consume)
 }
 
-var _ = Describe("evidence view read errors (G3/W2d)", Label("persistence"), func() {
+var _ = Describe("evidence view read errors (G3/W2d)", Label("unit"), func() {
 	t := GinkgoT()
 
 	It("propagates a general read error instead of a false source fact", func() {
@@ -96,7 +96,7 @@ func (b *changingFailingBytes) Read(ctx context.Context, object domain.Object, p
 }
 
 // G11: sorted multi-page source list and permission-bound owner cursors.
-var _ = Describe("project sources pagination (G11)", Label("persistence"), func() {
+var _ = Describe("project sources pagination (G11)", Label("unit"), func() {
 	t := GinkgoT()
 
 	It("sorts unsorted configuration input and pages deterministically", func() {

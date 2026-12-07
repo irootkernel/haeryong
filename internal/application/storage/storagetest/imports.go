@@ -1570,3 +1570,20 @@ func (t *memoryTx) GenerationLink(jobID string) (domain.GenerationLink, error) {
 	}
 	return l, nil
 }
+
+func (t *memoryTx) GenerationLinks(scan, after string, limit int) ([]domain.GenerationLink, error) {
+	if limit < 1 || limit > 256 {
+		return nil, domain.ErrInvalidTarget
+	}
+	out := []domain.GenerationLink{}
+	for _, l := range t.s.Imports.GenerationLinks {
+		if (scan == "" || l.ScanJobID == scan) && l.DraftID > after {
+			out = append(out, l)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].DraftID < out[j].DraftID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}

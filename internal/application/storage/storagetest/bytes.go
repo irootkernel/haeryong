@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"sync"
 
 	"haeryong.local/haeryong/internal/application/storage"
@@ -201,7 +202,7 @@ func (m *MemoryBytes) Read(ctx context.Context, object domain.Object, pin domain
 	}
 	data, ok := m.RawBytes(object.Hash)
 	if !ok {
-		return domain.ErrContentIntegrity
+		return fs.ErrNotExist
 	}
 	if int64(len(data)) != object.Size {
 		return domain.ErrContentIntegrity

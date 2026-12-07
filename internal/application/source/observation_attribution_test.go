@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -113,7 +111,7 @@ func (f *observationFixture) targetEntries(t GinkgoTInterface, target string) ma
 	return out
 }
 
-var _ = Describe("observation identifiers and selection", Label("persistence"), func() {
+var _ = Describe("observation identifiers and selection", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L1 + L20: canonical UUID identifiers; a captured run's units carry
@@ -228,7 +226,7 @@ var _ = Describe("observation identifiers and selection", Label("persistence"), 
 	})
 })
 
-var _ = Describe("observation attribution", Label("persistence"), func() {
+var _ = Describe("observation attribution", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L5: every evidence item is compared against its own declared base.
@@ -372,7 +370,7 @@ var _ = Describe("observation attribution", Label("persistence"), func() {
 	})
 })
 
-var _ = Describe("observation records", Label("persistence"), func() {
+var _ = Describe("observation records", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L18: r4.2(a) per-source entries and r4.2(c) last_observed_revision.
@@ -437,40 +435,8 @@ var _ = Describe("observation records", Label("persistence"), func() {
 	})
 })
 
-var _ = Describe("observation source facts and event masking", Label("persistence"), func() {
+var _ = Describe("observation source facts and event masking", Label("unit"), func() {
 	t := GinkgoT()
-
-	// W3d (S12, plan r4 §7.6): a mode-only change is no cited byte difference,
-	// and an unreadable checkout settles typed instead of becoming a recorded
-	// missing_source.
-	It("never records an unreadable checkout or a mode-only change as a source fact", func() {
-		if os.Geteuid() == 0 {
-			Skip("permission bits do not bind the superuser")
-		}
-		f := newObservationFixture(t, "current")
-		Expect(os.Chmod(filepath.Join(f.repoA.root, "a.txt"), 0o755)).To(Succeed())
-		f.repoA.git(t, "add", "-A")
-		f.repoA.git(t, "commit", "-m", "mode only")
-		run := mustObserve(t, f, "3a000000-0000-4000-8000-000000000001", "")
-		Expect(sourceRow(run, "git-1")["classification"]).To(Equal("indirect"), "a mode-only change is no cited byte difference")
-		Expect(sourceRow(run, "git-1")["changed_paths"]).To(BeEmpty())
-		Expect(f.triggers(t, mapString(run["target_set_id"]))).To(BeEmpty())
-		gitDir := filepath.Join(f.repoA.root, ".git")
-		Expect(os.Chmod(gitDir, 0)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chmod(gitDir, 0o755) })
-		key := "3a000000-0000-4000-8000-000000000002"
-		response, e := f.observe(key, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(response.Status).To(Equal(503))
-		Expect(errorCode(t, response)).To(Equal("FILE_ACCESS_ERROR"))
-		Expect(errorReason(t, response)).To(Equal("source_read_failed"), "an I/O error is kind-neutral, never git_unavailable")
-		state := readObservationState(t, f, key)
-		Expect(state.rows).To(Equal(0))
-		Expect(state.intent).To(Equal("failed"))
-		Expect(state.receipt).To(Equal("failed"))
-		Expect(os.Chmod(gitDir, 0o755)).To(Succeed())
-		Expect(f.sourcesByID(t)["git-1"]["last_availability"]).To(Equal("available"), "the unreadable checkout recorded nothing")
-	})
 
 	// W3d: a source event names its observed version and stays visible only
 	// while that version does.
@@ -505,41 +471,5 @@ var _ = Describe("observation source facts and event masking", Label("persistenc
 			Expect(masked.Kind).To(Equal("library.invalidated"), "the owner no longer sees a trashed version's source event")
 			Expect(masked.Body).To(BeNil())
 		}
-	})
-})
-
-var _ = Describe("verification read failures", Label("persistence"), func() {
-	t := GinkgoT()
-
-	// W3e (S12, G14): the verification reads through the same reader; an
-	// unreadable checkout settles 503 source_read_failed with no recorded
-	// outcome, never an unavailable verification row.
-	It("settles a verification against an unreadable checkout without a recorded outcome", func() {
-		if os.Geteuid() == 0 {
-			Skip("permission bits do not bind the superuser")
-		}
-		f := newObservationFixture(t, "pinned")
-		gitDir := filepath.Join(f.repoA.root, ".git")
-		Expect(os.Chmod(gitDir, 0)).To(Succeed())
-		DeferCleanup(func() { _ = os.Chmod(gitDir, 0o755) })
-		key := "3a000000-0000-4000-8000-000000000021"
-		first, e := f.core.Verify(context.Background(), f.token, f.version, "evA", key, []byte(`{}`))
-		Expect(e).NotTo(HaveOccurred())
-		Expect(first.Status).To(Equal(503), string(first.Body))
-		Expect(errorCode(t, first)).To(Equal("FILE_ACCESS_ERROR"))
-		Expect(errorReason(t, first)).To(Equal("source_read_failed"))
-		replay, e := f.core.Verify(context.Background(), f.token, f.version, "evA", key, []byte(`{}`))
-		Expect(e).NotTo(HaveOccurred())
-		Expect(replay.Body).To(Equal(first.Body), "the settled failure replays")
-		var rows int
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			history, e := tx.Verifications(f.version, "evA", "", "", 10)
-			rows = len(history)
-			return e
-		})).To(Succeed())
-		Expect(rows).To(Equal(0), "no verification row for an unreadable checkout")
-		state := readObservationState(t, f, key)
-		Expect(state.receipt).To(Equal("failed"))
-		Expect(state.intent).To(Equal("failed"))
 	})
 })

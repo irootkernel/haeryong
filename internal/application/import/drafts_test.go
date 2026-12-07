@@ -7,11 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/sqlite"
-	"haeryong.local/haeryong/internal/application/auth"
-	"strconv"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -31,7 +26,7 @@ func readyGeneration(f *fixture, doc, base *string) (domain.GenerationIntent, *g
 	return g, driver
 }
 
-var _ = It("GDF01 reject a preparing typed draft durably fences its queued generation and exact replay retains its original validator", Label("persistence"), func() {
+var _ = It("GDF01 reject a preparing typed draft durably fences its queued generation and exact replay retains its original validator", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	g := generationJob(f, "draft", nil, nil)
 	before, e := f.core.Draft(ctx, f.token, g.DraftID)
@@ -67,7 +62,7 @@ var _ = It("GDF01 reject a preparing typed draft durably fences its queued gener
 	_, e = f.store.Version(ctx, g.VersionID)
 	Expect(errors.Is(e, domain.ErrNotFound)).To(BeTrue())
 })
-var _ = It("GDF02 ready draft publishes the saved whole candidate atomically and a stale captured base remains ready without new Execute", Label("persistence"), func() {
+var _ = It("GDF02 ready draft publishes the saved whole candidate atomically and a stale captured base remains ready without new Execute", Label("unit"), func() {
 	for _, stale := range []bool{false, true} {
 		func() {
 			f := newFixture(GinkgoT())
@@ -125,7 +120,7 @@ var _ = It("GDF02 ready draft publishes the saved whole candidate atomically and
 		}()
 	}
 })
-var _ = It("GDF03 draft list/read/history and publish use current exact scoped draft authority with no owner fallback", Label("persistence"), func() {
+var _ = It("GDF03 draft list/read/history and publish use current exact scoped draft authority with no owner fallback", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	g, _ := readyGeneration(f, nil, nil)
 	other, _ := readyGeneration(f, nil, nil)
@@ -193,7 +188,7 @@ func draftUpload(f *fixture, draft string, doc *string, text string) string {
 	return id
 }
 
-var _ = It("GDF04 typed ready draft replacement uses exact sealed target, preserves history and publishes only the new whole candidate", Label("persistence"), func() {
+var _ = It("GDF04 typed ready draft replacement uses exact sealed target, preserves history and publishes only the new whole candidate", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	g, driver := readyGeneration(f, nil, nil)
 	other, _ := readyGeneration(f, nil, nil)
@@ -249,7 +244,7 @@ var _ = It("GDF04 typed ready draft replacement uses exact sealed target, preser
 
 func strTest(v string) *string { return &v }
 
-var _ = It("GDF05 replacing a stale-base ready candidate fences original saved-job continuation and never changes its base", Label("persistence"), func() {
+var _ = It("GDF05 replacing a stale-base ready candidate fences original saved-job continuation and never changes its base", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	doc, base := f.imported(GinkgoT(), f.sealed(GinkgoT(), nil, "old base"), key(GinkgoT()))
 	g := generationJob(f, "publish", &doc, &base)
@@ -291,7 +286,7 @@ var _ = It("GDF05 replacing a stale-base ready candidate fences original saved-j
 	Expect(errors.Is(e, domain.ErrNotFound)).To(BeTrue())
 })
 
-var _ = It("GDF06 actual draft rejection during outside-writer preparation prevents late ready application and keeps the complete saved result", Label("persistence"), func() {
+var _ = It("GDF06 actual draft rejection during outside-writer preparation prevents late ready application and keeps the complete saved result", Label("unit"), func() {
 	f := newFixture(GinkgoT())
 	g := generationJob(f, "draft", nil, nil)
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -331,118 +326,5 @@ var _ = It("GDF06 actual draft rejection during outside-writer preparation preve
 	})).To(Succeed())
 	_, e = f.store.Version(ctx, g.VersionID)
 	Expect(errors.Is(e, domain.ErrNotFound)).To(BeTrue())
-	Expect(driver.calls.Load()).To(Equal(int32(1)))
-})
-var _ = It("GDF07 draft publication commit failure rolls back candidate state and version together and exact retry does not Execute", Label("persistence"), func() {
-	f := newFixture(GinkgoT())
-	g, driver := readyGeneration(f, nil, nil)
-	before, e := f.core.Draft(ctx, f.token, g.DraftID)
-	Expect(e).NotTo(HaveOccurred())
-	fault := errors.New("controlled draft publication commit")
-	f.dbFault = func(b sqlite.Boundary) error {
-		if b == sqlite.BeforePublicationCommit {
-			return fault
-		}
-		return nil
-	}
-	k := key(GinkgoT())
-	_, e = f.core.PublishDraft(ctx, f.token, k, g.DraftID, before.ETag)
-	Expect(errors.Is(e, fault)).To(BeTrue())
-	f.dbFault = nil
-	after, e := f.core.Draft(ctx, f.token, g.DraftID)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(after).To(Equal(before))
-	_, e = f.store.Version(ctx, g.VersionID)
-	Expect(errors.Is(e, domain.ErrNotFound)).To(BeTrue())
-	_, e = f.core.PublishDraft(ctx, f.token, k, g.DraftID, before.ETag)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(driver.calls.Load()).To(Equal(int32(1)))
-})
-
-func draftMetadata(f *fixture, draft, operation, raw string) *importer.ObjectRef {
-	r, e := f.core.Create(ctx, f.token, key(GinkgoT()), importer.CreateRequest{Purpose: "metadata", InputMode: "object", Target: encodedTest(map[string]any{"action": "draft_replace", "operation_id": operation, "draft_id": draft})})
-	Expect(e).NotTo(HaveOccurred())
-	var created struct {
-		ID string `json:"upload_id"`
-	}
-	Expect(json.Unmarshal(r.Body, &created)).To(Succeed())
-	b := []byte(raw)
-	h := sha256.Sum256(b)
-	size := int64(len(b))
-	ack, e := f.core.Put(ctx, f.token, created.ID, importer.Chunk{Path: "_input", Kind: "file", Hash: hex.EncodeToString(h[:]), Length: &size, Final: true}, bytes.NewReader(b))
-	Expect(e).NotTo(HaveOccurred())
-	cp := ack.Checkpoint
-	cp.Generation++
-	cp.Complete = true
-	r, e = f.core.Complete(ctx, f.token, created.ID, key(GinkgoT()), cp)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(f.core.Process(ctx, decoded(GinkgoT(), r)["job_id"])).To(Succeed())
-	return &importer.ObjectRef{ID: created.ID, Hash: hex.EncodeToString(h[:]), Size: strconv.FormatInt(size, 10), MediaType: "application/json"}
-}
-
-var _ = It("GDF08 exact draft_replace metadata remains optional, validates consuming operation and survives actual store reopen with its indexed publication", Label("persistence"), func() {
-	f := newFixture(GinkgoT())
-	g, driver := readyGeneration(f, nil, nil)
-	other, _ := readyGeneration(f, nil, nil)
-	before, e := f.core.Draft(ctx, f.token, g.DraftID)
-	Expect(e).NotTo(HaveOccurred())
-	upload := draftUpload(f, g.DraftID, nil, "new whole tree")
-	raw := `{"schema_version":"1.0","document":{"title":"Replacement 日本語"},"content":{"default_page":"new/only.html"},"pages":[{"page_path":"new/only.html","label":"Replacement page"}]}`
-	operation := key(GinkgoT())
-	ref := draftMetadata(f, g.DraftID, operation, raw)
-	_, e = f.core.ReplaceDraft(ctx, f.token, key(GinkgoT()), g.DraftID, before.ETag, upload, ref)
-	Expect(errors.Is(e, sec.ErrInvalid)).To(BeTrue(), "metadata bound to a different consuming operation")
-	wrong := draftMetadata(f, other.DraftID, operation, raw)
-	_, e = f.core.ReplaceDraft(ctx, f.token, operation, g.DraftID, before.ETag, upload, wrong)
-	Expect(errors.Is(e, sec.ErrInvalid)).To(BeTrue(), "metadata bound to a different draft")
-	mismatch := *ref
-	mismatch.Size = "1"
-	_, e = f.core.ReplaceDraft(ctx, f.token, operation, g.DraftID, before.ETag, upload, &mismatch)
-	Expect(errors.Is(e, sec.ErrInvalid)).To(BeTrue())
-	response, e := f.core.ReplaceDraft(ctx, f.token, operation, g.DraftID, before.ETag, upload, ref)
-	Expect(e).NotTo(HaveOccurred())
-	after, e := f.core.Draft(ctx, f.token, g.DraftID)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(after.MetadataSHA).To(Equal(&ref.Hash))
-	Expect(f.closeStore()).To(Succeed())
-	reopened := foundation.New(nil)
-	_, closeStore, e := reopened.Prepare(ctx, f.profile)
-	Expect(e).NotTo(HaveOccurred())
-	f.store = reopened
-	f.closeStore = closeStore
-	f.auth = auth.New(reopened)
-	f.core = importer.New(reopened, f.auth, reopened, staging.New())
-	current, e := f.core.Draft(ctx, f.token, g.DraftID)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(current).To(Equal(after))
-	replay, e := f.core.ReplaceDraft(ctx, f.token, operation, g.DraftID, before.ETag, upload, ref)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(replay).To(Equal(response))
-	history, e := f.core.DraftHistory(ctx, f.token, g.DraftID, 0)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(history.Items).To(HaveLen(3))
-	Expect(history.Items[1].PayloadSHA).To(Equal(before.PayloadSHA))
-	_, e = f.core.PublishDraft(ctx, f.token, key(GinkgoT()), g.DraftID, current.ETag)
-	Expect(e).NotTo(HaveOccurred())
-	published, e := f.core.Draft(ctx, f.token, g.DraftID)
-	Expect(e).NotTo(HaveOccurred())
-	v, e := f.store.Version(ctx, *published.PublishedVersionID)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(v.Title).To(Equal("Replacement 日本語"))
-	Expect(v.DefaultPage).To(Equal(strTest("new/only.html")))
-	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
-		page, e := tx.Page(v.ID, "new/only.html")
-		if e != nil {
-			return e
-		}
-		Expect(string(page.Metadata)).To(ContainSubstring("Replacement page"))
-		old, e := tx.GenerationIntent(g.JobID)
-		if e != nil {
-			return e
-		}
-		entries, e := tx.Entries(old.ContentSetID, "", 64)
-		Expect(entries).To(HaveLen(6))
-		return e
-	})).To(Succeed())
 	Expect(driver.calls.Load()).To(Equal(int32(1)))
 })

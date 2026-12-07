@@ -994,6 +994,42 @@ func (t *memoryTx) ResumeProviderJob(id string, generation int64, decision strin
 	if !domain.ProviderJob(j.Kind) {
 		return j, domain.ErrTransition
 	}
+	if j.Kind == "generation" && decision != "reconcile_only" {
+		var scope domain.ProviderScope
+		if json.Unmarshal(j.Scope, &scope) != nil {
+			return j, domain.ErrInvalidTarget
+		}
+		if scope.Invocation != nil && scope.Invocation.Generation != nil {
+			intent, err := t.GenerationIntent(j.ID)
+			if err != nil {
+				return j, err
+			}
+			if !intent.AdmissionReady {
+				return j, domain.ErrReconciliation
+			}
+			if decision == "retry" && intent.PreparedVersion != nil {
+				return j, domain.ErrTransition
+			}
+		}
+	}
+	if j.Kind == "question" && decision != "reconcile_only" {
+		var scope domain.ProviderScope
+		if json.Unmarshal(j.Scope, &scope) != nil {
+			return j, domain.ErrInvalidTarget
+		}
+		if scope.Invocation != nil && scope.Invocation.Question != nil {
+			question, err := t.QuestionByJob(j.ID)
+			if err != nil {
+				return j, err
+			}
+			if !question.AdmissionReady {
+				return j, domain.ErrReconciliation
+			}
+			if decision == "retry" && question.PreparedAnswer != nil {
+				return j, domain.ErrTransition
+			}
+		}
+	}
 	if j.CancelRequested && decision != "reconcile_only" {
 		return j, domain.ErrTransition
 	}

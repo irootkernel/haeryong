@@ -48,19 +48,46 @@ func (t *memoryTx) EnqueueSearch(versionID string, extractorRevision int64) (str
 	if cur, exists := t.s.Search.Indexes[versionID]; exists && cur.JobID != "" {
 		return cur.JobID, nil
 	}
+	d, ok := t.s.Query.Documents[v.DocumentID]
+	if !ok {
+		return "", domain.ErrNotFound
+	}
+	p, ok := t.s.Query.Projects[d.ProjectID]
+	if !ok {
+		return "", domain.ErrNotFound
+	}
+	if d.Lifecycle == "trash" || d.Lifecycle == "purged" || p.Lifecycle == "trash" || p.Lifecycle == "purged" {
+		return "", nil
+	}
 	jobID := NewUUID()
-	scope, _ := json.Marshal(map[string]string{"version_id": versionID, "document_id": v.DocumentID})
-	if err := t.CreateJob(domain.Job{ID: jobID, Kind: "derived_index", Scope: scope}); err != nil {
+	captured := domain.SearchMaintenanceScope{
+		Actor:             "system",
+		LibraryID:         t.s.Auth.Library.ID,
+		ProjectID:         d.ProjectID,
+		DocumentID:        d.ID,
+		VersionID:         v.ID,
+		ContentSetID:      v.ContentSetID,
+		PayloadSHA:        v.PayloadSHA,
+		ManifestSHA:       v.ManifestSHA,
+		ExtractorRevision: extractorRevision,
+	}
+	scope, _ := json.Marshal(captured)
+	if err := t.CreateJob(domain.Job{ID: jobID, Kind: "derived_index", Scope: scope, ConfigRevision: t.s.Config.Current.Revision, Permissions: map[string]int64{d.ProjectID: p.PermissionsRevision}}); err != nil {
 		return "", err
 	}
+	old := t.s.Search.Indexes[versionID]
+	rev := old.Revision + 1
 	t.s.Search.Indexes[versionID] = domain.SearchIndex{
 		VersionID:         versionID,
 		State:             "pending",
 		JobID:             jobID,
 		ExtractorRevision: extractorRevision,
-		Revision:          1,
+		Revision:          rev,
 	}
 	t.s.Search.Generation++
+	if err := t.AppendEvent("version", versionID, "search.index_updated", rev, nil); err != nil {
+		return "", err
+	}
 	return jobID, nil
 }
 

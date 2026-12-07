@@ -62,7 +62,9 @@ func readyAuthoringManaged(f *authoringFixture) domain.DraftView {
 	path := f.view.AbsolutePath
 	Expect(json.Unmarshal(released.Body, &f.view)).To(Succeed())
 	f.view.AbsolutePath = path
-	skill, owned, e := skills.Materialize(GinkgoT().TempDir())
+	skillRoot, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	Expect(e).To(Succeed())
+	skill, owned, e := skills.Materialize(skillRoot)
 	Expect(e).To(Succeed())
 	gen := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: skill, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 	precondition := f.view.Precondition

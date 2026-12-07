@@ -65,7 +65,8 @@ func (t generationPipelineTx) RecordProviderTransport(id string, v domain.Provid
 	return nil
 }
 func pipelineDriver(store app.Store, bytes *foundation.Store, expected ...domain.GenerationReference) *codex.Driver {
-	root := GinkgoT().TempDir()
+	root, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	Expect(e).NotTo(HaveOccurred())
 	binary := filepath.Join(root, "controlled-generation-peer")
 	script := `#!/usr/bin/env python3
 import sys,json,os

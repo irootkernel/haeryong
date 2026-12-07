@@ -5,7 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-var _ = Describe("SC08 search foundation capability", Label("persistence"), func() {
+var _ = Describe("SC08 search foundation capability", Label("unit"), func() {
 	It("enables search with backend, CLI, three transports and Library UI delivery (reversal: Capabilities search flag)", func() {
 		f := newFixture(GinkgoT())
 		capabilities, err := f.queries.Capabilities(ctx, f.token)

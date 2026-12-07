@@ -208,7 +208,7 @@ func observeParkedAt(t GinkgoTInterface, f *observationFixture, key, stage strin
 	return response
 }
 
-var _ = Describe("observation receipts and planning", Label("persistence"), func() {
+var _ = Describe("observation receipts and planning", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L2: an identical completed key replays its stored 201 under current
@@ -301,7 +301,7 @@ var _ = Describe("observation receipts and planning", Label("persistence"), func
 	})
 })
 
-var _ = Describe("observation settlements", Label("persistence"), func() {
+var _ = Describe("observation settlements", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L3: a storage failure of the stage-2 target persist settles the
@@ -463,7 +463,7 @@ var _ = Describe("observation settlements", Label("persistence"), func() {
 	})
 })
 
-var _ = Describe("observation storage errors", Label("persistence"), func() {
+var _ = Describe("observation storage errors", Label("unit"), func() {
 	t := GinkgoT()
 
 	// W3b L8: before reservation a storage error propagates with no receipt;

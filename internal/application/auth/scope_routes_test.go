@@ -3,38 +3,25 @@ package auth
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = Describe("scoped route authorization for source operations", Label("persistence"), func() {
-	t := GinkgoT()
-	var store *foundation.Store
+var _ = Describe("scoped route authorization for source operations", Label("unit"), func() {
+	var store *storagetest.MemoryStore
 	var auth *Service
 	var token string
 	var project, version string
 
 	BeforeEach(func() {
-		selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
-		_, e := service.Initialize(selection)
-		Expect(e).NotTo(HaveOccurred())
-		w, e := service.OpenWriter(selection)
-		Expect(e).NotTo(HaveOccurred())
-		DeferCleanup(func() { w.Close() })
-		store = foundation.New(nil)
-		state, closeStore, e := store.Prepare(context.Background(), w.Profile)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(state.Ready).To(BeTrue())
-		DeferCleanup(func() { _ = closeStore() })
-		Expect(w.MarkStorageReady(nil)).To(Succeed())
+		store = storagetest.New()
 		auth = New(store)
 		pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
 		Expect(e).NotTo(HaveOccurred())

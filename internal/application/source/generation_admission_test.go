@@ -26,7 +26,9 @@ import (
 )
 
 func generationService(f *vFixture) *generation.Service {
-	path, owned, e := skills.Materialize(GinkgoT().TempDir())
+	root, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	Expect(e).NotTo(HaveOccurred())
+	path, owned, e := skills.Materialize(root)
 	Expect(e).NotTo(HaveOccurred())
 	return generation.New(f.store, f.auth, f.core, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 }
@@ -91,7 +93,7 @@ func (d *admittedDirectoryDriver) Reconcile(context.Context, domain.ProviderAtte
 	return work.ProviderOutcome{}, domain.ErrReconciliation
 }
 
-var _ = It("GGEN10 authenticated generation admission atomically hands exact captured source to the existing dispatcher and replays one job", Label("persistence"), func() {
+var _ = It("GGEN10 authenticated generation admission atomically hands exact captured source to the existing dispatcher and replays one job", Label("unit"), func() {
 	ctx := context.Background()
 	f, root, id := managedFixture("selected_snapshot")
 	Expect(os.WriteFile(filepath.Join(root, "readme.txt"), []byte("exact original source"), 0600)).To(Succeed())
@@ -199,7 +201,7 @@ func generationWorkflow(f *vFixture, versions ...string) (string, domain.Workflo
 	return token, p, expiry
 }
 
-var _ = It("GGEN11 accepted project-scoped workflow survives bearer expiry but binding or captured source-action revocation prevents dispatcher admission", Label("persistence"), func() {
+var _ = It("GGEN11 accepted project-scoped workflow survives bearer expiry but binding or captured source-action revocation prevents dispatcher admission", Label("unit"), func() {
 	for _, mode := range []string{"expiry", "binding-revoked", "source-action-revoked"} {
 		ctx := context.Background()
 		f, root, id := managedFixture("selected_snapshot")
@@ -240,7 +242,7 @@ var _ = It("GGEN11 accepted project-scoped workflow survives bearer expiry but b
 		Expect(j.State).To(Equal("completed"))
 	}
 })
-var _ = It("GGEN12 incomplete selected source retains the full failed capture and one paused non-dispatchable generation job", Label("persistence"), func() {
+var _ = It("GGEN12 incomplete selected source retains the full failed capture and one paused non-dispatchable generation job", Label("unit"), func() {
 	ctx := context.Background()
 	f, _, id := managedFixture("selected_snapshot")
 	core := generationService(f)
@@ -279,7 +281,7 @@ var _ = It("GGEN12 incomplete selected source retains the full failed capture an
 	Expect(e).NotTo(HaveOccurred())
 	Expect(replay).To(Equal(r))
 })
-var _ = It("GGEN13 source-free admission stays unverified and runtime skill paths and operation IDs cannot change semantic provider identity", Label("persistence"), func() {
+var _ = It("GGEN13 source-free admission stays unverified and runtime skill paths and operation IDs cannot change semantic provider identity", Label("unit"), func() {
 	ctx := context.Background()
 	f, _, _ := managedFixture("selected_snapshot")
 	core := generationService(f)

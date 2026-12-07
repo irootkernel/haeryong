@@ -19,7 +19,7 @@ import (
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("TestAcceptedScopedSealUsesCapturedAndCurrentAuthority", Label("persistence"), func() {
+var _ = It("TestAcceptedScopedSealUsesCapturedAndCurrentAuthority", Label("unit"), func() {
 	t := GinkgoT()
 
 	for _, change := range []string{"binding_deactivated", "action_restricted", "project_permissions_changed"} {

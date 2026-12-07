@@ -2,36 +2,24 @@ package auth_test
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-var _ = It("SC07 masks replay/live search events exactly like Check and keeps maintenance jobs owner-only", Label("persistence"), func() {
+var _ = It("SC07 masks replay/live search events exactly like Check and keeps maintenance jobs owner-only", Label("unit"), func() {
 	ctx := context.Background()
-	selection := service.Selection{Profile: "search-events", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	writer, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(writer.Close()).To(Succeed()) })
-	store := foundation.New(nil)
-	_, closeStore, err := store.Prepare(ctx, writer.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
 	id := func() string { v, e := service.NewID(); Expect(e).NotTo(HaveOccurred()); return v }
 	auth := appauth.New(store)
 	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "search events", "fixture")
@@ -152,17 +140,13 @@ var _ = It("SC07 masks replay/live search events exactly like Check and keeps ma
 			Expect(e).To(HaveOccurred())
 		}
 	}
-	db, err := sql.Open("sqlite", filepath.Join(selection.DataDir, "storage", "library.sqlite"))
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
 	for _, kind := range []string{"search.index_updated", "references.updated"} {
 		event.Kind = kind
 		event.Body = nil
 		if kind == "references.updated" {
 			event.Body = []byte(`{"target_id":"must-not-leak"}`)
 		}
-		_, err = db.Exec(`UPDATE events SET kind=?,body=? WHERE sequence=?`, kind, event.Body, event.Sequence)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(store.UpdateEvent(event.Sequence, kind, event.Body)).To(BeTrue())
 
 		for _, r := range readers {
 			visible, e := auth.FilterEvent(ctx, r.token, event)
@@ -205,8 +189,7 @@ var _ = It("SC07 masks replay/live search events exactly like Check and keeps ma
 	Expect(masked.ResourceID).To(BeEmpty())
 
 	for _, lifecycle := range []string{"archived", "trash", "purged"} {
-		_, err = db.Exec(`UPDATE documents SET lifecycle=? WHERE document_id=?`, lifecycle, doc)
-		Expect(err).NotTo(HaveOccurred())
+		Expect(store.SetDocumentLifecycle(doc, lifecycle)).To(BeTrue())
 		for _, r := range readers {
 			for _, kind := range []string{"search.index_updated", "references.updated"} {
 				event.Kind = kind

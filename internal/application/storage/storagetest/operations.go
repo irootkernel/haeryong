@@ -430,10 +430,6 @@ func (t *memoryTx) Job(id string) (domain.Job, error) {
 	return t.populateJob(j), nil
 }
 
-func (t *memoryTx) ScanRun(jobID string) (domain.ScanRun, error) {
-	return domain.ScanRun{}, domain.ErrNotFound
-}
-
 func (t *memoryTx) Jobs() ([]domain.Job, error) {
 	ids := make([]string, 0, len(t.s.Ops.Jobs))
 	for id := range t.s.Ops.Jobs {

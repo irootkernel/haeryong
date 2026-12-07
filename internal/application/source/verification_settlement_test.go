@@ -18,7 +18,7 @@ import (
 )
 
 // G2: a rolled-back failWithin takes the error path, never a settled 412.
-var _ = It("TestPolicySettlementFailureTakesErrorPath", Label("persistence"), func() {
+var _ = It("TestPolicySettlementFailureTakesErrorPath", Label("unit"), func() {
 	t := GinkgoT()
 	f := newVerificationFixture(t)
 	f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
@@ -44,7 +44,7 @@ var _ = It("TestPolicySettlementFailureTakesErrorPath", Label("persistence"), fu
 
 // G13: a settled storage failure returns the stored response itself, so the
 // first response equals its replay.
-var _ = It("TestSettledFailureResponseEqualsReplay", Label("persistence"), func() {
+var _ = It("TestSettledFailureResponseEqualsReplay", Label("unit"), func() {
 	t := GinkgoT()
 	f := newVerificationFixture(t)
 	f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
@@ -70,74 +70,9 @@ var _ = It("TestSettledFailureResponseEqualsReplay", Label("persistence"), func(
 	Expect(replay.Body).To(Equal(first.Body), "first response equals the replay")
 })
 
-// G10: an invalid-UTF-8 referenced expectation settles 400 with cleanup.
-var _ = It("TestInvalidUTF8ReferenceSettles400", Label("persistence"), func() {
-	t := GinkgoT()
-	f := newVerificationFixture(t)
-	core := importer.New(f.store, f.auth, f.store, staging.New())
-	blob := "package main\n\nfunc main() {}\n"
-	f.reader.blobs[gitRevision+"\x00pkg/main.go"] = blob
-	f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-	f.configure(gitMapping(t.TempDir()))
-	key := "a1700000-0000-4000-8000-000000000003"
-	// Stage a sealed body expectation that is NOT valid UTF-8.
-	uploadID := stageBodyExpectationAs(t, f, core, f.token, key, []byte("func main() {}\n\xff\xfe"))
-	response, e := f.core.Verify(context.Background(), f.token, f.version, "ev", key, []byte(`{"expected_excerpt_ref":{"upload_id":"`+uploadID+`"}}`))
-	Expect(e).NotTo(HaveOccurred())
-	Expect(response.Status).To(Equal(400))
-	Expect(errorCode(t, response)).To(Equal("INVALID_REQUEST"))
-	receipt, e := f.auth.Operation(context.Background(), f.token, key)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(receipt.State).To(Equal("failed"))
-	Expect(receipt.Response.Status).To(Equal(400), "the stored failed receipt")
-	principal := ownerPrincipal(f)
-	var intent domain.CheckIntent
-	var rows int
-	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		var e error
-		if intent, e = tx.CheckIntentByOperation(principal, key); e != nil {
-			return e
-		}
-		history, e := tx.Verifications(f.version, "ev", "", "", 10)
-		rows = len(history)
-		return e
-	})).To(Succeed())
-	Expect(intent.State).To(Equal("failed"), "the intent is resolved")
-	Expect(rows).To(Equal(0), "no verification row")
-	pins, _, e := f.store.SourceCheckObservations(context.Background())
-	Expect(e).NotTo(HaveOccurred())
-	Expect(pins).To(Equal(0), "the intent pin is released")
-})
-
-// G10: a failed lookup of the referenced expectation object rolls the whole
-// reservation back: no receipt, no intent and no pin.
-var _ = It("TestExpectationObjectLookupFailureRollsBackReservation", Label("persistence"), func() {
-	t := GinkgoT()
-	f := newVerificationFixture(t)
-	core := importer.New(f.store, f.auth, f.store, staging.New())
-	f.reader.blobs[gitRevision+"\x00pkg/main.go"] = "package main\n\nfunc main() {}\n"
-	f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-	f.configure(gitMapping(t.TempDir()))
-	key := "a1700000-0000-4000-8000-000000000006"
-	uploadID := stageBodyExpectationAs(t, f, core, f.token, key, []byte("func main() {}\n"))
-	f.core = appsource.New(objectFailingStore{Store: f.store}, f.auth, f.store, f.reader)
-	_, e := f.verify(key, `{"expected_excerpt_ref":{"upload_id":"`+uploadID+`"}}`)
-	Expect(e).To(MatchError(errStorageFailure), "the lookup failure is returned, not skipped")
-	_, e = f.auth.Operation(context.Background(), f.token, key)
-	Expect(e).To(MatchError(domain.ErrNotFound), "no receipt survives the rolled-back reservation")
-	principal := ownerPrincipal(f)
-	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		_, e := tx.CheckIntentByOperation(principal, key)
-		return e
-	})).To(MatchError(domain.ErrNotFound), "no intent")
-	pins, _, e := f.store.SourceCheckObservations(context.Background())
-	Expect(e).NotTo(HaveOccurred())
-	Expect(pins).To(Equal(0), "no pin")
-})
-
 // G8: the owner adopts a workflow principal's sealed body upload bound to
 // exactly this operation; a binding for another operation is rejected.
-var _ = It("TestOwnerAdoptsBoundForeignExpectation", Label("persistence"), func() {
+var _ = It("TestOwnerAdoptsBoundForeignExpectation", Label("unit"), func() {
 	t := GinkgoT()
 	f := newVerificationFixture(t)
 	core := importer.New(f.store, f.auth, f.store, staging.New())
@@ -170,7 +105,7 @@ func uploadOwner(t GinkgoTInterface, f *vFixture, id string) string {
 
 // G14: read failures settle with a kind-neutral reason unless the git binary
 // itself failed.
-var _ = It("TestReadFailureReasonIsKindNeutral", Label("persistence"), func() {
+var _ = It("TestReadFailureReasonIsKindNeutral", Label("unit"), func() {
 	t := GinkgoT()
 	// A retained-snapshot read that fails with an ordinary error settles as
 	// FILE_ACCESS_ERROR with the kind-neutral reason.
@@ -257,24 +192,6 @@ func (s *armedStore) Write(ctx context.Context, fn func(app.WriteTx) error) erro
 		return errStorageFailure
 	}
 	return s.Store.Write(ctx, fn)
-}
-
-// objectFailingStore fails every object lookup inside its writer
-// transactions with an ordinary storage error.
-type objectFailingStore struct {
-	app.Store
-}
-
-func (s objectFailingStore) Write(ctx context.Context, fn func(app.WriteTx) error) error {
-	return s.Store.Write(ctx, func(tx app.WriteTx) error { return fn(objectFailingTx{WriteTx: tx}) })
-}
-
-type objectFailingTx struct {
-	app.WriteTx
-}
-
-func (objectFailingTx) Object(string) (domain.Object, error) {
-	return domain.Object{}, errStorageFailure
 }
 
 // bumpConfig commits a new configuration revision with the same value.

@@ -7,11 +7,11 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 )
@@ -21,19 +21,9 @@ type sourceEventPaths struct{}
 
 func (sourceEventPaths) Canonical(path string, _ bool) (string, error) { return path, nil }
 
-var _ = It("delivers project source scope events after a committed plan while masking hidden targets", Label("persistence"), func() {
+var _ = It("delivers project source scope events after a committed plan while masking hidden targets", Label("unit"), func() {
 	ctx := context.Background()
-	selection := service.Selection{Profile: "events", DataDir: GinkgoT().TempDir() + "/library"}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	writer, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(writer.Close()).To(Succeed()) })
-	store := foundation.New(nil)
-	_, closeStore, err := store.Prepare(ctx, writer.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
 	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
 	auth := appauth.New(store)
 	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "event owner", "fixture")

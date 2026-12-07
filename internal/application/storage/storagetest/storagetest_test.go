@@ -312,3 +312,142 @@ var _ = It("deduplicates orphan/attempt counts and matches sqlite recoverLocalJo
 	})).To(Succeed())
 	Expect(store.Provider.ReconcileIntents["job-resume-rec\x00att-resume-unk"].State).To(Equal("executing"))
 })
+
+var _ = It("implements Verification, GenerationLinks, scans, assessments, and trigger clearing with SQLite parity", Label("unit"), func() {
+	store := storagetest.New()
+	ctx := context.Background()
+
+	Expect(store.Write(ctx, func(tx storage.WriteTx) error {
+		// Verification lookup by ID.
+		Expect(tx.PutVerification(domain.CitationVerification{
+			ID:          "ver-1",
+			VersionID:   "v-1",
+			PrincipalID: "owner-1",
+			OperationID: "op-1",
+		})).To(Succeed())
+		v, err := tx.Verification("ver-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(v.ID).To(Equal("ver-1"))
+		_, err = tx.Verification("missing-ver")
+		Expect(err).To(MatchError(domain.ErrNotFound))
+
+		// GenerationLinks cursor pagination and limit bounds.
+		store.Imports.GenerationLinks["gjob-1"] = domain.GenerationLink{JobID: "gjob-1", ScanJobID: "scan-1", DraftID: "draft-a"}
+		store.Imports.GenerationLinks["gjob-2"] = domain.GenerationLink{JobID: "gjob-2", ScanJobID: "scan-1", DraftID: "draft-b"}
+		store.Imports.GenerationLinks["gjob-3"] = domain.GenerationLink{JobID: "gjob-3", ScanJobID: "scan-2", DraftID: "draft-c"}
+		_, err = tx.GenerationLinks("scan-1", "", 0)
+		Expect(err).To(MatchError(domain.ErrInvalidTarget))
+		links, err := tx.GenerationLinks("scan-1", "", 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(links).To(HaveLen(1))
+		Expect(links[0].DraftID).To(Equal("draft-a"))
+		links, err = tx.GenerationLinks("scan-1", "draft-a", 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(links).To(HaveLen(1))
+		Expect(links[0].DraftID).To(Equal("draft-b"))
+
+		// ScanRun, ScanCapturedVersionByID, and MaintenanceIntentsByScan.
+		Expect(tx.CreateJob(domain.Job{ID: "scan-1", Kind: "scan", ConfigRevision: 1})).To(Succeed())
+		Expect(tx.CreateScanRun(domain.ScanRun{
+			JobID:       "scan-1",
+			PrincipalID: "owner-1",
+			AuthKind:    "owner",
+			ScopeHash:   "scope-1",
+			CapturedAt:  "2026-12-06T00:00:00Z",
+			UpdatedAt:   "2026-12-06T00:00:00Z",
+		}, []domain.ScanCapturedVersion{
+			{VersionOrdinal: 1, VersionID: "v-1", ProjectID: "p-1", DocumentID: "d-1", ContentSetID: "cs-1", CapturedAt: "2026-12-06T00:00:00Z"},
+		})).To(Succeed())
+		run, err := tx.ScanRun("scan-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(run.Stage).To(Equal("inventory"))
+		Expect(run.NextItemOrdinal).To(Equal(1))
+		cv, err := tx.ScanCapturedVersionByID("scan-1", "v-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cv.VersionOrdinal).To(Equal(1))
+		_, err = tx.ScanCapturedVersionByID("scan-1", "v-missing")
+		Expect(err).To(MatchError(domain.ErrNotFound))
+
+		store.Scans.MaintenanceIntents["mjob-2"] = domain.MaintenanceIntent{JobID: "mjob-2", ScanJobID: "scan-1", ItemID: "item-2"}
+		store.Scans.MaintenanceIntents["mjob-1"] = domain.MaintenanceIntent{JobID: "mjob-1", ScanJobID: "scan-1", ItemID: "item-1"}
+		intents, err := tx.MaintenanceIntentsByScan("scan-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(intents).To(HaveLen(2))
+		Expect(intents[0].JobID).To(Equal("mjob-1"))
+		Expect(intents[1].JobID).To(Equal("mjob-2"))
+
+		// PutAssessment, LatestAssessmentUnit, AssessmentsByVersion, MaintenanceAssessmentUnits, and ClearAssessmentTriggers.
+		scopeJSON := []byte(`{"kind":"version"}`)
+		Expect(tx.PutCoverageSet(domain.CoverageSet{
+			ID:          "cset-1",
+			VersionID:   "v-1",
+			TargetSetID: "ts-1",
+			ScopeJSON:   scopeJSON,
+			UnitKind:    "page",
+			CapturedAt:  "2026-12-06T00:00:01Z",
+			Origin:      "freshness:scan-1",
+		})).To(Succeed())
+		Expect(tx.PutRequiredUnit(domain.RequiredUnit{CoverageSetID: "cset-1", Kind: "page", PagePath: "a.html"})).To(Succeed())
+		Expect(tx.PutRequiredUnit(domain.RequiredUnit{CoverageSetID: "cset-1", Kind: "page", PagePath: "b.html"})).To(Succeed())
+		Expect(tx.PutReassessmentTrigger(domain.ReassessmentTrigger{
+			ID: "trig-page", VersionID: "v-1", TargetSetID: "ts-1", AnchorKind: "page", PagePath: "a.html", CreatedAt: "2026-12-06T00:00:02Z",
+		})).To(Succeed())
+		Expect(tx.PutReassessmentTrigger(domain.ReassessmentTrigger{
+			ID: "trig-ver", VersionID: "v-1", TargetSetID: "ts-1", AnchorKind: "version", CreatedAt: "2026-12-06T00:00:02Z",
+		})).To(Succeed())
+
+		// Partial assessment clears page trigger for a.html, NOT version trigger.
+		a1 := domain.Assessment{
+			ID: "asm-1", VersionID: "v-1", TargetSetID: "ts-1", CoverageSetID: "cset-1",
+			State: "partial", ScopeJSON: scopeJSON, EvidenceJSON: []byte(`{}`),
+			AssessedAt: "2026-12-06T00:00:03Z",
+		}
+		Expect(tx.PutAssessment(a1, []domain.AssessmentUnit{
+			{CoverageSetID: "cset-1", AssessmentID: "asm-1", TargetSetID: "ts-1", Kind: "page", PagePath: "a.html", Outcome: "assessed"},
+			{CoverageSetID: "cset-1", AssessmentID: "asm-1", TargetSetID: "ts-1", Kind: "page", PagePath: "b.html", Outcome: "not_checked", Reason: "budget_exceeded"},
+		})).To(Succeed())
+		Expect(tx.ClearAssessmentTriggers(a1)).To(Succeed())
+		rem, err := tx.TriggersByTargetSet("v-1", "ts-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rem).To(HaveLen(1))
+		Expect(rem[0].ID).To(Equal("trig-ver"))
+
+		// Second assessment completes b.html -> clears version trigger too.
+		a2 := domain.Assessment{
+			ID: "asm-2", VersionID: "v-1", TargetSetID: "ts-1", CoverageSetID: "cset-1",
+			State: "aligned", ScopeJSON: scopeJSON, EvidenceJSON: []byte(`{}`),
+			AssessedAt: "2026-12-06T00:00:04Z",
+		}
+		Expect(tx.PutAssessment(a2, []domain.AssessmentUnit{
+			{CoverageSetID: "cset-1", AssessmentID: "asm-2", TargetSetID: "ts-1", Kind: "page", PagePath: "a.html", Outcome: "assessed"},
+			{CoverageSetID: "cset-1", AssessmentID: "asm-2", TargetSetID: "ts-1", Kind: "page", PagePath: "b.html", Outcome: "assessed"},
+		})).To(Succeed())
+		Expect(tx.ClearAssessmentTriggers(a2)).To(Succeed())
+		rem, err = tx.TriggersByTargetSet("v-1", "ts-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rem).To(BeEmpty())
+
+		// AssessmentsByVersion cursor pagination by (AssessedAt, ID).
+		page1, err := tx.AssessmentsByVersion("v-1", "", "", 1)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page1).To(HaveLen(1))
+		Expect(page1[0].ID).To(Equal("asm-1"))
+		page2, err := tx.AssessmentsByVersion("v-1", page1[0].AssessedAt, page1[0].ID, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page2).To(HaveLen(1))
+		Expect(page2[0].ID).To(Equal("asm-2"))
+
+		// LatestAssessmentUnit picks newer asm-2 unit.
+		latest, ok, err := tx.LatestAssessmentUnit("v-1", "ts-1", domain.RequiredUnit{Kind: "page", PagePath: "b.html"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(latest.AssessmentID).To(Equal("asm-2"))
+		Expect(latest.Outcome).To(Equal("assessed"))
+
+		// MaintenanceAssessmentUnits filters by origin freshness:<scan>.
+		mUnits, err := tx.MaintenanceAssessmentUnits("scan-1", "v-1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mUnits).To(HaveLen(4))
+		return nil
+	})).To(Succeed())
+})

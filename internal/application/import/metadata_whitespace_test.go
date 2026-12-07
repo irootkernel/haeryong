@@ -91,7 +91,7 @@ func sealWhitespaceMetadata(f *fixture, operation, raw string) *importer.ObjectR
 	return &importer.ObjectRef{ID: upload, Hash: hash, Size: strconv.Itoa(len(raw)), MediaType: "application/json"}
 }
 
-var _ = Describe("Metadata JSON whitespace", Label("persistence"), func() {
+var _ = Describe("Metadata JSON whitespace", Label("unit"), func() {
 	for _, format := range []string{"compact", "two spaces", "tabs", "CRLF", "token spaces"} {
 		for _, delivery := range []string{"inline", "sealed object"} {
 			It("validates and publishes identical parsed and indexed values with "+format+" via "+delivery, func() {

@@ -19,6 +19,7 @@ type SourceMemory struct {
 	ObservationRuns      map[string]domain.ObservationRun
 	SourceObservations   map[string][]domain.SourceObservation // runID -> observations
 	ReassessmentTriggers []domain.ReassessmentTrigger
+	TriggerResolutions   map[string]string // triggerID -> assessmentID
 	SourceCaptures       map[string]domain.SourceCapture
 	SourceCaptureReads   map[string]domain.SourceCaptureRead
 	JobInputs            map[string]map[string]bool // jobID -> readID -> present
@@ -33,6 +34,7 @@ func newSourceMemory() SourceMemory {
 		CheckIntents:       map[string]domain.CheckIntent{},
 		ObservationRuns:    map[string]domain.ObservationRun{},
 		SourceObservations: map[string][]domain.SourceObservation{},
+		TriggerResolutions: map[string]string{},
 		SourceCaptures:     map[string]domain.SourceCapture{},
 		SourceCaptureReads: map[string]domain.SourceCaptureRead{},
 		JobInputs:          map[string]map[string]bool{},
@@ -48,6 +50,7 @@ func (m *SourceMemory) clone() SourceMemory {
 		ObservationRuns:      maps.Clone(m.ObservationRuns),
 		SourceObservations:   make(map[string][]domain.SourceObservation, len(m.SourceObservations)),
 		ReassessmentTriggers: append([]domain.ReassessmentTrigger(nil), m.ReassessmentTriggers...),
+		TriggerResolutions:   maps.Clone(m.TriggerResolutions),
 		SourceCaptures:       maps.Clone(m.SourceCaptures),
 		SourceCaptureReads:   maps.Clone(m.SourceCaptureReads),
 		JobInputs:            make(map[string]map[string]bool, len(m.JobInputs)),
@@ -159,6 +162,14 @@ func (t *memoryTx) CapturedRead(id string) (domain.CapturedRead, error) {
 func (t *memoryTx) PutVerification(v domain.CitationVerification) error {
 	t.s.Source.Verifications[v.ID] = v
 	return nil
+}
+
+func (t *memoryTx) Verification(id string) (domain.CitationVerification, error) {
+	v, ok := t.s.Source.Verifications[id]
+	if !ok {
+		return domain.CitationVerification{}, domain.ErrNotFound
+	}
+	return v, nil
 }
 
 func (t *memoryTx) PutCheckIntent(i domain.CheckIntent) error {
@@ -386,6 +397,10 @@ func (t *memoryTx) PutReassessmentTrigger(g domain.ReassessmentTrigger) error {
 
 func (t *memoryTx) PutCoverageSet(c domain.CoverageSet) error {
 	t.s.Query.CoverageSets[c.ID] = c
+	if _, exists := t.s.Query.CoverageSetOrder[c.ID]; !exists {
+		t.s.Query.NextCoverageRowID++
+		t.s.Query.CoverageSetOrder[c.ID] = t.s.Query.NextCoverageRowID
+	}
 	return nil
 }
 
@@ -488,7 +503,7 @@ func (t *memoryTx) ObservationsByOperation(principalID, operationID string) ([]d
 func (t *memoryTx) TriggersByTargetSet(versionID, targetSetID string) ([]domain.ReassessmentTrigger, error) {
 	out := []domain.ReassessmentTrigger{}
 	for _, g := range t.s.Source.ReassessmentTriggers {
-		if g.VersionID == versionID && g.TargetSetID == targetSetID {
+		if g.VersionID == versionID && g.TargetSetID == targetSetID && t.s.Source.TriggerResolutions[g.ID] == "" {
 			out = append(out, g)
 		}
 	}

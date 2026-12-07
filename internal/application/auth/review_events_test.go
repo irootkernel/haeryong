@@ -2,33 +2,21 @@ package auth_test
 
 import (
 	"context"
-	"database/sql"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
-var _ = It("C1 Review mixed event batches equal individual filtering for owner and scoped readers", Label("persistence"), func() {
+var _ = It("C1 Review mixed event batches equal individual filtering for owner and scoped readers", Label("unit"), func() {
 	ctx := context.Background()
-	selection := service.Selection{Profile: "review-events", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	writer, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(writer.Close()).To(Succeed()) })
-	store := foundation.New(nil)
-	_, closeStore, err := store.Prepare(ctx, writer.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
 	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
 	auth := appauth.New(store)
 	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "review events", "fixture")
@@ -62,11 +50,7 @@ var _ = It("C1 Review mixed event batches equal individual filtering for owner a
 		}
 		return nil
 	})).To(Succeed())
-	db, err := sql.Open("sqlite", filepath.Join(selection.DataDir, "storage", "library.sqlite"))
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(db.Close()).To(Succeed()) })
-	_, err = db.Exec(`UPDATE documents SET lifecycle='trash' WHERE document_id=?`, hiddenDoc)
-	Expect(err).NotTo(HaveOccurred())
+	Expect(store.SetDocumentLifecycle(hiddenDoc, "trash")).To(BeTrue())
 	scoped, err := sec.Secret()
 	Expect(err).NotTo(HaveOccurred())
 	principal := id()
@@ -125,19 +109,9 @@ var _ = It("C1 Review mixed event batches equal individual filtering for owner a
 	}
 })
 
-var _ = It("TestPassiveAuthenticateAndEventHeadDoNotTouchLastSeenAt", Label("persistence"), func() {
+var _ = It("TestPassiveAuthenticateAndEventHeadDoNotTouchLastSeenAt", Label("unit"), func() {
 	ctx := context.Background()
-	selection := service.Selection{Profile: "passive-auth", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	writer, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(writer.Close()).To(Succeed()) })
-	store := foundation.New(nil)
-	_, closeStore, err := store.Prepare(ctx, writer.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
 	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
 	auth := appauth.New(store)
 	now := time.Now().UTC().Truncate(time.Millisecond)

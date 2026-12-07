@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var _ = It("TestProductionScopedCredentialDraftWriteAndAcceptedWork", Label("persistence"), func() {
+var _ = It("TestProductionScopedCredentialDraftWriteAndAcceptedWork", Label("unit"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)

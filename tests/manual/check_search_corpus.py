@@ -249,10 +249,10 @@ def run(receipt):
             # Explicit manual-only exhaustive evidence uses the production import
             # service/worker over these same checked-in trees. No product hook.
             variant_receipt=work/'variants.json'
-            variant_command=['go','tool','ginkgo','--race','--no-color','--fail-on-empty','--fail-on-pending','--timeout=1000s','--label-filter=manual_sc19','--focus=SC19 real sample exhaustive variants','--output-dir='+str(work),'--json-report=variants.json','./internal/application/import']
+            variant_command=['go','tool','ginkgo','--race','--no-color','--fail-on-empty','--fail-on-pending','--timeout=1000s','--label-filter=manual_sc19','--focus=SC19 real sample exhaustive variants','--output-dir='+str(work),'--json-report=variants.json','./tests/integration/knowledge']
             with (work/'variants.log').open('w') as log:
                 variants=subprocess.run(variant_command,cwd=REPO,env=env,stdout=log,stderr=subprocess.STDOUT)
-            proof['variants']={'exit':variants.returncode,'label':'manual_sc19','canonical_layers':False,'report':str(variant_receipt),'spec_sha256':sha((REPO/'internal/application/import/search_corpus_test.go').read_bytes())}
+            proof['variants']={'exit':variants.returncode,'label':'manual_sc19','canonical_layers':False,'report':str(variant_receipt),'spec_sha256':sha((REPO/'tests/integration/knowledge/search_corpus_test.go').read_bytes())}
             if variants.returncode:proof['misses'].append({'id':'SC19-seeded-variants','report':str(variant_receipt)})
         for label,command in [
             ('chrome',['python3','-B','internal/adapters/http/auth/browser/check_search.py','--corpus','--browser-cli','/Users/draccoon/.nvm/versions/node/v26.7.0/bin/playwright-cli','--receipt',str(work/'chrome-corpus.json')]),

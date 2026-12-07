@@ -548,3 +548,28 @@ var _ = It("G4 classifies wrapped EDQUOT as resource_exhausted in job and index 
 		return e
 	})).To(Succeed())
 })
+
+var _ = It("commits search.index_updated into SQLite events outbox with exact version resource and empty body", Label("persistence"), func() {
+	_, p := profile(GinkgoT())
+	s := openStore(GinkgoT(), p, nil)
+	id, b := workerSeed(s)
+	Expect(driveSearch(s, search.NewWorker(s, b), id).State).To(Equal("completed"))
+	var events []domain.Event
+	Expect(s.Write(ctx, func(tx app.WriteTx) error {
+		var e error
+		events, e = tx.Events("", 0, 200)
+		return e
+	})).To(Succeed())
+	var matched []domain.Event
+	for _, ev := range events {
+		if ev.Kind == "search.index_updated" {
+			matched = append(matched, ev)
+		}
+	}
+	Expect(matched).NotTo(BeEmpty())
+	for _, ev := range matched {
+		Expect(ev.ResourceKind).To(Equal("version"))
+		Expect(ev.ResourceID).To(Equal("worker-version"))
+		Expect(ev.Body).To(BeEmpty())
+	}
+})

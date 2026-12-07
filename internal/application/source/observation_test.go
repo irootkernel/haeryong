@@ -2,23 +2,21 @@ package source_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"path"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
-	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/query"
-	"haeryong.local/haeryong/internal/application/service"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -36,66 +34,206 @@ func (c *observationClock) Now() time.Time {
 	return stamp
 }
 
-// obsRepo is one disposable synthetic Git repository under TMPDIR with real
-// hashes (fixtures.md rule).
-type obsRepo struct {
-	root string
+// fakeObsRepo is an in-memory synthetic repository for pure unit observation specs.
+// Real Git subprocess, unborn HEAD, loose-object loss, signal-kill and chmod
+// boundary tests live in tests/integration/application/source/.
+type fakeObsRepo struct {
+	mu      sync.RWMutex
+	root    string
+	seq     int
+	cur     string
+	commits map[string]map[string]string
+	broken  bool
 }
 
-func (r *obsRepo) git(t GinkgoTInterface, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = r.root
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
-	var out strings.Builder
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	ExpectWithOffset(1, cmd.Run()).To(Succeed(), "git %v: %s", args, out.String())
-	return strings.TrimSpace(out.String())
-}
-
-func newObsRepo(t GinkgoTInterface, files map[string]string) *obsRepo {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		Skip("git binary unavailable")
+func newFakeObsRepo(root string, files map[string]string) *fakeObsRepo {
+	r := &fakeObsRepo{
+		root:    root,
+		commits: map[string]map[string]string{},
 	}
-	repo := &obsRepo{root: t.TempDir()}
-	repo.git(t, "init", "--initial-branch=main")
-	repo.write(t, files)
-	repo.git(t, "add", "-A")
-	repo.git(t, "commit", "-m", "base")
-	return repo
+	r.commit(nil, files)
+	return r
 }
 
-func (r *obsRepo) write(t GinkgoTInterface, files map[string]string) {
-	t.Helper()
-	for path, content := range files {
-		ExpectWithOffset(1, os.MkdirAll(filepath.Dir(filepath.Join(r.root, path)), 0o755)).To(Succeed())
-		ExpectWithOffset(1, os.WriteFile(filepath.Join(r.root, path), []byte(content), 0o644)).To(Succeed())
+func (r *fakeObsRepo) commit(_ GinkgoTInterface, files map[string]string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	snap := make(map[string]string, len(files))
+	if prev, ok := r.commits[r.cur]; ok {
+		for k, v := range prev {
+			snap[k] = v
+		}
 	}
+	for k, v := range files {
+		snap[k] = v
+	}
+	keys := make([]string, 0, len(snap))
+	for k := range snap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s:%d:%s\x00", r.root, r.seq, r.cur)
+	for _, k := range keys {
+		_, _ = fmt.Fprintf(h, "%s=%s\x00", k, snap[k])
+	}
+	sha := hex.EncodeToString(h.Sum(nil))[:40]
+	r.commits[sha] = snap
+	r.cur = sha
+	return sha
 }
 
-func (r *obsRepo) commit(t GinkgoTInterface, files map[string]string) string {
-	t.Helper()
-	r.write(t, files)
-	r.git(t, "add", "-A")
-	r.git(t, "commit", "-m", "advance")
-	return r.head(t)
+func (r *fakeObsRepo) head(_ GinkgoTInterface) string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.cur
 }
 
-func (r *obsRepo) head(t GinkgoTInterface) string {
-	t.Helper()
-	return r.git(t, "rev-parse", "HEAD")
+func (r *fakeObsRepo) reset(_ GinkgoTInterface, revision string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cur = revision
 }
 
-func (r *obsRepo) reset(t GinkgoTInterface, revision string) {
-	t.Helper()
-	r.git(t, "reset", "--hard", revision)
+func (r *fakeObsRepo) breakRoot(_ GinkgoTInterface) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.broken = true
 }
 
-func (r *obsRepo) breakRoot(t GinkgoTInterface) {
-	t.Helper()
-	ExpectWithOffset(1, os.RemoveAll(r.root)).To(Succeed())
+// fakeObsReader implements appsource.Reader purely in memory over registered
+// fakeObsRepo instances, preserving exact typed error semantics.
+type fakeObsReader struct {
+	mu    sync.RWMutex
+	repos map[string]*fakeObsRepo
+}
+
+func newFakeObsReader(repos ...*fakeObsRepo) *fakeObsReader {
+	m := make(map[string]*fakeObsRepo, len(repos))
+	for _, r := range repos {
+		m[r.root] = r
+	}
+	return &fakeObsReader{repos: m}
+}
+
+func (rd *fakeObsReader) lookup(root string) (*fakeObsRepo, error) {
+	rd.mu.RLock()
+	repo := rd.repos[root]
+	rd.mu.RUnlock()
+	if repo == nil {
+		return nil, appsource.ErrInvalidRoot
+	}
+	repo.mu.RLock()
+	broken := repo.broken
+	repo.mu.RUnlock()
+	if broken {
+		return nil, appsource.ErrInvalidRoot
+	}
+	return repo, nil
+}
+
+func (rd *fakeObsReader) ResolveRevision(ctx context.Context, root, revision string) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	repo, err := rd.lookup(root)
+	if err != nil {
+		return err
+	}
+	repo.mu.RLock()
+	_, ok := repo.commits[revision]
+	repo.mu.RUnlock()
+	if !ok {
+		return appsource.ErrObjectMissing
+	}
+	return nil
+}
+
+func (rd *fakeObsReader) ResolveHead(ctx context.Context, root string) (string, error) {
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	repo, err := rd.lookup(root)
+	if err != nil {
+		return "", err
+	}
+	repo.mu.RLock()
+	cur := repo.cur
+	_, ok := repo.commits[cur]
+	repo.mu.RUnlock()
+	if !ok {
+		return "", appsource.ErrObjectMissing
+	}
+	return cur, nil
+}
+
+func (rd *fakeObsReader) ChangedPaths(ctx context.Context, root, base, tip string, cited []string) ([]string, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	repo, err := rd.lookup(root)
+	if err != nil {
+		return nil, appsource.ErrGitUnavailable
+	}
+	repo.mu.RLock()
+	defer repo.mu.RUnlock()
+	baseTree, okBase := repo.commits[base]
+	tipTree, okTip := repo.commits[tip]
+	if !okBase || !okTip {
+		return nil, appsource.ErrGitUnavailable
+	}
+	var filter map[string]bool
+	if len(cited) > 0 {
+		filter = make(map[string]bool, len(cited))
+		for _, p := range cited {
+			filter[p] = true
+		}
+	}
+	seen := map[string]struct{}{}
+	for p := range baseTree {
+		seen[p] = struct{}{}
+	}
+	for p := range tipTree {
+		seen[p] = struct{}{}
+	}
+	changed := []string{}
+	for p := range seen {
+		if filter != nil && !filter[p] {
+			continue
+		}
+		bv, bok := baseTree[p]
+		tv, tok := tipTree[p]
+		if bok != tok || bv != tv {
+			changed = append(changed, p)
+		}
+	}
+	sort.Strings(changed)
+	return changed, nil
+}
+
+func (rd *fakeObsReader) ReadBlob(ctx context.Context, root, revision, evidencePath string) (io.ReadCloser, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if evidencePath == "" || strings.Contains(evidencePath, "\x00") || path.IsAbs(evidencePath) || path.Clean(evidencePath) != evidencePath || evidencePath == "." || strings.HasPrefix(evidencePath, "../") || strings.Contains(evidencePath, "/../") {
+		return nil, appsource.ErrInvalidLocation
+	}
+	repo, err := rd.lookup(root)
+	if err != nil {
+		return nil, err
+	}
+	repo.mu.RLock()
+	tree, ok := repo.commits[revision]
+	var content string
+	if ok {
+		content, ok = tree[evidencePath]
+	}
+	repo.mu.RUnlock()
+	if !ok {
+		return nil, appsource.ErrObjectMissing
+	}
+	return io.NopCloser(strings.NewReader(content)), nil
 }
 
 const (
@@ -104,12 +242,12 @@ const (
 )
 
 // observationFixture reuses the verification fixture's store/auth/token with
-// the real git reader, a stepping clock and the query/configuration composers.
+// an in-memory git reader, a stepping clock and the query/configuration composers.
 type observationFixture struct {
 	vFixture
 	clock    *observationClock
-	repoA    *obsRepo
-	repoB    *obsRepo
+	repoA    *fakeObsRepo
+	repoB    *fakeObsRepo
 	baseA    string
 	baseB    string
 	queries  *query.Service
@@ -166,11 +304,11 @@ func newObservationBase(t GinkgoTInterface, mode string, base vFixture, options 
 	if mode == "" {
 		mode = "pinned"
 	}
-	f.repoA = newObsRepo(t, map[string]string{"a.txt": "alpha\n"})
-	f.repoB = newObsRepo(t, map[string]string{"b.txt": "beta\n"})
+	f.repoA = newFakeObsRepo("/virtual/obs-repo-a", map[string]string{"a.txt": "alpha\n"})
+	f.repoB = newFakeObsRepo("/virtual/obs-repo-b", map[string]string{"b.txt": "beta\n"})
 	f.baseA, f.baseB = f.repoA.head(t), f.repoB.head(t)
 	f.clock = &observationClock{now: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC), step: 10 * time.Millisecond}
-	f.core = appsource.New(f.store, f.auth, f.store, gitreader.New())
+	f.core = appsource.New(f.store, f.auth, f.store, newFakeObsReader(f.repoA, f.repoB))
 	f.core.Now = f.clock.Now
 	f.queries = query.New(f.store, f.auth, f.store)
 	f.statuses = appconfig.New(f.store, f.auth, nil)
@@ -333,7 +471,7 @@ func mapString(value any) string {
 	return text
 }
 
-var _ = Describe("observation runs", Label("persistence"), func() {
+var _ = Describe("observation runs", Label("unit"), func() {
 	t := GinkgoT()
 
 	// X15/F06: a direct cited-path change sets target-scoped
@@ -462,95 +600,6 @@ var _ = Describe("observation runs", Label("persistence"), func() {
 			Expect(item["last_observation_reason"]).To(Equal("missing_source"))
 			Expect(item["last_observed_revision"]).To(BeNil(), "no source was captured")
 			Expect(item["last_observed_at"]).NotTo(BeNil())
-		}
-	})
-
-	// IC1: absent current commits are source facts, just like absent checkouts.
-	DescribeTable("records missing HEAD commits with per-source coverage and receipts", func(unborn bool) {
-		f := newObservationFixture(t, "current")
-		if unborn {
-			f.repoB.git(t, "symbolic-ref", "HEAD", "refs/heads/unborn")
-		} else {
-			head := f.repoB.commit(t, map[string]string{"b.txt": "advanced\n"})
-			Expect(os.Remove(filepath.Join(f.repoB.root, ".git", "objects", head[:2], head[2:]))).To(Succeed())
-		}
-		key := "31000000-0000-4000-8000-000000000081"
-		response, e := f.observe(key, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(response.Status).To(Equal(201))
-		run := outcome(t, response)
-		missing := sourceRow(run, "git-2")
-		Expect(missing["availability"]).To(Equal("unavailable"))
-		Expect(missing["classification"]).To(Equal("unavailable"))
-		Expect(missing["reason"]).To(Equal("missing_source"))
-		Expect(sourceRow(run, "git-1")["availability"]).To(Equal("available"))
-		state := readObservationState(t, f, key)
-		Expect(state.rows).To(Equal(2))
-		Expect(state.runExists).To(BeTrue())
-		Expect(state.receipt).To(Equal("completed"))
-		Expect(state.intent).To(Equal("completed"))
-		replay, e := f.observe(key, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(replay.Status).To(Equal(response.Status))
-		Expect(replay.Body).To(Equal(response.Body))
-		applicable := f.applicable(t, query.AssessmentQuery{})
-		Expect(applicable["status"]).To(Equal("unable_to_verify"))
-		setID := mapString(applicable["coverage"].(map[string]any)["coverage_set_id"])
-		Expect(setID).NotTo(BeEmpty())
-		reasons := map[string]string{}
-		for _, unit := range f.coverage(t, setID, "") {
-			reasons[mapString(unit["page_path"])] = mapString(unit["reason"])
-		}
-		Expect(reasons).To(Equal(map[string]string{"pages/first.html": "", "pages/second.html": "missing_source"}))
-		source := f.sourcesByID(t)["git-2"]
-		Expect(source["last_availability"]).To(Equal("unavailable"))
-		Expect(source["last_observation_reason"]).To(Equal("missing_source"))
-		Expect(source["last_observed_revision"]).To(BeNil())
-		Expect(source["last_observed_at"]).NotTo(BeNil())
-	},
-		Entry("unborn HEAD", true),
-		Entry("missing HEAD object with the declared base still present", false),
-	)
-
-	It("settles an actual HEAD execution failure without recording source facts", func() {
-		f := newObservationFixture(t, "current")
-		f.core.Reader = &gitreader.Reader{Binary: filepath.Join(f.repoA.root, "absent-git")}
-		key := "31000000-0000-4000-8000-000000000082"
-		response, e := f.observe(key, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(response.Status).To(Equal(503))
-		Expect(errorCode(t, response)).To(Equal("FILE_ACCESS_ERROR"))
-		Expect(errorReason(t, response)).To(Equal("git_unavailable"))
-		state := readObservationState(t, f, key)
-		Expect(state.rows).To(Equal(0))
-		Expect(state.receipt).To(Equal("failed"))
-		Expect(state.intent).To(Equal("failed"))
-		for _, source := range f.sourcesByID(t) {
-			Expect(source["last_availability"]).To(BeNil())
-		}
-	})
-
-	It("settles signalled git as infrastructure failure without recording a run or source state", func() {
-		f := newObservationFixture(t, "current")
-		binary := filepath.Join(t.TempDir(), "signalled-git")
-		Expect(os.WriteFile(binary, []byte("#!/bin/sh\nkill -KILL \"$$\"\n"), 0o700)).To(Succeed())
-		f.core.Reader = &gitreader.Reader{Binary: binary}
-		key := "31000000-0000-4000-8000-000000000083"
-		response, e := f.observe(key, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(response.Status).To(Equal(503))
-		Expect(errorCode(t, response)).To(Equal("FILE_ACCESS_ERROR"))
-		Expect(errorReason(t, response)).To(Equal("git_unavailable"))
-		state := readObservationState(t, f, key)
-		Expect(state.rows).To(Equal(0))
-		Expect(state.runExists).To(BeFalse())
-		Expect(state.receipt).To(Equal("failed"))
-		Expect(state.intent).To(Equal("failed"))
-		for _, source := range f.sourcesByID(t) {
-			Expect(source["last_availability"]).To(BeNil())
-			Expect(source["last_observation_reason"]).To(BeNil())
-			Expect(source["last_observed_revision"]).To(BeNil())
-			Expect(source["last_observed_at"]).To(BeNil())
 		}
 	})
 
@@ -738,38 +787,6 @@ var _ = Describe("observation runs", Label("persistence"), func() {
 		Expect(captures).To(BeEmpty(), "no run fabricates a target set")
 	})
 
-	// Restart stability: triggers, coverage sets, captured_at and target
-	// identity survive a close/reopen; a later observation never rewrites
-	// the earlier capture.
-	It("keeps captures and triggers stable across restart", func() {
-		f := newObservationReopenFixture(t, "current")
-		f.repoA.commit(t, map[string]string{"a.txt": "alpha changed\n"})
-		first, e := f.observe("31000000-0000-4000-8000-00000000000b", "")
-		Expect(e).NotTo(HaveOccurred())
-		run1 := outcome(t, first)
-		target1, captured1, set1 := mapString(run1["target_set_id"]), mapString(run1["captured_at"]), mapString(run1["coverage_set_id"])
-		units := f.coverage(t, set1, "")
-		triggers := f.triggers(t, target1)
-		// W3b L13: close and reopen the profile like a daemon restart.
-		f.restartObservation(t)
-		applicable := f.applicable(t, query.AssessmentQuery{})
-		Expect(applicable["target_set_id"]).To(Equal(target1))
-		Expect(applicable["captured_at"]).To(Equal(captured1))
-		Expect(applicable["reassessment_required"]).To(BeTrue())
-		Expect(applicable["coverage"].(map[string]any)["coverage_set_id"]).To(Equal(set1))
-		Expect(f.coverage(t, set1, "")).To(Equal(units), "the captured units survive the restart")
-		Expect(f.triggers(t, target1)).To(Equal(triggers), "the trigger rows survive the restart")
-		// A later unchanged observation supersedes selection without
-		// rewriting the earlier capture.
-		f.repoA.reset(t, f.baseA)
-		second, e := f.observe("31000000-0000-4000-8000-00000000000c", "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(mapString(outcome(t, second)["target_set_id"])).NotTo(Equal(target1))
-		explicit := f.applicable(t, query.AssessmentQuery{TargetSetID: target1})
-		Expect(explicit["captured_at"]).To(Equal(captured1), "the earlier capture is immutable")
-		Expect(explicit["reassessment_required"]).To(BeTrue())
-	})
-
 	// Receipts: an identical replay returns the stored 201 byte-for-byte; a
 	// concurrent identical request receives the stable 202 envelope.
 	It("replays receipts and answers concurrent identical requests with 202", func() {
@@ -902,8 +919,8 @@ var _ = Describe("observation runs", Label("persistence"), func() {
 	})
 })
 
-// parkingReader parks one stage of the reader port so a crash underneath the
-// observation protocol is reproducible.
+// parkingReader parks one stage of the reader port so concurrent or in-flight
+// observation behaviors are reproducible without real SQLite reopen.
 type parkingReader struct {
 	inner appsource.Reader
 	at    string
@@ -939,153 +956,3 @@ func (p *parkingReader) ChangedPaths(ctx context.Context, root, base, tip string
 func (p *parkingReader) ReadBlob(ctx context.Context, root, revision, path string) (io.ReadCloser, error) {
 	return p.inner.ReadBlob(ctx, root, revision, path)
 }
-
-// crashObservationDuring runs one observation until its reader parks, closes
-// the store underneath it like a process crash and joins the crashed run.
-func crashObservationDuring(f *observationReopenFixture, key string, parked <-chan struct{}, release chan<- struct{}) {
-	GinkgoHelper()
-	done := make(chan struct{})
-	go func() {
-		defer GinkgoRecover()
-		defer close(done)
-		_, _ = f.core.Observe(context.Background(), f.token, f.version, key, []byte(`{}`))
-	}()
-	<-parked
-	Expect(f.closeStore()).To(Succeed())
-	close(release)
-	<-done
-}
-
-// observationReopenFixture rebuilds the observation fixture over one profile
-// so the store can be closed and reopened (real restart sweeps, S11).
-type observationReopenFixture struct {
-	observationFixture
-	selection  service.Selection
-	closeStore func() error
-}
-
-func newObservationReopenFixture(t GinkgoTInterface, mode string) *observationReopenFixture {
-	GinkgoHelper()
-	rf := newReopenFixture(t)
-	f := newObservationBase(t, mode, rf.vFixture)
-	return &observationReopenFixture{observationFixture: *f, selection: rf.selection, closeStore: rf.closeStore}
-}
-
-// restartObservation closes and reopens the profile and runs the startup
-// sweep like the daemon wiring (S11 pattern).
-func (f *observationReopenFixture) restartObservation(t GinkgoTInterface) {
-	t.Helper()
-	Expect(f.closeStore()).To(Succeed())
-	profile, e := service.Load(f.selection)
-	Expect(e).NotTo(HaveOccurred())
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(state.Ready).To(BeTrue())
-	f.closeStore = closeStore
-	DeferCleanup(func() { _ = closeStore() })
-	f.store = store
-	f.auth = appauth.New(store)
-	f.core = appsource.New(store, f.auth, store, gitreader.New())
-	f.core.Now = f.clock.Now
-	f.queries = query.New(store, f.auth, store)
-	f.statuses = appconfig.New(store, f.auth, nil)
-	Expect(f.core.Recover(context.Background())).To(Succeed())
-}
-
-var _ = Describe("observation restart sweeps", Label("persistence"), func() {
-	t := GinkgoT()
-
-	// A crash between reservation and the target persist leaves no run row;
-	// the sweep settles the receipt deterministically.
-	It("settles a crash after reservation with no run row", func() {
-		f := newObservationReopenFixture(t, "current")
-		f.repoA.commit(t, map[string]string{"a.txt": "alpha changed\n"})
-		key := "32000000-0000-4000-8000-000000000001"
-		parked, release := make(chan struct{}), make(chan struct{})
-		original := f.core.Reader
-		f.core.Reader = &parkingReader{inner: original, at: "resolve", park: func() { close(parked); <-release }}
-		crashObservationDuring(f, key, parked, release)
-		f.restartObservation(t)
-		receipt, e := f.auth.Operation(context.Background(), f.token, key)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(receipt.State).To(Equal("failed"))
-		Expect(string(receipt.Response.Body)).To(ContainSubstring("interrupted_before_commit"))
-		owner := ownerPrincipal(&f.vFixture)
-		var runExists bool
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			_, exists, e := tx.ObservationRunForOperation(owner, key)
-			runExists = exists
-			return e
-		})).To(Succeed())
-		Expect(runExists).To(BeFalse(), "no run row was persisted yet")
-	})
-
-	// A crash between the target persist and the commit leaves a dangling
-	// run row and capture; the sweep fails the receipt and the dangling
-	// capture is never a selection candidate (r4.1 rule 4).
-	It("excludes a dangling stage-2 capture from selection after a crash", func() {
-		f := newObservationReopenFixture(t, "current")
-		f.repoA.commit(t, map[string]string{"a.txt": "alpha changed\n"})
-		key := "32000000-0000-4000-8000-000000000002"
-		parked, release := make(chan struct{}), make(chan struct{})
-		original := f.core.Reader
-		f.core.Reader = &parkingReader{inner: original, at: "diff", park: func() { close(parked); <-release }}
-		crashObservationDuring(f, key, parked, release)
-		f.restartObservation(t)
-		receipt, e := f.auth.Operation(context.Background(), f.token, key)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(receipt.State).To(Equal("failed"))
-		Expect(string(receipt.Response.Body)).To(ContainSubstring("interrupted_before_commit"))
-		owner := ownerPrincipal(&f.vFixture)
-		var run domain.ObservationRun
-		var runExists bool
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			var e error
-			run, runExists, e = tx.ObservationRunForOperation(owner, key)
-			return e
-		})).To(Succeed())
-		Expect(runExists).To(BeTrue(), "the stage-2 run row stays (never deleted)")
-		Expect(run.Committed).To(BeFalse(), "no per-source rows ever committed")
-		var targets int
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			_, e := tx.TargetSetByID(run.TargetSetID)
-			if e == nil {
-				targets = 1
-			}
-			return nil
-		})).To(Succeed())
-		Expect(targets).To(Equal(1), "the dangling reservation capture stays (r4.1 rule 4)")
-		applicable := f.applicable(t, query.AssessmentQuery{})
-		Expect(applicable["target_set_id"]).To(BeNil(), "the dangling capture never composes a summary")
-		Expect(applicable["status"]).To(Equal("not_assessed"))
-	})
-
-	// A crash between the commit and the intent resolution recomposes the
-	// recorded 201 from the durable rows.
-	It("completes a committed observation from its rows after restart", func() {
-		f := newObservationReopenFixture(t, "current")
-		f.repoA.commit(t, map[string]string{"a.txt": "alpha changed\n"})
-		key := "32000000-0000-4000-8000-000000000003"
-		response, e := f.observe(key, "")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(response.Status).To(Equal(201))
-		owner := ownerPrincipal(&f.vFixture)
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			return tx.TestReopenIntent(key, owner)
-		})).To(Succeed())
-		f.restartObservation(t)
-		receipt, e := f.auth.Operation(context.Background(), f.token, key)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(receipt.State).To(Equal("completed"))
-		Expect(receipt.Response.Status).To(Equal(201))
-		var intent domain.CheckIntent
-		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-			var e error
-			intent, e = tx.CheckIntentByOperation(owner, key)
-			return e
-		})).To(Succeed())
-		Expect(intent.State).To(Equal("completed"), "the sweep resolves the reopened intent from the terminal receipt")
-		Expect(receipt.Response.Body).To(Equal(response.Body), "the terminal receipt keeps the original 201")
-	})
-})

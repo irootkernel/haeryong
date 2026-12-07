@@ -24,6 +24,7 @@ type MemoryStore struct {
 	Provider  ProviderMemory
 	Questions QuestionMemory
 	Search    SearchMemory
+	Scans     ScanMemory
 }
 
 // New constructs a ready-to-use MemoryStore initialized with a default library,
@@ -41,6 +42,7 @@ func New() *MemoryStore {
 		Provider:  newProviderMemory(),
 		Questions: newQuestionMemory(),
 		Search:    newSearchMemory(),
+		Scans:     newScanMemory(),
 	}
 	s.MemoryBytes = NewMemoryBytes(s)
 	// Seed the default Unfiled project to match production initialization.
@@ -67,6 +69,7 @@ type storeSnapshot struct {
 	provider  ProviderMemory
 	questions QuestionMemory
 	search    SearchMemory
+	scans     ScanMemory
 }
 
 func (s *MemoryStore) snapshot() storeSnapshot {
@@ -82,6 +85,7 @@ func (s *MemoryStore) snapshot() storeSnapshot {
 		provider:  s.Provider.clone(),
 		questions: s.Questions.clone(),
 		search:    s.Search.clone(),
+		scans:     s.Scans.clone(),
 	}
 }
 
@@ -97,6 +101,7 @@ func (s *MemoryStore) restore(snap storeSnapshot) {
 	s.Provider = snap.provider
 	s.Questions = snap.questions
 	s.Search = snap.search
+	s.Scans = snap.scans
 }
 
 // Write executes fn under the store mutex with atomic rollback if fn returns an error or panics.
@@ -146,6 +151,27 @@ func (s *MemoryStore) PinCount() int {
 	s.BaseStore.Lock()
 	defer s.BaseStore.Unlock()
 	return len(s.Ops.Pins)
+}
+
+// SourceCheckObservations returns active check_intent pin and verification reference counts,
+// matching sqlite.Store.SourceCheckObservations.
+func (s *MemoryStore) SourceCheckObservations(ctx context.Context) (pins, references int, err error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
+	s.BaseStore.Lock()
+	defer s.BaseStore.Unlock()
+	for _, p := range s.Ops.Pins {
+		if p.Kind == "check_intent" {
+			pins++
+		}
+	}
+	for _, r := range s.Ops.ObjectRefs {
+		if r.Kind == "verification" {
+			references++
+		}
+	}
+	return pins, references, nil
 }
 
 func (s *MemoryStore) ReferencedObjects(ctx context.Context, after string, limit int) ([]domain.Object, error) {
@@ -383,6 +409,20 @@ func (s *MemoryStore) DeleteEvent(seq int64) {
 		}
 	}
 	s.Ops.Events = filtered
+}
+
+// UpdateEvent updates an event's kind and body in place by sequence number.
+func (s *MemoryStore) UpdateEvent(seq int64, kind string, body []byte) bool {
+	s.BaseStore.Lock()
+	defer s.BaseStore.Unlock()
+	for i := range s.Ops.Events {
+		if s.Ops.Events[i].Sequence == seq {
+			s.Ops.Events[i].Kind = kind
+			s.Ops.Events[i].Body = append([]byte(nil), body...)
+			return true
+		}
+	}
+	return false
 }
 
 // AppendEventsAtomic appends events and optionally drops the first appended event
