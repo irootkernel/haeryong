@@ -4,19 +4,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	sec "haeryong.local/haeryong/internal/security/session"
-	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
 	auth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -25,16 +20,14 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
+	sec "haeryong.local/haeryong/internal/security/session"
 )
 
-// These three composition checks share one tiny synthetic library. Exhaustive
-// search/reference matrices and real-source readers retain their existing owners.
+// Pure in-memory multi-component composition (auth + importer + maintenance
+// search/reference workers + query + source verification) over storagetest.
 type world struct {
 	ctx                                 context.Context
-	selection                           service.Selection
-	writer                              *service.LockedProfile
-	store                               *foundation.Store
-	closeDB                             func() error
+	store                               *knowledgeStore
 	auth                                *auth.Service
 	imports                             *importer.Service
 	query                               *query.Service
@@ -48,37 +41,18 @@ func field(r domain.Response, k string) string {
 	Expect(json.Unmarshal(r.Body, &v)).To(Succeed())
 	return v[k].(string)
 }
-func (w *world) close() {
-	if w.closeDB != nil {
-		Expect(w.closeDB()).To(Succeed())
-		w.closeDB = nil
-	}
-	if w.writer != nil {
-		Expect(w.writer.Close()).To(Succeed())
-		w.writer = nil
-	}
-}
+
 func (w *world) open() {
-	var e error
-	w.writer, e = service.OpenWriter(w.selection)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(w.writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	w.store = foundation.New(nil)
-	_, w.closeDB, e = w.store.Prepare(w.ctx, w.writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(w.writer.MarkStorageReady(nil)).To(Succeed())
 	w.auth = auth.New(w.store)
 	w.imports = importer.New(w.store, w.auth, w.store, staging.New())
 	w.query = query.New(w.store, w.auth, w.store)
 }
-func (w *world) sql(fn func(*sql.DB)) {
-	w.close()
-	db, e := sql.Open("sqlite", filepath.Join(w.selection.DataDir, "storage/library.sqlite"))
-	Expect(e).NotTo(HaveOccurred())
-	fn(db)
-	Expect(db.Close()).To(Succeed())
+
+func (w *world) reopen() {
+	w.store.SimulateRestart()
 	w.open()
 }
+
 func (w *world) publish(project, body string, metadata map[string]any) string {
 	target, _ := json.Marshal(map[string]any{"project_id": project, "document_id": nil})
 	created, e := w.imports.Create(w.ctx, w.token, id(), importer.CreateRequest{Purpose: "result", InputMode: "directory", SelectionName: "knowledge", Target: target})
@@ -114,8 +88,10 @@ func (w *world) publish(project, body string, metadata map[string]any) string {
 	w.drain()
 	return version
 }
+
 func (w *world) drain() {
 	router := work.NewMaintenance(w.store, w.store)
+	router.Search.NewSpool = newMemSpool
 	for turn := 0; turn < 300; turn++ {
 		var jobs []domain.Job
 		Expect(w.store.Write(w.ctx, func(tx app.WriteTx) error { var e error; jobs, e = tx.WorkJobs(32); return e })).To(Succeed())
@@ -159,11 +135,13 @@ func (w *world) sourceOnly() string {
 	})).To(Succeed())
 	return token
 }
+
 func (w *world) resolve(reference string) query.ReferenceView {
 	v, e := w.query.ResolveReference(w.ctx, w.token, w.referring, reference, query.ReferenceOptions{})
 	Expect(e).NotTo(HaveOccurred())
 	return v
 }
+
 func (w *world) graph() query.BacklinkPage {
 	v, e := w.query.Backlinks(w.ctx, w.token, w.target, query.BacklinkOptions{})
 	Expect(e).NotTo(HaveOccurred())
@@ -173,11 +151,8 @@ func (w *world) graph() query.BacklinkPage {
 var _ = Describe("T6 two-project composition", Ordered, Label("integration"), func() {
 	var w *world
 	BeforeAll(func() {
-		w = &world{ctx: context.Background(), selection: service.Selection{Profile: "knowledge", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}}
-		_, e := service.Initialize(w.selection)
-		Expect(e).NotTo(HaveOccurred())
+		w = &world{ctx: context.Background(), store: newKnowledgeStore()}
 		w.open()
-		DeferCleanup(w.close)
 		pair, e := w.auth.CreatePairing(w.ctx, "http://127.0.0.1:9270", "knowledge owner", "test")
 		Expect(e).NotTo(HaveOccurred())
 		_, e = w.auth.BootstrapDecide(w.ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id(), Action: "approve"})
@@ -200,6 +175,7 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 		w.targetDoc = target.DocumentID
 		w.referring = w.publish(projects[1], "<p id='origin'><a data-haeryong-reference='pin'>prior answer</a></p>", map[string]any{"references": []any{map[string]any{"id": "pin", "label": "private target label", "document_id": w.targetDoc, "version_id": w.target, "page_path": "page.html", "region_id": "answer", "from": map[string]any{"page_path": "page.html", "region_id": "origin"}}, map[string]any{"id": "missing-anchor", "document_id": w.targetDoc, "version_id": w.target, "page_path": "page.html", "region_id": "missing"}, map[string]any{"id": "unknown", "document_id": id(), "version_id": id(), "page_path": "page.html", "region_id": nil}}})
 	})
+
 	It("T-004-06-01 reopens imported search, exact pins and separate verification history", func() {
 		before := w.resolve("pin")
 		Expect(before.Resolution).To(Equal("resolved"))
@@ -210,7 +186,7 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 		Expect(e).NotTo(HaveOccurred())
 		Expect(page.Items).NotTo(BeEmpty())
 		Expect(page.Items[0].VersionID).To(Equal(w.target))
-		verify := source.New(w.store, w.auth, w.store, gitreader.New())
+		verify := source.New(w.store, w.auth, w.store, nil)
 		key := id()
 		r, e := verify.Verify(w.ctx, w.token, w.target, "citation", key, []byte(`{}`))
 		Expect(e).NotTo(HaveOccurred())
@@ -220,8 +196,7 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 		Expect(check["outcome"]).To(Equal("unavailable"))
 		version, e := w.store.Version(w.ctx, w.target)
 		Expect(e).NotTo(HaveOccurred())
-		w.close()
-		w.open()
+		w.reopen()
 		Expect(w.resolve("pin")).To(Equal(before))
 		after, e := w.store.Version(w.ctx, w.target)
 		Expect(e).NotTo(HaveOccurred())
@@ -232,15 +207,24 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 		for _, key := range []string{"verification_id", "outcome", "checked_at"} {
 			Expect(history.Items[0][key]).To(Equal(check[key]))
 		}
-		replay, e := source.New(w.store, w.auth, w.store, gitreader.New()).Verify(w.ctx, w.token, w.target, "citation", key, []byte(`{}`))
+		replay, e := source.New(w.store, w.auth, w.store, nil).Verify(w.ctx, w.token, w.target, "citation", key, []byte(`{}`))
 		Expect(e).NotTo(HaveOccurred())
 		Expect(replay).To(Equal(r))
 	})
-	It("T-004-06-02 rebuilds derived references without changing authored inputs", func() {
+
+	It("T-004-06-02 detects derived reference index drift and rebuilds without changing authored inputs", func() {
 		before := w.resolve("pin")
 		graph := w.graph()
 		version, e := w.store.Version(w.ctx, w.referring)
 		Expect(e).NotTo(HaveOccurred())
+		// Inject derived reverse-index drift on the target version without altering authored edges.
+		w.store.kmu.Lock()
+		w.store.indexedEdges = map[string]bool{}
+		w.store.kmu.Unlock()
+		drifted, e := w.query.ValidateVersionIndexes(w.ctx, w.token, w.target, "references")
+		Expect(e).NotTo(HaveOccurred())
+		Expect(drifted.State).To(Equal("inconsistent"), "expected ValidateVersionIndexes to catch missing derived index entry")
+		Expect(drifted.Counts.Missing).To(Equal("1"))
 		key := id()
 		r, e := w.query.RebuildVersionIndexes(w.ctx, w.token, w.referring, key, "references")
 		Expect(e).NotTo(HaveOccurred())
@@ -251,13 +235,14 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 		after, e := w.store.Version(w.ctx, w.referring)
 		Expect(e).NotTo(HaveOccurred())
 		Expect(after).To(Equal(version))
-		validation, e := w.query.ValidateVersionIndexes(w.ctx, w.token, w.referring, "references")
+		validation, e := w.query.ValidateVersionIndexes(w.ctx, w.token, w.target, "references")
 		Expect(e).NotTo(HaveOccurred())
-		Expect(validation.State).To(Equal("consistent"))
+		Expect(validation.State).To(Equal("consistent"), "validation=%+v", validation)
 		replay, e := w.query.RebuildVersionIndexes(w.ctx, w.token, w.referring, key, "references")
 		Expect(e).NotTo(HaveOccurred())
 		Expect(replay).To(Equal(r))
 	})
+
 	It("T-004-06-03 distinguishes unresolved, masked and historical gone targets", func() {
 		Expect(w.resolve("missing-anchor").Resolution).To(Equal("unresolved"))
 		scoped := w.sourceOnly()
@@ -273,19 +258,13 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 		unknown, e := w.query.ResolveReference(w.ctx, w.token, w.referring, "unknown", query.ReferenceOptions{})
 		Expect(e).To(MatchError(domain.ErrNotFound))
 		Expect(unknown.Resolution).To(Equal("unavailable"))
-		w.sql(func(db *sql.DB) {
-			_, e := db.Exec("UPDATE documents SET lifecycle='trash' WHERE document_id=?", w.targetDoc)
-			Expect(e).NotTo(HaveOccurred())
-		})
+		Expect(w.store.SetDocumentLifecycle(w.targetDoc, "trash")).To(BeTrue())
 		hidden, e := w.query.ResolveReference(w.ctx, w.token, w.referring, "pin", query.ReferenceOptions{})
 		Expect(e).To(MatchError(domain.ErrNotFound))
 		Expect(hidden.Resolution).To(Equal("unavailable"))
 		Expect(hidden.Target).To(BeNil())
 		Expect(hidden.ReaderURL).To(BeNil())
-		w.sql(func(db *sql.DB) {
-			_, e := db.Exec("UPDATE documents SET lifecycle='purged' WHERE document_id=?", w.targetDoc)
-			Expect(e).NotTo(HaveOccurred())
-		})
+		Expect(w.store.SetDocumentLifecycle(w.targetDoc, "purged")).To(BeTrue())
 		_, e = w.query.ResolveReference(w.ctx, w.token, w.referring, "pin", query.ReferenceOptions{})
 		gone := &query.TargetGone{}
 		Expect(e).To(BeAssignableToTypeOf(gone))

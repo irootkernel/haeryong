@@ -110,12 +110,8 @@ func (r *Reader) readlink(name string) (string, error) {
 }
 
 func (r *Reader) spec(root string, args ...string) CommandSpec {
-	binary := r.Binary
-	if binary == "" {
-		binary = "git"
-	}
 	return CommandSpec{
-		Binary: binary,
+		Binary: r.Binary,
 		Args:   args,
 		Dir:    root,
 		Env:    environment(r.ceilingOf(root)),

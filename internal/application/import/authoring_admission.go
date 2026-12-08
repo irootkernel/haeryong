@@ -60,7 +60,7 @@ func (a *Authoring) WorkspaceAdmission(ctx context.Context, token, checkout stri
 	if e != nil {
 		return w, e
 	}
-	digest, e := AuthoringDigest(ctx, root)
+	digest, e := AuthoringDigestFS(ctx, a.fsys(), root)
 	if e != nil {
 		return w, e
 	}

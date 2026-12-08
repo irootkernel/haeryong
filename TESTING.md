@@ -115,22 +115,23 @@ fail-fast/keep-going behavior or process cleanup.
 | --- | --- |
 | prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels and only `unit`, `integration`, or approved `manual_references`/`manual_sc19`; `go/parser` AST file-level `unit` DB isolation via `tests/tools/checklayers` with the closed 4-spec pre-DB allowlist; `go list -test -deps` upper-layer DB ban across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
 | unit | Ginkgo specs labelled `unit`: pure domain logic, codecs, schedulers, policy evaluators, configuration, inventory identity, client snapshots, and `internal/application/*` business rules/state machines driven by composable `storagetest` fakes (zero real SQLite or filesystem store fixtures). Pytest `tests/unit` verifies actual serial/fail-fast Make behavior, permanent three-tier structural guards, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) without starting a build, product or database. |
-| integration | Ginkgo specs labelled `integration`: adapter/wire/protocol tests (`internal/adapters/http/*`, `cmd/haeryong` loopback CLI, `internal/adapters/ai/codex`, `internal/adapters/gitreader`, `internal/adapters/localcontrol`, `internal/adapters/client`) AND genuine SQLite/filesystem/migration/pin/GC/crash-recovery/daemon-lock contracts restricted strictly to allowlisted directories (`internal/adapters/sqlite`, `internal/adapters/foundation`, `tests/integration/...`, and genuine spawned-binary/daemon-lock files in `cmd/haeryong`). Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
+| integration | Ginkgo specs labelled `integration`: multi-component internal wiring under `tests/integration/...` runs 100% in-memory (`storagetest`/`memfs`/`fakeexec`/`memnet`/`FakeClock`, zero real external components per the 2026-12-08 owner amendment as of `TASK-016-10`); adapter/CLI/SQLite/foundation packages under `internal/adapters/*` and `cmd/haeryong` are transitioning off real external components in `TASK-016-11`, with permanent 6-component `prepare` guards landing in `TASK-016-12`. Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
 | E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions use public responses, process outcomes and delivered file bytes. |
 
 The retired `persistence` stage is folded atomically into `integration` in
-`TASK-016-06` under Master's 2026-12-07 lowest-sufficient-layer rule (cover each
-invariant in `unit` when provable without real DB/filesystem/network/process
-boundaries, in `integration` when adapter/wire/DB/filesystem/crash contracts
-require it, and in `e2e` only for user happy paths and black-box-only
-invariants). White-box SQLite/filesystem checks under `integration` remain
-distinct from black-box E2E evidence. No GC API, provider, future grant issuer
-or alternate production coordinator is introduced for setup.
+`TASK-016-06`; per Master's 2026-12-08 owner amendment, `TASK-016-10` eliminated
+all six external components (real SQLite DB, real `git` binaries, real OS
+subprocesses/signals, real disk FS, real TCP/UDS sockets, and real wall-clock
+sleeps) from `tests/integration/...` (with `internal/adapters/*` and
+`cmd/haeryong` following in `TASK-016-11` and permanent 6-component `prepare`
+guards in `TASK-016-12`). Only `e2e` owns real external components. No GC API,
+provider, future grant issuer or alternate production coordinator is introduced
+for setup.
 
-`tests/integration/owner-records` and `tests/integration/ai-workflows` are
-`integration`-labelled and selected by `make test-int` (with public E2E
-counterparts in `tests/e2e/test_owner_records.py` and controlled offline
-provider fixtures). Separate actual browser/Wails commands and current limits
+`tests/integration/ai-workflows` is `integration`-labelled and selected by
+`make test-int` using pure in-memory offline fixtures (`tests/integration/owner-records`
+was deduplicated in `TASK-016-10` into `tests/e2e/test_owner_records.py` and
+`internal/application/query`). Separate actual browser/Wails commands and current limits
 remain in [the Task6 record](docs/testing/owner-records.md) and
 [the AI workflow record](docs/testing/ai-workflows.md). Required final gates
 retain complete registered layers.
@@ -312,19 +313,20 @@ each leaf creates its own unique root. On hosts with a mounted writable
 normal system temporary parent. `TMPDIR` and `HAERYONG_DOCS_TEST_TMP_ROOT` are
 private test-owned scratch directories. Test-owned report artifacts (never
 credential values) are configured via `HAERYONG_CONTRACT_REPORT` (`pytest`
-`.open("x")` `O_EXCL` JSON), `HAERYONG_TASK004_CROSSVOLUME_REPORT` (Go `O_EXCL`
-JSON), `HAERYONG_TASK006_REAL_INPUT_REPORT` (Go `os.WriteFile` `0600` JSON),
-`HAERYONG_TASK006_CRASH_REPORT` (`O_APPEND` JSONL), and Python E2E `write_json`
+`.open("x")` `O_EXCL` JSON) and Python E2E `write_json`
 (`O_EXCL`, `0600`) reports `HAERYONG_TASK005_WORKLOAD_REPORT`,
 `HAERYONG_TASK004_WORKLOAD_REPORT`, `HAERYONG_SC20_REPORT`,
-`HAERYONG_RF07_F12_REPORT`, and `HAERYONG_SC16_REPORT`.
+`HAERYONG_RF07_F12_REPORT`, and `HAERYONG_SC16_REPORT` (retired Go
+`tests/integration` disk report env vars `HAERYONG_TASK006_CRASH_REPORT`,
+`HAERYONG_TASK006_REAL_INPUT_REPORT`, and `HAERYONG_TASK004_CROSSVOLUME_REPORT`
+were removed from `tests/run_checks.py` in `TASK-016-10`; real cross-volume
+E2E reporting is triaged in `TASK-016-12`).
 `HAERYONG_TEST_PORT_BAND_OFFSET` selects the closed-set port-band offset
 (`0`, `4000`, or `8000`) for parallel worker isolation.
 
-Required toolchain/cache/compiler/port/mount-input failures fail the gate. The
-actual cross-filesystem regression cannot silently skip when its required input
-is absent. Effectful database/process E2E and real-DB/process integration checks need
-execution authorization separate from approval of setup files.
+Required toolchain/cache/compiler/port/mount-input failures fail the gate.
+Effectful database/process E2E checks (and remaining real-adapter checks pending
+`TASK-016-11`) need execution authorization separate from approval of setup files.
 
 ## Language Diagnostics
 
@@ -377,36 +379,24 @@ three entries without changes to the runner or orchestration-test framework.
 
 ## Task06 focused composition checks
 
-T806GEN01/02, T806PREVIEW01 and T806LIVE51 are `integration`-labelled real-store
-specs (relocated from `internal/application/import` to
-`tests/integration/application/importer` in `TASK-016-05` and folded from
-`persistence` in `TASK-016-06`). T806SCOPE01–05 are also registered
-`integration` specs there, exercising existing exact-draft grant reads, current
-revocation/expiry/restriction, closed receipt delivery and published delivery
-preservation. T806C01PUB01/02, LIFE01, BUDGET01, WORKFLOW01, RESUME01 and
-RACE01 cover linked publication barriers, unobserved output/origin Trash-Restore,
-automatic refusal versus owner Create, exact workflow authority, saved-result
-resume across reopen and concurrent admissions/successors/publication.
-T806H01–04 cover automatic elapsed ceilings, shared queued reservations and
-capacity release, post-admission send/apply narrowing, and parent cancellation
-with definite saved-result versus unknown child/pin settlement.
-T806PROMPT01 captures real automatic retained prompt bytes with a controlled
-provider; GGEN09 retains its original cancelled-job/saved-result/preparing-draft
-expectation. T806EOJ01 extends that normal saved-result cancellation path with a
-finding-linked preparing candidate: explicit Reject, NEW linked Retry, exact
-base/request/history across restart, and no old Execute or late Apply. These are
-labelled `integration` cases, not provider/UI gate evidence.
-T806SAT01–04 distinguish maintenance-only saturation settlement, actual unknown
-child/parent pause, shared Coordinator execution through collection, and a normal
-Dispatcher/WorkJobs interleaving with an automatic generation queued behind
-another provider phase. They preserve current authority, capacity and fixed
-membership while checking progress without spurious owner resume.
-T806COVER01 uses two real stored scans over the same coverage tuple to check
-scan-isolated contributions, unchanged default/latest and not_checked semantics,
-mixed attempt/scan refusal and typed scan/filter cursor binding.
-T06REPORT covers application, SQLite,
-HTTP/CLI and desktop read projections. The existing schema RF06/SC10 fixtures
-include schema25. The common layer selector discovers these labelled specs;
+In `TASK-016-10` (per the 2026-12-08 owner amendment), `tests/integration/application/importer`
+was converted to pure in-memory `integration` specs (`storagetest`/`memfs`/`memnet`/`FakeClock`)
+covering `T806GEN01`, `T806EOJ01`, `T806PROMPT01`, `T806SCOPE01–05` (with in-memory
+`render.Service` over `memfs` + `memnet.PipeListener`), `T806C01PUB01/02`,
+`T806C01LIFE01` (with in-memory `render.Service` Trash->Restore preview fencing),
+`T806C01BUDGET01`, `T806C01WORKFLOW01`, `T806C01RACE01` (admissions, Retry, and
+PublishDraft serialization), and automatic policy/downshift checks (`T806H01`,
+`T806H03`, `T00903 DOWN04/05`, with `DOWN03` in `internal/application/scan`).
+`T806COVER01` (`internal/application/query/assessments_test.go`) and the main
+`T06REPORT` assertions (`internal/application/scan`) remain enrolled as `unit`
+specs (with SQLite-specific scan/report adapter specs converting to `sqlmock` in
+`TASK-016-11`), while real-DB `scan.Worker` orchestration (`T806LIVE51`,
+`T806GEN02`, `T806C01RESUME01`, `T806H02`/`H04`, `T806SAT01–04`) is tracked in
+[test pyramid audit Section 11](docs/testing/test-pyramid-audit.md#11-post-2026-12-08-amendment-reconciliation-task-016-10-testsintegration)
+alongside `internal/application/work/dispatcher_test.go` and
+`tests/e2e/{test_maintenance_workflow,test_scans,test_stage_c_unattended}.py`.
+These are labelled `integration` cases, not provider/UI gate evidence.
+The common layer selector discovers these labelled specs;
 the normal E2E collector discovers tests/e2e/test_maintenance_workflow.py.
 The frontend's existing channel, render-session, generation, transport and
 Maintenance test entries remain in package.json/check_build.py; no second test
@@ -447,28 +437,27 @@ new full common or assembled Epic pass.
 ## EPIC-011 owned-guidance upgrade regression
 
 T011SK01 in `tests/integration/ai-workflows/owned_guidance_test.go` is
-automatically enrolled under `integration` (folded from the retired `persistence`
-stage in `TASK-016-06`). It admits exact historical v1.0.0
-guidance through real SQLite and the production Codex adapter with an offline
-protocol peer, saves complete output before an injected preparation failure,
-reopens under current packaging, verifies original native/admitted identity and
-same-key replay, then consumes the saved directory with a nil driver and zero
-additional Execute. A distinct new admission captures current guidance. This
-synthetic peer makes no model call and does not certify actual Aquarium,
-standalone or semantic quality; [the guidance record](docs/testing/purpose-guidance.md)
-owns those boundaries.
+automatically enrolled under `integration` (converted to pure in-memory
+`storagetest`/`memfs`/`//go:embed` with a controlled offline driver in
+`TASK-016-10`). It admits exact historical v1.0.0 guidance, saves complete
+output before an injected preparation failure, reopens under current packaging,
+verifies original admitted identity and same-key replay, then consumes the saved
+directory with a nil driver and zero additional Execute. A distinct new
+admission captures current guidance. Real on-disk `skills.Materialize` upgrade
+and `codex.Driver` `AQUARIUM_CONTEXT` env stripping are tracked for `TASK-016-12`
+E2E triage; [the guidance record](docs/testing/purpose-guidance.md) owns
+historical qualification boundaries.
 
 ## EPIC-011 assembled authoring composition
 
-T011WF01/02 in `tests/integration/ai-workflows/purpose_authoring_test.go` are
-automatically discovered `integration` specs (folded from the retired
-`persistence` stage in `TASK-016-06`) using the existing real-SQLite world.
-They check same-plan/separate-report revisions with personal records created
-before successors, nonempty exact references/backlinks, restart and saved-only
-protected restore. `tests/e2e/test_purpose_authoring.py` adds one public signed
-CLI/HTTP composition including a genuinely committed lost Publish acknowledgement.
-The finite manifest unit tests are in `tests/unit/test_purpose_authoring_corpus.py`.
-These controlled checks make no actual provider call.
+The historical `tests/integration/ai-workflows/purpose_authoring_test.go`
+real-SQLite specs (`T011WF01/02`) were deduplicated in `TASK-016-10` into their
+active real-component owners `tests/e2e/test_purpose_authoring.py` (public
+signed CLI/HTTP composition including a genuinely committed lost Publish
+acknowledgement) and `tests/e2e/test_authoring.py` (backup/restore and old
+directory handle fencing). The finite manifest unit tests are in
+`tests/unit/test_purpose_authoring_corpus.py`. These controlled checks make no
+actual provider call.
 
 The existing purpose browser/native drivers additionally accept an explicit
 already-ready corpus and existing protected owner JSON. They do not initialize,
@@ -513,7 +502,7 @@ Reader campaigns.
 
 ## EPIC-011 metadata regressions
 
-TASK-011-01 adds `integration`-labelled T011P01–05 (relocated to `tests/integration/application/importer` in `TASK-016-05` and folded from `persistence` in `TASK-016-06`) and T011M01/M02 in SQLite, plus pure T011ID01 generation identity under `unit`. The normal collectors discover these specs and `tests/e2e/test_document_purpose.py`; there is no additional test runner. Original-schema migration fixtures construct and compare original columns while current readers use revision26 after upgrade. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.
+TASK-011-01 enrolls pure in-memory `integration`-labelled `T011P01–10` in `tests/integration/application/importer/document_purpose_integration_test.go` (converted in `TASK-016-10`), `T011M01/M02` in `internal/adapters/sqlite` (converting in `TASK-016-11`), pure `T011ID01` generation identity under `unit`, and public real-component `tests/e2e/test_document_purpose.py`; there is no additional test runner. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.
 
 ## EPIC-009 scheduling and policy regressions
 

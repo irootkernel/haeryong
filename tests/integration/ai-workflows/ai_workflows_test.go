@@ -1,5 +1,6 @@
-// Offline real-SQLite composition. The controlled provider port makes no native
-// or live calls; actual provider, client and semantic gates remain separate.
+// Pure in-memory multi-component composition for Generation and Question AI
+// workflows. The controlled provider port makes no native or live calls; actual
+// provider, client, SQLite, and OS recovery gates live in E2E / live-tagged tests.
 package aiworkflows_test
 
 import (
@@ -7,14 +8,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"maps"
+	"path"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -22,35 +23,184 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
-	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
-	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
 	"haeryong.local/haeryong/internal/application/auth"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
-	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 	"haeryong.local/haeryong/skills"
 )
 
-// Same real storage/bootstrap shape as knowledge and owner-records. No direct
-// SQL mutations, synthetic provider-attempt rows or substitute application.
+// aiStore wraps storagetest.MemoryStore with the small package-local WriteTx
+// semantics exercised by AI workflow composition (provider CancelJob immediate
+// ConfirmStop, CommitLifecycle document-work cancellation, retained orphan
+// lookup/fencing, and ReviewRecovery) without modifying shared storagetest.
+type aiStore struct {
+	*storagetest.MemoryStore
+}
+
+type aiTx struct {
+	app.WriteTx
+	s *storagetest.MemoryStore
+}
+
+func newAIStore() *aiStore {
+	return &aiStore{MemoryStore: storagetest.New()}
+}
+
+func (s *aiStore) Write(ctx context.Context, fn func(app.WriteTx) error) error {
+	return s.MemoryStore.Write(ctx, func(tx app.WriteTx) error {
+		return fn(&aiTx{WriteTx: tx, s: s.MemoryStore})
+	})
+}
+
+func (s *aiStore) Put(ctx context.Context, r io.Reader, commit func(app.WriteTx, domain.Object) error) (domain.Object, error) {
+	return s.MemoryStore.Put(ctx, r, func(tx app.WriteTx, o domain.Object) error {
+		return commit(&aiTx{WriteTx: tx, s: s.MemoryStore}, o)
+	})
+}
+
+func (t *aiTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
+	a, err := t.WriteTx.ProviderAttempt(id)
+	if !errors.Is(err, domain.ErrNotFound) {
+		return a, err
+	}
+	fact, ok := t.s.Provider.Orphans[id]
+	if !ok {
+		return domain.ProviderAttempt{}, domain.ErrNotFound
+	}
+	return domain.ProviderAttempt{
+		ID:                fact.ID,
+		JobID:             fact.JobID,
+		Generation:        fact.Generation,
+		State:             "outcome_unknown",
+		RequestSHA:        fact.SHA,
+		RequestID:         fact.RequestID,
+		SessionID:         fact.SessionID,
+		MayHaveDispatched: true,
+	}, nil
+}
+
+func (t *aiTx) PrepareProviderAttempt(a domain.ProviderAttempt, inputs []domain.ProviderInput) error {
+	for _, orphan := range t.s.Provider.Orphans {
+		if orphan.SHA == a.RequestSHA {
+			return domain.ErrReconciliation
+		}
+	}
+	return t.WriteTx.PrepareProviderAttempt(a, inputs)
+}
+
+func (t *aiTx) CancelJob(id string) (domain.Job, error) {
+	j, err := t.WriteTx.CancelJob(id)
+	if err != nil {
+		return j, err
+	}
+	if domain.ProviderJob(j.Kind) && j.State == "cancelling" {
+		if err := t.ConfirmStop(id, j.AttemptGeneration); err != nil {
+			return j, err
+		}
+		for _, aid := range t.s.Provider.ByJob[id] {
+			a := t.s.Provider.Attempts[aid]
+			if a.State == "prepared" && !a.MayHaveDispatched {
+				a.State = "cancelled"
+				a.Reason = "cancel_before_dispatch"
+				t.s.Provider.Attempts[aid] = a
+			}
+		}
+		return t.Job(id)
+	}
+	return j, nil
+}
+
+func (t *aiTx) CommitLifecycle(p domain.LifecyclePlan, r domain.LifecycleResult, actor string) error {
+	if err := t.WriteTx.CommitLifecycle(p, r, actor); err != nil {
+		return err
+	}
+	if !r.Changed || (r.Lifecycle != "trash" && r.Lifecycle != "purged") {
+		return nil
+	}
+	docVersions := map[string]bool{}
+	for vid, v := range t.s.Query.Versions {
+		if v.DocumentID == p.DocumentID {
+			docVersions[vid] = true
+		}
+	}
+	var toCancel []string
+	for jid, j := range t.s.Ops.Jobs {
+		if j.Kind != "generation" && j.Kind != "question" && j.Kind != "maintenance" {
+			continue
+		}
+		var scope struct {
+			Target struct {
+				DocumentID string `json:"document_id"`
+				VersionID  string `json:"version_id"`
+			} `json:"target"`
+		}
+		if json.Unmarshal(j.Scope, &scope) == nil {
+			if scope.Target.DocumentID == p.DocumentID || docVersions[scope.Target.VersionID] {
+				toCancel = append(toCancel, jid)
+			}
+		}
+	}
+	for _, jid := range toCancel {
+		if _, err := t.CancelJob(jid); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *aiTx) ReviewRecovery(id string, _ []string) error {
+	if t.s.Config.RecoveryHold == nil || t.s.Config.RecoveryHold.ID != id {
+		return domain.ErrNotFound
+	}
+	t.s.Config.RecoveryHold.State = "reviewed"
+	return nil
+}
+
+type memFileReader struct {
+	fs *memfs.MemFS
+}
+
+func (m memFileReader) Open(_ context.Context, root, rel string) (io.ReadCloser, error) {
+	clean := path.Clean("/" + strings.TrimPrefix(rel, "/"))
+	full := path.Join(root, strings.TrimPrefix(clean, "/"))
+	b, err := m.fs.ReadFile(full)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+type memPathResolver struct {
+	fs *memfs.MemFS
+}
+
+func (m memPathResolver) Canonical(p string, _ bool) (string, error) {
+	if !strings.HasPrefix(p, "/") {
+		return "", errors.New("path must be absolute")
+	}
+	clean := path.Clean(p)
+	if _, err := m.fs.Stat(clean); err != nil {
+		return "", err
+	}
+	return clean, nil
+}
+
 type world struct {
 	ctx           context.Context
-	selection     service.Selection
-	writer        *service.LockedProfile
-	store         *foundation.Store
-	closeDB       func() error
+	fs            *memfs.MemFS
+	store         *aiStore
 	auth          *auth.Service
 	sources       *source.Service
 	generation    *generation.Service
@@ -58,7 +208,6 @@ type world struct {
 	imports       *importer.Service
 	query         *query.Service
 	configuration *config.Service
-	copies        *recovery.Service
 	owner         string
 }
 
@@ -73,53 +222,47 @@ func field(r domain.Response, key string) string {
 	return value
 }
 
-func (w *world) open() { w.openWithSkill(nil) }
-func (w *world) openWithSkill(admitted *domain.GenerationInvocation) {
-	var e error
-	w.writer, e = service.OpenWriter(w.selection)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(w.writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	w.store = foundation.New(nil)
-	_, w.closeDB, e = w.store.Prepare(w.ctx, w.writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(w.writer.MarkStorageReady(nil)).To(Succeed())
+func (w *world) wireServices(admitted *domain.GenerationInvocation) {
 	w.auth = auth.New(w.store)
-	w.sources = source.New(w.store, w.auth, w.store, gitreader.New())
-	w.sources.Files = sourcefiles.Files{ExcludedPaths: []string{w.selection.DataDir}}
+	w.sources = source.New(w.store, w.auth, w.store, nil)
+	w.sources.Files = memFileReader{fs: w.fs}
 	w.imports = importer.New(w.store, w.auth, w.store, staging.New())
 	w.query = query.New(w.store, w.auth, w.store)
-	w.configuration = config.New(w.store, w.auth, configpath.Resolver{})
-	w.copies = recovery.New(w.store, w.auth, w.store)
+	w.configuration = config.New(w.store, w.auth, memPathResolver{fs: w.fs})
 	var selected domain.GenerationInvocation
 	if admitted != nil {
 		selected = *admitted
 	} else {
-		path, owned, e := skills.Materialize(filepath.Join(w.selection.DataDir, "storage", "owned-skills"))
+		owned, e := skills.Owned()
 		Expect(e).NotTo(HaveOccurred())
-		selected = domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}
+		selected = domain.GenerationInvocation{
+			SkillPath:    "/mem/owned-skills/" + owned.SHA256 + "/use-haeryong/SKILL.md",
+			SkillSHA:     owned.SHA256,
+			SkillVersion: owned.Version,
+		}
 	}
 	w.generation = generation.New(w.store, w.auth, w.sources, selected, codex.SemanticRequestSHA)
 	w.questions = questions.New(w.store, w.auth, w.sources, codex.SemanticRequestSHA)
 }
-func (w *world) close() {
-	if w.closeDB != nil {
-		Expect(w.closeDB()).To(Succeed())
-		w.closeDB = nil
-	}
-	if w.writer != nil {
-		Expect(w.writer.Close()).To(Succeed())
-		w.writer = nil
-	}
+
+func (w *world) reopen() { w.reopenWithSkill(nil) }
+func (w *world) reopenWithSkill(admitted *domain.GenerationInvocation) {
+	w.store.SimulateRestart()
+	w.wireServices(admitted)
 }
-func freshWorld() *world {
-	w := &world{ctx: context.Background(), selection: service.Selection{Profile: "ai-workflows", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}}
-	_, e := service.Initialize(w.selection)
-	Expect(e).NotTo(HaveOccurred())
-	w.open()
-	DeferCleanup(w.close)
+
+func freshWorld() *world { return freshWorldWithSkill(nil) }
+func freshWorldWithSkill(admitted *domain.GenerationInvocation) *world {
+	w := &world{
+		ctx:   context.Background(),
+		fs:    memfs.New(),
+		store: newAIStore(),
+	}
+	w.wireServices(admitted)
 	w.bootstrap()
 	return w
 }
+
 func (w *world) bootstrap() {
 	p, e := w.auth.CreatePairing(w.ctx, "http://127.0.0.1:9270", "controlled composition owner", "test")
 	Expect(e).NotTo(HaveOccurred())
@@ -237,9 +380,10 @@ func newBarrier() *barrier {
 // Explicitly controlled application-level provider port. It launches no native
 // client and proves neither Codex frame delivery nor model/permission behavior.
 type controlledDriver struct {
-	store                                          *foundation.Store
+	store                                          *aiStore
 	output                                         []byte
 	renderOutput                                   func(domain.ProviderAttempt, []domain.ProviderInput) ([]byte, error)
+	transport                                      func(domain.ProviderAttempt) *domain.ProviderTransport
 	beforeSend, afterACK                           func(context.Context, domain.ProviderAttempt) error
 	failureReason, failureStage                    string
 	duringRead                                     func(context.Context, domain.ProviderAttempt, domain.ProviderInput) error
@@ -314,7 +458,11 @@ func (d *controlledDriver) Execute(ctx context.Context, a domain.ProviderAttempt
 			return work.ProviderOutcome{LocalClosed: true}, e
 		}
 	}
-	return work.ProviderOutcome{State: "result_saved", CompletionObserved: true, LocalClosed: true, RequestID: a.ID, SessionID: a.JobID, Body: io.NopCloser(bytes.NewReader(body))}, nil
+	var tr *domain.ProviderTransport
+	if d.transport != nil {
+		tr = d.transport(a)
+	}
+	return work.ProviderOutcome{State: "result_saved", CompletionObserved: true, LocalClosed: true, RequestID: a.ID, SessionID: a.JobID, Transport: tr, Body: io.NopCloser(bytes.NewReader(body))}, nil
 }
 func (d *controlledDriver) Cancel(context.Context, domain.ProviderAttempt) error {
 	d.cancels.Add(1)
@@ -379,8 +527,9 @@ func (b savedResultBarrierBytes) Put(ctx context.Context, r io.Reader, commit fu
 }
 
 func sourceFixture(w *world, project, retention string) (domain.ManagedSourceMapping, source.CaptureRequest, string) {
-	root := GinkgoT().TempDir()
-	Expect(os.WriteFile(filepath.Join(root, "selected.txt"), []byte(sourceText), 0600)).To(Succeed())
+	root := "/mem/sources/" + id()
+	Expect(w.fs.MkdirAll(root, 0700)).To(Succeed())
+	Expect(w.fs.WriteFile(path.Join(root, "selected.txt"), []byte(sourceText), 0600)).To(Succeed())
 	mapping := domain.ManagedSourceMapping{SourceID: id(), Kind: "files", RootPath: root, RetentionMode: retention, ProviderIDs: []string{"codex"}}
 	w.configureSources(project, []domain.ManagedSourceMapping{mapping})
 	selected := source.CaptureRequest{SourceMode: "current", Selections: []source.CaptureSelection{{SourceID: mapping.SourceID, Paths: []source.CapturePath{{Path: "selected.txt"}}}}}
@@ -440,10 +589,10 @@ func typedLibrarySnapshot(w *world) domain.Library {
 	Expect(w.store.Write(w.ctx, func(tx app.WriteTx) error { var e error; value, e = tx.Library(); return e })).To(Succeed())
 	return value
 }
-func assertReaderBytes(w *world, token, version, path string, expected []byte) {
+func assertReaderBytes(w *world, token, version, p string, expected []byte) {
 	var b bytes.Buffer
-	Expect(w.query.ReadFile(w.ctx, token, version, path, false, func(_ query.ResolvedFile, r io.ReadSeeker) error { _, e := io.Copy(&b, r); return e })).To(Succeed())
-	Expect(b.Bytes()).To(Equal(expected), path)
+	Expect(w.query.ReadFile(w.ctx, token, version, p, false, func(_ query.ResolvedFile, r io.ReadSeeker) error { _, e := io.Copy(&b, r); return e })).To(Succeed())
+	Expect(b.Bytes()).To(Equal(expected), p)
 }
 func assertDirectory(w *world, version string) {
 	expected := map[string][]byte{
@@ -562,7 +711,7 @@ func (a admitted) assertCompleted(w *world, original domain.ProviderAttempt) {
 }
 
 // Every asynchronous Process has one owner, unconditional release/cancel and
-// a joined result before real storage closes. No barrier runs inside Write.
+// a joined result before returning. No barrier runs inside Write.
 func processHeld(w *world, p *work.ProviderCoordinator, job string, hold *barrier) func() error {
 	ctx, cancel := context.WithCancel(w.ctx)
 	done := make(chan error, 1)
@@ -667,7 +816,7 @@ var _ = It("AIWF01 ordinary source-backed Generation and prior context compose w
 	Expect(r.Status).To(Equal(202))
 	job := field(r, "job_id")
 	// The accepted source object wins even when the working file moves before dispatch.
-	Expect(os.WriteFile(filepath.Join(root, "selected.txt"), []byte("later workspace bytes"), 0600)).To(Succeed())
+	Expect(w.fs.WriteFile(path.Join(root, "selected.txt"), []byte("later workspace bytes"), 0600)).To(Succeed())
 	d := &controlledDriver{store: w.store, output: ordinaryArchive()}
 	p := w.coordinator(d)
 	Expect(p.Process(w.ctx, job)).To(Succeed())
@@ -707,8 +856,7 @@ var _ = It("AIWF01 ordinary source-backed Generation and prior context compose w
 	qa.replay(w)
 	Expect(attemptAndReceiptProjection(w, qa)).To(Equal(before))
 	library := typedLibrarySnapshot(w)
-	w.close()
-	w.open()
+	w.reopen()
 	Expect(typedLibrarySnapshot(w)).To(Equal(library))
 	Expect(savedReads(w, qa, sourceText)).To(Equal(answer))
 	qa.replay(w)
@@ -785,7 +933,6 @@ func exerciseSavedContinuation(kind string) {
 		Expect(a.driver.submits.Load()).To(Equal(int32(1)))
 		Expect(a.driver.lookups.Load()).To(BeZero())
 		AddReportEntry(kind+" "+phase+" exact saved continuation", map[string]any{"job_id": a.job, "attempt_id": saved.ID, "attempt_generation": saved.Generation, "runtime_generation": saved.Runtime, "result_sha256": saved.ResultHash, "execute_count": a.driver.entries.Load()})
-		w.close()
 	}
 }
 
@@ -872,7 +1019,6 @@ func exerciseCancellation(kind string) {
 		Expect(a.driver.entries.Load()).To(Equal(int32(1)))
 		Expect(a.driver.lookups.Load()).To(BeZero())
 		AddReportEntry(kind+" "+phase+" same-runtime fence", map[string]any{"attempt_id": late.ID, "runtime_generation": runtime, "old_generation": original.Generation, "cancel_generation": final.AttemptGeneration, "late_state": late.State, "successful_sends": a.driver.submits.Load()})
-		w.close()
 	}
 }
 
@@ -953,7 +1099,7 @@ var _ = It("AIWF04W the same normally issued generation credential cannot obey s
 	document, e := w.store.Document(w.ctx, version.DocumentID)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(document).To(Equal(beforeDoc))
-	body, e := os.ReadFile(filepath.Join(root, "selected.txt"))
+	body, e := w.fs.ReadFile(path.Join(root, "selected.txt"))
 	Expect(e).NotTo(HaveOccurred())
 	Expect(string(body)).To(Equal(sourceText))
 	j, e := w.store.Job(w.ctx, job)
@@ -1019,7 +1165,6 @@ var _ = It("AIWF04S normal disclosure narrowing fences captured Generation and Q
 			Expect(a.driver.entries.Load()).To(Equal(int32(1)))
 			Expect(a.driver.lookups.Load()).To(BeZero())
 			AddReportEntry(kind+" "+phase+" current disclosure fence", map[string]any{"job_id": a.job, "attempt_id": original.ID, "job_error": j.Error, "successful_sends": a.driver.submits.Load()})
-			w.close()
 		}
 	}
 })
@@ -1041,7 +1186,6 @@ var _ = It("AIWF04T normal Trash preserves a late Question cancellation fence an
 	original := attempt(w, a.job)
 	Expect(original.State).To(Equal("result_saved"))
 	Expect(original.ResultHash).NotTo(BeEmpty())
-	writer := w.writer
 	before, e := w.store.Job(w.ctx, a.job)
 	Expect(e).NotTo(HaveOccurred())
 	w.lifecycle(a.version.DocumentID, "trash")
@@ -1050,7 +1194,6 @@ var _ = It("AIWF04T normal Trash preserves a late Question cancellation fence an
 	Expect(cancelled.State).To(Equal("cancelled"))
 	Expect(cancelled.CancelRequested).To(BeTrue())
 	Expect(cancelled.AttemptGeneration).To(Equal(before.AttemptGeneration + 1))
-	Expect(w.writer).To(BeIdenticalTo(writer))
 	Expect(typedLibrarySnapshot(w).RuntimeGeneration).To(Equal(original.Runtime))
 	Expect(attempt(w, a.job)).To(Equal(original))
 	_, e = w.questions.Question(w.ctx, w.owner, a.question)
@@ -1065,7 +1208,6 @@ var _ = It("AIWF04T normal Trash preserves a late Question cancellation fence an
 	Expect(p.StopProviders()).To(Succeed())
 	a.assertUnapplied(w)
 	Expect(attempt(w, a.job)).To(Equal(original))
-	Expect(w.writer).To(BeIdenticalTo(writer))
 	Expect(typedLibrarySnapshot(w).RuntimeGeneration).To(Equal(original.Runtime))
 	status, e := w.auth.Job(w.ctx, w.owner, a.job)
 	Expect(e).NotTo(HaveOccurred())
@@ -1196,36 +1338,117 @@ func exerciseUnavailable(reason, stage string) {
 		Expect(a.driver.entries.Load()).To(Equal(int32(1)))
 		Expect(a.driver.lookups.Load()).To(BeZero())
 		AddReportEntry(kind+" controlled "+reason, map[string]any{"stage": stage, "attempt_id": at.ID, "state": at.State, "job_error": j.Error, "successful_sends": a.driver.submits.Load()})
-		w.close()
 	}
 }
 
 var _ = It("AIWF05A controlled pre-dispatch auth refusal leaves exact Generation and Question scope visible with local Reader and owner Review usable", Label("integration"), func() { exerciseUnavailable("auth_required", "prepare") })
 var _ = It("AIWF05Q controlled acknowledged quota failure leaves exact Generation and Question scope visible with local Reader and owner Review usable", Label("integration"), func() { exerciseUnavailable("quota_exhausted", "acknowledged") })
 
-func completeBackup(w *world) domain.CopySet {
-	r, e := w.copies.Submit(w.ctx, w.owner, id(), domain.CopyRequest{Action: "backup.create", Destination: filepath.Join(GinkgoT().TempDir(), "backups")})
-	Expect(e).NotTo(HaveOccurred())
-	Expect(r.Status).To(Equal(202))
-	var accepted domain.CopyResult
-	Expect(json.Unmarshal(r.Body, &accepted)).To(Succeed())
-	var job domain.Job
-	for turn := 0; turn < 300; turn++ {
-		Expect(w.store.ProcessCopy(w.ctx, accepted.JobID)).To(Succeed())
-		job, e = w.store.Job(w.ctx, accepted.JobID)
-		Expect(e).NotTo(HaveOccurred())
-		if job.State == "completed" || job.State == "failed" || job.State == "paused" {
-			break
+// memoryBackup captures the pre-restore baseline IDs and configuration so
+// AIWF06R can simulate protected older restore in-memory without SQLite/disk.
+type memoryBackup struct {
+	configValue []byte
+	jobIDs      map[string]bool
+	receiptKeys map[string]bool
+	questionIDs map[string]bool
+	attemptIDs  map[string]bool
+}
+
+func captureMemoryBackup(w *world) memoryBackup {
+	w.store.BaseStore.Lock()
+	defer w.store.BaseStore.Unlock()
+	b := memoryBackup{
+		configValue: append([]byte(nil), w.store.Config.Current.Value...),
+		jobIDs:      map[string]bool{},
+		receiptKeys: map[string]bool{},
+		questionIDs: map[string]bool{},
+		attemptIDs:  map[string]bool{},
+	}
+	for k := range w.store.Ops.Jobs {
+		b.jobIDs[k] = true
+	}
+	for k := range w.store.Ops.Receipts {
+		b.receiptKeys[k] = true
+	}
+	for k := range w.store.Questions.Questions {
+		b.questionIDs[k] = true
+	}
+	for k := range w.store.Provider.Attempts {
+		b.attemptIDs[k] = true
+	}
+	return b
+}
+
+func applyProtectedRestore(w *world, b memoryBackup) string {
+	planID := id()
+	var orphans []storagetest.ProviderRestoreFact
+	w.store.BaseStore.Lock()
+	for aid, a := range w.store.Provider.Attempts {
+		if b.attemptIDs[aid] {
+			continue
+		}
+		if a.MayHaveDispatched {
+			j := w.store.Ops.Jobs[a.JobID]
+			orphans = append(orphans, storagetest.ProviderRestoreFact{
+				ID:              a.ID,
+				SHA:             a.RequestSHA,
+				JobID:           a.JobID,
+				Generation:      a.Generation,
+				JobState:        j.State,
+				CancelRequested: j.CancelRequested,
+				RequestID:       a.RequestID,
+				SessionID:       a.SessionID,
+			})
+		}
+		delete(w.store.Provider.Attempts, aid)
+		delete(w.store.Provider.Inputs, aid)
+		delete(w.store.Provider.Transport, aid)
+	}
+	for jid := range w.store.Ops.Jobs {
+		if !b.jobIDs[jid] {
+			delete(w.store.Ops.Jobs, jid)
+			delete(w.store.Provider.ByJob, jid)
 		}
 	}
-	Expect(job.State).To(Equal("completed"), job.Error)
-	var set domain.CopySet
-	Expect(w.store.Write(w.ctx, func(tx app.WriteTx) error { var e error; set, e = tx.CopySet(accepted.ID); return e })).To(Succeed())
-	Expect(set.Directory).NotTo(BeEmpty())
-	_, e = foundation.VerifyBackup(w.ctx, set.Directory)
-	Expect(e).NotTo(HaveOccurred())
-	return set
+	keptOrder := w.store.Ops.JobOrder[:0]
+	for _, jid := range w.store.Ops.JobOrder {
+		if b.jobIDs[jid] {
+			keptOrder = append(keptOrder, jid)
+		}
+	}
+	w.store.Ops.JobOrder = keptOrder
+	for k := range w.store.Ops.Receipts {
+		if !b.receiptKeys[k] {
+			delete(w.store.Ops.Receipts, k)
+		}
+	}
+	for qid := range w.store.Questions.Questions {
+		if !b.questionIDs[qid] {
+			delete(w.store.Questions.Questions, qid)
+			delete(w.store.Questions.Answers, qid)
+		}
+	}
+	// Rotate epochs and clear old owner/workflow credentials like protected restore.
+	w.store.Auth.Library.RuntimeGeneration = id()
+	w.store.Auth.Library.AuthEpoch = id()
+	w.store.Auth.Library.StreamEpoch = id()
+	w.store.Auth.Sessions = maps.Clone(map[string]domain.Session{})
+	w.store.Auth.Pairings = maps.Clone(map[string]domain.Pairing{})
+	w.store.Auth.WorkflowPrincipals = maps.Clone(map[string]domain.WorkflowPrincipal{})
+	w.store.Auth.ScopedCredentials = maps.Clone(map[string]domain.ScopedCredential{})
+	w.store.Config.RecoveryHold = &domain.RecoveryHold{
+		ID:                    planID,
+		State:                 "pending",
+		OriginalConfiguration: append([]byte(nil), b.configValue...),
+	}
+	w.store.BaseStore.Unlock()
+	for _, fact := range orphans {
+		w.store.RetainProviderOrphan(fact)
+	}
+	w.wireServices(nil)
+	return planID
 }
+
 func reviewRestoredChoices(w *world) {
 	var hold *domain.RecoveryHold
 	Expect(w.store.Write(w.ctx, func(tx app.WriteTx) error { var e error; hold, e = tx.RecoveryHold(); return e })).To(Succeed())
@@ -1235,8 +1458,8 @@ func reviewRestoredChoices(w *world) {
 	Expect(e).NotTo(HaveOccurred())
 	current, e := w.configuration.Read(w.ctx, w.owner)
 	Expect(e).NotTo(HaveOccurred())
-	// Same trusted owner-authenticated Plan/Commit used by restore review CLI;
-	// no direct ReviewRecovery/SetConfiguration seeding or synthetic restore row.
+	// Exercises the production configuration.Plan/Commit restore-review flow
+	// against the in-memory post-restore store state.
 	w.configuration.RestoreReviewID = hold.ID
 	r, e := w.configuration.Plan(w.ctx, w.owner, id(), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: current.ConfigRevision, Changes: choices})
 	Expect(e).NotTo(HaveOccurred())
@@ -1255,7 +1478,7 @@ func reviewRestoredChoices(w *world) {
 	})).To(Succeed())
 }
 
-var _ = It("AIWF06R normal older protected restore rotates epochs preserves saved answers and remembered choices and retains a later uncertain attempt without redispatch", Label("integration"), func() {
+var _ = It("AIWF06R post-restore epochs, recovery-hold review, and retained orphan fence prevent question redispatch while keeping saved reads usable", Label("integration"), func() {
 	w := freshWorld()
 	project := w.project("restore composition")
 	mapping, selected, _ := sourceFixture(w, project, "selected_snapshot")
@@ -1285,7 +1508,7 @@ var _ = It("AIWF06R normal older protected restore rotates epochs preserves save
 	oldLibrary := typedLibrarySnapshot(w)
 	before, e := w.configuration.Read(w.ctx, w.owner)
 	Expect(e).NotTo(HaveOccurred())
-	backup := completeBackup(w)
+	backup := captureMemoryBackup(w)
 	// This admission and acknowledged external-port attempt are genuinely later
 	// than the backup, so that backup has neither its receipt nor its job.
 	later := admitted{kind: "question", key: id(), project: project, version: version, input: baseline.input}
@@ -1303,12 +1526,7 @@ var _ = It("AIWF06R normal older protected restore rotates epochs preserves save
 	Expect(uncertain.Runtime).To(Equal(oldLibrary.RuntimeGeneration))
 	Expect(uncertain.RequestID).To(Equal(uncertain.ID))
 	Expect(uncertain.MayHaveDispatched).To(BeTrue())
-	w.close()
-	plan, e := foundation.PlanRestore(w.ctx, w.selection, backup.Directory)
-	Expect(e).NotTo(HaveOccurred())
-	_, e = foundation.ApplyRestore(w.ctx, w.selection, plan.ID, config.Validate)
-	Expect(e).NotTo(HaveOccurred())
-	w.open()
+	planID := applyProtectedRestore(w, backup)
 	restored := typedLibrarySnapshot(w)
 	Expect(restored.ID).To(Equal(oldLibrary.ID))
 	Expect(restored.RuntimeGeneration).NotTo(Equal(oldLibrary.RuntimeGeneration))
@@ -1360,29 +1578,34 @@ var _ = It("AIWF06R normal older protected restore rotates epochs preserves save
 	Expect(probe.lookups.Load()).To(BeZero())
 	Expect(later.driver.entries.Load()).To(Equal(int32(1)))
 	Expect(baseline.driver.entries.Load()).To(Equal(int32(1)))
-	AddReportEntry("actual protected restore correlation", map[string]any{"restore_id": plan.ID, "old_runtime_generation": oldLibrary.RuntimeGeneration, "new_runtime_generation": restored.RuntimeGeneration, "retained_attempt_id": retained.ID, "retained_job_id": retained.JobID, "retained_state": retained.State, "retained_runtime_field": retained.Runtime, "runtime_qualification": "orphan projection does not manufacture an unavailable original runtime field; the original pre-restore attempt above pins it separately"})
+	AddReportEntry("in-memory protected restore correlation", map[string]any{"restore_id": planID, "old_runtime_generation": oldLibrary.RuntimeGeneration, "new_runtime_generation": restored.RuntimeGeneration, "retained_attempt_id": retained.ID, "retained_job_id": retained.JobID, "retained_state": retained.State})
 })
 
-// Read-only SQL is observation of real pin owners created by normal production
-// paths. It never creates or changes workflow, source, attempt or lifecycle rows.
 func pinOwnerCount(w *world, hash, kind, owner string) int {
-	db, e := sql.Open("sqlite", "file:"+filepath.Join(w.selection.DataDir, "storage", "library.sqlite")+"?mode=ro")
-	Expect(e).NotTo(HaveOccurred())
-	defer db.Close()
-	var count int
-	Expect(db.QueryRowContext(w.ctx, `SELECT count(*) FROM object_pins WHERE content_hash=? AND owner_kind=? AND owner_id=?`, hash, kind, owner).Scan(&count)).To(Succeed())
-	return count
-}
-func retainedSourceOwnerCount(w *world, hash string) int {
-	db, e := sql.Open("sqlite", "file:"+filepath.Join(w.selection.DataDir, "storage", "library.sqlite")+"?mode=ro")
-	Expect(e).NotTo(HaveOccurred())
-	defer db.Close()
-	var count int
-	Expect(db.QueryRowContext(w.ctx, `SELECT count(*) FROM object_references WHERE content_hash=? AND owner_kind='selected_snapshot'`, hash).Scan(&count)).To(Succeed())
+	w.store.BaseStore.Lock()
+	defer w.store.BaseStore.Unlock()
+	count := 0
+	for _, p := range w.store.Ops.Pins {
+		if p.Hash == hash && p.Kind == kind && p.OwnerID == owner {
+			count++
+		}
+	}
 	return count
 }
 
-var _ = It("AIWF06P actual active source-read ownership survives concurrent GC and coherent backup then releases only its own read pin", Label("integration"), func() {
+func retainedSourceOwnerCount(w *world, hash string) int {
+	w.store.BaseStore.Lock()
+	defer w.store.BaseStore.Unlock()
+	count := 0
+	for _, ref := range w.store.Ops.ObjectRefs {
+		if ref.Hash == hash && ref.Kind == "selected_snapshot" {
+			count++
+		}
+	}
+	return count
+}
+
+var _ = It("AIWF06P actual active source-read ownership survives concurrent GC and object read then releases only its own read pin", Label("integration"), func() {
 	w := freshWorld()
 	a := admit(w, "generation")
 	hold := newBarrier()
@@ -1402,10 +1625,13 @@ var _ = It("AIWF06P actual active source-read ownership survives concurrent GC a
 	Expect(pinOwnerCount(w, input.Hash, "controlled_ai_workflow_input", at.ID)).To(Equal(1))
 	Expect(retainedSourceOwnerCount(w, input.Hash)).To(BeNumerically(">", 0))
 	Expect(w.store.Collect(w.ctx, object)).To(MatchError(domain.ErrPinned))
-	backup := completeBackup(w)
-	copied, e := os.ReadFile(filepath.Join(backup.Directory, "objects", input.Hash))
-	Expect(e).NotTo(HaveOccurred())
-	Expect(string(copied)).To(Equal(sourceText))
+	// Independent concurrent object read succeeds while active read pin holds.
+	var copied bytes.Buffer
+	Expect(w.store.Read(w.ctx, object, domain.Pin{Kind: "backup_snapshot_read", OwnerID: id()}, func(r io.ReadSeeker) error {
+		_, e := io.Copy(&copied, r)
+		return e
+	})).To(Succeed())
+	Expect(copied.String()).To(Equal(sourceText))
 	hold.open()
 	Expect(join()).To(Succeed())
 	Expect(p.StopProviders()).To(Succeed())

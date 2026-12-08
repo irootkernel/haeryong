@@ -786,9 +786,6 @@ def main():
     env["HAERYONG_DOCS_TEST_TMP_ROOT"] = str(work / "tmp")
     env["HAERYONG_REQUIRED_TEST_STAGE"] = args.stage
     env["HAERYONG_CONTRACT_REPORT"] = str(work / "contracts.json")
-    env["HAERYONG_TASK006_CRASH_REPORT"] = str(work / "crash-boundaries.jsonl")
-    env["HAERYONG_TASK006_REAL_INPUT_REPORT"] = str(work / "real-inputs.json")
-    env["HAERYONG_TASK004_CROSSVOLUME_REPORT"] = str(work / "cross-volume.json")
     env["HAERYONG_TASK005_WORKLOAD_REPORT"] = str(work / "f12.json")
     env["HAERYONG_TASK004_WORKLOAD_REPORT"] = str(work / "f12-http.json")
     env["HAERYONG_SC20_REPORT"] = str(work / "sc20.json")

@@ -3,15 +3,15 @@ package http_test
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,18 +19,62 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	"haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
-	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/portband"
-	_ "modernc.org/sqlite"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
+
+type memOriginFS struct {
+	fs    *memfs.MemFS
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func newMemOriginFS() *memOriginFS {
+	return &memOriginFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
+}
+
+func (m *memOriginFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
+func (m *memOriginFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
+func (m *memOriginFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
+func (m *memOriginFS) Remove(name string) error                   { return m.fs.Remove(name) }
+func (m *memOriginFS) Rename(oldpath, newpath string) error       { return m.fs.Rename(oldpath, newpath) }
+func (m *memOriginFS) Mkdir(name string, perm fs.FileMode) error  { return m.fs.Mkdir(name, perm) }
+func (m *memOriginFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
+	return m.fs.OpenFile(name, flag, perm)
+}
+func (m *memOriginFS) SyncDir(dir string) error {
+	f, err := m.fs.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+func (m *memOriginFS) Lock(file origins.File) (func(), error) {
+	named, ok := file.(interface{ Name() string })
+	if !ok {
+		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
+	}
+	key := named.Name()
+	m.mu.Lock()
+	l, ok := m.locks[key]
+	if !ok {
+		l = &sync.Mutex{}
+		m.locks[key] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock, nil
+}
 
 type observedBytes struct {
 	query.Bytes
@@ -56,26 +100,28 @@ func (r blockedRead) Read(out []byte) (int, error) {
 	return 0, r.ctx.Err()
 }
 
+func readPinCount(store *storagetest.MemoryStore) int {
+	store.BaseStore.Lock()
+	defer store.BaseStore.Unlock()
+	count := 0
+	for _, p := range store.Ops.Pins {
+		if p.Kind == "read" {
+			count++
+		}
+	}
+	return count
+}
+
 var _ = It("drains an active verified read and releases its durable pin before renderer shutdown returns", Label("integration"), func() {
 	ctx := context.Background()
 	t := GinkgoT()
-	selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	w, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(w.Close()).To(Succeed()) })
-	Expect(w.PrepareStorageBootstrap(nil)).To(Succeed())
-	store := foundation.New(nil)
-	dbPath := filepath.Join(selection.DataDir, "storage", "library.sqlite")
-	stateDir := filepath.Join(t.TempDir(), "app")
-	_, closeStore, err := store.Prepare(ctx, w.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(closeStore()).To(Succeed()) })
-	Expect(w.MarkStorageReady(nil)).To(Succeed())
+	store := storagetest.New()
+	originFS := newMemOriginFS()
+	const stateDir = "/mem/app"
+	Expect(originFS.fs.MkdirAll(stateDir, 0o700)).To(Succeed())
 
 	authCore := auth.New(store)
-	p, err := authCore.CreatePairing(ctx, "http://127.0.0.1:9270", "renderer fixture", "test")
+	p, err := authCore.CreatePairing(ctx, inMemoryHTTPOrigin, "renderer fixture", "test")
 	Expect(err).NotTo(HaveOccurred())
 	_, err = authCore.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: newID(t), Action: "approve"})
 	Expect(err).NotTo(HaveOccurred())
@@ -126,7 +172,7 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	}
 	Expect(json.Unmarshal(finished.Result, &published)).To(Succeed())
 
-	port := portband.MustPort(t)
+	const port = 9281
 	Expect(store.Write(ctx, func(tx app.WriteTx) error {
 		cfg, err := tx.Configuration()
 		if err != nil {
@@ -144,16 +190,36 @@ var _ = It("drains an active verified read and releases its durable pin before r
 		return tx.SetConfiguration(cfg, cfg.Revision)
 	})).To(Succeed())
 
+	var mu sync.Mutex
+	listeners := map[string]*memnet.PipeListener{}
+	listen := func(network, address string) (net.Listener, error) {
+		ln := memnet.NewPipeListenerWithAddr(network, address)
+		mu.Lock()
+		listeners[address] = ln
+		mu.Unlock()
+		return ln, nil
+	}
+	dial := func(dialCtx context.Context, network, address string) (net.Conn, error) {
+		mu.Lock()
+		ln := listeners[address]
+		mu.Unlock()
+		if ln == nil {
+			return nil, errors.New("no in-memory renderer listener for " + address)
+		}
+		return ln.DialContext(dialCtx, network, address)
+	}
+
 	entered := make(chan struct{})
 	var once sync.Once
 	startCore := func(b query.Bytes) *render.Service {
 		var core *render.Service
 		core, err = render.New(store, auth.New(store), b, render.Options{
-			AppStateDir: stateDir,
-			Lease:       time.Minute,
+			Ledger: origins.NewManagerWithFS(stateDir, origins.Faults{}, originFS),
+			Listen: listen,
+			Lease:  time.Minute,
 			NewServer: func(origin string, binding render.Binding) render.Server {
 				server := httprenderer.New(core, origin, binding)
-				server.SetPublicReaderBase(func() string { return "http://127.0.0.1:9270" })
+				server.SetPublicReaderBase(func() string { return inMemoryHTTPOrigin })
 				return server
 			},
 		})
@@ -167,7 +233,11 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	}})
 	jar, err := cookiejar.New(nil)
 	Expect(err).NotTo(HaveOccurred())
-	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	client := &http.Client{
+		Jar:       jar,
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{DialContext: dial},
+	}
 	DeferCleanup(client.CloseIdleConnections)
 
 	type delivery struct {
@@ -205,15 +275,9 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	}()
 	Eventually(entered, "2s").Should(BeClosed())
 
-	db, err := sql.Open("sqlite", "file:"+dbPath+"?mode=ro")
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
-	var pins int
-	Expect(db.QueryRow("SELECT count(*) FROM object_pins WHERE owner_kind='read'").Scan(&pins)).To(Succeed())
-	Expect(pins).To(Equal(1))
+	Expect(readPinCount(store)).To(Equal(1))
 	Expect(core.Shutdown()).To(Succeed())
-	Expect(db.QueryRow("SELECT count(*) FROM object_pins WHERE owner_kind='read'").Scan(&pins)).To(Succeed())
-	Expect(pins).To(BeZero())
+	Expect(readPinCount(store)).To(BeZero())
 	Eventually(finishedRead, "2s").Should(Receive())
 
 	core2 := startCore(store)

@@ -42,7 +42,9 @@ type HTTP struct {
 	Cockpit           func(service.Profile, service.Identity, http.Handler) (http.Handler, error)
 	socket            *cockpit.Endpoint
 	// BeforeDrain ends accepted application work before waiting for handlers.
-	BeforeDrain    func()
+	BeforeDrain func()
+	// Listen overrides net.Listen for in-memory transport tests; defaults to net.Listen.
+	Listen         func(network, address string) (net.Listener, error)
 	server         *http.Server
 	listener       net.Listener
 	done           chan error
@@ -68,7 +70,11 @@ func requestProof(key, nonce, method, path, instance string) string {
 }
 
 func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity, port int, stop func()) (service.Identity, error) {
-	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	listen := h.Listen
+	if listen == nil {
+		listen = net.Listen
+	}
+	listener, err := listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	if err != nil {
 		return id, fmt.Errorf("configured listener unavailable (no fallback): %w", err)
 	}
@@ -257,6 +263,21 @@ func Stop(ctx context.Context, p service.Profile, expected service.Identity) err
 	return err
 }
 
+type dialContextKey struct{}
+
+// WithDialContext attaches a custom DialContext function to ctx for in-memory
+// localcontrol client calls in tests without opening real OS sockets.
+func WithDialContext(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error)) context.Context {
+	return context.WithValue(ctx, dialContextKey{}, dial)
+}
+
+func dialContextFor(ctx context.Context) func(context.Context, string, string) (net.Conn, error) {
+	if dial, ok := ctx.Value(dialContextKey{}).(func(context.Context, string, string) (net.Conn, error)); ok && dial != nil {
+		return dial
+	}
+	return (&net.Dialer{Timeout: 3 * time.Second}).DialContext
+}
+
 func call(ctx context.Context, p service.Profile, expected service.Identity, method, path string) (service.Identity, error) {
 	u, err := endpointURL(expected.Endpoint)
 	if err != nil {
@@ -273,7 +294,7 @@ func call(ctx context.Context, p service.Profile, expected service.Identity, met
 	}
 	req.Header.Set("X-Haeryong-Nonce", nonce)
 	req.Header.Set("X-Haeryong-Proof", requestProof(p.ControlKey, nonce, method, path, expected.InstanceID))
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
+	transport := &http.Transport{Proxy: nil, DialContext: dialContextFor(ctx)}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(req)

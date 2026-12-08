@@ -551,21 +551,18 @@ func (t *memoryTx) CancelJob(id string) (domain.Job, error) {
 	if jobTerminal(j.State) || j.CancelRequested {
 		return t.populateJob(j), nil
 	}
-	wasQueued := j.State == "queued" || j.State == "paused"
-	if domain.ProviderJob(j.Kind) && j.State == "paused" {
-		// Provider paused job cancel transitions to cancelled (or preserves outcome_unknown if unsettled).
-		if t.s.Provider.hasUnresolvedAttempt(id) {
-			j.CancelRequested = true
-			j.AttemptGeneration++
-			j.Error = "outcome_unknown"
-			j.Revision++
-			t.s.Ops.Jobs[id] = j
-			if err := t.jobUpdated(id); err != nil {
-				return j, err
-			}
-			return t.populateJob(j), nil
+	if domain.ProviderJob(j.Kind) {
+		j.CancelRequested = true
+		j.AttemptGeneration++
+		j.State = "cancelling"
+		j.Revision++
+		t.s.Ops.Jobs[id] = j
+		if err := t.ConfirmStop(id, j.AttemptGeneration); err != nil {
+			return j, err
 		}
+		return t.Job(id)
 	}
+	wasQueued := j.State == "queued" || j.State == "paused"
 	j.CancelRequested = true
 	j.AttemptGeneration++
 	j.Revision++
@@ -580,9 +577,6 @@ func (t *memoryTx) CancelJob(id string) (domain.Job, error) {
 		t.s.Ops.Jobs[id] = j
 		if err := t.stoppedOwnership(j); err != nil {
 			return j, err
-		}
-		if domain.ProviderJob(j.Kind) {
-			_ = t.ReleaseOwnerPins("provider_input", id)
 		}
 		if err := t.jobUpdated(id); err != nil {
 			return j, err
@@ -602,18 +596,37 @@ func (t *memoryTx) ConfirmStop(id string, generation int64) error {
 	if !ok {
 		return domain.ErrNotFound
 	}
-	if j.AttemptGeneration != generation {
+	if j.AttemptGeneration != generation || !j.CancelRequested {
 		return domain.ErrStaleWorker
 	}
 	if jobTerminal(j.State) {
 		return nil
 	}
-	if domain.ProviderJob(j.Kind) && t.s.Provider.hasUnresolvedAttempt(id) {
-		j.State = "paused"
-		j.Error = "outcome_unknown"
-		j.Revision++
-		t.s.Ops.Jobs[id] = j
-		return t.jobUpdated(id)
+	if domain.ProviderJob(j.Kind) {
+		if t.s.Provider.hasUnresolvedAttempt(id) {
+			j.State = "paused"
+			j.Error = "outcome_unknown"
+			j.Revision++
+			t.s.Ops.Jobs[id] = j
+			return t.jobUpdated(id)
+		}
+		settledPrepared := false
+		for _, aID := range t.s.Provider.ByJob[id] {
+			a := t.s.Provider.Attempts[aID]
+			if a.State == "prepared" && !a.MayHaveDispatched {
+				a.State = "cancelled"
+				a.Reason = "cancel_before_dispatch"
+				t.s.Provider.Attempts[aID] = a
+				settledPrepared = true
+			}
+		}
+		if settledPrepared {
+			j.Revision++
+			t.s.Ops.Jobs[id] = j
+			if err := t.jobUpdated(id); err != nil {
+				return err
+			}
+		}
 	}
 	j.State = "cancelled"
 	j.Revision++
@@ -636,20 +649,10 @@ func (t *memoryTx) ReconcileJob(id string) error {
 		return nil
 	}
 	if domain.ProviderJob(j.Kind) {
-		if t.s.Provider.hasUnresolvedAttempt(id) {
-			j.State = "paused"
-			j.Error = "outcome_unknown"
-			j.Revision++
-			t.s.Ops.Jobs[id] = j
-			return t.jobUpdated(id)
-		}
-		if t.s.Provider.hasSavedResult(id) {
-			j.State = "paused"
-			j.Error = "restored_saved_result"
-			j.Revision++
-			t.s.Ops.Jobs[id] = j
-			return t.jobUpdated(id)
-		}
+		j.State = "reconciling"
+		j.Revision++
+		t.s.Ops.Jobs[id] = j
+		return t.jobUpdated(id)
 	}
 	j.State = "queued"
 	j.Revision++

@@ -3,53 +3,27 @@ package http_test
 import (
 	"bufio"
 	"context"
-	"database/sql"
 	"io"
-	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/cockpit"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	appauth "haeryong.local/haeryong/internal/application/auth"
-	"haeryong.local/haeryong/internal/application/service"
-	_ "modernc.org/sqlite"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-func newAuthDBFixture(t GinkgoTInterface) (*foundation.Store, string) {
-	GinkgoHelper()
-	selection := service.Selection{Profile: "http", DataDir: filepath.Join(t.TempDir(), "profile")}
-	_, err := service.Initialize(selection)
-	Expect(err).NotTo(HaveOccurred())
-	writer, err := service.OpenWriter(selection)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { _ = writer.Close() })
-	Expect(writer.PrepareStorageBootstrap(nil)).To(Succeed())
-	store := foundation.New(nil)
-	_, closer, err := store.Prepare(context.Background(), writer.Profile)
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(func() { _ = closer() })
-	Expect(writer.MarkStorageReady(nil)).To(Succeed())
-	return store, filepath.Join(writer.Profile.DataDir, "storage", "library.sqlite")
-}
-
-var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the real cockpit socket", Label("integration"), func() {
-	store, dbPath := newAuthDBFixture(GinkgoT())
+var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the cockpit endpoint", Label("integration"), func() {
+	store := storagetest.New()
 	ctx := context.Background()
 	handler, err := httpauth.NewCockpit(appauth.New(store), http.NotFoundHandler(), "instance", "version", nil)
 	Expect(err).NotTo(HaveOccurred())
-	dir, err := os.MkdirTemp("/tmp", "hy-cockpit-options-")
-	Expect(err).NotTo(HaveOccurred())
-	DeferCleanup(os.RemoveAll, dir)
-	profile, err := filepath.EvalSymlinks(dir)
-	Expect(err).NotTo(HaveOccurred())
-	listener, err := cockpit.Listen(ctx, profile)
-	Expect(err).NotTo(HaveOccurred())
+
+	pipeLn := memnet.NewPipeListenerWithAddr("unix", "/mem/cockpit/api.sock")
+	listener := cockpit.NewListener(pipeLn, "/mem/cockpit/api.sock", nil)
 	endpoint := cockpit.NewEndpoint(ctx, listener, handler)
 	DeferCleanup(endpoint.Release)
 	DeferCleanup(func() error {
@@ -58,7 +32,8 @@ var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the real
 		return endpoint.Shutdown(shutdown)
 	})
 	endpoint.Start(make(chan error, 1))
-	conn, err := net.DialTimeout("unix", cockpit.Path(profile), time.Second)
+
+	conn, err := pipeLn.Dial("unix", "/mem/cockpit/api.sock")
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(conn.Close)
 	Expect(conn.SetDeadline(time.Now().Add(3 * time.Second))).To(Succeed())
@@ -74,11 +49,16 @@ var _ = It("T-014-02 refuses and persists a request ID for OPTIONS * on the real
 	Expect(err).NotTo(HaveOccurred())
 	Expect(string(body)).To(ContainSubstring(`"request_id":"` + requestID + `"`))
 
-	db, err := sql.Open("sqlite", dbPath)
-	Expect(err).NotTo(HaveOccurred())
-	defer db.Close()
+	store.BaseStore.Lock()
+	var matched bool
 	var method, operation, source string
-	Expect(db.QueryRow("SELECT method, operation_name, context_source FROM cockpit_request_audit WHERE request_id=?", requestID).
-		Scan(&method, &operation, &source)).To(Succeed())
+	for _, row := range store.Auth.CockpitAudits {
+		if row.RequestID == requestID {
+			matched = true
+			method, operation, source = row.Method, row.OperationName, row.ContextSource
+		}
+	}
+	store.BaseStore.Unlock()
+	Expect(matched).To(BeTrue(), "expected cockpit_request_audit row for request_id %s", requestID)
 	Expect([]string{method, operation, source}).To(Equal([]string{"OPTIONS", "unrouted", "local_host"}))
 })

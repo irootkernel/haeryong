@@ -35,8 +35,9 @@ func (c *observationClock) Now() time.Time {
 }
 
 // fakeObsRepo is an in-memory synthetic repository for pure unit observation specs.
-// Real Git subprocess, unborn HEAD, loose-object loss, signal-kill and chmod
-// boundary tests live in tests/integration/application/source/.
+// Multi-component gitreader+source+query observation wiring lives in
+// tests/integration/application/source/ (backed by fakeexec+memfs); real OS
+// chmod 0 and SIGKILL boundaries belong to tests/e2e/.
 type fakeObsRepo struct {
 	mu      sync.RWMutex
 	root    string

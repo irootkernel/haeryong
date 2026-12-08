@@ -96,6 +96,8 @@ const (
 // production account base. NewServer builds the per-origin server.
 type Options struct {
 	AppStateDir      string
+	Ledger           *origins.Manager
+	Listen           func(network, address string) (net.Listener, error)
 	NewServer        func(origin string, binding Binding) Server
 	Now              func() time.Time
 	Lease            time.Duration
@@ -254,13 +256,20 @@ func hashOf(value string) string {
 // injected app-state base (focused checks) or the fixed production account
 // base; nothing is created until the first render-session open.
 func New(store app.Store, auth *appauth.Service, bytes byteReader, opts Options) (*Service, error) {
-	base := opts.AppStateDir
-	if base == "" {
-		resolved, err := origins.ProdBase(origins.AccountHome)
-		if err != nil {
-			return nil, &Error{Reason: ReasonUnsupportedAccount}
+	ledger := opts.Ledger
+	if ledger == nil {
+		base := opts.AppStateDir
+		if base == "" {
+			resolved, err := origins.ProdBase(origins.AccountHome)
+			if err != nil {
+				return nil, &Error{Reason: ReasonUnsupportedAccount}
+			}
+			base = resolved
 		}
-		base = resolved
+		ledger = origins.NewManager(base, origins.Faults{})
+	}
+	if opts.Listen == nil {
+		opts.Listen = net.Listen
 	}
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return time.Now().UTC() }
@@ -274,7 +283,7 @@ func New(store app.Store, auth *appauth.Service, bytes byteReader, opts Options)
 	if opts.PrincipalEnds == nil {
 		opts.PrincipalEnds = &PrincipalEnds{}
 	}
-	return &Service{store: store, auth: auth, bytes: bytes, opts: opts, ledger: origins.NewManager(base, origins.Faults{}), sessions: map[string]*delivery{}, listeners: map[string]net.Listener{}, servers: map[string]Server{}}, nil
+	return &Service{store: store, auth: auth, bytes: bytes, opts: opts, ledger: ledger, sessions: map[string]*delivery{}, listeners: map[string]net.Listener{}, servers: map[string]Server{}}, nil
 }
 
 // ManagementOrigin returns the configured local management origin when known.
@@ -1304,7 +1313,7 @@ func (s *Service) ensureListener(binding Binding, remoteOrigin, remoteParent str
 			remoteServer.SetRemoteEndpoint(remoteOrigin, remoteParent)
 		}
 	}
-	listener, err := net.Listen("tcp", strings.TrimPrefix(binding.Origin, "http://"))
+	listener, err := s.opts.Listen("tcp", strings.TrimPrefix(binding.Origin, "http://"))
 	if err != nil {
 		return &Error{Reason: ReasonBindConflict}
 	}

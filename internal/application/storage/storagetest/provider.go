@@ -241,6 +241,11 @@ func (m *ProviderMemory) hasUnresolvedAttempt(jobID string) bool {
 			return true
 		}
 	}
+	for _, o := range m.Orphans {
+		if o.JobID == jobID {
+			return true
+		}
+	}
 	return false
 }
 

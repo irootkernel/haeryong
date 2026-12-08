@@ -197,6 +197,35 @@ var _ = Describe("memnet", Label("unit"), func() {
 		_, err = reader.ReadString('\n')
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 	})
+
+	It("closes a blocking request body on pre-header cancellation without leaking the handler", func() {
+		pr, pw := io.Pipe()
+		defer pw.Close()
+
+		reading := make(chan struct{})
+		handlerDone := make(chan struct{})
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(handlerDone)
+			close(reading)
+			_, _ = io.ReadAll(r.Body)
+		})
+
+		ctx, cancel := context.WithCancel(context.Background())
+		client := &http.Client{Transport: memnet.HandlerRoundTripper(handler)}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1/upload", pr)
+		Expect(err).NotTo(HaveOccurred())
+
+		done := make(chan error, 1)
+		go func() {
+			_, doErr := client.Do(req)
+			done <- doErr
+		}()
+		<-reading
+		cancel()
+
+		Expect(errors.Is(<-done, context.Canceled)).To(BeTrue())
+		Eventually(handlerDone).Should(BeClosed())
+	})
 })
 
 type closeTracker struct {

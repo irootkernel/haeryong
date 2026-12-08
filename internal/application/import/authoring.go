@@ -27,6 +27,7 @@ type Authoring struct {
 	Core     *Service
 	Profile  service.Profile
 	Instance string
+	FS       AuthoringFS
 	mu       sync.Mutex
 }
 type AuthoringRequest struct {
@@ -61,14 +62,14 @@ func authoringView(w domain.AuthoringWork, path string) AuthoringView {
 
 // Compare physical ancestor identities as well as spelling. EvalSymlinks alone
 // does not normalize case aliases on every supported filesystem.
-func physicalAncestor(ancestor, path string) (bool, error) {
-	source, e := os.Stat(ancestor)
+func physicalAncestor(fsys AuthoringFS, ancestor, path string) (bool, error) {
+	source, e := fsys.Stat(ancestor)
 	if e != nil {
 		return false, domain.ErrInvalidTarget
 	}
 	for current := path; ; current = filepath.Dir(current) {
-		info, e := os.Stat(current)
-		if e == nil && os.SameFile(source, info) {
+		info, e := fsys.Stat(current)
+		if e == nil && fsys.SameFile(source, info) {
 			return true, nil
 		}
 		if e != nil && !errors.Is(e, os.ErrNotExist) {
@@ -80,15 +81,15 @@ func physicalAncestor(ancestor, path string) (bool, error) {
 	}
 	return false, nil
 }
-func physicalDirectory(path string) (string, error) {
+func physicalDirectory(fsys AuthoringFS, path string) (string, error) {
 	if !filepath.IsAbs(path) {
 		return "", domain.ErrInvalidTarget
 	}
-	real, e := filepath.EvalSymlinks(path)
+	real, e := fsys.EvalSymlinks(path)
 	if e != nil {
 		return "", domain.ErrInvalidTarget
 	}
-	info, e := os.Stat(real)
+	info, e := fsys.Stat(real)
 	if e != nil || !info.IsDir() {
 		return "", domain.ErrInvalidTarget
 	}
@@ -98,15 +99,16 @@ func physicalDirectory(path string) (string, error) {
 // locality checks precede any mkdir. Caller checkout is trusted internal launcher
 // context, not model-supplied public metadata. Unknown configured roots refuse.
 func (a *Authoring) location(ctx context.Context, w domain.AuthoringWork, checkout string) (string, error) {
-	profile, e := physicalDirectory(a.Profile.DataDir)
+	fsys := a.fsys()
+	profile, e := physicalDirectory(fsys, a.Profile.DataDir)
 	if e != nil || profile != a.Profile.DataDir {
 		return "", domain.ErrInvalidTarget
 	}
-	caller, e := physicalDirectory(checkout)
+	caller, e := physicalDirectory(fsys, checkout)
 	if e != nil {
 		return "", e
 	}
-	storage, e := physicalDirectory(filepath.Join(profile, "storage"))
+	storage, e := physicalDirectory(fsys, filepath.Join(profile, "storage"))
 	if e != nil || storage != filepath.Join(profile, "storage") {
 		return "", domain.ErrInvalidTarget
 	}
@@ -118,8 +120,8 @@ func (a *Authoring) location(ctx context.Context, w domain.AuthoringWork, checko
 	if w.Checkout != "" {
 		// A vanished historical caller is not the current invocation. Preserve
 		// its physical exclusion while it exists; broken aliases still refuse.
-		if _, err := os.Lstat(w.Checkout); err == nil {
-			original, err := physicalDirectory(w.Checkout)
+		if _, err := fsys.Lstat(w.Checkout); err == nil {
+			original, err := physicalDirectory(fsys, w.Checkout)
 			if err != nil {
 				return "", err
 			}
@@ -141,14 +143,14 @@ func (a *Authoring) location(ctx context.Context, w domain.AuthoringWork, checko
 		return "", domain.ErrInvalidTarget
 	}
 	for _, source := range config.Projects[w.ProjectID].Sources {
-		sourceRoot, e := physicalDirectory(source.RootPath)
+		sourceRoot, e := physicalDirectory(fsys, source.RootPath)
 		if e != nil {
 			return "", e
 		}
 		forbidden = append(forbidden, sourceRoot)
 	}
 	for _, path := range forbidden {
-		contained, e := physicalAncestor(path, root)
+		contained, e := physicalAncestor(fsys, path, root)
 		if e != nil {
 			return "", e
 		}
@@ -158,7 +160,7 @@ func (a *Authoring) location(ctx context.Context, w domain.AuthoringWork, checko
 	}
 	// Every existing prefix must resolve to the exact intended physical prefix.
 	for _, path := range []string{filepath.Dir(filepath.Dir(root)), filepath.Dir(root), root} {
-		real, e := filepath.EvalSymlinks(path)
+		real, e := fsys.EvalSymlinks(path)
 		if e == nil && real != path {
 			return "", domain.ErrDenied
 		}
@@ -397,6 +399,7 @@ func (a *Authoring) control(ctx context.Context, token, key, checkout string, in
 	// and lease commit. Retry unissued bindings after preparation/install faults.
 	unissuedDocument := w.DocumentID != nil && w.Lease == ""
 	// Reopen after restore selects only saved material; rollback work is never read.
+	fsys := a.fsys()
 	if in.Action == "reopen" || unissuedDocument {
 		if w.Revision == 0 {
 			if e = a.Core.Store.Write(ctx, func(tx app.WriteTx) error { w.Checkout = checkout; return tx.PutAuthoringWork(w, 0) }); e != nil {
@@ -404,14 +407,14 @@ func (a *Authoring) control(ctx context.Context, token, key, checkout string, in
 			}
 			w.Revision = 1
 		}
-		if _, e = os.Lstat(root); e == nil && w.Runtime != lib.RuntimeGeneration {
+		if _, e = fsys.Lstat(root); e == nil && w.Runtime != lib.RuntimeGeneration {
 			return domain.Response{}, domain.ErrConflict
 		}
-		if _, statErr := os.Lstat(root); statErr == nil && w.Installing == "" && !unissuedDocument {
+		if _, statErr := fsys.Lstat(root); statErr == nil && w.Installing == "" && !unissuedDocument {
 			if in.Precondition == nil || in.Precondition.Revision != w.Revision || in.Precondition.Lease != w.Lease || !w.Released {
 				return domain.Response{}, domain.ErrPrecondition
 			}
-			digest, err := AuthoringDigest(ctx, root)
+			digest, err := AuthoringDigestFS(ctx, fsys, root)
 			if err != nil || digest != w.Digest {
 				return domain.Response{}, domain.ErrPrecondition
 			}
@@ -421,16 +424,16 @@ func (a *Authoring) control(ctx context.Context, token, key, checkout string, in
 		}
 		w.Installing = ""
 	} else {
-		if _, err := os.Lstat(root); errors.Is(err, os.ErrNotExist) && w.Lease != "" {
+		if _, err := fsys.Lstat(root); errors.Is(err, os.ErrNotExist) && w.Lease != "" {
 			return domain.Response{}, domain.ErrReconciliation
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return domain.Response{}, domain.ErrInvalidTarget
 		}
-		if e = os.MkdirAll(root, 0700); e != nil {
+		if e = fsys.MkdirAll(root, 0700); e != nil {
 			return domain.Response{}, domain.ErrInvalidTarget
 		}
 	}
-	digest, e := AuthoringDigest(ctx, root)
+	digest, e := AuthoringDigestFS(ctx, fsys, root)
 	if e != nil {
 		return domain.Response{}, e
 	}
@@ -511,8 +514,11 @@ func (a *Authoring) control(ctx context.Context, token, key, checkout string, in
 
 // Walk the entire tree without following links; os.Root also prevents replacing
 // a directory with an escaping symlink between enumeration and file open.
-func walkAuthoring(ctx context.Context, path string, consume func(domain.Entry, io.Reader) error) (string, error) {
-	root, e := os.OpenRoot(path)
+func walkAuthoring(ctx context.Context, fsys AuthoringFS, path string, consume func(domain.Entry, io.Reader) error) (string, error) {
+	if fsys == nil {
+		fsys = osAuthoringFS{}
+	}
+	root, e := fsys.OpenRoot(path)
 	if e != nil {
 		return "", domain.ErrInvalidTarget
 	}
@@ -547,7 +553,7 @@ func walkAuthoring(ctx context.Context, path string, consume func(domain.Entry, 
 		if e != nil {
 			return e
 		}
-		var file *os.File
+		var file AuthoringFile
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
 			entry.Kind = "symlink"
@@ -593,7 +599,10 @@ func walkAuthoring(ctx context.Context, path string, consume func(domain.Entry, 
 	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 func AuthoringDigest(ctx context.Context, path string) (string, error) {
-	return walkAuthoring(ctx, path, nil)
+	return walkAuthoring(ctx, osAuthoringFS{}, path, nil)
+}
+func AuthoringDigestFS(ctx context.Context, fsys AuthoringFS, path string) (string, error) {
+	return walkAuthoring(ctx, fsys, path, nil)
 }
 
 func (a *Authoring) submit(ctx context.Context, token, key, checkout string, in AuthoringRequest) (domain.Response, error) {
@@ -775,7 +784,7 @@ func (a *Authoring) submit(ctx context.Context, token, key, checkout string, in 
 	if e != nil {
 		return domain.Response{}, e
 	}
-	digest, e := walkAuthoring(ctx, root, func(entry domain.Entry, reader io.Reader) error {
+	digest, e := walkAuthoring(ctx, a.fsys(), root, func(entry domain.Entry, reader io.Reader) error {
 		entry.ContentSetID = set
 		if entry.Kind == "file" {
 			_, e := a.Core.Bytes.Put(ctx, reader, func(tx app.WriteTx, o domain.Object) error {
@@ -805,7 +814,7 @@ func (a *Authoring) submit(ctx context.Context, token, key, checkout string, in 
 	if digest != in.SubmittedDigest {
 		return domain.Response{}, domain.ErrPrecondition
 	}
-	again, e := AuthoringDigest(ctx, root)
+	again, e := AuthoringDigestFS(ctx, a.fsys(), root)
 	if e != nil {
 		return domain.Response{}, e
 	}

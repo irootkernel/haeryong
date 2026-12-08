@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -181,10 +182,60 @@ type Faults struct {
 	BeforeMarkerReady func() error
 }
 
+// File is the minimal file handle required by FS.
+type File interface {
+	io.Writer
+	io.Closer
+	Stat() (fs.FileInfo, error)
+	Sync() error
+}
+
+// FS abstracts the filesystem and advisory-lock operations used by Manager.
+// Production uses the OS implementation; tests may inject an in-memory double.
+type FS interface {
+	Lstat(name string) (fs.FileInfo, error)
+	ReadFile(name string) ([]byte, error)
+	ReadDir(name string) ([]fs.DirEntry, error)
+	Remove(name string) error
+	Rename(oldpath, newpath string) error
+	Mkdir(name string, perm fs.FileMode) error
+	OpenFile(name string, flag int, perm fs.FileMode) (File, error)
+	SyncDir(dir string) error
+	Lock(file File) (func(), error)
+}
+
+type osFS struct{}
+
+func (osFS) Lstat(name string) (fs.FileInfo, error)     { return os.Lstat(name) }
+func (osFS) ReadFile(name string) ([]byte, error)       { return os.ReadFile(name) }
+func (osFS) ReadDir(name string) ([]fs.DirEntry, error) { return os.ReadDir(name) }
+func (osFS) Remove(name string) error                   { return os.Remove(name) }
+func (osFS) Rename(oldpath, newpath string) error       { return os.Rename(oldpath, newpath) }
+func (osFS) Mkdir(name string, perm fs.FileMode) error  { return os.Mkdir(name, perm) }
+func (osFS) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	f, err := os.OpenFile(name, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+func (osFS) SyncDir(dir string) error { return fsyncDir(dir) }
+func (osFS) Lock(file File) (func(), error) {
+	osFile, ok := file.(*os.File)
+	if !ok {
+		return nil, &Error{Reason: ReasonPrivatePath}
+	}
+	if err := flockExclusive(osFile); err != nil {
+		return nil, err
+	}
+	return func() { _ = syscall.Flock(int(osFile.Fd()), syscall.LOCK_UN) }, nil
+}
+
 // Manager owns the ledger, marker and lock of one per-user Haeryong base.
 type Manager struct {
 	base   string
 	faults Faults
+	fs     FS
 	now    func() time.Time
 	newID  func() string
 
@@ -200,7 +251,16 @@ type Manager struct {
 // directory. Constructing a manager writes nothing; first use may create the
 // idempotent private lock/state directories, which publish no reservation.
 func NewManager(base string, faults Faults) *Manager {
-	return &Manager{base: base, faults: faults, now: func() time.Time { return time.Now().UTC() }, newID: func() string {
+	return NewManagerWithFS(base, faults, nil)
+}
+
+// NewManagerWithFS binds a manager using an optional FS implementation
+// (defaulting to real OS filesystem and flock when fsys is nil).
+func NewManagerWithFS(base string, faults Faults, fsys FS) *Manager {
+	if fsys == nil {
+		fsys = osFS{}
+	}
+	return &Manager{base: base, faults: faults, fs: fsys, now: func() time.Time { return time.Now().UTC() }, newID: func() string {
 		raw := make([]byte, 16)
 		if _, err := rand.Read(raw); err != nil {
 			panic(err)
@@ -496,10 +556,11 @@ func (m *Manager) withLock(fn func() error) error {
 		return err
 	}
 	defer lock.Close()
-	if err := flockExclusive(lock); err != nil {
+	unlock, err := m.fs.Lock(lock)
+	if err != nil {
 		return &Error{Reason: ReasonPrivatePath}
 	}
-	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	defer unlock()
 	if m.poisoned {
 		return &Error{Reason: ReasonUnknownPublication}
 	}
@@ -510,15 +571,15 @@ func (m *Manager) withLock(fn func() error) error {
 // openLock opens the lock file as a private regular file of the current
 // uid, refusing symlinks and foreign/permissive state both before and after
 // the open itself.
-func (m *Manager) openLock() (*os.File, error) {
-	if info, err := os.Lstat(m.lockPath()); err == nil {
+func (m *Manager) openLock() (File, error) {
+	if info, err := m.fs.Lstat(m.lockPath()); err == nil {
 		if err := validatePrivateFile(info); err != nil {
 			return nil, err
 		}
 	} else if !os.IsNotExist(err) {
 		return nil, &Error{Reason: ReasonPrivatePath}
 	}
-	lock, err := os.OpenFile(m.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := m.fs.OpenFile(m.lockPath(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, &Error{Reason: ReasonPrivatePath}
 	}
@@ -539,7 +600,7 @@ func (m *Manager) openLock() (*os.File, error) {
 // any other file.
 func (m *Manager) cleanupTemps() {
 	for dir, prefix := range map[string]string{m.stateDir(): ".ledger.", m.base: ".app-state."} {
-		entries, err := os.ReadDir(dir)
+		entries, err := m.fs.ReadDir(dir)
 		if err != nil {
 			continue
 		}
@@ -555,7 +616,7 @@ func (m *Manager) cleanupTemps() {
 			if stat, ok := info.Sys().(*syscall.Stat_t); ok && int(stat.Uid) != os.Getuid() {
 				continue
 			}
-			os.Remove(filepath.Join(dir, name))
+			m.fs.Remove(filepath.Join(dir, name))
 		}
 	}
 }
@@ -874,17 +935,17 @@ func (m *Manager) publish(ledger *ledgerFile) error {
 		return err
 	}
 	temp := filepath.Join(m.stateDir(), ".ledger."+m.newID()+".tmp")
-	if err := writePrivateFile(temp, data); err != nil {
+	if err := m.writePrivateFile(temp, data); err != nil {
 		return err
 	}
 	if m.faults.BeforeRename != nil {
 		if err := m.faults.BeforeRename(); err != nil {
-			os.Remove(temp)
+			m.fs.Remove(temp)
 			return err
 		}
 	}
-	if err := os.Rename(temp, m.ledgerPath()); err != nil {
-		os.Remove(temp)
+	if err := m.fs.Rename(temp, m.ledgerPath()); err != nil {
+		m.fs.Remove(temp)
 		return &Error{Reason: ReasonPrivatePath}
 	}
 	if m.faults.AfterRename != nil {
@@ -893,7 +954,7 @@ func (m *Manager) publish(ledger *ledgerFile) error {
 			return &Error{Reason: ReasonUnknownPublication}
 		}
 	}
-	if err := fsyncDir(m.stateDir()); err != nil {
+	if err := m.fs.SyncDir(m.stateDir()); err != nil {
 		m.poisoned = true
 		return &Error{Reason: ReasonUnknownPublication}
 	}
@@ -910,14 +971,14 @@ func (m *Manager) writeMarker(marker *markerFile, state string) error {
 		return err
 	}
 	temp := filepath.Join(m.base, ".app-state."+m.newID()+".tmp")
-	if err := writePrivateFile(temp, data); err != nil {
+	if err := m.writePrivateFile(temp, data); err != nil {
 		return err
 	}
-	if err := os.Rename(temp, m.markerPath()); err != nil {
-		os.Remove(temp)
+	if err := m.fs.Rename(temp, m.markerPath()); err != nil {
+		m.fs.Remove(temp)
 		return &Error{Reason: ReasonPrivatePath}
 	}
-	if err := fsyncDir(m.base); err != nil {
+	if err := m.fs.SyncDir(m.base); err != nil {
 		m.poisoned = true
 		return &Error{Reason: ReasonUnknownPublication}
 	}
@@ -927,7 +988,7 @@ func (m *Manager) writeMarker(marker *markerFile, state string) error {
 // readPrivateFile reads a state file enforcing the private-path discipline:
 // no symlink, current-uid ownership and no group/other permission bits.
 func (m *Manager) readPrivateFile(path string) ([]byte, bool, error) {
-	info, err := os.Lstat(path)
+	info, err := m.fs.Lstat(path)
 	if os.IsNotExist(err) {
 		return nil, false, nil
 	}
@@ -937,7 +998,7 @@ func (m *Manager) readPrivateFile(path string) ([]byte, bool, error) {
 	if err := validatePrivateFile(info); err != nil {
 		return nil, true, err
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := m.fs.ReadFile(path)
 	if err != nil {
 		return nil, true, &Error{Reason: ReasonPrivatePath}
 	}
@@ -981,7 +1042,7 @@ func (m *Manager) ensureManagedDir(dir string) error {
 	var missing []string
 	cur := dir
 	for {
-		info, err := os.Lstat(cur)
+		info, err := m.fs.Lstat(cur)
 		if err == nil {
 			if err := m.validateExisting(cur, info); err != nil {
 				return err
@@ -1004,20 +1065,20 @@ func (m *Manager) ensureManagedDir(dir string) error {
 		if m.isManaged(target) {
 			mode = 0o700
 		}
-		if err := os.Mkdir(target, mode); err != nil {
+		if err := m.fs.Mkdir(target, mode); err != nil {
 			if !errors.Is(err, os.ErrExist) {
 				return &Error{Reason: ReasonPrivatePath}
 			}
 			// A concurrent creator won the race: converge by validating it.
 		}
-		info, err := os.Lstat(target)
+		info, err := m.fs.Lstat(target)
 		if err != nil {
 			return &Error{Reason: ReasonPrivatePath}
 		}
 		if err := m.validateExisting(target, info); err != nil {
 			return err
 		}
-		if err := fsyncDir(filepath.Dir(target)); err != nil {
+		if err := m.fs.SyncDir(filepath.Dir(target)); err != nil {
 			return &Error{Reason: ReasonUnknownPublication}
 		}
 	}
@@ -1046,8 +1107,8 @@ func (m *Manager) validateExisting(dir string, info os.FileInfo) error {
 	return nil
 }
 
-func writePrivateFile(path string, data []byte) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
+func (m *Manager) writePrivateFile(path string, data []byte) error {
+	file, err := m.fs.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o600)
 	if err != nil {
 		return &Error{Reason: ReasonPrivatePath}
 	}
@@ -1057,7 +1118,7 @@ func writePrivateFile(path string, data []byte) error {
 	}
 	closeErr := file.Close()
 	if err != nil || closeErr != nil {
-		os.Remove(path)
+		m.fs.Remove(path)
 		return &Error{Reason: ReasonPrivatePath}
 	}
 	return nil
@@ -1085,7 +1146,7 @@ func flockExclusive(file *os.File) error {
 // creates directories, takes the write lock, repairs state or reserves ports.
 func (m *Manager) Records() ([]Record, error) {
 	for _, dir := range []string{m.base, m.stateDir()} {
-		info, err := os.Lstat(dir)
+		info, err := m.fs.Lstat(dir)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

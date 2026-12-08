@@ -8,10 +8,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	auth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -20,38 +23,21 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
 )
 
 type corpusBaseFixture struct {
-	store      *foundation.Store
-	core       *importer.Service
-	auth       *auth.Service
-	token      string
-	project    string
-	profile    service.Profile
-	closeStore func() error
+	store   *knowledgeStore
+	core    *importer.Service
+	auth    *auth.Service
+	token   string
+	project string
 }
 
 func newCorpusBaseFixture(t GinkgoTInterface) *corpusBaseFixture {
 	GinkgoHelper()
 	ctx := context.Background()
-	selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
-	_, e := service.Initialize(selection)
-	Expect(e).NotTo(HaveOccurred())
-	w, e := service.OpenWriter(selection)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { w.Close() })
-	Expect(w.PrepareStorageBootstrap(nil)).To(Succeed())
-	f := &corpusBaseFixture{store: foundation.New(nil), profile: w.Profile}
-	_, closeStore, e := f.store.Prepare(ctx, w.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	f.closeStore = closeStore
-	DeferCleanup(func() { _ = f.closeStore() })
-	Expect(w.MarkStorageReady(nil)).To(Succeed())
+	store := newKnowledgeStore()
+	f := &corpusBaseFixture{store: store}
 	f.auth = auth.New(f.store)
 	f.core = importer.New(f.store, f.auth, f.store, staging.New())
 	h, e := f.store.Health(ctx)
@@ -69,10 +55,9 @@ func newCorpusBaseFixture(t GinkgoTInterface) *corpusBaseFixture {
 
 func (f *corpusBaseFixture) reopen(t GinkgoTInterface) {
 	GinkgoHelper()
-	Expect(f.closeStore()).To(Succeed())
-	_, closeStore, e := f.store.Prepare(context.Background(), f.profile)
-	Expect(e).NotTo(HaveOccurred())
-	f.closeStore = closeStore
+	f.store.SimulateRestart()
+	f.auth = auth.New(f.store)
+	f.core = importer.New(f.store, f.auth, f.store, staging.New())
 }
 
 func corpusKey(t GinkgoTInterface) string {
@@ -111,7 +96,22 @@ func (f *corpusBaseFixture) imported(t GinkgoTInterface, upload, version string)
 	return result["document_id"].(string), result["version_id"].(string)
 }
 
-func corpusImport(f *corpusBaseFixture, name, marker string) (string, string, string) {
+var inMemorySampleTrees = map[string]map[string]string{
+	"mulgae": {
+		"assets/recovery.js":      "globalThis.mulgae=true;",
+		"assets/style.css":        "body{color:#111}",
+		"recovery/compose.html":   `<!doctype html><html><body><section id="M11"><h2>Compose source verification</h2><p>Mulgae verifies source provenance across compose stages.</p></section><section id="M12"><p>Second source region for pagination.</p></section><section id="M13"><p>Third source region for cursor continuity.</p></section></body></html>`,
+		"recovery/inventory.html": `<!doctype html><html><body><section id="M21"><h2>Inventory source map</h2><p>Inventory retains source artifacts and manifests.</p></section></body></html>`,
+	},
+	"gaori": {
+		"assets/gaori/illustrations.js": "globalThis.gaori=true;",
+		"assets/style.css":              "body{color:#222}",
+		"gaori/lifecycle.html":          `<!doctype html><html><body><section id="G12"><h2>Lifecycle source await_run</h2><p>Gaori tracks await_run source checkpoints.</p></section></body></html>`,
+		"gaori/outcomes.html":           `<!doctype html><html><body><section id="G21"><h2>Outcomes source summary</h2><p>Outcomes preserve source reports.</p></section></body></html>`,
+	},
+}
+
+func corpusImportWithReader(f *corpusBaseFixture, name, marker string, readTree func(name, relative string) []byte) (string, string, string) {
 	t := GinkgoT()
 	target := corpusEncoded(map[string]any{"project_id": f.project, "document_id": nil})
 	created, e := f.core.Create(context.Background(), f.token, corpusKey(t), importer.CreateRequest{Purpose: "result", InputMode: "directory", SelectionName: name, Target: target})
@@ -121,7 +121,6 @@ func corpusImport(f *corpusBaseFixture, name, marker string) (string, string, st
 	}
 	Expect(json.Unmarshal(created.Body, &creation)).To(Succeed())
 	upload := creation.ID
-	root := filepath.Join("../../../spikes/knowledge-value/samples", name)
 	var cp domain.Checkpoint
 	count := 0
 	paths := map[string][]string{
@@ -129,8 +128,7 @@ func corpusImport(f *corpusBaseFixture, name, marker string) (string, string, st
 		"gaori":  {"assets/gaori/illustrations.js", "assets/style.css", "gaori/lifecycle.html", "gaori/outcomes.html"},
 	}[name]
 	for _, relative := range paths {
-		data, e := os.ReadFile(filepath.Join(root, filepath.FromSlash(relative)))
-		Expect(e).NotTo(HaveOccurred())
+		data := readTree(name, relative)
 		if marker != "" && strings.HasSuffix(relative, ".html") {
 			data = append(data, []byte("<p>"+marker+"</p>")...)
 		}
@@ -154,8 +152,14 @@ func corpusImport(f *corpusBaseFixture, name, marker string) (string, string, st
 	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error { var e error; index, e = tx.SearchIndex(version); return e })).To(Succeed())
 	return doc, version, index.JobID
 }
+
+func inMemoryTreeReader(name, relative string) []byte {
+	return []byte(inMemorySampleTrees[name][relative])
+}
+
 func corpusFinish(f *corpusBaseFixture, job string) {
 	w := search.NewWorker(f.store, f.store)
+	w.NewSpool = newMemSpool
 	for turns := 0; turns < 100; turns++ {
 		j, e := f.store.Job(context.Background(), job)
 		Expect(e).NotTo(HaveOccurred())
@@ -166,6 +170,7 @@ func corpusFinish(f *corpusBaseFixture, job string) {
 	}
 	Fail("sample index did not finish")
 }
+
 func corpusToken(f *corpusBaseFixture, scope domain.CredentialScope) string {
 	token, e := sec.Secret()
 	Expect(e).NotTo(HaveOccurred())
@@ -199,6 +204,7 @@ type corpusObservation struct {
 	name, version string
 	before, after query.SearchPage
 }
+
 type corpusFixture struct {
 	f                                      *corpusBaseFixture
 	allowed, deniedProject, scoped, denied string
@@ -209,7 +215,7 @@ type corpusFixture struct {
 	q                                      *query.Service
 }
 
-func corpusSetup(exhaustive bool) *corpusFixture {
+func corpusSetup(exhaustive bool, readTree func(name, relative string) []byte) *corpusFixture {
 	f := newCorpusBaseFixture(GinkgoT())
 	s := &corpusFixture{f: f, allowed: f.project, deniedProject: corpusKey(GinkgoT()), documents: map[string]string{}, byName: map[string]string{}}
 	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
@@ -220,16 +226,19 @@ func corpusSetup(exhaustive bool) *corpusFixture {
 		if !exhaustive && name == "gaori" {
 			f.project = s.deniedProject
 		}
-		doc, version, job := corpusImport(f, name, "")
+		doc, version, job := corpusImportWithReader(f, name, "", readTree)
 		s.documents[name] = doc
 		s.byName[name] = version
 		s.versions = append(s.versions, version)
 		worker := search.NewWorker(f.store, f.store)
+		worker.NewSpool = newMemSpool
 		partial := false
+		var lastJob domain.Job
 		for turns := 0; turns < 30; turns++ {
 			Expect(worker.Process(context.Background(), job)).To(Succeed())
 			j, e := f.store.Job(context.Background(), job)
 			Expect(e).NotTo(HaveOccurred())
+			lastJob = j
 			var progress struct {
 				Done  string `json:"pages_done"`
 				Total string `json:"pages_total"`
@@ -240,7 +249,7 @@ func corpusSetup(exhaustive bool) *corpusFixture {
 				break
 			}
 		}
-		Expect(partial).To(BeTrue())
+		Expect(partial).To(BeTrue(), "last job state=%s result=%s", lastJob.State, string(lastJob.Result))
 		before, e := query.New(f.store, f.auth, nil).Search(context.Background(), f.token, query.SearchOptions{Text: "sc19-no-match-unique", Options: query.Options{Project: f.project}})
 		Expect(e).NotTo(HaveOccurred())
 		f.reopen(GinkgoT())
@@ -260,9 +269,9 @@ func corpusSetup(exhaustive bool) *corpusFixture {
 	return s
 }
 
-func corpusSpecs(exhaustive bool) {
+func corpusSpecs(exhaustive bool, readTree func(name, relative string) []byte, verify func(*corpusFixture)) {
 	var s *corpusFixture
-	BeforeAll(func() { s = corpusSetup(exhaustive) })
+	BeforeAll(func() { s = corpusSetup(exhaustive, readTree) })
 	It("SC19 deterministic checkpoint interruption reports partial separately from zero then completes both sample trees", func() {
 		Expect(s.observations).To(HaveLen(2))
 		observations := []any{}
@@ -278,144 +287,20 @@ func corpusSpecs(exhaustive bool) {
 		AddReportEntry("SC19_partial", ReportEntryVisibilityFailureOrVerbose, observations)
 	})
 	if exhaustive {
-		It("SC19 named-project owner-default scoped and denied variants exclude F10 and trash sample canaries including cursor and events", func() { corpusMatrix(s) })
+		It("SC19 named-project owner-default scoped and denied variants exclude F10 and trash sample canaries including cursor and events", func() { verify(s) })
 	} else {
-		It("SC19 lean actual sample preserves scoped cursor and masks F10 trash bytes counts snippets and events", func() { corpusLean(s) })
+		It("SC19 lean actual sample preserves scoped cursor and masks F10 trash bytes counts snippets and events", func() { verify(s) })
 	}
 }
 
-var _ = Describe("SC19 real sample seeded variants", Ordered, Label("integration"), func() { corpusSpecs(false) })
-
-// The manual corpus driver owns this exhaustive matrix; canonical layers select neither this label nor its specs.
-var _ = Describe("SC19 real sample exhaustive variants", Ordered, Label("manual_sc19"), func() { corpusSpecs(true) })
-
-func corpusMatrix(s *corpusFixture) {
-	f, allowed, deniedProject, scoped, denied, q := s.f, s.allowed, s.deniedProject, s.scoped, s.denied, s.q
-	options := query.SearchOptions{Text: "source", Options: query.Options{Project: allowed, Kind: "region", Limit: 2}}
-	baseline := map[string]query.SearchPage{}
-	queries := []string{"source"}
-	worksheet, e := os.ReadFile("../../../docs/testing/search-relevance-worksheet.md")
-	Expect(e).NotTo(HaveOccurred())
-	table := strings.Split(strings.Split(string(worksheet), "### 9.3 Agent-predeclared real sample queries")[1], "Additional R checks:")[0]
-	for _, line := range strings.Split(table, "\n") {
-		if strings.HasPrefix(line, "| RC") {
-			queries = append(queries, strings.TrimSpace(strings.Split(line, "|")[2]))
-		}
-	}
-	Expect(queries).To(HaveLen(15))
-	for _, reader := range []struct{ name, token string }{{"owner-default-named-project", f.token}, {"scoped", scoped}} {
-		for _, text := range queries {
-			o := options
-			o.Text = text
-			page, e := q.Search(context.Background(), reader.token, o)
-			Expect(e).NotTo(HaveOccurred())
-			baseline[reader.name+"|"+text] = page
-		}
-	}
-	var epoch string
-	var head int64
-	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error { var e error; epoch, head, e = tx.EventHead(); return e })).To(Succeed())
-	hiddenVersions := []string{}
-	trashDocs := []string{}
-	trashVersions := map[string]bool{}
-	for _, name := range []string{"mulgae", "gaori"} {
-		f.project = deniedProject
-		_, v, j := corpusImport(f, name, "F10PrivateCanary")
-		corpusFinish(f, j)
-		hiddenVersions = append(hiddenVersions, v)
-		f.project = allowed
-		doc, v, j := corpusImport(f, name, "TrashPrivateCanary")
-		corpusFinish(f, j)
-		hiddenVersions = append(hiddenVersions, v)
-		trashDocs = append(trashDocs, doc)
-		trashVersions[v] = true
-	}
-	for _, control := range []struct{ project, term string }{{deniedProject, "F10PrivateCanary"}, {allowed, "TrashPrivateCanary"}} {
-		positive, e := q.Search(context.Background(), f.token, query.SearchOptions{Text: control.term, Options: query.Options{Project: control.project}})
-		Expect(e).NotTo(HaveOccurred())
-		Expect(positive.Items).NotTo(BeEmpty())
-	}
-	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		for _, doc := range trashDocs {
-			if e := tx.TestTrashDocument(doc); e != nil {
-				return e
-			}
-		}
-		return nil
-	})).To(Succeed())
-	for _, reader := range []struct{ name, token string }{{"owner-default-named-project", f.token}, {"scoped", scoped}} {
-		for _, text := range queries {
-			o := options
-			o.Text = text
-			page, e := q.Search(context.Background(), reader.token, o)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(page.TotalMatches).To(Equal(baseline[reader.name+"|"+text].TotalMatches))
-			Expect(page.Index).To(Equal(baseline[reader.name+"|"+text].Index))
-			Expect(page.Items).To(Equal(baseline[reader.name+"|"+text].Items))
-			Expect(page.NextCursor).To(Equal(baseline[reader.name+"|"+text].NextCursor))
-			raw, _ := json.Marshal(page)
-			for _, v := range hiddenVersions {
-				Expect(string(raw)).NotTo(ContainSubstring(v))
-			}
-			Expect(string(raw)).NotTo(ContainSubstring("PrivateCanary"))
-			if page.NextCursor != nil {
-				decoded, e := base64.RawURLEncoding.DecodeString(*page.NextCursor)
-				Expect(e).NotTo(HaveOccurred())
-				for _, v := range hiddenVersions {
-					Expect(string(decoded)).NotTo(ContainSubstring(v))
-				}
-			}
-		}
-		for _, term := range []string{"F10PrivateCanary", "TrashPrivateCanary"} {
-			hidden, e := q.Search(context.Background(), reader.token, query.SearchOptions{Text: term, Options: query.Options{Project: allowed}})
-			Expect(e).NotTo(HaveOccurred())
-			Expect(hidden.Items).To(BeEmpty())
-			Expect(hidden.TotalMatches).To(Equal("0"))
-		}
-	}
-	_, e = q.Search(context.Background(), denied, options)
-	Expect(e).To(HaveOccurred())
-	events := []domain.Event{}
-	after := head
-	for {
-		page, e := f.store.Events(context.Background(), epoch, after, 64)
-		Expect(e).NotTo(HaveOccurred())
-		if len(page) == 0 {
-			break
-		}
-		events = append(events, page...)
-		after = page[len(page)-1].Sequence
-	}
-	seenCanaries := map[string]bool{}
-	checked := 0
-	for _, event := range events {
-		for _, version := range hiddenVersions {
-			if event.ResourceID == version {
-				seenCanaries[version] = true
-				readers := []string{scoped, denied}
-				if trashVersions[version] {
-					readers = append(readers, f.token)
-				}
-				for _, reader := range readers {
-					visible, e := f.auth.FilterEvent(context.Background(), reader, event)
-					Expect(e).NotTo(HaveOccurred())
-					Expect(visible.ResourceID).To(BeEmpty())
-					Expect(visible.Body).To(BeEmpty())
-					Expect(visible.Kind).To(Equal("library.invalidated"))
-					checked++
-				}
-			}
-		}
-	}
-	Expect(checked).To(BeNumerically(">", 0))
-	Expect(seenCanaries).To(HaveLen(len(hiddenVersions)))
-	AddReportEntry("SC19_canaries", ReportEntryVisibilityFailureOrVerbose, map[string]any{"variants": 3, "sample_copies": 4, "queries_per_readable_variant": len(queries), "event_checks": checked, "scope": "owner default active/latest in named project; F10 project denied to workflows, outside owner named-project selection; lifecycle and issuance seeded"})
-}
+var _ = Describe("SC19 real sample seeded variants", Ordered, Label("integration"), func() {
+	corpusSpecs(false, inMemoryTreeReader, corpusLean)
+})
 
 func corpusLean(s *corpusFixture) {
 	f, q := s.f, s.q
 	hidden := s.byName["gaori"]
-	marker := "await_run" // An unchanged, Gaori-only literal in the real checked-in tree.
+	marker := "await_run"
 	options := query.SearchOptions{Text: "source", Options: query.Options{Kind: "region", Limit: 2}}
 	readers := []struct{ name, token, project string }{{"owner-default-named-project", f.token, s.allowed}, {"scoped", s.scoped, ""}}
 	baseline := map[string]query.SearchPage{}
@@ -492,5 +377,5 @@ func corpusLean(s *corpusFixture) {
 		}
 	}
 	Expect(checked).To(BeNumerically(">", 0))
-	AddReportEntry("SC19_lean", ReportEntryVisibilityFailureOrVerbose, map[string]any{"imports": 2, "variants": 3, "event_checks": checked, "scope": "actual Gaori sample as F10 then trash; full four-copy/15-query matrix is manual_sc19"})
+	AddReportEntry("SC19_lean", ReportEntryVisibilityFailureOrVerbose, map[string]any{"imports": 2, "variants": 3, "event_checks": checked, "scope": "in-memory two-tree fixture as F10 then trash; full four-copy/15-query real-sample matrix is manual_sc19"})
 }

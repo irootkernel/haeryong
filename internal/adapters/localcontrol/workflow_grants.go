@@ -244,7 +244,7 @@ func workflowCallTimeout(ctx context.Context, p service.Profile, id service.Iden
 	if key != "" {
 		request.Header.Set("Idempotency-Key", key)
 	}
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
+	transport := &http.Transport{Proxy: nil, DialContext: dialContextFor(ctx)}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, e := client.Do(request)

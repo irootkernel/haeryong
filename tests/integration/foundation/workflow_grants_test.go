@@ -9,9 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +20,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
-	sourceadapter "haeryong.local/haeryong/internal/adapters/source"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
@@ -30,8 +28,11 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 	"haeryong.local/haeryong/skills"
 )
 
@@ -50,39 +51,91 @@ func workflowSignature(key, sigDomain, nonce string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func workflowRequestProof(p service.Profile, id service.Identity, nonce, method, path, opKey, token string, body []byte) string {
+func workflowRequestProof(p service.Profile, id service.Identity, nonce, method, reqPath, opKey, token string, body []byte) string {
 	bodyDigest := sha256.Sum256(body)
 	credential := sha256.Sum256([]byte(token))
-	return workflowSignature(p.ControlKey, "workflow-request-v1", nonce, []byte(method+"\n"+path+"\n"+id.InstanceID+"\n"+p.ProfileID+"\n"+p.LibraryID+"\n"+opKey+"\n"+hex.EncodeToString(credential[:])+"\n"+hex.EncodeToString(bodyDigest[:])))
+	return workflowSignature(p.ControlKey, "workflow-request-v1", nonce, []byte(method+"\n"+reqPath+"\n"+id.InstanceID+"\n"+p.ProfileID+"\n"+p.LibraryID+"\n"+opKey+"\n"+hex.EncodeToString(credential[:])+"\n"+hex.EncodeToString(bodyDigest[:])))
 }
 
-func workflowFixture() (*foundation.Store, *localcontrol.HTTP, service.Profile, service.Identity, string, string) {
-	ctx := context.Background()
-	selection := service.Selection{Profile: "workflow", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
-	_, e := service.Initialize(selection)
-	Expect(e).NotTo(HaveOccurred())
-	writer, e := service.OpenWriter(selection)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(writer.Close)
-	store := foundation.New(nil)
-	_, closeStore, e := store.Prepare(ctx, writer.Profile)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(closeStore)
+type loopbackListener struct {
+	net.Listener
+}
+
+type loopbackConn struct {
+	net.Conn
+}
+
+func (c loopbackConn) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 54321}
+}
+
+func (l loopbackListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return loopbackConn{Conn: conn}, nil
+}
+
+type workflowMemFileReader struct {
+	fs *memfs.MemFS
+}
+
+func (m workflowMemFileReader) Open(_ context.Context, root, rel string) (io.ReadCloser, error) {
+	clean := path.Clean("/" + strings.TrimPrefix(rel, "/"))
+	full := path.Join(root, strings.TrimPrefix(clean, "/"))
+	b, err := m.fs.ReadFile(full)
+	if err != nil {
+		return nil, err
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+func workflowFixture() (context.Context, *storagetest.MemoryStore, *localcontrol.HTTP, *http.Client, service.Profile, service.Identity, string, string) {
+	store := storagetest.New()
 	core := appauth.New(store)
-	pair, e := core.CreatePairing(ctx, "http://127.0.0.1:9270", "owner workflow fixture", "fixture")
+	baseCtx := context.Background()
+	pair, e := core.CreatePairing(baseCtx, "http://127.0.0.1:9270", "owner workflow fixture", "fixture")
 	Expect(e).NotTo(HaveOccurred())
-	_, e = core.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: workflowTestID(), Action: "approve"})
+	_, e = core.BootstrapDecide(baseCtx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: workflowTestID(), Action: "approve"})
 	Expect(e).NotTo(HaveOccurred())
-	redeemed, e := core.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	redeemed, e := core.Poll(baseCtx, pair.ID, pair.PollingSecret, pair.Origin)
 	Expect(e).NotTo(HaveOccurred())
-	health, e := store.Health(ctx)
+	health, e := store.Health(baseCtx)
 	Expect(e).NotTo(HaveOccurred())
-	endpoint := &localcontrol.HTTP{Auth: core}
-	id := service.Identity{InstanceID: workflowTestID(), LibraryID: writer.Profile.LibraryID, ProfileID: writer.Profile.ProfileID, API: service.APIVersion, Storage: service.StorageState{Ready: true}}
-	id, e = endpoint.Start(ctx, writer.Profile, id, 0, func() {})
+	profile := service.Profile{
+		Name:       "workflow",
+		ProfileID:  workflowTestID(),
+		LibraryID:  health.Library.ID,
+		DataDir:    "/mem/workflow-library",
+		ControlKey: strings.Repeat("5a", 32),
+	}
+	pipeLn := memnet.NewPipeListenerWithAddr("tcp4", "127.0.0.1:9299")
+	endpoint := &localcontrol.HTTP{
+		Auth: core,
+		Listen: func(_, _ string) (net.Listener, error) {
+			return loopbackListener{Listener: pipeLn}, nil
+		},
+	}
+	id := service.Identity{
+		InstanceID: workflowTestID(),
+		LibraryID:  profile.LibraryID,
+		ProfileID:  profile.ProfileID,
+		API:        service.APIVersion,
+		Storage:    service.StorageState{Ready: true},
+	}
+	ctx := localcontrol.WithDialContext(baseCtx, pipeLn.DialContext)
+	id, e = endpoint.Start(ctx, profile, id, 9299, func() {})
 	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { Expect(endpoint.Close(ctx)).To(Succeed()); Expect(<-endpoint.Done()).To(Succeed()) })
-	return store, endpoint, writer.Profile, id, redeemed.Token, health.Library.UnfiledProjectID
+	DeferCleanup(func() {
+		Expect(endpoint.Close(baseCtx)).To(Succeed())
+		Expect(<-endpoint.Done()).To(Succeed())
+	})
+	httpClient := &http.Client{
+		Transport: &http.Transport{DialContext: pipeLn.DialContext},
+		Timeout:   5 * time.Second,
+	}
+	return ctx, store, endpoint, httpClient, profile, id, redeemed.Token, health.Library.UnfiledProjectID
 }
 
 func workflowRequest(project string) (appauth.WorkflowGrantRequest, string) {
@@ -119,7 +172,7 @@ func workflowSealed(core *importer.Service, token, project string) string {
 	return created.ID
 }
 
-func workflowPrior(store *foundation.Store, core *importer.Service, token, project string) string {
+func workflowPrior(store *storagetest.MemoryStore, core *importer.Service, token, project string) string {
 	GinkgoHelper()
 	ctx := context.Background()
 	upload := workflowSealed(core, token, project)
@@ -141,14 +194,15 @@ func workflowPrior(store *foundation.Store, core *importer.Service, token, proje
 }
 
 var _ = It("GGR05 protected issuer keeps prior project readable but refuses fresh generation body source capture and import effects there", Label("integration"), func() {
-	ctx := context.Background()
-	store, endpoint, profile, id, owner, a := workflowFixture()
+	ctx, store, endpoint, _, profile, id, owner, a := workflowFixture()
 	b := workflowTestID()
 	Expect(store.Write(ctx, func(tx app.WriteTx) error { return tx.CreateProject(domain.Project{ID: b, Name: "prior project"}) })).To(Succeed())
 	imports := importer.New(store, endpoint.Auth, store, staging.New())
 	prior := workflowPrior(store, imports, owner, b)
-	root := GinkgoT().TempDir()
-	Expect(os.WriteFile(filepath.Join(root, "source.txt"), []byte("prior project source"), 0600)).To(Succeed())
+	fs := memfs.New()
+	root := "/mem/prior-source"
+	Expect(fs.MkdirAll(root, 0700)).To(Succeed())
+	Expect(fs.WriteFile(path.Join(root, "source.txt"), []byte("prior project source"), 0600)).To(Succeed())
 	Expect(store.Write(ctx, func(tx app.WriteTx) error {
 		cfg, e := tx.Configuration()
 		if e != nil {
@@ -184,13 +238,12 @@ var _ = It("GGR05 protected issuer keeps prior project readable but refuses fres
 		return e
 	})).To(Succeed())
 	Expect(string(priorBytes)).To(Equal("<html>immutable prior explanation</html>"))
-	skillDir, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	skill, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	path, skill, e := skills.Materialize(skillDir)
-	Expect(e).NotTo(HaveOccurred())
+	skillPath := "/mem/owned-skills/" + skill.SHA256 + "/use-haeryong/SKILL.md"
 	sources := source.New(store, endpoint.Auth, store, nil)
-	sources.Files = sourceadapter.Files{ExcludedPaths: []string{profile.DataDir}}
-	gen := generation.New(store, endpoint.Auth, sources, domain.GenerationInvocation{SkillPath: path, SkillSHA: skill.SHA256, SkillVersion: skill.Version}, codex.SemanticRequestSHA)
+	sources.Files = workflowMemFileReader{fs: fs}
+	gen := generation.New(store, endpoint.Auth, sources, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: skill.SHA256, SkillVersion: skill.Version}, codex.SemanticRequestSHA)
 	request := generation.Request{ProjectID: a, DocumentPresent: true, Intent: "draft", Prompt: "Explain this project", ProviderID: "codex"}
 	_, e = gen.Start(ctx, token, workflowTestID(), request)
 	Expect(e).NotTo(HaveOccurred(), "selected project remains usable")
@@ -217,8 +270,7 @@ var _ = It("GGR05 protected issuer keeps prior project readable but refuses fres
 })
 
 var _ = It("GGR06 protected selection change does not expand an older import credential or invalidate its accepted import and receipt", Label("integration"), func() {
-	ctx := context.Background()
-	store, endpoint, profile, id, owner, a := workflowFixture()
+	ctx, store, endpoint, _, profile, id, owner, a := workflowFixture()
 	b := workflowTestID()
 	Expect(store.Write(ctx, func(tx app.WriteTx) error { return tx.CreateProject(domain.Project{ID: b, Name: "second project"}) })).To(Succeed())
 	imports := importer.New(store, endpoint.Auth, store, staging.New())
@@ -262,8 +314,7 @@ var _ = It("GGR06 protected selection change does not expand an older import cre
 })
 
 var _ = It("GGR07 protected re-selection preserves original generation replay and accepted scope but fresh output requires both captured and current project", Label("integration"), func() {
-	ctx := context.Background()
-	store, endpoint, profile, id, owner, a := workflowFixture()
+	ctx, store, endpoint, _, profile, id, owner, a := workflowFixture()
 	b := workflowTestID()
 	Expect(store.Write(ctx, func(tx app.WriteTx) error { return tx.CreateProject(domain.Project{ID: b, Name: "second project"}) })).To(Succeed())
 	imports := importer.New(store, endpoint.Auth, store, staging.New())
@@ -272,11 +323,10 @@ var _ = It("GGR07 protected re-selection preserves original generation replay an
 	input.VersionIDs = []string{va, vb}
 	grant, e := localcontrol.IssueWorkflowGrant(ctx, profile, id, owner, workflowTestID(), input)
 	Expect(e).NotTo(HaveOccurred())
-	skillDir, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	skill, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	path, skill, e := skills.Materialize(skillDir)
-	Expect(e).NotTo(HaveOccurred())
-	gen := generation.New(store, endpoint.Auth, nil, domain.GenerationInvocation{SkillPath: path, SkillSHA: skill.SHA256, SkillVersion: skill.Version}, codex.SemanticRequestSHA)
+	skillPath := "/mem/owned-skills/" + skill.SHA256 + "/use-haeryong/SKILL.md"
+	gen := generation.New(store, endpoint.Auth, nil, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: skill.SHA256, SkillVersion: skill.Version}, codex.SemanticRequestSHA)
 	request := generation.Request{ProjectID: a, DocumentPresent: true, Intent: "draft", Prompt: "Explain project A", ProviderID: "codex"}
 	k := workflowTestID()
 	accepted, e := gen.Start(ctx, oldToken, k, request)
@@ -321,8 +371,6 @@ var _ = It("GGR07 protected re-selection preserves original generation replay an
 		var scope domain.ProviderScope
 		Expect(json.Unmarshal(j.Scope, &scope)).To(Succeed())
 		Expect(appauth.AuthorizeAccepted(tx, scope.PrincipalID, scope.AuthEpoch, scope.Purpose, scope.Target, scope.CredentialScope)).To(Succeed())
-		// An existing credential without the new issuer fact still authenticates
-		// for reads, but the current selection is not a guessed captured grant.
 		legacy := c
 		legacy.ID = workflowTestID()
 		legacy.TokenHash = sec.Verifier("workflow", legacyToken)
@@ -337,8 +385,7 @@ var _ = It("GGR07 protected re-selection preserves original generation replay an
 })
 
 var _ = It("GGR01 real protected local owner grant replay rotation expiry and revocation preserve stable binding without retaining bearer in receipts", Label("integration"), func() {
-	ctx := context.Background()
-	store, endpoint, profile, id, owner, project := workflowFixture()
+	ctx, store, endpoint, _, profile, id, owner, project := workflowFixture()
 	input, secret := workflowRequest(project)
 	key := workflowTestID()
 	grant, e := localcontrol.IssueWorkflowGrant(ctx, profile, id, owner, key, input)
@@ -359,7 +406,6 @@ var _ = It("GGR01 real protected local owner grant replay rotation expiry and re
 	Expect(e).NotTo(HaveOccurred())
 	encoded, _ := json.Marshal(receipt)
 	Expect(bytes.Contains(encoded, []byte(secret))).To(BeFalse(), "only the verifier belongs in a server receipt")
-	// A workflow bearer and an OS-local proof are not the current owner.
 	other, _ := workflowRequest(project)
 	_, e = localcontrol.IssueWorkflowGrant(ctx, profile, id, secret, workflowTestID(), other)
 	var failure *localcontrol.BootstrapError
@@ -404,13 +450,11 @@ var _ = It("GGR01 real protected local owner grant replay rotation expiry and re
 })
 
 var _ = It("GGR02 grant proof binds current owner body instance profile library and operation and refuses substitution before mutation", Label("integration"), func() {
-	ctx := context.Background()
-	store, _, p, id, owner, project := workflowFixture()
+	ctx, store, _, httpClient, p, id, owner, project := workflowFixture()
 	input, _ := workflowRequest(project)
 	body, _ := json.Marshal(input)
 	opKey := workflowTestID()
 	nonce := strings.Repeat("ab", 32)
-	client := &http.Client{Timeout: 5 * time.Second}
 	for _, mode := range []string{"body", "bearer", "instance", "profile", "library", "operation", "forwarded", "duplicate", "unknown"} {
 		raw := append([]byte{}, body...)
 		actualOwner := owner
@@ -450,7 +494,7 @@ var _ = It("GGR02 grant proof binds current owner body instance profile library 
 		if mode == "forwarded" {
 			req.Header.Set("Forwarded", "for=127.0.0.1")
 		}
-		response, e := client.Do(req)
+		response, e := httpClient.Do(req)
 		Expect(e).NotTo(HaveOccurred(), mode)
 		_ = response.Body.Close()
 		Expect(response.StatusCode).To(BeNumerically(">=", 400), mode)
@@ -461,8 +505,6 @@ var _ = It("GGR02 grant proof binds current owner body instance profile library 
 		return nil
 	})).To(Succeed())
 
-	// Positive control: verify the duplicated workflowRequestProof helper produces an accepted 2xx
-	// grant request when no field is tampered, ensuring drift from production signing fails loudly.
 	controlNonce := strings.Repeat("cd", 32)
 	controlProof := workflowRequestProof(p, id, controlNonce, "POST", workflowGrantsPath, opKey, owner, body)
 	controlReq, e := http.NewRequestWithContext(ctx, http.MethodPost, id.Endpoint+workflowGrantsPath, bytes.NewReader(body))
@@ -471,7 +513,7 @@ var _ = It("GGR02 grant proof binds current owner body instance profile library 
 	controlReq.Header.Set("Idempotency-Key", opKey)
 	controlReq.Header.Set("X-Haeryong-Nonce", controlNonce)
 	controlReq.Header.Set("X-Haeryong-Proof", controlProof)
-	controlResp, e := client.Do(controlReq)
+	controlResp, e := httpClient.Do(controlReq)
 	Expect(e).NotTo(HaveOccurred())
 	_ = controlResp.Body.Close()
 	Expect(controlResp.StatusCode).To(And(BeNumerically(">=", 200), BeNumerically("<", 300)))
@@ -484,8 +526,7 @@ var _ = It("GGR02 grant proof binds current owner body instance profile library 
 })
 
 var _ = It("GGR08 protected workflow inventory above16KiB roundtrips exactly with signed replay and body tamper refusal", Label("integration"), func() {
-	ctx := context.Background()
-	_, _, profile, id, owner, project := workflowFixture()
+	ctx, _, _, httpClient, profile, id, owner, project := workflowFixture()
 	input, _ := workflowRequest(project)
 	paths := []map[string]string{}
 	for i := 0; i < 700; i++ {
@@ -508,7 +549,6 @@ var _ = It("GGR08 protected workflow inventory above16KiB roundtrips exactly wit
 	current, e := localcontrol.WorkflowGrant(ctx, profile, id, owner, input.BindingID)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(current.Selection).To(Equal(grant.Selection))
-	// A correctly shaped, owner-authenticated request cannot alter signed bytes.
 	nonce := strings.Repeat("a", 64)
 	tampered := append(append([]byte{}, body...), byte(' '))
 	tamperKey := workflowTestID()
@@ -518,7 +558,7 @@ var _ = It("GGR08 protected workflow inventory above16KiB roundtrips exactly wit
 	req.Header.Set("Idempotency-Key", tamperKey)
 	req.Header.Set("X-Haeryong-Nonce", nonce)
 	req.Header.Set("X-Haeryong-Proof", workflowRequestProof(profile, id, nonce, "POST", workflowGrantsPath, tamperKey, owner, body))
-	response, e := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	response, e := httpClient.Do(req)
 	Expect(e).NotTo(HaveOccurred())
 	_ = response.Body.Close()
 	Expect(response.StatusCode).To(Equal(401))

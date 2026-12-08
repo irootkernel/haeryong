@@ -158,4 +158,23 @@ var _ = Describe("fakeexec", Label("unit"), func() {
 		Expect(exitErr.Signaled).To(BeTrue())
 		Expect(exitErr.Exited()).To(BeFalse())
 	})
+
+	It("returns signaled ExitError when callback exits via runCtx.Done() on parent cancellation", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		started := make(chan struct{})
+		fp := fakeexec.NewFakeProcess(ctx, 7778, func(runCtx context.Context, _ io.Reader, _, _ io.Writer) error {
+			close(started)
+			<-runCtx.Done()
+			return nil
+		})
+
+		<-started
+		cancel()
+
+		waitErr := fp.Wait()
+		var exitErr *fakeexec.ExitError
+		Expect(errors.As(waitErr, &exitErr)).To(BeTrue())
+		Expect(exitErr.Signaled).To(BeTrue())
+		Expect(exitErr.Exited()).To(BeFalse())
+	})
 })

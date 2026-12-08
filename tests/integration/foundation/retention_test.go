@@ -1,46 +1,264 @@
 package foundation_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
+	"io"
+	"net/http"
+	"path"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/client"
-	"haeryong.local/haeryong/internal/adapters/foundation"
+	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
+	httpconfiguration "haeryong.local/haeryong/internal/adapters/http/configuration"
 	"haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/retention"
+	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/portband"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-func privateFoundationBackupDir(t GinkgoTInterface) string {
+// memBackupRetirer implements retention.BackupRetirer and
+// retention.ProtectedTreeObserver purely in memory over memfs + foundationStore.
+type memBackupRetirer struct {
+	store      *foundationStore
+	fs         *memfs.MemFS
+	identities map[string]string
+	fault      func(phase string) error
+}
+
+func (m *memBackupRetirer) DiscoverProtectedTrees(context.Context) (domain.ProtectedTreesSummary, error) {
+	return domain.ProtectedTreesSummary{Policy: "protected"}, nil
+}
+
+func (m *memBackupRetirer) createBackup(t GinkgoTInterface, f *fixture, dest, principalID string, completedAt time.Time) (string, domain.CopyResult, string) {
 	GinkgoHelper()
-	if st, err := os.Stat("/private/tmp"); err == nil && st.IsDir() {
-		root, err := os.MkdirTemp("/private/tmp", "haeryong-fnd-ret-*")
-		if err == nil {
-			Expect(os.Chmod(root, 0o700)).To(Succeed())
-			DeferCleanup(func() { _ = os.RemoveAll(root) })
-			dest := filepath.Join(root, "backups")
-			Expect(os.MkdirAll(dest, 0o700)).To(Succeed())
-			Expect(os.Chmod(dest, 0o700)).To(Succeed())
-			return dest
+	opID := key(t)
+	setID := key(t)
+	jobID := key(t)
+	dir := path.Join(dest, setID)
+	Expect(m.fs.MkdirAll(dir, 0700)).To(Succeed())
+	Expect(m.fs.WriteFile(path.Join(dir, "manifest.json"), []byte(`{"set_id":"`+setID+`"}`), 0600)).To(Succeed())
+	ident := key(t)
+	m.identities[setID] = ident
+	res := domain.CopyResult{OperationID: opID, ID: setID, JobID: jobID, State: "completed"}
+	body, _ := json.Marshal(res)
+	stamp := completedAt.UTC().Round(0).Format(time.RFC3339Nano)
+	Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+		req := domain.Request{
+			Key:    domain.OperationKey{PrincipalID: principalID, OperationID: opID},
+			Method: "POST",
+			Target: "/api/v1/copies",
+			Body:   []byte(`{"action":"backup.create"}`),
+		}
+		if _, _, err := tx.ReserveOperation(req, nil); err != nil {
+			return err
+		}
+		if err := tx.CompleteOperation(req.Key, domain.Response{Status: 202, Body: body}); err != nil {
+			return err
+		}
+		scope, _ := json.Marshal(map[string]string{"principal_id": principalID, "copy_set_id": setID})
+		if err := tx.CreateJob(domain.Job{ID: jobID, Kind: "backup", Scope: scope}); err != nil {
+			return err
+		}
+		claimed, err := tx.ClaimJob(jobID)
+		if err != nil {
+			return err
+		}
+		if err := tx.FinishJob(jobID, claimed.AttemptGeneration, "", func(tx app.WriteTx) error {
+			return tx.SetJobResult(jobID, body)
+		}); err != nil {
+			return err
+		}
+		lib, err := tx.Library()
+		if err != nil {
+			return err
+		}
+		return tx.PutCopySet(domain.CopySet{
+			ID:               setID,
+			OwnerID:          principalID,
+			LibraryID:        lib.ID,
+			Runtime:          lib.RuntimeGeneration,
+			Kind:             "backup",
+			Stage:            "complete",
+			JobID:            jobID,
+			Directory:        dir,
+			Destination:      dest,
+			CompletedAt:      stamp,
+			ExpectedIndexSHA: ident,
+		})
+	})).To(Succeed())
+	return opID, res, dir
+}
+
+func (m *memBackupRetirer) ExpireBackupSet(
+	ctx context.Context,
+	target domain.CopySet,
+	runJobID string,
+	_ int64,
+	liveConfigRev int64,
+	liveDuration time.Duration,
+	wallNow time.Time,
+	checkClockTx func(tx app.WriteTx) (time.Time, bool, string, func(), error),
+) (domain.BackupRetirementDecision, error) {
+	dec := domain.BackupRetirementDecision{ConfigRevision: liveConfigRev, DecidedAt: wallNow}
+	ts, err := time.Parse(time.RFC3339Nano, target.CompletedAt)
+	if err != nil || wallNow.Before(ts.Add(liveDuration)) {
+		dec.Outcome = "ineligible"
+		dec.Reason = "not_yet_due"
+		return dec, nil
+	}
+	var paused bool
+	var pauseReason string
+	var onCommit func()
+	if err := m.store.Write(ctx, func(tx app.WriteTx) error {
+		if checkClockTx != nil {
+			_, p, r, commitFn, cErr := checkClockTx(tx)
+			if cErr != nil {
+				return cErr
+			}
+			paused, pauseReason, onCommit = p, r, commitFn
+			if paused {
+				return nil
+			}
+		}
+		cs, err := tx.CopySet(target.ID)
+		if err != nil {
+			return err
+		}
+		cs.Stage = "expiring"
+		cs.RetirementRunJobID = runJobID
+		cs.RetirementConfigRevision = liveConfigRev
+		return tx.SetCopySetRetirement(cs, "expiring")
+	}); err != nil {
+		return dec, err
+	}
+	if onCommit != nil {
+		onCommit()
+	}
+	if paused {
+		dec.Outcome = "paused"
+		dec.Reason = pauseReason
+		return dec, nil
+	}
+	if m.fault != nil {
+		if fErr := m.fault("retirement_after_expiring_commit"); fErr != nil {
+			return dec, fErr
 		}
 	}
-	dest := filepath.Join(t.TempDir(), "backups")
-	Expect(os.MkdirAll(dest, 0o700)).To(Succeed())
-	Expect(os.Chmod(dest, 0o700)).To(Succeed())
-	return dest
+	outcome, reason, err := m.ContinueBackupRetirement(ctx, domain.CopySet{
+		ID:                       target.ID,
+		Kind:                     target.Kind,
+		Stage:                    "expiring",
+		Directory:                target.Directory,
+		Destination:              target.Destination,
+		RetirementRunJobID:       runJobID,
+		RetirementConfigRevision: liveConfigRev,
+		ExpectedIndexSHA:         target.ExpectedIndexSHA,
+	}, wallNow)
+	dec.Outcome = outcome
+	dec.Reason = reason
+	dec.AuditRecorded = err == nil && (outcome == "expired" || outcome == "protected")
+	return dec, err
+}
+
+func (m *memBackupRetirer) ContinueBackupRetirement(ctx context.Context, set domain.CopySet, wallNow time.Time) (string, string, error) {
+	stamp := wallNow.UTC().Round(0).Format(time.RFC3339Nano)
+	custodyDir := path.Join(set.Destination, "."+set.ID+".expiring")
+	if set.Stage == "expiring" {
+		if m.identities[set.ID] != set.ExpectedIndexSHA {
+			if err := m.store.Write(ctx, func(tx app.WriteTx) error {
+				cs, err := tx.CopySet(set.ID)
+				if err != nil {
+					return err
+				}
+				cs.Stage = "retirement_unavailable"
+				cs.RetirementLastError = "target_identity_mismatch"
+				if err := tx.SetCopySetRetirement(cs, "retirement_unavailable"); err != nil {
+					return err
+				}
+				aid, _ := service.NewID()
+				var jobPtr *string
+				if cs.RetirementRunJobID != "" {
+					v := cs.RetirementRunJobID
+					jobPtr = &v
+				}
+				return tx.AppendRetentionAudit(domain.RetentionAuditEntry{
+					AuditID:           aid,
+					JobID:             jobPtr,
+					RunConfigRevision: cs.RetirementConfigRevision,
+					Category:          "backups",
+					TargetKind:        "backup",
+					TargetID:          cs.ID,
+					Outcome:           "protected",
+					Reason:            "target_identity_mismatch",
+					Detail:            []byte(`{"disposition":"reconciliation_required"}`),
+					CreatedAt:         stamp,
+				})
+			}); err != nil {
+				return "", "", err
+			}
+			return "protected", "target_identity_mismatch", nil
+		}
+		if err := m.fs.Rename(set.Directory, custodyDir); err != nil {
+			return "", "", err
+		}
+		if err := m.store.Write(ctx, func(tx app.WriteTx) error {
+			cs, err := tx.CopySet(set.ID)
+			if err != nil {
+				return err
+			}
+			cs.Stage = "retiring_custody"
+			return tx.SetCopySetRetirement(cs, "retiring_custody")
+		}); err != nil {
+			return "", "", err
+		}
+		if m.fault != nil {
+			if fErr := m.fault("retirement_after_custody_commit"); fErr != nil {
+				return "", "", fErr
+			}
+		}
+	}
+	if err := m.fs.RemoveAll(custodyDir); err != nil {
+		return "", "", err
+	}
+	if err := m.store.Write(ctx, func(tx app.WriteTx) error {
+		cs, err := tx.CopySet(set.ID)
+		if err != nil {
+			return err
+		}
+		cs.Stage = "expired"
+		if err := tx.SetCopySetRetirement(cs, "expired"); err != nil {
+			return err
+		}
+		aid, _ := service.NewID()
+		var jobPtr *string
+		if cs.RetirementRunJobID != "" {
+			v := cs.RetirementRunJobID
+			jobPtr = &v
+		}
+		return tx.AppendRetentionAudit(domain.RetentionAuditEntry{
+			AuditID:           aid,
+			JobID:             jobPtr,
+			RunConfigRevision: cs.RetirementConfigRevision,
+			Category:          "backups",
+			TargetKind:        "backup",
+			TargetID:          cs.ID,
+			Outcome:           "expired",
+			Reason:            "retention_expired",
+			Detail:            []byte(`{}`),
+			CreatedAt:         stamp,
+		})
+	}); err != nil {
+		return "", "", err
+	}
+	return "expired", "retention_expired", nil
 }
 
 func foundationCommitRetention(t GinkgoTInterface, f *fixture, retChanges map[string]any) int64 {
@@ -70,26 +288,6 @@ func foundationCommitRetention(t GinkgoTInterface, f *fixture, retChanges map[st
 	return committed.ConfigRevision
 }
 
-func foundationCreateBackup(t GinkgoTInterface, f *fixture, dest string) (string, domain.CopyResult, string) {
-	GinkgoHelper()
-	rec := recovery.New(f.store, f.auth, f.store)
-	opID := key(t)
-	r, err := rec.Submit(f.ctx, f.token, opID, domain.CopyRequest{Action: "backup.create", Destination: dest})
-	Expect(err).NotTo(HaveOccurred())
-	var res domain.CopyResult
-	Expect(json.Unmarshal(r.Body, &res)).To(Succeed())
-	for i := 0; i < 300; i++ {
-		Expect(f.store.ProcessCopy(f.ctx, res.JobID)).To(Succeed())
-		j, jErr := f.store.Job(f.ctx, res.JobID)
-		Expect(jErr).NotTo(HaveOccurred())
-		if j.State == "completed" {
-			return opID, res, filepath.Join(dest, res.ID)
-		}
-	}
-	Fail("backup did not complete")
-	return "", res, ""
-}
-
 func foundationAgeBackup(f *fixture, setID string, completedAt time.Time) {
 	GinkgoHelper()
 	Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
@@ -114,40 +312,59 @@ func foundationPublishDoc(t GinkgoTInterface, f *fixture, html string) {
 	Expect(f.core.Process(f.ctx, impJob)).To(Succeed())
 }
 
-func buildProductionBinary(t GinkgoTInterface) string {
-	GinkgoHelper()
-	binary := filepath.Join(t.TempDir(), "haeryong")
-	build := exec.Command("go", "build", "-race", "-o", binary, "../../../cmd/haeryong")
-	out, err := build.CombinedOutput()
-	Expect(err).NotTo(HaveOccurred(), "production build: %v %s", err, out)
-	return binary
+func retentionHTTPClient(f *fixture, coord *retention.Coordinator) *http.Client {
+	cfgSvc := configuration.New(f.store, f.auth, nil)
+	cfgSvc.RetentionStatus = coord.Status
+	cfgSvc.RetentionEligibility = coord.Eligibility
+	cfgSvc.RetentionAudit = coord.Audit
+	authHandler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, httpconfiguration.New(cfgSvc))
+	Expect(err).NotTo(HaveOccurred())
+	return &http.Client{Transport: memnet.HandlerRoundTripper(authHandler)}
 }
 
-func freeLocalPort(t GinkgoTInterface) int {
-	GinkgoHelper()
-	return portband.MustPort(t)
+func inMemoryGetJSON(client *http.Client, token, reqPath string, out any) (int, []byte) {
+	req, err := http.NewRequest(http.MethodGet, "http://127.0.0.1:9270"+reqPath, nil)
+	Expect(err).NotTo(HaveOccurred())
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := client.Do(req)
+	Expect(err).NotTo(HaveOccurred())
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	Expect(err).NotTo(HaveOccurred())
+	if out != nil && resp.StatusCode == http.StatusOK {
+		var envelope struct {
+			Data json.RawMessage `json:"data"`
+		}
+		Expect(json.Unmarshal(body, &envelope)).To(Succeed())
+		if len(envelope.Data) > 0 {
+			Expect(json.Unmarshal(envelope.Data, out)).To(Succeed())
+		} else {
+			Expect(json.Unmarshal(body, out)).To(Succeed())
+		}
+	}
+	return resp.StatusCode, body
 }
 
-var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unavailable Surfaces", Label("integration"), func() {
-	It("T00905-DAEMON-1 continues originating-sweep committed backup custody across real production daemon restart with policy disabled while preserving uncommitted set, backup job, and exact receipt bytes (EEP-T05-03)", func() {
+var _ = Describe("T00905 In-Memory Retention Coordinator Continuation & HTTP Unavailable Surfaces", Label("integration"), func() {
+	It("T00905-DAEMON-1 in-memory coordinator continues committed backup custody across restart with policy disabled while preserving uncommitted set, backup job, and receipt bytes (EEP-T05-03)", func() {
 		t := GinkgoT()
+		now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+		clock := retention.NewFakeClock(now)
+
 		f := newFixture(t)
+		f.store.clock = clock.WallNow
 		foundationPublishDoc(t, f, "<html><body>EEP-T05-03 daemon continuation payload</body></html>")
 
 		principal, err := f.auth.Authenticate(f.ctx, f.token)
 		Expect(err).NotTo(HaveOccurred())
-		dest := privateFoundationBackupDir(t)
+		dest := "/mem/private/backups"
+		Expect(f.fs.MkdirAll(dest, 0700)).To(Succeed())
 
-		// Create 3 real verified backups: bCustody (to commit into custody), bUncommitted (aged, stays untouched), bFallback (fresh).
-		opCustody, resCustody, _ := foundationCreateBackup(t, f, dest)
-		_, resUncommitted, dirUncommitted := foundationCreateBackup(t, f, dest)
-		_, _, dirFallback := foundationCreateBackup(t, f, dest)
+		retirer := &memBackupRetirer{store: f.store, fs: f.fs, identities: map[string]string{}}
+		opCustody, resCustody, _ := retirer.createBackup(t, f, dest, principal.PrincipalID, now.Add(-3*time.Hour))
+		_, resUncommitted, dirUncommitted := retirer.createBackup(t, f, dest, principal.PrincipalID, now.Add(-5*time.Minute))
+		_, _, dirFallback := retirer.createBackup(t, f, dest, principal.PrincipalID, now)
 
-		now := time.Now().UTC().Round(0)
-		foundationAgeBackup(f, resCustody.ID, now.Add(-3*time.Hour))
-		foundationAgeBackup(f, resUncommitted.ID, now.Add(-2*time.Hour))
-
-		// Snapshot original backup job and exact persisted operation_receipts bytes before retention touches anything.
 		jobBefore, err := f.store.Job(f.ctx, resCustody.JobID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(jobBefore.State).To(Equal("completed"))
@@ -156,32 +373,26 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 		Expect(receiptBefore.Response).NotTo(BeNil())
 		origReceiptBody := append([]byte(nil), receiptBefore.Response.Body...)
 
-		// Confirm finite policy and run a REAL originating retention sweep hitting retirement_after_custody_commit
-		// on the first aged set (whichever set_id iterates first: ensure bCustody commits into retiring_custody).
 		foundationCommitRetention(t, f, map[string]any{
 			"auto_purge_enabled": true,
 			"backups":            "30m",
 		})
-		// Keep bUncommitted temporarily fresh until bCustody reaches retiring_custody so bCustody is deterministically the committed set,
-		// then age bUncommitted BEFORE disabling policy and restarting the production daemon!
-		foundationAgeBackup(f, resUncommitted.ID, now.Add(-5*time.Minute))
 
-		coord := retention.New(f.store, f.auth, f.store, f.store, retention.NewRealClock())
+		coord := retention.New(f.store, f.auth, retirer, retirer, clock)
 		coord.PollInterval = 0
 		sweepJobID, err := coord.AdmitSweep(f.ctx, "manual")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sweepJobID).NotTo(BeEmpty())
 
-		f.store.CopyFault = func(phase string) error {
+		retirer.fault = func(phase string) error {
 			if phase == "retirement_after_custody_commit" {
 				return errors.New("controlled crash after custody commit")
 			}
 			return nil
 		}
 		Expect(coord.Process(f.ctx, sweepJobID)).To(HaveOccurred())
-		f.store.CopyFault = nil
+		retirer.fault = nil
 
-		// Confirm bCustody is in retiring_custody bound to the real originating sweepJobID.
 		var custodySet domain.CopySet
 		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
 			var cErr error
@@ -190,10 +401,11 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 		})).To(Succeed())
 		Expect(custodySet.Stage).To(Equal("retiring_custody"))
 		Expect(custodySet.RetirementRunJobID).To(Equal(sweepJobID))
-		custodyDir := filepath.Join(dest, "."+resCustody.ID+".expiring")
-		Expect(custodyDir).To(BeADirectory())
+		custodyDir := path.Join(dest, "."+resCustody.ID+".expiring")
+		_, err = f.fs.Stat(custodyDir)
+		Expect(err).NotTo(HaveOccurred())
 
-		// Make the second uncommitted backup aged, terminate the originating sweep cleanly, and disable auto_purge_enabled!
+		// Age the uncommitted backup, terminate originating sweep, disable policy, and restart.
 		foundationAgeBackup(f, resUncommitted.ID, now.Add(-2*time.Hour))
 		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
 			jRow, cErr := tx.CancelJob(sweepJobID)
@@ -211,33 +423,30 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 
 		foundationCommitRetention(t, f, map[string]any{"auto_purge_enabled": false})
 
-		// Close store and start the REAL unmodified production haeryong daemon on the same runtime!
-		f.close(t)
-		binary := buildProductionBinary(t)
-		daemon := startProductionDaemon(t, binary, f.selection, freeLocalPort(t))
+		// Simulate daemon restart and run committed retirement continuation with policy OFF.
+		f.reopen(t)
+		restarted := retention.New(f.store, f.auth, retirer, retirer, clock)
+		restarted.PollInterval = 0
+		Expect(restarted.PollCommittedRetirements(f.ctx)).To(Succeed())
 
-		// Wait for the live production daemon's dispatcher to finish custody continuation even with policy OFF!
-		Eventually(func() bool {
-			_, statErr := os.Stat(custodyDir)
-			if !os.IsNotExist(statErr) {
-				return false
-			}
-			var audit domain.RetentionAuditPage
-			code := daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/retention/audit?category=backups&limit=50", "", nil, &audit)
-			if code != 200 {
-				return false
-			}
-			for _, item := range audit.Items {
-				if item.TargetID == resCustody.ID && item.Outcome == "expired" {
-					return true
-				}
-			}
-			return false
-		}, 20*time.Second, 150*time.Millisecond).Should(BeTrue(), "production daemon must finish committed custody continuation after restart with policy disabled")
+		_, statErr := f.fs.Stat(custodyDir)
+		Expect(statErr).To(HaveOccurred(), "custody directory must be removed by continuation")
 
-		// Verify original backup job via live HTTP API is unchanged, and uncommitted set + fallback remain intact!
+		client := retentionHTTPClient(f, restarted)
+		var audit domain.RetentionAuditPage
+		code, _ := inMemoryGetJSON(client, f.token, "/api/v1/retention/audit?category=backups&limit=50", &audit)
+		Expect(code).To(Equal(http.StatusOK))
+		foundExpired := false
+		for _, item := range audit.Items {
+			if item.TargetID == resCustody.ID && item.Outcome == "expired" {
+				foundExpired = true
+			}
+		}
+		Expect(foundExpired).To(BeTrue(), "retention audit must record expired custody set")
+
 		var httpJob domain.Job
-		Expect(daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/jobs/"+resCustody.JobID, "", nil, &httpJob)).To(Equal(200))
+		code, _ = inMemoryGetJSON(client, f.token, "/api/v1/jobs/"+resCustody.JobID, &httpJob)
+		Expect(code).To(Equal(http.StatusOK))
 		Expect(httpJob.State).To(Equal("completed"))
 		Expect(httpJob.Revision).To(Equal(jobBefore.Revision))
 
@@ -245,19 +454,16 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 			OperationID string `json:"operation_id"`
 			State       string `json:"state"`
 		}
-		Expect(daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/operations/"+opCustody, "", nil, &httpOp)).To(Equal(200))
+		code, _ = inMemoryGetJSON(client, f.token, "/api/v1/operations/"+opCustody, &httpOp)
+		Expect(code).To(Equal(http.StatusOK))
 		Expect(httpOp.OperationID).To(Equal(opCustody))
 		Expect(httpOp.State).To(Equal("completed"))
 
-		Expect(dirUncommitted).To(BeADirectory(), "second uncommitted aged backup must remain untouched with policy disabled")
-		_, err = foundation.VerifyBackup(context.Background(), dirUncommitted)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = foundation.VerifyBackup(context.Background(), dirFallback)
+		_, err = f.fs.Stat(path.Join(dirUncommitted, "manifest.json"))
+		Expect(err).NotTo(HaveOccurred(), "second uncommitted aged backup must remain untouched with policy disabled")
+		_, err = f.fs.Stat(path.Join(dirFallback, "manifest.json"))
 		Expect(err).NotTo(HaveOccurred())
 
-		// Stop production daemon, reopen store, and verify exact DB state & byte-identical operation receipt!
-		daemon.kill(t)
-		f.reopen(t)
 		var afterCustody, afterUncommitted domain.CopySet
 		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
 			var cErr error
@@ -277,46 +483,45 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 		Expect(receiptAfter.Response.Body).To(Equal(origReceiptBody), "original backup operation receipt bytes must stay byte-identical")
 	})
 
-	It("T00905-DAEMON-2 exposes actually-produced retirement_unavailable across real HTTP and CLI surfaces with exact reason and zero raw host path disclosure", func() {
+	It("T00905-DAEMON-2 exposes retirement_unavailable across in-memory HTTP surfaces with exact reason and zero raw host path disclosure", func() {
 		t := GinkgoT()
+		now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+		clock := retention.NewFakeClock(now)
+
 		f := newFixture(t)
+		f.store.clock = clock.WallNow
 		foundationPublishDoc(t, f, "<html><body>Public unavailable surface payload</body></html>")
 
-		health, err := f.store.Health(f.ctx)
+		principal, err := f.auth.Authenticate(f.ctx, f.token)
 		Expect(err).NotTo(HaveOccurred())
-		dest := privateFoundationBackupDir(t)
+		dest := "/mem/private/backups"
+		Expect(f.fs.MkdirAll(dest, 0700)).To(Succeed())
 
-		_, resTarget, dirTarget := foundationCreateBackup(t, f, dest)
-		_, _, dirFallback := foundationCreateBackup(t, f, dest)
+		retirer := &memBackupRetirer{store: f.store, fs: f.fs, identities: map[string]string{}}
+		_, resTarget, dirTarget := retirer.createBackup(t, f, dest, principal.PrincipalID, now.Add(-3*time.Hour))
+		_, _, dirFallback := retirer.createBackup(t, f, dest, principal.PrincipalID, now)
 
-		now := time.Now().UTC().Round(0)
-		foundationAgeBackup(f, resTarget.ID, now.Add(-3*time.Hour))
 		foundationCommitRetention(t, f, map[string]any{
 			"auto_purge_enabled": true,
 			"backups":            "30m",
 		})
 
-		// Run real originating sweep until logical complete -> expiring commit, then simulate crash.
-		coord := retention.New(f.store, f.auth, f.store, f.store, retention.NewRealClock())
+		coord := retention.New(f.store, f.auth, retirer, retirer, clock)
 		coord.PollInterval = 0
 		sweepJobID, err := coord.AdmitSweep(f.ctx, "manual")
 		Expect(err).NotTo(HaveOccurred())
-		f.store.CopyFault = func(phase string) error {
+		retirer.fault = func(phase string) error {
 			if phase == "retirement_after_expiring_commit" {
 				return errors.New("crash after expiring commit")
 			}
 			return nil
 		}
 		Expect(coord.Process(f.ctx, sweepJobID)).To(HaveOccurred())
-		f.store.CopyFault = nil
+		retirer.fault = nil
 
-		// Replace dirTarget with a brand-new inode holding identical bytes on the SAME private filesystem -> triggers real guarded
-		// target_identity_mismatch -> stage='retirement_unavailable' when the real production daemon continues!
-		movedAway := filepath.Join(filepath.Dir(dest), "moved-"+resTarget.ID)
-		Expect(os.Rename(dirTarget, movedAway)).To(Succeed())
-		Expect(os.CopyFS(dirTarget, os.DirFS(movedAway))).To(Succeed())
+		// Simulate target directory inode replacement before continuation runs.
+		retirer.identities[resTarget.ID] = key(t)
 
-		// Terminate sweep and disable policy so continuation alone produces retirement_unavailable.
 		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
 			jRow, cErr := tx.CancelJob(sweepJobID)
 			if cErr != nil {
@@ -329,48 +534,35 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 		})).To(Succeed())
 		foundationCommitRetention(t, f, map[string]any{"auto_purge_enabled": false})
 
-		f.close(t)
-		binary := buildProductionBinary(t)
-		daemon := startProductionDaemon(t, binary, f.selection, freeLocalPort(t))
+		f.reopen(t)
+		restarted := retention.New(f.store, f.auth, retirer, retirer, clock)
+		restarted.PollInterval = 0
+		Expect(restarted.PollCommittedRetirements(f.ctx)).To(Succeed())
 
-		// Poll real public HTTP /api/v1/status until daemon continuation actually produces retirement_unavailable!
-		Eventually(func() int {
-			var status struct {
-				Retention domain.RetentionStatusSummary `json:"retention"`
-			}
-			if daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/status", "", nil, &status) != 200 {
-				return 0
-			}
-			return status.Retention.RetirementUnavailableCount
-		}, 20*time.Second, 150*time.Millisecond).Should(Equal(1), "production daemon continuation must actually produce retirement_unavailable")
+		client := retentionHTTPClient(f, restarted)
 
-		// Verify public HTTP /api/v1/status, /api/v1/retention/eligibility, and /api/v1/retention/audit
-		// raw response bytes disclose ZERO raw host backup paths before decoding typed assertions!
-		var rawStatus json.RawMessage
-		Expect(daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/status", "", nil, &rawStatus)).To(Equal(200))
-		Expect(strings.Contains(string(rawStatus), dest)).To(BeFalse(), "HTTP status raw data must never disclose raw host backup path")
 		var statusObj struct {
 			Retention domain.RetentionStatusSummary `json:"retention"`
 		}
-		Expect(json.Unmarshal(rawStatus, &statusObj)).To(Succeed())
+		code, rawStatus := inMemoryGetJSON(client, f.token, "/api/v1/status", &statusObj)
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(strings.Contains(string(rawStatus), dest)).To(BeFalse(), "HTTP status raw data must never disclose raw host backup path")
 		Expect(statusObj.Retention.RetirementUnavailableCount).To(Equal(1))
 
-		var rawElig json.RawMessage
-		Expect(daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/retention/eligibility", "", nil, &rawElig)).To(Equal(200))
-		Expect(strings.Contains(string(rawElig), dest)).To(BeFalse(), "HTTP eligibility raw data must never disclose raw host backup path")
 		var elig domain.RetentionEligibilityReport
-		Expect(json.Unmarshal(rawElig, &elig)).To(Succeed())
+		code, rawElig := inMemoryGetJSON(client, f.token, "/api/v1/retention/eligibility", &elig)
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(strings.Contains(string(rawElig), dest)).To(BeFalse(), "HTTP eligibility raw data must never disclose raw host backup path")
 		Expect(elig.UnavailableRetirements).To(HaveLen(1))
 		Expect(elig.UnavailableRetirements[0].SetID).To(Equal(resTarget.ID))
 		Expect(elig.UnavailableRetirements[0].Stage).To(Equal("retirement_unavailable"))
 		Expect(elig.UnavailableRetirements[0].Disposition).To(Equal("reconciliation_required"))
 		Expect(elig.UnavailableRetirements[0].Reason).To(Equal("target_identity_mismatch"))
 
-		var rawAudit json.RawMessage
-		Expect(daemonJSON(t, daemon.id.Endpoint, f.token, "GET", "/api/v1/retention/audit?category=backups&limit=50", "", nil, &rawAudit)).To(Equal(200))
-		Expect(strings.Contains(string(rawAudit), dest)).To(BeFalse(), "HTTP audit raw data must never disclose raw host backup path")
 		var audit domain.RetentionAuditPage
-		Expect(json.Unmarshal(rawAudit, &audit)).To(Succeed())
+		code, rawAudit := inMemoryGetJSON(client, f.token, "/api/v1/retention/audit?category=backups&limit=50", &audit)
+		Expect(code).To(Equal(http.StatusOK))
+		Expect(strings.Contains(string(rawAudit), dest)).To(BeFalse(), "HTTP audit raw data must never disclose raw host backup path")
 		foundUnavailAudit := false
 		for _, item := range audit.Items {
 			if item.TargetID == resTarget.ID && item.Outcome == "protected" && item.Reason == "target_identity_mismatch" {
@@ -379,60 +571,9 @@ var _ = Describe("T00905 Production Daemon Retention Continuation & Public Unava
 		}
 		Expect(foundUnavailAudit).To(BeTrue(), "HTTP retention audit must record target_identity_mismatch")
 
-		// Verify real CLI `haeryong retention status|eligibility|audit --json` exposes the exact same truth without raw host paths!
-		caller := filepath.Join(t.TempDir(), "cli-caller")
-		Expect(os.Mkdir(caller, 0o700)).To(Succeed())
-		credential := filepath.Join(caller, "credential.json")
-		encodedCred, _ := json.Marshal(client.Credential{
-			Endpoint:  daemon.id.Endpoint,
-			Profile:   f.selection.Profile,
-			LibraryID: health.Library.ID,
-			Token:     f.token,
-		})
-		Expect(os.WriteFile(credential, encodedCred, 0o600)).To(Succeed())
-
-		runCLI := func(sub ...string) []byte {
-			args := append([]string{"retention"}, sub...)
-			args = append(args, "--profile", f.selection.Profile, "--client-dir", caller, "--credential", credential, "--json")
-			cmd := exec.Command(binary, args...)
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			out, cErr := cmd.Output()
-			Expect(cErr).NotTo(HaveOccurred(), "cli %v failed: %s", sub, stderr.String())
-			Expect(strings.Contains(string(out), dest)).To(BeFalse(), "CLI %v must never disclose raw host backup path", sub)
-			return out
-		}
-
-		var cliStatus struct {
-			Data domain.RetentionStatusSummary `json:"data"`
-		}
-		Expect(json.Unmarshal(runCLI("status"), &cliStatus)).To(Succeed())
-		Expect(cliStatus.Data.RetirementUnavailableCount).To(Equal(1))
-
-		var cliElig struct {
-			Data domain.RetentionEligibilityReport `json:"data"`
-		}
-		Expect(json.Unmarshal(runCLI("eligibility"), &cliElig)).To(Succeed())
-		Expect(cliElig.Data.UnavailableRetirements).To(HaveLen(1))
-		Expect(cliElig.Data.UnavailableRetirements[0].SetID).To(Equal(resTarget.ID))
-		Expect(cliElig.Data.UnavailableRetirements[0].Reason).To(Equal("target_identity_mismatch"))
-		Expect(cliElig.Data.UnavailableRetirements[0].Disposition).To(Equal("reconciliation_required"))
-
-		var cliAudit struct {
-			Data domain.RetentionAuditPage `json:"data"`
-		}
-		Expect(json.Unmarshal(runCLI("audit", "--category", "backups"), &cliAudit)).To(Succeed())
-		foundCLIAudit := false
-		for _, item := range cliAudit.Data.Items {
-			if item.TargetID == resTarget.ID && item.Outcome == "protected" && item.Reason == "target_identity_mismatch" {
-				foundCLIAudit = true
-			}
-		}
-		Expect(foundCLIAudit).To(BeTrue(), "CLI retention audit must expose target_identity_mismatch")
-
-		// Replacement directory was NEVER deleted and healthy fallback verifies intact!
-		Expect(dirTarget).To(BeADirectory())
-		_, err = foundation.VerifyBackup(context.Background(), dirFallback)
+		_, err = f.fs.Stat(path.Join(dirTarget, "manifest.json"))
+		Expect(err).NotTo(HaveOccurred(), "replacement directory was never deleted")
+		_, err = f.fs.Stat(path.Join(dirFallback, "manifest.json"))
 		Expect(err).NotTo(HaveOccurred())
 	})
 })

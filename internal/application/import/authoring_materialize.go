@@ -119,11 +119,12 @@ func (a *Authoring) restoreMaterial(ctx context.Context, token string, w *domain
 	if e := a.Core.Store.Write(ctx, func(tx app.WriteTx) error { return inspect(tx, true) }); e != nil {
 		return e
 	}
+	fsys := a.fsys()
 	prepared, e := a.prepareTree(ctx, token, *w, set)
 	if e != nil {
 		return e
 	}
-	digest, e := AuthoringDigest(ctx, prepared)
+	digest, e := AuthoringDigestFS(ctx, fsys, prepared)
 	if e != nil {
 		return e
 	}
@@ -133,8 +134,8 @@ func (a *Authoring) restoreMaterial(ctx context.Context, token string, w *domain
 	// An existing non-journal tree is replaced only at the explicitly released
 	// baseline. Interrupted installs instead retain every extant tree for recovery.
 	if w.Installing == "" {
-		if _, e = os.Lstat(root); e == nil {
-			old, e := AuthoringDigest(ctx, root)
+		if _, e = fsys.Lstat(root); e == nil {
+			old, e := AuthoringDigestFS(ctx, fsys, root)
 			if e != nil || old != w.Digest {
 				return domain.ErrPrecondition
 			}
@@ -153,7 +154,7 @@ func (a *Authoring) restoreMaterial(ctx context.Context, token string, w *domain
 		return e
 	}
 	expectedRevision++
-	if e = os.MkdirAll(filepath.Dir(root), 0700); e != nil {
+	if e = fsys.MkdirAll(filepath.Dir(root), 0700); e != nil {
 		return domain.ErrInvalidTarget
 	}
 	return a.Core.Store.Write(ctx, func(tx app.WriteTx) error {
@@ -167,17 +168,17 @@ func (a *Authoring) restoreMaterial(ctx context.Context, token string, w *domain
 		if current.Installing != prepared {
 			return domain.ErrPrecondition
 		}
-		if _, e = os.Lstat(root); e == nil {
-			if e = os.Rename(root, w.Displaced); e != nil {
+		if _, e = fsys.Lstat(root); e == nil {
+			if e = fsys.Rename(root, w.Displaced); e != nil {
 				return domain.ErrConflict
 			}
 		} else if !errors.Is(e, os.ErrNotExist) {
 			return domain.ErrInvalidTarget
 		}
-		if e = os.Rename(prepared, root); e != nil {
+		if e = fsys.Rename(prepared, root); e != nil {
 			return domain.ErrReconciliation
 		}
-		if e = errors.Join(syncAuthoringDirectory(filepath.Dir(root)), syncAuthoringDirectory(filepath.Dir(prepared))); e != nil {
+		if e = errors.Join(fsys.SyncDir(filepath.Dir(root)), fsys.SyncDir(filepath.Dir(prepared))); e != nil {
 			return e
 		}
 		current.Installing = ""
@@ -196,10 +197,11 @@ func (a *Authoring) restoreMaterial(ctx context.Context, token string, w *domain
 	})
 }
 func (a *Authoring) prepareTree(ctx context.Context, token string, w domain.AuthoringWork, set string) (string, error) {
+	fsys := a.fsys()
 	// This runtime-only sibling never enters the authored inventory or backup.
 	parent := filepath.Join(a.Profile.DataDir, "storage", "authoring-retained", w.ID)
 	for _, prefix := range []string{filepath.Dir(parent), parent} {
-		real, e := filepath.EvalSymlinks(prefix)
+		real, e := fsys.EvalSymlinks(prefix)
 		if e == nil && real != prefix {
 			return "", domain.ErrDenied
 		}
@@ -207,7 +209,7 @@ func (a *Authoring) prepareTree(ctx context.Context, token string, w domain.Auth
 			return "", domain.ErrInvalidTarget
 		}
 	}
-	if e := os.MkdirAll(parent, 0700); e != nil {
+	if e := fsys.MkdirAll(parent, 0700); e != nil {
 		return "", domain.ErrInvalidTarget
 	}
 	id, e := service.NewID()
@@ -215,16 +217,16 @@ func (a *Authoring) prepareTree(ctx context.Context, token string, w domain.Auth
 		return "", e
 	}
 	dest := filepath.Join(parent, id)
-	if e = os.Mkdir(dest, 0700); e != nil {
+	if e = fsys.Mkdir(dest, 0700); e != nil {
 		return "", domain.ErrInvalidTarget
 	}
-	preparedRoot, e := os.OpenRoot(dest)
+	preparedRoot, e := fsys.OpenRoot(dest)
 	if e != nil {
 		return "", domain.ErrInvalidTarget
 	}
 	defer preparedRoot.Close()
 	if set == "" {
-		return dest, syncAuthoringDirectory(dest)
+		return dest, fsys.SyncDir(dest)
 	}
 	directories := []string{dest}
 	after := ""
@@ -292,7 +294,7 @@ func (a *Authoring) prepareTree(ctx context.Context, token string, w domain.Auth
 		}
 	}
 	for n := len(directories) - 1; n >= 0; n-- {
-		if e = syncAuthoringDirectory(directories[n]); e != nil {
+		if e = fsys.SyncDir(directories[n]); e != nil {
 			return "", e
 		}
 	}
@@ -387,7 +389,8 @@ func (a *Authoring) materialize(ctx context.Context, token, key, checkout string
 	if e != nil {
 		return domain.Response{}, e
 	}
-	digest, e := AuthoringDigest(ctx, root)
+	fsys := a.fsys()
+	digest, e := AuthoringDigestFS(ctx, fsys, root)
 	if e != nil || digest != w.Digest {
 		return domain.Response{}, domain.ErrPrecondition
 	}
@@ -395,11 +398,11 @@ func (a *Authoring) materialize(ctx context.Context, token, key, checkout string
 	if e != nil {
 		return domain.Response{}, e
 	}
-	preparedDigest, e := AuthoringDigest(ctx, prepared)
+	preparedDigest, e := AuthoringDigestFS(ctx, fsys, prepared)
 	if e != nil || preparedDigest != candidate.PayloadSHA {
 		return domain.Response{}, domain.ErrContentIntegrity
 	}
-	digest, e = AuthoringDigest(ctx, root)
+	digest, e = AuthoringDigestFS(ctx, fsys, root)
 	if e != nil || digest != w.Digest {
 		return domain.Response{}, domain.ErrPrecondition
 	}
@@ -434,13 +437,13 @@ func (a *Authoring) materialize(ctx context.Context, token, key, checkout string
 		if current.Revision != w.Revision+1 || current.Installing != prepared || !current.Released {
 			return domain.Response{}, domain.ErrPrecondition
 		}
-		if e = os.Rename(root, w.Displaced); e != nil {
+		if e = fsys.Rename(root, w.Displaced); e != nil {
 			return domain.Response{}, domain.ErrConflict
 		}
-		if e = os.Rename(prepared, root); e != nil {
+		if e = fsys.Rename(prepared, root); e != nil {
 			return domain.Response{}, domain.ErrReconciliation
 		}
-		if e = errors.Join(syncAuthoringDirectory(filepath.Dir(root)), syncAuthoringDirectory(filepath.Dir(prepared))); e != nil {
+		if e = errors.Join(fsys.SyncDir(filepath.Dir(root)), fsys.SyncDir(filepath.Dir(prepared))); e != nil {
 			return domain.Response{}, e
 		}
 		current.Installing = ""
@@ -458,14 +461,6 @@ func (a *Authoring) materialize(ctx context.Context, token, key, checkout string
 		}
 		return domain.Response{Status: 200, Body: encoded(authoringView(w, ""))}, nil
 	})
-}
-
-func syncAuthoringDirectory(path string) error {
-	dir, e := os.Open(path)
-	if e != nil {
-		return e
-	}
-	return errors.Join(dir.Sync(), dir.Close())
 }
 
 // CaptureWorkspaceUpdate is used only by the trusted local generation launcher,

@@ -3,56 +3,52 @@ package http_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/foundation"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	"haeryong.local/haeryong/internal/adapters/sqlite"
 	appauth "haeryong.local/haeryong/internal/application/auth"
-	"haeryong.local/haeryong/internal/application/service"
 	storage "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
-	_ "modernc.org/sqlite"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-type authHTTPDBFixture struct {
-	store  *foundation.Store
+type authHTTPFixture struct {
+	store  *storagetest.MemoryStore
 	core   *appauth.Service
-	server *httptest.Server
-	dbPath string
+	client *http.Client
 }
 
-func newAuthHTTPDBFixture(t GinkgoTInterface) (*authHTTPDBFixture, string) {
+func newAuthHTTPFixture(t GinkgoTInterface) (*authHTTPFixture, string) {
 	GinkgoHelper()
-	store, dbPath := newAuthDBFixture(t)
+	store := storagetest.New()
 	core := appauth.New(store)
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	handler, err := httpauth.New(core, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, http.NotFoundHandler())
+	handler, err := httpauth.New(core, httpauth.Policy{Hosts: []string{inMemoryHTTPHost}, Origins: []string{inMemoryHTTPOrigin}}, http.NotFoundHandler())
 	Expect(err).NotTo(HaveOccurred())
-	server.Config.Handler = handler
-	server.Start()
-	DeferCleanup(server.Close)
 
-	p, err := core.CreatePairing(context.Background(), origin, "owner", "client")
+	p, err := core.CreatePairing(context.Background(), inMemoryHTTPOrigin, "owner", "client")
 	Expect(err).NotTo(HaveOccurred())
 	_, err = core.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: newID(t), Action: "approve"})
 	Expect(err).NotTo(HaveOccurred())
 	poll, err := core.Poll(context.Background(), p.ID, p.PollingSecret, p.Origin)
 	Expect(err).NotTo(HaveOccurred())
-	return &authHTTPDBFixture{store: store, core: core, server: server, dbPath: dbPath}, poll.Token
+	return &authHTTPFixture{
+		store: store,
+		core:  core,
+		client: &http.Client{
+			Transport: memnet.HandlerRoundTripper(handler),
+			Timeout:   5 * time.Second,
+		},
+	}, poll.Token
 }
 
-func (f *authHTTPDBFixture) request(t GinkgoTInterface, method, path, token string, body any, headers map[string]string) (int, http.Header, []byte) {
+func (f *authHTTPFixture) request(t GinkgoTInterface, method, reqPath, token string, body any, headers map[string]string) (int, http.Header, []byte) {
 	GinkgoHelper()
 	var payload io.Reader
 	if body != nil {
@@ -60,9 +56,9 @@ func (f *authHTTPDBFixture) request(t GinkgoTInterface, method, path, token stri
 		Expect(err).NotTo(HaveOccurred())
 		payload = bytes.NewReader(data)
 	}
-	r, err := http.NewRequest(method, f.server.URL+path, payload)
+	r, err := http.NewRequest(method, inMemoryHTTPOrigin+reqPath, payload)
 	Expect(err).NotTo(HaveOccurred())
-	r.Header.Set("Origin", f.server.URL)
+	r.Header.Set("Origin", inMemoryHTTPOrigin)
 	if body != nil {
 		r.Header.Set("Content-Type", "application/json")
 	}
@@ -72,7 +68,7 @@ func (f *authHTTPDBFixture) request(t GinkgoTInterface, method, path, token stri
 	for k, v := range headers {
 		r.Header.Set(k, v)
 	}
-	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
+	resp, err := f.client.Do(r)
 	Expect(err).NotTo(HaveOccurred())
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -83,7 +79,7 @@ func (f *authHTTPDBFixture) request(t GinkgoTInterface, method, path, token stri
 var _ = It("PA80 actual HTTP cancel after Store reopen commits normalization and cancellation once with receipt replay", Label("integration"), func() {
 	for _, dispatched := range []bool{false, true} {
 		t := GinkgoT()
-		f, token := newAuthHTTPDBFixture(t)
+		f, token := newAuthHTTPFixture(t)
 		job, attempt := newID(t), newID(t)
 		Expect(f.store.Write(context.Background(), func(tx storage.WriteTx) error {
 			lib, e := tx.Library()
@@ -112,22 +108,19 @@ var _ = It("PA80 actual HTTP cancel after Store reopen commits normalization and
 			}
 			return nil
 		})).To(Succeed())
-		profile, e := service.Load(service.Selection{Profile: "http", DataDir: filepath.Dir(filepath.Dir(f.dbPath))})
-		Expect(e).NotTo(HaveOccurred())
-		Expect(f.store.Close()).To(Succeed())
-		_, closeDB, e := f.store.Prepare(context.Background(), profile)
-		Expect(e).NotTo(HaveOccurred())
-		defer closeDB()
+
+		f.store.SimulateRestart()
+
 		before, e := f.store.Job(context.Background(), job)
 		Expect(e).NotTo(HaveOccurred())
 		Expect(before.State).To(Equal("interrupted"))
 		operation := newID(t)
 		headers := map[string]string{"Idempotency-Key": operation}
-		path := "/api/v1/jobs/" + job
-		status, _, body := f.request(t, "POST", path+"/cancel", token, map[string]any{}, headers)
+		reqPath := "/api/v1/jobs/" + job
+		status, _, body := f.request(t, "POST", reqPath+"/cancel", token, map[string]any{}, headers)
 		Expect(status).To(Equal(200))
 		first := decodeEnvelope[map[string]any](t, body)
-		status, _, body = f.request(t, "POST", path+"/cancel", token, map[string]any{}, headers)
+		status, _, body = f.request(t, "POST", reqPath+"/cancel", token, map[string]any{}, headers)
 		Expect(status).To(Equal(200))
 		Expect(decodeEnvelope[map[string]any](t, body)).To(Equal(first))
 		current, e := f.store.Job(context.Background(), job)
@@ -161,16 +154,18 @@ var _ = It("PA80 actual HTTP cancel after Store reopen commits normalization and
 		for _, event := range updates {
 			Expect(event.Body).To(BeEmpty())
 		}
-		status, _, _ = f.request(t, "POST", path+"/cancel", "", map[string]any{}, headers)
+		status, _, _ = f.request(t, "POST", reqPath+"/cancel", "", map[string]any{}, headers)
 		Expect(status).To(Equal(401))
 	}
 })
 
 var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409 without retry advice and preserve refusal precedence", Label("integration"), func() {
 	t := GinkgoT()
-	f, token := newAuthHTTPDBFixture(t)
+	f, token := newAuthHTTPFixture(t)
 	job, attempt := newID(t), newID(t)
-	var fact []byte
+	var ownerID string
+	var target json.RawMessage
+	sha := strings.Repeat("e", 64)
 	Expect(f.store.Write(context.Background(), func(tx storage.WriteTx) error {
 		lib, e := tx.Library()
 		if e != nil {
@@ -180,8 +175,8 @@ var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409
 		if e != nil {
 			return e
 		}
-		target, _ := json.Marshal(map[string]string{"project_id": lib.UnfiledProjectID})
-		sha := strings.Repeat("e", 64)
+		ownerID = owner.OwnerID
+		target, _ = json.Marshal(map[string]string{"project_id": lib.UnfiledProjectID})
 		scope, _ := json.Marshal(domain.ProviderScope{PrincipalID: owner.OwnerID, AuthEpoch: owner.AuthEpoch, Target: target, RequestSHA: sha})
 		if e = tx.CreateJob(domain.Job{ID: job, Kind: "question", Scope: scope}); e != nil {
 			return e
@@ -193,23 +188,29 @@ var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409
 		if e = tx.AcquirePin(domain.Pin{ID: "http-dedup", Kind: "selected_snapshot", OwnerID: "independent", Hash: o.Hash}); e != nil {
 			return e
 		}
-		fact, _ = json.Marshal(map[string]any{"attempt_id": attempt, "job_id": job, "principal_id": owner.OwnerID, "target": json.RawMessage(target), "request_sha256": sha, "state": "result_saved", "result_hash": o.Hash})
 		return tx.PauseProviderJob(job, "restored_saved_result")
 	})).To(Succeed())
-	Expect(sqlite.RetainProviderOrphans(context.Background(), f.dbPath, bytes.NewReader(fact), func(domain.Object) (bool, error) { return true, nil })).To(Succeed())
-	path := "/api/v1/jobs/" + job
-	status, h, b := f.request(t, "GET", path, token, nil, nil)
+	f.store.RetainProviderOrphan(storagetest.ProviderRestoreFact{
+		ID:          attempt,
+		JobID:       job,
+		PrincipalID: ownerID,
+		Target:      target,
+		SHA:         sha,
+		JobState:    "result_saved",
+	})
+	reqPath := "/api/v1/jobs/" + job
+	status, h, b := f.request(t, "GET", reqPath, token, nil, nil)
 	Expect(status).To(Equal(200))
 	before := decodeEnvelope[map[string]any](t, b)
 	body := map[string]any{"decision": "continue", "expected_attempt_generation": before["attempt_generation"]}
 	headers := map[string]string{"If-Match": h.Get("ETag"), "Idempotency-Key": newID(t)}
-	status, _, _ = f.request(t, "POST", path+"/resume", "", body, headers)
+	status, _, _ = f.request(t, "POST", reqPath+"/resume", "", body, headers)
 	Expect(status).To(Equal(401))
 	headers["If-Match"] = `"stale"`
-	status, _, _ = f.request(t, "POST", path+"/resume", token, body, headers)
+	status, _, _ = f.request(t, "POST", reqPath+"/resume", token, body, headers)
 	Expect(status).To(Equal(412))
 	headers["If-Match"] = h.Get("ETag")
-	status, h, b = f.request(t, "POST", path+"/resume", token, body, headers)
+	status, h, b = f.request(t, "POST", reqPath+"/resume", token, body, headers)
 	Expect(status).To(Equal(409))
 	Expect(string(b)).To(ContainSubstring("INVALID_TRANSITION"))
 	Expect(string(b)).To(ContainSubstring(`"retryable":false`))
@@ -220,9 +221,9 @@ var _ = It("PA81 HTTP orphan-only deduplicated saved results return permanent409
 	Expect(after.Result).To(BeEmpty())
 })
 
-var _ = It("PA31 real sqlite RetainProviderOrphans populates scoped unknown accounting for a terminal local job without leaking native identifiers over HTTP", Label("integration"), func() {
+var _ = It("PA31 RetainProviderOrphan populates scoped unknown accounting for a terminal local job without leaking native identifiers over HTTP", Label("integration"), func() {
 	t := GinkgoT()
-	f, token := newAuthHTTPDBFixture(t)
+	f, token := newAuthHTTPFixture(t)
 	job := newID(t)
 	Expect(f.store.Write(context.Background(), func(tx storage.WriteTx) error {
 		owner, e := tx.AuthState()
@@ -244,25 +245,22 @@ var _ = It("PA31 real sqlite RetainProviderOrphans populates scoped unknown acco
 		}
 		return tx.FinishJob(job, j.AttemptGeneration, "", nil)
 	})).To(Succeed())
-	raw, _ := json.Marshal(map[string]any{
-		"attempt_id":          "retained-old-attempt",
-		"job_id":              job,
-		"request_sha256":      strings.Repeat("a", 64),
-		"state":               "outcome_unknown",
-		"attempt_generation":  1,
-		"provider_request_id": "private-turn",
-		"provider_session_id": "private-thread",
+	f.store.RetainProviderOrphan(storagetest.ProviderRestoreFact{
+		ID:         "retained-old-attempt",
+		JobID:      job,
+		SHA:        strings.Repeat("a", 64),
+		JobState:   "outcome_unknown",
+		Generation: 1,
+		RequestID:  "private-turn",
+		SessionID:  "private-thread",
 	})
-	Expect(sqlite.RetainProviderOrphans(context.Background(), f.dbPath, bytes.NewReader(raw), nil)).To(Succeed())
 
-	// Confirm the native identifiers are actually persisted in provider_orphans before checking redaction on the HTTP wire.
-	db, e := sql.Open("sqlite", f.dbPath)
-	Expect(e).NotTo(HaveOccurred())
-	defer db.Close()
-	var persisted string
-	Expect(db.QueryRow(`SELECT CAST(value AS TEXT) FROM provider_orphans WHERE attempt_id='retained-old-attempt'`).Scan(&persisted)).To(Succeed())
-	Expect(persisted).To(ContainSubstring("private-turn"))
-	Expect(persisted).To(ContainSubstring("private-thread"))
+	// Confirm the native identifiers are retained in store before checking redaction on the HTTP wire.
+	f.store.BaseStore.Lock()
+	persisted := f.store.Provider.Orphans["retained-old-attempt"]
+	f.store.BaseStore.Unlock()
+	Expect(persisted.RequestID).To(Equal("private-turn"))
+	Expect(persisted.SessionID).To(Equal("private-thread"))
 
 	status, _, b := f.request(t, "GET", "/api/v1/jobs/"+job, token, nil, nil)
 	Expect(status).To(Equal(200))

@@ -17,10 +17,19 @@ import (
 type ObjectReader interface {
 	Read(context.Context, domain.Object, domain.Pin, func(io.ReadSeeker) error) error
 }
+
+// Spool is the temporary write/random-read/close buffer used during HTML search extraction.
+type Spool interface {
+	io.Writer
+	io.ReaderAt
+	io.Closer
+}
+
 type Worker struct {
 	Store             app.Store
 	Bytes             ObjectReader
 	ExtractorRevision int64
+	NewSpool          func() (Spool, error)
 	sweepAfter        string
 }
 
@@ -374,15 +383,26 @@ func (s *Worker) page(ctx context.Context, j domain.Job, v domain.Version, u dom
 	}); err != nil || !cleared {
 		return err
 	}
-	spool, err := os.CreateTemp("", "haeryong-search-*")
-	if err != nil {
-		return err
-	}
-	// Keep only the open private handle: a process crash leaves no named text
-	// spool behind. Supported local targets allow unlinking an open file.
-	if err = os.Remove(spool.Name()); err != nil {
-		spool.Close()
-		return err
+	var spool Spool
+	var err error
+	if s.NewSpool != nil {
+		spool, err = s.NewSpool()
+		if err != nil {
+			return err
+		}
+	} else {
+		var f *os.File
+		f, err = os.CreateTemp("", "haeryong-search-*")
+		if err != nil {
+			return err
+		}
+		// Keep only the open private handle: a process crash leaves no named text
+		// spool behind. Supported local targets allow unlinking an open file.
+		if err = os.Remove(f.Name()); err != nil {
+			f.Close()
+			return err
+		}
+		spool = f
 	}
 	defer spool.Close()
 	var object domain.Object

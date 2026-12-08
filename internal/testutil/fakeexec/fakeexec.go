@@ -417,13 +417,13 @@ func NewFakeProcess(ctx context.Context, pid int, fn func(ctx context.Context, s
 		if fn != nil {
 			err = fn(childCtx, stdinR, stdoutW, stderrW)
 		}
-		stopAfter()
+		cancelled := !stopAfter()
 		_ = stdoutW.Close()
 		_ = stderrW.Close()
 		_ = stdinR.Close()
 
 		fp.mu.Lock()
-		if fp.killed {
+		if fp.killed || cancelled {
 			fp.waitErr = &ExitError{ExitCode: -1, Signaled: true}
 		} else {
 			fp.waitErr = err

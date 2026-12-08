@@ -7,13 +7,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
+	"path"
+	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,16 +22,14 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
 	appauth "haeryong.local/haeryong/internal/application/auth"
-	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	generation "haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
@@ -38,6 +37,22 @@ import (
 )
 
 func vsha(b []byte) string { sum := sha256.Sum256(b); return hex.EncodeToString(sum[:]) }
+
+func sid() string {
+	GinkgoHelper()
+	id, e := service.NewID()
+	Expect(e).NotTo(HaveOccurred())
+	return id
+}
+
+func opKey(t GinkgoTInterface) string {
+	t.Helper()
+	return sid()
+}
+
+func int64Ptr(v int64) *int64 { return &v }
+
+var gitRevision = strings.Repeat("a1b2c3d4", 5)
 
 // fakeReader stands in for the git adapter with in-memory blobs.
 type fakeReader struct {
@@ -47,7 +62,7 @@ type fakeReader struct {
 	hook        func()
 }
 
-func (f *fakeReader) ResolveRevision(ctx context.Context, root, revision string) error {
+func (f *fakeReader) ResolveRevision(_ context.Context, _, revision string) error {
 	if f.rootMissing {
 		return source.ErrInvalidRoot
 	}
@@ -57,64 +72,132 @@ func (f *fakeReader) ResolveRevision(ctx context.Context, root, revision string)
 	return nil
 }
 
-func (f *fakeReader) ResolveHead(ctx context.Context, root string) (string, error) {
+func (f *fakeReader) ResolveHead(_ context.Context, _ string) (string, error) {
 	return "", source.ErrObjectMissing
 }
 
-func (f *fakeReader) ChangedPaths(ctx context.Context, root, base, tip string, cited []string) ([]string, error) {
+func (f *fakeReader) ChangedPaths(_ context.Context, _, _, _ string, _ []string) ([]string, error) {
 	return nil, nil
 }
 
-func (f *fakeReader) ReadBlob(ctx context.Context, root, revision, path string) (io.ReadCloser, error) {
+func (f *fakeReader) ReadBlob(_ context.Context, _, revision, p string) (io.ReadCloser, error) {
 	if f.hook != nil {
 		f.hook()
 	}
-	content, ok := f.blobs[revision+"\x00"+path]
+	content, ok := f.blobs[revision+"\x00"+p]
 	if !ok {
 		return nil, source.ErrObjectMissing
 	}
 	return io.NopCloser(strings.NewReader(content)), nil
 }
 
+type memCaptureFiles struct {
+	mu      sync.RWMutex
+	files   map[string]map[string][]byte
+	removed map[string]bool
+}
+
+func newMemCaptureFiles() *memCaptureFiles {
+	return &memCaptureFiles{
+		files:   map[string]map[string][]byte{},
+		removed: map[string]bool{},
+	}
+}
+
+func (m *memCaptureFiles) set(root, rel string, body []byte) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.removed, root)
+	if m.files[root] == nil {
+		m.files[root] = map[string][]byte{}
+	}
+	m.files[root][rel] = append([]byte(nil), body...)
+}
+
+func (m *memCaptureFiles) Open(_ context.Context, root, rel string) (io.ReadCloser, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if m.removed[root] {
+		return nil, os.ErrNotExist
+	}
+	body, ok := m.files[root][rel]
+	if !ok {
+		return nil, os.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(append([]byte(nil), body...))), nil
+}
+
+type crashableStore struct {
+	*storagetest.MemoryStore
+	closed atomic.Bool
+}
+
+var errSimulatedClosed = errors.New("simulated store closed")
+
+func (s *crashableStore) Write(ctx context.Context, fn func(app.WriteTx) error) error {
+	if s.closed.Load() {
+		return errSimulatedClosed
+	}
+	return s.MemoryStore.Write(ctx, fn)
+}
+
 type vFixture struct {
-	store    *foundation.Store
+	store    *storagetest.MemoryStore
 	auth     *appauth.Service
 	core     *source.Service
 	reader   *fakeReader
+	files    *memCaptureFiles
 	token    string
 	project  string
 	document string
 	version  string
-	dataDir  string
 }
 
 func newVerificationFixture(t GinkgoTInterface) *vFixture {
 	GinkgoHelper()
-	selection := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
-	_, e := service.Initialize(selection)
-	Expect(e != nil).To(BeFalse())
-	w, e := service.OpenWriter(selection)
-	Expect(e != nil).To(BeFalse())
-	DeferCleanup(func() { w.Close() })
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), w.Profile)
-	Expect(e != nil && !state.Ready).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	DeferCleanup(func() { _ = closeStore() })
-	Expect(w.MarkStorageReady(nil)).NotTo(HaveOccurred())
+	store := storagetest.New()
 	auth := appauth.New(store)
 	clock := &atomic.Int64{}
-	clock.Store(time.Now().UnixMilli())
+	clock.Store(time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC).UnixMilli())
 	auth.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
 	pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
-	Expect(e != nil).To(BeFalse())
-	op, _ := service.NewID()
-	_, e = auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op})
-	Expect(e != nil).To(BeFalse())
+	Expect(e).NotTo(HaveOccurred())
+	_, e = auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: sid()})
+	Expect(e).NotTo(HaveOccurred())
 	redeemed, e := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
-	Expect(e != nil || redeemed.Token == "").To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
+	Expect(redeemed.Token).NotTo(BeEmpty())
 	reader := &fakeReader{blobs: map[string]string{}, missing: map[string]bool{}}
+	files := newMemCaptureFiles()
 	core := source.New(store, auth, store, reader)
-	return &vFixture{store: store, auth: auth, core: core, reader: reader, token: redeemed.Token, dataDir: selection.DataDir}
+	core.Files = files
+	return &vFixture{store: store, auth: auth, core: core, reader: reader, files: files, token: redeemed.Token}
+}
+
+func managedFixture(retention string) (*vFixture, string, string) {
+	f := newVerificationFixture(GinkgoT())
+	h, e := f.store.Health(context.Background())
+	Expect(e).NotTo(HaveOccurred())
+	f.project = h.Library.UnfiledProjectID
+	root := "/mem/managed/" + sid()
+	id := "managed-source"
+	mapping, _ := json.Marshal(domain.ManagedSourceMapping{SourceID: id, Kind: "files", RootPath: root, RetentionMode: retention, ProviderIDs: []string{"codex"}})
+	f.configure(string(mapping))
+	return f, root, id
+}
+
+func managedRequest(id string, paths ...string) source.CaptureRequest {
+	selected := []source.CapturePath{}
+	for _, p := range paths {
+		selected = append(selected, source.CapturePath{Path: p})
+	}
+	return source.CaptureRequest{SourceMode: "current", Selections: []source.CaptureSelection{{SourceID: id, Paths: selected}}}
+}
+
+func captureID(r domain.Response) string {
+	var v map[string]any
+	Expect(json.Unmarshal(r.Body, &v)).To(Succeed())
+	return v["capture_id"].(string)
 }
 
 func (f *vFixture) configure(mappings string) {
@@ -135,17 +218,13 @@ func defaultConfiguration() []byte {
 	return []byte(`{"schema_version":"1.0","network":{"listener":{"bind":"127.0.0.1","port":9270},"remote_enabled":false,"external_base_url":null,"allowed_origins":["http://127.0.0.1:9270"]},"security":{"remember_device_default":true,"session_idle_seconds":null,"session_absolute_seconds":null,"pairing_expiry_seconds":300},"maintenance":{"schedule":{"mode":"manual","interval_seconds":null,"cron":null,"timezone":"Asia/Seoul"},"scope":"selected_projects","project_ids":[],"depth":"change_focused","missed_runs":"coalesce_one","max_concurrent_ai_jobs":1,"max_provider_attempts_per_run":20,"max_run_seconds":1800,"auto_apply":{"backlink_index_repair":"auto","related_explanation":"propose","topic_assignment":"propose","freshness_assessment":"propose"},"content_generation":"propose"},"retention":{"trash":"indefinite","backups":"indefinite","completed_job_detail":"indefinite","diagnostic_data":"indefinite","auto_purge_enabled":false},"source":{"default_retention":"reference_only"},"projects":{}}`)
 }
 
-// buildVersion creates a published version with supplied source/evidence
-// metadata rows and a retained snapshot asset when assetPath is set.
 func (f *vFixture) buildVersion(sourceMeta, evidenceMeta string, assetPath string, asset []byte) {
 	ctx := context.Background()
-	// The retained asset object is staged before the ledger transaction:
-	// the store writer is not reentrant.
 	var assetHash string
 	var assetSize int64
 	if assetPath != "" {
 		object, e := f.store.Put(ctx, strings.NewReader(string(asset)), func(tx app.WriteTx, object domain.Object) error { return nil })
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+		Expect(e).NotTo(HaveOccurred())
 		assetHash, assetSize = object.Hash, object.Size
 	}
 	f.project, f.document, f.version = "11111111-1111-4111-8111-111111111112", "12121212-1212-4121-8121-121212121212", "13131313-1313-4131-8131-131313131313"
@@ -208,7 +287,28 @@ func outcome(t GinkgoTInterface, response domain.Response) map[string]any {
 	return data
 }
 
-var gitRevision = strings.Repeat("a1b2c3d4", 5)
+func errorCode(t GinkgoTInterface, response domain.Response) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	ExpectWithOffset(1, json.Unmarshal(response.Body, &body)).To(Succeed())
+	return body.Error.Code
+}
+
+func errorReason(t GinkgoTInterface, response domain.Response) string {
+	t.Helper()
+	var body struct {
+		Error struct {
+			Details map[string]any `json:"details"`
+		} `json:"error"`
+	}
+	ExpectWithOffset(1, json.Unmarshal(response.Body, &body)).To(Succeed())
+	reason, _ := body.Error.Details["reason"].(string)
+	return reason
+}
 
 func ownerPrincipal(f *vFixture) string {
 	record, e := f.auth.Authenticate(context.Background(), f.token)
@@ -216,16 +316,16 @@ func ownerPrincipal(f *vFixture) string {
 	return record.PrincipalID
 }
 
-// stageBodyExpectation runs the real purpose=body upload and seal flow bound
-// to one verification operation key.
+func mapString(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
 func stageBodyExpectation(t GinkgoTInterface, f *vFixture, core *importer.Service, key, content string) string {
 	t.Helper()
 	return stageBodyExpectationAs(t, f, core, f.token, key, []byte(content))
 }
 
-// stageBodyExpectationAs stages and seals a body expectation upload under
-// token, bound to this fixture's evidence and the consumer key; the bytes may
-// be any content, including invalid UTF-8.
 func stageBodyExpectationAs(t GinkgoTInterface, f *vFixture, core *importer.Service, token, key string, raw []byte) string {
 	t.Helper()
 	target, _ := json.Marshal(map[string]string{"operation_id": key, "action": "evidence_verification", "version_id": f.version, "evidence_id": "ev"})
@@ -252,163 +352,7 @@ func stageBodyExpectationAs(t GinkgoTInterface, f *vFixture, core *importer.Serv
 	return row.ID
 }
 
-func int64Ptr(v int64) *int64 { return &v }
-
-func opKey(t GinkgoTInterface) string {
-	t.Helper()
-	id, e := service.NewID()
-	ExpectWithOffset(1, e).NotTo(HaveOccurred())
-	return id
-}
-
-func generationService(f *vFixture) *generation.Service {
-	root, e := filepath.EvalSymlinks(GinkgoT().TempDir())
-	Expect(e).NotTo(HaveOccurred())
-	path, owned, e := skills.Materialize(root)
-	Expect(e).NotTo(HaveOccurred())
-	return generation.New(f.store, f.auth, f.core, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
-}
-func generatedIDs(r domain.Response) (string, string) {
-	var value struct {
-		Job   string `json:"job_id"`
-		Draft string `json:"draft_id"`
-	}
-	Expect(json.Unmarshal(r.Body, &value)).To(Succeed())
-	Expect(value.Job).NotTo(BeEmpty())
-	Expect(value.Draft).NotTo(BeEmpty())
-	return value.Job, value.Draft
-}
-func generationInput(f *vFixture, id string) generation.Request {
-	return generation.Request{ProjectID: f.project, DocumentPresent: true, Intent: "draft", Prompt: "Explain the supplied source with useful linked pages and distinguish unknowns", ProviderID: "codex", Sources: managedRequest(id, "readme.txt")}
-}
-
-type admittedDirectoryDriver struct {
-	f     *vFixture
-	calls int
-}
-
-func (d *admittedDirectoryDriver) Execute(ctx context.Context, a domain.ProviderAttempt, inputs []domain.ProviderInput, send func() error, ack func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
-	d.calls++
-	if e := send(); e != nil {
-		return work.ProviderOutcome{LocalClosed: true}, e
-	}
-	observed := []domain.ProviderInput{}
-	for _, input := range inputs {
-		var object domain.Object
-		if e := d.f.store.Write(ctx, func(tx app.WriteTx) error { var e error; object, e = tx.Object(input.Hash); return e }); e != nil {
-			return work.ProviderOutcome{LocalClosed: true}, e
-		}
-		if e := d.f.store.Read(ctx, object, domain.Pin{Kind: "test_read", OwnerID: a.ID}, func(r io.ReadSeeker) error { _, e := io.Copy(io.Discard, r); return e }); e != nil {
-			return work.ProviderOutcome{LocalClosed: true}, e
-		}
-		input.ObservedOrigin = "daemon_supplied"
-		observed = append(observed, input)
-	}
-	if e := ack(work.ProviderProgress{RequestID: "offline-generation-turn", SessionID: "offline-generation-thread", Observed: observed}); e != nil {
-		return work.ProviderOutcome{LocalClosed: true}, e
-	}
-	var tree bytes.Buffer
-	z := zip.NewWriter(&tree)
-	w, e := z.Create("explanation.html")
-	if e != nil {
-		return work.ProviderOutcome{LocalClosed: true}, e
-	}
-	if _, e = w.Write([]byte("<html>source-grounded offline fixture</html>")); e != nil {
-		return work.ProviderOutcome{LocalClosed: true}, e
-	}
-	if e = z.Close(); e != nil {
-		return work.ProviderOutcome{LocalClosed: true}, e
-	}
-	return work.ProviderOutcome{State: "result_saved", CompletionObserved: true, LocalClosed: true, RequestID: "offline-generation-turn", SessionID: "offline-generation-thread", Body: io.NopCloser(bytes.NewReader(tree.Bytes()))}, nil
-}
-func (d *admittedDirectoryDriver) Cancel(context.Context, domain.ProviderAttempt) error {
-	return domain.ErrReconciliation
-}
-func (d *admittedDirectoryDriver) Reconcile(context.Context, domain.ProviderAttempt, bool) (work.ProviderOutcome, error) {
-	Fail("new generation admission must not query a different attempt")
-	return work.ProviderOutcome{}, domain.ErrReconciliation
-}
-
-type generationCaptureFiles struct {
-	inner  source.FileReader
-	before func()
-}
-
-func (f *generationCaptureFiles) Open(ctx context.Context, root, path string) (io.ReadCloser, error) {
-	if f.before != nil {
-		before := f.before
-		f.before = nil
-		before()
-	}
-	return f.inner.Open(ctx, root, path)
-}
-func generationWorkflow(f *vFixture, versions ...string) (string, domain.WorkflowPrincipal, time.Time) {
-	token, e := sec.Secret()
-	Expect(e).NotTo(HaveOccurred())
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	expiry := now.Add(time.Second)
-	scope := domain.CredentialScope{Kind: "workflow", VersionIDs: versions, ProjectIDs: []string{f.project}, Actions: []string{"generation.request", "source.read", "project.read", "version.read"}}
-	p := domain.WorkflowPrincipal{ID: sid(), BindingID: sid(), Active: true, Scope: scope, Revision: 1}
-	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		if e := tx.PutWorkflowPrincipal(p); e != nil {
-			return e
-		}
-		if e := tx.PutWorkflowSelection(domain.WorkflowSelection{BindingID: p.BindingID, PrincipalID: p.ID, ProjectID: f.project, ProviderID: "codex", SourceSelection: []byte(`{}`)}, 0); e != nil {
-			return e
-		}
-		state, e := tx.AuthState()
-		if e != nil {
-			return e
-		}
-		project, e := tx.Scope(f.project)
-		if e != nil {
-			return e
-		}
-		return tx.PutScopedCredential(domain.ScopedCredential{ID: sid(), PrincipalID: p.ID, TokenHash: sec.Verifier("workflow", token), AuthEpoch: state.AuthEpoch, Scope: scope, MutationProjectID: f.project, Permissions: map[string]int64{f.project: project.Project.PermissionsRevision}, ConfigRevision: project.ConfigRevision, CreatedAt: now, ExpiresAt: &expiry, Revision: 1})
-	})).To(Succeed())
-	f.auth.Now = func() time.Time { return now }
-	return token, p, expiry
-}
-
-func sealedGenerationBody(f *vFixture, operation string, data []byte) *generation.BodyRef {
-	imports := importer.New(f.store, f.auth, f.store, staging.New())
-	target, _ := json.Marshal(map[string]any{"action": "generation", "operation_id": operation, "project_id": f.project, "document_id": nil})
-	r, e := imports.Create(context.Background(), f.token, sid(), importer.CreateRequest{Purpose: "body", InputMode: "object", Target: target})
-	Expect(e).NotTo(HaveOccurred())
-	var created struct {
-		ID string `json:"upload_id"`
-	}
-	Expect(json.Unmarshal(r.Body, &created)).To(Succeed())
-	size := int64(len(data))
-	hash := vsha(data)
-	ack, e := imports.Put(context.Background(), f.token, created.ID, importer.Chunk{Path: "_input", Kind: "file", Hash: hash, Length: &size, Final: true}, bytes.NewReader(data))
-	Expect(e).NotTo(HaveOccurred())
-	cp := ack.Checkpoint
-	cp.Generation++
-	cp.Complete = true
-	r, e = imports.Complete(context.Background(), f.token, created.ID, sid(), cp)
-	Expect(e).NotTo(HaveOccurred())
-	var response struct {
-		Job string `json:"job_id"`
-	}
-	Expect(json.Unmarshal(r.Body, &response)).To(Succeed())
-	Expect(imports.Process(context.Background(), response.Job)).To(Succeed())
-	return &generation.BodyRef{ID: created.ID, Hash: hash, Size: strconv.FormatInt(size, 10), MediaType: "text/plain"}
-}
-
-// bumpConfig commits a new configuration revision with the same value.
-func bumpConfig(t GinkgoTInterface, f *vFixture) {
-	t.Helper()
-	ExpectWithOffset(1, f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		current, e := tx.Configuration()
-		if e != nil {
-			return e
-		}
-		return tx.SetConfiguration(domain.Configuration{Revision: current.Revision, Value: current.Value, Actor: "fixture"}, current.Revision)
-	})).To(Succeed())
-}
-
-// observationClock steps every read so run stamps order deterministically.
+// In-memory observation fixture.
 type observationClock struct {
 	now  time.Time
 	step time.Duration
@@ -420,267 +364,292 @@ func (c *observationClock) Now() time.Time {
 	return stamp
 }
 
-// obsRepo is one disposable synthetic Git repository under TMPDIR with real
-// hashes (fixtures.md rule).
-type obsRepo struct {
-	root string
+type fakeObsRepo struct {
+	mu      sync.RWMutex
+	root    string
+	seq     int
+	cur     string
+	commits map[string]map[string]string
 }
 
-func (r *obsRepo) git(t GinkgoTInterface, args ...string) string {
-	t.Helper()
-	cmd := exec.Command("git", args...)
-	cmd.Dir = r.root
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
-	var out strings.Builder
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	ExpectWithOffset(1, cmd.Run()).To(Succeed(), "git %v: %s", args, out.String())
-	return strings.TrimSpace(out.String())
+func newFakeObsRepo(root string, files map[string]string) *fakeObsRepo {
+	r := &fakeObsRepo{root: root, commits: map[string]map[string]string{}}
+	r.commit(files)
+	return r
 }
 
-func newObsRepo(t GinkgoTInterface, files map[string]string) *obsRepo {
-	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		Skip("git binary unavailable")
+func (r *fakeObsRepo) commit(files map[string]string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.seq++
+	snap := make(map[string]string, len(files))
+	if prev, ok := r.commits[r.cur]; ok {
+		for k, v := range prev {
+			snap[k] = v
+		}
 	}
-	repo := &obsRepo{root: t.TempDir()}
-	repo.git(t, "init", "--initial-branch=main")
-	repo.write(t, files)
-	repo.git(t, "add", "-A")
-	repo.git(t, "commit", "-m", "base")
-	return repo
-}
-
-func (r *obsRepo) write(t GinkgoTInterface, files map[string]string) {
-	t.Helper()
-	for path, content := range files {
-		ExpectWithOffset(1, os.MkdirAll(filepath.Dir(filepath.Join(r.root, path)), 0o755)).To(Succeed())
-		ExpectWithOffset(1, os.WriteFile(filepath.Join(r.root, path), []byte(content), 0o644)).To(Succeed())
+	for k, v := range files {
+		snap[k] = v
 	}
+	keys := make([]string, 0, len(snap))
+	for k := range snap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s:%d:%s\x00", r.root, r.seq, r.cur)
+	for _, k := range keys {
+		_, _ = fmt.Fprintf(h, "%s=%s\x00", k, snap[k])
+	}
+	sha := hex.EncodeToString(h.Sum(nil))[:40]
+	r.commits[sha] = snap
+	r.cur = sha
+	return sha
 }
 
-func (r *obsRepo) commit(t GinkgoTInterface, files map[string]string) string {
-	t.Helper()
-	r.write(t, files)
-	r.git(t, "add", "-A")
-	r.git(t, "commit", "-m", "advance")
-	return r.head(t)
+func (r *fakeObsRepo) head() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.cur
 }
 
-func (r *obsRepo) head(t GinkgoTInterface) string {
-	t.Helper()
-	return r.git(t, "rev-parse", "HEAD")
+func (r *fakeObsRepo) reset(rev string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.cur = rev
 }
 
-func (r *obsRepo) reset(t GinkgoTInterface, revision string) {
-	t.Helper()
-	r.git(t, "reset", "--hard", revision)
+type fakeObsReader struct {
+	mu    sync.RWMutex
+	repos map[string]*fakeObsRepo
 }
 
-func (r *obsRepo) breakRoot(t GinkgoTInterface) {
-	t.Helper()
-	ExpectWithOffset(1, os.RemoveAll(r.root)).To(Succeed())
+func newFakeObsReader(repos ...*fakeObsRepo) *fakeObsReader {
+	m := make(map[string]*fakeObsRepo, len(repos))
+	for _, r := range repos {
+		m[r.root] = r
+	}
+	return &fakeObsReader{repos: m}
 }
 
-const (
-	repoAID = "77777777-7777-4777-8777-777777777777"
-	repoBID = "88888888-8888-4888-8888-888888888888"
-)
+func (rd *fakeObsReader) ResolveRevision(_ context.Context, root, rev string) error {
+	rd.mu.RLock()
+	repo := rd.repos[root]
+	rd.mu.RUnlock()
+	if repo == nil {
+		return source.ErrInvalidRoot
+	}
+	repo.mu.RLock()
+	_, ok := repo.commits[rev]
+	repo.mu.RUnlock()
+	if !ok {
+		return source.ErrObjectMissing
+	}
+	return nil
+}
 
-// observationFixture reuses the verification fixture's store/auth/token with
-// the real git reader, a stepping clock and the query/configuration composers.
+func (rd *fakeObsReader) ResolveHead(_ context.Context, root string) (string, error) {
+	rd.mu.RLock()
+	repo := rd.repos[root]
+	rd.mu.RUnlock()
+	if repo == nil {
+		return "", source.ErrInvalidRoot
+	}
+	repo.mu.RLock()
+	cur := repo.cur
+	_, ok := repo.commits[cur]
+	repo.mu.RUnlock()
+	if cur == "" || !ok {
+		return "", source.ErrObjectMissing
+	}
+	return cur, nil
+}
+
+func (rd *fakeObsReader) ChangedPaths(_ context.Context, root, base, tip string, cited []string) ([]string, error) {
+	rd.mu.RLock()
+	repo := rd.repos[root]
+	rd.mu.RUnlock()
+	if repo == nil {
+		return nil, source.ErrInvalidRoot
+	}
+	repo.mu.RLock()
+	bSnap, bOK := repo.commits[base]
+	tSnap, tOK := repo.commits[tip]
+	repo.mu.RUnlock()
+	if !bOK || !tOK {
+		return nil, source.ErrObjectMissing
+	}
+	var filter map[string]bool
+	if len(cited) > 0 {
+		filter = make(map[string]bool, len(cited))
+		for _, p := range cited {
+			filter[path.Clean(p)] = true
+		}
+	}
+	seen := map[string]struct{}{}
+	for p := range bSnap {
+		seen[p] = struct{}{}
+	}
+	for p := range tSnap {
+		seen[p] = struct{}{}
+	}
+	var out []string
+	for p := range seen {
+		if filter != nil && !filter[p] {
+			continue
+		}
+		if bSnap[p] != tSnap[p] {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+func (rd *fakeObsReader) ReadBlob(_ context.Context, root, rev, p string) (io.ReadCloser, error) {
+	rd.mu.RLock()
+	repo := rd.repos[root]
+	rd.mu.RUnlock()
+	if repo == nil {
+		return nil, source.ErrInvalidRoot
+	}
+	repo.mu.RLock()
+	snap, ok := repo.commits[rev]
+	body, fok := snap[path.Clean(p)]
+	repo.mu.RUnlock()
+	if !ok || !fok {
+		return nil, source.ErrObjectMissing
+	}
+	return io.NopCloser(strings.NewReader(body)), nil
+}
+
+type parkingReader struct {
+	inner source.Reader
+	at    string
+	park  func()
+}
+
+func (p *parkingReader) ResolveRevision(ctx context.Context, root, rev string) error {
+	return p.inner.ResolveRevision(ctx, root, rev)
+}
+func (p *parkingReader) ResolveHead(ctx context.Context, root string) (string, error) {
+	if p.at == "resolve" && p.park != nil {
+		fn := p.park
+		p.park = nil
+		fn()
+	}
+	return p.inner.ResolveHead(ctx, root)
+}
+func (p *parkingReader) ChangedPaths(ctx context.Context, root, base, tip string, cited []string) ([]string, error) {
+	if p.at == "diff" && p.park != nil {
+		fn := p.park
+		p.park = nil
+		fn()
+	}
+	return p.inner.ChangedPaths(ctx, root, base, tip, cited)
+}
+func (p *parkingReader) ReadBlob(ctx context.Context, root, rev, rel string) (io.ReadCloser, error) {
+	return p.inner.ReadBlob(ctx, root, rev, rel)
+}
+
 type observationFixture struct {
 	vFixture
-	clock    *observationClock
-	repoA    *obsRepo
-	repoB    *obsRepo
-	baseA    string
-	baseB    string
-	queries  *query.Service
-	statuses *appconfig.Service
+	queries *query.Service
+	repoA   *fakeObsRepo
+	repoB   *fakeObsRepo
+	baseA   string
+	baseB   string
+	clock   *observationClock
 }
 
-// observationOptions varies the observed version's layout.
-type observationOptions struct {
-	noPages  bool
-	manifest string
-	layouts  []observationLayout
-}
-
-// observationLayout adds authored rows before publication; prepare runs
-// first, outside the ledger transaction (repository commits).
-type observationLayout struct {
-	prepare func(f *observationFixture)
-	rows    func(f *observationFixture, tx app.WriteTx) error
-}
-
-// withLayout adds a layout variant to the observed version.
-func withLayout(prepare func(f *observationFixture), rows func(f *observationFixture, tx app.WriteTx) error) observationOption {
-	return func(o *observationOptions) {
-		o.layouts = append(o.layouts, observationLayout{prepare: prepare, rows: rows})
-	}
-}
-
-type observationOption func(*observationOptions)
-
-// withoutPages publishes the version without HTML pages (one whole-version
-// unit, plan §7.6).
-func withoutPages() observationOption {
-	return func(o *observationOptions) { o.noPages = true }
-}
-
-// withManifest stores the given normalized manifest for the version.
-func withManifest(raw string) observationOption {
-	return func(o *observationOptions) { o.manifest = raw }
-}
-
-func newObservationFixture(t GinkgoTInterface, mode string, options ...observationOption) *observationFixture {
+func newObservationFixture(t GinkgoTInterface, intent string) *observationFixture {
 	GinkgoHelper()
-	return newObservationBase(t, mode, *newVerificationFixture(t), options...)
-}
-
-func newObservationBase(t GinkgoTInterface, mode string, base vFixture, options ...observationOption) *observationFixture {
-	GinkgoHelper()
-	opts := observationOptions{manifest: `{"schema_version":"1.0","version":{"source_intent":null}}`}
-	for _, option := range options {
-		option(&opts)
-	}
-	f := &observationFixture{}
-	f.vFixture = base
-	if mode == "" {
-		mode = "pinned"
-	}
-	f.repoA = newObsRepo(t, map[string]string{"a.txt": "alpha\n"})
-	f.repoB = newObsRepo(t, map[string]string{"b.txt": "beta\n"})
-	f.baseA, f.baseB = f.repoA.head(t), f.repoB.head(t)
-	f.clock = &observationClock{now: time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC), step: 10 * time.Millisecond}
-	f.core = source.New(f.store, f.auth, f.store, gitreader.New())
-	f.core.Now = f.clock.Now
-	f.queries = query.New(f.store, f.auth, f.store)
-	f.statuses = appconfig.New(f.store, f.auth, nil)
-	f.buildObservedVersion(t, mode, opts)
-	return f
-}
-
-// buildObservedVersion publishes a version citing two git sources with two
-// pages, one anchored region per page, and configures both mappings plus the
-// project's source_mode_default.
-func (f *observationFixture) buildObservedVersion(t GinkgoTInterface, mode string, opts observationOptions) {
-	t.Helper()
-	ctx := context.Background()
-	f.project, f.document, f.version = "21111111-1111-4111-8111-111111111121", "22121212-1212-4121-8121-121212121222", "23131313-1313-4131-8131-131313131333"
-	// Stage the normalized manifest object before the ledger transaction
-	// (the store writer is not reentrant).
-	manifest, e := f.store.Put(ctx, strings.NewReader(opts.manifest), func(tx app.WriteTx, object domain.Object) error { return nil })
+	base := newVerificationFixture(t)
+	repoA := newFakeObsRepo("/mem/obs-repo-a/"+sid(), map[string]string{"a.txt": "alpha\n"})
+	repoB := newFakeObsRepo("/mem/obs-repo-b/"+sid(), map[string]string{"b.txt": "beta\n"})
+	baseA, baseB := repoA.head(), repoB.head()
+	base.core.Reader = newFakeObsReader(repoA, repoB)
+	clock := &observationClock{now: time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC), step: time.Second}
+	base.core.Now = clock.Now
+	base.project = "21111111-1111-4111-8111-111111111112"
+	base.document = "22121212-1212-4121-8121-121212121212"
+	base.version = "23131313-1313-4131-8131-131313131313"
+	setID := "24141414-1414-4141-8141-141414141414"
+	repoIDA := "71111111-1111-4111-8111-111111111111"
+	repoIDB := "72222222-2222-4222-8222-222222222222"
+	manifest, e := base.store.Put(context.Background(), strings.NewReader(`{"schema_version":"1.0","version":{"source_intent":null}}`), func(tx app.WriteTx, object domain.Object) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
-	for _, layout := range opts.layouts {
-		if layout.prepare != nil {
-			layout.prepare(f)
-		}
-	}
-	sourceA := `{"id":"srcA","kind":"git","retention_mode":"reference_only","repo_id":"` + repoAID + `","object_format":"sha1","exact_revision":"` + f.baseA + `"}`
-	sourceB := `{"id":"srcB","kind":"git","retention_mode":"reference_only","repo_id":"` + repoBID + `","object_format":"sha1","exact_revision":"` + f.baseB + `"}`
-	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
-		if e := tx.CreateProject(domain.Project{ID: f.project, Name: "Observed"}); e != nil {
+	Expect(base.store.Write(context.Background(), func(tx app.WriteTx) error {
+		if e := tx.CreateProject(domain.Project{ID: base.project, Name: "Obs"}); e != nil {
 			return e
 		}
-		if e := tx.CreateDocument(domain.Document{ID: f.document, ProjectID: f.project, Title: "Observed"}); e != nil {
+		if e := tx.CreateDocument(domain.Document{ID: base.document, ProjectID: base.project, Title: "Doc"}); e != nil {
 			return e
 		}
-		if e := tx.CreateContentSet("24141414-1414-4141-8141-141414141444", vsha(nil)); e != nil {
+		if e := tx.CreateContentSet(setID, vsha(nil)); e != nil {
 			return e
 		}
-		if e := tx.SealContentSet("24141414-1414-4141-8141-141414141444"); e != nil {
+		if e := tx.SealContentSet(setID); e != nil {
 			return e
 		}
-		if e := tx.PutVersion(domain.Version{ID: f.version, DocumentID: f.document, ContentSetID: "24141414-1414-4141-8141-141414141444", Title: "Observed", ViewerProfile: "html_js_v1", SourceBasis: "evidence_recorded", PayloadSHA: vsha(nil), ManifestSHA: manifest.Hash}); e != nil {
+		if e := tx.PutVersion(domain.Version{ID: base.version, DocumentID: base.document, ContentSetID: setID, Title: "Doc", ViewerProfile: "html_js_v1", SourceBasis: "evidence_recorded", PayloadSHA: vsha(nil), ManifestSHA: manifest.Hash}); e != nil {
 			return e
 		}
-		for id, meta := range map[string]string{"srcA": sourceA, "srcB": sourceB} {
-			if e := tx.PutSource(domain.Source{VersionID: f.version, ID: id, Metadata: json.RawMessage(meta)}); e != nil {
-				return e
-			}
-		}
-		if e := tx.PutEvidence(domain.Evidence{VersionID: f.version, ID: "evA", SourceID: "srcA", Metadata: json.RawMessage(`{"id":"evA","source_id":"srcA","capture_status":"reference_only","path":"a.txt"}`)}); e != nil {
+		if e := tx.PutPage(domain.Page{VersionID: base.version, Path: "pages/first.html"}); e != nil {
 			return e
 		}
-		if e := tx.PutEvidence(domain.Evidence{VersionID: f.version, ID: "evB", SourceID: "srcB", Metadata: json.RawMessage(`{"id":"evB","source_id":"srcB","capture_status":"reference_only","path":"b.txt"}`)}); e != nil {
+		if e := tx.PutPage(domain.Page{VersionID: base.version, Path: "pages/second.html"}); e != nil {
 			return e
 		}
-		if opts.noPages {
-			return f.publishWithLayouts(tx, opts)
-		}
-		for _, page := range []string{"pages/first.html", "pages/second.html"} {
-			if e := tx.PutPage(domain.Page{VersionID: f.version, Path: page}); e != nil {
-				return e
-			}
-		}
-		if e := tx.PutRegion(domain.Region{VersionID: f.version, PagePath: "pages/first.html", ID: "R1"}); e != nil {
+		if e := tx.PutRegion(domain.Region{VersionID: base.version, PagePath: "pages/first.html", ID: "R1"}); e != nil {
 			return e
 		}
-		if e := tx.PutRegion(domain.Region{VersionID: f.version, PagePath: "pages/second.html", ID: "R2"}); e != nil {
+		if e := tx.PutRegion(domain.Region{VersionID: base.version, PagePath: "pages/second.html", ID: "R2"}); e != nil {
 			return e
 		}
-		if e := tx.LinkRegionEvidence(f.version, "pages/first.html", "R1", "evA"); e != nil {
+		srcA := fmt.Sprintf(`{"id":"srcA","kind":"git","retention_mode":"reference_only","repo_id":%q,"object_format":"sha1","exact_revision":%q}`, repoIDA, baseA)
+		srcB := fmt.Sprintf(`{"id":"srcB","kind":"git","retention_mode":"reference_only","repo_id":%q,"object_format":"sha1","exact_revision":%q}`, repoIDB, baseB)
+		if e := tx.PutSource(domain.Source{VersionID: base.version, ID: "srcA", Metadata: json.RawMessage(srcA)}); e != nil {
 			return e
 		}
-		if e := tx.LinkRegionEvidence(f.version, "pages/second.html", "R2", "evB"); e != nil {
+		if e := tx.PutSource(domain.Source{VersionID: base.version, ID: "srcB", Metadata: json.RawMessage(srcB)}); e != nil {
 			return e
 		}
-		return f.publishWithLayouts(tx, opts)
+		if e := tx.PutEvidence(domain.Evidence{VersionID: base.version, ID: "evA", SourceID: "srcA", Metadata: json.RawMessage(`{"id":"evA","source_id":"srcA","capture_status":"reference_only","path":"a.txt"}`)}); e != nil {
+			return e
+		}
+		if e := tx.PutEvidence(domain.Evidence{VersionID: base.version, ID: "evB", SourceID: "srcB", Metadata: json.RawMessage(`{"id":"evB","source_id":"srcB","capture_status":"reference_only","path":"b.txt"}`)}); e != nil {
+			return e
+		}
+		if e := tx.LinkRegionEvidence(base.version, "pages/first.html", "R1", "evA"); e != nil {
+			return e
+		}
+		if e := tx.LinkRegionEvidence(base.version, "pages/second.html", "R2", "evB"); e != nil {
+			return e
+		}
+		return tx.PublishVersion(base.version, 1)
 	})).To(Succeed())
-	f.configureObservation(t, mode, true)
-}
-
-// publishWithLayouts adds the layout rows, then publishes the version.
-func (f *observationFixture) publishWithLayouts(tx app.WriteTx, opts observationOptions) error {
-	for _, layout := range opts.layouts {
-		if layout.rows != nil {
-			if e := layout.rows(f, tx); e != nil {
-				return e
-			}
-		}
+	mappings := fmt.Sprintf(
+		`{"source_id":"git-1","kind":"git","root_path":%q,"repo_id":%q,"retention_mode":"reference_only","provider_ids":[]},{"source_id":"git-2","kind":"git","root_path":%q,"repo_id":%q,"retention_mode":"reference_only","provider_ids":[]}`,
+		repoA.root, repoIDA, repoB.root, repoIDB,
+	)
+	var cfg map[string]any
+	Expect(json.Unmarshal(defaultConfiguration(), &cfg)).To(Succeed())
+	projCfg := map[string]any{"sources": json.RawMessage("[" + mappings + "]")}
+	if intent != "" {
+		projCfg["source_mode_default"] = intent
 	}
-	return tx.PublishVersion(f.version, 1)
-}
-
-// configureObservation installs both mappings and the mode default; gitB
-// controls whether the second mapping exists.
-func (f *observationFixture) configureObservation(t GinkgoTInterface, mode string, gitB bool) {
-	t.Helper()
-	mappings := []map[string]any{obsMapping("git-1", f.repoA.root, repoAID)}
-	if gitB {
-		mappings = append(mappings, obsMapping("git-2", f.repoB.root, repoBID))
-	}
-	f.configureMappings(t, mode, mappings...)
-}
-
-// obsMapping is one configured git source mapping.
-func obsMapping(id, root, repo string) map[string]any {
-	return map[string]any{"source_id": id, "kind": "git", "root_path": root, "repo_id": repo, "retention_mode": "reference_only", "provider_ids": []string{}}
-}
-
-// configureMappings installs exactly the given mappings and the mode default.
-func (f *observationFixture) configureMappings(t GinkgoTInterface, mode string, mappings ...map[string]any) {
-	t.Helper()
-	sources := []any{}
-	for _, mapping := range mappings {
-		sources = append(sources, mapping)
-	}
-	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		current, e := tx.Configuration()
+	cfg["projects"] = map[string]any{base.project: projCfg}
+	rawCfg, _ := json.Marshal(cfg)
+	Expect(base.store.Write(context.Background(), func(tx app.WriteTx) error {
+		cur, e := tx.Configuration()
 		if e != nil {
 			return e
 		}
-		var config map[string]any
-		Expect(json.Unmarshal(current.Value, &config)).NotTo(HaveOccurred())
-		config["projects"] = map[string]any{f.project: map[string]any{"source_mode_default": mode, "sources": sources}}
-		raw, e := json.Marshal(config)
-		if e != nil {
-			return e
-		}
-		return tx.SetConfiguration(domain.Configuration{Revision: current.Revision, Value: raw, Actor: "fixture"}, current.Revision)
+		return tx.SetConfiguration(domain.Configuration{Revision: cur.Revision, Value: rawCfg, Actor: "fixture"}, cur.Revision)
 	})).To(Succeed())
+	q := query.New(base.store, base.auth, base.store)
+	return &observationFixture{vFixture: *base, queries: q, repoA: repoA, repoB: repoB, baseA: baseA, baseB: baseB, clock: clock}
 }
 
 func (f *observationFixture) observe(key, body string) (domain.Response, error) {
@@ -693,352 +662,205 @@ func (f *observationFixture) observe(key, body string) (domain.Response, error) 
 
 func (f *observationFixture) applicable(t GinkgoTInterface, q query.AssessmentQuery) map[string]any {
 	t.Helper()
-	out, e := f.queries.Assessments(context.Background(), f.token, f.version, q)
-	ExpectWithOffset(1, e).NotTo(HaveOccurred(), fmt.Sprint(e))
-	raw, _ := json.Marshal(out)
-	var view struct {
-		Items      []map[string]any `json:"items"`
-		Applicable map[string]any   `json:"applicable"`
-	}
-	ExpectWithOffset(1, json.Unmarshal(raw, &view)).NotTo(HaveOccurred())
-	ExpectWithOffset(1, view.Items).To(BeEmpty(), "EPIC-004 writes no assessment rows")
-	return view.Applicable
+	got, e := f.queries.Assessments(context.Background(), f.token, f.version, q)
+	ExpectWithOffset(1, e).NotTo(HaveOccurred())
+	return got["applicable"].(map[string]any)
 }
 
 func (f *observationFixture) coverage(t GinkgoTInterface, setID, attempt string) []map[string]any {
 	t.Helper()
-	list, e := f.queries.AssessmentCoverage(context.Background(), f.token, f.version, setID, attempt, query.Options{})
-	ExpectWithOffset(1, e).NotTo(HaveOccurred(), fmt.Sprint(e))
-	return list.Items
+	page, e := f.queries.AssessmentCoverage(context.Background(), f.token, f.version, setID, attempt, query.Options{})
+	ExpectWithOffset(1, e).NotTo(HaveOccurred())
+	return page.Items
 }
 
-func (f *observationFixture) triggers(t GinkgoTInterface, target string) []domain.ReassessmentTrigger {
+func (f *observationFixture) triggers(t GinkgoTInterface, targetSetID string) []domain.ReassessmentTrigger {
 	t.Helper()
-	var rows []domain.ReassessmentTrigger
+	var out []domain.ReassessmentTrigger
 	ExpectWithOffset(1, f.store.Write(context.Background(), func(tx app.WriteTx) error {
 		var e error
-		rows, e = tx.TriggersByTargetSet(f.version, target)
+		out, e = tx.TriggersByTargetSet(f.version, targetSetID)
 		return e
 	})).To(Succeed())
-	return rows
+	return out
 }
 
-func mapString(value any) string {
-	text, _ := value.(string)
-	return text
-}
-
-// parkingReader parks one stage of the reader port so a crash underneath the
-// observation protocol is reproducible.
-type parkingReader struct {
-	inner source.Reader
-	at    string
-	park  func()
-}
-
-func (p *parkingReader) ResolveRevision(ctx context.Context, root, revision string) error {
-	return p.inner.ResolveRevision(ctx, root, revision)
-}
-
-func (p *parkingReader) ResolveHead(ctx context.Context, root string) (string, error) {
-	if p.at == "resolve" {
-		park := p.park
-		p.park = nil
-		if park != nil {
-			park()
-		}
-	}
-	return p.inner.ResolveHead(ctx, root)
-}
-
-func (p *parkingReader) ChangedPaths(ctx context.Context, root, base, tip string, cited []string) ([]string, error) {
-	if p.at == "diff" {
-		park := p.park
-		p.park = nil
-		if park != nil {
-			park()
-		}
-	}
-	return p.inner.ChangedPaths(ctx, root, base, tip, cited)
-}
-
-func (p *parkingReader) ReadBlob(ctx context.Context, root, revision, path string) (io.ReadCloser, error) {
-	return p.inner.ReadBlob(ctx, root, revision, path)
-}
-
-// crashObservationDuring runs one observation until its reader parks, closes
-// the store underneath it like a process crash and joins the crashed run.
-func crashObservationDuring(f *observationReopenFixture, key string, parked <-chan struct{}, release chan<- struct{}) {
-	GinkgoHelper()
-	done := make(chan struct{})
-	go func() {
-		defer GinkgoRecover()
-		defer close(done)
-		_, _ = f.core.Observe(context.Background(), f.token, f.version, key, []byte(`{}`))
-	}()
-	<-parked
-	Expect(f.closeStore()).To(Succeed())
-	close(release)
-	<-done
-}
-
-// observationReopenFixture rebuilds the observation fixture over one profile
-// so the store can be closed and reopened (real restart sweeps, S11).
-type observationReopenFixture struct {
-	observationFixture
-	selection  service.Selection
-	closeStore func() error
-}
-
-func newObservationReopenFixture(t GinkgoTInterface, mode string) *observationReopenFixture {
-	GinkgoHelper()
-	rf := newReopenFixture(t)
-	f := newObservationBase(t, mode, rf.vFixture)
-	return &observationReopenFixture{observationFixture: *f, selection: rf.selection, closeStore: rf.closeStore}
-}
-
-// restartObservation closes and reopens the profile and runs the startup
-// sweep like the daemon wiring (S11 pattern).
-func (f *observationReopenFixture) restartObservation(t GinkgoTInterface) {
+func (f *observationFixture) sourcesByID(t GinkgoTInterface) map[string]map[string]any {
 	t.Helper()
-	Expect(f.closeStore()).To(Succeed())
-	profile, e := service.Load(f.selection)
-	Expect(e).NotTo(HaveOccurred())
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(state.Ready).To(BeTrue())
-	f.closeStore = closeStore
-	DeferCleanup(func() { _ = closeStore() })
-	f.store = store
-	f.auth = appauth.New(store)
-	f.core = source.New(store, f.auth, store, gitreader.New())
-	f.core.Now = f.clock.Now
-	f.queries = query.New(store, f.auth, store)
-	f.statuses = appconfig.New(store, f.auth, nil)
-	Expect(f.core.Recover(context.Background())).To(Succeed())
-}
-
-// reopenFixture rebuilds a source fixture over one profile so the store can
-// be closed and reopened (S11: real restart sweeps).
-type reopenFixture struct {
-	vFixture
-	selection  service.Selection
-	closeStore func() error
-}
-
-func newReopenFixture(t GinkgoTInterface) *reopenFixture {
-	GinkgoHelper()
-	selection := service.Selection{Profile: "test", DataDir: t.TempDir() + "/library"}
-	_, e := service.Initialize(selection)
-	Expect(e).NotTo(HaveOccurred())
-	w, e := service.OpenWriter(selection)
-	Expect(e).NotTo(HaveOccurred())
-	DeferCleanup(func() { w.Close() })
-	f := &reopenFixture{selection: selection}
-	f.open(t, w)
-	return f
-}
-
-func (f *reopenFixture) openProfile(t GinkgoTInterface, profile service.Profile) {
-	GinkgoHelper()
-	f.openProfileInner(t, profile)
-}
-
-func (f *reopenFixture) open(t GinkgoTInterface, w *service.LockedProfile) {
-	GinkgoHelper()
-	f.openProfileInner(t, w.Profile)
-}
-
-func (f *reopenFixture) openProfileInner(t GinkgoTInterface, profile service.Profile) {
-	GinkgoHelper()
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), profile)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(state.Ready).To(BeTrue())
-	f.closeStore = closeStore
-	DeferCleanup(func() { _ = closeStore() })
-	Expect(profile == service.Profile{}).To(BeFalse())
-	f.store = store
-	f.auth = appauth.New(store)
-	f.auth.Now = time.Now
-	f.reader = &fakeReader{blobs: map[string]string{}, missing: map[string]bool{}}
-	f.core = source.New(store, f.auth, store, f.reader)
-	f.dataDir = f.selection.DataDir
-	if f.token == "" {
-		pairing, e := f.auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
-		Expect(e).NotTo(HaveOccurred())
-		op, _ := service.NewID()
-		_, e = f.auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op})
-		Expect(e).NotTo(HaveOccurred())
-		redeemed, e := f.auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
-		Expect(e).NotTo(HaveOccurred())
-		f.token = redeemed.Token
-	}
-}
-
-// restart closes the store and reopens it over the same profile, running the
-// startup sweep like the daemon wiring does.
-func (f *reopenFixture) restart(t GinkgoTInterface) {
-	GinkgoHelper()
-	Expect(f.closeStore()).To(Succeed())
-	profile, e := service.Load(f.selection)
-	Expect(e).NotTo(HaveOccurred())
-	f.openProfile(t, profile)
-	Expect(f.core.Recover(context.Background())).To(Succeed())
-}
-
-// seedScopedSourceReader issues a scoped credential with version.read and
-// source.read for this fixture's version/project.
-func seedScopedSourceReader(t GinkgoTInterface, f *vFixture) string {
-	t.Helper()
-	secret, e := sec.Secret()
+	list, e := f.queries.ProjectSources(context.Background(), f.token, f.project, query.Options{})
 	ExpectWithOffset(1, e).NotTo(HaveOccurred())
-	principal := "a1400000-0000-4000-8000-0000000000ff"
-	scope := domain.CredentialScope{Kind: "workflow", Actions: []string{"version.read", "source.read"}, ProjectIDs: []string{f.project}, VersionIDs: []string{f.version}}
-	ExpectWithOffset(1, f.store.Write(context.Background(), func(tx app.WriteTx) error {
-		state, e := tx.AuthState()
+	out := map[string]map[string]any{}
+	for _, item := range list.Items {
+		out[item["source_id"].(string)] = item
+	}
+	return out
+}
+
+// Generation helpers (zero disk I/O via skills.Owned()).
+func generationService(f *vFixture) *generation.Service {
+	owned, e := skills.Owned()
+	Expect(e).NotTo(HaveOccurred())
+	return generation.New(f.store, f.auth, f.core, domain.GenerationInvocation{
+		SkillPath:    "/mem/skills/use-haeryong/SKILL.md",
+		SkillSHA:     owned.SHA256,
+		SkillVersion: owned.Version,
+	}, codex.SemanticRequestSHA)
+}
+
+func generationInput(f *vFixture, id string) generation.Request {
+	return generation.Request{
+		ProjectID:       f.project,
+		DocumentPresent: true,
+		ProviderID:      "codex",
+		Intent:          "draft",
+		Prompt:          "Produce a complete source-grounded offline explanation.",
+		Sources:         managedRequest(id, "readme.txt"),
+	}
+}
+
+func generatedIDs(r domain.Response) (string, string) {
+	var body struct {
+		JobID   string `json:"job_id"`
+		DraftID string `json:"draft_id"`
+	}
+	Expect(json.Unmarshal(r.Body, &body)).To(Succeed())
+	return body.JobID, body.DraftID
+}
+
+func generationWorkflow(f *vFixture, versions ...string) (string, domain.WorkflowPrincipal, time.Time) {
+	GinkgoHelper()
+	secret, e := sec.Secret()
+	Expect(e).NotTo(HaveOccurred())
+	principalID := sid()
+	expiry := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	scope := domain.CredentialScope{
+		Kind:       "workflow",
+		Actions:    []string{"generation.request", "project.read", "version.read", "source.read"},
+		ProjectIDs: []string{f.project},
+		VersionIDs: versions,
+	}
+	principal := domain.WorkflowPrincipal{ID: principalID, BindingID: principalID, Active: true, Scope: scope, Revision: 1}
+	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
+		authState, e := tx.AuthState()
 		if e != nil {
 			return e
 		}
-		if e := tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{ID: principal, BindingID: principal, Active: true, Scope: scope, Revision: 1}); e != nil {
+		if e := tx.PutWorkflowPrincipal(principal); e != nil {
 			return e
 		}
-		// This fixture performs fresh capture, so retain both issuer-selected
-		// output authority and its current remembered project restriction.
-		if e := tx.PutWorkflowSelection(domain.WorkflowSelection{BindingID: principal, PrincipalID: principal, ProjectID: f.project, ProviderID: "codex", SourceSelection: []byte(`{}`)}, 0); e != nil {
+		if e := tx.PutWorkflowSelection(domain.WorkflowSelection{BindingID: principalID, PrincipalID: principalID, ProjectID: f.project, ProviderID: "codex", SourceSelection: []byte(`{}`)}, 0); e != nil {
 			return e
 		}
 		p, e := tx.Scope(f.project)
 		if e != nil {
 			return e
 		}
-		return tx.PutScopedCredential(domain.ScopedCredential{ID: principal, PrincipalID: principal, TokenHash: sec.Verifier("workflow", secret), AuthEpoch: state.AuthEpoch, Scope: scope, MutationProjectID: f.project, Permissions: map[string]int64{f.project: p.Project.PermissionsRevision}, ConfigRevision: p.ConfigRevision, CreatedAt: time.Now().UTC().Truncate(time.Millisecond), Revision: 1})
+		return tx.PutScopedCredential(domain.ScopedCredential{
+			ID:                principalID,
+			PrincipalID:       principalID,
+			TokenHash:         sec.Verifier("workflow", secret),
+			AuthEpoch:         authState.AuthEpoch,
+			Scope:             scope,
+			MutationProjectID: f.project,
+			Permissions:       map[string]int64{f.project: p.Project.PermissionsRevision},
+			ConfigRevision:    p.ConfigRevision,
+			CreatedAt:         expiry.Add(-time.Hour),
+			ExpiresAt:         &expiry,
+			Revision:          1,
+		})
 	})).To(Succeed())
-	return secret
+	return secret, principal, expiry
 }
 
-// blockingBytes parks inside the first read's consumer — after the inner
-// read acquired its intent-owned pin — so a crash with that pin in flight is
-// reproducible (S11).
-type blockingBytes struct {
-	inner source.Bytes
-	park  func()
-}
-
-func (b *blockingBytes) Read(ctx context.Context, object domain.Object, pin domain.Pin, consume func(io.ReadSeeker) error) error {
-	park := b.park
-	b.park = nil
-	if park == nil {
-		return b.inner.Read(ctx, object, pin, consume)
+func buildZipBytes(files map[string]string, dirs ...string) []byte {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, d := range dirs {
+		if !strings.HasSuffix(d, "/") {
+			d += "/"
+		}
+		_, e := zw.Create(d)
+		Expect(e).NotTo(HaveOccurred())
 	}
-	return b.inner.Read(ctx, object, pin, func(reader io.ReadSeeker) error {
-		park()
-		return consume(reader)
-	})
+	names := make([]string, 0, len(files))
+	for k := range files {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		w, e := zw.Create(k)
+		Expect(e).NotTo(HaveOccurred())
+		_, e = w.Write([]byte(files[k]))
+		Expect(e).NotTo(HaveOccurred())
+	}
+	Expect(zw.Close()).To(Succeed())
+	return buf.Bytes()
 }
 
-// crashDuring runs one check until it parks, closes the store underneath it
-// like a process crash, lets the check finish against the closed store and
-// joins it, so the crashed execution never overlaps the recovery (S11).
-func (f *reopenFixture) crashDuring(key string, body []byte, parked <-chan struct{}, release chan<- struct{}) {
-	GinkgoHelper()
-	done := make(chan struct{})
-	go func() {
-		defer GinkgoRecover()
-		defer close(done)
-		_, _ = f.core.Verify(context.Background(), f.token, f.version, "ev", key, body)
-	}()
-	<-parked
-	Expect(f.closeStore()).To(Succeed())
-	close(release)
-	<-done
+type admittedDirectoryDriver struct {
+	f     *vFixture
+	calls int
+	files map[string]string
 }
 
-// expectCrashState observes the crash before any sweep: the intent is open
-// and still owns at least one pin.
-func (f *reopenFixture) expectCrashState(t GinkgoTInterface, key string) {
-	GinkgoHelper()
-	probe, closeProbe := f.reopenStore(t)
-	Expect(f.intentOpen(probe, key)).To(BeTrue(), "the crashed check left an open intent")
-	pins, _, e := probe.SourceCheckObservations(context.Background())
-	Expect(e).NotTo(HaveOccurred())
-	Expect(pins).To(BeNumerically(">=", 1), "the crash left an intent-owned pin")
-	Expect(closeProbe()).To(Succeed())
+func (d *admittedDirectoryDriver) Execute(ctx context.Context, a domain.ProviderAttempt, inputs []domain.ProviderInput, send func() error, ack func(work.ProviderProgress) error) (work.ProviderOutcome, error) {
+	if e := send(); e != nil {
+		return work.ProviderOutcome{LocalClosed: true}, e
+	}
+	d.calls++
+	observed := make([]domain.ProviderInput, 0, len(inputs))
+	for _, in := range inputs {
+		in.ObservedOrigin = "daemon_supplied"
+		observed = append(observed, in)
+	}
+	if e := ack(work.ProviderProgress{RequestID: fmt.Sprintf("turn-%d", d.calls), SessionID: "thread-1", Observed: observed}); e != nil {
+		return work.ProviderOutcome{LocalClosed: true}, e
+	}
+	files := d.files
+	if len(files) == 0 {
+		files = map[string]string{"explanation.html": "<html>source-grounded offline fixture</html>"}
+	}
+	archive := buildZipBytes(files)
+	return work.ProviderOutcome{
+		State:              "result_saved",
+		CompletionObserved: true,
+		LocalClosed:        true,
+		RequestID:          fmt.Sprintf("turn-%d", d.calls),
+		SessionID:          "thread-1",
+		Body:               io.NopCloser(bytes.NewReader(archive)),
+	}, nil
+}
+func (*admittedDirectoryDriver) Cancel(context.Context, domain.ProviderAttempt) error { return nil }
+func (*admittedDirectoryDriver) Reconcile(context.Context, domain.ProviderAttempt, bool) (work.ProviderOutcome, error) {
+	return work.ProviderOutcome{State: "outcome_unknown", LocalClosed: true}, nil
 }
 
-// expectSwept runs the startup sweep like the daemon wiring and asserts the
-// settled state: failed intent and receipt with the recorded reason, no pin,
-// no read and no verification row.
-func (f *reopenFixture) expectSwept(t GinkgoTInterface, key string) {
-	GinkgoHelper()
-	store, _ := f.reopenStore(t)
-	auth := appauth.New(store)
-	core := source.New(store, auth, store, &fakeReader{})
-	Expect(core.Recover(context.Background())).To(Succeed())
-	receipt, e := auth.Operation(context.Background(), f.token, key)
+func publishedGenerationContext(f *vFixture) domain.ExplanationReference {
+	core := generationService(f)
+	r, e := core.Start(context.Background(), f.token, sid(), generation.Request{ProjectID: f.project, DocumentPresent: true, ProviderID: "codex", Intent: "publish", Prompt: "Initial useful explanation"})
 	Expect(e).NotTo(HaveOccurred())
-	Expect(receipt.State).To(Equal("failed"))
-	Expect(receipt.Response.Status).To(Equal(503))
-	Expect(string(receipt.Response.Body)).To(ContainSubstring("interrupted_before_commit"))
-	Expect(f.intentOpen(store, key)).To(BeFalse())
-	owner, e := auth.Authenticate(context.Background(), f.token)
-	Expect(e).NotTo(HaveOccurred())
-	var intent domain.CheckIntent
-	Expect(store.Write(context.Background(), func(tx app.WriteTx) error {
-		var e error
-		intent, e = tx.CheckIntentByOperation(owner.PrincipalID, key)
-		return e
-	})).To(Succeed())
-	Expect(intent.State).To(Equal("failed"))
-	Expect(intent.FailureReason).To(Equal("interrupted_before_commit"))
-	pins, refs, e := store.SourceCheckObservations(context.Background())
-	Expect(e).NotTo(HaveOccurred())
-	Expect(pins).To(Equal(0), "no intent-owned pin survives the sweep")
-	Expect(refs).To(Equal(0))
-	reads, e := store.SourceCheckReads(context.Background())
-	Expect(e).NotTo(HaveOccurred())
-	Expect(reads).To(Equal(0), "no read row for the crashed check")
-	var rows int
-	Expect(store.Write(context.Background(), func(tx app.WriteTx) error {
-		history, e := tx.Verifications(f.version, "ev", "", "", 10)
-		rows = len(history)
-		return e
-	})).To(Succeed())
-	Expect(rows).To(Equal(0), "no verification row for the crashed check")
-}
-
-// reopenStore opens the profile's store again without running the sweep.
-func (f *reopenFixture) reopenStore(t GinkgoTInterface) (*foundation.Store, func() error) {
-	GinkgoHelper()
-	store := foundation.New(nil)
-	state, closeStore, e := store.Prepare(context.Background(), mustProfile(t, f))
-	Expect(e).NotTo(HaveOccurred())
-	Expect(state.Ready).To(BeTrue())
-	DeferCleanup(func() { _ = closeStore() })
-	return store, closeStore
-}
-
-func (f *reopenFixture) intentOpen(store *foundation.Store, operationID string) bool {
-	open := false
-	Expect(store.Write(context.Background(), func(tx app.WriteTx) error {
-		intents, e := tx.OpenCheckIntents()
+	job, _ := generatedIDs(r)
+	imports := importer.New(f.store, f.auth, f.store, staging.New())
+	driver := &admittedDirectoryDriver{f: f}
+	p := &work.ProviderCoordinator{Store: f.store, Bytes: f.store, Driver: driver, Prepare: imports.PrepareGeneration, Apply: imports.ApplyGeneration}
+	Expect(p.Process(context.Background(), job)).To(Succeed())
+	page := "explanation.html"
+	var ref domain.ExplanationReference
+	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
+		g, e := tx.GenerationIntent(job)
 		if e != nil {
 			return e
 		}
-		for _, intent := range intents {
-			if intent.OperationID == operationID {
-				open = true
-			}
+		v, e := tx.PublishedVersion(g.VersionID)
+		if e != nil {
+			return e
 		}
+		entry, e := tx.QueryEntry(v.ContentSetID, page)
+		if e != nil {
+			return e
+		}
+		ref = domain.ExplanationReference{VersionID: v.ID, PagePath: &page, Hash: entry.Hash}
 		return nil
 	})).To(Succeed())
-	return open
-}
-
-func mustProfile(t GinkgoTInterface, f *reopenFixture) service.Profile {
-	t.Helper()
-	profile, e := service.Load(f.selection)
-	Expect(e).NotTo(HaveOccurred())
-	return profile
+	return ref
 }

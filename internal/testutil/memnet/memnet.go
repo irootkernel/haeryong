@@ -31,10 +31,13 @@ type handlerRoundTripper struct {
 
 func (rt *handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	origBody := req.Body
+	var closeBodyOnce sync.Once
 	closeOrigBody := func() {
-		if origBody != nil {
-			_ = origBody.Close()
-		}
+		closeBodyOnce.Do(func() {
+			if origBody != nil {
+				_ = origBody.Close()
+			}
+		})
 	}
 	if rt.handler == nil {
 		closeOrigBody()
@@ -76,6 +79,7 @@ func (rt *handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	}
 
 	stopCancel := context.AfterFunc(parentCtx, func() {
+		closeOrigBody()
 		rw.abort(parentCtx.Err())
 	})
 
@@ -97,6 +101,7 @@ func (rt *handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	case <-rw.ready:
 	case <-parentCtx.Done():
 		cancel()
+		closeOrigBody()
 		rw.abort(parentCtx.Err())
 		<-done
 		return nil, parentCtx.Err()
@@ -140,10 +145,11 @@ func (rt *handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, err
 	if streaming {
 		res.ContentLength = parseContentLength(headers, -1)
 		res.Body = &streamingResponseBody{
-			pr:        pr,
-			parentCtx: parentCtx,
-			cancel:    cancel,
-			done:      done,
+			pr:            pr,
+			parentCtx:     parentCtx,
+			cancel:        cancel,
+			closeOrigBody: closeOrigBody,
+			done:          done,
 		}
 		return res, nil
 	}
@@ -339,11 +345,12 @@ func (w *hybridResponseWriter) abort(err error) {
 }
 
 type streamingResponseBody struct {
-	pr        *io.PipeReader
-	parentCtx context.Context
-	cancel    context.CancelFunc
-	done      <-chan struct{}
-	closeOnce sync.Once
+	pr            *io.PipeReader
+	parentCtx     context.Context
+	cancel        context.CancelFunc
+	closeOrigBody func()
+	done          <-chan struct{}
+	closeOnce     sync.Once
 }
 
 func (b *streamingResponseBody) Read(p []byte) (int, error) {
@@ -360,6 +367,9 @@ func (b *streamingResponseBody) Close() error {
 	var err error
 	b.closeOnce.Do(func() {
 		b.cancel()
+		if b.closeOrigBody != nil {
+			b.closeOrigBody()
+		}
 		err = b.pr.Close()
 		<-b.done
 	})
