@@ -25,13 +25,15 @@ const Version = "0.164.0"
 const DarwinARM64SHA = "d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf"
 
 type Driver struct {
-	Store     app.Store
-	Bytes     capturedBytes
-	Binary    string
-	BinarySHA string
-	Scratch   string
-	mu        sync.Mutex
-	active    map[string]activeTurn
+	Store      app.Store
+	Bytes      capturedBytes
+	Binary     string
+	BinarySHA  string
+	Scratch    string
+	Runner     ProcessRunner
+	ReadBinary func(path string) (io.ReadCloser, error)
+	mu         sync.Mutex
+	active     map[string]activeTurn
 }
 type activeTurn struct {
 	transport    *transport
@@ -49,17 +51,32 @@ func New(store app.Store, bytes capturedBytes, scratch string) *Driver {
 func (d *Driver) binary(ctx context.Context) (string, string, error) {
 	binary := d.Binary
 	if binary == "" {
+		if d.Runner != nil && d.ReadBinary != nil {
+			binary = "codex"
+		} else {
+			var e error
+			binary, e = exec.LookPath("codex")
+			if e != nil {
+				return "", "", errTransport
+			}
+		}
+	}
+	if d.ReadBinary == nil {
 		var e error
-		binary, e = exec.LookPath("codex")
+		binary, e = filepath.Abs(binary)
 		if e != nil {
 			return "", "", errTransport
 		}
 	}
-	binary, e := filepath.Abs(binary)
-	if e != nil {
-		return "", "", errTransport
+	var (
+		f io.ReadCloser
+		e error
+	)
+	if d.ReadBinary != nil {
+		f, e = d.ReadBinary(binary)
+	} else {
+		f, e = os.Open(binary)
 	}
-	f, e := os.Open(binary)
 	if e != nil {
 		return "", "", errTransport
 	}
@@ -72,14 +89,32 @@ func (d *Driver) binary(ctx context.Context) (string, string, error) {
 	if d.BinarySHA == "" || actual != d.BinarySHA {
 		return "", "", errVersion
 	}
-	command := exec.CommandContext(ctx, binary, "--version")
-	command.Env = subscriptionEnvironment()
-	command.Stderr = io.Discard
-	data, e := command.Output()
+	var data []byte
+	if d.Runner != nil {
+		data, e = d.Runner.Run(ctx, ProcessSpec{
+			Binary: binary,
+			Args:   []string{"--version"},
+			Env:    subscriptionEnvironment(),
+			Stderr: io.Discard,
+		})
+	} else {
+		command := exec.CommandContext(ctx, binary, "--version")
+		command.Env = subscriptionEnvironment()
+		command.Stderr = io.Discard
+		data, e = command.Output()
+	}
 	if e != nil || strings.TrimSpace(string(data)) != "codex-cli "+Version {
 		return "", "", errVersion
 	}
 	return binary, actual, nil
+}
+
+func (d *Driver) start(ctx context.Context, binary string) (*transport, error) {
+	return startPreparedWithRunner(ctx, binary, d.Runner, nil)
+}
+
+func (d *Driver) startPrepared(ctx context.Context, binary string, retain func(ownedNativeProcess) error) (*transport, error) {
+	return startPreparedWithRunner(ctx, binary, d.Runner, retain)
 }
 
 type Status = domain.ProviderStatus
@@ -253,7 +288,7 @@ func (d *Driver) Status(ctx context.Context, cwd string) (status Status) {
 		}
 		return status
 	}
-	t, e := start(probeCtx, binary)
+	t, e := d.start(probeCtx, binary)
 	if e != nil {
 		status.Reason = "initialize_failed"
 		if errors.Is(e, errCleanup) {
@@ -339,7 +374,7 @@ func (d *Driver) execute(ctx context.Context, setupTimeout time.Duration, a doma
 			return d.retainPreparation(a, "preparation-process-", fact)
 		}
 	}
-	t, e := startPrepared(setupCtx, binary, retainProcess)
+	t, e := d.startPrepared(setupCtx, binary, retainProcess)
 	if e != nil {
 		out.Reason = "initialize_failed"
 		out.LocalClosed = !errors.Is(e, errCleanup)
@@ -727,7 +762,7 @@ func (d *Driver) Reconcile(ctx context.Context, a domain.ProviderAttempt, output
 		return out, nil
 	}
 	out.LocalClosed = false
-	t, e := start(ctx, binary)
+	t, e := d.start(ctx, binary)
 	if e != nil {
 		out.LocalClosed = !errors.Is(e, errCleanup)
 		if errors.Is(e, errCleanup) {

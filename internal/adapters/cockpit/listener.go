@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -52,10 +53,28 @@ func privateDir(path string) error {
 
 type Listener struct {
 	*net.UnixListener
-	path    string
-	bound   inode
-	lock    *os.File
-	peerUID func(*net.UnixConn) (uint32, error)
+	custom          net.Listener
+	customPeerCheck func(net.Conn) error
+	closed          atomic.Bool
+	path            string
+	bound           inode
+	lock            *os.File
+	peerUID         func(*net.UnixConn) (uint32, error)
+}
+
+// NewListener wraps an arbitrary net.Listener (such as memnet.PipeListener)
+// as a cockpit Listener without touching OS sockets or lock files. When
+// peerCheck is non-nil, connections rejected by it are closed before Accept
+// returns.
+func NewListener(ln net.Listener, path string, peerCheck func(net.Conn) error) *Listener {
+	if path == "" && ln != nil && ln.Addr() != nil {
+		path = ln.Addr().String()
+	}
+	return &Listener{
+		custom:          ln,
+		customPeerCheck: peerCheck,
+		path:            path,
+	}
 }
 
 func Listen(ctx context.Context, profile string) (*Listener, error) {
@@ -179,6 +198,18 @@ func reclaim(ctx context.Context, path string, lock *os.File) error {
 }
 
 func (l *Listener) Accept() (net.Conn, error) {
+	if l.custom != nil {
+		for {
+			conn, err := l.custom.Accept()
+			if err != nil {
+				return nil, err
+			}
+			if l.customPeerCheck == nil || l.customPeerCheck(conn) == nil {
+				return conn, nil
+			}
+			_ = conn.Close()
+		}
+	}
 	for {
 		conn, err := l.AcceptUnix()
 		if err != nil {
@@ -191,11 +222,39 @@ func (l *Listener) Accept() (net.Conn, error) {
 	}
 }
 
+func (l *Listener) Close() error {
+	l.closed.Store(true)
+	if l.custom != nil {
+		return l.custom.Close()
+	}
+	if l.UnixListener != nil {
+		return l.UnixListener.Close()
+	}
+	return nil
+}
+
+func (l *Listener) Addr() net.Addr {
+	if l.custom != nil {
+		return l.custom.Addr()
+	}
+	if l.UnixListener != nil {
+		return l.UnixListener.Addr()
+	}
+	return nil
+}
+
 // Close stops accepts. Release the ownership lock separately after HTTP drain.
 func (l *Listener) closeOwned() error {
+	l.closed.Store(true)
+	if l.custom != nil {
+		if e := l.custom.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
+			return e
+		}
+		return nil
+	}
 	var err error
 	if l.UnixListener != nil {
-		if e := l.Close(); !errors.Is(e, net.ErrClosed) {
+		if e := l.UnixListener.Close(); !errors.Is(e, net.ErrClosed) {
 			err = e
 		}
 	}

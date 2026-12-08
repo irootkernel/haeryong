@@ -10,7 +10,7 @@ and canonical Epic/Task frontmatter remain authoritative. Follow the
 [execution protocol](../execution-protocol.md) and the
 [2026-12-05 owner amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
 
-EPIC-016 is `in_progress`, `TASK-016-01`, `TASK-016-02`, `TASK-016-03`, `TASK-016-04`, `TASK-016-05`, `TASK-016-06`, and `TASK-016-07` are `done` (accepted member deliveries), and `TASK-016-08` remains `planned`; no Epic gate has passed yet. All
+EPIC-016 is `in_progress`, `TASK-016-01` through `TASK-016-07` and `TASK-016-09` are `done` (accepted member deliveries), and `TASK-016-10`, `TASK-016-11`, `TASK-016-12`, and final gate `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
 accepted `EPIC-001` through `EPIC-014` historical records retain their original
 qualifications and remain unmodified. Execution rechecks committed `EPIC-014`
 (`93391df` / closeout `1f612e7`) at entry.
@@ -47,12 +47,12 @@ binding technical constraints:
 | H4 / M-e | Composable `app.Store`/`app.WriteTx` embedding fakes in `internal/application/storage/storagetest` (no monolithic 187-method fake DB). Relocate genuine real-DB/EXDEV/pin tests from `http/*` and `application/*` to `tests/integration/<domain>` (extracting private fixtures like `newHTTPFixture` without leaking production exports). Convert `cmd/haeryong/suite_test.go` to `SynchronizedBeforeSuite`/`SynchronizedAfterSuite`. |
 | H5 | Restrict `nomination.go` optimization strictly to byte-for-byte output-identical per-card caching + additive envelope math, verified with a test-local copy of the original algorithm (`stored`, `projected`, `prompt`, `CardPayloadDigest` exact equality) after `go test -cpuprofile`. |
 | M2 | Preserve `TESTING.md:169`: elapsed time is strictly informational and never an acceptance criterion. |
-| 2026-12-07 owner clarification | Master explicitly dropped the raw spec-count inequality `unit > integration > e2e` in favor of the **lowest-sufficient-layer** rule: cover invariants in `unit` first whenever provable without real DB/filesystem/network/process boundaries, in `integration` when adapter/wire/SQLite/filesystem/concurrency/crash contracts require it, and in `e2e` only for lean user happy paths and black-box-only invariants, preserving dedicated `integration`-specific and `e2e`-specific verification tests alongside `H4`, `B2`, permanent 3-tier guards, and zero silent coverage drops. |
+| 2026-12-08 owner amendment | Master banned all 6 external components (real SQLite DB, real `git` binaries, real OS subprocesses/binaries/signals, real disk FS/`TempDir`, real TCP/UDS sockets, real `time.Sleep`/`NewRealClock`) across BOTH `unit` and `integration` (mock/stub/fake only; `e2e` exclusively owns real external components), mandated pushing down to `unit` wherever possible, pushing down from `e2e` to `integration`/`unit` wherever possible, eliminating cross-layer purpose duplication, and enforcing all 6 bans permanently in `prepare` (`TASK-016-09`..`12`, followed by final gate `TASK-016-08`). |
 
 ## Ordered ownership and acceptance
 
 The dependency chain is `EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`.
-Within `EPIC-016`, execute `Task01 -> Task02 -> Task03 -> Task04 -> Task05 -> Task06 -> Task07 -> Task08`.
+Within `EPIC-016`, execute `Task01 -> Task02 -> Task03 -> Task04 -> Task05 -> Task06 -> Task07 -> Task09 -> Task10 -> Task11 -> Task12 -> Task08`.
 Each linked Task owns its complete original observable assertion set; this map adds no second acceptance engine.
 
 | Owner | Required outcome and canonical handoff | Original assertions |
@@ -64,8 +64,12 @@ Each linked Task owns its complete original observable assertion set; this map a
 | [Task05](../tasks/EPIC-016/TASK-016-05.md) | Rebalance `internal/application/{auth,origins,import,query,source}` into Fake-backed `unit`; split the 5 mixed files (`questions`, `references`, `ledger`, `lifecycle`, `review`); relocate genuine SQLite/concurrency/crash/JSON-ledger specs to `internal/adapters/sqlite` or `tests/integration/{application,origins,...}` retaining `Label("persistence")`; label the `3` unlabeled `freshness_test.go:444/:582` entries; deduplicate `sqlite`/`foundation`/`tests/integration/*`; recalibrate `3×` `test-unit` budget | T-016-05-01 through T-016-05-05 |
 | [Task06](../tasks/EPIC-016/TASK-016-06.md) | Atomic `persistence -> integration` fold across every leaf and `Describe`-level label; enable 3-tier structural guards preserving legacy `func Test`/`controlled_ui_launcher_test.go`; atomically update `Makefile`, `run_checks.py` (`3×` `integration` budget), `test_orchestration.py`, `.gaori/tester.yaml`, `TESTING.md`, `pytest.ini`, `AGENTS.md`, and add `docs/testing/epic-016-verification-profile.md` (vp-7, preserving vp-6) | T-016-06-01 through T-016-06-06 |
 | [Task07](../tasks/EPIC-016/TASK-016-07.md) | Slim `tests/e2e` to ~28–35 user happy-path and black-box-only cases keeping `-race` binary (verifying all propagated Section 7.1 & Section 9.4 prerequisites before deletion); two parallel canonical F12 E2Es preserving `TASK004`/`TASK005`/`populated()`/replay parity; retire wall-clock sleeps per 2026-12-05 amendment; grep-clean active normative docs for deleted/renamed E2E references | T-016-07-01 through T-016-07-05 |
+| [Task09](../tasks/EPIC-016/TASK-016-09.md) | Record 2026-12-08 amendment; build offline `internal/testutil/{sqlmock,memfs,fakeexec,memnet}` and thin zero-behavior-change DI seams across `sqlite`, `foundation`, `gitreader`, `ai/codex`, `cockpit`, `client`, `contentstore`, `content/staging` | T-016-09-01 through T-016-09-03 |
+| [Task10](../tasks/EPIC-016/TASK-016-10.md) | Eliminate all 6 external components from `tests/integration/*`; push single-unit logic to `unit`, keep multi-component internal wiring as pure in-memory `integration`, remove cross-layer duplicates | T-016-10-01 through T-016-10-03 |
+| [Task11](../tasks/EPIC-016/TASK-016-11.md) | Eliminate all 6 external components from `internal/adapters/*`, `internal/application/*`, and `cmd/haeryong` via `sqlmock`/`memfs`/`fakeexec`/`memnet`/`ResponseRecorder`/`FakeClock`, pushing single-unit logic to `unit` and removing duplicates | T-016-11-01 through T-016-11-03 |
+| [Task12](../tasks/EPIC-016/TASK-016-12.md) | Re-audit `tests/e2e` for lower-layer pushdown & zero purpose duplication; upgrade `prepare` permanent guards (`checklayers` + `run_checks.py`) to enforce all 6 external-component bans across both `unit` and `integration` | T-016-12-01 through T-016-12-03 |
 | [Task08](../tasks/EPIC-016/TASK-016-08.md) | Run full 4-stage race-enabled `make test` and `make test KEEP_GOING=1` (2× consecutive parallel stability); recalibrate final `3×` budgets in `run_checks.py` and `.gaori/tester.yaml`; publish `docs/testing/epic-016-test-pyramid-gate.md`; sync `TESTING.md`, `traceability.md`, `AGENTS.md`, `roadmap.md`, `EPIC-016.md`, `MANIFEST.md`; pass `validate_docs.py` and close `EPIC-016` | T-016-08-01 through T-016-08-05 |
-| [Epic exit](../epics/EPIC-016.md#exit-gate) | All 8 Tasks `done`, independent assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
+| [Epic exit](../epics/EPIC-016.md#exit-gate) | All 12 Tasks `done`, independent assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
 
 ## Baseline audit gaps propagated from TASK-016-01
 

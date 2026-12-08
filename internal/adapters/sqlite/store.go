@@ -100,6 +100,35 @@ func (m *contextMutex) Lock()   { _ = m.LockContext(context.Background()) }
 func (m *contextMutex) Unlock() { <-m.gate }
 
 func New(fault Fault) *Store { return &Store{fault: fault} }
+
+// StoreOption configures a Store constructed via NewFromDB.
+type StoreOption func(*Store)
+
+// WithFault installs a fault injection callback on the Store.
+func WithFault(fault Fault) StoreOption {
+	return func(s *Store) { s.fault = fault }
+}
+
+// WithClock installs a deterministic clock on the Store.
+func WithClock(clock domain.Clock) StoreOption {
+	return func(s *Store) { s.clock = clock }
+}
+
+// NewFromDB constructs a Store around an already-opened *sql.DB (e.g. a sqlmock
+// handle in unit tests) without opening modernc.org/sqlite or touching disk.
+func NewFromDB(db *sql.DB, profile service.Profile, opts ...StoreOption) *Store {
+	s := &Store{
+		db:      db,
+		profile: profile,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(s)
+		}
+	}
+	return s
+}
+
 func (s *Store) boundary(b Boundary) error {
 	if s.fault != nil {
 		return s.fault(b)

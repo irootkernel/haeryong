@@ -4,6 +4,7 @@ package foundation
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"path/filepath"
@@ -25,6 +26,24 @@ type Store struct {
 }
 
 func New(fault sqlite.Fault) *Store { return &Store{Store: sqlite.New(fault)} }
+
+// NewWithStores composes a foundation Store from pre-built sqlite and
+// contentstore adapters (e.g. sqlite.NewFromDB + contentstore.NewWithRoot)
+// without opening real SQLite or touching disk.
+func NewWithStores(db *sqlite.Store, objects *contentstore.Store) *Store {
+	return &Store{
+		Store:   db,
+		Objects: objects,
+	}
+}
+
+// NewFromDB constructs a foundation Store backed by an injected *sql.DB (e.g.
+// sqlmock) and contentstore.Store (e.g. memfs-backed contentstore.NewWithRoot)
+// without opening modernc.org/sqlite or touching disk.
+func NewFromDB(db *sql.DB, profile service.Profile, objects *contentstore.Store) *Store {
+	return NewWithStores(sqlite.NewFromDB(db, profile), objects)
+}
+
 func (s *Store) Prepare(ctx context.Context, p service.Profile) (service.StorageState, func() error, error) {
 	state, closeDB, err := s.Store.Prepare(ctx, p)
 	if err != nil {

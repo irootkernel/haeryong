@@ -101,7 +101,21 @@ func LoadCredential(path string) (Credential, error) {
 	}
 	return c, nil
 }
-func New(endpoint, profile string, c Credential) (*Client, error) {
+
+// Option configures a Client created by New.
+type Option func(*Client)
+
+// WithTransport sets the HTTP RoundTripper (e.g. memnet.HandlerRoundTripper)
+// while preserving Client's redirect-rejection policy.
+func WithTransport(rt http.RoundTripper) Option {
+	return func(c *Client) {
+		if rt != nil && c.http != nil {
+			c.http.Transport = rt
+		}
+	}
+}
+
+func New(endpoint, profile string, c Credential, opts ...Option) (*Client, error) {
 	origin, e := Origin(endpoint)
 	if e != nil {
 		return nil, e
@@ -110,7 +124,13 @@ func New(endpoint, profile string, c Credential) (*Client, error) {
 	if e != nil || origin != bound || c.Profile != profile || !sec.ValidSecret(c.Token) || c.LibraryID == "" {
 		return nil, fmt.Errorf("credential endpoint/profile/library binding mismatch")
 	}
-	return &Client{origin: origin, credential: c, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("API redirect rejected") }}}, nil
+	cl := &Client{origin: origin, credential: c, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("API redirect rejected") }}}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(cl)
+		}
+	}
+	return cl, nil
 }
 func (c *Client) Call(ctx context.Context, method, path, key string, body io.Reader, headers map[string]string) (*http.Response, error) {
 	if !strings.HasPrefix(path, "/api/v1/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "\r\n") {

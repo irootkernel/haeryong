@@ -672,3 +672,12 @@ Tasks and six-round independent plan-review resolutions.
 Registration is planning only: no member has started, no test, runner,
 dependency, or `TESTING.md` stage changes until the implementing Tasks deliver,
 and AI remains off by default.
+
+### Owner amendment (2026-12-08): zero external components in `unit` and `integration` with non-overlapping layers
+
+Amends items 1, 2, and 8 of the 2026-12-05 owner amendment for `EPIC-016` (`TASK-016-09` through `TASK-016-12`, followed by final gate `TASK-016-08`):
+
+1. **All 6 external components banned in both `unit` and `integration` (mock/stub/fake only; `e2e` exclusively owns real external components).** Neither `unit` nor `integration` may spin up or depend on any component outside Haeryong's in-process Go code: (1) real SQLite DB (`modernc.org/sqlite`, real `sqlite.Open`, `service.OpenWriter`), (2) real `git` binaries (`exec.Command("git", ...)`), (3) real OS subprocesses, compiled binaries, or OS process signals/locks (`exec.Command`, `startDaemon`, `testBinary`, `SIGKILL`/`SIGTERM`/`flock`), (4) real OS disk filesystem I/O (`TempDir`, `os.MkdirTemp`, real disk `foundation`/`contentstore`/`staging`), (5) real OS network sockets (`net.Listen("tcp"|"unix")`, `httptest.NewServer`), or (6) real wall-clock waits (`time.Sleep`, `NewRealClock`). Both `unit` and `integration` must substitute these strictly with offline in-memory mocks, stubs, and fakes (`internal/testutil/{sqlmock,memfs,fakeexec,memnet}`, `storagetest`, `httptest.ResponseRecorder`, `FakeClock`) through thin zero-behavior-change adapter DI seams. The prior 2026-12-05 real-DB/filesystem allowlist inside `integration` is superseded and revoked.
+2. **Lowest-sufficient-layer pushdown in both directions.** Push every single-unit invariant down into `unit`, and push every `e2e` assertion provable without real external components down into `integration` or `unit`.
+3. **Zero cross-layer purpose duplication.** Each test purpose belongs to exactly one layer (`unit` for isolated logical units, `integration` for pure in-memory multi-component wiring and contracts, `e2e` exclusively for real external-component invariants and lean user happy paths).
+4. **Permanent 6-component guard enforcement in `prepare`.** `tests/tools/checklayers` and `tests/run_checks.py` permanently enforce all 6 external-component bans across both `unit` and `integration` (`TASK-016-12`).

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"unicode/utf8"
@@ -12,11 +13,66 @@ import (
 	importer "haeryong.local/haeryong/internal/application/import"
 )
 
+// DirectoryFile is the minimal handle required by ArchiveDirectoryFS.
+type DirectoryFile interface {
+	io.ReadCloser
+	Stat() (fs.FileInfo, error)
+	ReadDir(n int) ([]fs.DirEntry, error)
+}
+
+// DirectoryRoot abstracts a confined directory tree opened for ArchiveDirectoryFS.
+type DirectoryRoot interface {
+	Open(name string) (DirectoryFile, error)
+	Stat(name string) (fs.FileInfo, error)
+	Lstat(name string) (fs.FileInfo, error)
+	Readlink(name string) (string, error)
+	Close() error
+}
+
+// DirectoryFS abstracts the filesystem operations used by ArchiveDirectory so
+// unit tests can archive an in-memory directory tree without touching disk.
+type DirectoryFS interface {
+	Lstat(name string) (fs.FileInfo, error)
+	OpenRoot(name string) (DirectoryRoot, error)
+	SameFile(fi1, fi2 fs.FileInfo) bool
+}
+
+type osDirectoryRoot struct {
+	root *os.Root
+}
+
+func (r osDirectoryRoot) Open(name string) (DirectoryFile, error) { return r.root.Open(name) }
+func (r osDirectoryRoot) Stat(name string) (fs.FileInfo, error)   { return r.root.Stat(name) }
+func (r osDirectoryRoot) Lstat(name string) (fs.FileInfo, error)  { return r.root.Lstat(name) }
+func (r osDirectoryRoot) Readlink(name string) (string, error)    { return r.root.Readlink(name) }
+func (r osDirectoryRoot) Close() error                            { return r.root.Close() }
+
+type osDirectoryFS struct{}
+
+func (osDirectoryFS) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
+func (osDirectoryFS) OpenRoot(name string) (DirectoryRoot, error) {
+	root, err := os.OpenRoot(name)
+	if err != nil {
+		return nil, err
+	}
+	return osDirectoryRoot{root: root}, nil
+}
+func (osDirectoryFS) SameFile(fi1, fi2 fs.FileInfo) bool { return os.SameFile(fi1, fi2) }
+
 // ArchiveDirectory captures an already drained generation's selected output
 // tree. The caller owns process cessation and the current job/attempt authority;
 // check revalidates that authority before each entry and streamed file read.
 // The archive is service transport, not an author-written payload manifest.
 func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, check func() error) error {
+	return ArchiveDirectoryFS(ctx, osDirectoryFS{}, directory, output, check)
+}
+
+// ArchiveDirectoryFS runs ArchiveDirectory against an injected DirectoryFS
+// (defaulting to real os calls when fsys is nil).
+func ArchiveDirectoryFS(ctx context.Context, fsys DirectoryFS, directory string, output io.Writer, check func() error) error {
+	if fsys == nil {
+		fsys = osDirectoryFS{}
+	}
 	guard := func() error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -29,20 +85,20 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 	if err := guard(); err != nil {
 		return err
 	}
-	before, err := os.Lstat(directory)
+	before, err := fsys.Lstat(directory)
 	if err != nil {
 		return err
 	}
 	if !before.IsDir() || before.Mode()&os.ModeSymlink != 0 {
 		return importer.ErrInputChanged
 	}
-	root, err := os.OpenRoot(directory)
+	root, err := fsys.OpenRoot(directory)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
 	opened, err := root.Stat(".")
-	if err != nil || !os.SameFile(before, opened) {
+	if err != nil || !fsys.SameFile(before, opened) {
 		return errors.Join(importer.ErrInputChanged, err)
 	}
 	archive := zip.NewWriter(output)
@@ -77,7 +133,7 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 			}
 			defer dir.Close()
 			actual, err := dir.Stat()
-			if err != nil || !sameEntry(info, actual) {
+			if err != nil || !sameEntry(fsys, info, actual) {
 				return errors.Join(importer.ErrInputChanged, err)
 			}
 			for {
@@ -95,7 +151,7 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 				}
 			}
 			after, err := root.Lstat(name)
-			if err != nil || !sameEntry(info, after) {
+			if err != nil || !sameEntry(fsys, info, after) {
 				return errors.Join(importer.ErrInputChanged, err)
 			}
 			return nil
@@ -116,7 +172,7 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 			}
 			after, err := root.Lstat(name)
 			current, linkErr := root.Readlink(name)
-			if err != nil || linkErr != nil || !sameEntry(info, after) || link != current {
+			if err != nil || linkErr != nil || !sameEntry(fsys, info, after) || link != current {
 				return errors.Join(importer.ErrInputChanged, err, linkErr)
 			}
 			return nil
@@ -130,7 +186,7 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 		}
 		defer file.Close()
 		actual, err := file.Stat()
-		if err != nil || !sameEntry(info, actual) {
+		if err != nil || !sameEntry(fsys, info, actual) {
 			return errors.Join(importer.ErrInputChanged, err)
 		}
 		header.SetMode(0600)
@@ -144,7 +200,7 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 		}
 		after, statErr := file.Stat()
 		current, pathErr := root.Lstat(name)
-		if statErr != nil || pathErr != nil || n != info.Size() || !sameEntry(info, after) || !sameEntry(info, current) {
+		if statErr != nil || pathErr != nil || n != info.Size() || !sameEntry(fsys, info, after) || !sameEntry(fsys, info, current) {
 			return errors.Join(importer.ErrInputChanged, statErr, pathErr)
 		}
 		return nil
@@ -158,8 +214,8 @@ func ArchiveDirectory(ctx context.Context, directory string, output io.Writer, c
 	return archive.Close()
 }
 
-func sameEntry(before, after os.FileInfo) bool {
-	return after != nil && os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
+func sameEntry(fsys DirectoryFS, before, after os.FileInfo) bool {
+	return after != nil && fsys.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 }
 
 type directoryReadGuard struct {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"syscall"
 )
@@ -41,9 +42,62 @@ type Option func(*Store)
 
 func WithFault(f func(Boundary) error) Option { return func(s *Store) { s.fault = f } }
 
+// RootFile is the minimal file handle required by Store when using a custom RootFS.
+type RootFile interface {
+	io.ReadWriteSeeker
+	io.Closer
+	Stat() (fs.FileInfo, error)
+	Sync() error
+}
+
+// RootFS abstracts the flat object-directory filesystem operations used by Store.
+// Production New(...) uses *os.Root; NewWithRoot(...) accepts an in-memory
+// implementation without touching disk.
+type RootFS interface {
+	Open(name string) (RootFile, error)
+	OpenFile(name string, flag int, perm fs.FileMode) (RootFile, error)
+	Lstat(name string) (fs.FileInfo, error)
+	Rename(oldname, newname string) error
+	Remove(name string) error
+	SameFile(fi1, fi2 fs.FileInfo) bool
+	SyncDir() error
+	Close() error
+}
+
+type osRootFS struct {
+	root *os.Root
+}
+
+func (r osRootFS) Open(name string) (RootFile, error) { return r.root.Open(name) }
+func (r osRootFS) OpenFile(name string, flag int, perm fs.FileMode) (RootFile, error) {
+	return r.root.OpenFile(name, flag, perm)
+}
+func (r osRootFS) Lstat(name string) (fs.FileInfo, error) { return r.root.Lstat(name) }
+func (r osRootFS) Rename(oldname, newname string) error   { return r.root.Rename(oldname, newname) }
+func (r osRootFS) Remove(name string) error               { return r.root.Remove(name) }
+func (r osRootFS) SameFile(fi1, fi2 fs.FileInfo) bool     { return os.SameFile(fi1, fi2) }
+func (r osRootFS) SyncDir() error                         { return syncRoot(r.root) }
+func (r osRootFS) Close() error                           { return r.root.Close() }
+
 type Store struct {
-	root  *os.Root
+	fs    RootFS
+	isOS  bool
 	fault func(Boundary) error
+}
+
+// NewWithRoot constructs a Store backed by an injected RootFS (e.g. an in-memory
+// double backed by memfs) with zero disk I/O.
+func NewWithRoot(root RootFS, options ...Option) (*Store, error) {
+	if root == nil {
+		return nil, errors.New("missing contentstore root filesystem")
+	}
+	s := &Store{fs: root}
+	for _, option := range options {
+		if option != nil {
+			option(s)
+		}
+	}
+	return s, nil
 }
 
 // Staged retains a recovery locator even after failure. Before publication,
@@ -99,14 +153,14 @@ func New(storageDir string, options ...Option) (*Store, error) {
 		root.Close()
 		return nil, err
 	}
-	s := &Store{root: root}
+	s := &Store{fs: osRootFS{root: root}, isOS: true}
 	for _, option := range options {
 		option(s)
 	}
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.root.Close() }
+func (s *Store) Close() error { return s.fs.Close() }
 
 func (s *Store) fail(point Boundary) error {
 	if s.fault != nil {
@@ -151,14 +205,14 @@ func (s *Store) Finalize(ctx context.Context, staged *Staged, commit func(Object
 		return Object{}, errors.New("invalid or already published staging handle")
 	}
 	object := staged.Object
-	stagedInfo, err := s.root.Lstat(staged.RecoveryName)
+	stagedInfo, err := s.fs.Lstat(staged.RecoveryName)
 	if err != nil {
 		return Object{}, err
 	}
 	if err := s.verify(ctx, staged.RecoveryName, object); err != nil {
 		return Object{}, fmt.Errorf("staged object unavailable: %w", err)
 	}
-	if _, err := s.root.Lstat(object.Hash); err == nil {
+	if _, err := s.fs.Lstat(object.Hash); err == nil {
 		if err := s.verify(ctx, object.Hash, object); err != nil {
 			return Object{}, fmt.Errorf("existing object damaged: %w", err)
 		}
@@ -178,10 +232,10 @@ func (s *Store) Finalize(ctx context.Context, staged *Staged, commit func(Object
 		called = true
 		publishErr = ctx.Err()
 		if publishErr == nil {
-			current, err := s.root.Lstat(staged.RecoveryName)
+			current, err := s.fs.Lstat(staged.RecoveryName)
 			if err != nil {
 				publishErr = err
-			} else if !current.Mode().IsRegular() || !os.SameFile(stagedInfo, current) || current.Size() != stagedInfo.Size() || !current.ModTime().Equal(stagedInfo.ModTime()) {
+			} else if !current.Mode().IsRegular() || !s.fs.SameFile(stagedInfo, current) || current.Size() != stagedInfo.Size() || !current.ModTime().Equal(stagedInfo.ModTime()) {
 				publishErr = errors.New("staging file changed before publication")
 			}
 		}
@@ -189,14 +243,14 @@ func (s *Store) Finalize(ctx context.Context, staged *Staged, commit func(Object
 			publishErr = s.fail(Rename)
 		}
 		if publishErr == nil {
-			publishErr = s.root.Rename(staged.RecoveryName, object.Hash)
+			publishErr = s.fs.Rename(staged.RecoveryName, object.Hash)
 			staged.published = publishErr == nil
 		}
 		if publishErr == nil {
 			publishErr = s.fail(DirectorySync)
 		}
 		if publishErr == nil {
-			publishErr = syncRoot(s.root)
+			publishErr = s.fs.SyncDir()
 		}
 		return publishErr
 	})
@@ -230,7 +284,7 @@ func (s *Store) VerifiedRead(ctx context.Context, object Object, consume func(io
 	if err != nil {
 		return errors.Join(err, source.Close())
 	}
-	defer s.root.Remove(name)
+	defer s.fs.Remove(name)
 	actual, copyErr := copyObject(ctx, source, delivery, s.fail)
 	err = errors.Join(copyErr, source.Close())
 	if err == nil && actual != object {
@@ -240,7 +294,7 @@ func (s *Store) VerifiedRead(ctx context.Context, object Object, consume func(io
 		_, err = delivery.Seek(0, io.SeekStart)
 	}
 	if err == nil {
-		err = s.root.Remove(name)
+		err = s.fs.Remove(name)
 	}
 	if err == nil {
 		err = ctx.Err()
@@ -269,14 +323,14 @@ func (s *Store) Delete(object Object) error {
 		if err := s.fail(BeforeDelete); err != nil {
 			return err
 		}
-		if err := s.root.Remove(object.Hash); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.fs.Remove(object.Hash); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
 	if err := s.fail(DirectorySync); err != nil {
 		return err
 	}
-	return syncRoot(s.root)
+	return s.fs.SyncDir()
 }
 
 func (s *Store) verify(ctx context.Context, name string, expected Object) error {
@@ -328,43 +382,51 @@ func copyObject(ctx context.Context, input io.Reader, output io.Writer, fault fu
 	}
 }
 
-func (s *Store) temporary(prefix string) (*os.File, string, error) {
+func (s *Store) temporary(prefix string) (RootFile, string, error) {
 	var token [16]byte
 	if _, err := rand.Read(token[:]); err != nil {
 		return nil, "", err
 	}
 	name := prefix + hex.EncodeToString(token[:])
-	f, err := s.root.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	f, err := s.fs.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	return f, name, err
 }
 
-func (s *Store) closeFile(f *os.File) error {
+func (s *Store) closeFile(f RootFile) error {
 	return errors.Join(s.fail(FileClose), f.Close())
 }
 
-func (s *Store) openPrivate(name string) (*os.File, error) {
-	before, err := s.root.Lstat(name)
+func (s *Store) openPrivate(name string) (RootFile, error) {
+	before, err := s.fs.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !before.Mode().IsRegular() {
 		return nil, errors.New("object path must be a regular file, not a symlink")
 	}
-	f, err := s.root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+	f, err := s.fs.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
 	if err != nil {
 		return nil, err
 	}
 	info, err := f.Stat()
 	if err == nil {
-		stat, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+		if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 			err = errors.New("object must be a private regular file with one link")
+		} else if s.isOS {
+			stat, ok := info.Sys().(*syscall.Stat_t)
+			if !ok || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+				err = errors.New("object must be a private regular file with one link")
+			}
+		} else if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+			if stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+				err = errors.New("object must be a private regular file with one link")
+			}
 		}
 		if err == nil {
-			after, statErr := s.root.Lstat(name)
+			after, statErr := s.fs.Lstat(name)
 			if statErr != nil {
 				err = statErr
-			} else if !after.Mode().IsRegular() || !os.SameFile(before, info) || !os.SameFile(info, after) {
+			} else if !after.Mode().IsRegular() || !s.fs.SameFile(before, info) || !s.fs.SameFile(info, after) {
 				err = errors.New("object path changed while opening")
 			}
 		}

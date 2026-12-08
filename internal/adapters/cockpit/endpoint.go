@@ -53,6 +53,12 @@ func (e *Endpoint) Release() error { return e.listener.closeOwned() }
 func (e *Endpoint) Status() domain.CockpitStatus {
 	path := e.listener.path
 	out := domain.CockpitStatus{Path: path, State: "unavailable"}
+	if e.listener.custom != nil {
+		if !e.listener.closed.Load() {
+			out.State = "listening"
+		}
+		return out
+	}
 	if info, err := socketInfo(path); err == nil && identity(info) == e.listener.bound {
 		out.State = "listening"
 	}
@@ -70,7 +76,7 @@ func Status(ctx context.Context, profile, instance string) domain.CockpitStatus 
 	if _, err := socketInfo(path); err != nil {
 		return out
 	}
-	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var dialer net.Dialer
 		conn, err := dialer.DialContext(ctx, "unix", path)
 		if err != nil {
@@ -81,7 +87,23 @@ func Status(ctx context.Context, profile, instance string) domain.CockpitStatus 
 			return nil, errors.New("unexpected cockpit socket peer")
 		}
 		return conn, nil
-	}}
+	}
+	return probeStatus(ctx, path, instance, dial)
+}
+
+// StatusWithDialer probes a cockpit endpoint using an injected dial function
+// (such as memnet.PipeListener.DialContext) without touching OS sockets or
+// filesystem paths.
+func StatusWithDialer(ctx context.Context, path, instance string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) domain.CockpitStatus {
+	if dial == nil {
+		return domain.CockpitStatus{Path: path, State: "unavailable"}
+	}
+	return probeStatus(ctx, path, instance, dial)
+}
+
+func probeStatus(ctx context.Context, path, instance string, dial func(ctx context.Context, network, addr string) (net.Conn, error)) domain.CockpitStatus {
+	out := domain.CockpitStatus{Path: path, State: "unavailable"}
+	transport := &http.Transport{DisableKeepAlives: true, DialContext: dial}
 	client := &http.Client{Transport: transport, Timeout: time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://localhost"+DescribePath, nil)
 	if err != nil {

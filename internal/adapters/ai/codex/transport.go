@@ -69,8 +69,40 @@ type completed struct {
 	ThreadID string `json:"threadId"`
 	Turn     turn   `json:"turn"`
 }
+
+// ProcessSpec describes a codex subprocess invocation.
+type ProcessSpec struct {
+	Binary  string
+	Args    []string
+	Env     []string
+	Setpgid bool
+	Stderr  io.Writer
+}
+
+// Process represents a running codex app-server subprocess when injected via
+// Driver.Runner.
+type Process interface {
+	Stdin() io.WriteCloser
+	Stdout() io.ReadCloser
+	Wait() error
+	PID() int
+	ExitCode() (int, bool)
+}
+
+// ProcessRunner abstracts subprocess execution, signalling, and process-group
+// observation so unit tests can drive codex without spawning OS processes.
+// Leaving Driver.Runner nil preserves the production os/exec implementation.
+type ProcessRunner interface {
+	Run(ctx context.Context, spec ProcessSpec) ([]byte, error)
+	Start(ctx context.Context, spec ProcessSpec) (Process, error)
+	Signal(pid int, sig syscall.Signal) error
+	Observe(pid int) (pgid *int, uid *int, observed bool)
+	GroupStopped(group int) (bool, error)
+}
+
 type transport struct {
 	cmd           *exec.Cmd
+	proc          Process
 	in            io.WriteCloser
 	out           io.ReadCloser
 	writes        sync.Mutex
@@ -84,6 +116,7 @@ type transport struct {
 	waitDone      chan struct{}
 	cleanupReason string
 	signal        func(int, syscall.Signal) error
+	groupStopped  func(int) (bool, error)
 	owned         ownedNativeProcess
 	setupErrors   *setupErrorClassifier
 }
@@ -179,6 +212,59 @@ func (e *initializationFailure) Unwrap() error { return e.cause }
 
 func start(ctx context.Context, binary string) (*transport, error) {
 	return startPrepared(ctx, binary, nil)
+}
+
+func startPreparedWithRunner(ctx context.Context, binary string, runner ProcessRunner, retain func(ownedNativeProcess) error) (*transport, error) {
+	if runner == nil {
+		return startPrepared(ctx, binary, retain)
+	}
+	setupErrors := &setupErrorClassifier{}
+	proc, e := runner.Start(ctx, ProcessSpec{
+		Binary:  binary,
+		Args:    []string{"app-server", "--stdio"},
+		Env:     subscriptionEnvironment(),
+		Setpgid: true,
+		Stderr:  setupErrors,
+	})
+	if e != nil {
+		return nil, errors.Join(errTransport, e)
+	}
+	pid := proc.PID()
+	pgid, uid, observed := runner.Observe(pid)
+	owned := ownedNativeProcess{PID: pid, PGID: pgid, UID: uid, Observed: observed}
+	t := &transport{
+		proc:         proc,
+		in:           proc.Stdin(),
+		out:          proc.Stdout(),
+		pending:      map[string]chan envelope{},
+		done:         make(chan struct{}),
+		turns:        make(chan completed, 8),
+		signal:       runner.Signal,
+		groupStopped: runner.GroupStopped,
+		owned:        owned,
+		setupErrors:  setupErrors,
+	}
+	go t.read()
+	failed := func(cause error) (*transport, error) {
+		cleanup := t.close()
+		fact := &initializationFailure{cause: errors.Join(cause, cleanup), localClosed: cleanup == nil, cleanupReason: t.cleanupReason, owned: t.owned, errorClass: setupErrors.Class()}
+		if code, ok := proc.ExitCode(); ok {
+			fact.exitCode = &code
+		}
+		return nil, fact
+	}
+	if retain != nil {
+		if e = retain(t.owned); e != nil {
+			return failed(e)
+		}
+	}
+	if e = t.call(ctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "haeryong", "version": "1"}}, nil); e != nil {
+		return failed(e)
+	}
+	if e = t.send(map[string]any{"jsonrpc": "2.0", "method": "initialized"}); e != nil {
+		return failed(e)
+	}
+	return t, nil
 }
 
 func startPrepared(ctx context.Context, binary string, retain func(ownedNativeProcess) error) (*transport, error) {
@@ -306,20 +392,46 @@ func (t *transport) read() {
 }
 func (t *transport) close() error {
 	t.closeOnce.Do(func() {
-		_ = t.in.Close()
+		if t.in != nil {
+			_ = t.in.Close()
+		}
+		pid := 0
+		if t.proc != nil {
+			pid = t.proc.PID()
+		} else if t.cmd != nil && t.cmd.Process != nil {
+			pid = t.cmd.Process.Pid
+		}
+		if pid <= 0 {
+			if t.out != nil {
+				_ = t.out.Close()
+			}
+			if t.done != nil {
+				select {
+				case <-t.done:
+				case <-time.After(time.Second):
+				}
+			}
+			t.cleanupReason = "invalid_process_id"
+			t.closeErr = errCleanup
+			return
+		}
+		groupCheck := t.groupStopped
+		if groupCheck == nil {
+			groupCheck = ownedGroupStopped
+		}
 		// Keep the leader unreaped until all signals and group checks finish.
 		// This prevents group-ID reuse from redirecting a later cleanup signal.
-		term := t.signal(-t.cmd.Process.Pid, syscall.SIGTERM)
+		term := t.signal(-pid, syscall.SIGTERM)
 		select {
 		case <-t.done:
 		case <-time.After(200 * time.Millisecond):
 		}
-		kill := t.signal(-t.cmd.Process.Pid, syscall.SIGKILL)
+		kill := t.signal(-pid, syscall.SIGKILL)
 		_ = t.out.Close()
 		groupStopped := false
 		deadline := time.Now().Add(2 * time.Second)
 		for {
-			stopped, e := ownedGroupStopped(t.cmd.Process.Pid)
+			stopped, e := groupCheck(pid)
 			if e != nil {
 				t.cleanupReason = "group_probe_failed"
 				break
@@ -336,12 +448,24 @@ func (t *transport) close() error {
 		}
 		waited := make(chan error, 1)
 		t.waitDone = make(chan struct{})
-		go func() { waited <- t.cmd.Wait(); close(t.waitDone) }()
+		go func() {
+			if t.proc != nil {
+				waited <- t.proc.Wait()
+			} else {
+				waited <- t.cmd.Wait()
+			}
+			close(t.waitDone)
+		}()
 		leaderStopped := false
 		select {
 		case e := <-waited:
-			var exit *exec.ExitError
-			leaderStopped = t.cmd.ProcessState != nil && (e == nil || errors.As(e, &exit))
+			if t.proc != nil {
+				_, exited := t.proc.ExitCode()
+				leaderStopped = e == nil || exited
+			} else {
+				var exit *exec.ExitError
+				leaderStopped = t.cmd.ProcessState != nil && (e == nil || errors.As(e, &exit))
+			}
 			if !leaderStopped {
 				t.cleanupReason = "process_wait_failed"
 			}
