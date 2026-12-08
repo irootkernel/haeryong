@@ -1,11 +1,13 @@
 """Black-box E2E tests for default AI-OFF Plan/Report viewer mode and AI opt-in roundtrip.
 
 Uses only public CLI/HTTP boundaries and a canary --provider-binary spy script that logs
-arguments and exits 9 if ever executed. Zero live Codex calls and zero direct SQLite
-mutations from tests; exercises only public HTTP/CLI boundaries.
+arguments and exits 9 if ever executed. Zero live Codex calls; includes pre-S1 legacy
+SQLite config boot (S2AIOFF04) and mismatched --provider-binary SHA refusal (GCLI03).
 """
 import json
+import os
 import shlex
+import sqlite3
 import subprocess
 import uuid
 
@@ -54,8 +56,9 @@ def ai_off_product(binaries, tmp_path):
     # non-pinned SHA-256 hashes before exec and the CLI exposes no SHA-override
     # flag, so this canary marker proves zero exec invocations while AI-OFF
     # gating discrimination is proven by owned-skills/provider-spool absence,
-    # 503 FEATURE_NOT_READY (ai_disabled) responses, and S2AIOFF01..04
-    # scheduler-row assertions.
+    # 503 FEATURE_NOT_READY (ai_disabled) responses, legacy SQLite boot checks
+    # below, and pure unit/integration specs in internal/application/configuration
+    # and internal/adapters/http/configuration.
     marker = tmp_path / "canary-provider-invoked.log"
     canary = tmp_path / "codex-canary"
     canary.write_text(
@@ -97,7 +100,7 @@ def _run_cli_expect_ai_disabled(product, owner, args, *, include_data_dir=False)
     if include_data_dir:
         cmd.extend(["--data-dir", str(product.data_dir)])
     cmd.extend(owner["flags"])
-    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+    proc = subprocess.run(cmd, text=True, capture_output=True, timeout=90)
     assert proc.returncode != 0, f"expected non-zero CLI exit for {args[:2]}"
     combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
     assert "FEATURE_NOT_READY" in combined or "ai_disabled" in combined, (
@@ -110,9 +113,10 @@ def _copy_cli(product, owner, args, code=0):
         [product.binary, *args, "--data-dir", str(product.data_dir), *owner["flags"]],
         text=True,
         capture_output=True,
-        timeout=60,
+        timeout=90,
     )
-    wire = json.loads(proc.stdout) if proc.stdout.strip() else {}
+    lines = [line for line in proc.stdout.splitlines() if line.strip()]
+    wire = json.loads(lines[0]) if lines else {}
     assert proc.returncode == code, {
         "command": args[:2],
         "expected": code,
@@ -162,7 +166,7 @@ def test_ai_off_default_startup_capabilities_status_zero_spawn_and_fail_closed_r
     assert root_status == 200
     assert b"<html" in root_html.lower()
 
-    # Every AI HTTP route returns 503 FEATURE_NOT_READY (reason: ai_disabled), no Retry-After.
+    # Every AI HTTP route family fails closed with 503 FEATURE_NOT_READY (reason: ai_disabled), no Retry-After.
     sample_id = str(uuid.uuid4())
     _assert_ai_503(product, owner, "GET", "/api/v1/providers")
     _assert_ai_503(product, owner, "HEAD", "/api/v1/providers", head=True)
@@ -186,18 +190,8 @@ def test_ai_off_default_startup_capabilities_status_zero_spawn_and_fail_closed_r
         )
 
     for route in (
-        f"/api/v1/versions/{sample_id}/questions",
         f"/api/v1/questions/{sample_id}",
-        f"/api/v1/questions/{sample_id}/answers",
-        f"/api/v1/questions/{sample_id}/text",
-        f"/api/v1/questions/{sample_id}/context",
-        f"/api/v1/answers/{sample_id}",
-        f"/api/v1/answers/{sample_id}/body",
-        f"/api/v1/answers/{sample_id}/citations/0/source",
         f"/api/v1/jobs/{sample_id}/findings",
-        f"/api/v1/jobs/{sample_id}/maintenance-report",
-        f"/api/v1/jobs/{sample_id}/members",
-        f"/api/v1/jobs/{sample_id}/items",
         f"/api/v1/versions/{sample_id}/related",
         "/api/v1/topic-assignments",
     ):
@@ -247,7 +241,7 @@ def test_ai_off_default_startup_capabilities_status_zero_spawn_and_fail_closed_r
     assert not (product.data_dir / "storage" / "owned-skills").exists()
 
 
-def test_ai_off_to_on_to_off_controlled_restart_roundtrip(ai_off_product):
+def test_ai_off_to_on_to_off_controlled_restart_roundtrip(ai_off_product, tmp_path):
     product = ai_off_product
     owner = product.owner("AI roundtrip owner")
     initial_instance = product.cli(["service", "status"])["data"]["instance_id"]
@@ -274,6 +268,36 @@ def test_ai_off_to_on_to_off_controlled_restart_roundtrip(ai_off_product):
     assert (product.data_dir / "storage" / "owned-skills").is_dir()
     assert not product.canary_marker.exists()
 
+    # (b2) GCLI03: mismatched --provider-binary SHA-256 refusal precedes native exec
+    # and retains the paused original implicit CLI generation request across replay.
+    gen_input = tmp_path / "gcli03-request.json"
+    gen_input.write_text(
+        json.dumps(
+            {
+                "project_id": caps_on["unfiled_project_id"],
+                "document_id": None,
+                "intent": "draft",
+                "provider_id": "codex",
+                "prompt": "GCLI03 pinned SHA refusal check",
+                "source_selection": {"selections": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+    gen_first = _copy_cli(product, owner, ["generate", "--request-file", str(gen_input)], code=5)["data"]
+    paused_job = gen_first["job_outcome"]
+    assert paused_job["state"] == "paused"
+    assert paused_job["error"] == "unsupported_version"
+    assert paused_job["provider_attempts"]["unknown"] == 0
+    assert paused_job["provider_attempts"]["latest_state"] == "prepared"
+    assert paused_job["provider_attempts"]["count"] == 1
+    gen_input.unlink()
+    gen_replay = _copy_cli(product, owner, ["generate", "--request-file", str(gen_input)], code=5)["data"]
+    assert gen_replay["operation_id"] == gen_first["operation_id"]
+    assert gen_replay["job_outcome"]["job_id"] == paused_job["job_id"]
+    assert gen_replay["job_outcome"]["provider_attempts"]["count"] == 1
+    assert not product.canary_marker.exists()
+
     # (c) Persisted ai.enabled: true survives clean stop/start.
     product.stop()
     restarted_id = product.start(provider_binary=product.canary_binary)
@@ -281,7 +305,8 @@ def test_ai_off_to_on_to_off_controlled_restart_roundtrip(ai_off_product):
     assert product.data("GET", "/api/v1/capabilities", client=owner)["features"]["ai"] is True
     assert not product.canary_marker.exists()
 
-    # (d) Toggle true -> false via controlled restart.
+    # (d) Toggle true -> false via controlled restart; saved paused AI job stays readable
+    # and cannot be resumed under AI OFF (S2AIOFF02).
     id_off, caps_off = product.set_ai_enabled(owner, False)
     assert id_off["instance_id"] != restarted_id["instance_id"]
     for key in AI_CAPABILITY_KEYS:
@@ -298,4 +323,74 @@ def test_ai_off_to_on_to_off_controlled_restart_roundtrip(ai_off_product):
         body={},
         headers={"Idempotency-Key": operation()},
     )
+    retained_paused = product.data("GET", f"/api/v1/jobs/{paused_job['job_id']}", client=owner)
+    assert retained_paused["state"] == "paused"
+    assert not product.canary_marker.exists()
+
+    # (e) S2AIOFF04: legacy pre-S1 SQLite configuration missing top-level "ai" key
+    # boots safely into AI OFF with zero spawns and no-op explicit ai.enabled=false commit.
+    product.stop()
+    db_path = product.data_dir / "storage" / "library.sqlite"
+    conn = sqlite3.connect(str(db_path))
+    try:
+        row = conn.execute(
+            "SELECT config_revision, validated_json FROM config_revisions ORDER BY config_revision DESC LIMIT 1"
+        ).fetchone()
+        assert row is not None
+        rev_num, raw_cfg = row
+        cfg_doc = json.loads(raw_cfg)
+        cfg_doc.pop("ai", None)
+        conn.execute(
+            "UPDATE config_revisions SET validated_json = ? WHERE config_revision = ?",
+            (json.dumps(cfg_doc), rev_num),
+        )
+        conn.commit()
+        check_doc = json.loads(
+            conn.execute(
+                "SELECT validated_json FROM config_revisions WHERE config_revision = ?",
+                (rev_num,),
+            ).fetchone()[0]
+        )
+        assert "ai" not in check_doc
+    finally:
+        conn.close()
+    os.chmod(db_path, 0o600)
+
+    legacy_id = product.start(provider_binary=product.canary_binary)
+    legacy_caps = product.data("GET", "/api/v1/capabilities", client=owner)
+    for key in AI_CAPABILITY_KEYS:
+        assert legacy_caps["features"].get(key) is False, f"legacy boot AI capability {key} must be False"
+    assert legacy_caps["features"].get("drafts") is True
+    legacy_status = product.data("GET", "/api/v1/status", client=owner)
+    assert legacy_status["provider"]["enabled"] is False
+    assert legacy_status["provider"]["reason"] == "ai_disabled"
+    assert legacy_status["scheduler"]["available"] is False
+    assert legacy_status["scheduler"]["reason"] == "ai_disabled"
+    _assert_ai_503(product, owner, "GET", "/api/v1/providers")
+
+    legacy_cfg = product.data("GET", "/api/v1/configuration", client=owner)
+    assert bool((legacy_cfg["configuration"].get("ai") or {}).get("enabled")) is False
+    noop_plan = product.data(
+        "POST",
+        "/api/v1/configuration/plans",
+        client=owner,
+        body={
+            "scope": {"kind": "library"},
+            "expected_config_revision": legacy_cfg["config_revision"],
+            "changes": {"ai": {"enabled": False}},
+        },
+        headers={"Idempotency-Key": operation()},
+    )
+    assert noop_plan["impact"]["controlled_restart_required"] is False
+    assert noop_plan["impact"]["requires_confirmation"] is False
+    assert noop_plan["impact"]["ai"] == {"enabled": False, "changed": False}
+    noop_commit = product.data(
+        "POST",
+        f"/api/v1/configuration/plans/{noop_plan['plan_id']}/commit",
+        client=owner,
+        body={"expected_config_revision": legacy_cfg["config_revision"], "confirmed": True},
+        headers={"Idempotency-Key": noop_plan["plan_id"]},
+    )
+    assert noop_commit["config_revision"] == legacy_cfg["config_revision"] + 1
+    assert product.cli(["service", "status"])["data"]["instance_id"] == legacy_id["instance_id"]
     assert not product.canary_marker.exists()

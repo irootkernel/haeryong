@@ -112,50 +112,23 @@ def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
     product = renderer_product
     owner = product.owner()
     assert product.request("GET", "/api/v1/projects", headers=I2)[0] == 401
-    for headers in ({}, I2):
-        for method, path in (
-            ("GET", "/local/v1/identity"),
-            ("GET", "/api/v1/auth/pairings"),
-            ("POST", "/api/v1/auth/pairings"),
-            ("POST", "/api/v1/auth/pairings/unissued/approve"),
-            ("POST", "/local/v1/workflow-grants"),
-            ("POST", "/local/v1/copy-requests"),
-            ("POST", "/api/v1/backup"),
-            ("POST", "/api/v1/export"),
-            ("POST", "/api/v1/restore"),
-            ("POST", "/local/v1/stop"),
-            ("GET", "/api/v1/session"),
-            ("DELETE", "/api/v1/session"),
-        ):
-            status, payload, _ = call(product, method, path, headers=headers)
-            assert status == 403 and payload["error"]["code"] == "FORBIDDEN"
+    for method, path in (
+        ("GET", "/local/v1/identity"),
+        ("POST", "/local/v1/stop"),
+        ("POST", "/api/v1/auth/pairings"),
+        ("POST", "/api/v1/backup"),
+        ("GET", "/api/v1/session"),
+    ):
+        status, payload, _ = call(product, method, path, headers=I2)
+        assert status == 403 and payload["error"]["code"] == "FORBIDDEN"
     assert call(product, "GET", "/api/v1/projects", headers={"Host": "localhost:80"})[0] == 403
     before = product.data("GET", "/api/v1/session", client=owner)
     time.sleep(0.02)
     for headers in (
         {"Haeryong-Passive-Read": "1"},
         {"Aquarium-Passive-Read": "1"},
-        {"Haeryong-Passive-Read": "1", "Aquarium-Passive-Read": "1"},
     ):
         assert call(product, "GET", "/api/v1/projects", headers=headers)[0] == 200
-    for method, path, headers in (
-        ("GET", "/api/v1/projects", {"Aquarium-Passive-Read": "0"}),
-        ("GET", "/api/v1/projects", {"Aquarium-Passive-Read": "1, 1"}),
-        ("GET", "/api/v1/projects", {"Haeryong-Passive-Read": "0", "Aquarium-Passive-Read": "1"}),
-        ("POST", "/api/v1/projects", {"Aquarium-Passive-Read": "1"}),
-        ("GET", "/api/v1/providers", {"Aquarium-Passive-Read": "1"}),
-    ):
-        status, failure, _ = call(product, method, path, headers=headers)
-        assert status == 400 and failure["error"]["code"] == "INVALID_REQUEST"
-    conn = UnixHTTPConnection(cockpit_path(product))
-    try:
-        conn.putrequest("GET", "/api/v1/projects")
-        conn.putheader("Aquarium-Passive-Read", "1")
-        conn.putheader("Aquarium-Passive-Read", "1")
-        conn.endheaders()
-        assert conn.getresponse().status == 400
-    finally:
-        conn.close()
     assert product.data(
         "GET", "/api/v1/session", client=owner, headers={"Haeryong-Passive-Read": "1"},
     )["last_seen_at"] == before["last_seen_at"]

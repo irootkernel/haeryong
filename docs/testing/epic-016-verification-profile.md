@@ -57,39 +57,64 @@ verification_profile:
         {manual_references}, or {manual_sc19}, with zero persistence labels and
         zero unlabeled or multi-layer specs.
       guard_2_ast_unit_isolation: >-
-        go/parser AST inspection (tests/tools/checklayers) banning direct
-        modernc.org/sqlite, internal/adapters/sqlite, and
-        internal/adapters/foundation imports and sqlite.New/foundation.New calls
-        in every Label("unit") *_test.go file; banning same-package *_test.go
-        DB-helper symbol references (excluding production non-test files such as
-        main.go:parse()) and unauthorized DB-opening/subprocess entrypoints
-        (run, execute, service.OpenWriter, cli, cliTimeout, initProfile,
-        startDaemon, testBinary, same-package subprocess wrappers, and
-        unqualified sqlite/foundation Open/New/Initialize) in allowlist packages
-        (cmd/haeryong, internal/adapters/sqlite, internal/adapters/foundation,
-        internal/adapters/localcontrol), permitting only one registration per
-        title in the closed 4-spec pre-DB allowlist in
-        cmd/haeryong/context_refs_test.go (3 specs) and
-        cmd/haeryong/doctor_unit_test.go (1 spec).
+        go/parser AST inspection (tests/tools/checklayers) permanently enforcing
+        all six external-component bans across EVERY default-build *_test.go
+        file in cmd/, internal/, and tests/ (both Label("unit") and
+        Label("integration"), plus non-test helper files under
+        internal/application/storage/storagetest and
+        internal/testutil/{sqlmock,memfs,fakeexec,memnet} and same-package test
+        helpers, with zero allowlisted real-DB/FS/exec/socket/sleep leaks;
+        obsolete 4-spec pre-DB allowlist removed): (1) real SQLite DB
+        (modernc.org/sqlite import, blank sqlite/foundation imports,
+        database/sql.Open, sqlite.{Open,New,Initialize} and
+        foundation.{Open,New,Initialize} or unqualified same-package
+        Open/New/Initialize, and qualified/dot-imported
+        service.{OpenWriter,OpenRecoveryWriter}),
+        (2) real git/OS subprocesses (os/exec import, exec.Command/CommandContext,
+        os.StartProcess, syscall.{ForkExec,Exec}, testBinary, startDaemon,
+        initProfile, cliTimeout),
+        (3) real OS signals/file locks (syscall.{SIGKILL,SIGTERM,Kill,Flock},
+        golang.org/x/sys/unix.{Kill,Flock}, os.FindProcess), (4) real OS disk
+        filesystem (io/ioutil import, .TempDir(), os disk FS calls
+        MkdirTemp..Readlink, filepath.{Walk,WalkDir,Glob,EvalSymlinks}),
+        (5) real OS network sockets (net.{Listen*,Dial*,ListenConfig,Dialer},
+        crypto/tls.{Listen,Dial*}, net/http.ListenAndServe*,
+        httptest.{NewServer,NewTLSServer,NewUnstartedServer}, and default-build
+        imports of internal/testutil/portband outside portband itself),
+        and (6) real wall-clock waits (time.Sleep, retention.NewRealClock or
+        unqualified NewRealClock in package retention), plus cross-file
+        same-package tainted-helper propagation. Excludes only files strictly
+        gated by the five approved opt-in build tags (evaluating darwin, linux,
+        arm64, amd64, unix, cgo, race, gc, osusergo, and go1.N truthfully so
+        tags like haeryong_provider_live || race or || go1.21 are never exempt),
+        internal/adapters/http/auth/browser/cmd/fixture/*, and
+        tests/tools/checklayers/*_test.go; repo-wide Ginkgo Label(...) literal
+        and allowed-set validation still runs on ALL *_test.go files including
+        build-tagged files.
       guard_3_upper_layer_deps: >-
         go list -test -deps across ./internal/application/... and
         ./internal/adapters/http/... (excluding
         internal/adapters/http/auth/browser/cmd/fixture) must contain zero
         modernc.org/sqlite, internal/adapters/sqlite, or
-        internal/adapters/foundation dependencies, kept strictly separate from
+        internal/adapters/foundation transitive dependencies and zero direct
+        os/exec test imports (TestImports/XTestImports), plus a production
+        dependency guard (go list -f across ./cmd/... and ./internal/...
+        excluding ./internal/testutil/...) verifying zero non-test production
+        packages import internal/testutil/..., kept strictly separate from
         prepare's production net/http and database/sql dependency boundary.
     layer_policy: >-
-      Lowest-sufficient-layer placement per Master's 2026-12-07 owner
-      clarification: cover invariants in unit whenever provable without real
-      DB/filesystem/network/process boundaries, in integration for adapter/wire
-      contracts and genuine SQLite/filesystem/crash-recovery contracts in
-      allowlisted directories (internal/adapters/sqlite,
-      internal/adapters/foundation, tests/integration/..., and genuine
-      spawned-binary/daemon-lock files in cmd/haeryong), and in e2e only for
-      end-to-end user happy paths and black-box-only invariants unprovable in
-      lower layers. Separate persistence stage is retired; race detection
-      (--race / go build -race) stays mandatory across Go unit, Go integration,
-      and the E2E binary.
+      Lowest-sufficient-layer placement per Master's 2026-12-07 clarification
+      and 2026-12-08 amendment: both unit and integration run 100% pure
+      in-memory (storagetest/sqlmock/memfs/fakeexec/memnet/FakeClock, zero real
+      external components enforced permanently by prepare Guards 2 and 3), with
+      unit covering single-component/domain/application invariants and
+      integration covering multi-component internal wiring and adapter/SQL/wire
+      contracts; e2e exclusively owns real external components (real SQLite DB,
+      real git/OS subprocesses/signals, real disk FS, real loopback sockets,
+      and real wall-clock operations) for end-to-end user happy paths and
+      black-box-only invariants unprovable in lower layers. Separate
+      persistence stage is retired; race detection (--race / go build -race)
+      stays mandatory across Go unit, Go integration, and the E2E binary.
     delta_gate:
       always: [root formatting check without rewrite, Python syntax, three-tier structural guards + legacy func Test check, docs validation, contract digests, go mod verify, go vet ./..., production domain/application boundary, four headless cross-builds]
       changed_code: >-

@@ -676,7 +676,7 @@ def validate_ginkgo_dry_run(work, env, root=None):
 
 
 def validate_unit_db_isolation(work, env, root=None, dryrun_report=None):
-    """Guard 2: go/parser AST file-level unit DB isolation check."""
+    """Guard 2: go/parser AST 6-component external-isolation check across unit and integration."""
     target_root = ROOT if root is None else Path(root)
     tool_root = Path(__file__).resolve().parents[1]
     log = work / "layers-ast.log"
@@ -692,20 +692,21 @@ def validate_unit_db_isolation(work, env, root=None, dryrun_report=None):
     except CheckFailure as error:
         details = log.read_text().strip() if log.is_file() else ""
         suffix = f": {details}" if details else ""
-        raise CheckFailure(f"Guard 2 (AST unit DB isolation) failed{suffix}") from error
+        raise CheckFailure(f"Guard 2 (AST 6-component external-isolation) failed{suffix}") from error
 
 
 def validate_upper_layer_deps(work, env, root=None):
-    """Guard 3: go list -test -deps upper-layer DB dependency ban."""
+    """Guard 3: upper-layer DB/os-exec test dep bans and production internal/testutil ban."""
     target_root = ROOT if root is None else Path(root)
     module_path = _go_module_path(target_root)
-    banned = {
+    banned_db = {
         "modernc.org/sqlite",
         "haeryong.local/haeryong/internal/adapters/sqlite",
         "haeryong.local/haeryong/internal/adapters/foundation",
         f"{module_path}/internal/adapters/sqlite",
         f"{module_path}/internal/adapters/foundation",
     }
+    banned_test_imports = {"os/exec"}
     fixture_pkg = f"{module_path}/internal/adapters/http/auth/browser/cmd/fixture"
     fixture_exact = {
         fixture_pkg,
@@ -723,20 +724,55 @@ def validate_upper_layer_deps(work, env, root=None):
     for tag_name, extra in (("default", []), ("provider-live", ["-tags", "haeryong_provider_live"])):
         log = work / f"layers-deps-{tag_name}.log"
         command(
-            ["go", "list", "-test", *extra, "-f", '{{.ImportPath}}\t{{join .Deps " "}}', *patterns],
+            ["go", "list", "-test", *extra, "-f",
+             '{{.ImportPath}}\t{{join .Deps " "}}\t{{join .TestImports " "}} {{join .XTestImports " "}}',
+             *patterns],
             log, env, timeout=120, cwd=target_root,
         )
         for line in log.read_text().splitlines():
             if not line.strip():
                 continue
-            pkg, _, deps_text = line.partition("\t")
+            pkg, _, rest = line.partition("\t")
+            deps_text, _, test_imports_text = rest.partition("\t")
             if pkg in fixture_exact:
                 continue
-            bad = sorted(set(deps_text.split()) & banned)
-            if bad:
-                violations.append(f"{pkg} ({tag_name}) depends on {', '.join(bad)}")
+            bad_db = sorted(set(deps_text.split()) & banned_db)
+            if bad_db:
+                violations.append(f"{pkg} ({tag_name}) depends on {', '.join(bad_db)}")
+            bad_exec = sorted(set(test_imports_text.split()) & banned_test_imports)
+            if bad_exec:
+                violations.append(f"{pkg} ({tag_name} test imports) depends on {', '.join(bad_exec)}")
+
+    # Production dependency guard: ZERO non-test production packages (excluding internal/testutil/...)
+    # may import internal/testutil/... directly or transitively.
+    prod_patterns = ["./cmd/...", "./internal/..."]
+    if root is not None:
+        prod_patterns = [p for p in prod_patterns if (target_root / p.removeprefix("./").removesuffix("/...")).exists()]
+    if prod_patterns:
+        testutil_prefixes = tuple(sorted({
+            "haeryong.local/haeryong/internal/testutil",
+            f"{module_path}/internal/testutil",
+        }))
+        def is_testutil(pkg_path):
+            return any(pkg_path == pref or pkg_path.startswith(pref + "/") for pref in testutil_prefixes)
+
+        prod_log = work / "layers-deps-prod-testutil.log"
+        command(
+            ["go", "list", "-f", '{{.ImportPath}}\t{{join .Deps " "}}', *prod_patterns],
+            prod_log, env, timeout=120, cwd=target_root,
+        )
+        for line in prod_log.read_text().splitlines():
+            if not line.strip():
+                continue
+            pkg, _, deps_text = line.partition("\t")
+            if is_testutil(pkg):
+                continue
+            bad_testutil = sorted(dep for dep in set(deps_text.split()) if is_testutil(dep))
+            if bad_testutil:
+                violations.append(f"{pkg} (production) depends on {', '.join(bad_testutil)}")
+
     if violations:
-        raise CheckFailure("Guard 3 (upper-layer test DB ban) failed: " + " | ".join(violations[:10]))
+        raise CheckFailure("Guard 3 (upper-layer test & production dependency bans) failed: " + " | ".join(violations[:10]))
 
 
 def pytest_suite(layer, paths, work, env, keep_going=False):
@@ -788,6 +824,7 @@ def main():
     env["HAERYONG_CONTRACT_REPORT"] = str(work / "contracts.json")
     env["HAERYONG_TASK005_WORKLOAD_REPORT"] = str(work / "f12.json")
     env["HAERYONG_TASK004_WORKLOAD_REPORT"] = str(work / "f12-http.json")
+    env["HAERYONG_TASK004_CROSSVOLUME_REPORT"] = str(work / "crossvolume.json")
     env["HAERYONG_SC20_REPORT"] = str(work / "sc20.json")
     env["HAERYONG_RF07_F12_REPORT"] = str(work / "rf07-f12.json")
     env["HAERYONG_SC16_REPORT"] = str(work / "sc16.json")

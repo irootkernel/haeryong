@@ -138,7 +138,7 @@ def test_owner_records_multi_device_reconciliation_passive_idle_and_receipt_sepa
     cur_rev = product.data('GET', f'/api/v1/versions/{vid}/review', client=owner)
     assert cur_rev['etag'] == rev2['etag'] and cur_rev['value']['state'] == 'reviewed'
 
-    # 3. Passive read header Haeryong-Passive-Read: 1 preserves last_seen_at and rejects invalid value/method.
+    # 3. Passive read header Haeryong-Passive-Read: 1 preserves last_seen_at across real SQLite reads.
     sess_before = product.data('GET', '/api/v1/session', client=owner)
     time.sleep(1.1)
     for route in (
@@ -151,15 +151,5 @@ def test_owner_records_multi_device_reconciliation_passive_idle_and_receipt_sepa
     ):
         st, wire, _ = product.request('GET', route, client=owner, headers={'Haeryong-Passive-Read': '1'})
         assert st == 200, (route, st, wire)
-    st_bad, err_bad, _ = product.request('GET', '/api/v1/projects', client=owner, headers={'Haeryong-Passive-Read': '0'})
-    assert st_bad == 400 and err_bad['error']['code'] == 'INVALID_REQUEST'
-    st_post, err_post, _ = product.request(
-        'POST',
-        '/api/v1/projects',
-        client=owner,
-        headers={'Idempotency-Key': support.key(), 'Haeryong-Passive-Read': '1'},
-        body={'name': 'passive-forbidden'},
-    )
-    assert st_post == 400 and err_post['error']['code'] == 'INVALID_REQUEST'
     sess_after_passive = product.data('GET', '/api/v1/session', client=owner, headers={'Haeryong-Passive-Read': '1'})
     assert sess_after_passive['last_seen_at'] == sess_before['last_seen_at']

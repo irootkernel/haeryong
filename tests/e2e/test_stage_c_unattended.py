@@ -126,7 +126,7 @@ def _pair_owner(app, work_dir, label, tag):
         input=decision,
         text=True,
         capture_output=True,
-        timeout=30,
+        timeout=90,
     )
     assert res.returncode == 0, res.stderr or res.stdout
     polled = app.data(

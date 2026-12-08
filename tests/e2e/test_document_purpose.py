@@ -17,7 +17,7 @@ def test_document_purpose_public_cli_import_revision_restart_and_invalid_input(p
     retained = []
     capabilities = product.data("GET", "/api/v1/capabilities", client=owner)
     assert capabilities["features"]["document_purpose"] is True
-    for purpose in ("plan", "result_report", "decision_request", "investigation", "explanation", None):
+    for purpose in ("plan", "result_report", None):
         extra = ["--new-document"]
         if purpose is not None:
             metadata = tmp_path / (purpose + ".json")
@@ -45,11 +45,6 @@ def test_document_purpose_public_cli_import_revision_restart_and_invalid_input(p
         assert next_version["document_id"] == result["document_id"]
         assert next_version["payload_sha256"] == version["payload_sha256"]
         retained.extend((version, next_version))
-    malformed = tmp_path / "bad-purpose.json"
-    malformed.write_text('{"document":{"purpose":"not_a_purpose"}}')
-    failure = product.cli(["import", str(source), "--new-document", "--metadata", str(malformed)], client=owner, code=2)
-    assert failure["error"]["code"] == "INVALID_INPUT"
-    assert failure["error"]["message"] == "PACKAGE_INVALID"
     assert (source / "overview.html").read_bytes() == original
     product.stop()
     product.start()

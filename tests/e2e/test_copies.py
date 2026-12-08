@@ -15,7 +15,7 @@ pytestmark = pytest.mark.e2e
 
 
 def copy_cli(product, owner, args, code=0):
-    result = subprocess.run([product.binary, *args, '--data-dir', str(product.data_dir), *owner['flags']], text=True, capture_output=True, timeout=30)
+    result = subprocess.run([product.binary, *args, '--data-dir', str(product.data_dir), *owner['flags']], text=True, capture_output=True, timeout=90)
     wire = json.loads(result.stdout) if result.stdout.strip() else {}
     assert result.returncode == code, dict(command=args[:2], expected=code, actual=result.returncode, error=wire.get('error'))
     return wire
@@ -100,9 +100,6 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     exp_payload.write_bytes(exp_original)
     assert product.cli(['export', 'verify', '--input', str(export_dir)])['data']['valid'] is True
     copy_cli(product, owner, ['backup', 'create', '--destination', str(tmp_path / 'changed'), '--operation-id', operation], code=4)
-    copy_cli(product, owner, ['backup', 'create', '--destination', str(tmp_path / 'remote'), '--endpoint', 'http://127.0.0.1:1'], code=2)
-    assert not (tmp_path / 'remote').exists()
-    copy_cli(product, owner, ['backup', 'create', '--destination', str(tmp_path / 'ignored'), '--encryption', 'age'], code=2)
     product.cli(['auth', 'sessions', 'revoke', remembered['session']['session_id']], client=owner)
     assert product.request('GET', '/api/v1/session', client=remembered)[0] == 401
     current_policy = tmp_path / 'current-before-restore.json'

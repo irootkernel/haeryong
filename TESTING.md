@@ -113,20 +113,21 @@ fail-fast/keep-going behavior or process cleanup.
 
 | Stage | Concrete ownership and isolation |
 | --- | --- |
-| prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels and only `unit`, `integration`, or approved `manual_references`/`manual_sc19`; `go/parser` AST file-level `unit` DB isolation via `tests/tools/checklayers` with the closed 4-spec pre-DB allowlist; `go list -test -deps` upper-layer DB ban across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
+| prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (Guard 1: serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels and only `unit`, `integration`, or approved `manual_references`/`manual_sc19`; Guard 2: `go/parser` AST 6-component external-isolation guard via `tests/tools/checklayers` permanently banning real SQLite DB, real `git`/OS subprocesses, real OS signals/file locks, real OS disk FS/`.TempDir()`, real OS network sockets/`httptest.NewServer`, and real wall-clock waits/`time.Sleep`/`NewRealClock` across EVERY default-build `*_test.go` file in both `unit` and `integration` with zero allowlist, excluding only the 5 approved opt-in build tags, `browser/cmd/fixture/*`, and `tests/tools/checklayers/*_test.go`; Guard 3: `go list -test -deps` upper-layer DB and `os/exec` test bans across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`, plus a production dependency guard banning non-test packages in `cmd/...` and `internal/...` excluding `internal/testutil/...` from importing `internal/testutil/...`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
 | unit | Ginkgo specs labelled `unit`: pure domain logic, codecs, schedulers, policy evaluators, configuration, inventory identity, client snapshots, and `internal/application/*` business rules/state machines driven by composable `storagetest` fakes (zero real SQLite or filesystem store fixtures). Pytest `tests/unit` verifies actual serial/fail-fast Make behavior, permanent three-tier structural guards, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) without starting a build, product or database. |
-| integration | Ginkgo specs labelled `integration`: multi-component internal wiring under `tests/integration/...` runs 100% in-memory (`storagetest`/`memfs`/`fakeexec`/`memnet`/`FakeClock`, zero real external components per the 2026-12-08 owner amendment as of `TASK-016-10`); adapter/CLI/SQLite/foundation packages under `internal/adapters/*` and `cmd/haeryong` are transitioning off real external components in `TASK-016-11`, with permanent 6-component `prepare` guards landing in `TASK-016-12`. Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
-| E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions use public responses, process outcomes and delivered file bytes. |
+| integration | Ginkgo specs labelled `integration`: multi-component internal wiring and adapter/CLI/SQLite/foundation contracts across `tests/integration/...`, `internal/adapters/*`, `internal/application/*`, and `cmd/haeryong` run 100% pure in-memory (`storagetest`/`sqlmock`/`memfs`/`fakeexec`/`memnet`/`FakeClock`, zero real external components per Master's 2026-12-08 owner amendment, permanently enforced by `prepare` Guards 2 and 3 as of `TASK-016-12`). Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
+| E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions primarily use public responses, process outcomes and delivered file bytes, plus bounded on-disk SQLite/permission checks (`PRAGMA journal_mode`, `0600` DB/WAL permissions, and legacy pre-S1 config fixture setup in `test_headless.py` and `test_ai_off_viewer.py`). |
 
 The retired `persistence` stage is folded atomically into `integration` in
-`TASK-016-06`; per Master's 2026-12-08 owner amendment, `TASK-016-10` eliminated
-all six external components (real SQLite DB, real `git` binaries, real OS
-subprocesses/signals, real disk FS, real TCP/UDS sockets, and real wall-clock
-sleeps) from `tests/integration/...` (with `internal/adapters/*` and
-`cmd/haeryong` following in `TASK-016-11` and permanent 6-component `prepare`
-guards in `TASK-016-12`). Only `e2e` owns real external components. No GC API,
-provider, future grant issuer or alternate production coordinator is introduced
-for setup.
+`TASK-016-06`; per Master's 2026-12-08 owner amendment, `TASK-016-10` and
+`TASK-016-11` eliminated all six external components (real SQLite DB, real
+`git` binaries, real OS subprocesses/signals, real disk FS, real TCP/UDS
+sockets, and real wall-clock sleeps) from all default-build `unit` and
+`integration` tests across `tests/integration/...`, `internal/adapters/*`,
+`internal/application/*`, and `cmd/haeryong`, and `TASK-016-12` permanently
+enforces all six bans plus production `internal/testutil` isolation in
+`prepare`. Only `e2e` owns real external components. No GC API, provider,
+future grant issuer or alternate production coordinator is introduced for setup.
 
 `tests/integration/ai-workflows` is `integration`-labelled and selected by
 `make test-int` using pure in-memory offline fixtures (`tests/integration/owner-records`
@@ -315,18 +316,17 @@ private test-owned scratch directories. Test-owned report artifacts (never
 credential values) are configured via `HAERYONG_CONTRACT_REPORT` (`pytest`
 `.open("x")` `O_EXCL` JSON) and Python E2E `write_json`
 (`O_EXCL`, `0600`) reports `HAERYONG_TASK005_WORKLOAD_REPORT`,
-`HAERYONG_TASK004_WORKLOAD_REPORT`, `HAERYONG_SC20_REPORT`,
-`HAERYONG_RF07_F12_REPORT`, and `HAERYONG_SC16_REPORT` (retired Go
-`tests/integration` disk report env vars `HAERYONG_TASK006_CRASH_REPORT`,
-`HAERYONG_TASK006_REAL_INPUT_REPORT`, and `HAERYONG_TASK004_CROSSVOLUME_REPORT`
-were removed from `tests/run_checks.py` in `TASK-016-10`; real cross-volume
-E2E reporting is triaged in `TASK-016-12`).
+`HAERYONG_TASK004_WORKLOAD_REPORT`, `HAERYONG_TASK004_CROSSVOLUME_REPORT`,
+`HAERYONG_SC20_REPORT`, `HAERYONG_RF07_F12_REPORT`, and `HAERYONG_SC16_REPORT`
+(all 6 E2E reports wired by `tests/run_checks.py` as of `TASK-016-12`; retired
+Go `tests/integration` disk report env vars `HAERYONG_TASK006_CRASH_REPORT` and
+`HAERYONG_TASK006_REAL_INPUT_REPORT` remain removed).
 `HAERYONG_TEST_PORT_BAND_OFFSET` selects the closed-set port-band offset
 (`0`, `4000`, or `8000`) for parallel worker isolation.
 
 Required toolchain/cache/compiler/port/mount-input failures fail the gate.
-Effectful database/process E2E checks (and remaining real-adapter checks pending
-`TASK-016-11`) need execution authorization separate from approval of setup files.
+Effectful database/process E2E checks need execution authorization separate from
+approval of setup files.
 
 ## Language Diagnostics
 

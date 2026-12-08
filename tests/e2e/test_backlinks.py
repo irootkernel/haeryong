@@ -45,9 +45,8 @@ def test_backlinks_BL_public_counts_HEAD_CLI_and_owner_rebuild(product, owner, t
     outgoing = product.data('GET', '/api/v1/versions/' + s['version_id'] + '/references', client=owner)
     assert outgoing['counts'] == dict(edge_count='2', referenced_document_count='1')
     assert {r['edge_id'] for r in outgoing['items']} == {first['items'][0]['edge_id'], second['items'][0]['edge_id']}
-    for suffix, expected in [('?' + params, 200), ('?region_id=retry', 400), ('?unknown=canary', 400)]:
-        status, body, _ = product.request('HEAD', route + suffix, client=owner, raw=True)
-        assert status == expected and body == b''
+    status, body, _ = product.request('HEAD', route + '?' + params, client=owner, raw=True)
+    assert status == 200 and body == b''
     cli = product.cli(['backlinks', 'list', '--version', t['version_id'], '--page', 'target.html', '--region', 'retry', '--limit', '1'], client=owner)['data']
     assert cli == first
     valid_route = '/api/v1/versions/' + t['version_id'] + '/indexes/validate?kind=references'

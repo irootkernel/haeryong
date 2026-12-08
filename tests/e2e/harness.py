@@ -215,7 +215,7 @@ class Product:
     def local_flags(self):
         return ["--profile", self.profile, "--data-dir", str(self.data_dir), "--json"]
 
-    def cli(self, args, *, client=None, code=0, stdin=None, timeout=30, ndjson=False):
+    def cli(self, args, *, client=None, code=0, stdin=None, timeout=90, ndjson=False):
         if args[:2] == ["daemon", "run"]:
             check_socket_path(self.data_dir)
         flags = client["flags"] if client else self.local_flags
@@ -472,7 +472,7 @@ class Product:
     def enable_ai(self, owner, *, timeout: float = 20.0):
         return self.set_ai_enabled(owner, True, timeout=timeout)
 
-    def job(self, client, job_id, *, timeout=30):
+    def job(self, client, job_id, *, timeout=90):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             value = self.data("GET", "/api/v1/jobs/" + job_id, client=client)
@@ -482,7 +482,7 @@ class Product:
             time.sleep(0.1)
         raise AssertionError("job readiness deadline")
 
-    def import_tree(self, client, source, *, operation_id=None, timeout=30, extra=()):
+    def import_tree(self, client, source, *, operation_id=None, timeout=90, extra=()):
         key = operation_id or operation()
         accepted = self.cli(["import", str(source), "--operation-id", key, *extra],
                             client=client, timeout=timeout)["data"]

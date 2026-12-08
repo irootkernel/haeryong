@@ -103,6 +103,40 @@ var _ = It("T-014-02-03 and -06 audit by server request ID before dispatch and i
 	Expect(calls).To(Equal(2))
 })
 
+var _ = It("T-016-12 rejects invalid, duplicate, mixed, and non-read Aquarium-Passive-Read alias headers with 400", Label("unit"), func() {
+	store := &auditStore{}
+	core := appauth.New(store)
+	calls := 0
+	product, err := New(core, Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		respond(w, r, 200, map[string]bool{"ok": true}, nil)
+	}))
+	Expect(err).NotTo(HaveOccurred())
+	socket, err := NewCockpit(core, product, "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+
+	cases := []struct {
+		method  string
+		path    string
+		headers http.Header
+	}{
+		{"GET", "/api/v1/projects", http.Header{"Aquarium-Passive-Read": {"0"}}},
+		{"GET", "/api/v1/projects", http.Header{"Aquarium-Passive-Read": {"1, 1"}}},
+		{"GET", "/api/v1/projects", http.Header{"Aquarium-Passive-Read": {"1", "1"}}},
+		{"GET", "/api/v1/projects", http.Header{"Haeryong-Passive-Read": {"0"}, "Aquarium-Passive-Read": {"1"}}},
+		{"POST", "/api/v1/projects", http.Header{"Aquarium-Passive-Read": {"1"}}},
+	}
+	for _, tc := range cases {
+		r := httptest.NewRequest(tc.method, "http://localhost"+tc.path, nil)
+		r.Header = tc.headers
+		w := httptest.NewRecorder()
+		socket.ServeHTTP(w, r)
+		Expect(w.Code).To(Equal(400), "case %s %s %v", tc.method, tc.path, tc.headers)
+		Expect(w.Body.String()).To(ContainSubstring(`"code":"INVALID_REQUEST"`))
+	}
+	Expect(calls).To(Equal(0))
+})
+
 var _ = It("T-014-02-06 drops invalid fields independently and bounds exact I2 syntax", Label("unit"), func() {
 	got := parseClientContext(http.Header{
 		"Aquarium-Context": {strings.TrimSuffix(strings.Repeat("aq:gul:doc:1,", 17), ",")},

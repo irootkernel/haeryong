@@ -244,4 +244,26 @@ def test_scans_T00801_managed_files_captures_and_crash_restart_recovery(product,
     assert isinstance(
         product.data("GET", f"/api/v1/jobs/{job_a}/findings", client=owner)["items"], list
     )
+
+    # Real SQLite T-008-03 freshness read-through and coverage cursor persistence across SIGKILL restart.
+    mid_assessments = product.data("GET", f"/api/v1/versions/{mid_version_id}/assessments", client=owner)
+    mid_freshness = mid_assessments["applicable"]
+    assert mid_freshness["status"] == "not_assessed"
+    assert mid_freshness["scope"] == {"kind": "version", "page_path": None, "region_id": None}
+    mid_cov = mid_freshness["coverage"]
+    assert mid_cov["eligible"] == page_count and mid_cov["assessed"] == 0 and mid_cov["complete"] is False
+    units_url = mid_cov["units_url"]
+    sep = "&" if "?" in units_url else "?"
+    first_units = product.data("GET", f"{units_url}{sep}limit=10", client=owner)
+    assert len(first_units["items"]) == 10 and first_units["next_cursor"]
+    assert all(u["outcome"] == "not_checked" for u in first_units["items"])
+    # Freshness stays independent of personal Review mutations.
+    product.data(
+        "PUT",
+        f"/api/v1/versions/{mid_version_id}/review",
+        client=owner,
+        headers={"Idempotency-Key": operation(), "If-None-Match": "*"},
+        body={"action": "complete", "state": "reviewed"},
+    )
+    assert product.data("GET", f"/api/v1/versions/{mid_version_id}/assessments", client=owner) == mid_assessments
     assert not product.nonexistent_provider.exists()

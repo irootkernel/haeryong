@@ -2,10 +2,10 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build/constraint"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -16,164 +16,60 @@ import (
 	"strings"
 )
 
-type allowlistKey struct {
-	file  string
-	title string
+var optInBuildTags = map[string]bool{
+	"haeryong_provider_live":   true,
+	"haeryong_provider_replay": true,
+	"haeryong_controlled_ui":   true,
+	"manual_references":        true,
+	"manual_sc19":              true,
 }
 
-// Closed 4-spec pre-DB allowlist verified in docs/testing/test-pyramid-audit.md Section 4.1.
-var closedPreDBAllowlist = map[allowlistKey]map[string]bool{
-	{
-		file:  "cmd/haeryong/context_refs_test.go",
-		title: "T-014-05-03 bounds ambient values and emits one diagnostic per invocation",
-	}: {"run": true},
-	{
-		file:  "cmd/haeryong/context_refs_test.go",
-		title: "T-014-05-04 daemon entry clears context without inheriting attribution in a helper",
-	}: {"run": true},
-	{
-		file:  "cmd/haeryong/context_refs_test.go",
-		title: "T-014-05-03 C2 invalid request-file refs exit 2 before creating pending or lock files",
-	}: {"run": true},
-	{
-		file:  "cmd/haeryong/doctor_unit_test.go",
-		title: "TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance",
-	}: {"cli": true},
+var allowedLayerLabels = map[string]bool{
+	"unit":              true,
+	"integration":       true,
+	"manual_references": true,
+	"manual_sc19":       true,
 }
 
-var allowlistPackages = map[string]bool{
-	"cmd/haeryong":                   true,
-	"internal/adapters/sqlite":       true,
-	"internal/adapters/foundation":   true,
-	"internal/adapters/localcontrol": true,
+type banSpec struct {
+	banID  string
+	reason string
+}
+
+type banConfig struct {
+	bannedImports      map[string]banSpec            // importPath -> banSpec (Ban 1 modernc.org/sqlite, Ban 2 os/exec, Ban 4 io/ioutil, Ban 5 portband)
+	bannedBlankImports map[string]banSpec            // importPath -> banSpec when blank-imported (_)
+	bannedSelectors    map[string]map[string]banSpec // importPath -> symbol -> banSpec
+	portbandImports    map[string]bool               // allowed only inside internal/testutil/portband itself
 }
 
 type parsedTestFile struct {
-	relPath           string
-	relDir            string
-	pkgName           string
-	file              *ast.File
-	fset              *token.FileSet
-	hasUnitLabel      bool
-	imports           map[string]string // local alias -> import path ("." for dot import)
-	dotImports        map[string]bool   // import paths dot-imported
-	ginkgoAliases     map[string]bool
-	bannedImportPaths []string
-	bannedImportNames map[string]string // local alias -> import path
-	serviceAliases    map[string]bool
-	serviceDotImport  bool
+	relPath       string
+	relDir        string
+	pkgName       string
+	file          *ast.File
+	fset          *token.FileSet
+	excluded      bool
+	imports       map[string]string // local alias -> import path
+	dotImports    map[string]bool   // import paths dot-imported
+	allImports    []importEntry
+	ginkgoAliases map[string]bool
 }
 
-type dryRunInfo struct {
-	unitFiles       map[string]bool
-	allowlistCounts map[allowlistKey]int
+type importEntry struct {
+	alias string
+	path  string
+	pos   token.Pos
 }
 
-type dryRunLocation struct {
-	FileName string `json:"FileName"`
-}
-
-type dryRunSpec struct {
-	LeafNodeType                string           `json:"LeafNodeType"`
-	LeafNodeText                string           `json:"LeafNodeText"`
-	LeafNodeLabels              []string         `json:"LeafNodeLabels"`
-	ContainerHierarchyLabels    [][]string       `json:"ContainerHierarchyLabels"`
-	LeafNodeLocation            dryRunLocation   `json:"LeafNodeLocation"`
-	ContainerHierarchyLocations []dryRunLocation `json:"ContainerHierarchyLocations"`
-}
-
-type dryRunSuite struct {
-	SpecReports []dryRunSpec `json:"SpecReports"`
-}
-
-func loadDryRunInfo(root, reportPath string) (*dryRunInfo, error) {
-	info := &dryRunInfo{
-		unitFiles:       map[string]bool{},
-		allowlistCounts: map[allowlistKey]int{},
-	}
-	if reportPath == "" {
-		return info, nil
-	}
-	data, err := os.ReadFile(reportPath)
-	if err != nil {
-		return nil, fmt.Errorf("read dryrun report %s: %w", reportPath, err)
-	}
-	var suites []dryRunSuite
-	if err := json.Unmarshal(data, &suites); err != nil {
-		return nil, fmt.Errorf("parse dryrun report %s: %w", reportPath, err)
-	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		resolvedRoot = root
-	}
-	normRel := func(fileName string) string {
-		if fileName == "" {
-			return ""
-		}
-		absPath := fileName
-		if !filepath.IsAbs(absPath) {
-			absPath = filepath.Join(root, absPath)
-		}
-		if eval, err := filepath.EvalSymlinks(absPath); err == nil {
-			absPath = eval
-		}
-		rel, err := filepath.Rel(resolvedRoot, absPath)
-		if err != nil {
-			rel, err = filepath.Rel(root, fileName)
-			if err != nil {
-				return ""
-			}
-		}
-		relPosix := filepath.ToSlash(rel)
-		if strings.HasPrefix(relPosix, "../") {
-			return ""
-		}
-		return relPosix
-	}
-
-	for _, suite := range suites {
-		for _, spec := range suite.SpecReports {
-			if spec.LeafNodeType != "It" && spec.LeafNodeType != "Specify" {
-				continue
-			}
-			isUnit := false
-			for _, l := range spec.LeafNodeLabels {
-				if l == "unit" {
-					isUnit = true
-				}
-			}
-			for _, grp := range spec.ContainerHierarchyLabels {
-				for _, l := range grp {
-					if l == "unit" {
-						isUnit = true
-					}
-				}
-			}
-			leafRel := normRel(spec.LeafNodeLocation.FileName)
-			if isUnit {
-				if leafRel != "" {
-					info.unitFiles[leafRel] = true
-				}
-				for _, loc := range spec.ContainerHierarchyLocations {
-					if cRel := normRel(loc.FileName); cRel != "" {
-						info.unitFiles[cRel] = true
-					}
-				}
-			}
-			if leafRel != "" {
-				key := allowlistKey{file: leafRel, title: spec.LeafNodeText}
-				if closedPreDBAllowlist[key] != nil {
-					info.allowlistCounts[key]++
-				}
-			}
-		}
-	}
-	return info, nil
+type taintedInfo struct {
+	file   string
+	reason string
 }
 
 func main() {
 	rootFlag := flag.String("root", ".", "repository root directory")
-	dryRunFlag := flag.String("dryrun", "", "optional path to Ginkgo --dry-run JSON report")
+	_ = flag.String("dryrun", "", "accepted for CLI compatibility (unused; Guard 2 enforces all default-build test files directly)")
 	flag.Parse()
 
 	root, err := filepath.Abs(*rootFlag)
@@ -182,17 +78,10 @@ func main() {
 		os.Exit(2)
 	}
 
-	dryInfo, err := loadDryRunInfo(root, *dryRunFlag)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "checklayers: %v\n", err)
-		os.Exit(2)
-	}
-
 	modulePath := readModulePath(filepath.Join(root, "go.mod"))
-	bannedImports := buildBannedImports(modulePath)
-	serviceImports := buildServiceImports(modulePath)
+	cfg := buildBanConfig(modulePath)
 
-	violations, err := checkRoot(root, bannedImports, serviceImports, dryInfo)
+	violations, err := checkRoot(root, cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "checklayers: %v\n", err)
 		os.Exit(2)
@@ -225,36 +114,178 @@ func readModulePath(goModPath string) string {
 	return "haeryong.local/haeryong"
 }
 
-func buildBannedImports(modulePath string) map[string]bool {
-	m := map[string]bool{
-		"modernc.org/sqlite": true,
-		"haeryong.local/haeryong/internal/adapters/sqlite":     true,
-		"haeryong.local/haeryong/internal/adapters/foundation": true,
+func buildBanConfig(modulePath string) banConfig {
+	cfg := banConfig{
+		bannedImports: map[string]banSpec{
+			"modernc.org/sqlite": {banID: "Ban 1 (real-db)", reason: "real SQLite driver import"},
+			"os/exec":            {banID: "Ban 2 (real-exec)", reason: "real OS subprocess import"},
+			"io/ioutil":          {banID: "Ban 4 (real-fs)", reason: "deprecated real OS filesystem ioutil import"},
+		},
+		bannedBlankImports: map[string]banSpec{},
+		bannedSelectors:    map[string]map[string]banSpec{},
+		portbandImports:    map[string]bool{},
 	}
-	if modulePath != "" {
-		m[modulePath+"/internal/adapters/sqlite"] = true
-		m[modulePath+"/internal/adapters/foundation"] = true
-	}
-	return m
-}
 
-func buildServiceImports(modulePath string) map[string]bool {
-	m := map[string]bool{
-		"haeryong.local/haeryong/internal/application/service": true,
-	}
-	if modulePath != "" {
-		m[modulePath+"/internal/application/service"] = true
-	}
-	return m
-}
-
-func checkRoot(root string, bannedImports, serviceImports map[string]bool, dryInfo *dryRunInfo) ([]string, error) {
-	if dryInfo == nil {
-		dryInfo = &dryRunInfo{
-			unitFiles:       map[string]bool{},
-			allowlistCounts: map[allowlistKey]int{},
+	addSel := func(importPath string, spec banSpec, names ...string) {
+		if cfg.bannedSelectors[importPath] == nil {
+			cfg.bannedSelectors[importPath] = map[string]banSpec{}
+		}
+		for _, name := range names {
+			cfg.bannedSelectors[importPath][name] = spec
 		}
 	}
+
+	// Ban 1: Real SQLite DB constructors, direct database/sql.Open, and profile writer lock openers.
+	dbSpec := banSpec{banID: "Ban 1 (real-db)", reason: "real SQLite DB constructor/opener"}
+	addSel("database/sql", dbSpec, "Open")
+	for _, mod := range uniqueModulePaths(modulePath) {
+		cfg.bannedBlankImports[mod+"/internal/adapters/sqlite"] = banSpec{banID: "Ban 1 (real-db)", reason: "side-effect real SQLite adapter import"}
+		cfg.bannedBlankImports[mod+"/internal/adapters/foundation"] = banSpec{banID: "Ban 1 (real-db)", reason: "side-effect real foundation adapter import"}
+		addSel(mod+"/internal/adapters/sqlite", dbSpec, "Open", "New", "Initialize")
+		addSel(mod+"/internal/adapters/foundation", dbSpec, "Open", "New", "Initialize")
+		addSel(mod+"/internal/application/service", dbSpec, "OpenWriter", "OpenRecoveryWriter")
+		cfg.portbandImports[mod+"/internal/testutil/portband"] = true
+	}
+
+	// Ban 2: Real git / OS subprocesses.
+	execSpec := banSpec{banID: "Ban 2 (real-exec)", reason: "real OS subprocess launch"}
+	addSel("os/exec", execSpec, "Command", "CommandContext")
+	addSel("os", execSpec, "StartProcess")
+	addSel("syscall", execSpec, "ForkExec", "Exec")
+
+	// Ban 3: Real OS signals / file locks.
+	sigSpec := banSpec{banID: "Ban 3 (real-signal-lock)", reason: "real OS signal or file lock"}
+	addSel("syscall", sigSpec, "SIGKILL", "SIGTERM", "Kill", "Flock")
+	addSel("golang.org/x/sys/unix", sigSpec, "Kill", "Flock")
+	addSel("os", sigSpec, "FindProcess")
+
+	// Ban 4: Real OS disk filesystem.
+	fsSpec := banSpec{banID: "Ban 4 (real-fs)", reason: "real OS disk filesystem access"}
+	addSel("os", fsSpec,
+		"MkdirTemp", "CreateTemp", "WriteFile", "ReadFile", "Create",
+		"Open", "OpenFile", "Mkdir", "MkdirAll", "Remove", "RemoveAll",
+		"Rename", "Chmod", "Symlink", "Link", "Lstat", "Stat",
+		"ReadDir", "DirFS", "OpenRoot", "Truncate", "CopyFS", "Readlink",
+	)
+	addSel("path/filepath", fsSpec, "Walk", "WalkDir", "Glob", "EvalSymlinks")
+
+	// Ban 5: Real OS network sockets.
+	netSpec := banSpec{banID: "Ban 5 (real-net)", reason: "real OS network socket"}
+	addSel("net", netSpec,
+		"Listen", "ListenPacket", "ListenTCP", "ListenUDP", "ListenUnix",
+		"Dial", "DialTimeout", "DialTCP", "DialUDP", "DialUnix",
+		"ListenConfig", "Dialer",
+	)
+	addSel("crypto/tls", netSpec, "Listen", "Dial", "DialWithDialer")
+	addSel("net/http", netSpec, "ListenAndServe", "ListenAndServeTLS")
+	addSel("net/http/httptest", netSpec, "NewServer", "NewTLSServer", "NewUnstartedServer")
+
+	// Ban 6: Real wall-clock waits and real clock constructors.
+	clockSpec := banSpec{banID: "Ban 6 (real-clock)", reason: "real wall-clock wait or real clock"}
+	addSel("time", clockSpec, "Sleep")
+	for _, mod := range uniqueModulePaths(modulePath) {
+		addSel(mod+"/internal/application/retention", clockSpec, "NewRealClock")
+	}
+
+	return cfg
+}
+
+func uniqueModulePaths(modulePath string) []string {
+	out := []string{"haeryong.local/haeryong"}
+	if modulePath != "" && modulePath != "haeryong.local/haeryong" {
+		out = append(out, modulePath)
+	}
+	return out
+}
+
+var unqualifiedSubprocessHelpers = map[string]banSpec{
+	"testBinary":  {banID: "Ban 2 (real-exec)", reason: "real subprocess binary launcher"},
+	"startDaemon": {banID: "Ban 2 (real-exec)", reason: "real daemon subprocess launcher"},
+	"initProfile": {banID: "Ban 2 (real-exec)", reason: "real profile subprocess launcher"},
+	"cliTimeout":  {banID: "Ban 2 (real-exec)", reason: "real CLI subprocess launcher"},
+}
+
+func isExcludedPath(relPosix string) bool {
+	return strings.HasPrefix(relPosix, "internal/adapters/http/auth/browser/cmd/fixture/") ||
+		strings.HasPrefix(relPosix, "tests/tools/checklayers/")
+}
+
+func isOptInOnlyBuildFile(file *ast.File) bool {
+	for _, cg := range file.Comments {
+		if cg.Pos() >= file.Package {
+			break
+		}
+		for _, c := range cg.List {
+			if !constraint.IsGoBuild(c.Text) {
+				continue
+			}
+			expr, err := constraint.Parse(c.Text)
+			if err != nil {
+				return false
+			}
+			return isOptInOnlyConstraint(expr)
+		}
+	}
+	return false
+}
+
+func isOptInOnlyConstraint(expr constraint.Expr) bool {
+	evalFor := func(optInEnabled bool) bool {
+		for _, goos := range []string{"darwin", "linux"} {
+			for _, goarch := range []string{"arm64", "amd64"} {
+				for _, cgo := range []bool{false, true} {
+					for _, race := range []bool{false, true} {
+						for _, osusergo := range []bool{false, true} {
+							ok := expr.Eval(func(tag string) bool {
+								if optInBuildTags[tag] {
+									return optInEnabled
+								}
+								switch tag {
+								case goos, goarch, "unix", "gc":
+									return true
+								case "cgo":
+									return cgo
+								case "race":
+									return race
+								case "osusergo":
+									return osusergo
+								default:
+									// Standard Go release tags (go1.1 .. go1.27+) are true in default builds.
+									if strings.HasPrefix(tag, "go1.") {
+										return true
+									}
+									return false
+								}
+							})
+							if ok {
+								return true
+							}
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+	// Excluded ONLY if default builds (incl. --race, gc, go1.N) on darwin/linux NEVER include the file
+	// and enabling the approved opt-in tags DOES include it.
+	return !evalFor(false) && evalFor(true)
+}
+
+func isTestHelperGoFile(relPosix string) bool {
+	if !strings.HasSuffix(relPosix, ".go") || strings.HasSuffix(relPosix, "_test.go") {
+		return false
+	}
+	if strings.HasPrefix(relPosix, "internal/application/storage/storagetest/") {
+		return true
+	}
+	if strings.HasPrefix(relPosix, "internal/testutil/") && !strings.HasPrefix(relPosix, "internal/testutil/portband/") {
+		return true
+	}
+	return false
+}
+
+func checkRoot(root string, cfg banConfig) ([]string, error) {
 	var parsed []*parsedTestFile
 	for _, base := range []string{"cmd", "internal", "tests"} {
 		baseDir := filepath.Join(root, base)
@@ -271,24 +302,21 @@ func checkRoot(root string, bannedImports, serviceImports map[string]bool, dryIn
 				}
 				return nil
 			}
-			if !strings.HasSuffix(d.Name(), "_test.go") {
-				return nil
-			}
 			rel, err := filepath.Rel(root, path)
 			if err != nil {
 				return err
 			}
 			relPosix := filepath.ToSlash(rel)
+			if !strings.HasSuffix(d.Name(), "_test.go") && !isTestHelperGoFile(relPosix) {
+				return nil
+			}
 			relDir := filepath.ToSlash(filepath.Dir(rel))
 			fset := token.NewFileSet()
-			file, err := parser.ParseFile(fset, path, nil, 0)
+			file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
 			if err != nil {
 				return fmt.Errorf("parse %s: %w", relPosix, err)
 			}
-			pf := analyzeFile(relPosix, relDir, file, fset, bannedImports, serviceImports)
-			if dryInfo.unitFiles[relPosix] {
-				pf.hasUnitLabel = true
-			}
+			pf := analyzeFile(relPosix, relDir, file, fset)
 			parsed = append(parsed, pf)
 			return nil
 		})
@@ -298,80 +326,58 @@ func checkRoot(root string, bannedImports, serviceImports map[string]bool, dryIn
 	}
 
 	var violations []string
-	// Enforce runtime allowlist spec registration uniqueness from Ginkgo dry-run (catches loop-generated duplicates).
-	for key, count := range dryInfo.allowlistCounts {
-		if count > 1 {
-			violations = append(violations, fmt.Sprintf("%s: Rule 2c: duplicate runtime allowlisted spec registration %q (observed %d times in dry-run; closed 4-spec allowlist permits at most one)", key.file, key.title, count))
-		}
-	}
+
 	// Repo-wide Ginkgo Label(...) check across ALL *_test.go files regardless of build tags:
-	// 1) Every Label(...) arg must be a string literal (prevents variable-based Label(layer) bypass of AST/selection).
+	// 1) Every Label(...) arg must be a string literal.
 	// 2) No "persistence" or unknown label may appear in any leaf or container, even in build-tagged files.
 	for _, pf := range parsed {
 		violations = append(violations, checkAllGinkgoLabels(pf)...)
 	}
 
-	// Group parsed test files by (relDir, pkgName) for Rule 2b.
+	// Group checked (non-excluded) default-build test files by (relDir, pkgName)
+	// for same-package tainted helper propagation.
 	type pkgKey struct {
 		dir     string
 		pkgName string
 	}
 	byPkg := map[pkgKey][]*parsedTestFile{}
 	for _, pf := range parsed {
+		if pf.excluded {
+			continue
+		}
 		k := pkgKey{dir: pf.relDir, pkgName: pf.pkgName}
 		byPkg[k] = append(byPkg[k], pf)
 	}
 
-	// Collect DB-helper package-level symbols in allowlist packages (Rule 2b).
-	dbHelperSyms := map[pkgKey]map[string]string{} // pkgKey -> symName -> sourceFile
+	taintedByPkg := map[pkgKey]map[string]taintedInfo{}
 	for k, files := range byPkg {
-		if !allowlistPackages[k.dir] {
-			continue
-		}
-		syms := map[string]string{}
-		for _, pf := range files {
-			if !isDBHelperFile(pf) {
-				continue
-			}
-			for _, name := range collectPackageLevelSymbols(pf.file) {
-				if _, exists := syms[name]; !exists {
-					syms[name] = pf.relPath
-				}
-			}
-		}
-		// In cmd/haeryong, also capture individual same-package *_test.go helper functions
-		// that invoke banned entrypoints/subprocess launchers (e.g. testBinary, cliTimeout,
-		// startDaemon, cliWithStderr) without tainting pure helpers like selection() in main_test.go.
-		if k.dir == "cmd/haeryong" {
-			collectCmdSubprocessHelpers(files, syms)
-		}
+		syms := collectTaintedHelpers(files, cfg)
 		if len(syms) > 0 {
-			dbHelperSyms[k] = syms
+			taintedByPkg[k] = syms
 		}
 	}
 
 	for _, pf := range parsed {
-		if !pf.hasUnitLabel {
+		if pf.excluded {
 			continue
 		}
 		k := pkgKey{dir: pf.relDir, pkgName: pf.pkgName}
-		violations = append(violations, checkUnitFile(pf, dbHelperSyms[k])...)
+		violations = append(violations, checkTestFile(pf, cfg, taintedByPkg[k])...)
 	}
 	return violations, nil
 }
 
-func analyzeFile(relPosix, relDir string, file *ast.File, fset *token.FileSet, bannedImports, serviceImports map[string]bool) *parsedTestFile {
+func analyzeFile(relPosix, relDir string, file *ast.File, fset *token.FileSet) *parsedTestFile {
 	pf := &parsedTestFile{
-		relPath:           relPosix,
-		relDir:            relDir,
-		pkgName:           file.Name.Name,
-		file:              file,
-		fset:              fset,
-		imports:           map[string]string{},
-		dotImports:        map[string]bool{},
-		ginkgoAliases:     map[string]bool{},
-		bannedImportNames: map[string]string{},
-		serviceAliases:    map[string]bool{},
+		relPath:       relPosix,
+		relDir:        relDir,
+		pkgName:       file.Name.Name,
+		file:          file,
+		fset:          fset,
+		excluded:      isExcludedPath(relPosix) || isOptInOnlyBuildFile(file),
+		imports:       map[string]string{},
+		dotImports:    map[string]bool{},
+		ginkgoAliases: map[string]bool{},
 	}
 
 	for _, spec := range file.Imports {
@@ -383,6 +389,7 @@ func analyzeFile(relPosix, relDir string, file *ast.File, fset *token.FileSet, b
 		if spec.Name != nil {
 			alias = spec.Name.Name
 		}
+		pf.allImports = append(pf.allImports, importEntry{alias: alias, path: importPath, pos: spec.Pos()})
 		if alias == "." {
 			pf.dotImports[importPath] = true
 		} else if alias != "_" {
@@ -393,22 +400,7 @@ func analyzeFile(relPosix, relDir string, file *ast.File, fset *token.FileSet, b
 				pf.ginkgoAliases[alias] = true
 			}
 		}
-		if bannedImports[importPath] {
-			pf.bannedImportPaths = append(pf.bannedImportPaths, importPath)
-			if alias != "." && alias != "_" {
-				pf.bannedImportNames[alias] = importPath
-			}
-		}
-		if serviceImports[importPath] {
-			if alias == "." {
-				pf.serviceDotImport = true
-			} else if alias != "_" {
-				pf.serviceAliases[alias] = true
-			}
-		}
 	}
-
-	pf.hasUnitLabel = fileHasUnitLabel(file, pf.ginkgoAliases)
 	return pf
 }
 
@@ -427,15 +419,7 @@ func defaultImportAlias(importPath string) string {
 	return base
 }
 
-var allowedLayerLabels = map[string]bool{
-	"unit":              true,
-	"integration":       true,
-	"manual_references": true,
-	"manual_sc19":       true,
-}
-
 func checkAllGinkgoLabels(pf *parsedTestFile) []string {
-	// Only check files that actually import Ginkgo.
 	if !pf.dotImports["github.com/onsi/ginkgo/v2"] && !pf.dotImports["github.com/onsi/ginkgo"] && len(pf.ginkgoAliases) == 0 {
 		return nil
 	}
@@ -478,32 +462,6 @@ func checkAllGinkgoLabels(pf *parsedTestFile) []string {
 	return violations
 }
 
-func fileHasUnitLabel(file *ast.File, ginkgoAliases map[string]bool) bool {
-	found := false
-	ast.Inspect(file, func(n ast.Node) bool {
-		if found {
-			return false
-		}
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if !isGinkgoCall(call.Fun, "Label", ginkgoAliases) {
-			return true
-		}
-		for _, arg := range call.Args {
-			if lit, ok := arg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if val, err := strconv.Unquote(lit.Value); err == nil && val == "unit" {
-					found = true
-					return false
-				}
-			}
-		}
-		return true
-	})
-	return found
-}
-
 func isGinkgoCall(fun ast.Expr, name string, ginkgoAliases map[string]bool) bool {
 	switch expr := fun.(type) {
 	case *ast.Ident:
@@ -516,46 +474,60 @@ func isGinkgoCall(fun ast.Expr, name string, ginkgoAliases map[string]bool) bool
 	return false
 }
 
-func isDBHelperFile(pf *parsedTestFile) bool {
-	if len(pf.bannedImportPaths) > 0 {
-		return true
-	}
-	// In package sqlite and package foundation, a same-package *_test.go file can
-	// open a real database via unqualified Open/New/Initialize without importing
-	// internal/adapters/sqlite or modernc.org/sqlite.
+func unqualifiedSamePkgBan(pf *parsedTestFile, name string) (banSpec, bool) {
 	if (pf.relDir == "internal/adapters/sqlite" && pf.pkgName == "sqlite") ||
 		(pf.relDir == "internal/adapters/foundation" && pf.pkgName == "foundation") {
-		if fileCallsUnqualified(pf.file, map[string]bool{"Open": true, "New": true, "Initialize": true}) {
-			return true
+		if name == "Open" || name == "New" || name == "Initialize" {
+			return banSpec{banID: "Ban 1 (real-db)", reason: "unqualified real SQLite/foundation constructor " + name}, true
 		}
 	}
-	return false
-}
-
-func fileCallsUnqualified(file *ast.File, names map[string]bool) bool {
-	found := false
-	w := &scopeWalker{
-		onIdentRef: func(id *ast.Ident, shadowed func(string) bool, _ []string) {
-			if found {
-				return
-			}
-			if names[id.Name] && !shadowed(id.Name) {
-				found = true
-			}
-		},
+	if pf.relDir == "internal/application/retention" && pf.pkgName == "retention" && name == "NewRealClock" {
+		return banSpec{banID: "Ban 6 (real-clock)", reason: "unqualified real clock constructor NewRealClock"}, true
 	}
-	w.walkFile(file)
-	return found
+	if spec, ok := unqualifiedSubprocessHelpers[name]; ok {
+		return spec, true
+	}
+	return banSpec{}, false
 }
 
-var cmdBannedRefs = map[string]bool{
-	"run":         true,
-	"execute":     true,
-	"cli":         true,
-	"cliTimeout":  true,
-	"initProfile": true,
-	"startDaemon": true,
-	"testBinary":  true,
+func matchSelectorBan(pf *parsedTestFile, cfg banConfig, sel *ast.SelectorExpr, shadowed func(string) bool) (banSpec, string, bool) {
+	// Ban 4: Any .TempDir selector/method call (e.g., t.TempDir(), GinkgoT().TempDir()).
+	if sel.Sel.Name == "TempDir" {
+		return banSpec{banID: "Ban 4 (real-fs)", reason: "real temporary directory helper"}, ".TempDir()", true
+	}
+	xIdent, ok := sel.X.(*ast.Ident)
+	if !ok || shadowed(xIdent.Name) {
+		return banSpec{}, "", false
+	}
+	impPath, isImport := pf.imports[xIdent.Name]
+	if !isImport {
+		return banSpec{}, "", false
+	}
+	if symMap := cfg.bannedSelectors[impPath]; symMap != nil {
+		if spec, banned := symMap[sel.Sel.Name]; banned {
+			return spec, fmt.Sprintf("%s.%s (from %q)", xIdent.Name, sel.Sel.Name, impPath), true
+		}
+	}
+	return banSpec{}, "", false
+}
+
+func matchIdentBan(pf *parsedTestFile, cfg banConfig, id *ast.Ident, shadowed func(string) bool) (banSpec, string, bool) {
+	if shadowed(id.Name) {
+		return banSpec{}, "", false
+	}
+	// Check dot-imported packages for banned symbols.
+	for impPath := range pf.dotImports {
+		if symMap := cfg.bannedSelectors[impPath]; symMap != nil {
+			if spec, banned := symMap[id.Name]; banned {
+				return spec, fmt.Sprintf("dot-imported %s (from %q)", id.Name, impPath), true
+			}
+		}
+	}
+	// Check same-package unqualified constructors and subprocess launcher helpers.
+	if spec, banned := unqualifiedSamePkgBan(pf, id.Name); banned {
+		return spec, id.Name, true
+	}
+	return banSpec{}, "", false
 }
 
 func receiverBaseTypeName(recv *ast.FieldList) string {
@@ -581,138 +553,14 @@ func receiverBaseTypeName(recv *ast.FieldList) string {
 	}
 }
 
-func collectCmdSubprocessHelpers(files []*parsedTestFile, syms map[string]string) {
-	// Fixed-point propagation over cmd/haeryong *_test.go declarations:
-	// - non-method helper functions referencing banned/tainted symbols
-	// - receiver methods referencing banned/tainted symbols (tainting the receiver type name)
-	// - package-level var/const ValueSpecs initialized from banned/tainted symbols (e.g. var invoke = cliWithStderr)
-	// Pure helpers such as selection() in main_test.go remain untainted.
-	changed := true
-	for changed {
-		changed = false
-		for _, pf := range files {
-			for _, decl := range pf.file.Decls {
-				switch d := decl.(type) {
-				case *ast.FuncDecl:
-					if d.Name == nil || d.Body == nil {
-						continue
-					}
-					if d.Recv == nil {
-						name := d.Name.Name
-						if !includeHelperSymbol(name, true) {
-							continue
-						}
-						if _, already := syms[name]; already || cmdBannedRefs[name] {
-							continue
-						}
-						if declUsesCmdBanned(pf, d, syms) {
-							syms[name] = pf.relPath
-							changed = true
-						}
-					} else {
-						recvType := receiverBaseTypeName(d.Recv)
-						if !includeHelperSymbol(recvType, false) {
-							continue
-						}
-						if _, already := syms[recvType]; already || cmdBannedRefs[recvType] {
-							continue
-						}
-						if declUsesCmdBanned(pf, d, syms) {
-							syms[recvType] = pf.relPath
-							changed = true
-						}
-					}
-				case *ast.GenDecl:
-					if d.Tok != token.VAR && d.Tok != token.CONST {
-						continue
-					}
-					for _, spec := range d.Specs {
-						vs, ok := spec.(*ast.ValueSpec)
-						if !ok {
-							continue
-						}
-						typeTainted := vs.Type != nil && exprUsesCmdBanned(pf, vs.Type, syms)
-						for i, id := range vs.Names {
-							name := id.Name
-							if !includeHelperSymbol(name, false) {
-								continue
-							}
-							if _, already := syms[name]; already || cmdBannedRefs[name] {
-								continue
-							}
-							if typeTainted {
-								syms[name] = pf.relPath
-								changed = true
-								continue
-							}
-							if len(vs.Values) == 0 {
-								continue
-							}
-							var exprs []ast.Expr
-							if len(vs.Values) == len(vs.Names) {
-								exprs = []ast.Expr{vs.Values[i]}
-							} else {
-								exprs = vs.Values
-							}
-							for _, expr := range exprs {
-								if exprUsesCmdBanned(pf, expr, syms) {
-									syms[name] = pf.relPath
-									changed = true
-									break
-								}
-							}
-						}
-					}
-				}
-			}
-		}
+func includeHelperSymbol(name string, isFunc bool) bool {
+	if name == "" || name == "_" || name == "init" {
+		return false
 	}
-}
-
-func makeCmdBannedWalker(pf *parsedTestFile, syms map[string]string, found *bool) *scopeWalker {
-	return &scopeWalker{
-		ginkgoAliases: pf.ginkgoAliases,
-		onSelector: func(sel *ast.SelectorExpr, shadowed func(string) bool, _ []string) {
-			if *found {
-				return
-			}
-			if xIdent, ok := sel.X.(*ast.Ident); ok && !shadowed(xIdent.Name) && sel.Sel.Name == "OpenWriter" {
-				if pf.serviceAliases[xIdent.Name] || xIdent.Name == "service" {
-					*found = true
-				}
-			}
-		},
-		onIdentRef: func(id *ast.Ident, shadowed func(string) bool, _ []string) {
-			if *found || shadowed(id.Name) {
-				return
-			}
-			if pf.serviceDotImport && id.Name == "OpenWriter" {
-				*found = true
-				return
-			}
-			if cmdBannedRefs[id.Name] {
-				*found = true
-				return
-			}
-			if _, ok := syms[id.Name]; ok {
-				*found = true
-			}
-		},
+	if isFunc && strings.HasPrefix(name, "Test") {
+		return false
 	}
-}
-
-func declUsesCmdBanned(pf *parsedTestFile, fn *ast.FuncDecl, syms map[string]string) bool {
-	found := false
-	w := makeCmdBannedWalker(pf, syms, &found)
-	w.walkDecl(fn, false)
-	return found
-}
-
-func exprUsesCmdBanned(pf *parsedTestFile, expr ast.Expr, syms map[string]string) bool {
-	found := false
-	w := makeCmdBannedWalker(pf, syms, &found)
-	w.walkExpr(expr)
-	return found
+	return true
 }
 
 func collectPackageLevelSymbols(file *ast.File) []string {
@@ -749,132 +597,201 @@ func collectPackageLevelSymbols(file *ast.File) []string {
 	return names
 }
 
-func includeHelperSymbol(name string, isFunc bool) bool {
-	if name == "" || name == "_" || name == "init" {
-		return false
+func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]taintedInfo {
+	syms := map[string]taintedInfo{}
+
+	// Seed helpers from any checked file that directly imports a banned package (e.g. modernc.org/sqlite, os/exec).
+	for _, pf := range files {
+		for _, imp := range pf.allImports {
+			if spec, banned := cfg.bannedImports[imp.path]; banned {
+				for _, name := range collectPackageLevelSymbols(pf.file) {
+					if _, exists := syms[name]; !exists {
+						syms[name] = taintedInfo{file: pf.relPath, reason: fmt.Sprintf("%s (%s %q)", spec.banID, spec.reason, imp.path)}
+					}
+				}
+				break
+			}
+			if cfg.portbandImports[imp.path] && pf.relDir != "internal/testutil/portband" {
+				for _, name := range collectPackageLevelSymbols(pf.file) {
+					if _, exists := syms[name]; !exists {
+						syms[name] = taintedInfo{file: pf.relPath, reason: fmt.Sprintf("Ban 5 (real-net) (real OS TCP portband helper %q)", imp.path)}
+					}
+				}
+				break
+			}
+		}
 	}
-	if isFunc && strings.HasPrefix(name, "Test") {
-		return false
+
+	// Fixed-point propagation across same-package *_test.go declarations.
+	changed := true
+	for changed {
+		changed = false
+		for _, pf := range files {
+			for _, decl := range pf.file.Decls {
+				switch d := decl.(type) {
+				case *ast.FuncDecl:
+					if d.Name == nil || d.Body == nil {
+						continue
+					}
+					if d.Recv == nil {
+						name := d.Name.Name
+						if !includeHelperSymbol(name, true) {
+							continue
+						}
+						if _, already := syms[name]; already {
+							continue
+						}
+						if reason, ok := declUsesBanned(pf, d, cfg, syms); ok {
+							syms[name] = taintedInfo{file: pf.relPath, reason: reason}
+							changed = true
+						}
+					} else {
+						recvType := receiverBaseTypeName(d.Recv)
+						if !includeHelperSymbol(recvType, false) {
+							continue
+						}
+						if _, already := syms[recvType]; already {
+							continue
+						}
+						if reason, ok := declUsesBanned(pf, d, cfg, syms); ok {
+							syms[recvType] = taintedInfo{file: pf.relPath, reason: reason}
+							changed = true
+						}
+					}
+				case *ast.GenDecl:
+					if d.Tok != token.VAR && d.Tok != token.CONST {
+						continue
+					}
+					for _, spec := range d.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						typeReason, typeTainted := "", false
+						if vs.Type != nil {
+							typeReason, typeTainted = exprUsesBanned(pf, vs.Type, cfg, syms)
+						}
+						for i, id := range vs.Names {
+							name := id.Name
+							if !includeHelperSymbol(name, false) {
+								continue
+							}
+							if _, already := syms[name]; already {
+								continue
+							}
+							if typeTainted {
+								syms[name] = taintedInfo{file: pf.relPath, reason: typeReason}
+								changed = true
+								continue
+							}
+							if len(vs.Values) == 0 {
+								continue
+							}
+							var exprs []ast.Expr
+							if len(vs.Values) == len(vs.Names) {
+								exprs = []ast.Expr{vs.Values[i]}
+							} else {
+								exprs = vs.Values
+							}
+							for _, expr := range exprs {
+								if reason, tainted := exprUsesBanned(pf, expr, cfg, syms); tainted {
+									syms[name] = taintedInfo{file: pf.relPath, reason: reason}
+									changed = true
+									break
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 	}
-	return true
+	return syms
 }
 
-func checkUnitFile(pf *parsedTestFile, dbHelperSyms map[string]string) []string {
+func makeBannedProbeWalker(pf *parsedTestFile, cfg banConfig, syms map[string]taintedInfo, hitReason *string) *scopeWalker {
+	return &scopeWalker{
+		ginkgoAliases: pf.ginkgoAliases,
+		onSelector: func(sel *ast.SelectorExpr, shadowed func(string) bool) {
+			if *hitReason != "" {
+				return
+			}
+			if spec, label, banned := matchSelectorBan(pf, cfg, sel, shadowed); banned {
+				*hitReason = fmt.Sprintf("%s: %s", spec.banID, label)
+			}
+		},
+		onIdentRef: func(id *ast.Ident, shadowed func(string) bool) {
+			if *hitReason != "" || shadowed(id.Name) {
+				return
+			}
+			if spec, label, banned := matchIdentBan(pf, cfg, id, shadowed); banned {
+				*hitReason = fmt.Sprintf("%s: %s", spec.banID, label)
+				return
+			}
+			if info, ok := syms[id.Name]; ok {
+				*hitReason = info.reason
+			}
+		},
+	}
+}
+
+func declUsesBanned(pf *parsedTestFile, fn *ast.FuncDecl, cfg banConfig, syms map[string]taintedInfo) (string, bool) {
+	reason := ""
+	w := makeBannedProbeWalker(pf, cfg, syms, &reason)
+	w.walkDecl(fn, false)
+	return reason, reason != ""
+}
+
+func exprUsesBanned(pf *parsedTestFile, expr ast.Expr, cfg banConfig, syms map[string]taintedInfo) (string, bool) {
+	reason := ""
+	w := makeBannedProbeWalker(pf, cfg, syms, &reason)
+	w.walkExpr(expr)
+	return reason, reason != ""
+}
+
+func checkTestFile(pf *parsedTestFile, cfg banConfig, taintedSyms map[string]taintedInfo) []string {
 	var violations []string
 	pos := func(p token.Pos) string {
 		position := pf.fset.Position(p)
 		return fmt.Sprintf("%s:%d", pf.relPath, position.Line)
 	}
 
-	// Rule 2a(1): Banned direct imports in every Label("unit") file repo-wide.
-	for _, spec := range pf.file.Imports {
-		importPath, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			continue
-		}
-		for _, banned := range pf.bannedImportPaths {
-			if importPath == banned {
-				violations = append(violations, fmt.Sprintf("%s: Rule 2a: unit test file imports banned DB package %q", pos(spec.Pos()), importPath))
-				break
+	// Direct banned imports (Ban 1 modernc.org/sqlite, Ban 2 os/exec, Ban 4 io/ioutil, Ban 5 portband) and blank DB adapter imports.
+	for _, imp := range pf.allImports {
+		if spec, banned := cfg.bannedImports[imp.path]; banned {
+			violations = append(violations, fmt.Sprintf("%s: %s: test file imports forbidden package %q (%s)", pos(imp.pos), spec.banID, imp.path, spec.reason))
+		} else if cfg.portbandImports[imp.path] && pf.relDir != "internal/testutil/portband" {
+			violations = append(violations, fmt.Sprintf("%s: Ban 5 (real-net): test file imports forbidden real-socket helper %q", pos(imp.pos), imp.path))
+		} else if imp.alias == "_" {
+			if spec, banned := cfg.bannedBlankImports[imp.path]; banned {
+				violations = append(violations, fmt.Sprintf("%s: %s: test file blank-imports forbidden package %q (%s)", pos(imp.pos), spec.banID, imp.path, spec.reason))
 			}
 		}
 	}
 
-	isCmdHaeryong := pf.relDir == "cmd/haeryong"
-	isSQLitePkg := pf.relDir == "internal/adapters/sqlite" && pf.pkgName == "sqlite"
-	isFoundationPkg := pf.relDir == "internal/adapters/foundation" && pf.pkgName == "foundation"
-	isAllowlistPkg := allowlistPackages[pf.relDir]
-
-	// Build file-local package-level symbols declared in THIS file so self-declarations
-	// aren't misattributed to another DB-helper file.
 	selfDeclared := map[string]bool{}
 	for _, name := range collectPackageLevelSymbols(pf.file) {
 		selfDeclared[name] = true
 	}
 
-	pkgDBEntrypoints := map[string]bool{
-		"Open":       true,
-		"New":        true,
-		"Initialize": true,
-	}
-
-	// Enforce uniqueness of allowlisted spec registrations per file: a duplicate It/Specify
-	// sharing an allowlisted title must never inherit the closed pre-DB exception.
-	allowlistCounts := map[allowlistKey]int{}
-	isAllowlisted := func(symbol string, specTitles []string) bool {
-		for _, title := range specTitles {
-			key := allowlistKey{file: pf.relPath, title: title}
-			allowed := closedPreDBAllowlist[key]
-			if allowed != nil && allowed[symbol] && allowlistCounts[key] == 1 {
-				return true
-			}
-		}
-		return false
-	}
-
 	w := &scopeWalker{
 		ginkgoAliases: pf.ginkgoAliases,
-		onSpecEnter: func(title string, p token.Pos) {
-			key := allowlistKey{file: pf.relPath, title: title}
-			if closedPreDBAllowlist[key] != nil {
-				allowlistCounts[key]++
-				if allowlistCounts[key] > 1 {
-					violations = append(violations, fmt.Sprintf("%s: Rule 2c: duplicate allowlisted spec title %q in %s (closed 4-spec allowlist permits at most one registration per title)", pos(p), title, pf.relPath))
-				}
+		onSelector: func(sel *ast.SelectorExpr, shadowed func(string) bool) {
+			if spec, label, banned := matchSelectorBan(pf, cfg, sel, shadowed); banned {
+				violations = append(violations, fmt.Sprintf("%s: %s: test file uses forbidden %s (%s)", pos(sel.Pos()), spec.banID, label, spec.reason))
 			}
 		},
-		onCall: func(call *ast.CallExpr, shadowed func(string) bool, specTitles []string) {
-			switch fun := call.Fun.(type) {
-			case *ast.SelectorExpr:
-				xIdent, ok := fun.X.(*ast.Ident)
-				if !ok {
-					return
-				}
-				// Rule 2a(2): Ban sqlite.New(...) / foundation.New(...) and aliased banned imports' New(...).
-				if fun.Sel.Name == "New" {
-					if impPath, ok := pf.bannedImportNames[xIdent.Name]; ok && !shadowed(xIdent.Name) {
-						violations = append(violations, fmt.Sprintf("%s: Rule 2a: unit test calls %s.New (from %q)", pos(call.Pos()), xIdent.Name, impPath))
-					} else if (xIdent.Name == "sqlite" || xIdent.Name == "foundation") && !shadowed(xIdent.Name) {
-						violations = append(violations, fmt.Sprintf("%s: Rule 2a: unit test calls %s.New", pos(call.Pos()), xIdent.Name))
-					}
-				}
-			}
-		},
-		onSelector: func(sel *ast.SelectorExpr, shadowed func(string) bool, _ []string) {
-			xIdent, ok := sel.X.(*ast.Ident)
-			if !ok || shadowed(xIdent.Name) {
-				return
-			}
-			// Rule 2c: Ban service.OpenWriter (or aliased internal/application/service OpenWriter) in cmd/haeryong.
-			if isCmdHaeryong && sel.Sel.Name == "OpenWriter" {
-				if pf.serviceAliases[xIdent.Name] || xIdent.Name == "service" {
-					violations = append(violations, fmt.Sprintf("%s: Rule 2c: unit test in cmd/haeryong references %s.OpenWriter", pos(sel.Pos()), xIdent.Name))
-				}
-			}
-		},
-		onIdentRef: func(id *ast.Ident, shadowed func(string) bool, specTitles []string) {
+		onIdentRef: func(id *ast.Ident, shadowed func(string) bool) {
 			if shadowed(id.Name) {
 				return
 			}
-			// Rule 2c: package sqlite / package foundation unqualified Open/New/Initialize
-			// (catches direct calls, parenthesized calls like (New)(nil), and function values like newStore := New).
-			if (isSQLitePkg || isFoundationPkg) && pkgDBEntrypoints[id.Name] {
-				violations = append(violations, fmt.Sprintf("%s: Rule 2c: unit test in %s references unqualified %s", pos(id.Pos()), pf.relDir, id.Name))
+			if spec, label, banned := matchIdentBan(pf, cfg, id, shadowed); banned {
+				violations = append(violations, fmt.Sprintf("%s: %s: test file references forbidden %s (%s)", pos(id.Pos()), spec.banID, label, spec.reason))
+				return
 			}
-			// Rule 2c: dot-imported service OpenWriter in cmd/haeryong.
-			if isCmdHaeryong && pf.serviceDotImport && id.Name == "OpenWriter" {
-				violations = append(violations, fmt.Sprintf("%s: Rule 2c: unit test in cmd/haeryong references dot-imported OpenWriter", pos(id.Pos())))
-			}
-			// Rule 2c: cmd/haeryong banned entrypoints and subprocess helpers.
-			if isCmdHaeryong && cmdBannedRefs[id.Name] {
-				if !isAllowlisted(id.Name, specTitles) {
-					violations = append(violations, fmt.Sprintf("%s: Rule 2c: unit test in cmd/haeryong references banned entrypoint/helper %s outside closed 4-spec allowlist", pos(id.Pos()), id.Name))
-				}
-			}
-			// Rule 2b: Allowlist package reference to symbol declared in same-package DB-helper *_test.go file.
-			if isAllowlistPkg && len(dbHelperSyms) > 0 && !selfDeclared[id.Name] {
-				if helperFile, ok := dbHelperSyms[id.Name]; ok && helperFile != pf.relPath {
-					violations = append(violations, fmt.Sprintf("%s: Rule 2b: unit test references DB-helper symbol %q declared in %s", pos(id.Pos()), id.Name, helperFile))
+			if len(taintedSyms) > 0 && !selfDeclared[id.Name] {
+				if info, ok := taintedSyms[id.Name]; ok && info.file != pf.relPath {
+					violations = append(violations, fmt.Sprintf("%s: tainted-helper: test file references helper symbol %q declared in %s (%s)", pos(id.Pos()), id.Name, info.file, info.reason))
 				}
 			}
 		},
@@ -883,16 +800,12 @@ func checkUnitFile(pf *parsedTestFile, dbHelperSyms map[string]string) []string 
 	return violations
 }
 
-// scopeWalker traverses a Go AST while maintaining lexical variable scopes and
-// enclosing Ginkgo It/Specify titles.
+// scopeWalker traverses a Go AST while maintaining lexical variable scopes.
 type scopeWalker struct {
 	ginkgoAliases map[string]bool
 	scopes        []map[string]bool
-	specTitles    []string
-	onCall        func(call *ast.CallExpr, shadowed func(string) bool, specTitles []string)
-	onSelector    func(sel *ast.SelectorExpr, shadowed func(string) bool, specTitles []string)
-	onIdentRef    func(id *ast.Ident, shadowed func(string) bool, specTitles []string)
-	onSpecEnter   func(title string, pos token.Pos)
+	onSelector    func(sel *ast.SelectorExpr, shadowed func(string) bool)
+	onIdentRef    func(id *ast.Ident, shadowed func(string) bool)
 }
 
 func (w *scopeWalker) pushScope() {
@@ -1142,34 +1055,16 @@ func (w *scopeWalker) walkExpr(expr ast.Expr) {
 	switch e := expr.(type) {
 	case *ast.Ident:
 		if w.onIdentRef != nil {
-			w.onIdentRef(e, w.isShadowed, w.specTitles)
+			w.onIdentRef(e, w.isShadowed)
 		}
 	case *ast.CallExpr:
-		if w.onCall != nil {
-			w.onCall(e, w.isShadowed, w.specTitles)
-		}
 		w.walkExpr(e.Fun)
-		pushedTitle := false
-		if (isGinkgoCall(e.Fun, "It", w.ginkgoAliases) || isGinkgoCall(e.Fun, "Specify", w.ginkgoAliases)) && len(e.Args) > 0 {
-			if lit, ok := e.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if title, err := strconv.Unquote(lit.Value); err == nil {
-					if w.onSpecEnter != nil {
-						w.onSpecEnter(title, e.Pos())
-					}
-					w.specTitles = append(w.specTitles, title)
-					pushedTitle = true
-				}
-			}
-		}
 		for _, arg := range e.Args {
 			w.walkExpr(arg)
 		}
-		if pushedTitle {
-			w.specTitles = w.specTitles[:len(w.specTitles)-1]
-		}
 	case *ast.SelectorExpr:
 		if w.onSelector != nil {
-			w.onSelector(e, w.isShadowed, w.specTitles)
+			w.onSelector(e, w.isShadowed)
 		}
 		w.walkExpr(e.X)
 	case *ast.FuncLit:

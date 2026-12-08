@@ -10,7 +10,7 @@ and canonical Epic/Task frontmatter remain authoritative. Follow the
 [execution protocol](../execution-protocol.md) and the
 [2026-12-05 owner amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
 
-EPIC-016 is `in_progress`, `TASK-016-01` through `TASK-016-07` and `TASK-016-09` through `TASK-016-11` are `done` (accepted member deliveries), and `TASK-016-12` and final gate `TASK-016-08` remain `planned`; no Epic gate has passed yet. All
+EPIC-016 is `in_progress`, `TASK-016-01` through `TASK-016-07` and `TASK-016-09` through `TASK-016-12` are `done` (accepted member deliveries), and final gate `TASK-016-08` remains `planned`; no Epic gate has passed yet. All
 accepted `EPIC-001` through `EPIC-014` historical records retain their original
 qualifications and remain unmodified. Execution rechecks committed `EPIC-014`
 (`93391df` / closeout `1f612e7`) at entry.

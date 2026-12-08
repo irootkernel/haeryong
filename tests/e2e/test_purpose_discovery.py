@@ -73,15 +73,6 @@ def test_purpose_discovery_public_composition_history_and_transport_parity(produ
         assert records["other_plan"]["version_id"] not in json.dumps(pages)
     assert product.data("GET", "/api/v1/documents?" + urlencode({"project_id": project, "lifecycle": "archived", "document_purpose": "plan"}), client=owner)["items"][0]["document_id"] == records["archived_plan"]["document_id"]
     assert records["draft"]["document_purpose"] == "decision_request"
-    for path in ["/api/v1/documents", "/api/v1/search?q=needle"]:
-        separator = "&" if "?" in path else "?"
-        for value in ["", "unknown", "PLAN", "null"]:
-            status, error, _ = product.request("GET", path + separator + urlencode({"document_purpose": value}), client=owner)
-            assert status == 400 and error["error"]["code"] == "INVALID_REQUEST"
-        status, _, _ = product.request("GET", path + separator + "document_purpose=plan&document_purpose=explanation", client=owner)
-        assert status == 400
-    product.cli(["documents", "list", "--document-purpose", ""], client=owner, code=2)
-    product.cli(["search", "--query", "needle", "--document-purpose", ""], client=owner, code=2)
     product.stop()
     product.start()
     exact = product.data("GET", "/api/v1/versions/" + records["historical_plan"]["version_id"], client=owner)

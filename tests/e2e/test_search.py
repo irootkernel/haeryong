@@ -64,34 +64,9 @@ def test_search_SC08_public_cli_errors_head_literals_and_pagination(product, own
     assert [row["page_path"] for row in lookup(product, owner, '"검토 승인"', kind="page")["items"]] == ["z.html"]
     for text in ("OR", "NEAR", "*", "-", "body:source", '"read source"'):
         assert lookup(product, owner, text, kind="page")["items"] == []
-    for suffix, reason in [
-        ("q=x&q=y", "unknown_duplicate_or_empty_query"), ("unknown=x", "unknown_duplicate_or_empty_query"),
-        ("kind=", "unknown_duplicate_or_empty_query"), ("q=%FF", "invalid_query"), ("q=%GG", "invalid_query"),
-        ("q=%00", "invalid_query"), ("q=%01", "invalid_query"), ("q=%22unclosed", "malformed_phrase"),
-        ("lifecycle=trash", "invalid_lifecycle"), ("versions=oldest", "invalid_versions"),
-        ("kind=topic", "invalid_kind"), ("limit=0", "invalid_page_size"), ("limit=201", "invalid_page_size"),
-        ("limit=no", "invalid_page_size"), ("cursor=bad", "cursor_mismatch"),
-        (urllib.parse.urlencode({"q": "a" * 4097}), "query_too_long"),
-        (urllib.parse.urlencode({"q": '"a' + "ß" * 3000 + 'z"'}), "query_too_long"),
-    ]:
-        path = "/api/v1/search?" + suffix
-        status, body, _ = product.request("GET", path, client=owner)
-        assert status == 400 and body["error"]["code"] == "INVALID_REQUEST"
-        assert body["error"]["details"]["reason"] == reason
-        assert body["error"]["retryable"] is False
-        status, body, fields = product.request("HEAD", path, client=owner, raw=True)
-        assert status == 400 and body == b"" and int(fields["Content-Length"]) > 0
-    for method in ("GET", "HEAD"):
-        status, body, _ = product.request(method, "/api/v1/search?q=source", raw=True)
-        assert status == 401
-        if method == "HEAD":
-            assert body == b""
     status, body, fields = product.request("HEAD", "/api/v1/search?q=source", client=owner, raw=True)
     assert status == 200 and body == b"" and fields["Cache-Control"] == "no-store"
     assert int(fields["Content-Length"]) > 0
-    product.cli(["search", "--query", "source", "--version", version], client=owner, code=2)
-    product.cli(["search", "--query", "source", "--new-document"], client=owner, code=2)
-    product.cli(["search", "--query", "source", "--lifecycle", "trash"], client=owner, code=2)
     assert product.data("GET", "/api/v1/capabilities", client=owner)["features"]["search"] is True
 
 

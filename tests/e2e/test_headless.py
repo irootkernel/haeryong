@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -177,6 +178,32 @@ def test_signal_shutdown_crash_recovery_and_missing_storage_never_create_substit
     product.cli(["status"], code=5)
     product.start()
     product.stop()
+
+    # Real OS TCP loopback EADDRINUSE bind refusal without advertising runtime/endpoint.json.
+    occupied_port = port(exclude=(product.address,))
+    blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        blocker.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        blocker.bind(("127.0.0.1", occupied_port))
+        blocker.listen(1)
+        product.cli(["daemon", "run", "--port", str(occupied_port)], code=4)
+        assert not (product.data_dir / "runtime" / "endpoint.json").exists()
+    finally:
+        blocker.close()
+
+    # Real SQLite WAL journal_mode, FK/integrity check, and private 0600/0700 permissions.
+    storage_dir = product.data_dir / "storage"
+    db_path = storage_dir / "library.sqlite"
+    assert storage_dir.stat().st_mode & 0o777 == 0o700
+    assert db_path.stat().st_mode & 0o777 == 0o600
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+    finally:
+        conn.close()
+
     hidden = product.data_dir.with_name("library-offline")
     product.data_dir.rename(hidden)
     product.cli(["daemon", "run"], code=5)
@@ -189,6 +216,11 @@ def test_signal_shutdown_crash_recovery_and_missing_storage_never_create_substit
         assert result.returncode == 5 and not absent.exists()
     product.cli(["init", "--volume-root", str(product.root)], code=5)
     assert not product.data_dir.exists()
+
+    # Real SQLite zero-byte ready DB startup refusal.
+    hidden.rename(product.data_dir)
+    (product.data_dir / "storage" / "library.sqlite").write_bytes(b"")
+    product.cli(["daemon", "run"], code=5)
 
 
 def test_import_query_retry_exact_files_and_restart(product, owner, tmp_path):
@@ -215,6 +247,10 @@ def test_import_query_retry_exact_files_and_restart(product, owner, tmp_path):
     assert (copied / "link").is_symlink() and os.readlink(copied / "link") == "first.html"
     before = [(entry["path"], entry["kind"]) for entry in listing]
     product.stop(kill=True)
+    db_file = product.data_dir / "storage" / "library.sqlite"
+    assert db_file.stat().st_mode & 0o777 == 0o600
+    wal_file = product.data_dir / "storage" / "library.sqlite-wal"
+    assert wal_file.exists() and wal_file.stat().st_mode & 0o777 == 0o600
     product.start()
     assert [(entry["path"], entry["kind"]) for entry in product.files(owner, version, 1)] == before
     product.cli(["documents", "show", published["document_id"], "--version", version], client=owner)

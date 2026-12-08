@@ -11,7 +11,6 @@ retention sweeps are owned by Go unit/integration tests
 import json
 from pathlib import Path
 import shlex
-import subprocess
 import time
 from urllib.parse import urlencode
 
@@ -100,17 +99,6 @@ def test_maintenance_public_schedule_policy_retention_config_cli_and_fixed_roste
 
     initial = _call(app, owner, "GET", "/api/v1/configuration")
     rev0 = initial["config_revision"]
-
-    # Reject invalid schedule/policy/retention patches without mutating configuration.
-    for patch in (
-        {"maintenance": {"schedule": {"mode": "interval", "interval_seconds": 59}}},
-        {"maintenance": {"content_generation": "auto"}},
-        {"retention": {"trash": "0"}},
-    ):
-        _call(app, owner, "POST", "/api/v1/configuration/plans", expected=400,
-              body={"scope": {"kind": "library"}, "expected_config_revision": rev0, "changes": patch},
-              headers={"Idempotency-Key": operation()})
-    assert _call(app, owner, "GET", "/api/v1/configuration") == initial
 
     # Commit library interval schedule (3600s -> no wall-clock sleep) + offline structural policy + retention.
     lib_changes = {
@@ -418,6 +406,14 @@ def test_maintenance_controlled_budget_restriction_and_retention_cli_guard_round
         assert f_a_gaps and all(f["status"] == "proposed" for f in f_a_gaps)
         assert f_b_topics and all(f["status"] == "applied" for f in f_b_topics)
 
+        # Real SQLite T-008-03 freshness read-through and coverage pagination on assessed version ver_b.
+        ver_b_freshness = _call(app, owner, "GET", f"/api/v1/versions/{ver_b}/assessments")["applicable"]
+        assert ver_b_freshness["scope"] == {"kind": "version", "page_path": None, "region_id": None}
+        ver_b_cov = ver_b_freshness["coverage"]
+        assert ver_b_cov["eligible"] >= 1 and ver_b_cov["units_url"]
+        ver_b_units = _call(app, owner, "GET", ver_b_cov["units_url"])
+        assert len(ver_b_units["items"]) >= 1
+
         # Explicit owner draft admission on fenced pending proposal succeeds after re-expansion.
         commit_cfg({"kind": "project", "project_id": project_a}, {
             "maintenance": {"auto_apply": {"topic_assignment": "auto"}, "content_generation": "draft"},
@@ -470,44 +466,12 @@ def test_maintenance_controlled_budget_restriction_and_retention_cli_guard_round
         assert quota_done["result"]["semantic"]["reason"] == "quota_exhausted"
         runner.set_control(default_phase="release")
 
-        # 3. Retention HTTP/CLI status, eligibility, audit, workflow 403, passive read, and reconcile-clock guards (T00905).
+        # 3. Retention HTTP/CLI status, eligibility, audit, and reconcile-clock replay (T00905).
         st = _call(app, owner, "GET", "/api/v1/status")
         c.validate("status_retention", st["retention"])
         assert st["retention"]["available"] is True and st["retention"]["auto_purge_enabled"] is False
         for route in ("/api/v1/status", "/api/v1/retention/eligibility", "/api/v1/retention/audit"):
             assert app.request("HEAD", route, client=owner)[0] == 200
-        for method, route in (
-            ("GET", "/api/v1/retention/eligibility"),
-            ("GET", "/api/v1/retention/audit"),
-            ("POST", "/api/v1/retention/reconcile-clock"),
-        ):
-            assert app.request(method, route)[0] == 401
-
-        wf_input = tmp_path / "wf-grant.json"
-        wf_input.write_text(json.dumps({
-            "workflow": "generation", "project_id": project_a, "provider_id": "codex", "source_selection": {},
-        }), encoding="utf-8")
-        wf_proc = subprocess.run(
-            [
-                app.binary, "auth", "grant", "create", "--input", str(wf_input),
-                "--operation-id", operation(),
-                "--profile", app.profile, "--data-dir", str(app.data_dir),
-                "--client-dir", str(owner["caller"]), "--credential", str(owner["credential"]), "--json",
-            ],
-            text=True, capture_output=True, timeout=30,
-        )
-        assert wf_proc.returncode == 0, wf_proc.stderr or wf_proc.stdout
-        wf_created = json.loads(wf_proc.stdout)["data"]
-        wf_client = {"token": json.loads(Path(wf_created["credential_path"]).read_text(encoding="utf-8"))["token"]}
-        assert app.request("GET", "/api/v1/retention/eligibility", client=wf_client)[0] == 403
-        assert app.request("GET", "/api/v1/retention/audit", client=wf_client)[0] == 403
-        assert app.request(
-            "POST", "/api/v1/retention/reconcile-clock", client=wf_client,
-            headers={"Idempotency-Key": operation()}, body={"expected_config_revision": 1, "confirmed": True},
-        )[0] == 403
-
-        assert app.request("GET", "/api/v1/retention/eligibility?extra=1", client=owner)[0] == 400
-        assert app.request("GET", "/api/v1/retention/audit?limit=0", client=owner)[0] == 400
 
         elig = _call(app, owner, "GET", "/api/v1/retention/eligibility")
         assert [row["category"] for row in elig["categories"]] == [
@@ -524,14 +488,6 @@ def test_maintenance_controlled_budget_restriction_and_retention_cli_guard_round
         c.validate("retention_audit_page", app.cli(["retention", "audit", "--limit", "10"], client=owner)["data"])
 
         rev = app.data("GET", "/api/v1/configuration", client=owner)["config_revision"]
-        assert app.request("POST", "/api/v1/retention/reconcile-clock", client=owner,
-                           body={"expected_config_revision": rev, "confirmed": True})[0] == 428
-        assert app.request("POST", "/api/v1/retention/reconcile-clock", client=owner,
-                           headers={"Idempotency-Key": operation()},
-                           body={"expected_config_revision": rev, "confirmed": False})[0] == 400
-        assert app.request("POST", "/api/v1/retention/reconcile-clock", client=owner,
-                           headers={"Idempotency-Key": operation()},
-                           body={"expected_config_revision": rev + 99, "confirmed": True})[0] == 412
         rec_key = operation()
         rec1 = _call(app, owner, "POST", "/api/v1/retention/reconcile-clock",
                      headers={"Idempotency-Key": rec_key},

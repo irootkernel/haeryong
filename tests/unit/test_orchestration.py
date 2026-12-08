@@ -1020,6 +1020,9 @@ def test_run_checks_wires_sc20_rf07_and_sc16_report_paths(tmp_path, monkeypatch)
     assert r.main() == 0
     assert captured["layer"] == "e2e"
     assert captured["env"]["HAERYONG_TEST_PORT_BAND_OFFSET"] == "4000"
+    assert captured["env"]["HAERYONG_TASK005_WORKLOAD_REPORT"] == str(captured["work"] / "f12.json")
+    assert captured["env"]["HAERYONG_TASK004_WORKLOAD_REPORT"] == str(captured["work"] / "f12-http.json")
+    assert captured["env"]["HAERYONG_TASK004_CROSSVOLUME_REPORT"] == str(captured["work"] / "crossvolume.json")
     assert captured["env"]["HAERYONG_SC20_REPORT"] == str(captured["work"] / "sc20.json")
     assert captured["env"]["HAERYONG_RF07_F12_REPORT"] == str(captured["work"] / "rf07-f12.json")
     assert captured["env"]["HAERYONG_SC16_REPORT"] == str(captured["work"] / "sc16.json")
@@ -1282,79 +1285,92 @@ def test_guard1_ginkgo_dry_run_enforces_strict_label_set(tmp_path, case, expecte
 
 def _write_guard2_baseline(fixture):
     files = {
-        "go.mod": "module haeryong.local/haeryong\n\ngo 1.26.2\n",
+        "go.mod": "module haeryong.local/haeryong\n\ngo 1.27.1\n",
         "cmd/haeryong/main.go": (
             'package main\n'
             'import _ "haeryong.local/haeryong/internal/adapters/sqlite"\n'
-            'func parse() {}\nfunc run() {}\nfunc execute() {}\n'
-        ),
-        "cmd/haeryong/db_helpers_test.go": (
-            'package main\n'
-            'import _ "haeryong.local/haeryong/internal/adapters/sqlite"\n'
-            'var TestStore = 1\n'
-            'func openTestDB() {}\n'
-        ),
-        "cmd/haeryong/subprocess_helpers_test.go": (
-            'package main\n'
-            'func cliWithStderr() { _ = testBinary }\n'
-            'var invoke = cliWithStderr\n'
-            'type cmdRunner struct{}\n'
-            'func (*cmdRunner) exec() { cliWithStderr() }\n'
-            'var pkgRunner cmdRunner\n'
-            'func selection() int { return 1 }\n'
-        ),
-        "cmd/haeryong/integration_ok_test.go": (
-            'package main\n'
-            'import (\n\t. "github.com/onsi/ginkgo/v2"\n\tsqlite "haeryong.local/haeryong/internal/adapters/sqlite"\n)\n'
-            'var _ = It("int ok", Label("integration"), func() { _ = sqlite.New(); openTestDB(); run(); cli() })\n'
+            'func parse() {}\nfunc run() {}\n'
         ),
         "cmd/haeryong/clean_unit_test.go": (
             'package main\n'
-            'import . "github.com/onsi/ginkgo/v2"\n'
-            'var _ = It("pure", Label("unit"), func() { parse(); _ = selection(); openTestDB := 1; _ = openTestDB })\n'
+            'import (\n\t"net/http/httptest"\n\t"os"\n\t"path/filepath"\n\t"syscall"\n\t"time"\n'
+            '\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'type fakeFS struct{}\n'
+            'func (fakeFS) WriteFile(string, []byte) {}\n'
+            'func (fakeFS) Open(string) {}\n'
+            'var _ = It("pure unit", Label("unit"), func() {\n'
+            '\tparse(); run(); _ = os.ErrNotExist; _ = syscall.EXDEV; _ = filepath.Join("a", "b")\n'
+            '\t_ = httptest.NewRecorder(); _ = time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)\n'
+            '\tvar fsys fakeFS; fsys.WriteFile("/mem/a", nil); fsys.Open("/mem/a")\n'
+            '})\n'
         ),
-        "cmd/haeryong/context_refs_test.go": (
+        "cmd/haeryong/clean_integration_test.go": (
             'package main\n'
             'import . "github.com/onsi/ginkgo/v2"\n'
-            'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n'
-            'var _ = It("T-014-05-04 daemon entry clears context without inheriting attribution in a helper", Label("unit"), func() { run() })\n'
-            'var _ = It("T-014-05-03 C2 invalid request-file refs exit 2 before creating pending or lock files", Label("unit"), func() { run() })\n'
+            'var _ = It("pure integration", Label("integration"), func() { run() })\n'
         ),
-        "cmd/haeryong/doctor_unit_test.go": (
-            'package main\n'
+        "cmd/haeryong/darwin_clean_test.go": (
+            '//go:build darwin\n\npackage main\n'
             'import . "github.com/onsi/ginkgo/v2"\n'
-            'var _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", Label("unit"), func() { cli() })\n'
+            'var _ = It("darwin pure", Label("unit"), func() { parse() })\n'
         ),
-        "internal/adapters/sqlite/db_test.go": (
+        "internal/adapters/sqlite/mock_integration_test.go": (
             'package sqlite\n'
-            'import . "github.com/onsi/ginkgo/v2"\n'
-            'func sqliteHelper() { Open() }\n'
-            'var _ = It("db", Label("integration"), func() { sqliteHelper() })\n'
+            'import (\n\t"errors"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("sqlmock integration", Label("integration"), func() { _ = errors.New("ok") })\n'
         ),
-        "internal/adapters/sqlite/cockpit_error_audit_test.go": (
-            'package sqlite\n'
-            'import . "github.com/onsi/ginkgo/v2"\n'
-            'var _ = It("audit", Label("unit"), func() { _ = 1 })\n'
-        ),
-        "internal/adapters/foundation/store_test.go": (
+        "internal/adapters/foundation/mock_unit_test.go": (
             'package foundation\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'type memRoot struct{}\n'
+            'func (memRoot) Open(string) {}\n'
+            'var _ = It("memfs unit", Label("unit"), func() { var r memRoot; r.Open("/mem") })\n'
+        ),
+        "internal/application/service/inmem_integration_test.go": (
+            'package service\n'
+            'import . "github.com/onsi/ginkgo/v2"\n'
+            'func OpenWriter() {}\n'
+            'var _ = It("same-pkg memfs OpenWriter", Label("integration"), func() { OpenWriter() })\n'
+        ),
+        "internal/adapters/sqlite/provider_live_test.go": (
+            '//go:build haeryong_provider_live\n\npackage sqlite\n'
+            'import (\n\t"net"\n\t"net/http/httptest"\n\t"os"\n\t"os/exec"\n\t"syscall"\n\t"time"\n'
+            '\t_ "modernc.org/sqlite"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("optin live", Label("integration"), func() {\n'
+            '\t_ = GinkgoT().TempDir(); _ = os.WriteFile("x", nil, 0); _ = exec.Command("git")\n'
+            '\t_, _ = net.Listen("tcp", "127.0.0.1:0"); _ = httptest.NewServer(nil)\n'
+            '\t_ = syscall.Kill(0, syscall.SIGTERM); time.Sleep(0)\n'
+            '})\n'
+        ),
+        "internal/adapters/sqlite/reference_manual_test.go": (
+            '//go:build manual_references\n\npackage sqlite\n'
+            'import (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("optin manual ref", Label("manual_references"), func() { _ = os.MkdirTemp("", "x") })\n'
+        ),
+        "tests/integration/knowledge/manual_sc19_test.go": (
+            '//go:build manual_sc19\n\npackage knowledge\n'
+            'import (\n\t"os/exec"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("optin manual sc19", Label("manual_sc19"), func() { _ = exec.Command("git") })\n'
+        ),
+        "internal/adapters/sqlite/provider_optin_fixture_test.go": (
+            '//go:build haeryong_provider_live || haeryong_provider_replay || manual_references\n\npackage sqlite\n'
             'import _ "modernc.org/sqlite"\n'
-            'func foundationHelper() {}\n'
+            'func optinFixture() { Open() }\n'
         ),
-        "internal/adapters/foundation/copy_context_refs_test.go": (
-            'package foundation\n'
-            'import . "github.com/onsi/ginkgo/v2"\n'
-            'var _ = It("verify", Label("unit"), func() { _ = VerifyExport() })\n'
+        "cmd/haeryong/controlled_ui_launcher_test.go": (
+            '//go:build haeryong_controlled_ui\n\npackage main\n'
+            'import (\n\t"os"\n\t"testing"\n)\n'
+            'func TestTask06ControlledUILauncher(t *testing.T) { _ = os.MkdirTemp("", "ui") }\n'
         ),
-        "internal/adapters/localcontrol/db_test.go": (
-            'package localcontrol\n'
-            'import _ "haeryong.local/haeryong/internal/adapters/foundation"\n'
-            'func lcDBHelper() {}\n'
+        "internal/adapters/http/auth/browser/cmd/fixture/fixture_test.go": (
+            'package main\n'
+            'import (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("fixture excluded", Label("integration"), func() { _ = os.MkdirTemp("", "fx") })\n'
         ),
-        "internal/adapters/localcontrol/cockpit_error_audit_test.go": (
-            'package localcontrol\n'
-            'import . "github.com/onsi/ginkgo/v2"\n'
-            'var _ = It("audit", Label("unit"), func() { _ = 1 })\n'
+        "tests/tools/checklayers/self_test.go": (
+            'package main\n'
+            'import (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("self excluded", Label("unit"), func() { _ = os.MkdirTemp("", "cl") })\n'
         ),
     }
     for rel, content in files.items():
@@ -1363,82 +1379,133 @@ def _write_guard2_baseline(fixture):
         path.write_text(content)
 
 
+@pytest.mark.parametrize("layer", ["unit", "integration"])
+@pytest.mark.parametrize("ban_case,rel_path,content_tmpl,expected", [
+    ("ban1_modernc_import", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\t_ "modernc.org/sqlite"\n)\nvar _ = It("bad", Label("{layer}"), func() {{}})\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban1_sqlite_open_and_new", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsq "haeryong.local/haeryong/internal/adapters/sqlite"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = sq.Open(); _ = sq.New() }})\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban1_sqlite_unqualified_open", "internal/adapters/sqlite/bad_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("{layer}"), func() {{ Open() }})\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban1_foundation_new_and_init", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tfd "haeryong.local/haeryong/internal/adapters/foundation"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = fd.New(); _ = fd.Initialize() }})\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban1_foundation_unqualified_init", "internal/adapters/foundation/bad_test.go",
+     'package foundation\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("{layer}"), func() {{ Initialize() }})\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban1_service_openwriter", "cmd/haeryong/bad_test.go",
+     'package main\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsvc "haeryong.local/haeryong/internal/application/service"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = svc.OpenWriter() }})\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban2_os_exec_command", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"os/exec"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = exec.Command("git", "status") }})\n',
+     "Ban 2 \\(real-exec\\)"),
+    ("ban2_os_startprocess", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _, _ = os.StartProcess("/bin/true", nil, nil) }})\n',
+     "Ban 2 \\(real-exec\\)"),
+    ("ban2_subprocess_helpers", "cmd/haeryong/bad_test.go",
+     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("{layer}"), func() {{ _ = testBinary; startDaemon(); initProfile(); cliTimeout() }})\n',
+     "Ban 2 \\(real-exec\\)"),
+    ("ban3_syscall_signal_flock", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"syscall"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = syscall.Kill(1, syscall.SIGKILL); _ = syscall.SIGTERM; _ = syscall.Flock(0, 0) }})\n',
+     "Ban 3 \\(real-signal-lock\\)"),
+    ("ban3_os_findprocess", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _, _ = os.FindProcess(1) }})\n',
+     "Ban 3 \\(real-signal-lock\\)"),
+    ("ban4_tempdir_and_os_fs", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"os"\n\t"path/filepath"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = GinkgoT().TempDir(); _ = os.WriteFile("x", nil, 0600); _ = filepath.WalkDir(".", nil) }})\n',
+     "Ban 4 \\(real-fs\\)"),
+    ("ban4_os_openroot_dirfs_stat", "tests/integration/demo/bad_test.go",
+     'package demo\nimport (\n\tmyos "os"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _, _ = myos.OpenRoot("."); _ = myos.DirFS("."); _, _ = myos.Stat(".") }})\n',
+     "Ban 4 \\(real-fs\\)"),
+    ("ban5_net_sockets", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"net"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _, _ = net.Listen("tcp", "127.0.0.1:0"); _, _ = net.Dial("tcp", "127.0.0.1:80") }})\n',
+     "Ban 5 \\(real-net\\)"),
+    ("ban5_httptest_server", "internal/adapters/http/v1/bad_test.go",
+     'package v1\nimport (\n\t"net/http/httptest"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ s := httptest.NewServer(nil); s.Close(); _ = httptest.NewTLSServer(nil); _ = httptest.NewUnstartedServer(nil) }})\n',
+     "Ban 5 \\(real-net\\)"),
+    ("ban6_time_sleep", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"time"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ time.Sleep(time.Millisecond) }})\n',
+     "Ban 6 \\(real-clock\\)"),
+    ("ban6_retention_real_clock", "internal/domain/bad_test.go",
+     'package domain\nimport (\n\t"haeryong.local/haeryong/internal/application/retention"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = retention.NewRealClock() }})\n',
+     "Ban 6 \\(real-clock\\)"),
+    ("ban6_retention_unqualified_real_clock", "internal/application/retention/bad_test.go",
+     'package retention\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("{layer}"), func() {{ _ = NewRealClock() }})\n',
+     "Ban 6 \\(real-clock\\)"),
+])
+def test_guard2_six_external_component_bans_fail_unit_and_integration(tmp_path, layer, ban_case, rel_path, content_tmpl, expected):
+    from tests import run_checks as r
+
+    _, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    _write_guard2_baseline(fixture)
+    target = fixture / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content_tmpl.format(layer=layer))
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(r.CheckFailure, match=expected):
+        r.validate_unit_db_isolation(work, env, root=fixture)
+
+
 @pytest.mark.parametrize("case,rel_path,content,expected", [
     ("baseline_clean", None, None, None),
-    ("direct_modernc_import", "internal/domain/bad_test.go",
-     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\t_ "modernc.org/sqlite"\n)\nvar _ = It("bad", Label("unit"), func() {})\n',
-     "Rule 2a"),
-    ("direct_sqlite_import", "internal/domain/bad_test.go",
-     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsq "haeryong.local/haeryong/internal/adapters/sqlite"\n)\nvar _ = Describe("bad", Label("unit"), func() { It("c", func() { _ = sq.New() }) })\n',
-     "Rule 2a"),
-    ("direct_foundation_import", "internal/domain/bad_test.go",
-     'package domain\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tfd "haeryong.local/haeryong/internal/adapters/foundation"\n)\nvar _ = It("bad", Label("unit"), func() { _ = fd.New() })\n',
-     "Rule 2a"),
-    ("helper_symbol_cmd", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { openTestDB() })\n',
-     "Rule 2b"),
-    ("helper_symbol_sqlite", "internal/adapters/sqlite/bad_unit_test.go",
-     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { sqliteHelper() })\n',
-     "Rule 2b"),
-    ("helper_symbol_foundation", "internal/adapters/foundation/bad_unit_test.go",
-     'package foundation\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { foundationHelper() })\n',
-     "Rule 2b"),
-    ("helper_symbol_localcontrol", "internal/adapters/localcontrol/bad_unit_test.go",
-     'package localcontrol\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { lcDBHelper() })\n',
-     "Rule 2b"),
-    ("cmd_run_outside_allowlist", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { run() })\n',
-     "Rule 2c"),
-    ("cmd_run_in_context_refs_wrong_title", "cmd/haeryong/context_refs_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("non-allowlisted title", Label("unit"), func() { run() })\n',
-     "Rule 2c"),
-    ("cmd_cli_in_context_refs_run_only_title", "cmd/haeryong/context_refs_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { cli() })\n',
-     "Rule 2c"),
-    ("cmd_run_in_doctor_unit_cli_only_title", "cmd/haeryong/doctor_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", Label("unit"), func() { run() })\n',
-     "Rule 2c"),
-    ("cmd_execute", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { execute() })\n',
-     "Rule 2c"),
-    ("cmd_aliased_service_openwriter", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsvc "haeryong.local/haeryong/internal/application/service"\n)\nvar _ = It("bad", Label("unit"), func() { _ = svc.OpenWriter() })\n',
-     "Rule 2c"),
-    ("cmd_cli", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { cli() })\n',
-     "Rule 2c"),
-    ("cmd_initProfile", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { initProfile() })\n',
-     "Rule 2c"),
-    ("cmd_testBinary", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { _ = testBinary })\n',
-     "Rule 2c"),
-    ("cmd_cliTimeout", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { cliTimeout() })\n',
-     "Rule 2c"),
-    ("cmd_startDaemon", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { startDaemon() })\n',
-     "Rule 2c"),
-    ("cmd_subprocess_wrapper_cliWithStderr", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { cliWithStderr() })\n',
-     "Rule 2b"),
-    ("cmd_var_alias_invoke", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { invoke() })\n',
-     "Rule 2b"),
-    ("cmd_receiver_method_wrapper", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { var r cmdRunner; r.exec() })\n',
-     "Rule 2b"),
-    ("cmd_zero_value_pkg_receiver_var", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { pkgRunner.exec() })\n',
-     "Rule 2b"),
-    ("cmd_duplicate_allowlist_title", "cmd/haeryong/context_refs_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\n'
-     'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n'
-     'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n',
-     "duplicate allowlisted spec title"),
-    ("helper_var_TestStore", "cmd/haeryong/bad_unit_test.go",
-     'package main\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { _ = TestStore })\n',
-     "Rule 2b"),
+    ("sqlite_parenthesized_New", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { (New)() })\n',
+     "Ban 1 \\(real-db\\)"),
+    ("sqlite_func_value_New", "internal/adapters/sqlite/bad_unit_test.go",
+     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { fn := New; fn() })\n',
+     "Ban 1 \\(real-db\\)"),
+    ("build_tag_darwin_or_optin_not_exempt", "internal/domain/bypass_test.go",
+     '//go:build haeryong_provider_live || darwin\n\npackage domain\n'
+     'import (\n\t"time"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bypass", Label("integration"), func() { time.Sleep(time.Millisecond) })\n',
+     "Ban 6 \\(real-clock\\)"),
+    ("build_tag_race_or_optin_not_exempt", "internal/domain/bypass_race_test.go",
+     '//go:build haeryong_provider_live || race\n\npackage domain\n'
+     'import (\n\t"time"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bypass", Label("integration"), func() { time.Sleep(time.Millisecond) })\n',
+     "Ban 6 \\(real-clock\\)"),
+    ("build_tag_go121_or_optin_not_exempt", "internal/domain/bypass_go121_test.go",
+     '//go:build haeryong_provider_live || go1.21\n\npackage domain\n'
+     'import (\n\t"time"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bypass", Label("unit"), func() { time.Sleep(time.Millisecond) })\n',
+     "Ban 6 \\(real-clock\\)"),
+    ("portband_helper_import_banned", "internal/domain/portband_use_test.go",
+     'package domain\nimport (\n\t"haeryong.local/haeryong/internal/testutil/portband"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bad", Label("unit"), func() { _ = portband.MustPort(GinkgoT()) })\n',
+     "Ban 5 \\(real-net\\)"),
+    ("helper_pkg_non_test_file_checked", "internal/testutil/fakeexec/bad_helper.go",
+     'package fakeexec\nimport "os"\nfunc Bad() { _ = os.WriteFile("/tmp/x", nil, 0600) }\n',
+     "Ban 4 \\(real-fs\\)"),
+    ("ban1_sql_open", "internal/domain/sql_open_test.go",
+     'package domain\nimport (\n\t"database/sql"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bad", Label("unit"), func() { _, _ = sql.Open("sqlite", ":memory:") })\n',
+     "Ban 1 \\(real-db\\)"),
+    ("ban2_syscall_forkexec", "internal/domain/forkexec_test.go",
+     'package domain\nimport (\n\t"syscall"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bad", Label("integration"), func() { _, _ = syscall.ForkExec("/bin/true", nil, nil) })\n',
+     "Ban 2 \\(real-exec\\)"),
+    ("ban4_os_truncate", "internal/domain/truncate_test.go",
+     'package domain\nimport (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bad", Label("unit"), func() { _ = os.Truncate("/tmp/x", 0) })\n',
+     "Ban 4 \\(real-fs\\)"),
+    ("ban5_http_listen_and_serve", "internal/domain/listen_serve_test.go",
+     'package domain\nimport (\n\t"net/http"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bad", Label("integration"), func() { _ = http.ListenAndServe(":0", nil) })\n',
+     "Ban 5 \\(real-net\\)"),
+    ("ban5_net_dialer", "internal/domain/dialer_test.go",
+     'package domain\nimport (\n\t"net"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bad", Label("unit"), func() { _ = net.Dialer{} })\n',
+     "Ban 5 \\(real-net\\)"),
+    ("build_tag_unapproved_tag_not_exempt", "internal/domain/custom_tag_test.go",
+     '//go:build custom_bypass\n\npackage domain\n'
+     'import (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+     'var _ = It("bypass", Label("unit"), func() { _ = os.MkdirTemp("", "x") })\n',
+     "Ban 4 \\(real-fs\\)"),
     ("non_literal_label_var", "internal/domain/bad_test.go",
      'package domain\nimport . "github.com/onsi/ginkgo/v2"\nconst layer = "unit"\nvar _ = It("bad", Label(layer), func() {})\n',
      "must be a string literal"),
@@ -1446,21 +1513,6 @@ def _write_guard2_baseline(fixture):
      '//go:build haeryong_provider_replay\n\npackage sqlite\nimport . "github.com/onsi/ginkgo/v2"\n'
      'var _ = Describe("replay", Label("persistence"), func() { It("case", func() {}) })\n',
      "forbidden retired Label"),
-    ("sqlite_unqualified_Open", "internal/adapters/sqlite/bad_unit_test.go",
-     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { Open() })\n',
-     "Rule 2c"),
-    ("sqlite_unqualified_New", "internal/adapters/sqlite/bad_unit_test.go",
-     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { New() })\n',
-     "Rule 2c"),
-    ("sqlite_parenthesized_New", "internal/adapters/sqlite/bad_unit_test.go",
-     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { (New)() })\n',
-     "Rule 2c"),
-    ("sqlite_func_value_New", "internal/adapters/sqlite/bad_unit_test.go",
-     'package sqlite\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { fn := New; fn() })\n',
-     "Rule 2c"),
-    ("foundation_unqualified_Initialize", "internal/adapters/foundation/bad_unit_test.go",
-     'package foundation\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("bad", Label("unit"), func() { Initialize() })\n',
-     "Rule 2c"),
 ])
 def test_guard2_ast_unit_db_isolation(tmp_path, case, rel_path, content, expected):
     from tests import run_checks as r
@@ -1481,6 +1533,34 @@ def test_guard2_ast_unit_db_isolation(tmp_path, case, rel_path, content, expecte
             r.validate_unit_db_isolation(work, env, root=fixture)
 
 
+def test_guard2_cross_file_tainted_helper_propagation(tmp_path):
+    from tests import run_checks as r
+
+    _, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    _write_guard2_baseline(fixture)
+    helper_file = fixture / "cmd/haeryong/sneaky_helper_test.go"
+    helper_file.parent.mkdir(parents=True, exist_ok=True)
+    helper_file.write_text(
+        'package main\nimport "os"\n'
+        'func sneakyHelper() { _ = os.RemoveAll("/tmp/x") }\n'
+        'var invokeSneaky = sneakyHelper\n'
+    )
+    caller_file = fixture / "cmd/haeryong/clean_caller_test.go"
+    caller_file.write_text(
+        'package main\nimport . "github.com/onsi/ginkgo/v2"\n'
+        'var _ = It("uses tainted helper", Label("integration"), func() { invokeSneaky() })\n'
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    with pytest.raises(r.CheckFailure) as exc:
+        r.validate_unit_db_isolation(work, env, root=fixture)
+    msg = str(exc.value)
+    assert "cmd/haeryong/clean_caller_test.go" in msg
+    assert "tainted-helper" in msg
+    assert "invokeSneaky" in msg
+
+
 @pytest.mark.parametrize("case,expected", [
     ("clean_with_fixture_exception", None),
     ("app_sqlite", "internal/adapters/sqlite"),
@@ -1488,6 +1568,10 @@ def test_guard2_ast_unit_db_isolation(tmp_path, case, rel_path, content, expecte
     ("http_sqlite", "internal/adapters/sqlite"),
     ("http_modernc", "modernc.org/sqlite"),
     ("http_fixture_sibling_dot_suffix", "modernc.org/sqlite"),
+    ("app_test_os_exec", "os/exec"),
+    ("http_test_os_exec", "os/exec"),
+    ("prod_app_imports_testutil", "internal/testutil/memfs"),
+    ("prod_cmd_imports_testutil", "internal/testutil/memfs"),
 ])
 def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
     from tests import run_checks as r
@@ -1497,6 +1581,12 @@ def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
     fixture.mkdir()
     _copy_go_mod(repo_root, fixture)
     files = {
+        "cmd/haeryong/main.go": "package main\nfunc main() {}\n",
+        "internal/testutil/memfs/memfs.go": "package memfs\nfunc Stub() {}\n",
+        "internal/testutil/sub/sub.go": (
+            'package sub\nimport "haeryong.local/haeryong/internal/testutil/memfs"\n'
+            'func Use() { memfs.Stub() }\n'
+        ),
         "internal/adapters/sqlite/sqlite.go": "package sqlite\nfunc Stub() {}\n",
         "internal/adapters/foundation/foundation.go": "package foundation\nfunc Stub() {}\n",
         "internal/adapters/http/auth/browser/cmd/fixture/main.go": (
@@ -1505,7 +1595,10 @@ def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
             'func main() { sqlite.Stub(); foundation.Stub() }\n'
         ),
         "internal/application/demo/demo.go": "package demo\nfunc Value() int { return 1 }\n",
-        "internal/application/demo/demo_test.go": "package demo\nimport \"testing\"\nfunc TestOk(t *testing.T) { _ = Value() }\n",
+        "internal/application/demo/demo_test.go": (
+            'package demo\nimport (\n\t"testing"\n\t"haeryong.local/haeryong/internal/testutil/memfs"\n)\n'
+            'func TestOk(t *testing.T) { memfs.Stub(); _ = Value() }\n'
+        ),
         "internal/adapters/http/demo/demo.go": "package demo\nfunc Value() int { return 1 }\n",
         "internal/adapters/http/demo/demo_test.go": "package demo\nimport \"testing\"\nfunc TestOk(t *testing.T) { _ = Value() }\n",
     }
@@ -1532,6 +1625,26 @@ def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
     elif case == "http_fixture_sibling_dot_suffix":
         files["internal/adapters/http/auth/browser/cmd/fixture.extra/main.go"] = (
             'package main\nimport _ "modernc.org/sqlite"\nfunc main() {}\n'
+        )
+    elif case == "app_test_os_exec":
+        files["internal/application/demo/demo_test.go"] = (
+            'package demo\nimport (\n\t"os/exec"\n\t"testing"\n)\n'
+            'func TestBad(t *testing.T) { _ = exec.Command("true") }\n'
+        )
+    elif case == "http_test_os_exec":
+        files["internal/adapters/http/demo/demo_test.go"] = (
+            'package demo\nimport (\n\t"os/exec"\n\t"testing"\n)\n'
+            'func TestBad(t *testing.T) { _ = exec.Command("true") }\n'
+        )
+    elif case == "prod_app_imports_testutil":
+        files["internal/application/demo/demo.go"] = (
+            'package demo\nimport "haeryong.local/haeryong/internal/testutil/memfs"\n'
+            'func Value() int { memfs.Stub(); return 1 }\n'
+        )
+    elif case == "prod_cmd_imports_testutil":
+        files["cmd/haeryong/main.go"] = (
+            'package main\nimport "haeryong.local/haeryong/internal/testutil/memfs"\n'
+            'func main() { memfs.Stub() }\n'
         )
     for rel, text in files.items():
         path = fixture / rel
@@ -1597,33 +1710,21 @@ def test_guard2_dryrun_catches_cross_file_shared_unit_label(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     r.validate_ginkgo_dry_run(work, env, root=fixture)
-    with pytest.raises(r.CheckFailure, match="Rule 2c"):
+    with pytest.raises(r.CheckFailure, match="Ban 2 \\(real-exec\\)"):
         r.validate_unit_db_isolation(work, env, root=fixture)
 
 
-def test_guard2_dryrun_catches_loop_generated_duplicate_allowlist_spec(tmp_path):
+def test_guard2_zero_allowlist_rejects_formerly_allowlisted_cmd_specs(tmp_path):
     from tests import run_checks as r
 
-    repo_root, env = _real_go_env()
+    _, env = _real_go_env()
     fixture = tmp_path / "fixture"
-    pkg = fixture / "cmd/haeryong"
-    pkg.mkdir(parents=True)
-    _copy_go_mod(repo_root, fixture)
-    (pkg / "suite_test.go").write_text(
-        'package main\nimport (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
-        'func run() {}\n'
-        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "cmd") }\n'
-    )
-    (pkg / "context_refs_test.go").write_text(
-        'package main\nimport . "github.com/onsi/ginkgo/v2"\n'
-        'var _ = Describe("loop", func() {\n'
-        '\tfor range 2 {\n'
-        '\t\tIt("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { run() })\n'
-        '\t}\n'
-        '})\n'
+    _write_guard2_baseline(fixture)
+    (fixture / "cmd/haeryong/context_refs_test.go").write_text(
+        'package main\nimport (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+        'var _ = It("T-014-05-03 bounds ambient values and emits one diagnostic per invocation", Label("unit"), func() { _, _ = os.MkdirTemp("", "ctx") })\n'
     )
     work = tmp_path / "work"
     work.mkdir()
-    r.validate_ginkgo_dry_run(work, env, root=fixture)
-    with pytest.raises(r.CheckFailure, match="duplicate runtime allowlisted spec registration"):
+    with pytest.raises(r.CheckFailure, match="Ban 4 \\(real-fs\\)"):
         r.validate_unit_db_isolation(work, env, root=fixture)
