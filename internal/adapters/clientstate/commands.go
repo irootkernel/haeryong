@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -133,8 +132,8 @@ func (s *Store) FinishCommandPending(ctx context.Context, identity transfer.Iden
 	if saved.ID != operation {
 		return transfer.ErrIntent
 	}
-	if e = os.Remove(filepath.Join(s.Root, name)); e != nil {
+	if e = s.fsys().Remove(filepath.Join(s.Root, name)); e != nil {
 		return e
 	}
-	return syncDir(filepath.Join(s.Root, "pending"))
+	return s.fsys().SyncDir(filepath.Join(s.Root, "pending"))
 }

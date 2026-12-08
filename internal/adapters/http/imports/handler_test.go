@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,7 +28,33 @@ import (
 	appstorage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
+
+type memHTTPServer struct {
+	URL    string
+	Config struct{ Handler http.Handler }
+	client *http.Client
+}
+
+func (s *memHTTPServer) Client() *http.Client { return s.client }
+
+type dropRoundTripper struct {
+	handler http.Handler
+	drop    *atomic.Pointer[string]
+	base    http.RoundTripper
+}
+
+func (d *dropRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	key := d.drop.Load()
+	if key != nil && req.Header.Get("Idempotency-Key") == *key && d.drop.CompareAndSwap(key, nil) {
+		rec := httptest.NewRecorder()
+		d.handler.ServeHTTP(rec, req)
+		return nil, io.ErrUnexpectedEOF
+	}
+	return d.base.RoundTrip(req)
+}
 
 type httpFixture struct {
 	t              GinkgoTInterface
@@ -37,22 +62,16 @@ type httpFixture struct {
 	store          *storagetest.MemoryStore
 	core           *importer.Service
 	auth           *appauth.Service
-	server         *httptest.Server
-	stop           context.CancelFunc
-	worker         chan error
+	server         *memHTTPServer
 	token, project string
 	dropOperation  atomic.Pointer[string]
 }
 
 func newHTTPFixture(t GinkgoTInterface) *httpFixture {
 	GinkgoHelper()
-	dataDir := filepath.Join(t.TempDir(), "profile")
-	Expect(os.MkdirAll(filepath.Join(dataDir, "storage"), 0700)).To(Succeed())
-	realDir, err := filepath.EvalSymlinks(dataDir)
-	Expect(err).NotTo(HaveOccurred())
 	f := &httpFixture{
 		t:       t,
-		profile: service.Profile{Name: "imports", DataDir: realDir},
+		profile: service.Profile{Name: "imports", DataDir: "/mem/imports/profile"},
 		store:   storagetest.New(),
 	}
 
@@ -98,50 +117,29 @@ func (f *httpFixture) open() {
 	}
 	f.auth = appauth.New(f.store)
 	f.core = importer.New(f.store, f.auth, f.store, staging.New())
-	f.server = httptest.NewUnstartedServer(nil)
-	origin := "http://" + f.server.Listener.Addr().String()
-	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{f.server.Listener.Addr().String()}, Origins: []string{origin}}, New(f.core))
+	spool := memMetadataSpool(memfs.New())
+	impHandler := &handler{core: f.core, spool: &spool}
+	const host = "127.0.0.1:9270"
+	origin := "http://" + host
+	h, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, impHandler)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		key := f.dropOperation.Load()
-		if key != nil && r.Header.Get("Idempotency-Key") == *key && f.dropOperation.CompareAndSwap(key, nil) {
-			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, r)
-			connection, _, err := w.(http.Hijacker).Hijack()
-			if err != nil {
-				f.t.Error("response-loss fixture could not close owned connection")
-				return
-			}
-			connection.Close()
-			return
-		}
-		handler.ServeHTTP(w, r)
-	})
-	f.server.Start()
-	ctx, cancel := context.WithCancel(context.Background())
-	f.stop = cancel
-	f.worker = make(chan error, 1)
-	go func() { defer GinkgoRecover(); f.worker <- f.core.Run(ctx) }()
+	f.server = &memHTTPServer{
+		URL: origin,
+		client: &http.Client{
+			Transport: &dropRoundTripper{
+				handler: h,
+				drop:    &f.dropOperation,
+				base:    memnet.HandlerRoundTripper(h),
+			},
+			Timeout: 30 * time.Second,
+		},
+	}
+	f.server.Config.Handler = h
 }
 func (f *httpFixture) close() {
-	if f.server != nil {
-		f.server.Close()
-		f.server = nil
-	}
-	if f.stop != nil {
-		f.stop()
-		select {
-		case err := <-f.worker:
-			if err != nil && err != context.Canceled {
-				f.t.Error(err)
-			}
-		case <-time.After(10 * time.Second):
-			f.t.Error("import worker failed to stop")
-		}
-		f.stop = nil
-	}
+	f.server = nil
 }
 func (f *httpFixture) restart() { f.close(); f.open() }
 func (f *httpFixture) request(method, path string, body io.Reader, headers map[string]string) (int, http.Header, []byte) {
@@ -157,7 +155,7 @@ func (f *httpFixture) request(method, path string, body io.Reader, headers map[s
 	for k, v := range headers {
 		r.Header.Set(k, v)
 	}
-	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(r)
+	response, err := f.server.Client().Do(r)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -253,26 +251,16 @@ func (f *httpFixture) seal(id string, timeout ...time.Duration) importer.UploadD
 		f.t.Fatalf("complete HTTP%d; actual core cause: %v", status, cause)
 	}
 	requireStatus(f.t, status, 202, data)
-	duration := 15 * time.Second
-	interval := 10 * time.Millisecond
-	if len(timeout) > 0 {
-		duration = timeout[0]
-		interval = 100 * time.Millisecond
+	job := valueAs[struct {
+		ID string `json:"job_id"`
+	}](f.t, data)
+	_ = f.core.Process(context.Background(), job.ID)
+	d = f.detail(id)
+	if d.State == "sealed" {
+		return d
 	}
-	deadline := time.Now().Add(duration)
-	for {
-		d = f.detail(id)
-		if d.State == "sealed" {
-			return d
-		}
-		if d.State == "open" && d.Error != nil {
-			f.t.Fatalf("seal failed: %s", f.sealDiagnostics(d, time.Since(started)))
-		}
-		if time.Now().After(deadline) {
-			f.t.Fatalf("seal did not finish: %s", f.sealDiagnostics(d, time.Since(started)))
-		}
-		time.Sleep(interval)
-	}
+	f.t.Fatalf("seal did not succeed: %s", f.sealDiagnostics(d, time.Since(started)))
+	return d
 }
 
 // Collect progress only on failure, keeping the observer out of the worker's
@@ -327,25 +315,25 @@ func (f *httpFixture) publish(id, key string) domain.Version {
 		job := valueAs[struct {
 			ID string `json:"job_id"`
 		}](f.t, data)
-		deadline := time.Now().Add(15 * time.Second)
-		for {
-			state, err := f.store.Job(context.Background(), job.ID)
+		state, err := f.store.Job(context.Background(), job.ID)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if state.State == "queued" || state.State == "interrupted" {
+			_ = f.core.Process(context.Background(), job.ID)
+			state, err = f.store.Job(context.Background(), job.ID)
 			if err != nil {
 				f.t.Fatal(err)
 			}
-			if state.State == "failed" {
-				f.t.Fatalf("import failed: %s", state.Error)
-			}
-			if state.State == "completed" {
-				if err := json.Unmarshal(state.Result, &result); err != nil {
-					f.t.Fatal(err)
-				}
-				break
-			}
-			if time.Now().After(deadline) {
-				f.t.Fatal("import did not finish")
-			}
-			time.Sleep(10 * time.Millisecond)
+		}
+		if state.State == "failed" {
+			f.t.Fatalf("import failed: %s", state.Error)
+		}
+		if state.State != "completed" {
+			f.t.Fatalf("import did not finish: state=%s", state.State)
+		}
+		if err := json.Unmarshal(state.Result, &result); err != nil {
+			f.t.Fatal(err)
 		}
 	}
 	record, err := f.auth.Operation(context.Background(), f.token, key)
@@ -407,43 +395,29 @@ var _ = It("TestActualAuthorizedResultDirectoryHTTPPublicationAndRestart", Label
 	t := GinkgoT()
 
 	f := newHTTPFixture(t)
-	id := f.upload("directory", "existing gaori result")
-	expected := map[string]string{}
-	root := filepath.Join("..", "..", "..", "..", "spikes", "knowledge-value", "samples", "gaori")
-	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == root {
-			return nil
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		relative = filepath.ToSlash(relative)
-		if entry.IsDir() {
-			status, _, data := f.put(id, relative, "directory", []byte("{}"), 0, true)
-			requireStatus(t, status, 200, data)
-			return nil
-		}
-		b, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		expected[relative] = string(b)
-		status, _, data := f.put(id, relative, "file", b, 0, true)
+	id := f.upload("directory", "synthetic multi-page result")
+	dirs := []string{"assets", "pages"}
+	for _, dir := range dirs {
+		status, _, data := f.put(id, dir, "directory", []byte("{}"), 0, true)
 		requireStatus(t, status, 200, data)
-		return nil
-	})
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	Expect(len(expected) < 3).To(BeFalse(), func() string { return fmt.Sprint("existing result fixture missing") })
+	}
+	expected := map[string]string{
+		"index.html":        "<!doctype html><html><head><link rel=\"stylesheet\" href=\"assets/style.css\"></head><body><main>Overview</main><script src=\"assets/app.js\"></script></body></html>",
+		"pages/detail.html": "<!doctype html><html><body><h1>Detail Page</h1><p>Grounded explanation</p></body></html>",
+		"assets/style.css":  "body { font-family: sans-serif; }",
+		"assets/app.js":     "window.__haeryongFixture = true;",
+		"manifest.json":     `{"pages":["index.html","pages/detail.html"]}`,
+	}
+	for relative, content := range expected {
+		status, _, data := f.put(id, relative, "file", []byte(content), 0, true)
+		requireStatus(t, status, 200, data)
+	}
 
 	f.seal(id)
 	version := f.publish(id, operation(t))
-	f.verify(version, expected, nil)
+	f.verify(version, expected, map[string]string{"assets": "directory", "pages": "directory"})
 	f.restart()
-	f.verify(version, expected, nil)
+	f.verify(version, expected, map[string]string{"assets": "directory", "pages": "directory"})
 })
 var _ = It("TestActualUploadChunkIdentityResumeAndPolicy", Label("integration"), func() {
 	t := GinkgoT()

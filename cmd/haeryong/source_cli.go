@@ -27,7 +27,7 @@ import (
 // sourceCommand implements the TASK-004-01 CLI family: projects register,
 // sources approve/status and evidence show/verify. The observation trigger
 // (sources observe) arrives with Milestone 3.
-func sourceCommand(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error) error {
+func sourceCommand(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error) error {
 	args := opt.command
 	switch {
 	case args[0] == "sources" && len(args) == 2 && (args[1] == "capture" || args[1] == "captured" || args[1] == "diff" || args[1] == "read"):
@@ -74,7 +74,7 @@ func sourceCommand(ctx context.Context, opt options, api *client.Client, state *
 // --operation-id is recovered from the pending-command journal like
 // evidence verify (E1), so an interrupted rerun resumes the same run; an
 // explicit key replays identically even after completion.
-func sourcesObserve(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error) error {
+func sourcesObserve(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error) error {
 	version := opt.flags["version"]
 	if version == "" {
 		return invalid("sources observe --version ID [--page PATH | --region ID --page PATH] [--operation-id ID]")
@@ -153,7 +153,7 @@ func assessmentsList(ctx context.Context, opt options, api *client.Client, emit 
 // consumer operation) and an omitted --operation-id is recovered from the
 // pending-command journal, so an interrupted rerun resumes the same
 // operation (E1).
-func evidenceVerify(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error) error {
+func evidenceVerify(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error) error {
 	version, evidence := opt.flags["version"], opt.flags["evidence"]
 	if version == "" || evidence == "" {
 		return invalid("evidence verify --version ID --evidence ID [--expected-sha256 H | --expected-excerpt-file PATH] [--operation-id ID]")
@@ -180,7 +180,7 @@ func evidenceVerify(ctx context.Context, opt options, api *client.Client, state 
 		body["expected_bytes_sha256"] = digest
 	}
 	if path := opt.flags["expected-excerpt-file"]; path != "" {
-		raw, e := os.ReadFile(path)
+		raw, e := fsFor(ctx).ReadFile(path)
 		if e != nil {
 			return e
 		}
@@ -235,7 +235,7 @@ func bytesEqualJSON(a, b []byte) bool {
 
 // mutationCommand dispatches one K request under --operation-id, or under an
 // automatic pending key recovered on rerun, and emits its result.
-func mutationCommand(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error, method, target string, body any) error {
+func mutationCommand(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error, method, target string, body any) error {
 	key := opt.flags["operation-id"]
 	var release func() error
 	if key == "" {
@@ -249,7 +249,7 @@ func mutationCommand(ctx context.Context, opt options, api *client.Client, state
 
 // automaticKey recovers or records this command's pending operation key
 // before any dispatch (E1); release removes that pending index.
-func automaticKey(ctx context.Context, api *client.Client, state *clientstate.Store, intent clientstate.CommandIntent) (string, func() error, error) {
+func automaticKey(ctx context.Context, api *client.Client, state callerState, intent clientstate.CommandIntent) (string, func() error, error) {
 	identity, e := api.Identity(ctx)
 	if e != nil {
 		return "", nil, productError(e)
@@ -258,7 +258,7 @@ func automaticKey(ctx context.Context, api *client.Client, state *clientstate.St
 }
 
 // pendingKey is automaticKey for a caller that already read its identity.
-func pendingKey(ctx context.Context, state *clientstate.Store, identity transfer.Identity, intent clientstate.CommandIntent) (string, func() error, error) {
+func pendingKey(ctx context.Context, state callerState, identity transfer.Identity, intent clientstate.CommandIntent) (string, func() error, error) {
 	generated, e := service.NewID()
 	if e != nil {
 		return "", nil, e
@@ -274,7 +274,7 @@ func pendingKey(ctx context.Context, state *clientstate.Store, identity transfer
 // non-nil release (an automatic key) runs only after the result or a
 // definitive failure has been emitted; an uncertain outcome keeps the key so
 // a rerun resumes the same operation (E1).
-func dispatchCommand(ctx context.Context, api *client.Client, state *clientstate.Store, emit func(any) error, key, method, target string, body any, release func() error) error {
+func dispatchCommand(ctx context.Context, api *client.Client, state callerState, emit func(any) error, key, method, target string, body any, release func() error) error {
 	response, id, e := mutation(ctx, api, state, key, method, target, body)
 	if e != nil {
 		return afterDefinitive(recordedError(productError(e), response, id, nil), id, release)
@@ -325,7 +325,7 @@ func afterDefinitive(err error, operation string, release func() error) error {
 // or a definitive failure has been emitted; an uncertain outcome keeps it.
 // --plan-id commits a printed preview with its original expected revision. The submitted sources array is the full merged set, so
 // approving a second source never drops the first (S5).
-func sourcesApprove(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error) error {
+func sourcesApprove(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error) error {
 	project := opt.flags["project"]
 	if opt.flags["plan-id"] != "" {
 		return commitPreviewedApprove(ctx, opt, api, state, emit, project)
@@ -429,7 +429,7 @@ func sourcesApprove(ctx context.Context, opt options, api *client.Client, state 
 
 // commitPreviewedApprove commits a printed preview (--plan-id) with the
 // plan's original expected revision, never the current one.
-func commitPreviewedApprove(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error, project string) error {
+func commitPreviewedApprove(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error, project string) error {
 	if opt.flags["confirmed"] != "true" {
 		return invalid("--plan-id requires --confirmed")
 	}
@@ -451,7 +451,7 @@ func commitPreviewedApprove(ctx context.Context, opt options, api *client.Client
 // commit identity, so a rerun reaches the same single committed outcome. A
 // definitive failure runs release (the preparation key) after the failure has
 // been emitted; an uncertain one keeps it.
-func commitApprove(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error, planID string, expected int64, release func() error) error {
+func commitApprove(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error, planID string, expected int64, release func() error) error {
 	key := opt.flags["operation-id"]
 	if key == "" {
 		key = planID
@@ -609,7 +609,7 @@ func derivedKey(name string) string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
 }
 
-func savePreviewLink(state *clientstate.Store, link previewLink, identity transfer.Identity) error {
+func savePreviewLink(state callerState, link previewLink, identity transfer.Identity) error {
 	raw, e := json.Marshal(link)
 	if e != nil {
 		return e
@@ -617,7 +617,7 @@ func savePreviewLink(state *clientstate.Store, link previewLink, identity transf
 	return state.Save(transfer.Journal{OperationID: previewLinkJournalKey(link.PlanID), Purpose: "sources-approve-preview", Identity: identity, Method: "POST", Target: "/api/v1/configuration/plans/" + link.PlanID + "/commit", FinalBody: raw})
 }
 
-func loadPreviewLink(state *clientstate.Store, planID string) (previewLink, error) {
+func loadPreviewLink(state callerState, planID string) (previewLink, error) {
 	if !operationID.MatchString(planID) {
 		return previewLink{}, invalid("canonical plan ID required")
 	}
@@ -673,7 +673,7 @@ func pollUploadUntilSealed(ctx context.Context, fetch func() (importer.UploadDet
 // journal records the final consumer key, the distinct create and seal keys,
 // the upload id and its checkpoint before each dispatch; an interrupted
 // rerun recovers and reuses them instead of creating a new upload.
-func stageExpectation(ctx context.Context, api *client.Client, state *clientstate.Store, versionID, evidenceID, operationKey string, raw []byte) (string, error) {
+func stageExpectation(ctx context.Context, api *client.Client, state callerState, versionID, evidenceID, operationKey string, raw []byte) (string, error) {
 	if operationKey == "" {
 		generated, err := service.NewID()
 		if err != nil {
@@ -764,14 +764,14 @@ func stageExpectation(ctx context.Context, api *client.Client, state *clientstat
 }
 
 // Exact-source inspection has no implicit provider call or filesystem browsing.
-func sourceCaptureCommand(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error) error {
+func sourceCaptureCommand(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error) error {
 	switch opt.command[1] {
 	case "capture":
 		project, file := opt.flags["project"], opt.flags["input"]
 		if project == "" || file == "" {
 			return invalid("sources capture --project ID --input REQUEST.json [--operation-id ID]")
 		}
-		f, e := os.Open(file)
+		f, e := fsFor(ctx).Open(file)
 		if e != nil {
 			return e
 		}
@@ -827,7 +827,8 @@ func sourceCaptureCommand(ctx context.Context, opt options, api *client.Client, 
 		if e != nil || len(raw) != 32 {
 			return invalid("source response omitted exact digest")
 		}
-		f, e := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		fsys := fsFor(ctx)
+		f, e := fsys.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if e != nil {
 			return e
 		}
@@ -835,7 +836,7 @@ func sourceCaptureCommand(ctx context.Context, opt options, api *client.Client, 
 		defer func() {
 			f.Close()
 			if !complete {
-				os.Remove(destination)
+				fsys.Remove(destination)
 			}
 		}()
 		hash := sha256.New()

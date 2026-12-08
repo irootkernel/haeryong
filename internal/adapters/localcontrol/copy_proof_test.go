@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-var _ = It("Copies local proof binds exact body bearer operation profile and instance and refuses unauthenticated peer input", Label("integration"), func() {
+var _ = It("Copies local proof binds exact body bearer operation profile and instance and refuses unauthenticated peer input", Label("unit"), func() {
 	p := service.Profile{ProfileID: "profile", LibraryID: "library", ControlKey: strings.Repeat("ab", 32)}
 	id := service.Identity{InstanceID: "instance"}
 	nonce := strings.Repeat("01", 32)

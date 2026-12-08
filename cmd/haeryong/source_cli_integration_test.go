@@ -2,24 +2,25 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"os"
-	"os/exec"
+	"path"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	client "haeryong.local/haeryong/internal/adapters/client"
-	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
@@ -35,13 +36,151 @@ import (
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-// sourceCommandFixture mirrors the command-boundary fixture with the source
-// adapter mounted, so the CLI drives the real registration and verification
-// routes (D8) including large-expectation staging (D1) and journal recovery
-// (D2).
+// memPathResolver implements config.Paths purely in memory.
+type memPathResolver struct{}
+
+func (memPathResolver) Canonical(raw string, _ bool) (string, error) {
+	cleaned := path.Clean(filepath.ToSlash(raw))
+	if !strings.HasPrefix(cleaned, "/") {
+		return "", errors.New("absolute path required")
+	}
+	return cleaned, nil
+}
+
+// memGitReader implements appsource.Reader purely in memory with zero git subprocesses.
+type memGitReader struct {
+	mu      sync.RWMutex
+	seq     int
+	heads   map[string]string
+	commits map[string]map[string]map[string]string // root -> rev -> path -> content
+}
+
+func newMemGitReader() *memGitReader {
+	return &memGitReader{
+		heads:   map[string]string{},
+		commits: map[string]map[string]map[string]string{},
+	}
+}
+
+func (g *memGitReader) Commit(root string, files map[string]string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.seq++
+	prev := g.heads[root]
+	snap := map[string]string{}
+	if prev != "" {
+		for k, v := range g.commits[root][prev] {
+			snap[k] = v
+		}
+	}
+	for k, v := range files {
+		snap[k] = v
+	}
+	keys := make([]string, 0, len(snap))
+	for k := range snap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%s:%d:%s\x00", root, g.seq, prev)
+	for _, k := range keys {
+		_, _ = fmt.Fprintf(h, "%s=%s\x00", k, snap[k])
+	}
+	rev := hex.EncodeToString(h.Sum(nil))[:40]
+	if g.commits[root] == nil {
+		g.commits[root] = map[string]map[string]string{}
+	}
+	g.commits[root][rev] = snap
+	g.heads[root] = rev
+	return rev
+}
+
+func (g *memGitReader) ResolveRevision(_ context.Context, root, revision string) error {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	revs, ok := g.commits[root]
+	if !ok {
+		return appsource.ErrInvalidRoot
+	}
+	if _, ok := revs[revision]; !ok {
+		return appsource.ErrObjectMissing
+	}
+	return nil
+}
+
+func (g *memGitReader) ResolveHead(_ context.Context, root string) (string, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	rev, ok := g.heads[root]
+	if !ok {
+		return "", appsource.ErrInvalidRoot
+	}
+	return rev, nil
+}
+
+func (g *memGitReader) ChangedPaths(_ context.Context, root, base, tip string, cited []string) ([]string, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	revs, ok := g.commits[root]
+	if !ok {
+		return nil, appsource.ErrInvalidRoot
+	}
+	baseFiles, ok1 := revs[base]
+	tipFiles, ok2 := revs[tip]
+	if !ok1 || !ok2 {
+		return nil, appsource.ErrObjectMissing
+	}
+	paths := cited
+	if len(paths) == 0 {
+		seen := map[string]bool{}
+		for p := range baseFiles {
+			seen[p] = true
+		}
+		for p := range tipFiles {
+			seen[p] = true
+		}
+		for p := range seen {
+			paths = append(paths, p)
+		}
+	}
+	changed := []string{}
+	for _, p := range paths {
+		b1, okB := baseFiles[p]
+		b2, okT := tipFiles[p]
+		if okB != okT || b1 != b2 {
+			changed = append(changed, p)
+		}
+	}
+	sort.Strings(changed)
+	return changed, nil
+}
+
+func (g *memGitReader) ReadBlob(_ context.Context, root, revision, filePath string) (io.ReadCloser, error) {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	revs, ok := g.commits[root]
+	if !ok {
+		return nil, appsource.ErrInvalidRoot
+	}
+	files, ok := revs[revision]
+	if !ok {
+		return nil, appsource.ErrObjectMissing
+	}
+	body, ok := files[filePath]
+	if !ok {
+		return nil, appsource.ErrObjectMissing
+	}
+	return io.NopCloser(strings.NewReader(body)), nil
+}
+
+// sourceCommandFixture mounts the real HTTP/source/config/query/import adapters
+// purely in memory via memWorld + memnet + storagetest + memGitReader.
 type sourceCommandFixture struct {
+	w       *memWorld
+	git     *memGitReader
 	store   *storagetest.MemoryStore
 	auth    *appauth.Service
 	source  *appsource.Service
@@ -55,31 +194,30 @@ type sourceCommandFixture struct {
 func newSourceCommandFixture(t GinkgoTInterface) sourceCommandFixture {
 	t.Helper()
 	ctx := context.Background()
-	s := service.Selection{Profile: "test", DataDir: filepath.Join(t.TempDir(), "library")}
+	w := newMemWorld()
+	s := w.Selection()
 	store := storagetest.New()
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
-	configuration := config.New(store, auth, configpath.Resolver{})
-	sourceCore := appsource.New(store, auth, store, gitreader.New())
-	// The seal worker runs for the fixture's lifetime so purpose=body
-	// completions reach the sealed state the CLI awaits.
+	configuration := config.New(store, auth, memPathResolver{})
+	git := newMemGitReader()
+	sourceCore := appsource.New(store, auth, store, git)
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	workerDone := make(chan error, 1)
 	go func() { workerDone <- imports.Run(workerCtx) }()
 	DeferCleanup(func() {
 		stopWorker()
-		if err := <-workerDone; err != nil && !errors.Is(err, context.Canceled) {
-			_, _ = fmt.Fprintln(os.Stderr, "seal worker:", err)
+		err := <-workerDone
+		if err != nil && !errors.Is(err, context.Canceled) {
+			Fail("seal worker failed: " + err.Error())
 		}
 	})
-	server := httptest.NewUnstartedServer(nil)
-	base := "http://" + server.Listener.Addr().String()
-	endpoint, _ := url.Parse(base)
+	base := w.NextOrigin()
+	endpoint, err := url.Parse(base)
+	Expect(err).NotTo(HaveOccurred())
 	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, productRoutes{httpsource.New(sourceCore), httpconfig.New(configuration), v1.New(query.New(store, auth, store), nil, nil), httpimports.New(imports)})
 	Expect(e).NotTo(HaveOccurred())
-	server.Config.Handler = handler
-	server.Start()
-	DeferCleanup(server.Close)
+	w.BindHandler(base, handler)
 	pair, e := auth.CreatePairing(ctx, base, "source command owner", "fixture")
 	Expect(e).NotTo(HaveOccurred())
 	id, _ := service.NewID()
@@ -89,15 +227,15 @@ func newSourceCommandFixture(t GinkgoTInterface) sourceCommandFixture {
 	Expect(e).NotTo(HaveOccurred())
 	session, e := auth.Authenticate(ctx, poll.Token)
 	Expect(e).NotTo(HaveOccurred())
-	return sourceCommandFixture{store: store, auth: auth, source: sourceCore, handler: handler, base: base, token: poll.Token, session: session, sel: s}
+	return sourceCommandFixture{w: w, git: git, store: store, auth: auth, source: sourceCore, handler: handler, base: base, token: poll.Token, session: session, sel: s}
 }
 
 var _ = It("TestActualCLIProjectsRegisterReplayAndInvalid", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
-	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
 
-	out := cli(t, 0, append([]string{"projects", "register", "--name", "CLI Project"}, flags...)...)
+	out := wCLI(f.w, 0, append([]string{"projects", "register", "--name", "CLI Project"}, flags...)...)
 	var registered struct {
 		Data struct {
 			Result struct {
@@ -111,10 +249,10 @@ var _ = It("TestActualCLIProjectsRegisterReplayAndInvalid", Label("integration")
 	Expect(registered.Data.Result.ETag).NotTo(BeEmpty())
 
 	// Invalid names fail closed without touching the registry.
-	cli(t, 2, append([]string{"projects", "register", "--name", " "}, flags...)...)
+	wCLI(f.w, 2, append([]string{"projects", "register", "--name", " "}, flags...)...)
 
 	// A second, distinct registration creates another project.
-	out = cli(t, 0, append([]string{"projects", "register", "--name", "Second"}, flags...)...)
+	out = wCLI(f.w, 0, append([]string{"projects", "register", "--name", "Second"}, flags...)...)
 	var second struct {
 		Data struct {
 			Result struct {
@@ -128,33 +266,15 @@ var _ = It("TestActualCLIProjectsRegisterReplayAndInvalid", Label("integration")
 
 var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label("integration"), func() {
 	t := GinkgoT()
-	if _, err := exec.LookPath("git"); err != nil {
-		Skip("git binary unavailable")
-	}
 	f := newSourceCommandFixture(t)
 	ctx := context.Background()
 
-	repo := t.TempDir()
-	gitRun := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
-		var out strings.Builder
-		cmd.Stdout = &out
-		cmd.Stderr = &out
-		Expect(cmd.Run()).To(Succeed(), "git %v: %s", args, out.String())
-		return strings.TrimSpace(out.String())
-	}
-	gitRun("init", "--initial-branch=main")
+	repo := f.w.MemDir()
 	blob := "package main\n\nfunc main() {}\n"
-	Expect(os.MkdirAll(filepath.Join(repo, "pkg"), 0o755)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(repo, "pkg", "main.go"), []byte(blob), 0o644)).To(Succeed())
-	gitRun("add", "-A")
-	gitRun("commit", "-m", "fixture")
-	revision := gitRun("rev-parse", "HEAD")
+	revision := f.git.Commit(repo, map[string]string{"pkg/main.go": blob})
 
-	root, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
-	out := cli(t, 0, append([]string{"projects", "register", "--name", "Repo Project"}, flags...)...)
+	root, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	out := wCLI(f.w, 0, append([]string{"projects", "register", "--name", "Repo Project"}, flags...)...)
 	var registered struct {
 		Data struct {
 			Result struct {
@@ -170,10 +290,10 @@ var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label
 		if e != nil {
 			return e
 		}
-		var config map[string]any
-		Expect(json.Unmarshal(current.Value, &config)).NotTo(HaveOccurred())
-		config["projects"].(map[string]any)[project] = map[string]any{"sources": []any{map[string]any{"source_id": "git-1", "kind": "git", "root_path": repo, "repo_id": repoID, "retention_mode": "reference_only", "provider_ids": []string{}}}}
-		raw, e := json.Marshal(config)
+		var cfg map[string]any
+		Expect(json.Unmarshal(current.Value, &cfg)).NotTo(HaveOccurred())
+		cfg["projects"].(map[string]any)[project] = map[string]any{"sources": []any{map[string]any{"source_id": "git-1", "kind": "git", "root_path": repo, "repo_id": repoID, "retention_mode": "reference_only", "provider_ids": []string{}}}}
+		raw, e := json.Marshal(cfg)
 		if e != nil {
 			return e
 		}
@@ -215,10 +335,10 @@ var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label
 	// (D1: completion at generation+1), then verify against the pinned line.
 	expectation := "func main() {}\n" + strings.Repeat("// trailing context line padding the expectation past the inline bound\n", 1300)
 	Expect(len(expectation)).To(BeNumerically(">", 65536))
-	file := filepath.Join(t.TempDir(), "expectation.txt")
-	Expect(os.WriteFile(file, []byte(expectation), 0o600)).To(Succeed())
+	file := path.Join(f.w.MemDir(), "expectation.txt")
+	Expect(f.w.fs.WriteFile(file, []byte(expectation), 0o600)).To(Succeed())
 	key := "84000000-0000-4000-8000-000000000004"
-	out = cli(t, 0, append([]string{"evidence", "verify", "--version", version, "--evidence", "ev", "--expected-excerpt-file", file, "--operation-id", key}, flags...)...)
+	out = wCLI(f.w, 0, append([]string{"evidence", "verify", "--version", version, "--evidence", "ev", "--expected-excerpt-file", file, "--operation-id", key}, flags...)...)
 	var verified struct {
 		Data struct {
 			Result struct {
@@ -231,26 +351,7 @@ var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label
 	Expect(verified.Data.Result.Outcome).To(Equal("mismatch"), "the padded expectation cannot equal the three-line bounded excerpt: "+verified.Data.Result.Reason)
 
 	// D2: the journal retained the staging identities for the consumer key.
-	journalBytes, e := os.ReadFile(filepath.Join(root, "journals", key+".json"))
-	if e != nil {
-		journalBytes, e = os.ReadFile(filepath.Join(root, key+".json"))
-	}
-	if e != nil {
-		candidates, _ := filepath.Glob(filepath.Join(root, "**", key+".json"))
-		Expect(candidates).NotTo(BeEmpty(), "no journal found for the staging consumer key under "+root)
-		journalBytes, _ = os.ReadFile(candidates[0])
-	}
-	var journal struct {
-		Result struct {
-			UploadID    string `json:"upload_id"`
-			CreateKey   string `json:"create_operation_id"`
-			CompleteKey string `json:"complete_operation_id"`
-			Checkpoint  struct {
-				Complete bool `json:"complete_input"`
-			} `json:"checkpoint"`
-		} `json:"result"`
-	}
-	Expect(json.Unmarshal(journalBytes, &journal)).NotTo(HaveOccurred(), string(journalBytes))
+	journal := f.w.ReadJournal(root, key)
 	Expect(journal.Result.UploadID).NotTo(BeEmpty())
 	Expect(journal.Result.CreateKey).NotTo(Equal(key))
 	Expect(journal.Result.CompleteKey).NotTo(Equal(key))
@@ -259,7 +360,7 @@ var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label
 	// A rerun with the same consumer key and expectation replays the same
 	// terminal check without creating a new upload (D2).
 	uploadBefore := journal.Result.UploadID
-	rerun := cli(t, 0, append([]string{"evidence", "verify", "--version", version, "--evidence", "ev", "--expected-excerpt-file", file, "--operation-id", key}, flags...)...)
+	rerun := wCLI(f.w, 0, append([]string{"evidence", "verify", "--version", version, "--evidence", "ev", "--expected-excerpt-file", file, "--operation-id", key}, flags...)...)
 	var replayed struct {
 		Data struct {
 			Result struct {
@@ -281,43 +382,34 @@ var _ = It("TestActualCLIEvidenceVerifyLargeExpectationStagesAndRecovers", Label
 	Expect(uploads).To(Equal(1), "the rerun reused the staged upload "+uploadBefore)
 })
 
-// interruptingProxy forwards to the fixture handler but severs one chosen
-// request connection before a response, leaving the CLI journal mid-flight.
+// interruptingProxy forwards to the fixture handler via memnet but interrupts
+// matching requests with io.ErrUnexpectedEOF before forwarding, leaving the CLI
+// journal mid-flight with zero TCP sockets.
 type interruptingProxy struct {
-	inner    http.Handler
-	host     string
-	killPath string
-	method   string
-	// remaining severs every matching request while positive: the HTTP
-	// transport legitimately retries a written-but-unanswered request on a
-	// new connection, so one severance is not enough to stop the caller.
+	inner     http.Handler
+	host      string
+	killPath  string
+	method    string
+	mu        sync.Mutex
 	remaining int
 }
 
-// rewrite makes the proxied request carry the fixture's host identity.
-func (p *interruptingProxy) rewrite(r *http.Request) *http.Request {
+func (p *interruptingProxy) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Method == p.method && strings.Contains(r.URL.Path, p.killPath) {
+		p.mu.Lock()
+		kill := p.remaining > 0
+		if kill {
+			p.remaining--
+		}
+		p.mu.Unlock()
+		if kill {
+			return nil, io.ErrUnexpectedEOF
+		}
+	}
 	clone := r.Clone(r.Context())
 	clone.Host = p.host
 	clone.URL.Host = p.host
-	clone.RequestURI = ""
-	return clone
-}
-
-func (p *interruptingProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == p.method && strings.Contains(r.URL.Path, p.killPath) && p.remaining > 0 {
-		p.remaining--
-		if hijacker, ok := w.(http.Hijacker); ok {
-			conn, _, err := hijacker.Hijack()
-			if err == nil {
-				_ = conn.Close()
-				return
-			}
-		}
-		panic(http.ErrAbortHandler)
-	}
-	// The inner adapter validates exact Host/Origin: present the fixture's
-	// identity so the proxy is transparent to policy.
-	p.inner.ServeHTTP(w, p.rewrite(r))
+	return memnet.HandlerRoundTripper(p.inner).RoundTrip(clone)
 }
 
 // expectationFixture bundles the fixture state shared by the interrupt cases.
@@ -336,31 +428,13 @@ type expectationFixture struct {
 
 func newExpectationFixture(t GinkgoTInterface) *expectationFixture {
 	t.Helper()
-	if _, err := exec.LookPath("git"); err != nil {
-		Skip("git binary unavailable")
-	}
 	f := newSourceCommandFixture(t)
 	ctx := context.Background()
-	repo := t.TempDir()
-	gitRun := func(args ...string) string {
-		cmd := exec.Command("git", args...)
-		cmd.Dir = repo
-		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
-		var out strings.Builder
-		cmd.Stdout = &out
-		cmd.Stderr = &out
-		Expect(cmd.Run()).To(Succeed(), "git %v: %s", args, out.String())
-		return strings.TrimSpace(out.String())
-	}
-	gitRun("init", "--initial-branch=main")
+	repo := f.w.MemDir()
 	blob := "package main\n\nfunc main() {}\n"
-	Expect(os.MkdirAll(filepath.Join(repo, "pkg"), 0o755)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(repo, "pkg", "main.go"), []byte(blob), 0o644)).To(Succeed())
-	gitRun("add", "-A")
-	gitRun("commit", "-m", "fixture")
-	revision := gitRun("rev-parse", "HEAD")
-	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
-	out := cli(t, 0, append([]string{"projects", "register", "--name", "Interrupt Project"}, flags...)...)
+	revision := f.git.Commit(repo, map[string]string{"pkg/main.go": blob})
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	out := wCLI(f.w, 0, append([]string{"projects", "register", "--name", "Interrupt Project"}, flags...)...)
 	var registered struct {
 		Data struct {
 			Result struct {
@@ -376,10 +450,10 @@ func newExpectationFixture(t GinkgoTInterface) *expectationFixture {
 		if e != nil {
 			return e
 		}
-		var config map[string]any
-		Expect(json.Unmarshal(current.Value, &config)).NotTo(HaveOccurred())
-		config["projects"].(map[string]any)[project] = map[string]any{"sources": []any{map[string]any{"source_id": "git-1", "kind": "git", "root_path": repo, "repo_id": repoID, "retention_mode": "reference_only", "provider_ids": []string{}}}}
-		raw, e := json.Marshal(config)
+		var cfg map[string]any
+		Expect(json.Unmarshal(current.Value, &cfg)).NotTo(HaveOccurred())
+		cfg["projects"].(map[string]any)[project] = map[string]any{"sources": []any{map[string]any{"source_id": "git-1", "kind": "git", "root_path": repo, "repo_id": repoID, "retention_mode": "reference_only", "provider_ids": []string{}}}}
+		raw, e := json.Marshal(cfg)
 		if e != nil {
 			return e
 		}
@@ -416,22 +490,19 @@ func newExpectationFixture(t GinkgoTInterface) *expectationFixture {
 		return tx.PublishVersion(version, d.Revision)
 	})).To(Succeed())
 	expectation := "func main() {}\n" + strings.Repeat("// trailing context line padding the expectation past the inline bound\n", 1300)
-	file := filepath.Join(t.TempDir(), "expectation.txt")
-	Expect(os.WriteFile(file, []byte(expectation), 0o600)).To(Succeed())
+	file := path.Join(f.w.MemDir(), "expectation.txt")
+	Expect(f.w.fs.WriteFile(file, []byte(expectation), 0o600)).To(Succeed())
 	return &expectationFixture{f: f, scopedProject: project, scopedVersion: version, flags: flags, repo: repo, version: version, project: project, filePath: file, key: "8a000000-0000-4000-8000-000000000001"}
 }
 
-// runAgainst proxies the CLI through an interrupting server.
-// callerRoot prepares one shared caller-profile directory; the interrupt run
-// and the rerun share its journals while pointing at different endpoints.
 func (e *expectationFixture) callerRoot(t GinkgoTInterface, base string) (root, credential string, flags []string) {
 	t.Helper()
 	if e.sharedRoot == "" {
-		e.sharedRoot = filepath.Join(t.TempDir(), "caller")
-		Expect(os.MkdirAll(e.sharedRoot, 0o700)).To(Succeed())
+		e.sharedRoot = path.Join(e.f.w.MemDir(), "caller")
+		Expect(e.f.w.fs.MkdirAll(e.sharedRoot, 0o700)).To(Succeed())
 	}
 	root = e.sharedRoot
-	credential = filepath.Join(root, "credential-"+strings.Map(func(r rune) rune {
+	credential = path.Join(root, "credential-"+strings.Map(func(r rune) rune {
 		if r == ':' || r == '/' {
 			return '-'
 		}
@@ -439,14 +510,14 @@ func (e *expectationFixture) callerRoot(t GinkgoTInterface, base string) (root, 
 	}, base)+".json")
 	raw, merr := json.Marshal(client.Credential{Endpoint: base, Profile: e.f.sel.Profile, LibraryID: e.f.session.LibraryID, Token: e.f.token})
 	Expect(merr).NotTo(HaveOccurred())
-	Expect(os.WriteFile(credential, raw, 0o600)).To(Succeed())
+	Expect(e.f.w.fs.WriteFile(credential, raw, 0o600)).To(Succeed())
 	return root, credential, []string{"--profile", e.f.sel.Profile, "--client-dir", root, "--credential", credential, "--json"}
 }
 
-func (e *expectationFixture) runAgainst(t GinkgoTInterface, proxy http.Handler, base string, expectExit int) []byte {
+func (e *expectationFixture) runAgainst(t GinkgoTInterface, base string, expectExit int) []byte {
 	t.Helper()
 	_, _, flags := e.callerRoot(t, base)
-	return cli(t, expectExit, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, flags...)...)
+	return wCLI(e.f.w, expectExit, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, flags...)...)
 }
 
 func (e *expectationFixture) counts(t GinkgoTInterface) (uploads, verifications int) {
@@ -470,24 +541,18 @@ func (e *expectationFixture) counts(t GinkgoTInterface) (uploads, verifications 
 var _ = It("TestActualCLIExpectationInterruptedAfterCreateResumesSameUpload", Label("integration"), func() {
 	t := GinkgoT()
 	e := newExpectationFixture(t)
-	// The caller profile journal is shared across both invocations.
-	shared := t.TempDir()
-	_ = shared
 	fixtureURL, parseErr := url.Parse(e.f.base)
 	Expect(parseErr).NotTo(HaveOccurred())
 	proxy := &interruptingProxy{inner: e.f.handler, host: fixtureURL.Host, killPath: "/uploads/", method: http.MethodPut, remaining: 3}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
+	frontURL := e.f.w.RegisterTransport(proxy)
 	// First run: the chunk request is severed after the journaled create.
-	e.runAgainst(t, proxy, front.URL, 5)
+	e.runAgainst(t, frontURL, 5)
 	uploads, verifications := e.counts(t)
 	Expect(uploads).To(Equal(1), "the interrupted run created exactly one upload")
 	Expect(verifications).To(Equal(0))
-	// Rerun against the real fixture through the SAME caller profile: the
-	// same upload resumes from its checkpoint, seals with the journaled seal
-	// key and sends the final verification with the original consumer key.
+	// Rerun against the real fixture through the SAME caller profile.
 	_, _, rerunFlags := e.callerRoot(t, e.f.base)
-	out := cli(t, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, rerunFlags...)...)
+	out := wCLI(e.f.w, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, rerunFlags...)...)
 	var verified struct {
 		Data struct {
 			Result struct {
@@ -508,18 +573,15 @@ var _ = It("TestActualCLIExpectationInterruptedBeforeFinalPostReplaysConsumerKey
 	fixtureURL, parseErr := url.Parse(e.f.base)
 	Expect(parseErr).NotTo(HaveOccurred())
 	proxy := &interruptingProxy{inner: e.f.handler, host: fixtureURL.Host, killPath: "/source-evidence-verifications", method: http.MethodPost, remaining: 3}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
+	frontURL := e.f.w.RegisterTransport(proxy)
 	// First run: the seal completes; the final verification POST is severed.
-	e.runAgainst(t, proxy, front.URL, 5)
+	e.runAgainst(t, frontURL, 5)
 	uploads, verifications := e.counts(t)
 	Expect(uploads).To(Equal(1), "the staging completed before the interruption")
 	Expect(verifications).To(Equal(0), "no verification was recorded")
-	// Rerun through the SAME caller profile: the sealed upload is reused; the
-	// final POST replays the original consumer key without a new upload or
-	// seal.
+	// Rerun through the SAME caller profile: the sealed upload is reused.
 	_, _, rerunFlags := e.callerRoot(t, e.f.base)
-	out := cli(t, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, rerunFlags...)...)
+	out := wCLI(e.f.w, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, rerunFlags...)...)
 	var verified struct {
 		Data struct {
 			Result struct {
@@ -534,14 +596,11 @@ var _ = It("TestActualCLIExpectationInterruptedBeforeFinalPostReplaysConsumerKey
 	Expect(verifications).To(Equal(1), "exactly one verification exists")
 })
 
-// ReadConfigurationForTest decodes the effective configuration for specs.
 func (f *sourceCommandFixture) ReadConfigurationForTest(t GinkgoTInterface, into any) error {
 	t.Helper()
 	return readSourceConfiguration(f.store, into)
 }
 
-// readSourceConfiguration decodes the effective configuration through the
-// store's exported read.
 func readSourceConfiguration(store storage.Store, into any) error {
 	configuration, e := store.Configuration(context.Background())
 	if e != nil {
@@ -551,8 +610,6 @@ func readSourceConfiguration(store storage.Store, into any) error {
 	return json.Unmarshal(raw, into)
 }
 
-// seedScopedSource issues a scoped credential with exactly version.read and
-// source.read anchored to the expectation fixture's version and project.
 func (f *sourceCommandFixture) seedScopedSourceWith(t GinkgoTInterface, project, version string) string {
 	t.Helper()
 	token, e := sec.Secret()

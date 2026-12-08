@@ -19,15 +19,15 @@ var operationID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 
 // mutation records the exact caller intent before a K/O/natural commit send.
 // A missing receipt retains its identity and semantic input on retry.
-func mutation(ctx context.Context, api *client.Client, state *clientstate.Store, id, method, target string, body any) (domain.Response, string, error) {
+func mutation(ctx context.Context, api *client.Client, state callerState, id, method, target string, body any) (domain.Response, string, error) {
 	return mutationConditions(ctx, api, state, id, method, target, body, nil)
 }
 
-func mutationConditions(ctx context.Context, api *client.Client, state *clientstate.Store, id, method, target string, body any, conditions map[string]string) (domain.Response, string, error) {
+func mutationConditions(ctx context.Context, api *client.Client, state callerState, id, method, target string, body any, conditions map[string]string) (domain.Response, string, error) {
 	return mutationDispatch(ctx, api, state, id, method, target, body, conditions, nil)
 }
 
-func mutationDispatch(ctx context.Context, api *client.Client, state *clientstate.Store, id, method, target string, body any, conditions map[string]string, send func(string, []byte) (domain.Response, error)) (domain.Response, string, error) {
+func mutationDispatch(ctx context.Context, api *client.Client, state callerState, id, method, target string, body any, conditions map[string]string, send func(string, []byte) (domain.Response, error)) (domain.Response, string, error) {
 	identity, e := api.Identity(ctx)
 	if e != nil {
 		return domain.Response{}, id, e
@@ -140,7 +140,7 @@ func sameMutationBody(saved, input []byte, withRefs bool) bool {
 	})
 }
 
-func finishMutation(ctx context.Context, state *clientstate.Store, intent clientstate.CommandIntent, id string) error {
+func finishMutation(ctx context.Context, state callerState, intent clientstate.CommandIntent, id string) error {
 	journal, e := state.Load(id)
 	if e != nil {
 		return e

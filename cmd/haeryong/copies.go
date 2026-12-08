@@ -13,7 +13,6 @@ import (
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/recovery"
-	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -94,11 +93,11 @@ func copyCommand(ctx context.Context, opt options, emit func(any) error) error {
 		}
 		return invalid("invalid local copy selection/options")
 	}
-	p, e := service.Load(opt.selection)
+	p, e := loadProfileCtx(ctx, opt.selection)
 	if e != nil {
 		return e
 	}
-	discovery, e := service.ReadDiscovery(p)
+	discovery, e := readDiscoveryCtx(ctx, p)
 	if e != nil {
 		return e
 	}
@@ -110,7 +109,7 @@ func copyCommand(ctx context.Context, opt options, emit func(any) error) error {
 		}
 		credentialPath = filepath.Join(root, "credential.json")
 	}
-	credential, e := client.LoadCredential(credentialPath)
+	credential, e := loadCredentialCtx(ctx, credentialPath)
 	if e != nil {
 		return e
 	}

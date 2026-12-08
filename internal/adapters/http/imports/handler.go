@@ -35,9 +35,26 @@ type handler struct {
 	generation *generation.Service
 	questions  *questions.Service
 	preview    http.Handler
+	spool      *metadataSpoolFactory
+}
+
+func (h *handler) spoolFactory() metadataSpoolFactory {
+	if h != nil && h.spool != nil {
+		return *h.spool
+	}
+	return defaultMetadataSpool
 }
 
 func New(core *importer.Service) http.Handler { return &handler{core: core} }
+
+// WithMetadataSpool configures an optional temporary-spool factory for inline
+// import metadata requests. Production callers omit this to use os.CreateTemp.
+func WithMetadataSpool(h http.Handler, create func(pattern string) (MetadataSpoolFile, error), remove func(name string) error) http.Handler {
+	if ih, ok := h.(*handler); ok {
+		ih.spool = &metadataSpoolFactory{create: create, remove: remove}
+	}
+	return h
+}
 
 // Handles lets the existing auth router retain its frozen unimplemented-feature
 // and unknown-route responses for APIs outside this adapter's ownership.
@@ -275,7 +292,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, session.ErrInvalid)
 			return
 		}
-		in, cleanup, err := importInput(r.Body, path == "packages/validate")
+		in, cleanup, err := importInputWithSpool(r.Body, path == "packages/validate", h.spoolFactory())
 		if err != nil {
 			fail(w, r, err)
 			return

@@ -9,8 +9,8 @@ import (
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strconv"
 
@@ -104,15 +104,12 @@ var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks",
 
 	f := newFixture(t)
 	core := config.New(f.store, f.auth, nil)
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
+	origin := "http://127.0.0.1:19270"
 	parsed, _ := url.Parse(origin)
 	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{parsed.Host}, Origins: []string{origin}}, httpconfig.New(core))
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-	server.Config.Handler = handler
-	server.Start()
-	defer server.Close()
+	client := &http.Client{Transport: memnet.HandlerRoundTripper(handler)}
 	send := func(path string, body any, empty bool) (int, json.RawMessage) {
 		b, _ := json.Marshal(body)
 		request, e := http.NewRequest("POST", origin+path, bytes.NewReader(b))
@@ -123,7 +120,7 @@ var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks",
 		if empty {
 			request.Header["Idempotency-Key"] = []string{""}
 		}
-		response, e := http.DefaultClient.Do(request)
+		response, e := client.Do(request)
 		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
 		defer response.Body.Close()

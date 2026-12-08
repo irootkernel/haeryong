@@ -8,23 +8,19 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/tests/contracts"
 	"math"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 )
 
 var _ = It("TestSchemaClosureMatchesSelectedMachineAuthority", Label("unit"), func() {
 
-	b, e := os.ReadFile(filepath.Join("..", "..", "..", "tests", "contracts", "schema.json"))
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
 	var schema struct {
 		Defs map[string]any `json:"$defs"`
 	}
 	{
-		e = json.Unmarshal(b, &schema)
+		e := json.Unmarshal([]byte(contracts.Schema), &schema)
 		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 	}
 

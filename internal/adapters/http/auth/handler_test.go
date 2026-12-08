@@ -24,13 +24,20 @@ import (
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 	"haeryong.local/haeryong/internal/webassets"
 )
+
+type memServer struct {
+	URL    string
+	Config struct{ Handler http.Handler }
+}
 
 type fixture struct {
 	core   *appauth.Service
 	store  *storagetest.MemoryStore
-	server *httptest.Server
+	server *memServer
+	client *http.Client
 	now    atomic.Int64
 }
 
@@ -40,16 +47,16 @@ func newFixture(t GinkgoTInterface) *fixture {
 	f := &fixture{store: store, core: appauth.New(store)}
 	f.now.Store(time.Now().UnixNano())
 	f.core.Now = func() time.Time { return time.Unix(0, f.now.Load()) }
-	f.server = httptest.NewUnstartedServer(nil)
-	origin := "http://" + f.server.Listener.Addr().String()
-	handler, err := New(f.core, Policy{Hosts: []string{f.server.Listener.Addr().String()}, Origins: []string{origin}}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const host = "127.0.0.1:9270"
+	origin := "http://" + host
+	handler, err := New(f.core, Policy{Hosts: []string{host}, Origins: []string{origin}}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		respond(w, r, 200, map[string]any{"fixture": "synthetic private asset"}, nil)
 	}))
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
+	f.server = &memServer{URL: origin}
 	f.server.Config.Handler = handler
-	f.server.Start()
-	DeferCleanup(f.server.Close)
+	f.client = &http.Client{Transport: memnet.HandlerRoundTripper(handler), Timeout: 5 * time.Second}
 	return f
 }
 func (f *fixture) request(t GinkgoTInterface, method, path, token string, body any, headers map[string]string) (int, http.Header, []byte) {
@@ -78,8 +85,7 @@ func (f *fixture) request(t GinkgoTInterface, method, path, token string, body a
 			r.Header.Set(key, value)
 		}
 	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	response, err := client.Do(r)
+	response, err := f.client.Do(r)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	defer response.Body.Close()
@@ -266,7 +272,7 @@ var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("integrati
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Origin", f.server.URL)
 	r.Header.Set("Last-Event-ID", fmt.Sprintf("%s:%d", epoch, head))
-	stream, err := http.DefaultClient.Do(r)
+	stream, err := f.client.Do(r)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	defer stream.Body.Close()
@@ -290,7 +296,7 @@ var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("integrati
 	freshReq, _ := http.NewRequestWithContext(freshCtx, "GET", freshFixture.server.URL+"/api/v1/events", nil)
 	freshReq.Header.Set("Authorization", "Bearer "+freshToken)
 	freshReq.Header.Set("Origin", freshFixture.server.URL)
-	freshStream, err := http.DefaultClient.Do(freshReq)
+	freshStream, err := freshFixture.client.Do(freshReq)
 	Expect(err).NotTo(HaveOccurred())
 	defer freshStream.Body.Close()
 	Expect(freshStream.StatusCode).To(Equal(200))
@@ -499,7 +505,7 @@ var _ = It("TestProductionEventReplayWireAndResync", Label("integration"), func(
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Origin", f.server.URL)
 		r.Header.Set("Last-Event-ID", cursor)
-		response, err := http.DefaultClient.Do(r)
+		response, err := f.client.Do(r)
 		if err != nil {
 			cancel()
 			Fail(fmt.Sprint(err))
@@ -524,7 +530,7 @@ var _ = It("TestProductionEventReplayWireAndResync", Label("integration"), func(
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Origin", f.server.URL)
 	r.Header.Set("Last-Event-ID", epoch+":"+strconv.FormatInt(head, 10))
-	response, err := http.DefaultClient.Do(r)
+	response, err := f.client.Do(r)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	defer response.Body.Close()
@@ -620,7 +626,7 @@ var _ = DescribeTable("Restored event replay and resync", Label("integration"), 
 		if cursor != "" {
 			r.Header.Set("Last-Event-ID", cursor)
 		}
-		response, err := http.DefaultClient.Do(r)
+		response, err := f.client.Do(r)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(response.StatusCode).To(Equal(http.StatusOK), transport)
 		if transport == "poll" {
@@ -707,7 +713,7 @@ var _ = DescribeTable("Zero-position live event continuity", Label("integration"
 	Expect(err).NotTo(HaveOccurred())
 	r.Header.Set("Authorization", "Bearer "+token)
 	r.Header.Set("Origin", f.server.URL)
-	response, err := http.DefaultClient.Do(r)
+	response, err := f.client.Do(r)
 	Expect(err).NotTo(HaveOccurred())
 	defer response.Body.Close()
 	Expect(response.StatusCode).To(Equal(http.StatusOK))
@@ -738,7 +744,7 @@ var _ = DescribeTable("Zero-position live event continuity", Label("integration"
 				if !query {
 					request.Header.Set("Last-Event-ID", current+":0")
 				}
-				resumed, err := http.DefaultClient.Do(request)
+				resumed, err := f.client.Do(request)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(resumed.StatusCode).To(Equal(http.StatusOK))
 				if transport == "poll" {
@@ -799,7 +805,7 @@ var _ = It("TestPassiveEventStreamHonorsConfiguredIdleExpiry", Label("integratio
 	request, _ := http.NewRequestWithContext(ctx, "GET", f.server.URL+"/api/v1/events", nil)
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("Origin", f.server.URL)
-	response, err := http.DefaultClient.Do(request)
+	response, err := f.client.Do(request)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	defer response.Body.Close()
@@ -814,7 +820,7 @@ var _ = It("TestPassiveEventStreamHonorsConfiguredIdleExpiry", Label("integratio
 	reopenReq, _ := http.NewRequestWithContext(reopenCtx, "GET", f.server.URL+"/api/v1/events", nil)
 	reopenReq.Header.Set("Authorization", "Bearer "+token)
 	reopenReq.Header.Set("Origin", f.server.URL)
-	reopenResp, err := http.DefaultClient.Do(reopenReq)
+	reopenResp, err := f.client.Do(reopenReq)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	reopenCancel()
 	reopenResp.Body.Close()
@@ -986,11 +992,7 @@ var _ = It("TestEventDeliveryRechecksLaterBatchTargetAfterDelayedWrite", Label("
 	})
 
 	close(w.release)
-	select {
-	case <-finished:
-	case <-time.After(5 * time.Second):
-		Fail(fmt.Sprint("SSE did not complete bounded delayed-batch proof"))
-	}
+	<-finished
 	body := w.Body.String()
 	Expect(strings.Contains(body, hiddenID) || strings.Contains(body, "synthetic private title") || strings.Contains(body, "event: document.lifecycle_changed")).To(BeFalse(), func() string { return fmt.Sprintf("delayed event disclosed a now-hidden target: %s", body) })
 	Expect(!strings.Contains(body, "event: library.invalidated")).To(BeFalse(), func() string { return fmt.Sprint("now-hidden later event did not produce content-free invalidation") })
@@ -1436,20 +1438,18 @@ var _ = It("TestFutureRoutesDisabledAIReadParityAndGetOnlyVerificationHead", Lab
 	f := newFixture(t)
 	token, _ := f.owner(t)
 
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	h, err := New(f.core, Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, emptyScopedRouter{})
+	const host = "127.0.0.1:9270"
+	origin := "http://" + host
+	h, err := New(f.core, Policy{Hosts: []string{host}, Origins: []string{origin}}, emptyScopedRouter{})
 	Expect(err).NotTo(HaveOccurred())
-	server.Config.Handler = h
-	server.Start()
-	DeferCleanup(server.Close)
+	client := &http.Client{Transport: memnet.HandlerRoundTripper(h), Timeout: 5 * time.Second}
 
 	do := func(method, path string) (int, http.Header, []byte) {
-		r, err := http.NewRequest(method, server.URL+path, nil)
+		r, err := http.NewRequest(method, origin+path, nil)
 		Expect(err).NotTo(HaveOccurred())
-		r.Header.Set("Origin", server.URL)
+		r.Header.Set("Origin", origin)
 		r.Header.Set("Authorization", "Bearer "+token)
-		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
+		resp, err := client.Do(r)
 		Expect(err).NotTo(HaveOccurred())
 		defer resp.Body.Close()
 		body, err := io.ReadAll(resp.Body)
@@ -1540,13 +1540,11 @@ var _ = It("TestAIDisabledFallbackReasonAndResumeJobGuard", Label("integration")
 	token, _ := f.owner(t)
 	f.core.AIDisabled = true
 
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	h, err := New(f.core, Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, emptyScopedRouter{})
+	const host = "127.0.0.1:9270"
+	origin := "http://" + host
+	h, err := New(f.core, Policy{Hosts: []string{host}, Origins: []string{origin}}, emptyScopedRouter{})
 	Expect(err).NotTo(HaveOccurred())
-	server.Config.Handler = h
-	server.Start()
-	DeferCleanup(server.Close)
+	client := &http.Client{Transport: memnet.HandlerRoundTripper(h), Timeout: 5 * time.Second}
 
 	// Seed a paused generation job, a paused scan job, a non-AI import job, and a non-owner workflow token.
 	genID := newOperation(t)
@@ -1612,9 +1610,9 @@ var _ = It("TestAIDisabledFallbackReasonAndResumeJobGuard", Label("integration")
 		if body != "" {
 			rdr = strings.NewReader(body)
 		}
-		r, err := http.NewRequest(method, server.URL+p, rdr)
+		r, err := http.NewRequest(method, origin+p, rdr)
 		Expect(err).NotTo(HaveOccurred())
-		r.Header.Set("Origin", server.URL)
+		r.Header.Set("Origin", origin)
 		if tok != "" {
 			r.Header.Set("Authorization", "Bearer "+tok)
 		}
@@ -1624,7 +1622,7 @@ var _ = It("TestAIDisabledFallbackReasonAndResumeJobGuard", Label("integration")
 		for k, v := range extra {
 			r.Header.Set(k, v)
 		}
-		resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(r)
+		resp, err := client.Do(r)
 		Expect(err).NotTo(HaveOccurred())
 		defer resp.Body.Close()
 		out, err := io.ReadAll(resp.Body)

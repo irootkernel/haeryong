@@ -11,7 +11,6 @@ import (
 	"errors"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"io"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -180,7 +179,7 @@ func bootstrapCall(ctx context.Context, p service.Profile, id service.Identity, 
 	request.Header.Set("Idempotency-Key", operation)
 	request.Header.Set("If-Match", etag)
 	request.Header.Set("X-Haeryong-Proof", bootstrapProof(p.ControlKey, nonce, id.InstanceID, method, path, operation, etag, body))
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 3 * time.Second}).DialContext}
+	transport := &http.Transport{Proxy: nil, DialContext: dialContextFor(ctx)}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"sort"
 	"strings"
 
@@ -120,14 +119,17 @@ func questionFrames() (*Driver, domain.ProviderAttempt, domain.ProviderInvocatio
 	raw, e := json.Marshal(scope)
 	Expect(e).NotTo(HaveOccurred())
 	base.job = domain.Job{ID: "job", Kind: "question", Scope: raw}
-	d := New(store, data, GinkgoT().TempDir())
+	scratch := "/mem/codex-question"
+	mfs := newMemScratchFS(scratch)
+	d := New(store, data, scratch)
+	d.FS = mfs
 	return d, domain.ProviderAttempt{ID: aid, JobID: "job", RequestSHA: sha}, inv, store, data
 }
 
 func questionFrameParts(d *Driver, a domain.ProviderAttempt, inv domain.ProviderInvocation, inputs ...domain.ProviderInput) []map[string]any {
 	f, _, e := d.frame(context.Background(), a, inputs, inv, "question-thread")
 	Expect(e).NotTo(HaveOccurred())
-	defer os.Remove(f.Name())
+	defer d.fsys().Remove(f.Name())
 	defer f.Close()
 	var body struct {
 		Input []map[string]any `json:"input"`
@@ -288,7 +290,7 @@ var _ = It("T5QFRAME03 question frame stops before dispatch when current authori
 	f, _, e := d.frame(context.Background(), a, nil, inv, "thread")
 	Expect(e).To(MatchError(domain.ErrDenied))
 	Expect(f).To(BeNil())
-	entries, e := os.ReadDir(d.Scratch)
+	entries, e := fixtureMemFS(d).ReadDir(d.Scratch)
 	Expect(e).NotTo(HaveOccurred())
 	for _, entry := range entries {
 		Expect(entry.Name()).NotTo(HavePrefix("provider-input-"))
@@ -329,22 +331,18 @@ var _ = It("T5QFRAME04 question semantic identity ignores staging IDs but preser
 	Expect(third).NotTo(Equal(first))
 })
 
-var _ = It("T5QDRIVER01 typed question uses actual read-only native permission and complete-frame ACK without generation output or a skill invocation", Label("integration"), func() {
+var _ = It("T5QDRIVER01 typed question uses actual read-only native permission and complete-frame ACK without generation output or a skill invocation", Label("unit"), func() {
 	d, a, inv, store, data := questionFrames()
-	controlled, _, _, _ := fixture("complete")
-	script, e := os.ReadFile(controlled.Binary)
-	Expect(e).NotTo(HaveOccurred())
-	text := strings.Replace(string(script), "assert r['params']['cwd']==os.path.dirname(sys.argv[0])", "assert os.path.basename(r['params']['cwd']).startswith('question-')", 1)
-	text = strings.Replace(text, "elif method=='thread/start':result=", "elif method=='thread/start':\n  assert r['params']['sandbox']=='read-only' and r['params']['approvalPolicy']=='never'\n  result=", 1)
-	text = strings.Replace(text, "assert r['params']['input'][2]['text']=='Exact source: π\\n'", `assert all(x['type']=='text' for x in r['params']['input'])
-  assert 'sandboxPolicy' not in r['params']
-  assert r['params']['input'][0]['text']=='Whole saved version question π'
-  metadata=[json.loads(x['text']) for x in r['params']['input'] if x['text'].startswith('{')]
-  assert len([m for m in metadata if m.get('basis')=='explanation_file'])==68`, 1)
-	Expect(os.WriteFile(controlled.Binary, []byte(text), 0700)).To(Succeed())
-	sum := sha256.Sum256([]byte(text))
-	d.Binary = controlled.Binary
+	binaryBytes := "fake-codex-question-driver"
+	sum := sha256.Sum256([]byte(binaryBytes))
+	runner := newScriptedRunner("complete", d.Scratch, fixtureMemFS(d).fs)
+	runner.questionMode = true
+	d.Binary = "/mem/codex-question/codex"
 	d.BinarySHA = hex.EncodeToString(sum[:])
+	d.ReadBinary = func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(binaryBytes)), nil
+	}
+	d.Runner = runner
 	d.Bytes = data
 	acked := false
 	out, e := d.Execute(context.Background(), a, nil, func() error { return nil }, func(p work.ProviderProgress) error { acked = true; Expect(p.Observed).To(BeEmpty()); return nil })

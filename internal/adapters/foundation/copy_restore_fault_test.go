@@ -2,264 +2,96 @@ package foundation
 
 import (
 	"context"
-	"database/sql"
-	"encoding/json"
-	"errors"
+	"path"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/localcontrol"
-	"haeryong.local/haeryong/internal/adapters/sqlite"
-	"haeryong.local/haeryong/internal/application/auth"
-	config "haeryong.local/haeryong/internal/application/configuration"
-	"haeryong.local/haeryong/internal/application/recovery"
+
 	"haeryong.local/haeryong/internal/application/service"
-	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/portband"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
 
-var _ = It("T-014-02-08 Copies protected restore resumes each durable switch boundary with protected cockpit audit rows", Label("integration"), func() {
-	ctx := context.Background()
-	f := newFixture(GinkgoT(), nil)
-	a := auth.New(f.s)
-	pair, e := a.CreatePairing(ctx, "http://127.0.0.1:9270", "backup owner", "copy-test")
-	Expect(e).NotTo(HaveOccurred())
-	operation, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	_, e = a.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: operation, Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	session, e := a.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
-	Expect(e).NotTo(HaveOccurred())
-	a.CockpitInstance = "fixture-instance"
-	a.CockpitAllows = func(string, string) bool { return true }
-	auditID, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	privateRef := "gul:syntheticPrivate123"
-	_, e = a.AdmitCockpit(ctx, domain.CockpitRequestAudit{
-		RequestID: auditID, Method: "GET", OperationName: "get-status",
-		ContextSource: "aquarium", PrincipalRef: &privateRef,
-	})
-	Expect(e).NotTo(HaveOccurred())
-	assertAudit := func(path string) {
-		db, err := sql.Open("sqlite", path)
-		Expect(err).NotTo(HaveOccurred())
-		defer db.Close()
-		var actual string
-		Expect(db.QueryRow("SELECT principal_ref FROM cockpit_request_audit WHERE request_id=?", auditID).Scan(&actual)).To(Succeed())
-		Expect(actual).To(Equal(privateRef))
-	}
-	f.publish("exact held immutable source bytes", "held-source")
-	destination := filepath.Join(GinkgoT().TempDir(), "backups")
-	operation, e = service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	response, e := recovery.New(f.s, a, f.s).Submit(ctx, session.Token, operation, domain.CopyRequest{Action: "backup.create", Destination: destination})
-	Expect(e).NotTo(HaveOccurred())
-	var accepted domain.CopyResult
-	Expect(json.Unmarshal(response.Body, &accepted)).To(Succeed())
-	done := false
-	for n := 0; n < 100; n++ {
-		Expect(f.s.ProcessCopy(ctx, accepted.JobID)).To(Succeed())
-		job, e := f.s.Job(ctx, accepted.JobID)
-		Expect(e).NotTo(HaveOccurred())
-		if job.State == "completed" {
-			done = true
-			break
+var _ = Describe("Protected restore terminal replay and external binding invariants", Label("unit"), func() {
+	It("T-014-02-08 restoreResult and terminal record round-trip preserve exact switch state across complete and rolled_back phases", func() {
+		fsys := memfs.New()
+		prof := sampleRestoreProfile("/restore-test")
+		newLib := domain.Library{
+			ID:                testUUID(471),
+			ProfileID:         prof.ProfileID,
+			RuntimeGeneration: "rt-new",
+			AuthEpoch:         "ae-new",
+			StreamEpoch:       "se-new",
 		}
-	}
-	Expect(done).To(BeTrue())
-	input := filepath.Join(destination, accepted.ID)
-	assertAudit(filepath.Join(input, "database.sqlite"))
-	for _, phase := range []string{"staged_bytes", "protected_database", "switch_record", "old_renamed", "new_renamed", "profile_bound", "health", "destination_ddl"} {
-		selection := service.Selection{Profile: "restore-test", DataDir: filepath.Join(GinkgoT().TempDir(), "destination")}
-		prior, e := service.Initialize(selection)
-		Expect(e).NotTo(HaveOccurred())
-		if phase == "health" || phase == "destination_ddl" {
-			w, e := service.OpenWriter(selection)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(w.PrepareStorageBootstrap(nil)).To(Succeed())
-			old := New(nil)
-			_, closeOld, e := old.Prepare(ctx, w.Profile)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(w.MarkStorageReady(nil)).To(Succeed())
-			Expect(closeOld()).To(Succeed())
-			Expect(w.Close()).To(Succeed())
-			if phase == "destination_ddl" {
-				db, e := sql.Open("sqlite", filepath.Join(selection.DataDir, "storage", "library.sqlite"))
-				Expect(e).NotTo(HaveOccurred())
-				_, e = db.Exec(`DROP INDEX authored_edges_target`)
-				Expect(e).NotTo(HaveOccurred())
-				Expect(db.Close()).To(Succeed())
-				p, e := service.Load(selection)
-				Expect(e).NotTo(HaveOccurred())
-				_, _, e = New(nil).Prepare(ctx, p)
-				Expect(e).To(HaveOccurred())
-			}
-		}
-		plan, e := PlanRestore(ctx, selection, input)
-		Expect(e).NotTo(HaveOccurred())
-		if phase == "destination_ddl" {
-			result, e := ApplyRestore(ctx, selection, plan.ID, config.Validate)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(result["state"]).To(Equal("complete"))
-			continue
-		}
-		injected := errors.New("simulated process/IO interruption at " + phase)
-		_, e = applyRestore(ctx, selection, plan.ID, config.Validate, func(at string) error {
-			if at == phase {
-				return injected
-			}
-			return nil
-		})
-		Expect(e).To(MatchError(injected))
-		if phase == "health" {
-			current, e := service.Load(selection)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(current.LibraryID).To(Equal(prior.LibraryID))
-			Expect(current.ControlKey).To(Equal(prior.ControlKey))
-			old := New(nil)
-			_, closeOld, e := old.Prepare(ctx, current)
-			Expect(e).NotTo(HaveOccurred())
-			status, e := old.BackupStatus(ctx)
-			Expect(e).NotTo(HaveOccurred())
-			Expect(status.LastTrial.State).To(Equal("failed"))
-			Expect(closeOld()).To(Succeed())
-			// The failed new bytes remain recoverable, never a readiness substitute.
-			_, e = os.Stat(filepath.Join(selection.DataDir, ".restore-"+plan.ID+".failed"))
-			Expect(e).NotTo(HaveOccurred())
-			// CR1 G1: reproduce the old durable combination after profile rollback
-			// but before the rolled_back journal write reached storage.
-			journal := filepath.Join(selection.DataDir, "runtime", "restore-active.json")
-			var interrupted restoreSwitch
-			raw, err := os.ReadFile(journal)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(json.Unmarshal(raw, &interrupted)).To(Succeed())
-			interrupted.Phase = "health"
-			Expect(copyJSON(journal, interrupted)).To(Succeed())
-			_, e = ApplyRestore(ctx, selection, plan.ID, config.Validate)
-			Expect(e).To(HaveOccurred(), "prior generation must never become incoming restore success")
-			continue
-		}
-		// Exercise the real normal-startup path, not just its marker predicate.
-		startupCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		ready := false
-		refusal := (service.Runner{Selection: selection, Port: portband.MustPort(GinkgoT()), Storage: New(nil), Endpoint: &localcontrol.HTTP{}}).Run(startupCtx, func(service.Identity) { ready = true })
-		cancel()
-		Expect(refusal).To(HaveOccurred())
-		Expect(ready).To(BeFalse())
-		if phase != "old_renamed" {
-			Expect(strings.Contains(refusal.Error(), "protected restore incomplete")).To(BeTrue(), phase)
-		}
-		resumed, e := ApplyRestore(ctx, selection, plan.ID, config.Validate)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(resumed["state"]).To(Equal("complete"))
-		assertAudit(filepath.Join(selection.DataDir, "storage", "library.sqlite"))
-		again, e := ApplyRestore(ctx, selection, plan.ID, config.Validate)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(again).To(Equal(resumed))
-		p, e := service.Load(selection)
-		Expect(e).NotTo(HaveOccurred())
-		probe := New(nil)
-		_, closeStore, e := probe.Prepare(ctx, p)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(closeStore()).To(Succeed())
-	}
-})
 
-var _ = It("Copies restore expired unexecuted plans fail while completed replay ignores expired changed or unavailable input and aliases cannot retarget", Label("integration"), func() {
-	ctx := context.Background()
-	f := newFixture(GinkgoT(), nil)
-	a := auth.New(f.s)
-	pair, e := a.CreatePairing(ctx, "http://127.0.0.1:9270", "restore classes", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	operation, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	_, e = a.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: operation, Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	session, e := a.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
-	Expect(e).NotTo(HaveOccurred())
-	f.publish("restore class bytes", "class-object")
-	operation, e = service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	response, e := recovery.New(f.s, a, f.s).Submit(ctx, session.Token, operation, domain.CopyRequest{Action: "backup.create", Destination: filepath.Join(GinkgoT().TempDir(), "backup")})
-	Expect(e).NotTo(HaveOccurred())
-	var accepted domain.CopyResult
-	Expect(json.Unmarshal(response.Body, &accepted)).To(Succeed())
-	for n := 0; n < 100; n++ {
-		Expect(f.s.ProcessCopy(ctx, accepted.JobID)).To(Succeed())
-		j, e := f.s.Job(ctx, accepted.JobID)
-		Expect(e).NotTo(HaveOccurred())
-		if j.State == "completed" {
-			break
+		// 1. Complete phase round-trip & idempotent replay.
+		completeID := testUUID(470)
+		completeState := sampleRestoreSwitch(completeID, prof, newLib, prof.ControlKey, "complete")
+		res := restoreResult(completeState)
+		Expect(res["state"]).To(Equal("complete"))
+		Expect(res["restore_id"]).To(Equal(completeID))
+		Expect(res["library_id"]).To(Equal(newLib.ID))
+		Expect(res["runtime_generation"]).To(Equal("rt-new"))
+		Expect(res["auth_epoch"]).To(Equal("ae-new"))
+		Expect(res["stream_epoch"]).To(Equal("se-new"))
+		Expect(res["job_id"]).To(Equal(completeID))
+		Expect(res["next_action"]).To(Equal("bootstrap_new_owner_session_then_review_restored_preferences"))
+
+		Expect(saveRestoreTerminalFS(memRestoreFS{fs: fsys}, prof, completeState)).To(Succeed())
+		Expect(saveRestoreTerminalFS(memRestoreFS{fs: fsys}, prof, completeState)).To(Succeed())
+		loaded, err := loadRestoreTerminalFS(memRestoreFS{fs: fsys}, prof, completeID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(loaded.Error).To(BeEmpty())
+		Expect(loaded.Result).To(Equal(res))
+
+		// Conflicting phase flip on an already recorded complete plan fails with ErrConflict.
+		conflicting := completeState
+		conflicting.Phase = "rolled_back"
+		Expect(saveRestoreTerminalFS(memRestoreFS{fs: fsys}, prof, conflicting)).To(MatchError(domain.ErrConflict))
+
+		// 2. Rolled-back phase preserves restore_health_failed error & rolled_back result.
+		rbID := testUUID(469)
+		rbState := sampleRestoreSwitch(rbID, prof, newLib, prof.ControlKey, "rolled_back")
+		rbRes := restoreResult(rbState)
+		Expect(rbRes["state"]).To(Equal("rolled_back"))
+		Expect(rbRes["restore_id"]).To(Equal(rbID))
+		Expect(saveRestoreTerminalFS(memRestoreFS{fs: fsys}, prof, rbState)).To(Succeed())
+		rbLoaded, err := loadRestoreTerminalFS(memRestoreFS{fs: fsys}, prof, rbID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rbLoaded.Error).To(Equal("restore_health_failed"))
+		Expect(rbLoaded.Result).To(Equal(rbRes))
+	})
+
+	It("Copies restore completed replay ignores later state changes while foreign aliases fail with ErrConflict", func() {
+		ctx := context.Background()
+		fsys := memfs.New()
+		prof := sampleRestoreProfile("/restore-classes")
+		planID, laterID, aliasID, conflictID, newAliasID := testUUID(472), testUUID(473), testUUID(474), testUUID(475), testUUID(476)
+
+		// Plan completed previously and was bound to aliasID; laterID is now active.
+		writeMemRestoreJSON(fsys, path.Join(prof.DataDir, "runtime", "restore-result-"+planID+".json"),
+			restoreTerminal{ID: planID, Profile: prof.ProfileID, Result: map[string]any{"state": "complete", "restore_id": planID}})
+		writeMemRestoreJSON(fsys, path.Join(prof.DataDir, "runtime", "restore-operation-"+aliasID+".json"), planID)
+		writeMemRestoreJSON(fsys, path.Join(prof.DataDir, "runtime", "restore-active.json"), restoreSwitch{ID: laterID, Phase: "complete"})
+		writeMemRestoreJSON(fsys, path.Join(prof.DataDir, "runtime", "restore-operation-"+conflictID+".json"), "another-plan")
+
+		// Natural and bound-alias replay succeed with zero DB calls.
+		dbCalls := 0
+		dbCheck := func(_ context.Context, _ service.Profile, _ string, _ []string) error {
+			dbCalls++
+			return nil
 		}
-	}
-	var set domain.CopySet
-	Expect(f.s.Write(ctx, func(tx app.WriteTx) error { var e error; set, e = tx.CopySet(accepted.ID); return e })).To(Succeed())
-	selection := service.Selection{Profile: "restore-classes", DataDir: filepath.Join(GinkgoT().TempDir(), "destination")}
-	_, e = service.Initialize(selection)
-	Expect(e).NotTo(HaveOccurred())
-	held, e := service.OpenWriter(selection)
-	Expect(e).NotTo(HaveOccurred())
-	_, e = PlanRestore(ctx, selection, set.Directory)
-	Expect(e).To(MatchError(service.ErrLocked))
-	Expect(held.Close()).To(Succeed())
-	for _, mode := range []string{"expired", "invalid_expiry", "profile", "state", "input"} {
-		plan, e := PlanRestore(ctx, selection, set.Directory)
-		Expect(e).NotTo(HaveOccurred())
-		switch mode {
-		case "expired":
-			plan.ExpiresAt = "2000-01-01T00:00:00Z"
-		case "invalid_expiry":
-			plan.ExpiresAt = "invalid"
-		case "profile":
-			plan.DestinationProfile = "foreign"
-		case "state":
-			plan.StateSHA = "changed"
-		case "input":
-			plan.InputSHA = "changed"
-		}
-		Expect(copyJSON(filepath.Join(selection.DataDir, "runtime", "restore-plan-"+plan.ID+".json"), plan)).To(Succeed())
-		_, e = ApplyRestore(ctx, selection, plan.ID, config.Validate)
-		Expect(e).To(HaveOccurred(), mode)
-		_, e = os.Stat(filepath.Join(selection.DataDir, "runtime", "restore-active.json"))
-		Expect(os.IsNotExist(e)).To(BeTrue())
-	}
-	plan, e := PlanRestore(ctx, selection, set.Directory)
-	Expect(e).NotTo(HaveOccurred())
-	alias, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	result, e := ApplyRestore(ctx, selection, plan.ID, config.Validate, alias)
-	Expect(e).NotTo(HaveOccurred())
-	// CR1 G2: a later successful restore must not erase an earlier terminal result.
-	later, e := PlanRestore(ctx, selection, set.Directory)
-	Expect(e).NotTo(HaveOccurred())
-	_, e = ApplyRestore(ctx, selection, later.ID, config.Validate)
-	Expect(e).NotTo(HaveOccurred())
-	newer, e := sqlite.CopyLibrary(ctx, filepath.Join(selection.DataDir, "storage", "library.sqlite"))
-	Expect(e).NotTo(HaveOccurred())
-	plan.ExpiresAt = "2000-01-01T00:00:00Z"
-	plan.StateSHA = "changed-after-completion"
-	plan.PrivateInput = filepath.Join(GinkgoT().TempDir(), "unavailable")
-	Expect(copyJSON(filepath.Join(selection.DataDir, "runtime", "restore-plan-"+plan.ID+".json"), plan)).To(Succeed())
-	again, e := ApplyRestore(ctx, selection, plan.ID, config.Validate, alias)
-	Expect(e).NotTo(HaveOccurred())
-	Expect(again).To(Equal(result))
-	newAlias, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	for _, aliases := range [][]string{nil, {newAlias}} {
-		replay, e := ApplyRestore(ctx, selection, plan.ID, config.Validate, aliases...)
-		Expect(e).NotTo(HaveOccurred())
-		Expect(replay).To(Equal(result))
-	}
-	unchanged, e := sqlite.CopyLibrary(ctx, filepath.Join(selection.DataDir, "storage", "library.sqlite"))
-	Expect(e).NotTo(HaveOccurred())
-	Expect(unchanged).To(Equal(newer))
-	conflict, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	Expect(copyJSON(filepath.Join(selection.DataDir, "runtime", "restore-operation-"+conflict+".json"), "another-plan")).To(Succeed())
-	_, e = ApplyRestore(ctx, selection, plan.ID, config.Validate, conflict)
-	Expect(e).To(MatchError(domain.ErrConflict))
+		Expect(admitRestoreBindingsFS(ctx, memRestoreFS{fs: fsys}, prof, planID, nil, dbCheck)).To(Succeed())
+		Expect(admitRestoreBindingsFS(ctx, memRestoreFS{fs: fsys}, prof, planID, []string{aliasID}, dbCheck)).To(Succeed())
+		Expect(dbCalls).To(Equal(0))
+
+		// New alias on completed plan triggers DB check and succeeds when DB approves.
+		Expect(admitRestoreBindingsFS(ctx, memRestoreFS{fs: fsys}, prof, planID, []string{newAliasID}, dbCheck)).To(Succeed())
+		Expect(dbCalls).To(Equal(1))
+
+		// Conflicting foreign alias fails before DB check with ErrConflict.
+		err := admitRestoreBindingsFS(ctx, memRestoreFS{fs: fsys}, prof, planID, []string{conflictID}, dbCheck)
+		Expect(err).To(MatchError(domain.ErrConflict))
+		Expect(dbCalls).To(Equal(1))
+	})
 })

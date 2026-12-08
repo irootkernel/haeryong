@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
+	"path"
 	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -17,6 +17,7 @@ import (
 
 type authoringFixture struct {
 	*fixture
+	fsys     *memAuthoringFS
 	a        *importer.Authoring
 	checkout string
 	view     importer.AuthoringView
@@ -24,20 +25,27 @@ type authoringFixture struct {
 
 func newAuthoringFixture() *authoringFixture {
 	f := newFixture(GinkgoT())
-	a := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: key(GinkgoT())}
-	out := &authoringFixture{fixture: f, a: a, checkout: GinkgoT().TempDir()}
+	fsys := newMemAuthoringFS()
+	dataDir := "/mem/profile-" + key(GinkgoT()) + "/library"
+	checkout := "/mem/checkout-" + key(GinkgoT())
+	Expect(fsys.MkdirAll(path.Join(dataDir, "storage"), 0o700)).To(Succeed())
+	Expect(fsys.WriteFile(path.Join(dataDir, "profile.json"), []byte(`{"profile":"test"}`), 0o600)).To(Succeed())
+	Expect(fsys.MkdirAll(checkout, 0o700)).To(Succeed())
+	f.profile.DataDir = dataDir
+	a := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: key(GinkgoT()), FS: fsys}
+	out := &authoringFixture{fixture: f, fsys: fsys, a: a, checkout: checkout}
 	r, e := a.Request(ctx, f.token, key(GinkgoT()), out.checkout, importer.AuthoringRequest{Action: "open", ProjectID: f.project})
 	Expect(e).To(Succeed())
 	Expect(json.Unmarshal(r.Body, &out.view)).To(Succeed())
 	return out
 }
-func (f *authoringFixture) write(path, body string) {
-	dest := filepath.Join(f.view.AbsolutePath, path)
-	Expect(os.MkdirAll(filepath.Dir(dest), 0700)).To(Succeed())
-	Expect(os.WriteFile(dest, []byte(body), 0600)).To(Succeed())
+func (f *authoringFixture) write(rel, body string) {
+	dest := path.Join(f.view.AbsolutePath, filepath.ToSlash(rel))
+	Expect(f.fsys.MkdirAll(path.Dir(dest), 0o700)).To(Succeed())
+	Expect(f.fsys.WriteFile(dest, []byte(body), 0o600)).To(Succeed())
 }
 func (f *authoringFixture) submit(operation string) (domain.Response, error) {
-	digest, e := importer.AuthoringDigest(ctx, f.view.AbsolutePath)
+	digest, e := importer.AuthoringDigestFS(ctx, f.fsys, f.view.AbsolutePath)
 	Expect(e).To(Succeed())
 	return f.a.Request(ctx, f.token, operation, f.checkout, importer.AuthoringRequest{Action: "submit", Precondition: &f.view.Precondition, SubmittedDigest: digest, Title: "local plan"})
 }
@@ -121,7 +129,7 @@ var _ = Describe("Task01102 local authoring", Label("unit"), func() {
 		Expect(e).To(Succeed())
 		Expect(json.Unmarshal(reopened.Body, &f.view)).To(Succeed())
 		f.write("overview.html", "second")
-		Expect(os.Remove(filepath.Join(f.view.AbsolutePath, "a-b.txt"))).To(Succeed())
+		Expect(f.fsys.Remove(path.Join(f.view.AbsolutePath, "a-b.txt"))).To(Succeed())
 		r, e = f.submit(key(GinkgoT()))
 		Expect(e).To(Succeed())
 		second := f.saved(r)
@@ -143,7 +151,7 @@ var _ = Describe("Task01102 local authoring", Label("unit"), func() {
 		Expect(old.PayloadSHA).To(Equal(version.PayloadSHA))
 		Expect(authoringFileBytes(f.fixture, old.ContentSetID)).To(Equal(map[string]string{"overview.html": "first", "assets/a.css": "color:red", "a-b.txt": "ordered"}))
 		Expect(authoringFileBytes(f.fixture, current.ContentSetID)).To(Equal(map[string]string{"overview.html": "second", "assets/a.css": "color:red"}))
-		digest, e := importer.AuthoringDigest(ctx, f.view.AbsolutePath)
+		digest, e := importer.AuthoringDigestFS(ctx, f.fsys, f.view.AbsolutePath)
 		Expect(e).To(Succeed())
 		Expect(current.PayloadSHA).To(Equal(digest))
 	})
@@ -151,7 +159,7 @@ var _ = Describe("Task01102 local authoring", Label("unit"), func() {
 		f := newAuthoringFixture()
 		old := f.view
 		f.write("overview.html", "draft")
-		digest, e := importer.AuthoringDigest(ctx, f.view.AbsolutePath)
+		digest, e := importer.AuthoringDigestFS(ctx, f.fsys, f.view.AbsolutePath)
 		Expect(e).To(Succeed())
 		Expect(digest).NotTo(Equal(old.Precondition.Digest))
 		_, e = f.a.Request(ctx, f.token, key(GinkgoT()), f.checkout, importer.AuthoringRequest{Action: "submit", Precondition: &old.Precondition, SubmittedDigest: old.Precondition.Digest})
@@ -171,7 +179,7 @@ var _ = Describe("Task01102 local authoring", Label("unit"), func() {
 		f := newAuthoringFixture()
 		f.write("overview.html", "one")
 		operation := key(GinkgoT())
-		digest, e := importer.AuthoringDigest(ctx, f.view.AbsolutePath)
+		digest, e := importer.AuthoringDigestFS(ctx, f.fsys, f.view.AbsolutePath)
 		Expect(e).To(Succeed())
 		input := importer.AuthoringRequest{Action: "submit", Precondition: &f.view.Precondition, SubmittedDigest: digest, Title: "local plan"}
 		first, e := f.a.Request(ctx, f.token, operation, f.checkout, input)

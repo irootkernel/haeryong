@@ -4,53 +4,84 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"os"
-	"os/exec"
-	"path/filepath"
+	"path"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/fakeexec"
 )
 
 var _ = It("T-014-05-06 computes the official vectors and shares only the repo ref across linked worktrees", Label("unit"), func() {
 	Expect(gitRef("repo", "/Users/example/src/project/.git")).To(Equal("aq:git:repo:def1d916fe498a7319bc673ab7ab69b8e31e6404cdaa56222bd5ea613a920ac4"))
 	Expect(gitRef("worktree", "/Users/example/src/project")).To(Equal("aq:git:worktree:af0505fdc612ecfe26f0a012a3955d641b8851a8f20eec2173e04537937331b1"))
-	root := GinkgoT().TempDir()
-	main, linked := filepath.Join(root, "Main"), filepath.Join(root, "Linked")
-	Expect(os.Mkdir(main, 0700)).To(Succeed())
-	git := func(args ...string) {
-		command := exec.Command("git", args...)
-		command.Dir = main
-		command.Env = append(contextrefs.WithoutEnv(command.Environ()), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
-		out, err := command.CombinedOutput()
-		Expect(err).NotTo(HaveOccurred(), "%s", out)
-	}
-	git("init", "-q")
-	git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture", "--allow-empty")
-	git("worktree", "add", "-qb", "linked", linked)
-	ctx := context.Background()
-	repo, err := gitContextRefs(ctx, main)
+
+	w := newMemWorld()
+	root := w.MemDir()
+	mainDir := path.Join(root, "Main")
+	linkedDir := path.Join(root, "Linked")
+	commonGit := path.Join(mainDir, ".git")
+	Expect(w.fs.MkdirAll(commonGit, 0o700)).To(Succeed())
+	Expect(w.fs.MkdirAll(linkedDir, 0o700)).To(Succeed())
+	linkAlias := path.Join(w.MemDir(), "alias")
+	Expect(w.fs.Symlink(root, linkAlias)).To(Succeed())
+
+	w.runner.On(func(spec fakeexec.CommandSpec) bool {
+		return spec.Name == "git" && len(spec.Args) >= 2 && spec.Args[0] == "rev-parse"
+	}, func(_ context.Context, spec fakeexec.CommandSpec) (fakeexec.CommandResult, error) {
+		flag := spec.Args[len(spec.Args)-1]
+		switch spec.Dir {
+		case mainDir, path.Join(linkAlias, "Main"):
+			switch flag {
+			case "--is-inside-work-tree":
+				return fakeexec.CommandResult{Stdout: []byte("true\n")}, nil
+			case "--git-common-dir":
+				return fakeexec.CommandResult{Stdout: []byte(commonGit + "\n")}, nil
+			case "--show-toplevel":
+				return fakeexec.CommandResult{Stdout: []byte(spec.Dir + "\n")}, nil
+			}
+		case linkedDir:
+			switch flag {
+			case "--is-inside-work-tree":
+				return fakeexec.CommandResult{Stdout: []byte("true\n")}, nil
+			case "--git-common-dir":
+				return fakeexec.CommandResult{Stdout: []byte(commonGit + "\n")}, nil
+			case "--show-toplevel":
+				return fakeexec.CommandResult{Stdout: []byte(linkedDir + "\n")}, nil
+			}
+		case root:
+			return fakeexec.CommandResult{
+				Stderr:   []byte("fatal: not a git repository (or any of the parent directories): .git\n"),
+				ExitCode: 128,
+			}, &fakeexec.ExitError{ExitCode: 128, Stderr: []byte("fatal: not a git repository (or any of the parent directories): .git\n")}
+		}
+		return fakeexec.CommandResult{ExitCode: 128}, &fakeexec.ExitError{ExitCode: 128}
+	})
+	w.runner.OnCommand("git", []string{"config", "--list", "--null"}, fakeexec.CommandResult{ExitCode: 0}, nil)
+
+	ctx := w.Context()
+	repo, err := gitContextRefs(ctx, mainDir)
 	Expect(err).NotTo(HaveOccurred())
-	worktree, err := gitContextRefs(ctx, linked)
+	worktree, err := gitContextRefs(ctx, linkedDir)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(repo).To(HaveLen(2))
 	Expect(worktree).To(HaveLen(2))
 	Expect(worktree[0]).To(Equal(repo[0]))
 	Expect(worktree[1]).NotTo(Equal(repo[1]))
-	link := filepath.Join(GinkgoT().TempDir(), "alias")
-	Expect(os.Symlink(root, link)).To(Succeed())
-	alias, err := gitContextRefs(ctx, filepath.Join(link, "Main"))
+
+	alias, err := gitContextRefs(ctx, path.Join(linkAlias, "Main"))
 	Expect(err).NotTo(HaveOccurred())
 	Expect(alias).To(Equal(repo))
+
 	outside, err := gitContextRefs(ctx, root)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(outside).To(Equal(contextrefs.Refs{}))
-	Expect(os.WriteFile(filepath.Join(root, ".git"), []byte("gitdir: absent"), 0600)).To(Succeed())
+
+	Expect(w.fs.WriteFile(path.Join(root, ".git"), []byte("gitdir: absent"), 0o600)).To(Succeed())
 	_, err = gitContextRefs(ctx, root)
 	Expect(err).To(HaveOccurred())
 	Expect(err.Error()).NotTo(ContainSubstring(root))
@@ -87,10 +118,10 @@ type contextCapabilityProbe struct {
 	requests   int
 }
 
-func (p *contextCapabilityProbe) JSON(_ context.Context, method, path, key string, request, out any) (domain.Response, error) {
+func (p *contextCapabilityProbe) JSON(_ context.Context, method, target, key string, request, out any) (domain.Response, error) {
 	p.requests++
 	Expect(method).To(Equal("GET"))
-	Expect(path).To(Equal("/api/v1/capabilities"))
+	Expect(target).To(Equal("/api/v1/capabilities"))
 	Expect(key).To(BeEmpty())
 	Expect(request).To(BeNil())
 	raw, err := json.Marshal(map[string]any{"features": map[string]bool{"context_refs": p.advertised}})
@@ -117,46 +148,41 @@ var _ = It("T-014-05-02 capability-gates request files and frozen explicit or am
 
 var _ = It("T-014-05-04 daemon entry clears context without inheriting attribution in a helper", Label("unit"), func() {
 	GinkgoT().Setenv(contextrefs.Env, "ambient-isolation-marker")
-	child := exec.Command("/usr/bin/env")
-	child.Env = contextrefs.WithoutEnv(child.Environ())
-	env, err := child.Output()
-	Expect(err).NotTo(HaveOccurred())
-	Expect(strings.Contains(string(env), contextrefs.Env+"=")).To(BeFalse())
+	filtered := contextrefs.WithoutEnv(os.Environ())
+	for _, kv := range filtered {
+		Expect(strings.HasPrefix(kv, contextrefs.Env+"=")).To(BeFalse())
+	}
 	Expect(os.Getenv(contextrefs.Env)).To(Equal("ambient-isolation-marker"))
+
+	w := newMemWorld()
+	filePath := path.Join(w.MemDir(), "file")
+	Expect(w.fs.WriteFile(filePath, nil, 0o600)).To(Succeed())
 	var out, diagnostic bytes.Buffer
-	// The profile path is a file, so the daemon cannot reach either listener.
-	path := filepath.Join(GinkgoT().TempDir(), "file")
-	Expect(os.WriteFile(path, nil, 0600)).To(Succeed())
-	Expect(run(context.Background(), []string{"daemon", "run", "--data-dir", path}, &out, &diagnostic)).NotTo(BeZero())
+	Expect(run(w.Context(), []string{"daemon", "run", "--data-dir", filePath}, &out, &diagnostic)).NotTo(BeZero())
 	_, exists := os.LookupEnv(contextrefs.Env)
 	Expect(exists).To(BeFalse())
 })
 
-type requestFileIdentityTransport struct{}
-
-func (requestFileIdentityTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	Expect(r.Method).To(Equal("GET"))
-	var body string
-	switch r.URL.Path {
-	case "/api/v1/capabilities":
-		body = `{"data":{"library_id":"fixture-library","unfiled_project_id":"fixture-project","runtime_generation":"fixture-runtime"}}`
-	case "/api/v1/session":
-		body = `{"data":{"library_id":"fixture-library","principal_id":"fixture-owner","scope":{"kind":"owner"}}}`
-	default:
-		Fail("unexpected request before request-file validation")
-	}
-	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}, nil
-}
-
 var _ = It("T-014-05-03 C2 invalid request-file refs exit 2 before creating pending or lock files", Label("unit"), func() {
-	previous := http.DefaultTransport
-	http.DefaultTransport = requestFileIdentityTransport{}
-	DeferCleanup(func() { http.DefaultTransport = previous })
-	root := GinkgoT().TempDir()
-	credential := filepath.Join(root, "credential.json")
-	state := filepath.Join(root, "new-client-state")
-	Expect(os.WriteFile(credential, []byte(`{"endpoint":"http://127.0.0.1:9270","profile":"default","library_id":"fixture-library","token":"`+
-		strings.Repeat("a", 64)+`"}`), 0600)).To(Succeed())
+	w := newMemWorld()
+	const origin = "http://127.0.0.1:9270"
+	w.BindHandler(origin, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		Expect(r.Method).To(Equal("GET"))
+		rw.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/capabilities":
+			_, _ = rw.Write([]byte(`{"data":{"library_id":"fixture-library","unfiled_project_id":"fixture-project","runtime_generation":"fixture-runtime"}}`))
+		case "/api/v1/session":
+			_, _ = rw.Write([]byte(`{"data":{"library_id":"fixture-library","principal_id":"fixture-owner","scope":{"kind":"owner"}}}`))
+		default:
+			Fail("unexpected request before request-file validation")
+		}
+	}))
+	root := w.MemDir()
+	credential := path.Join(root, "credential.json")
+	stateDir := path.Join(root, "new-client-state")
+	Expect(w.fs.WriteFile(credential, []byte(`{"endpoint":"http://127.0.0.1:9270","profile":"default","library_id":"fixture-library","token":"`+
+		strings.Repeat("a", 64)+`"}`), 0o600)).To(Succeed())
 	id := "00000000-0000-0000-0000-000000000001"
 	for _, example := range []struct {
 		args []string
@@ -166,13 +192,13 @@ var _ = It("T-014-05-03 C2 invalid request-file refs exit 2 before creating pend
 		{[]string{"drafts", "retry", id}, `{"intent":"draft","prompt":"keep bytes","source_selection":{},"context_refs":[1]}`},
 		{[]string{"ask", "--version", id}, `{"question":"What changed?","context_refs":["invalid"]}`},
 	} {
-		path := filepath.Join(root, "request.json")
-		Expect(os.WriteFile(path, []byte(example.body), 0600)).To(Succeed())
-		var out, diagnostic bytes.Buffer
-		args := append(example.args, "--request-file", path, "--client-dir", state, "--credential", credential, "--json")
-		Expect(run(context.Background(), args, &out, &diagnostic)).To(Equal(2), diagnostic.String())
-		Expect(out.String()).To(ContainSubstring("INVALID_INPUT"))
-		_, err := os.Stat(state)
+		reqPath := path.Join(root, "request.json")
+		Expect(w.fs.WriteFile(reqPath, []byte(example.body), 0o600)).To(Succeed())
+		args := append(example.args, "--request-file", reqPath, "--client-dir", stateDir, "--credential", credential, "--json")
+		var out, diag bytes.Buffer
+		Expect(run(w.Context(), args, &out, &diag)).To(Equal(2), diag.String())
+		Expect(out.String()).To(ContainSubstring("INVALID_INPUT"), diag.String())
+		_, err := w.fs.Stat(stateDir)
 		Expect(os.IsNotExist(err)).To(BeTrue(), "validation created caller state")
 	}
 })

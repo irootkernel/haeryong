@@ -3,8 +3,9 @@ package render
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
+	"io/fs"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -14,6 +15,7 @@ import (
 	"haeryong.local/haeryong/internal/application/origins"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
 
 var _ = It("fences earlier and later principal opens for a full 35-minute window", Label("unit"), func() {
@@ -136,6 +138,53 @@ type cockpitStore struct {
 
 func (s cockpitStore) Write(_ context.Context, f func(app.WriteTx) error) error { return f(s.tx) }
 
+type memOriginsFS struct {
+	fs    *memfs.MemFS
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func newMemOriginsFS() *memOriginsFS {
+	return &memOriginsFS{
+		fs:    memfs.New(),
+		locks: map[string]*sync.Mutex{},
+	}
+}
+
+func (m *memOriginsFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
+func (m *memOriginsFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
+func (m *memOriginsFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
+func (m *memOriginsFS) Remove(name string) error                   { return m.fs.Remove(name) }
+func (m *memOriginsFS) Rename(oldpath, newpath string) error       { return m.fs.Rename(oldpath, newpath) }
+func (m *memOriginsFS) Mkdir(name string, perm fs.FileMode) error  { return m.fs.Mkdir(name, perm) }
+func (m *memOriginsFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
+	return m.fs.OpenFile(name, flag, perm)
+}
+func (m *memOriginsFS) SyncDir(dir string) error {
+	f, err := m.fs.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+func (m *memOriginsFS) Lock(file origins.File) (func(), error) {
+	named, ok := file.(interface{ Name() string })
+	if !ok {
+		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
+	}
+	key := named.Name()
+	m.mu.Lock()
+	l, exists := m.locks[key]
+	if !exists {
+		l = &sync.Mutex{}
+		m.locks[key] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock, nil
+}
+
 func cockpitUnitService(shell appconfig.ShellOrigin) (*Service, *cockpitTx, context.Context) {
 	tx := &cockpitTx{config: map[string]any{}, rows: map[string]domain.Resource{}}
 	err := json.Unmarshal(app.DefaultConfiguration(), &tx.config)
@@ -148,7 +197,9 @@ func cockpitUnitService(shell appconfig.ShellOrigin) (*Service, *cockpitTx, cont
 	ref := "gul:fixturePrincipalRef000"
 	ctx, err := auth.AdmitCockpit(context.Background(), domain.CockpitRequestAudit{PrincipalRef: &ref})
 	Expect(err).NotTo(HaveOccurred())
-	service, err := New(store, auth, nil, Options{AppStateDir: filepath.Join(GinkgoT().TempDir(), "app")})
+	mfs := newMemOriginsFS()
+	Expect(mfs.fs.MkdirAll("/mem/app", 0o700)).To(Succeed())
+	service, err := New(store, auth, nil, Options{Ledger: origins.NewManagerWithFS("/mem/app", origins.Faults{}, mfs)})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(service.Shutdown)
 	return service, tx, ctx

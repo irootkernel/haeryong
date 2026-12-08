@@ -22,7 +22,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -208,19 +207,18 @@ var _ = It("TestActualPackageMidStreamFailureAbortsConnectionNeverCleanEOF", Lab
 	v := f.publish(upload, nil)
 
 	broken := &query.Service{Store: f.store, Auth: f.auth, Bytes: &failingBytes{inner: f.store, passObjects: 1}}
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, routes{New(broken, nil, nil), httpimports.New(f.imports)})
+	const host = "127.0.0.1:9273"
+	origin := "http://" + host
+	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(broken, nil, nil), memImportsHandler(f.imports)})
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	server.Config.Handler = handler
-	server.Start()
+	server := startMemPipeServer(host, handler)
 	DeferCleanup(server.Close)
 
 	request, err := http.NewRequest("GET", server.URL+"/api/v1/versions/"+v.ID+"/package", nil)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	request.Header.Set("Authorization", "Bearer "+f.token)
 	request.Header.Set("Origin", server.URL)
-	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+	response, err := server.Client().Do(request)
 	Expect(err != nil).To(BeFalse(), func() string {
 		return "mid-stream failure must abort an already started response, not the headers phase: " + fmt.Sprint(err)
 	})
@@ -324,24 +322,23 @@ var _ = It("TestActualPackageStreamStopsWhenItsOwnerSessionIsRevoked", Label("in
 	v := f.publish(upload, nil)
 	session, err := f.auth.Authenticate(context.Background(), f.token)
 	Expect(err).NotTo(HaveOccurred())
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, routes{New(f.query, nil, nil), httpimports.New(f.imports)})
+	const host = "127.0.0.1:9274"
+	origin := "http://" + host
+	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(f.query, nil, nil), memImportsHandler(f.imports)})
 	Expect(err).NotTo(HaveOccurred())
 	revoked := make(chan error, 1)
-	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := startMemPipeServer(host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(&packageRevokingWriter{ResponseWriter: w, afterFirstWrite: func() {
 			_, err := f.auth.Revoke(context.Background(), f.token, session.ID)
 			revoked <- err
 		}}, r)
-	})
-	server.Start()
+	}))
 	DeferCleanup(server.Close)
 	request, err := http.NewRequest("GET", origin+"/api/v1/versions/"+v.ID+"/package", nil)
 	Expect(err).NotTo(HaveOccurred())
 	request.Header.Set("Authorization", "Bearer "+f.token)
 	request.Header.Set("Origin", origin)
-	response, err := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+	response, err := server.Client().Do(request)
 	Expect(err).NotTo(HaveOccurred())
 	body, readErr := io.ReadAll(response.Body)
 	response.Body.Close()

@@ -138,7 +138,7 @@ func findingsCLIInput(opt options) (string, error) {
 	return route, nil
 }
 
-func scanCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func scanCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	if opt.command[0] == "scan" && len(opt.command) > 1 {
 		route, err := maintenanceReadCLIInput(opt)
 		if err != nil {

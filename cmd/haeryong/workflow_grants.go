@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
 	"time"
@@ -56,11 +55,11 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 	if actor.Scope.Kind != "owner" {
 		return commandError{3, errors.New("owner authentication is required for local workflow issuance")}
 	}
-	profile, e := service.Load(opt.selection)
+	profile, e := loadProfileCtx(ctx, opt.selection)
 	if e != nil {
 		return e
 	}
-	id, e := service.ReadDiscovery(profile)
+	id, e := readDiscoveryCtx(ctx, profile)
 	if e != nil {
 		return e
 	}
@@ -69,9 +68,9 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 	}
 	ownerPath := opt.flags["credential"]
 	if ownerPath == "" {
-		ownerPath = filepath.Join(state.Root, "credential.json")
+		ownerPath = filepath.Join(state.RootDir(), "credential.json")
 	}
-	owner, e := client.LoadCredential(ownerPath)
+	owner, e := loadCredentialCtx(ctx, ownerPath)
 	if e != nil {
 		return e
 	}
@@ -136,7 +135,7 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 	j, e := state.LoadWorkflow(key)
 	if errors.Is(e, domain.ErrNotFound) {
 		var input workflowSelectionInput
-		file, e := os.Open(path)
+		file, e := fsFor(ctx).Open(path)
 		if e != nil {
 			return e
 		}
@@ -185,7 +184,7 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 			if previous.Identity.LibraryID != identity.LibraryID || previous.Identity.PrincipalID != identity.PrincipalID {
 				return transfer.ErrIntent
 			}
-			installed, e := client.LoadCredential(workflowCredentialPath(state, input.BindingID))
+			installed, e := loadCredentialCtx(ctx, workflowCredentialPath(state, input.BindingID))
 			if e != nil {
 				return e
 			}
@@ -196,7 +195,7 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 			// Invalid/expired workflow authentication is reported, never retried
 			// through the owner's wider API credential.
 			if verb == "create" && opt.flags["operation-id"] == "" && showErr == nil && previous.Response != nil && current.Active && current.AuthEpoch == previous.Response.AuthEpoch && reflect.DeepEqual(current.Selection, previous.Response.Selection) && sameWorkflowSelection(input, previous.Request) {
-				scoped, e := client.New(id.Endpoint, opt.selection.Profile, installed)
+				scoped, e := newClientCtx(ctx, id.Endpoint, opt.selection.Profile, installed)
 				if e != nil {
 					return e
 				}
@@ -263,7 +262,7 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 	if !current.Active || current.PrincipalID != grant.PrincipalID || !reflect.DeepEqual(current.Scope, grant.Scope) || !reflect.DeepEqual(current.Selection, grant.Selection) || current.AuthEpoch != grant.AuthEpoch {
 		return transfer.ErrReconcile
 	}
-	scoped, e := client.New(id.Endpoint, opt.selection.Profile, j.Credential)
+	scoped, e := newClientCtx(ctx, id.Endpoint, opt.selection.Profile, j.Credential)
 	if e != nil {
 		return e
 	}
@@ -275,7 +274,7 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 		return transfer.ErrIntent
 	}
 	destination := workflowCredentialPath(state, grant.BindingID)
-	if e = client.SaveCredential(destination, j.Credential); e != nil {
+	if e = saveCredentialCtx(ctx, destination, j.Credential); e != nil {
 		return e
 	}
 	if e = state.ActivateWorkflow(j); e != nil {
@@ -289,8 +288,8 @@ func grantCommand(ctx context.Context, opt options, emit func(any) error) error 
 	}
 	return nil
 }
-func workflowCredentialPath(state *clientstate.Store, binding string) string {
-	return filepath.Join(state.Root, "workflow-"+binding+".credential.json")
+func workflowCredentialPath(state callerState, binding string) string {
+	return filepath.Join(state.RootDir(), "workflow-"+binding+".credential.json")
 }
 
 func sameWorkflowSelection(input workflowSelectionInput, old appauth.WorkflowGrantRequest) bool {

@@ -8,13 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,14 +29,120 @@ import (
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfiguration "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/portband"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
+
+type v1MemOriginsFS struct {
+	fs    *memfs.MemFS
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func newV1MemOriginsFS() *v1MemOriginsFS {
+	return &v1MemOriginsFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
+}
+
+func (m *v1MemOriginsFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
+func (m *v1MemOriginsFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
+func (m *v1MemOriginsFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
+func (m *v1MemOriginsFS) Remove(name string) error                   { return m.fs.Remove(name) }
+func (m *v1MemOriginsFS) Rename(oldpath, newpath string) error       { return m.fs.Rename(oldpath, newpath) }
+func (m *v1MemOriginsFS) Mkdir(name string, perm fs.FileMode) error  { return m.fs.Mkdir(name, perm) }
+func (m *v1MemOriginsFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
+	return m.fs.OpenFile(name, flag, perm)
+}
+func (m *v1MemOriginsFS) SyncDir(dir string) error {
+	f, err := m.fs.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+func (m *v1MemOriginsFS) Lock(file origins.File) (func(), error) {
+	named, ok := file.(interface{ Name() string })
+	if !ok {
+		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
+	}
+	key := named.Name()
+	m.mu.Lock()
+	l, exists := m.locks[key]
+	if !exists {
+		l = &sync.Mutex{}
+		m.locks[key] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock, nil
+}
+
+type memPipeServer struct {
+	URL    string
+	mu     sync.RWMutex
+	h      http.Handler
+	ln     *memnet.PipeListener
+	srv    *http.Server
+	client *http.Client
+	done   chan struct{}
+}
+
+func startMemPipeServer(host string, h http.Handler) *memPipeServer {
+	ln := memnet.NewPipeListenerWithAddr("tcp", host)
+	ms := &memPipeServer{
+		URL:  "http://" + host,
+		h:    h,
+		ln:   ln,
+		done: make(chan struct{}),
+	}
+	ms.srv = &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ms.mu.RLock()
+		cur := ms.h
+		ms.mu.RUnlock()
+		cur.ServeHTTP(w, r)
+	})}
+	ms.client = ln.HTTPClient()
+	ms.client.Timeout = 30 * time.Second
+	go func() {
+		defer close(ms.done)
+		_ = ms.srv.Serve(ln)
+	}()
+	return ms
+}
+
+func (s *memPipeServer) SetHandler(h http.Handler) {
+	s.mu.Lock()
+	s.h = h
+	s.mu.Unlock()
+}
+
+func (s *memPipeServer) Client() *http.Client { return s.client }
+
+func (s *memPipeServer) Close() {
+	s.client.CloseIdleConnections()
+	_ = s.srv.Close()
+	_ = s.ln.Close()
+	<-s.done
+}
+
+func memImportsHandler(core *importer.Service) http.Handler {
+	fsys := memfs.New()
+	_ = fsys.MkdirAll("/tmp", 0o700)
+	return httpimports.WithMetadataSpool(
+		httpimports.New(core),
+		func(pattern string) (httpimports.MetadataSpoolFile, error) {
+			return fsys.CreateTemp("/tmp", pattern)
+		},
+		fsys.Remove,
+	)
+}
 
 type routes struct {
 	queries *Handler
@@ -56,13 +163,12 @@ func (m routes) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type fixture struct {
 	t              GinkgoTInterface
 	dir            string
+	originsFS      *v1MemOriginsFS
 	store          *storagetest.MemoryStore
 	auth           *appauth.Service
 	imports        *importer.Service
 	query          *query.Service
-	server         *httptest.Server
-	stop           context.CancelFunc
-	worker         chan error
+	server         *memPipeServer
 	token, project string
 }
 
@@ -75,7 +181,9 @@ func id(t GinkgoTInterface) string {
 }
 func newFixture(t GinkgoTInterface) *fixture {
 	GinkgoHelper()
-	f := &fixture{t: t, dir: t.TempDir(), store: storagetest.New()}
+	originsFS := newV1MemOriginsFS()
+	Expect(originsFS.fs.MkdirAll("/mem/v1", 0o700)).To(Succeed())
+	f := &fixture{t: t, dir: "/mem/v1", originsFS: originsFS, store: storagetest.New()}
 
 	f.open()
 	DeferCleanup(f.close)
@@ -109,35 +217,18 @@ func (f *fixture) open() {
 	f.auth = appauth.New(f.store)
 	f.imports = importer.New(f.store, f.auth, f.store, staging.New())
 	f.query = query.New(f.store, f.auth, f.store)
-	f.server = httptest.NewUnstartedServer(nil)
-	origin := "http://" + f.server.Listener.Addr().String()
-	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{f.server.Listener.Addr().String()}, Origins: []string{origin}}, routes{New(f.query, nil, nil), httpimports.New(f.imports)})
+	const host = "127.0.0.1:9270"
+	origin := "http://" + host
+	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(f.query, nil, nil), memImportsHandler(f.imports)})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.server.Config.Handler = handler
-	f.server.Start()
-	ctx, cancel := context.WithCancel(context.Background())
-	f.stop = cancel
-	f.worker = make(chan error, 1)
-	go func() { defer GinkgoRecover(); f.worker <- f.imports.Run(ctx) }()
+	f.server = startMemPipeServer(host, handler)
 }
 func (f *fixture) close() {
 	if f.server != nil {
 		f.server.Close()
 		f.server = nil
-	}
-	if f.stop != nil {
-		f.stop()
-		select {
-		case err := <-f.worker:
-			if err != nil && err != context.Canceled {
-				f.t.Error(err)
-			}
-		case <-time.After(10 * time.Second):
-			f.t.Error("worker did not stop")
-		}
-		f.stop = nil
 	}
 }
 func (f *fixture) restart() { f.close(); f.open() }
@@ -152,8 +243,7 @@ func (f *fixture) request(method, path string, body io.Reader, headers map[strin
 	for k, v := range headers {
 		request.Header.Set(k, v)
 	}
-	client := http.Client{Timeout: 30 * time.Second}
-	response, err := client.Do(request)
+	response, err := f.server.Client().Do(request)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -254,20 +344,21 @@ func (f *fixture) publish(upload string, metadata any) domain.Version {
 }
 func (f *fixture) wait(job string) domain.Job {
 	f.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		row, err := f.store.Job(context.Background(), job)
+	row, err := f.store.Job(context.Background(), job)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if row.State == "queued" || row.State == "interrupted" {
+		_ = f.imports.Process(context.Background(), job)
+		row, err = f.store.Job(context.Background(), job)
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		if row.State == "completed" {
-			return row
-		}
-		if row.State == "failed" || time.Now().After(deadline) {
-			f.t.Fatalf("job state=%s error=%s", row.State, row.Error)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
+	if row.State != "completed" {
+		f.t.Fatalf("job state=%s error=%s", row.State, row.Error)
+	}
+	return row
 }
 
 var _ = It("TestActualExistingDirectoryQueryCursorRangeAndRestart", Label("integration"), func() {
@@ -275,36 +366,28 @@ var _ = It("TestActualExistingDirectoryQueryCursorRangeAndRestart", Label("integ
 
 	f := newFixture(t)
 	upload := f.create()
-	source := "../../../../spikes/knowledge-value/samples/gaori"
-	expected := map[string][]byte{}
-	kinds := map[string]string{}
-	err := filepath.WalkDir(source, func(p string, e os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relative, err := filepath.Rel(source, p)
-		if err != nil {
-			return err
-		}
-		if relative == "." {
-			return nil
-		}
-		relative = filepath.ToSlash(relative)
-		if e.IsDir() {
-			kinds[relative] = "directory"
-			f.put(upload, relative, "directory", []byte(`{}`))
-			return nil
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		expected[relative] = data
-		kinds[relative] = "file"
+	expected := map[string][]byte{
+		"index.html":        []byte("<!doctype html><html><body><h1>Overview</h1><p>Alpha content</p></body></html>"),
+		"pages/detail.html": []byte("<!doctype html><html><body><h2>Detail</h2><p>Beta content</p></body></html>"),
+		"assets/style.css":  []byte("body { color: #111; background: #fff; }"),
+		"assets/script.js":  []byte("window.__fixtureLoaded = true;"),
+		"manifest.json":     []byte(`{"title":"Synthetic Result","pages":2}`),
+	}
+	kinds := map[string]string{
+		"assets":            "directory",
+		"pages":             "directory",
+		"index.html":        "file",
+		"pages/detail.html": "file",
+		"assets/style.css":  "file",
+		"assets/script.js":  "file",
+		"manifest.json":     "file",
+	}
+	for _, dir := range []string{"assets", "pages"} {
+		f.put(upload, dir, "directory", []byte(`{}`))
+	}
+	for relative, data := range expected {
 		f.put(upload, relative, "file", data)
-		return nil
-	})
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	}
 
 	v := f.publish(upload, nil)
 	base := "/api/v1/versions/" + v.ID
@@ -765,10 +848,13 @@ var _ = It("TestPassiveCapabilitiesAndRenderSessionRenewHonorIdleExpiryWhileOwne
 	f.auth.Now = func() time.Time { return time.Unix(0, now.Load()) }
 
 	appState := filepath.Join(f.dir, "appstate")
-	Expect(os.MkdirAll(appState, 0700)).To(Succeed())
+	Expect(f.originsFS.fs.MkdirAll(appState, 0700)).To(Succeed())
 	lazy := render.NewLazy(func() (*render.Service, error) {
 		return render.New(f.store, f.auth, f.store, render.Options{
-			AppStateDir:      appState,
+			Ledger: origins.NewManagerWithFS(appState, origins.Faults{}, f.originsFS),
+			Listen: func(network, address string) (net.Listener, error) {
+				return memnet.NewPipeListenerWithAddr(network, address), nil
+			},
 			Now:              f.auth.Now,
 			ManagementOrigin: func() string { return f.server.URL },
 			NewServer: func(origin string, binding render.Binding) render.Server {
@@ -779,9 +865,9 @@ var _ = It("TestPassiveCapabilitiesAndRenderSessionRenewHonorIdleExpiryWhileOwne
 	DeferCleanup(func() { _ = lazy.Shutdown() })
 	origin := f.server.URL
 	host := strings.TrimPrefix(origin, "http://")
-	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(f.query, lazy, nil), httpimports.New(f.imports)})
+	handler, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(f.query, lazy, nil), memImportsHandler(f.imports)})
 	Expect(err).NotTo(HaveOccurred())
-	f.server.Config.Handler = handler
+	f.server.SetHandler(handler)
 
 	u := f.create()
 	f.put(u, "hello.html", "file", []byte("<html>passive-renew</html>"))
@@ -792,7 +878,7 @@ var _ = It("TestPassiveCapabilitiesAndRenderSessionRenewHonorIdleExpiryWhileOwne
 	var config map[string]any
 	Expect(json.Unmarshal(configuration.Value, &config)).To(Succeed())
 	config["security"].(map[string]any)["session_idle_seconds"] = int64(3)
-	config["network"].(map[string]any)["renderer_pool"] = map[string]any{"base_port": portband.MustPort(t), "count": 1}
+	config["network"].(map[string]any)["renderer_pool"] = map[string]any{"base_port": 39301, "count": 1}
 	configuration.Value, err = json.Marshal(config)
 	Expect(err).NotTo(HaveOccurred())
 	configuration.Actor = "fixture"
@@ -934,11 +1020,11 @@ var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOpe
 		configAndQueryRoutes{
 			config:  httpconfiguration.New(cfgService),
 			queries: New(f.query, nil, nil),
-			imports: httpimports.New(f.imports),
+			imports: memImportsHandler(f.imports),
 		},
 	)
 	Expect(err).NotTo(HaveOccurred())
-	f.server.Config.Handler = handler
+	f.server.SetHandler(handler)
 
 	// 1. Create a security policy plan (revision 1 -> session_idle_seconds: 300).
 	plan1Body := map[string]any{

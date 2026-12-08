@@ -2,11 +2,11 @@ package questions
 
 import (
 	"encoding/json"
-	"os"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/tests/contracts"
 )
 
 // assertCockpitError compares the native envelope with the published row.
@@ -25,8 +25,6 @@ func assertCockpitError(status int, body []byte, code string, branch ...struct {
 	Expect(native.Error.Code).To(Equal(code))
 	Expect(native.Error.Retryable).NotTo(BeNil())
 
-	raw, err := os.ReadFile("../../../tests/contracts/operation-manifest.json")
-	Expect(err).NotTo(HaveOccurred())
 	var manifest struct {
 		Errors []struct {
 			Code      string
@@ -35,7 +33,7 @@ func assertCockpitError(status int, body []byte, code string, branch ...struct {
 			Action    string `json:"action_class"`
 		}
 	}
-	Expect(json.Unmarshal(raw, &manifest)).To(Succeed())
+	Expect(json.Unmarshal([]byte(contracts.OperationManifest), &manifest)).To(Succeed())
 	for _, row := range manifest.Errors {
 		if row.Code != code {
 			continue

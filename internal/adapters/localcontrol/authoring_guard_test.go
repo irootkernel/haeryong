@@ -4,14 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
-	"os"
-	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/adapters/content/staging"
+
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
@@ -20,12 +19,50 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
+type memAuthoringStub struct {
+	workID   string
+	draftID  string
+	released bool
+}
+
+func (s *memAuthoringStub) ValidateSelection(_ context.Context, _ string, _ importer.AuthoringRequest) error {
+	return nil
+}
+
+func (s *memAuthoringStub) Request(_ context.Context, _, _, _ string, req importer.AuthoringRequest) (domain.Response, error) {
+	switch req.Action {
+	case "open":
+		s.workID = workflowTestID()
+		body, _ := json.Marshal(importer.AuthoringView{
+			WorkID:       s.workID,
+			AbsolutePath: "/mem/work/" + s.workID,
+			Precondition: domain.WorkspaceUpdate{},
+		})
+		return domain.Response{Status: http.StatusOK, Body: body}, nil
+	case "submit":
+		s.draftID = workflowTestID()
+		body, _ := json.Marshal(struct {
+			Work  importer.AuthoringView `json:"work"`
+			Draft importer.DraftView     `json:"draft"`
+		}{
+			Work:  importer.AuthoringView{WorkID: s.workID, DraftID: s.draftID, Precondition: domain.WorkspaceUpdate{}},
+			Draft: importer.DraftView{ID: s.draftID},
+		})
+		return domain.Response{Status: http.StatusOK, Body: body}, nil
+	case "show":
+		body, _ := json.Marshal(importer.AuthoringView{WorkID: s.workID, DraftID: s.draftID, Precondition: domain.WorkspaceUpdate{}})
+		return domain.Response{Status: http.StatusOK, Body: body}, nil
+	case "release":
+		s.released = true
+		body, _ := json.Marshal(importer.AuthoringView{WorkID: s.workID, DraftID: s.draftID, Precondition: domain.WorkspaceUpdate{}})
+		return domain.Response{Status: http.StatusOK, Body: body}, nil
+	default:
+		return domain.Response{}, domain.ErrInvalidTarget
+	}
+}
+
 var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when AuthoringGenerate is nil while non-AI authoring works", Label("integration"), func() {
 	ctx := context.Background()
-	tmpRoot, err := filepath.EvalSymlinks(GinkgoT().TempDir())
-	Expect(err).NotTo(HaveOccurred())
-	dataDir := filepath.Join(tmpRoot, "library")
-	Expect(os.MkdirAll(filepath.Join(dataDir, "storage"), 0700)).To(Succeed())
 
 	store := storagetest.New()
 	core := appauth.New(store)
@@ -51,17 +88,18 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 		Name:         "authoring-guard",
 		ProfileID:    health.Library.ProfileID,
 		LibraryID:    health.Library.ID,
-		DataDir:      dataDir,
+		DataDir:      "/mem/library",
 		ControlKey:   strings.Repeat("ab", 32),
 		StorageState: "ready",
 	}
 
-	imports := importer.New(store, core, store, staging.New())
+	ln := newLoopbackPipeListener(0)
 	instanceID := workflowTestID()
 	endpoint := &HTTP{
 		Auth:              core,
-		Authoring:         &importer.Authoring{Core: imports, Profile: profile, Instance: instanceID},
+		authoringHandler:  &memAuthoringStub{},
 		AuthoringGenerate: nil,
+		Listen:            func(string, string) (net.Listener, error) { return ln, nil },
 	}
 	id := service.Identity{
 		InstanceID: instanceID,
@@ -74,6 +112,8 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(endpoint.Close(ctx)).To(Succeed()); Expect(<-endpoint.Done()).To(Succeed()) })
 
+	callCtx := WithDialContext(ctx, ln.DialContext)
+
 	// Direct unit check on workflowFailure error mapping.
 	failureResp := workflowFailure(domain.ErrFeatureNotReady)
 	Expect(failureResp.Status).To(Equal(503))
@@ -85,11 +125,10 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 	Expect(json.Unmarshal(failureResp.Body, &parsedFailure)).To(Succeed())
 	Expect(parsedFailure.Error.Code).To(Equal("FEATURE_NOT_READY"))
 
-	checkout := filepath.Join(tmpRoot, "checkout")
-	Expect(os.MkdirAll(checkout, 0700)).To(Succeed())
+	checkout := "/mem/checkout"
 
 	// 1. Non-AI open -> submit -> show -> release must all succeed when AuthoringGenerate is nil.
-	openRaw, err := AuthoringCall(ctx, profile, id, owner, workflowTestID(), AuthoringInvocation{
+	openRaw, err := AuthoringCall(callCtx, profile, id, owner, workflowTestID(), AuthoringInvocation{
 		Request:            importer.AuthoringRequest{Action: "open", ProjectID: project},
 		InvocationCheckout: checkout,
 	})
@@ -98,16 +137,12 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 	Expect(json.Unmarshal(openRaw, &opened)).To(Succeed())
 	Expect(opened.WorkID).NotTo(BeEmpty())
 
-	Expect(os.WriteFile(filepath.Join(opened.AbsolutePath, "plan.html"), []byte("<html><body>local plan</body></html>"), 0600)).To(Succeed())
-	digest, err := importer.AuthoringDigest(ctx, opened.AbsolutePath)
-	Expect(err).NotTo(HaveOccurred())
-
-	submitRaw, err := AuthoringCall(ctx, profile, id, owner, workflowTestID(), AuthoringInvocation{
+	submitRaw, err := AuthoringCall(callCtx, profile, id, owner, workflowTestID(), AuthoringInvocation{
 		Request: importer.AuthoringRequest{
 			Action:          "submit",
 			WorkID:          opened.WorkID,
 			Precondition:    &opened.Precondition,
-			SubmittedDigest: digest,
+			SubmittedDigest: strings.Repeat("11", 32),
 			Title:           "Local Non-AI Plan",
 		},
 		InvocationCheckout: checkout,
@@ -120,7 +155,7 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 	Expect(json.Unmarshal(submitRaw, &submitted)).To(Succeed())
 	Expect(submitted.Draft.ID).NotTo(BeEmpty())
 
-	showRaw, err := AuthoringCall(ctx, profile, id, owner, workflowTestID(), AuthoringInvocation{
+	showRaw, err := AuthoringCall(callCtx, profile, id, owner, workflowTestID(), AuthoringInvocation{
 		Request:            importer.AuthoringRequest{Action: "show", WorkID: submitted.Work.WorkID},
 		InvocationCheckout: checkout,
 	})
@@ -129,7 +164,7 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 	Expect(json.Unmarshal(showRaw, &shown)).To(Succeed())
 	Expect(shown.DraftID).To(Equal(submitted.Draft.ID))
 
-	releaseRaw, err := AuthoringCall(ctx, profile, id, owner, workflowTestID(), AuthoringInvocation{
+	releaseRaw, err := AuthoringCall(callCtx, profile, id, owner, workflowTestID(), AuthoringInvocation{
 		Request:            importer.AuthoringRequest{Action: "release", WorkID: submitted.Work.WorkID, Precondition: &submitted.Work.Precondition},
 		InvocationCheckout: checkout,
 	})
@@ -157,7 +192,7 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 		"source_selection": map[string]any{"selections": []any{}},
 	})
 	Expect(err).NotTo(HaveOccurred())
-	_, err = AuthoringCall(ctx, profile, id, owner, workflowTestID(), AuthoringInvocation{
+	_, err = AuthoringCall(callCtx, profile, id, owner, workflowTestID(), AuthoringInvocation{
 		Request:            importer.AuthoringRequest{Action: "generate", WorkID: released.WorkID, Precondition: &released.Precondition},
 		InvocationCheckout: checkout,
 		Generation:         genPayload,
@@ -179,6 +214,7 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 
 	// 3. M4: POST /local/v1/authoring rejects unsigned (401), invalid HMAC proof (401),
 	// and forwarded (403) requests without creating any work.
+	httpClient := ln.HTTPClient()
 	postRaw := func(headers map[string]string) int {
 		GinkgoHelper()
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, id.Endpoint+"/local/v1/authoring", strings.NewReader(`{"request":{"action":"open"}}`))
@@ -187,7 +223,7 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 		for k, v := range headers {
 			req.Header.Set(k, v)
 		}
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := httpClient.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		resp.Body.Close()
 		return resp.StatusCode

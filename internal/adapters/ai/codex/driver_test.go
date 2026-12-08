@@ -4,21 +4,23 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
-	"sync"
-	"syscall"
-	"time"
 )
 
 type testStore struct {
@@ -106,108 +108,13 @@ func (testBytes) Read(_ context.Context, _ domain.Object, _ domain.Pin, consume 
 }
 
 func fixture(mode string) (*Driver, domain.ProviderAttempt, []domain.ProviderInput, *testStore) {
-	root := GinkgoT().TempDir()
-	binary := filepath.Join(root, "codex")
-	script := `#!/usr/bin/env python3
-import json,sys,time,os,signal
-mode=MODE
-if '--version' in sys.argv:
- print('codex-cli 0.164.0');sys.exit(0)
-if mode=='env':
- assert all(k not in os.environ for k in ['OPENAI_API_KEY','CODEX_API_KEY','OPENAI_ADMIN_KEY','AZURE_OPENAI_API_KEY','OPENAI_BASE_URL'])
-if mode=='cleanup':
- signal.signal(signal.SIGTERM,signal.SIG_IGN)
- child=os.fork()
- if child==0:
-  while True:time.sleep(1)
-def send(x):
- encoded=json.dumps(x)+'\n'
- # Every response is fragmented, including strings and UTF-8 boundaries.
- for start in range(0,len(encoded),7):
-  sys.stdout.write(encoded[start:start+7]);sys.stdout.flush()
-def terminal(status='completed'):
- return {'id':'turn','status':status,'error':{'codexErrorInfo':'unauthorized' if mode=='backend_auth' else 'usageLimitExceeded'} if status=='failed' else None,'items':[{'type':'reasoning','summary':['PRIVATE_REASONING']},{'type':'agentMessage','phase':'commentary','text':'NOT_FINAL'},{'type':'agentMessage','phase':None if mode=='unknown_phase' else 'final_answer','text':'Grounded final answer'}]}
-for line in sys.stdin:
- r=json.loads(line);method=r['method'];result={}
- with open(sys.argv[0]+'.trace','a') as trace:trace.write(json.dumps({'method':method,'pid':os.getpid(),'items_view':r.get('params',{}).get('itemsView')})+'\n')
- if method=='initialize' and mode=='initialize_error':
-  sys.stderr.write('WARNING: PATH alias permission denied\nError: operation not permitted during controlled setup\n');sys.stderr.flush()
-  send({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32603}});continue
- if method=='initialize':result={'userAgent':'codex','codexHome':'PRIVATE_PATH','platformFamily':'unix','platformOs':'macos'}
- elif method=='initialized':
-  if mode=='ignore_pipe':
-   while True:time.sleep(1)
-  continue
- elif method=='account/read':
-  if mode=='stalled':time.sleep(30)
-  result={'account':{'type':'apiKey' if mode=='api_key' else 'chatgpt','email':'PRIVATE_EMAIL','planType':'pro'},'requiresOpenaiAuth':False if mode=='auth_not_required' else None if mode=='auth_unknown' else True}
- elif method=='config/read':
-  assert r['params']['cwd']==os.path.dirname(sys.argv[0])
-  result={'config':None if mode=='null_config' else {'model_provider':'openai','instructions':'PRIVATE_INSTRUCTIONS','web_search':'disabled'}}
- elif method=='account/rateLimits/read':result={'ordinaryUsageAllowed':False if mode=='quota' else None}
- elif method=='model/list':result={'data':[{'model':'gpt-5.4'}],'nextCursor':None}
- elif method=='thread/start':result={'approvalPolicy':'never','cwd':r['params']['cwd'],'model':r['params'].get('model','gpt-5.4'),'reasoningEffort':r['params'].get('config',{}).get('model_reasoning_effort','high'),'modelProvider':'openai','sandbox':{'type':'readOnly','networkAccess':False},'thread':{'id':'thread'},'instructionSources':['PRIVATE_PATH'],'disabledPluginIds':[]}
- elif method=='turn/start':
-  assert r['params']['input'][2]['text']=='Exact source: π\n'
-  if mode=='eof':sys.exit(0)
-  result={'turn':{'id':'turn','status':'inProgress','items':[]}}
- elif method=='thread/turns/list':
-  if mode=='full_rpc_error' and r['params']['itemsView']=='full':
-   send({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32603}});continue
-  value=terminal('interrupted' if mode=='history_interrupted' else 'completed')
-  if mode=='summary':value['items']=[{'type':'agentMessage','phase':'final_answer','text':'First final'},{'type':'agentMessage','phase':'final_answer','text':'Second final'}]
-  if mode=='nonfull':value['itemsView']='summary'
-  if mode=='full_failed' and r['params']['itemsView']=='full':value=terminal('failed')
-  result={'data':[value],'nextCursor':None}
-  if r['params']['itemsView']=='notLoaded':
-   result['data'][0]['items']=[]
-  if mode=='multipage' and not r['params'].get('cursor'):
-   poison=terminal();poison['id']='foreign';poison['items'][2]['text']='FOREIGN_PAGE_POISON';result={'data':[poison],'nextCursor':'page2'}
-  if mode=='missing_full' and r['params']['itemsView']=='full':
-   result['data'][0]['id']='foreign';result['data'][0]['items'][2]['text']='FOREIGN_PAGE_POISON'
-  if mode=='wrong_lookup':result['data'][0]['id']='foreign'
- elif method=='turn/interrupt':
-  send({'jsonrpc':'2.0','id':r['id'],'result':{}})
-  if mode=='interrupt_ack_only':continue
-  send({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'thread','turn':terminal('interrupted')}});continue
- if method=='config/read' and mode=='custom_provider':result['config']['model_provider']='different'
- if method=='config/read' and mode=='custom_root_route':result['config']['openai_base_url']='https://different.invalid/v1'
- if method=='config/read' and mode=='custom_chatgpt_route':result['config']['chatgpt_base_url']='https://different.invalid/backend-api/'
- if method=='config/read' and mode=='official_default':result['config']['chatgpt_base_url']='https://chatgpt.com/backend-api/'
- if method=='config/read' and mode=='official_openai':result['config']['openai_base_url']='https://api.openai.com/v1'
- if method=='mcpServerStatus/list' and mode=='stalled_mcp':time.sleep(30)
- if method=='thread/start' and mode=='stalled_thread':time.sleep(30)
- if method=='mcpServerStatus/list' and mode=='unknown_mcp':
-  send({'jsonrpc':'2.0','id':r['id'],'error':{'code':-32601,'message':'unsupported'}});continue
- if method=='mcpServerStatus/list':result={'data':[{'runtimeStatus':'connected','tools':{'PRIVATE_TOOL':{'description':'PRIVATE_DESCRIPTION'}}}],'nextCursor':None}
- if method=='mcpServerStatus/list' and mode=='missing_tools':del result['data'][0]['tools']
- if method=='thread/start' and mode=='wrong_mode':result['sandbox']['networkAccess']=True
- if method=='thread/start' and mode=='wrong_cwd':result['cwd']='/unrelated'
- if method=='thread/start' and mode=='wrong_approval':result['approvalPolicy']='on-request'
- if method=='thread/start' and mode=='wrong_model':result['model']='different'
- if method=='thread/start' and mode=='wrong_effort':result['reasoningEffort']='different'
- if method=='initialize' and mode=='server_request':
-  send({'jsonrpc':'2.0','id':'unsolicited','method':'permission/request','params':{}})
-  denied=json.loads(sys.stdin.readline());assert denied['error']['code']==-32601
-  with open(sys.argv[0]+'.denied','w') as f:f.write('denied')
- send({'jsonrpc':'2.0','id':r['id'],'result':result})
- if method=='turn/start' and mode not in ('cancel','interrupt_ack_only'):
-  poison=terminal();poison['items']=[{'type':'agentMessage','phase':'final_answer','text':'WRONG_THREAD_POISON'}]
-  send({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'unrelated','turn':poison}})
-  poison['id']='unrelated-turn';poison['items'][0]['text']='WRONG_TURN_POISON'
-  send({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'thread','turn':poison}})
-  value=terminal('failed') if mode in ('backend_auth','backend_quota') else terminal()
-  if mode=='malformed_completion':
-   send({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'','turn':value}});continue
-  if mode in ('summary','nonfull','full_rpc_error'):
-   value['itemsView']='summary';value['items']=[{'type':'agentMessage','phase':'final_answer','text':'Second final'}]
-  send({'jsonrpc':'2.0','method':'turn/completed','params':{'threadId':'thread','turn':value}})
-if mode=='cleanup':
- while True:time.sleep(1)
-`
-	encoded, _ := json.Marshal(mode)
-	script = strings.Replace(script, "MODE", string(encoded), 1)
-	Expect(os.WriteFile(binary, []byte(script), 0700)).To(Succeed())
+	root := "/mem/codex-scratch"
+	mfs := newMemScratchFS(root)
+	binary := path.Join(root, "codex")
+	binaryBytes := "fake-codex-binary-" + mode
+	sum := sha256.Sum256([]byte(binaryBytes))
+	runner := newScriptedRunner(mode, root, mfs.fs)
+
 	tx := &testTx{}
 	store := &testStore{tx: tx}
 	inv := domain.ProviderInvocation{Prompt: "Use the supplied source", CWD: root}
@@ -218,11 +125,24 @@ if mode=='cleanup':
 	tx.job = domain.Job{ID: "job", Scope: scope}
 	d := New(store, testBytes{}, root)
 	d.Binary = binary
-	d.BinarySHA = fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
+	d.BinarySHA = hex.EncodeToString(sum[:])
+	d.ReadBinary = func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(binaryBytes)), nil
+	}
+	d.Runner = runner
+	d.FS = mfs
 	return d, domain.ProviderAttempt{ID: "attempt", JobID: "job", RequestSHA: sha, TargetSetID: "target"}, []domain.ProviderInput{{AttemptID: "attempt", ReadID: "read", Hash: read.BytesSHA}}, store
 }
 
-var _ = It("C03 accepts exact delivered input only after ACK and retains only explicit public final output", Label("integration"), func() {
+func fixtureRunner(d *Driver) *scriptedCodexRunner {
+	return d.Runner.(*scriptedCodexRunner)
+}
+
+func fixtureMemFS(d *Driver) *memScratchFS {
+	return d.FS.(*memScratchFS)
+}
+
+var _ = It("C03 accepts exact delivered input only after ACK and retains only explicit public final output", Label("unit"), func() {
 	d, a, inputs, s := fixture("complete")
 	fenced, acknowledged := false, false
 	out, e := d.Execute(context.Background(), a, inputs, func() error { fenced = true; return nil }, func(p work.ProviderProgress) error {
@@ -248,11 +168,9 @@ var _ = It("C03 accepts exact delivered input only after ACK and retains only ex
 	Expect(s.tx.metadata.AcceptedAt).NotTo(BeEmpty())
 	Expect(s.tx.metadata.FrameSHA).To(HaveLen(64))
 	Expect(s.tx.metadata.InstructionCount).To(Equal(1))
-	files, e := filepath.Glob(filepath.Join(d.Scratch, "provider-*-*"))
-	Expect(e).NotTo(HaveOccurred())
-	Expect(files).To(BeEmpty())
+	Expect(memGlobPrefix(fixtureMemFS(d).fs, d.Scratch, "provider-")).To(BeEmpty())
 })
-var _ = It("C03 refuses API-key, ambiguous auth and disallowed usage before dispatch; unknown quota stays unknown", Label("integration"), func() {
+var _ = It("C03 refuses API-key, ambiguous auth and disallowed usage before dispatch; unknown quota stays unknown", Label("unit"), func() {
 	for _, mode := range []string{"api_key", "quota", "auth_not_required", "auth_unknown", "custom_root_route", "custom_chatgpt_route", "custom_provider"} {
 		d, a, inputs, _ := fixture(mode)
 		fenced := false
@@ -271,7 +189,7 @@ var _ = It("C03 refuses API-key, ambiguous auth and disallowed usage before disp
 	Expect(e).NotTo(HaveOccurred())
 	Expect(string(raw)).NotTo(ContainSubstring("PRIVATE_"))
 })
-var _ = It("C03 EOF after fenced send is unknown and completed unknown-phase output is unavailable", Label("integration"), func() {
+var _ = It("C03 EOF after fenced send is unknown and completed unknown-phase output is unavailable", Label("unit"), func() {
 	for _, mode := range []string{"eof", "unknown_phase"} {
 		d, a, inputs, _ := fixture(mode)
 		acknowledged := false
@@ -288,7 +206,7 @@ var _ = It("C03 EOF after fenced send is unknown and completed unknown-phase out
 		}
 	}
 })
-var _ = It("C03 interrupt ACK alone never confirms cessation; exact backend interrupted does", Label("integration"), func() {
+var _ = It("C03 interrupt ACK alone never confirms cessation; exact backend interrupted does", Label("unit"), func() {
 	for _, mode := range []string{"cancel", "interrupt_ack_only"} {
 		d, a, inputs, _ := fixture(mode)
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -337,7 +255,7 @@ var _ = It("C03 semantic identity ignores local read/capture IDs but changes exa
 	Expect(fourth).NotTo(Equal(third))
 })
 
-var _ = It("C03 status-only reconciliation never loads bodies; policy is rechecked before full history and consumption", Label("integration"), func() {
+var _ = It("C03 status-only reconciliation never loads bodies; policy is rechecked before full history and consumption", Label("unit"), func() {
 	for _, allowed := range []bool{false, true} {
 		d, a, _, s := fixture("lookup")
 		a.RequestID = "turn"
@@ -351,11 +269,22 @@ var _ = It("C03 status-only reconciliation never loads bodies; policy is recheck
 		Expect(out.CompletionObserved).To(BeTrue())
 		Expect(out.Body).To(BeNil())
 		Expect(out.Reason).To(Equal("result_unavailable"))
-		raw, e := os.ReadFile(d.Binary + ".trace")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(string(raw)).To(ContainSubstring(`"items_view": "notLoaded"`))
-		Expect(string(raw)).NotTo(ContainSubstring(`"items_view": "full"`))
-		Expect(string(raw)).NotTo(ContainSubstring(`"method": "turn/start"`))
+		traces := fixtureRunner(d).traceSnapshot()
+		sawNotLoaded, sawFull, sawTurnStart := false, false, false
+		for _, tr := range traces {
+			if tr.ItemsView == "notLoaded" {
+				sawNotLoaded = true
+			}
+			if tr.ItemsView == "full" {
+				sawFull = true
+			}
+			if tr.Method == "turn/start" {
+				sawTurnStart = true
+			}
+		}
+		Expect(sawNotLoaded).To(BeTrue())
+		Expect(sawFull).To(BeFalse())
+		Expect(sawTurnStart).To(BeFalse())
 		Expect(out.Lookup.BackendState).To(Equal("completed"))
 		Expect(out.Lookup.LocalClosed).To(BeTrue())
 	}
@@ -373,7 +302,7 @@ var _ = It("C03 status-only reconciliation never loads bodies; policy is recheck
 	Expect(e).To(MatchError(domain.ErrDenied))
 	Expect(out.Body.Close()).To(Succeed())
 })
-var _ = It("C03 backend auth expiry and quota exhaustion retain normalized failure without fallback", Label("integration"), func() {
+var _ = It("C03 backend auth expiry and quota exhaustion retain normalized failure without fallback", Label("unit"), func() {
 	for _, mode := range []string{"backend_auth", "backend_quota"} {
 		d, a, inputs, _ := fixture(mode)
 		out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
@@ -388,7 +317,7 @@ var _ = It("C03 backend auth expiry and quota exhaustion retain normalized failu
 		}
 	}
 })
-var _ = It("C03 real owned group ignores TERM, then KILL drains leader/descendant/readers with no false backend completion", Label("integration"), func() {
+var _ = It("C03 real owned group ignores TERM, then KILL drains leader/descendant/readers with no false backend completion", Label("unit"), func() {
 	d, a, inputs, _ := fixture("cleanup")
 	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
@@ -397,20 +326,26 @@ var _ = It("C03 real owned group ignores TERM, then KILL drains leader/descendan
 	Expect(out.Transport.BackendState).To(Equal("completed"))
 	Expect(out.Body.Close()).To(Succeed())
 })
-var _ = It("C03 denied KILL and a live owned leader return bounded cleanup uncertainty", Label("integration"), func() {
+var _ = It("C03 denied KILL and a live owned leader return bounded cleanup uncertainty", Label("unit"), func() {
 	d, _, _, _ := fixture("cleanup")
 	binary, _, e := d.binary(context.Background())
 	Expect(e).NotTo(HaveOccurred())
-	t, e := start(context.Background(), binary)
+	t, e := d.start(context.Background(), binary)
 	Expect(e).NotTo(HaveOccurred())
+	t.closeTermGrace = 10 * time.Millisecond
+	t.closeGroupWait = 20 * time.Millisecond
+	t.closeProcWait = 20 * time.Millisecond
+	t.closeReadWait = 20 * time.Millisecond
+	t.closePollTick = 5 * time.Millisecond
+	origSignal := t.signal
 	t.signal = func(group int, sig syscall.Signal) error {
-		if sig == syscall.SIGKILL {
+		if sig == sigForce {
 			return syscall.EPERM
 		}
-		return syscall.Kill(group, sig)
+		return origSignal(group, sig)
 	}
 	defer func() {
-		Expect(syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL)).To(Succeed())
+		Expect(origSignal(-t.proc.PID(), sigForce)).To(Succeed())
 		Eventually(t.waitDone, 2*time.Second).Should(BeClosed())
 	}()
 	began := time.Now()
@@ -445,11 +380,11 @@ var _ = It("C03 two-input reorder preserves the identical canonical wire order a
 	Expect(ordered1).To(Equal(ordered2))
 	frame1, digest1, e := d.frame(context.Background(), a, ordered1, inv, "same-thread")
 	Expect(e).NotTo(HaveOccurred())
-	defer os.Remove(frame1.Name())
+	defer d.fsys().Remove(frame1.Name())
 	defer frame1.Close()
 	frame2, digest2, e := d.frame(context.Background(), a, ordered2, inv, "same-thread")
 	Expect(e).NotTo(HaveOccurred())
-	defer os.Remove(frame2.Name())
+	defer d.fsys().Remove(frame2.Name())
 	defer frame2.Close()
 	bytes1, e := io.ReadAll(frame1)
 	Expect(e).NotTo(HaveOccurred())
@@ -465,7 +400,7 @@ func (unsupportedBytes) Read(_ context.Context, _ domain.Object, _ domain.Pin, c
 	return consume(bytes.NewReader([]byte{0xff, 0x00}))
 }
 
-var _ = It("C03 unsupported text format refuses the affected attempt before dispatch without omitting input", Label("integration"), func() {
+var _ = It("C03 unsupported text format refuses the affected attempt before dispatch without omitting input", Label("unit"), func() {
 	d, a, inputs, s := fixture("complete")
 	d.Bytes = unsupportedBytes{}
 	fenced := false
@@ -486,7 +421,7 @@ var _ = It("C03 keeps provider rate/session/context limits distinct from actual 
 	}
 })
 
-var _ = It("C03 cancellation racing accepted-ID registration is rechecked against the owned exact turn", Label("integration"), func() {
+var _ = It("C03 cancellation racing accepted-ID registration is rechecked against the owned exact turn", Label("unit"), func() {
 	d, a, inputs, s := fixture("cancel")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -499,12 +434,16 @@ var _ = It("C03 cancellation racing accepted-ID registration is rechecked agains
 	Expect(e).NotTo(HaveOccurred())
 	Expect(out.State).To(Equal("cancelled"))
 	Expect(out.Reason).To(Equal("cancel_confirmed"))
-	trace, e := os.ReadFile(d.Binary + ".trace")
-	Expect(e).NotTo(HaveOccurred())
-	Expect(strings.Count(string(trace), `"method": "turn/interrupt"`)).To(Equal(1))
+	interrupts := 0
+	for _, tr := range fixtureRunner(d).traceSnapshot() {
+		if tr.Method == "turn/interrupt" {
+			interrupts++
+		}
+	}
+	Expect(interrupts).To(Equal(1))
 })
 
-var _ = It("C03 corrected preflight reports precise refusals and accepts both ordinary documented URLs", Label("integration"), func() {
+var _ = It("C03 corrected preflight reports precise refusals and accepts both ordinary documented URLs", Label("unit"), func() {
 	for mode, want := range map[string][2]string{"api_key": {"auth_required", "unsupported_authentication"}, "quota": {"paused", "usage_not_allowed"}, "auth_not_required": {"auth_required", "unsupported_authentication"}, "auth_unknown": {"auth_required", "unsupported_authentication"}, "custom_root_route": {"paused", "unsupported_provider"}, "custom_chatgpt_route": {"paused", "unsupported_provider"}, "null_config": {"provider_error", "config_unavailable"}, "official_default": {"quota_unavailable", "quota_unknown"}, "official_openai": {"quota_unavailable", "quota_unknown"}} {
 		d, a, inputs, _ := fixture(mode)
 		status := d.Status(context.Background(), d.Scratch)
@@ -533,7 +472,7 @@ var _ = It("C03 corrected preflight reports precise refusals and accepts both or
 		}
 	}
 })
-var _ = It("C03 full exact history recovers all final messages and rejects a nonfull response even with a final", Label("integration"), func() {
+var _ = It("C03 full exact history recovers all final messages and rejects a nonfull response even with a final", Label("unit"), func() {
 	for _, mode := range []string{"summary", "nonfull"} {
 		d, a, inputs, _ := fixture(mode)
 		out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
@@ -549,10 +488,17 @@ var _ = It("C03 full exact history recovers all final messages and rejects a non
 			Expect(out.Body).To(BeNil())
 			Expect(out.Reason).To(Equal("result_unavailable"))
 		}
-		trace, e := os.ReadFile(d.Binary + ".trace")
-		Expect(e).NotTo(HaveOccurred())
-		Expect(strings.Count(string(trace), `"method": "turn/start"`)).To(Equal(1))
-		Expect(string(trace)).To(ContainSubstring(`"items_view": "full"`))
+		turnStarts, sawFull := 0, false
+		for _, tr := range fixtureRunner(d).traceSnapshot() {
+			if tr.Method == "turn/start" {
+				turnStarts++
+			}
+			if tr.ItemsView == "full" {
+				sawFull = true
+			}
+		}
+		Expect(turnStarts).To(Equal(1))
+		Expect(sawFull).To(BeTrue())
 	}
 	for raw, want := range map[string]string{`{"id":"t"}`: "full", `{"id":"t","itemsView":null}`: "invalid", `{"id":"t","itemsView":"unknown"}`: "unknown"} {
 		var v turn
@@ -560,7 +506,7 @@ var _ = It("C03 full exact history recovers all final messages and rejects a non
 		Expect(v.ItemsView).To(Equal(want))
 	}
 })
-var _ = It("C03 persisted interrupted remains unresolved and never proves cessation", Label("integration"), func() {
+var _ = It("C03 persisted interrupted remains unresolved and never proves cessation", Label("unit"), func() {
 	d, a, _, _ := fixture("history_interrupted")
 	a.RequestID = "turn"
 	a.SessionID = "thread"
@@ -573,26 +519,21 @@ var _ = It("C03 persisted interrupted remains unresolved and never proves cessat
 	Expect(out.Lookup.Source).To(Equal("history"))
 	Expect(out.Body).To(BeNil())
 })
-var _ = It("C03 binary hash and version are refused before app-server startup", Label("integration"), func() {
+var _ = It("C03 binary hash and version are refused before app-server startup", Label("unit"), func() {
 	for _, mode := range []string{"hash", "version"} {
 		d, a, inputs, _ := fixture("complete")
 		if mode == "hash" {
 			d.BinarySHA = strings.Repeat("0", 64)
 		} else {
-			data, e := os.ReadFile(d.Binary)
-			Expect(e).NotTo(HaveOccurred())
-			data = bytes.ReplaceAll(data, []byte("codex-cli 0.164.0"), []byte("codex-cli 0.165.0"))
-			Expect(os.WriteFile(d.Binary, data, 0700)).To(Succeed())
-			d.BinarySHA = fmt.Sprintf("%x", sha256.Sum256(data))
+			fixtureRunner(d).version = "0.165.0"
 		}
 		out, e := d.Execute(context.Background(), a, inputs, func() error { Fail("unverified binary fenced"); return nil }, func(work.ProviderProgress) error { return nil })
 		Expect(e).NotTo(HaveOccurred())
 		Expect(out.Reason).To(Equal("unsupported_version"))
-		_, e = os.Stat(d.Binary + ".trace")
-		Expect(os.IsNotExist(e)).To(BeTrue())
+		Expect(fixtureRunner(d).startedCount()).To(BeZero())
 	}
 })
-var _ = It("C03 inherited capabilities are bounded declarations and observed connected counts only", Label("integration"), func() {
+var _ = It("C03 inherited capabilities are bounded declarations and observed connected counts only", Label("unit"), func() {
 	d, a, inputs, _ := fixture("complete")
 	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
@@ -607,16 +548,18 @@ var _ = It("C03 inherited capabilities are bounded declarations and observed con
 	Expect(e).NotTo(HaveOccurred())
 	Expect(string(raw)).NotTo(ContainSubstring("PRIVATE_"))
 })
-var _ = It("C03 actual unsolicited native request is denied without executing its capability", Label("integration"), func() {
+var _ = It("C03 actual unsolicited native request is denied without executing its capability", Label("unit"), func() {
 	d, a, inputs, _ := fixture("server_request")
 	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
 	Expect(out.Body.Close()).To(Succeed())
-	data, e := os.ReadFile(d.Binary + ".denied")
-	Expect(e).NotTo(HaveOccurred())
-	Expect(string(data)).To(Equal("denied"))
+	r := fixtureRunner(d)
+	r.mu.Lock()
+	denied := r.denied
+	r.mu.Unlock()
+	Expect(denied).To(BeTrue())
 })
-var _ = It("C03 completed spool survives caller cancellation but still obeys current payload revocation", Label("integration"), func() {
+var _ = It("C03 completed spool survives caller cancellation but still obeys current payload revocation", Label("unit"), func() {
 	d, a, inputs, s := fixture("complete")
 	ctx, cancel := context.WithCancel(context.Background())
 	out, e := d.Execute(ctx, a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
@@ -633,7 +576,7 @@ var _ = It("C03 completed spool survives caller cancellation but still obeys cur
 	Expect(out.Body.Close()).To(Succeed())
 })
 
-var _ = It("C03 strips only child credential overrides and leaves the parent's test environment intact", Label("integration"), func() {
+var _ = It("C03 strips only child credential overrides and leaves the parent's test environment intact", Label("unit"), func() {
 	keys := []string{"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_ADMIN_KEY", "AZURE_OPENAI_API_KEY", "OPENAI_BASE_URL"}
 	for _, key := range keys {
 		GinkgoT().Setenv(key, "PUBLIC_TEST_OVERRIDE")
@@ -646,7 +589,7 @@ var _ = It("C03 strips only child credential overrides and leaves the parent's t
 		Expect(os.Getenv(key)).To(Equal("PUBLIC_TEST_OVERRIDE"))
 	}
 })
-var _ = It("C03 returned permission/CWD/model/effort mismatches refuse the affected request before dispatch", Label("integration"), func() {
+var _ = It("C03 returned permission/CWD/model/effort mismatches refuse the affected request before dispatch", Label("unit"), func() {
 	for _, mode := range []string{"wrong_mode", "wrong_cwd", "wrong_approval", "wrong_model", "wrong_effort"} {
 		d, a, inputs, s := fixture(mode)
 		var scope domain.ProviderScope
@@ -665,9 +608,9 @@ var _ = It("C03 returned permission/CWD/model/effort mismatches refuse the affec
 		Expect(out.Body).To(BeNil())
 	}
 })
-var _ = It("C03 stalled preflight ends on caller cancellation with no dispatch", Label("integration"), func() {
+var _ = It("C03 stalled preflight ends on caller cancellation with no dispatch", Label("unit"), func() {
 	d, a, inputs, _ := fixture("stalled")
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	began := time.Now()
 	out, e := d.Execute(ctx, a, inputs, func() error { Fail("stalled setup fenced"); return nil }, func(work.ProviderProgress) error { return nil })
@@ -675,11 +618,11 @@ var _ = It("C03 stalled preflight ends on caller cancellation with no dispatch",
 	Expect(out.State).To(BeEmpty())
 	Expect(time.Since(began)).To(BeNumerically("<", 3*time.Second))
 })
-var _ = It("C03 interrupt reservation is once-only and its deadline closes an actually stalled pipe writer", Label("integration"), func() {
+var _ = It("C03 interrupt reservation is once-only and its deadline closes an actually stalled pipe writer", Label("unit"), func() {
 	d, a, _, _ := fixture("ignore_pipe")
 	binary, _, e := d.binary(context.Background())
 	Expect(e).NotTo(HaveOccurred())
-	t, e := start(context.Background(), binary)
+	t, e := d.start(context.Background(), binary)
 	Expect(e).NotTo(HaveOccurred())
 	defer t.close()
 	d.mu.Lock()
@@ -694,7 +637,7 @@ var _ = It("C03 interrupt reservation is once-only and its deadline closes an ac
 		}
 		return true
 	}, time.Second).Should(BeTrue())
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	replies := make(chan error, 2)
 	began := time.Now()
@@ -710,9 +653,9 @@ var _ = It("C03 interrupt reservation is once-only and its deadline closes an ac
 	Expect(t.done).To(BeClosed())
 })
 
-var _ = It("C03 stalled capability observation cannot fence, while prompt unknown telemetry remains supported", Label("integration"), func() {
+var _ = It("C03 stalled capability observation cannot fence, while prompt unknown telemetry remains supported", Label("unit"), func() {
 	d, a, inputs, _ := fixture("stalled_mcp")
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	out, e := d.Execute(ctx, a, inputs, func() error { Fail("expired capability setup fenced"); return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).To(HaveOccurred())
@@ -727,14 +670,14 @@ var _ = It("C03 stalled capability observation cannot fence, while prompt unknow
 	Expect(out.Body.Close()).To(Succeed())
 })
 
-var _ = It("C03 cancellation before accepted-ID registration unblocks an actual stalled turn frame writer", Label("integration"), func() {
+var _ = It("C03 cancellation before accepted-ID registration unblocks an actual stalled turn frame writer", Label("unit"), func() {
 	d, _, _, _ := fixture("ignore_pipe")
 	binary, _, e := d.binary(context.Background())
 	Expect(e).NotTo(HaveOccurred())
-	transport, e := start(context.Background(), binary)
+	transport, e := d.start(context.Background(), binary)
 	Expect(e).NotTo(HaveOccurred())
 	defer transport.close()
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	began := time.Now()
 	_, e = transport.submit(ctx, strings.NewReader(`{"payload":"`+strings.Repeat("x", 1024*1024)+`"}`))
@@ -743,7 +686,7 @@ var _ = It("C03 cancellation before accepted-ID registration unblocks an actual 
 	Expect(transport.close()).To(Succeed())
 })
 
-var _ = It("C03 exact-ID multipage history excludes poison and missing full output preserves completed metadata", Label("integration"), func() {
+var _ = It("C03 exact-ID multipage history excludes poison and missing full output preserves completed metadata", Label("unit"), func() {
 	for _, mode := range []string{"multipage", "missing_full", "wrong_lookup"} {
 		d, a, _, _ := fixture(mode)
 		a.RequestID = "turn"
@@ -777,7 +720,7 @@ var _ = It("C03 exact-ID multipage history excludes poison and missing full outp
 	}
 })
 
-var _ = It("C03 omitted connected-tool catalog remains unknown rather than zero initialized tools", Label("integration"), func() {
+var _ = It("C03 omitted connected-tool catalog remains unknown rather than zero initialized tools", Label("unit"), func() {
 	d, a, inputs, _ := fixture("missing_tools")
 	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
@@ -787,7 +730,7 @@ var _ = It("C03 omitted connected-tool catalog remains unknown rather than zero 
 	Expect(out.Body.Close()).To(Succeed())
 })
 
-var _ = It("C03 malformed terminal envelope cannot complete an owned request", Label("integration"), func() {
+var _ = It("C03 malformed terminal envelope cannot complete an owned request", Label("unit"), func() {
 	d, a, inputs, _ := fixture("malformed_completion")
 	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
@@ -817,13 +760,15 @@ func (s *failingNominationStoreSpy) Write(_ context.Context, _ func(app.WriteTx)
 }
 
 var _ = It("builds Stage-1 semantic nomination frame with near-limit adaptive cards (>2KiB, <=8KiB) and 64-card batches without duplicating cards or reading explanation objects and enforces <=144KiB cap (TASK-008-02)", Label("unit"), func() {
-	scratchDir := GinkgoT().TempDir()
+	scratchDir := "/mem/nomination-scratch"
+	mfs := newMemScratchFS(scratchDir)
 	bytesSpy := &failingNominationBytesSpy{}
 	storeSpy := &failingNominationStoreSpy{}
 	d := &Driver{
 		Scratch: scratchDir,
 		Bytes:   bytesSpy,
 		Store:   storeSpy,
+		FS:      mfs,
 	}
 
 	cards := make([]domain.MaintenanceProjectedCard, 64)
@@ -896,7 +841,7 @@ var _ = It("builds Stage-1 semantic nomination frame with near-limit adaptive ca
 	rawFrame, err := io.ReadAll(f)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(f.Close()).To(Succeed())
-	Expect(os.Remove(framePath)).To(Succeed())
+	Expect(mfs.Remove(framePath)).To(Succeed())
 	Expect(len(rawFrame)).To(BeNumerically("<=", 144*1024))
 
 	var native struct {
@@ -1034,7 +979,7 @@ var _ = It("builds Stage-1 semantic nomination frame with near-limit adaptive ca
 	rawAdaptiveFrame, err := io.ReadAll(fAdaptive)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(fAdaptive.Close()).To(Succeed())
-	Expect(os.Remove(adaptiveFramePath)).To(Succeed())
+	Expect(mfs.Remove(adaptiveFramePath)).To(Succeed())
 	Expect(len(rawAdaptiveFrame)).To(BeNumerically(">", 100*1024))
 	Expect(len(rawAdaptiveFrame)).To(BeNumerically("<=", 144*1024))
 	Expect(strings.Count(string(rawAdaptiveFrame), "adaptive-full-card-u01")).To(Equal(1))
@@ -1048,7 +993,7 @@ var _ = It("builds Stage-1 semantic nomination frame with near-limit adaptive ca
 	Expect(shaOver).To(BeEmpty())
 	Expect(bytesSpy.reads).To(Equal(0))
 	Expect(storeSpy.writes).To(Equal(0))
-	entries, dirErr := os.ReadDir(scratchDir)
+	entries, dirErr := mfs.ReadDir(scratchDir)
 	Expect(dirErr).NotTo(HaveOccurred())
 	Expect(entries).To(BeEmpty(), "failed oversized frame must remove its temporary provider-input file")
 })

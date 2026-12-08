@@ -8,11 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,11 +31,12 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
-	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 type transferLoopbackFixture struct {
+	w       *memWorld
 	store   *storagetest.MemoryStore
 	auth    *appauth.Service
 	imports *importer.Service
@@ -50,6 +50,7 @@ type transferLoopbackFixture struct {
 
 func newTransferLoopbackFixture(t GinkgoTInterface) *transferLoopbackFixture {
 	GinkgoHelper()
+	w := newMemWorld()
 	store := storagetest.New()
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
@@ -65,8 +66,7 @@ func newTransferLoopbackFixture(t GinkgoTInterface) *transferLoopbackFixture {
 		}
 	})
 
-	server := httptest.NewUnstartedServer(nil)
-	base := "http://" + server.Listener.Addr().String()
+	base := w.NextOrigin()
 	endpoint, err := url.Parse(base)
 	Expect(err).NotTo(HaveOccurred())
 	handler, err := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, productRoutes{
@@ -75,12 +75,10 @@ func newTransferLoopbackFixture(t GinkgoTInterface) *transferLoopbackFixture {
 		httpimports.New(imports),
 	})
 	Expect(err).NotTo(HaveOccurred())
-	server.Config.Handler = handler
-	server.Start()
-	DeferCleanup(server.Close)
+	w.BindHandler(base, handler)
 
-	sel := service.Selection{Profile: "transfer-loopback", DataDir: filepath.Join(t.TempDir(), "library")}
-	f := &transferLoopbackFixture{store: store, auth: auth, imports: imports, handler: handler, base: base, host: endpoint.Host, sel: sel}
+	sel := service.Selection{Profile: "transfer-loopback", DataDir: path.Join(w.MemDir(), "library"), FS: memServiceFS{w.fs}}
+	f := &transferLoopbackFixture{w: w, store: store, auth: auth, imports: imports, handler: handler, base: base, host: endpoint.Host, sel: sel}
 	f.session, f.token = f.newOwner(t, "transfer owner")
 	return f
 }
@@ -121,10 +119,10 @@ type recordedHTTPReq struct {
 	headers http.Header
 }
 
-// dropAndRecordProxy forwards to inner, records requests, and optionally drops
-// the HTTP response after the inner handler commits a matching status, then
-// blocks subsequent requests until released (preventing net/http auto-retry).
-type dropAndRecordProxy struct {
+// dropAndRecordTransport forwards to inner via memnet.HandlerRoundTripper, records
+// requests, and optionally drops the HTTP response after the inner handler commits
+// a matching status, then blocks subsequent requests until released.
+type dropAndRecordTransport struct {
 	inner     http.Handler
 	host      string
 	matchDrop func(method, path string, status int) bool
@@ -135,45 +133,40 @@ type dropAndRecordProxy struct {
 	requests []recordedHTTPReq
 }
 
-func (p *dropAndRecordProxy) release() {
+func (p *dropAndRecordTransport) release() {
 	p.mu.Lock()
 	p.blocked = false
 	p.mu.Unlock()
 }
 
-func (p *dropAndRecordProxy) snapshot() (bool, []recordedHTTPReq) {
+func (p *dropAndRecordTransport) snapshot() (bool, []recordedHTTPReq) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.dropped, append([]recordedHTTPReq(nil), p.requests...)
 }
 
-func (p *dropAndRecordProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (p *dropAndRecordTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	p.mu.Lock()
 	blocked := p.blocked
 	p.requests = append(p.requests, recordedHTTPReq{method: r.Method, path: r.URL.Path, headers: r.Header.Clone()})
 	p.mu.Unlock()
 
 	if blocked {
-		if hijacker, ok := w.(http.Hijacker); ok {
-			if conn, _, err := hijacker.Hijack(); err == nil {
-				_ = conn.Close()
-				return
-			}
-		}
-		panic(http.ErrAbortHandler)
+		return nil, io.ErrUnexpectedEOF
 	}
 
 	clone := r.Clone(r.Context())
 	clone.Host = p.host
 	clone.URL.Host = p.host
-	clone.RequestURI = ""
-	rec := httptest.NewRecorder()
-	p.inner.ServeHTTP(rec, clone)
+	resp, err := memnet.HandlerRoundTripper(p.inner).RoundTrip(clone)
+	if err != nil {
+		return nil, err
+	}
 
 	shouldDrop := false
 	if p.matchDrop != nil {
 		p.mu.Lock()
-		if !p.dropped && p.matchDrop(r.Method, r.URL.Path, rec.Code) {
+		if !p.dropped && p.matchDrop(r.Method, r.URL.Path, resp.StatusCode) {
 			p.dropped = true
 			p.blocked = true
 			shouldDrop = true
@@ -181,28 +174,21 @@ func (p *dropAndRecordProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.mu.Unlock()
 	}
 	if shouldDrop {
-		if hijacker, ok := w.(http.Hijacker); ok {
-			if conn, _, err := hijacker.Hijack(); err == nil {
-				_ = conn.Close()
-				return
-			}
+		if resp.Body != nil {
+			_ = resp.Body.Close()
 		}
-		panic(http.ErrAbortHandler)
+		return nil, io.ErrUnexpectedEOF
 	}
-	for k, vals := range rec.Header() {
-		w.Header()[k] = vals
-	}
-	w.WriteHeader(rec.Code)
-	_, _ = w.Write(rec.Body.Bytes())
+	return resp, nil
 }
 
-func makeSampleTree(t GinkgoTInterface) string {
+func makeSampleTree(w *memWorld) string {
 	GinkgoHelper()
-	source := filepath.Join(t.TempDir(), "tree")
-	Expect(os.MkdirAll(filepath.Join(source, "empty", "nested"), 0o700)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(source, "first.html"), []byte("<!doctype html><p>first</p>"), 0o600)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(source, "second.html"), []byte("<!doctype html><p>second</p>"), 0o600)).To(Succeed())
-	Expect(os.Symlink("first.html", filepath.Join(source, "link"))).To(Succeed())
+	source := path.Join(w.MemDir(), "tree")
+	Expect(w.fs.MkdirAll(path.Join(source, "empty", "nested"), 0o700)).To(Succeed())
+	Expect(w.fs.WriteFile(path.Join(source, "first.html"), []byte("<!doctype html><p>first</p>"), 0o600)).To(Succeed())
+	Expect(w.fs.WriteFile(path.Join(source, "second.html"), []byte("<!doctype html><p>second</p>"), 0o600)).To(Succeed())
+	Expect(w.fs.Symlink("first.html", path.Join(source, "link"))).To(Succeed())
 	return source
 }
 
@@ -211,25 +197,25 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 		func(boundary string) {
 			t := GinkgoT()
 			f := newTransferLoopbackFixture(t)
-			source := makeSampleTree(t)
-			metaPath := filepath.Join(t.TempDir(), "metadata.json")
-			Expect(os.WriteFile(metaPath, []byte(`{"document":{"title":"Captured original title"}}`), 0o600)).To(Succeed())
+			source := makeSampleTree(f.w)
+			metaPath := path.Join(f.w.MemDir(), "metadata.json")
+			Expect(f.w.fs.WriteFile(metaPath, []byte(`{"document":{"title":"Captured original title"}}`), 0o600)).To(Succeed())
 			key, err := service.NewID()
 			Expect(err).NotTo(HaveOccurred())
 
 			matched := 0
-			proxy := &dropAndRecordProxy{
+			proxy := &dropAndRecordTransport{
 				inner: f.handler,
 				host:  f.host,
-				matchDrop: func(method, path string, status int) bool {
+				matchDrop: func(method, reqPath string, status int) bool {
 					phase := strings.TrimPrefix(boundary, "metadata_")
 					okStatus := status == 200 || status == 201 || status == 202
 					var pathMatch bool
 					switch phase {
 					case "create":
-						pathMatch = path == "/api/v1/uploads"
+						pathMatch = reqPath == "/api/v1/uploads"
 					case "complete":
-						pathMatch = strings.HasSuffix(path, "/complete")
+						pathMatch = strings.HasSuffix(reqPath, "/complete")
 					}
 					if method == http.MethodPost && okStatus && pathMatch {
 						matched++
@@ -242,27 +228,22 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 					return false
 				},
 			}
-			front := httptest.NewServer(proxy)
-			DeferCleanup(front.Close)
+			frontURL := f.w.RegisterTransport(proxy)
 
-			root, flags := callerProfile(t, f.sel, f.session, f.token, front.URL)
+			root, flags := f.w.CallerProfile(f.sel, f.session, f.token, frontURL)
 			args := append([]string{"import", source, "--metadata", metaPath, "--operation-id", key}, flags...)
-			cli(t, 5, args...)
+			wCLI(f.w, 5, args...)
 			dropped, _ := proxy.snapshot()
 			Expect(dropped).To(BeTrue(), "expected response drop at boundary %s", boundary)
 
-			journalPath := filepath.Join(root, "journals", key+".json")
-			beforeBytes, err := os.ReadFile(journalPath)
-			Expect(err).NotTo(HaveOccurred())
-			var before transfer.Journal
-			Expect(json.Unmarshal(beforeBytes, &before)).To(Succeed())
+			before := f.w.ReadJournal(root, key)
 
 			// Move source and delete metadata before retrying to prove recovery uses the frozen journal/snapshot.
-			Expect(os.Rename(source, filepath.Join(t.TempDir(), "author-input-moved"))).To(Succeed())
-			Expect(os.Remove(metaPath)).To(Succeed())
+			Expect(f.w.fs.Rename(source, path.Join(f.w.MemDir(), "author-input-moved"))).To(Succeed())
+			Expect(f.w.fs.Remove(metaPath)).To(Succeed())
 			proxy.release()
 
-			out := cli(t, 0, args...)
+			out := wCLI(f.w, 0, args...)
 			var accepted struct {
 				Data struct {
 					OperationID string `json:"operation_id"`
@@ -274,16 +255,13 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 			Expect(json.Unmarshal(out, &accepted)).To(Succeed(), string(out))
 			Expect(accepted.Data.OperationID).To(Equal(key))
 
-			api, err := client.New(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
+			api, err := f.w.NewClient(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
 			Expect(err).NotTo(HaveOccurred())
 			published := f.awaitJob(t, api, accepted.Data.Result.JobID)
 			versionID := published["version_id"].(string)
 			documentID := published["document_id"].(string)
 
-			afterBytes, err := os.ReadFile(journalPath)
-			Expect(err).NotTo(HaveOccurred())
-			var after transfer.Journal
-			Expect(json.Unmarshal(afterBytes, &after)).To(Succeed())
+			after := f.w.ReadJournal(root, key)
 			Expect(after.OperationID).To(Equal(before.OperationID))
 			Expect(after.Result.Snapshot).To(Equal(before.Result.Snapshot))
 			Expect(after.Result.CreateKey).To(Equal(before.Result.CreateKey))
@@ -316,62 +294,51 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 	It("rejects retained manifest prefix with exit 4, keeps journal pre-final and /api/v1/operations/{key} 404, and recovers on restore reusing original upload keys", func() {
 		t := GinkgoT()
 		f := newTransferLoopbackFixture(t)
-		source := makeSampleTree(t)
+		source := makeSampleTree(f.w)
 		key, err := service.NewID()
 		Expect(err).NotTo(HaveOccurred())
 
-		proxy := &dropAndRecordProxy{
+		proxy := &dropAndRecordTransport{
 			inner: f.handler,
 			host:  f.host,
-			matchDrop: func(method, path string, status int) bool {
-				return method == http.MethodPost && path == "/api/v1/uploads" && status == 201
+			matchDrop: func(method, reqPath string, status int) bool {
+				return method == http.MethodPost && reqPath == "/api/v1/uploads" && status == 201
 			},
 		}
-		front := httptest.NewServer(proxy)
-		DeferCleanup(front.Close)
+		frontURL := f.w.RegisterTransport(proxy)
 
-		root, flags := callerProfile(t, f.sel, f.session, f.token, front.URL)
+		root, flags := f.w.CallerProfile(f.sel, f.session, f.token, frontURL)
 		args := append([]string{"import", source, "--operation-id", key}, flags...)
-		cli(t, 5, args...)
+		wCLI(f.w, 5, args...)
 		dropped, _ := proxy.snapshot()
 		Expect(dropped).To(BeTrue())
 		proxy.release()
 
-		journalPath := filepath.Join(root, "journals", key+".json")
-		beforeBytes, err := os.ReadFile(journalPath)
-		Expect(err).NotTo(HaveOccurred())
-		var before transfer.Journal
-		Expect(json.Unmarshal(beforeBytes, &before)).To(Succeed())
+		before := f.w.ReadJournal(root, key)
 
-		manifestPath := filepath.Join(root, "snapshots", before.Result.Snapshot.ID, "entries.jsonl")
-		original, err := os.ReadFile(manifestPath)
+		manifestPath := path.Join(root, "snapshots", before.Result.Snapshot.ID, "entries.jsonl")
+		original, err := f.w.fs.ReadFile(manifestPath)
 		Expect(err).NotTo(HaveOccurred())
 		newline := bytes.IndexByte(original, '\n')
 		Expect(newline).To(BeNumerically(">", 0))
 		prefix := original[:newline+1]
 		Expect(len(prefix)).To(BeNumerically("<", len(original)))
-		Expect(os.WriteFile(manifestPath, prefix, 0o600)).To(Succeed())
-		Expect(os.RemoveAll(source)).To(Succeed())
+		Expect(f.w.fs.WriteFile(manifestPath, prefix, 0o600)).To(Succeed())
+		Expect(f.w.fs.RemoveAll(source)).To(Succeed())
 
-		cli(t, 4, args...)
+		wCLI(f.w, 4, args...)
 
-		failedBytes, err := os.ReadFile(journalPath)
-		Expect(err).NotTo(HaveOccurred())
-		var failed transfer.Journal
-		Expect(json.Unmarshal(failedBytes, &failed)).To(Succeed())
+		failed := f.w.ReadJournal(root, key)
 		Expect(failed.Response).To(BeNil())
 		Expect(failed.Phase).NotTo(Equal("final_dispatch"))
 
-		status, _ := authRequest(t, f.base, http.MethodGet, "/api/v1/operations/"+key, f.token, nil)
+		status, _ := f.w.AuthRequest(f.base, http.MethodGet, "/api/v1/operations/"+key, f.token, nil)
 		Expect(status).To(Equal(404))
 
-		Expect(os.WriteFile(manifestPath, original, 0o600)).To(Succeed())
-		cli(t, 0, args...)
+		Expect(f.w.fs.WriteFile(manifestPath, original, 0o600)).To(Succeed())
+		wCLI(f.w, 0, args...)
 
-		finalBytes, err := os.ReadFile(journalPath)
-		Expect(err).NotTo(HaveOccurred())
-		var final transfer.Journal
-		Expect(json.Unmarshal(finalBytes, &final)).To(Succeed())
+		final := f.w.ReadJournal(root, key)
 		Expect(final.Result.CreateKey).To(Equal(before.Result.CreateKey))
 		Expect(final.Result.CompleteKey).To(Equal(before.Result.CompleteKey))
 		Expect(final.Response).NotTo(BeNil())
@@ -381,21 +348,20 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 		func(explicit bool) {
 			t := GinkgoT()
 			f := newTransferLoopbackFixture(t)
-			policyPath := filepath.Join(t.TempDir(), "policy.yaml")
-			Expect(os.WriteFile(policyPath, []byte("security:\n  remember_device_default: false\n"), 0o600)).To(Succeed())
+			policyPath := path.Join(f.w.MemDir(), "policy.yaml")
+			Expect(f.w.fs.WriteFile(policyPath, []byte("security:\n  remember_device_default: false\n"), 0o600)).To(Succeed())
 
-			proxy := &dropAndRecordProxy{
+			proxy := &dropAndRecordTransport{
 				inner: f.handler,
 				host:  f.host,
-				matchDrop: func(method, path string, status int) bool {
-					return method == http.MethodPost && path == "/api/v1/configuration/plans" && (status == 200 || status == 201)
+				matchDrop: func(method, reqPath string, status int) bool {
+					return method == http.MethodPost && reqPath == "/api/v1/configuration/plans" && (status == 200 || status == 201)
 				},
 			}
-			front := httptest.NewServer(proxy)
-			DeferCleanup(front.Close)
+			frontURL := f.w.RegisterTransport(proxy)
 
-			root, proxyFlags := callerProfile(t, f.sel, f.session, f.token, front.URL)
-			_, ownerFlags := callerProfile(t, f.sel, f.session, f.token, f.base)
+			root, proxyFlags := f.w.CallerProfile(f.sel, f.session, f.token, frontURL)
+			_, ownerFlags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
 
 			planCmd := []string{"config", "plan", policyPath}
 			if explicit {
@@ -405,34 +371,31 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 			}
 			args := append(append([]string(nil), planCmd...), proxyFlags...)
 
-			cli(t, 5, args...)
+			wCLI(f.w, 5, args...)
 			dropped, _ := proxy.snapshot()
 			Expect(dropped).To(BeTrue())
 
-			journals, err := filepath.Glob(filepath.Join(root, "journals", "*.json"))
-			Expect(err).NotTo(HaveOccurred())
-			Expect(journals).To(HaveLen(1))
-			beforeBytes, err := os.ReadFile(journals[0])
-			Expect(err).NotTo(HaveOccurred())
-			var before transfer.Journal
-			Expect(json.Unmarshal(beforeBytes, &before)).To(Succeed())
+			journalIDs := f.w.State(root).JournalIDs()
+			Expect(journalIDs).To(HaveLen(1))
+			journalID := journalIDs[0]
+			before := f.w.ReadJournal(root, journalID)
 
 			// Competing config plan and apply advances effective revision.
-			otherPath := filepath.Join(t.TempDir(), "other.yaml")
-			Expect(os.WriteFile(otherPath, []byte("security:\n  pairing_expiry_seconds: 121\n"), 0o600)).To(Succeed())
-			compOut := cli(t, 0, append([]string{"config", "plan", otherPath}, ownerFlags...)...)
+			otherPath := path.Join(f.w.MemDir(), "other.yaml")
+			Expect(f.w.fs.WriteFile(otherPath, []byte("security:\n  pairing_expiry_seconds: 121\n"), 0o600)).To(Succeed())
+			compOut := wCLI(f.w, 0, append([]string{"config", "plan", otherPath}, ownerFlags...)...)
 			var comp struct {
 				Data struct {
 					Result domain.ConfigurationPlan `json:"result"`
 				} `json:"data"`
 			}
 			Expect(json.Unmarshal(compOut, &comp)).To(Succeed())
-			cli(t, 0, append([]string{"config", "apply", comp.Data.Result.ID, "--expected-config-revision", strconv.FormatInt(comp.Data.Result.BaseRevision, 10), "--confirmed"}, ownerFlags...)...)
+			wCLI(f.w, 0, append([]string{"config", "apply", comp.Data.Result.ID, "--expected-config-revision", strconv.FormatInt(comp.Data.Result.BaseRevision, 10), "--confirmed"}, ownerFlags...)...)
 
-			Expect(os.Remove(policyPath)).To(Succeed())
+			Expect(f.w.fs.Remove(policyPath)).To(Succeed())
 			proxy.release()
 
-			recoveredOut := cli(t, 0, args...)
+			recoveredOut := wCLI(f.w, 0, args...)
 			var recovered struct {
 				Data struct {
 					OperationID string                   `json:"operation_id"`
@@ -440,13 +403,9 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 				} `json:"data"`
 			}
 			Expect(json.Unmarshal(recoveredOut, &recovered)).To(Succeed(), string(recoveredOut))
-			afterBytes, err := os.ReadFile(journals[0])
-			Expect(err).NotTo(HaveOccurred())
-			var after transfer.Journal
-			Expect(json.Unmarshal(afterBytes, &after)).To(Succeed())
+			after := f.w.ReadJournal(root, journalID)
 			Expect(after.FinalBody).To(MatchJSON(before.FinalBody))
-			stem := strings.TrimSuffix(filepath.Base(journals[0]), ".json")
-			Expect(recovered.Data.OperationID).To(Equal(stem))
+			Expect(recovered.Data.OperationID).To(Equal(journalID))
 			Expect(recovered.Data.Result.BaseRevision).To(BeNumerically("<", comp.Data.Result.BaseRevision+1))
 		},
 		Entry("automatic operation ID (explicit=false)", false),
@@ -459,7 +418,7 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 		f := newTransferLoopbackFixture(t)
 		recoverySession, recoveryToken := f.newOwner(t, "recovering owner")
 
-		ownerAPI, err := client.New(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
+		ownerAPI, err := f.w.NewClient(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
 		Expect(err).NotTo(HaveOccurred())
 		identity, err := ownerAPI.Identity(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -478,6 +437,7 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 
 		body := bytes.Repeat([]byte("exact arbitrary-range input\n"), 14000)
 		totalLen := int64(len(body))
+		httpClient := f.w.HTTPClient(f.base)
 		for _, seg := range [][2]int{{17, 1003}, {5009, 17011}, {len(body) - 127, len(body)}} {
 			chunk := body[seg[0]:seg[1]]
 			sum := sha256.Sum256(chunk)
@@ -488,22 +448,21 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 			req.Header.Set("Haeryong-Upload-Offset", strconv.Itoa(seg[0]))
 			req.Header.Set("Haeryong-Upload-Length", strconv.FormatInt(totalLen, 10))
 			req.Header.Set("Haeryong-Upload-Chunk-SHA256", hex.EncodeToString(sum[:]))
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := httpClient.Do(req)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.StatusCode).To(Equal(200))
 			Expect(resp.Body.Close()).To(Succeed())
 		}
 
 		// Revoke originating owner session so the upload becomes unadopted.
-		status, _ := authRequest(t, f.base, http.MethodDelete, "/api/v1/sessions/"+f.session.ID, f.token, nil)
+		status, _ := f.w.AuthRequest(f.base, http.MethodDelete, "/api/v1/sessions/"+f.session.ID, f.token, nil)
 		Expect(status).To(Equal(204))
 
-		proxy := &dropAndRecordProxy{inner: f.handler, host: f.host}
-		front := httptest.NewServer(proxy)
-		DeferCleanup(front.Close)
-		root, recoveryFlags := callerProfile(t, f.sel, recoverySession, recoveryToken, front.URL)
+		proxy := &dropAndRecordTransport{inner: f.handler, host: f.host}
+		frontURL := f.w.RegisterTransport(proxy)
+		root, recoveryFlags := f.w.CallerProfile(f.sel, recoverySession, recoveryToken, frontURL)
 
-		listedRaw := cli(t, 0, append([]string{"uploads", "list", "--unadopted"}, recoveryFlags...)...)
+		listedRaw := wCLI(f.w, 0, append([]string{"uploads", "list", "--unadopted"}, recoveryFlags...)...)
 		var listed struct {
 			Data struct {
 				Items []struct {
@@ -520,24 +479,24 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 		}
 		Expect(found).To(BeTrue(), "unadopted upload must appear in uploads list --unadopted")
 
-		cli(t, 0, append([]string{"uploads", "show", uploadID}, recoveryFlags...)...)
+		wCLI(f.w, 0, append([]string{"uploads", "show", uploadID}, recoveryFlags...)...)
 
 		// Mutate byte 18 (inside confirmed range [17, 1003)) -> exit 4 with ZERO PUTs sent.
-		source := filepath.Join(t.TempDir(), "renamed-local-file.html")
+		source := path.Join(f.w.MemDir(), "renamed-local-file.html")
 		mutated := append([]byte(nil), body...)
 		mutated[18] ^= 1
-		Expect(os.WriteFile(source, mutated, 0o600)).To(Succeed())
+		Expect(f.w.fs.WriteFile(source, mutated, 0o600)).To(Succeed())
 		conflictOp, err := service.NewID()
 		Expect(err).NotTo(HaveOccurred())
-		cli(t, 4, append([]string{"uploads", "resume", uploadID, "--input", source, "--operation-id", conflictOp}, recoveryFlags...)...)
+		wCLI(f.w, 4, append([]string{"uploads", "resume", uploadID, "--input", source, "--operation-id", conflictOp}, recoveryFlags...)...)
 		_, reqsBefore := proxy.snapshot()
 		for _, req := range reqsBefore {
 			Expect(req.method).NotTo(Equal(http.MethodPut), "pre-PUT conflict must send zero PUT requests")
 		}
 
 		// Restore original bytes -> resumes only missing gaps and finalizes.
-		Expect(os.WriteFile(source, body, 0o600)).To(Succeed())
-		resumedRaw := cli(t, 0, append([]string{"uploads", "resume", uploadID, "--input", source}, recoveryFlags...)...)
+		Expect(f.w.fs.WriteFile(source, body, 0o600)).To(Succeed())
+		resumedRaw := wCLI(f.w, 0, append([]string{"uploads", "resume", uploadID, "--input", source}, recoveryFlags...)...)
 		var resumed struct {
 			Data struct {
 				OperationID string `json:"operation_id"`
@@ -545,10 +504,7 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 		}
 		Expect(json.Unmarshal(resumedRaw, &resumed)).To(Succeed(), string(resumedRaw))
 
-		journalBytes, err := os.ReadFile(filepath.Join(root, "journals", resumed.Data.OperationID+".json"))
-		Expect(err).NotTo(HaveOccurred())
-		var journal transfer.Journal
-		Expect(json.Unmarshal(journalBytes, &journal)).To(Succeed())
+		journal := f.w.ReadJournal(root, resumed.Data.OperationID)
 		Expect(journal.Result.UploadID).To(Equal(uploadID))
 		Expect(journal.Result.Snapshot.SelectionName).To(Equal("original.html"))
 		Expect(journal.Result.Checkpoint.Complete).To(BeTrue())

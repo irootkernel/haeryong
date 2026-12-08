@@ -44,14 +44,17 @@ type HTTP struct {
 	// BeforeDrain ends accepted application work before waiting for handlers.
 	BeforeDrain func()
 	// Listen overrides net.Listen for in-memory transport tests; defaults to net.Listen.
-	Listen         func(network, address string) (net.Listener, error)
-	server         *http.Server
-	listener       net.Listener
-	done           chan error
-	cancelRequests context.CancelFunc
-	requestMu      sync.Mutex
-	closing        bool
-	active         sync.WaitGroup
+	Listen func(network, address string) (net.Listener, error)
+	// ListenCockpit overrides cockpit.Listen for in-memory tests; defaults to cockpit.Listen.
+	ListenCockpit    func(ctx context.Context, profile string) (*cockpit.Listener, error)
+	authoringHandler authoringHandler
+	server           *http.Server
+	listener         net.Listener
+	done             chan error
+	cancelRequests   context.CancelFunc
+	requestMu        sync.Mutex
+	closing          bool
+	active           sync.WaitGroup
 }
 
 func signature(key, domain, nonce string, body []byte) string {
@@ -118,9 +121,11 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 	mux.HandleFunc(stopPath, func(w http.ResponseWriter, r *http.Request) { respond(w, r, http.MethodPost, stop) })
 	if id.Storage.Ready && h.Auth != nil {
 		h.mountBootstrap(mux, p, id)
-		if h.Authoring != nil {
-			h.Authoring.Profile = p
-			h.Authoring.Instance = id.InstanceID
+		if h.Authoring != nil || h.authoringHandler != nil {
+			if h.Authoring != nil {
+				h.Authoring.Profile = p
+				h.Authoring.Instance = id.InstanceID
+			}
 			mux.HandleFunc(authoringPath, func(w http.ResponseWriter, r *http.Request) { h.authoring(w, r, p, id) })
 		}
 		mux.HandleFunc(workflowGrantsPath, func(w http.ResponseWriter, r *http.Request) { h.workflowGrant(w, r, p, id) })
@@ -178,8 +183,12 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 	if id.Storage.Ready && h.Cockpit != nil {
 		socketHandler, err := h.Cockpit(p, id, product)
 		if err == nil {
+			listenCockpit := h.ListenCockpit
+			if listenCockpit == nil {
+				listenCockpit = cockpit.Listen
+			}
 			var socket *cockpit.Listener
-			socket, err = cockpit.Listen(requests, p.DataDir)
+			socket, err = listenCockpit(requests, p.DataDir)
 			if err == nil {
 				h.socket = cockpit.NewEndpoint(requests, socket, track(socketHandler))
 				h.socket.Start(h.done)

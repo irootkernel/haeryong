@@ -132,16 +132,16 @@ func bootstrapCommand(ctx context.Context, opt options, emit func(any) error, in
 	if opt.endpoint != "" {
 		return invalid("local bootstrap uses verified profile discovery")
 	}
-	p, err := service.Load(opt.selection)
+	p, err := loadProfileCtx(ctx, opt.selection)
 	if err != nil {
 		return err
 	}
-	id, err := service.ReadDiscovery(p)
+	id, err := readDiscoveryCtx(ctx, p)
 	if err != nil {
 		return err
 	}
 	if len(opt.command) == 2 && opt.command[1] == "pairings" {
-		rows, err := localcontrol.BootstrapPairings(ctx, p, id)
+		rows, err := bootstrapPairingsCtx(ctx, p, id)
 		if err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func bootstrapCommand(ctx context.Context, opt options, emit func(any) error, in
 	if decoder.Decode(new(any)) != io.EOF {
 		return invalid("one bootstrap intent required")
 	}
-	out, err := localcontrol.BootstrapDecision(ctx, p, id, domain.PairingDecision{ID: opt.command[2], Action: opt.command[1], Code: v.Code, Origin: v.Origin, ETag: v.ETag, OperationID: v.OperationID})
+	out, err := bootstrapDecisionCtx(ctx, p, id, domain.PairingDecision{ID: opt.command[2], Action: opt.command[1], Code: v.Code, Origin: v.Origin, ETag: v.ETag, OperationID: v.OperationID})
 	if err != nil {
 		var failure *localcontrol.BootstrapError
 		if errors.As(err, &failure) {

@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 
 	"haeryong.local/haeryong/internal/adapters/sqlite"
@@ -18,9 +20,56 @@ type restoreTerminal struct {
 	Result             map[string]any
 }
 
+type restoreFS interface {
+	ReadFile(name string) ([]byte, error)
+	WriteFile(name string, data []byte, perm fs.FileMode) error
+	Lstat(name string) (fs.FileInfo, error)
+	MkdirAll(name string, perm fs.FileMode) error
+}
+
+func saveRestoreRecordWithFS(fsys restoreFS, target string, payload any, fault func(string) error) error {
+	if fsys == nil {
+		return copyJSONWithFault(target, payload, fault)
+	}
+	if err := fsys.MkdirAll(path.Dir(target), 0700); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	if err := fsys.WriteFile(target, raw, 0600); err != nil {
+		return err
+	}
+	if fault != nil {
+		return fault("record_parent_sync:" + path.Base(target))
+	}
+	return nil
+}
+
+func syncRestoreRecordWithFS(fsys restoreFS, target string, fault func(string) error) error {
+	if fsys == nil {
+		return copyRecordSync(target, fault)
+	}
+	if fault != nil {
+		return fault("record_parent_sync:" + path.Base(target))
+	}
+	return nil
+}
+
 func loadRestoreTerminal(p service.Profile, id string) (restoreTerminal, error) {
+	return loadRestoreTerminalFS(nil, p, id)
+}
+
+func loadRestoreTerminalFS(fsys restoreFS, p service.Profile, id string) (restoreTerminal, error) {
 	var t restoreTerminal
-	raw, e := os.ReadFile(filepath.Join(p.DataDir, "runtime", "restore-result-"+id+".json"))
+	var raw []byte
+	var e error
+	if fsys != nil {
+		raw, e = fsys.ReadFile(path.Join(p.DataDir, "runtime", "restore-result-"+id+".json"))
+	} else {
+		raw, e = os.ReadFile(filepath.Join(p.DataDir, "runtime", "restore-result-"+id+".json"))
+	}
 	if e != nil {
 		return t, e
 	}
@@ -30,6 +79,10 @@ func loadRestoreTerminal(p service.Profile, id string) (restoreTerminal, error) 
 	return t, nil
 }
 func saveRestoreTerminal(p service.Profile, state restoreSwitch, faults ...func(string) error) error {
+	return saveRestoreTerminalFS(nil, p, state, faults...)
+}
+
+func saveRestoreTerminalFS(fsys restoreFS, p service.Profile, state restoreSwitch, faults ...func(string) error) error {
 	var fault func(string) error
 	if len(faults) > 0 {
 		fault = faults[0]
@@ -38,19 +91,23 @@ func saveRestoreTerminal(p service.Profile, state restoreSwitch, faults ...func(
 	if state.Phase == "rolled_back" {
 		t.Error = "restore_health_failed"
 	}
-	old, e := loadRestoreTerminal(p, state.ID)
+	target := filepath.Join(p.DataDir, "runtime", "restore-result-"+state.ID+".json")
+	if fsys != nil {
+		target = path.Join(p.DataDir, "runtime", "restore-result-"+state.ID+".json")
+	}
+	old, e := loadRestoreTerminalFS(fsys, p, state.ID)
 	if e == nil {
 		a, _ := json.Marshal(old)
 		b, _ := json.Marshal(t)
 		if string(a) != string(b) {
 			return domain.ErrConflict
 		}
-		return copyRecordSync(filepath.Join(p.DataDir, "runtime", "restore-result-"+state.ID+".json"), fault)
+		return syncRestoreRecordWithFS(fsys, target, fault)
 	}
 	if !errors.Is(e, os.ErrNotExist) {
 		return e
 	}
-	return copyJSONWithFault(filepath.Join(p.DataDir, "runtime", "restore-result-"+state.ID+".json"), t, fault)
+	return saveRestoreRecordWithFS(fsys, target, t, fault)
 }
 func restoreIdentity(tx app.WriteTx, state restoreSwitch) error {
 	lib, e := tx.Library()

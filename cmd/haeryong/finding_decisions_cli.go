@@ -45,7 +45,7 @@ func findingActionInput(opt options) (string, string, any, error) {
 	}
 	return "", "", nil, invalid("unsupported finding action")
 }
-func findingActionCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func findingActionCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	method, target, body, e := findingActionInput(opt)
 	if e != nil {
 		return e

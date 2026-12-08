@@ -6,7 +6,6 @@ import (
 	"errors"
 	"haeryong.local/haeryong/internal/contextrefs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -39,39 +38,35 @@ func authoringError(e error) error {
 }
 
 func callerCheckout(ctx context.Context) (string, error) {
-	cwd, e := os.Getwd()
+	fsys := fsFor(ctx)
+	cwd, e := fsys.Getwd()
 	if e != nil {
 		return "", e
 	}
-	command := exec.CommandContext(ctx, "git", "rev-parse", "--show-toplevel")
-	command.Dir = cwd
-	command.Env = contextrefs.WithoutEnv(command.Environ())
-	output, e := command.Output()
-	if e == nil {
-		cwd = strings.TrimSpace(string(output))
+	env := contextrefs.WithoutEnv(os.Environ())
+	res := runCommandCtx(ctx, cwd, env, nil, "git", "rev-parse", "--show-toplevel")
+	if res.Err == nil {
+		cwd = strings.TrimSpace(string(res.Stdout))
 	} else {
-		var exit *exec.ExitError
-		if !errors.As(e, &exit) || exit.ExitCode() != 128 {
+		if res.ExitCode != 128 {
 			return "", invalid("caller checkout cannot be established")
 		}
 		// Ask Git about recognized repository layouts (including bare/ref
 		// storage variants) before considering a standalone directory.
-		discovery := exec.CommandContext(ctx, "git", "rev-parse", "--absolute-git-dir")
-		discovery.Dir = cwd
-		discovery.Env = contextrefs.WithoutEnv(discovery.Environ())
-		if discovery.Run() == nil {
+		discovery := runCommandCtx(ctx, cwd, env, nil, "git", "rev-parse", "--absolute-git-dir")
+		if discovery.Err == nil {
 			return "", invalid("caller checkout cannot be established")
 		}
 		// As in gitreader's root checks, .git (directory or gitfile) and a
 		// bare HEAD/objects root are repository evidence, including broken
 		// entries. A fatal discovery must never narrow that root to the CWD.
 		for ancestor := cwd; ; ancestor = filepath.Dir(ancestor) {
-			if _, err := os.Lstat(filepath.Join(ancestor, ".git")); err == nil || !errors.Is(err, os.ErrNotExist) {
+			if _, err := fsys.Lstat(filepath.Join(ancestor, ".git")); err == nil || !errors.Is(err, os.ErrNotExist) {
 				return "", invalid("caller checkout cannot be established")
 			}
 			bare := true
 			for _, name := range []string{"HEAD", "objects", "refs"} {
-				if _, err := os.Lstat(filepath.Join(ancestor, name)); errors.Is(err, os.ErrNotExist) {
+				if _, err := fsys.Lstat(filepath.Join(ancestor, name)); errors.Is(err, os.ErrNotExist) {
 					bare = false
 				} else if err != nil {
 					return "", invalid("caller checkout cannot be established")
@@ -86,10 +81,8 @@ func callerCheckout(ctx context.Context) (string, error) {
 		}
 		// No repository markers is not proof that Git's fatal error meant
 		// nonrepository: validate the effective config without parsing stderr.
-		config := exec.CommandContext(ctx, "git", "config", "--list", "--null")
-		config.Dir = cwd
-		config.Env = contextrefs.WithoutEnv(config.Environ())
-		if config.Run() != nil {
+		cfgRes := runCommandCtx(ctx, cwd, env, nil, "git", "config", "--list", "--null")
+		if cfgRes.Err != nil {
 			return "", invalid("caller checkout cannot be established")
 		}
 		for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
@@ -98,25 +91,25 @@ func callerCheckout(ctx context.Context) (string, error) {
 			}
 		}
 	}
-	physical, e := filepath.EvalSymlinks(cwd)
+	physical, e := fsys.EvalSymlinks(cwd)
 	if e != nil {
 		return "", invalid("caller checkout cannot be established")
 	}
 	// A supplied Git context cannot select an unrelated working tree.
-	actual, e := os.Getwd()
+	actual, e := fsys.Getwd()
 	if e != nil {
 		return "", e
 	}
-	root, e := os.Stat(physical)
+	root, e := fsys.Stat(physical)
 	if e != nil {
 		return "", e
 	}
 	for ancestor := actual; ; ancestor = filepath.Dir(ancestor) {
-		entry, err := os.Stat(ancestor)
+		entry, err := fsys.Stat(ancestor)
 		if err != nil {
 			return "", invalid("caller checkout cannot be established")
 		}
-		if os.SameFile(root, entry) {
+		if fsys.SameFile(root, entry) {
 			return physical, nil
 		}
 		if filepath.Dir(ancestor) == ancestor {
@@ -128,18 +121,18 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 	if opt.endpoint != "" || len(opt.command) != 2 {
 		return invalid("authoring requires a selected local profile and one action")
 	}
-	p, e := service.Load(opt.selection)
+	p, e := loadProfileCtx(ctx, opt.selection)
 	if e != nil {
 		return e
 	}
 	if p.StorageState != "ready" {
 		return invalid("initialized ready profile required")
 	}
-	id, e := service.ReadDiscovery(p)
+	id, e := readDiscoveryCtx(ctx, p)
 	if e != nil {
 		return e
 	}
-	if _, e = localcontrol.Verify(ctx, p, id); e != nil {
+	if _, e = verifyLocalCtx(ctx, p, id); e != nil {
 		return e
 	}
 	clientRoot, e := clientDirectory(opt)
@@ -150,7 +143,7 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 	if path == "" {
 		path = filepath.Join(clientRoot, "credential.json")
 	}
-	credential, e := client.LoadCredential(path)
+	credential, e := loadCredentialCtx(ctx, path)
 	if e != nil {
 		return e
 	}
@@ -165,11 +158,11 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 	if key != "" && !operationID.MatchString(key) {
 		return invalid("canonical operation ID required")
 	}
-	state, e := clientstate.New(clientRoot)
+	state, e := openCallerState(ctx, clientRoot, false)
 	if e != nil {
 		return e
 	}
-	api, e := client.New(id.Endpoint, p.Name, credential)
+	api, e := newClientCtx(ctx, id.Endpoint, p.Name, credential)
 	if e != nil {
 		return e
 	}
@@ -293,7 +286,7 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 	}
 	invocation := localcontrol.AuthoringInvocation{Request: in, InvocationCheckout: checkout}
 	if input := opt.flags["input"]; input != "" {
-		raw, e := os.ReadFile(input)
+		raw, e := fsFor(ctx).ReadFile(input)
 		if e != nil {
 			return e
 		}
@@ -331,7 +324,7 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 		if e = json.Unmarshal(raw, &saved); e != nil {
 			return e
 		}
-		digest, e := importer.AuthoringDigest(ctx, saved.AbsolutePath)
+		digest, e := authoringDigestCtx(ctx, saved.AbsolutePath)
 		if e != nil {
 			return invalid("issued working tree unavailable")
 		}
@@ -339,7 +332,7 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 		invocation.Request.SubmittedDigest = digest
 	}
 	if in.Action == "generate" {
-		raw, e := os.ReadFile(opt.flags["request-file"])
+		raw, e := fsFor(ctx).ReadFile(opt.flags["request-file"])
 		if e != nil {
 			return invalid("readable generation request file required")
 		}

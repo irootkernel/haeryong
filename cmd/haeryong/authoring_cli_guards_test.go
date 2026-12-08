@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"time"
 
@@ -22,24 +20,25 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/fakeexec"
 )
 
-func runInProcess(args ...string) (int, []byte, []byte) {
-	var out, diag bytes.Buffer
-	code := run(context.Background(), args, &out, &diag)
-	return code, out.Bytes(), diag.Bytes()
-}
-
-func startAuthoringGuardApp(t GinkgoTInterface) (service.Selection, service.Profile, service.Identity, string, *storagetest.MemoryStore, func()) {
+func startAuthoringGuardApp(w *memWorld) (service.Selection, service.Profile, service.Identity, string, *storagetest.MemoryStore, func()) {
 	GinkgoHelper()
-	s := selection(t)
+	w.runner.OnCommand("git", []string{"rev-parse", "--show-toplevel"}, fakeexec.CommandResult{ExitCode: 128}, nil)
+	w.runner.OnCommand("git", []string{"rev-parse", "--absolute-git-dir"}, fakeexec.CommandResult{ExitCode: 128}, nil)
+	w.runner.OnCommand("git", []string{"config", "--list", "--null"}, fakeexec.CommandResult{ExitCode: 0}, nil)
+
+	s := w.Selection()
 	_, err := service.Initialize(s)
 	Expect(err).NotTo(HaveOccurred())
 
 	store := storagetest.New()
 	auth := appauth.New(store)
+	listenPipe, closePipe := w.ListenPipe()
 	endpoint := &localcontrol.HTTP{
-		Auth: auth,
+		Auth:   auth,
+		Listen: listenPipe,
 		Product: func(origin string) (http.Handler, error) {
 			parsed, err := url.Parse(origin)
 			if err != nil {
@@ -53,8 +52,8 @@ func startAuthoringGuardApp(t GinkgoTInterface) (service.Selection, service.Prof
 	}
 	runner := service.Runner{
 		Selection: s,
-		Port:      availablePort(t),
-		Storage:   memoryRunnerStorage{store: store},
+		Port:      int(w.nextPort.Add(1)),
+		Storage:   memRunnerStorage{store: store, fs: w.fs},
 		Endpoint:  endpoint,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -66,8 +65,10 @@ func startAuthoringGuardApp(t GinkgoTInterface) (service.Selection, service.Prof
 	}()
 	var id service.Identity
 	Eventually(ready, 8*time.Second).Should(Receive(&id))
+	w.BindAuth(id.Endpoint, auth)
 	stop := func() {
 		cancel()
+		closePipe()
 		select {
 		case <-done:
 		case <-time.After(8 * time.Second):
@@ -76,11 +77,9 @@ func startAuthoringGuardApp(t GinkgoTInterface) (service.Selection, service.Prof
 	}
 	DeferCleanup(stop)
 
-	// Reload profile after Prepare wrote storage state = "ready".
 	loaded, err := service.Load(s)
 	Expect(err).NotTo(HaveOccurred())
 
-	// Issue valid credential matching this serving profile.
 	pairing, err := auth.CreatePairing(context.Background(), id.Endpoint, "authoring guard owner", "cli")
 	Expect(err).NotTo(HaveOccurred())
 	opID, err := service.NewID()
@@ -92,10 +91,10 @@ func startAuthoringGuardApp(t GinkgoTInterface) (service.Selection, service.Prof
 	polled, err := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
 	Expect(err).NotTo(HaveOccurred())
 
-	callerDir := filepath.Join(t.TempDir(), "caller")
-	Expect(os.MkdirAll(callerDir, 0o700)).To(Succeed())
-	credPath := filepath.Join(callerDir, "credential.json")
-	Expect(client.SaveCredential(credPath, client.Credential{
+	callerDir := path.Join(w.MemDir(), "caller")
+	Expect(w.fs.MkdirAll(callerDir, 0o700)).To(Succeed())
+	credPath := path.Join(callerDir, "credential.json")
+	Expect(w.Env().SaveCredential(credPath, client.Credential{
 		Endpoint:  id.Endpoint,
 		Profile:   loaded.Name,
 		LibraryID: loaded.LibraryID,
@@ -108,8 +107,8 @@ func startAuthoringGuardApp(t GinkgoTInterface) (service.Selection, service.Prof
 var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("integration"), func() {
 	DescribeTable("rejects --work vs --input work_id mismatch with exit 2 before any authoring dispatch",
 		func(action string) {
-			t := GinkgoT()
-			s, _, _, callerDir, _, _ := startAuthoringGuardApp(t)
+			w := newMemWorld()
+			s, _, _, callerDir, _, _ := startAuthoringGuardApp(w)
 			workA, err := service.NewID()
 			Expect(err).NotTo(HaveOccurred())
 			workB, err := service.NewID()
@@ -124,12 +123,12 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 					"lease":            "lease-b",
 				},
 			}
-			inputPath := filepath.Join(t.TempDir(), "saved-work-b.json")
+			inputPath := path.Join(w.MemDir(), "saved-work-b.json")
 			raw, err := json.Marshal(saved)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(os.WriteFile(inputPath, raw, 0o600)).To(Succeed())
+			Expect(w.fs.WriteFile(inputPath, raw, 0o600)).To(Succeed())
 
-			code, stdout, _ := runInProcess(
+			stdout := wCLI(w, 2,
 				"authoring", action,
 				"--profile", s.Profile,
 				"--data-dir", s.DataDir,
@@ -139,7 +138,6 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 				"--operation-id", opKey,
 				"--json",
 			)
-			Expect(code).To(Equal(2), string(stdout))
 			var env struct {
 				Error struct {
 					Code string `json:"code"`
@@ -147,8 +145,7 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			}
 			Expect(json.Unmarshal(stdout, &env)).To(Succeed(), string(stdout))
 			Expect(env.Error.Code).To(Equal("INVALID_INPUT"))
-			// L1: Verify zero client journal/pending state created (failed locally before dispatch).
-			Expect(pendingOperations(t, callerDir)).To(BeEmpty())
+			Expect(w.PendingOperations(callerDir)).To(BeEmpty())
 		},
 		Entry("release", "release"),
 		Entry("submit", "submit"),
@@ -156,8 +153,8 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 	)
 
 	It("enforces authoring open local-only, profile initialization, live daemon, and credential identity preconditions", func() {
-		t := GinkgoT()
-		s, profile, id, callerDir, _, stop := startAuthoringGuardApp(t)
+		w := newMemWorld()
+		s, profile, id, callerDir, _, stop := startAuthoringGuardApp(w)
 		projID, err := service.NewID()
 		Expect(err).NotTo(HaveOccurred())
 		opKey := func() string {
@@ -166,8 +163,8 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			return k
 		}
 
-		// (a) --endpoint is rejected with exit 2 (L2: pass isolated --profile/--data-dir).
-		code, stdout, _ := runInProcess(
+		// (a) --endpoint is rejected with exit 2.
+		wCLI(w, 2,
 			"authoring", "open",
 			"--profile", s.Profile,
 			"--data-dir", s.DataDir,
@@ -176,12 +173,11 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			"--operation-id", opKey(),
 			"--json",
 		)
-		Expect(code).To(Equal(2), string(stdout))
 
 		// (b) Uninitialized profile dir exits 5 without creating or mutating the directory.
-		uninitDir := filepath.Join(t.TempDir(), "existing-empty")
-		Expect(os.MkdirAll(uninitDir, 0o700)).To(Succeed())
-		code, stdout, _ = runInProcess(
+		uninitDir := path.Join(w.MemDir(), "existing-empty")
+		Expect(w.fs.MkdirAll(uninitDir, 0o700)).To(Succeed())
+		wCLI(w, 5,
 			"authoring", "open",
 			"--profile", "uninit",
 			"--data-dir", uninitDir,
@@ -190,16 +186,15 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			"--operation-id", opKey(),
 			"--json",
 		)
-		Expect(code).To(Equal(5), string(stdout))
-		entries, err := os.ReadDir(uninitDir)
+		entries, err := w.fs.ReadDir(uninitDir)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entries).To(BeEmpty(), "uninitialized profile dir must remain untouched")
 
-		// (b2) L7: Initialized-but-never-started profile (storage_state != "ready") exits 2.
-		unstarted := selection(t)
+		// (b2) Initialized-but-never-started profile (storage_state != "ready") exits 2.
+		unstarted := w.Selection()
 		_, err = service.Initialize(unstarted)
 		Expect(err).NotTo(HaveOccurred())
-		code, stdout, _ = runInProcess(
+		wCLI(w, 2,
 			"authoring", "open",
 			"--profile", unstarted.Profile,
 			"--data-dir", unstarted.DataDir,
@@ -208,7 +203,6 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			"--operation-id", opKey(),
 			"--json",
 		)
-		Expect(code).To(Equal(2), string(stdout))
 
 		// (d) Mismatched credential (LibraryID, Profile, Endpoint) exits 2 before dispatch.
 		validToken := strings.Repeat("a", 64)
@@ -218,11 +212,11 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			"wrong_endpoint": {"endpoint": "http://127.0.0.1:1", "profile": profile.Name, "library_id": profile.LibraryID, "token": validToken},
 		} {
 			By(name)
-			badCred := filepath.Join(t.TempDir(), name+".json")
+			badCred := path.Join(w.MemDir(), name+".json")
 			raw, err := json.Marshal(bad)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(os.WriteFile(badCred, raw, 0o600)).To(Succeed())
-			code, stdout, _ = runInProcess(
+			Expect(w.fs.WriteFile(badCred, raw, 0o600)).To(Succeed())
+			wCLI(w, 2,
 				"authoring", "open",
 				"--profile", s.Profile,
 				"--data-dir", s.DataDir,
@@ -232,12 +226,11 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 				"--operation-id", opKey(),
 				"--json",
 			)
-			Expect(code).To(Equal(2), "%s: %s", name, string(stdout))
 		}
 
-		// (c) Ready profile with stopped daemon (no live endpoint discovery) exits 5.
+		// (c) Ready profile with stopped daemon exits 5.
 		stop()
-		code, stdout, _ = runInProcess(
+		wCLI(w, 5,
 			"authoring", "open",
 			"--profile", s.Profile,
 			"--data-dir", s.DataDir,
@@ -246,7 +239,6 @@ var _ = Describe("T-016-07 authoring CLI guards (in-process, DB-free)", Label("i
 			"--operation-id", opKey(),
 			"--json",
 		)
-		Expect(code).To(Equal(5), string(stdout))
-		Expect(pendingOperations(t, callerDir)).To(BeEmpty())
+		Expect(w.PendingOperations(callerDir)).To(BeEmpty())
 	})
 })

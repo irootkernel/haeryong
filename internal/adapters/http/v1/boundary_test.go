@@ -380,7 +380,7 @@ var _ = It("TestActualHTTPTrustedOriginRangePreflight", Label("integration"), fu
 		request.Header.Set("Origin", f.server.URL)
 		request.Header.Set("Access-Control-Request-Method", method)
 		request.Header.Set("Access-Control-Request-Headers", "authorization, range, if-range, if-none-match")
-		response, err := http.DefaultClient.Do(request)
+		response, err := f.server.Client().Do(request)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 		body, err := io.ReadAll(response.Body)
@@ -398,7 +398,7 @@ var _ = It("TestActualHTTPTrustedOriginRangePreflight", Label("integration"), fu
 		Expect(!strings.Contains(response.Header.Get("Access-Control-Allow-Methods"), method)).To(BeFalse(), func() string { return fmt.Sprint("supported file method omitted from preflight", method) })
 
 		request.Header.Set("Origin", "http://untrusted.invalid")
-		response, err = http.DefaultClient.Do(request)
+		response, err = f.server.Client().Do(request)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 		body, _ = io.ReadAll(response.Body)
@@ -723,7 +723,9 @@ var _ = It("TestActualHTTPRevocationDuringPinnedVerifiedFileDelivery", Label("in
 	v := f.publish(u, nil)
 	block := &blockedBytes{Bytes: f.store, entered: make(chan struct{}), release: make(chan struct{})}
 	f.query.Bytes = block
-	request, err := http.NewRequest("GET", f.server.URL+"/api/v1/versions/"+v.ID+"/file?path=stream.bin", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, "GET", f.server.URL+"/api/v1/versions/"+v.ID+"/file?path=stream.bin", nil)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	request.Header.Set("Origin", f.server.URL)
@@ -735,7 +737,7 @@ var _ = It("TestActualHTTPRevocationDuringPinnedVerifiedFileDelivery", Label("in
 	done := make(chan result, 1)
 	go func() {
 		defer GinkgoRecover()
-		response, err := http.DefaultClient.Do(request)
+		response, err := f.server.Client().Do(request)
 		if err != nil {
 			done <- result{err: err}
 			return
@@ -746,7 +748,7 @@ var _ = It("TestActualHTTPRevocationDuringPinnedVerifiedFileDelivery", Label("in
 	}()
 	select {
 	case <-block.entered:
-	case <-time.After(10 * time.Second):
+	case <-ctx.Done():
 		close(block.release)
 		Fail(fmt.Sprint("actual second read barrier not reached"))
 	}
@@ -786,15 +788,10 @@ var _ = It("TestActualHTTPRevocationDuringPinnedVerifiedFileDelivery", Label("in
 		if got.err == nil || len(got.body) >= len(content) || !bytes.Equal(got.body, content[:len(got.body)]) {
 			Fail(fmt.Sprint("revocation released remaining bytes or reported complete delivery"))
 		}
-	case <-time.After(10 * time.Second):
+	case <-ctx.Done():
 		Fail(fmt.Sprint("revoked delivery did not terminate"))
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for readPins() != 0 {
-		Expect(time.Now().After(deadline)).To(BeFalse(), func() string { return fmt.Sprint("failed protected delivery leaked its read pin") })
-
-		time.Sleep(10 * time.Millisecond)
-	}
+	Eventually(readPins, 3*time.Second).Should(Equal(0), "failed protected delivery leaked its read pin")
 	status, _, data := f.request("GET", "/api/v1/versions/"+v.ID+"/file?path=stream.bin", nil, nil)
 	want(t, status, 401, data)
 	_, err = f.store.Version(context.Background(), v.ID)

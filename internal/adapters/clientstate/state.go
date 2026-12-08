@@ -14,6 +14,7 @@ import (
 	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,60 +23,76 @@ import (
 	"unicode/utf8"
 )
 
-type Store struct{ Root string }
-
-func New(root string) (*Store, error) {
-	return openState(root, true)
+// File is the minimal file/directory handle required by FS.
+type File interface {
+	io.ReadWriteSeeker
+	io.Closer
+	Name() string
+	Stat() (fs.FileInfo, error)
+	Sync() error
+	ReadDir(n int) ([]fs.DirEntry, error)
 }
 
-// OpenReadOnly checks existing state paths without creating caller state.
-func OpenReadOnly(root string) (*Store, error) {
-	return openState(root, false)
+// AnchorRoot abstracts a confined directory tree opened by FS.OpenRoot.
+type AnchorRoot interface {
+	Lstat(name string) (fs.FileInfo, error)
+	Readlink(name string) (string, error)
+	Open(name string) (File, error)
+	OpenFile(name string, flag int, perm fs.FileMode) (File, error)
+	Close() error
 }
 
-func openState(root string, create bool) (*Store, error) {
-	root, e := filepath.Abs(root)
-	if e != nil {
-		return nil, e
-	}
-	if create {
-		if e = os.MkdirAll(root, 0700); e != nil {
-			return nil, e
-		}
-	}
-	info, e := os.Lstat(root)
-	if !create && errors.Is(e, os.ErrNotExist) {
-		return &Store{root}, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return nil, fmt.Errorf("caller profile must be a protected directory")
-	}
-	for _, name := range []string{"journals", "locks", "snapshots", "pending"} {
-		path := filepath.Join(root, name)
-		if create {
-			if e = os.Mkdir(path, 0700); e != nil && !errors.Is(e, os.ErrExist) {
-				return nil, e
-			}
-		}
-		info, e = os.Lstat(path)
-		if !create && errors.Is(e, os.ErrNotExist) {
-			continue
-		}
-		if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-			return nil, fmt.Errorf("unsafe caller state directory")
-		}
-	}
-	return &Store{root}, nil
+// FS abstracts filesystem and lock operations for Store. When nil, Store uses
+// real OS operations.
+type FS interface {
+	Abs(path string) (string, error)
+	MkdirAll(path string, perm fs.FileMode) error
+	Mkdir(name string, perm fs.FileMode) error
+	Lstat(name string) (fs.FileInfo, error)
+	Open(name string) (File, error)
+	OpenFile(name string, flag int, perm fs.FileMode) (File, error)
+	CreateTemp(dir, pattern string) (File, error)
+	Rename(oldpath, newpath string) error
+	Remove(name string) error
+	SyncDir(path string) error
+	SameFile(fi1, fi2 fs.FileInfo) bool
+	OpenRoot(name string) (AnchorRoot, error)
+	Lock(ctx context.Context, path string) (func() error, error)
 }
-func validID(id string) bool { return len(id) == 36 && !strings.ContainsAny(id, "/\\.") }
-func (s *Store) Lock(ctx context.Context, id string) (func() error, error) {
-	if !validID(id) {
-		return nil, fmt.Errorf("invalid operation ID")
+
+type osAnchorRoot struct{ root *os.Root }
+
+func (r osAnchorRoot) Lstat(name string) (fs.FileInfo, error) { return r.root.Lstat(name) }
+func (r osAnchorRoot) Readlink(name string) (string, error)   { return r.root.Readlink(name) }
+func (r osAnchorRoot) Open(name string) (File, error)         { return r.root.Open(name) }
+func (r osAnchorRoot) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	return r.root.OpenFile(name, flag, perm)
+}
+func (r osAnchorRoot) Close() error { return r.root.Close() }
+
+type osFS struct{}
+
+func (osFS) Abs(path string) (string, error)              { return filepath.Abs(path) }
+func (osFS) MkdirAll(path string, perm fs.FileMode) error { return os.MkdirAll(path, perm) }
+func (osFS) Mkdir(name string, perm fs.FileMode) error    { return os.Mkdir(name, perm) }
+func (osFS) Lstat(name string) (fs.FileInfo, error)       { return os.Lstat(name) }
+func (osFS) Open(name string) (File, error)               { return os.Open(name) }
+func (osFS) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	return os.OpenFile(name, flag, perm)
+}
+func (osFS) CreateTemp(dir, pattern string) (File, error) { return os.CreateTemp(dir, pattern) }
+func (osFS) Rename(oldpath, newpath string) error         { return os.Rename(oldpath, newpath) }
+func (osFS) Remove(name string) error                     { return os.Remove(name) }
+func (osFS) SyncDir(path string) error                    { return syncDir(path) }
+func (osFS) SameFile(a, b fs.FileInfo) bool               { return os.SameFile(a, b) }
+func (osFS) OpenRoot(name string) (AnchorRoot, error) {
+	r, err := os.OpenRoot(name)
+	if err != nil {
+		return nil, err
 	}
-	path := filepath.Join(s.Root, "locks", id)
+	return osAnchorRoot{root: r}, nil
+}
+func (osFS) Lock(ctx context.Context, path string) (func() error, error) {
 	if info, e := os.Lstat(path); e == nil && !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("unsafe lock file")
 	}
@@ -100,6 +117,86 @@ func (s *Store) Lock(ctx context.Context, id string) (func() error, error) {
 		}
 	}
 }
+
+type Store struct {
+	Root string
+	fs   FS
+}
+
+func (s *Store) fsys() FS {
+	if s.fs != nil {
+		return s.fs
+	}
+	return osFS{}
+}
+
+func New(root string) (*Store, error) {
+	return openState(root, true, nil)
+}
+
+// NewWithFS constructs a Store backed by fsys (defaulting to real OS when nil).
+func NewWithFS(root string, fsys FS) (*Store, error) {
+	return openState(root, true, fsys)
+}
+
+// OpenReadOnly checks existing state paths without creating caller state.
+func OpenReadOnly(root string) (*Store, error) {
+	return openState(root, false, nil)
+}
+
+// OpenReadOnlyWithFS checks existing state paths using fsys without creating state.
+func OpenReadOnlyWithFS(root string, fsys FS) (*Store, error) {
+	return openState(root, false, fsys)
+}
+
+func openState(root string, create bool, fsys FS) (*Store, error) {
+	if fsys == nil {
+		fsys = osFS{}
+	}
+	root, e := fsys.Abs(root)
+	if e != nil {
+		return nil, e
+	}
+	if create {
+		if e = fsys.MkdirAll(root, 0700); e != nil {
+			return nil, e
+		}
+	}
+	info, e := fsys.Lstat(root)
+	if !create && errors.Is(e, os.ErrNotExist) {
+		return &Store{Root: root, fs: fsys}, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+		return nil, fmt.Errorf("caller profile must be a protected directory")
+	}
+	for _, name := range []string{"journals", "locks", "snapshots", "pending"} {
+		path := filepath.Join(root, name)
+		if create {
+			if e = fsys.Mkdir(path, 0700); e != nil && !errors.Is(e, os.ErrExist) {
+				return nil, e
+			}
+		}
+		info, e = fsys.Lstat(path)
+		if !create && errors.Is(e, os.ErrNotExist) {
+			continue
+		}
+		if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
+			return nil, fmt.Errorf("unsafe caller state directory")
+		}
+	}
+	return &Store{Root: root, fs: fsys}, nil
+}
+func validID(id string) bool { return len(id) == 36 && !strings.ContainsAny(id, "/\\.") }
+func (s *Store) Lock(ctx context.Context, id string) (func() error, error) {
+	if !validID(id) {
+		return nil, fmt.Errorf("invalid operation ID")
+	}
+	path := filepath.Join(s.Root, "locks", id)
+	return s.fsys().Lock(ctx, path)
+}
 func syncDir(path string) error {
 	f, e := os.Open(path)
 	if e != nil {
@@ -108,13 +205,14 @@ func syncDir(path string) error {
 	return errors.Join(f.Sync(), f.Close())
 }
 func (s *Store) write(name string, value any) error {
+	fsys := s.fsys()
 	parent := filepath.Dir(filepath.Join(s.Root, name))
-	f, e := os.CreateTemp(parent, ".pending-")
+	f, e := fsys.CreateTemp(parent, ".pending-")
 	if e != nil {
 		return e
 	}
 	path := f.Name()
-	defer os.Remove(path)
+	defer fsys.Remove(path)
 	if e = json.NewEncoder(f).Encode(value); e != nil {
 		f.Close()
 		return e
@@ -123,17 +221,18 @@ func (s *Store) write(name string, value any) error {
 		return e
 	}
 	target := filepath.Join(s.Root, name)
-	if info, e := os.Lstat(target); e == nil && !info.Mode().IsRegular() {
+	if info, e := fsys.Lstat(target); e == nil && !info.Mode().IsRegular() {
 		return fmt.Errorf("unsafe state file")
 	}
-	if e = os.Rename(path, target); e != nil {
+	if e = fsys.Rename(path, target); e != nil {
 		return e
 	}
-	return syncDir(parent)
+	return fsys.SyncDir(parent)
 }
 func (s *Store) read(name string, value any) error {
+	fsys := s.fsys()
 	path := filepath.Join(s.Root, name)
-	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, e := fsys.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if errors.Is(e, os.ErrNotExist) {
 		return domain.ErrNotFound
 	}
@@ -174,18 +273,19 @@ func (s *Store) Remember(selected transfer.Selection) error {
 }
 func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, error) {
 	var out transfer.Snapshot
+	fsys := s.fsys()
 	id, e := service.NewID()
 	if e != nil {
 		return out, e
 	}
 	root := filepath.Join(s.Root, "snapshots", id)
-	if e = os.Mkdir(root, 0700); e != nil {
+	if e = fsys.Mkdir(root, 0700); e != nil {
 		return out, e
 	}
-	if e = os.Mkdir(filepath.Join(root, "objects"), 0700); e != nil {
+	if e = fsys.Mkdir(filepath.Join(root, "objects"), 0700); e != nil {
 		return out, e
 	}
-	manifest, e := os.OpenFile(filepath.Join(root, "entries.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	manifest, e := fsys.OpenFile(filepath.Join(root, "entries.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return out, e
 	}
@@ -194,11 +294,11 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 	writer := io.MultiWriter(manifest, digest)
 	encoder := json.NewEncoder(writer)
 	encoder.SetEscapeHTML(false)
-	full, e := filepath.Abs(input)
+	full, e := fsys.Abs(input)
 	if e != nil {
 		return out, e
 	}
-	info, e := os.Lstat(full)
+	info, e := fsys.Lstat(full)
 	if e != nil {
 		return out, e
 	}
@@ -220,13 +320,13 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 	if e := ctx.Err(); e != nil {
 		return out, e
 	}
-	anchor, e := os.OpenRoot(anchorPath)
+	anchor, e := fsys.OpenRoot(anchorPath)
 	if e != nil {
 		return out, e
 	}
 	defer anchor.Close()
 	opened, e := anchor.Lstat(selectedPath)
-	if e != nil || !os.SameFile(info, opened) || info.Mode().Type() != opened.Mode().Type() {
+	if e != nil || !fsys.SameFile(info, opened) || info.Mode().Type() != opened.Mode().Type() {
 		return out, importer.ErrInputChanged
 	}
 	var walk func(string, string) error
@@ -271,7 +371,7 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 			}
 			defer dir.Close()
 			actual, e := dir.Stat()
-			if e != nil || !os.SameFile(before, actual) {
+			if e != nil || !fsys.SameFile(before, actual) {
 				return importer.ErrInputChanged
 			}
 			for {
@@ -302,11 +402,11 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 				return e
 			}
 			actual, e := source.Stat()
-			if e != nil || !os.SameFile(before, actual) {
+			if e != nil || !fsys.SameFile(before, actual) {
 				source.Close()
 				return importer.ErrInputChanged
 			}
-			stage, e := os.CreateTemp(filepath.Join(root, "objects"), ".stage-")
+			stage, e := fsys.CreateTemp(filepath.Join(root, "objects"), ".stage-")
 			if e != nil {
 				source.Close()
 				return e
@@ -319,7 +419,7 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 				stage.Close()
 				return e
 			}
-			if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || n != before.Size() {
+			if !fsys.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || n != before.Size() {
 				stage.Close()
 				return importer.ErrInputChanged
 			}
@@ -329,7 +429,7 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 			entry.Hash = hex.EncodeToString(hash.Sum(nil))
 			entry.Size = n
 			destination := filepath.Join(root, "objects", entry.Hash)
-			if e = os.Rename(stage.Name(), destination); e != nil {
+			if e = fsys.Rename(stage.Name(), destination); e != nil {
 				return e
 			}
 			if e = encoder.Encode(entry); e != nil {
@@ -342,7 +442,7 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 		if e != nil {
 			return e
 		}
-		if !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		if !fsys.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
 			return importer.ErrInputChanged
 		}
 		return nil
@@ -353,13 +453,13 @@ func (s *Store) Capture(ctx context.Context, input string) (transfer.Snapshot, e
 	if e = errors.Join(manifest.Sync(), manifest.Close()); e != nil {
 		return out, e
 	}
-	if e = syncDir(filepath.Join(root, "objects")); e != nil {
+	if e = fsys.SyncDir(filepath.Join(root, "objects")); e != nil {
 		return out, e
 	}
-	if e = syncDir(root); e != nil {
+	if e = fsys.SyncDir(root); e != nil {
 		return out, e
 	}
-	if e = syncDir(filepath.Dir(root)); e != nil {
+	if e = fsys.SyncDir(filepath.Dir(root)); e != nil {
 		return out, e
 	}
 	out.Identity = hex.EncodeToString(digest.Sum(nil))
@@ -381,7 +481,7 @@ func (s *Store) Entries(snapshot transfer.Snapshot, consume func(transfer.Entry)
 	if !validID(snapshot.ID) {
 		return fmt.Errorf("invalid snapshot identity")
 	}
-	f, e := os.OpenFile(filepath.Join(s.Root, "snapshots", snapshot.ID, "entries.jsonl"), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, e := s.fsys().OpenFile(filepath.Join(s.Root, "snapshots", snapshot.ID, "entries.jsonl"), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if e != nil {
 		return e
 	}
@@ -409,7 +509,7 @@ func (s *Store) Open(snapshot transfer.Snapshot, entry transfer.Entry) (io.ReadS
 	if !validID(snapshot.ID) || len(entry.Hash) != 64 || strings.ContainsAny(entry.Hash, "/\\.") {
 		return nil, fmt.Errorf("invalid snapshot object")
 	}
-	f, e := os.OpenFile(filepath.Join(s.Root, "snapshots", snapshot.ID, "objects", entry.Hash), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	f, e := s.fsys().OpenFile(filepath.Join(s.Root, "snapshots", snapshot.ID, "objects", entry.Hash), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if e != nil {
 		return nil, e
 	}
@@ -504,10 +604,10 @@ func (s *Store) FinishPending(ctx context.Context, identity transfer.Identity, i
 	if value.ID != id {
 		return transfer.ErrIntent
 	}
-	if e = os.Remove(filepath.Join(s.Root, "pending", key+".json")); e != nil {
+	if e = s.fsys().Remove(filepath.Join(s.Root, "pending", key+".json")); e != nil {
 		return e
 	}
-	return syncDir(filepath.Join(s.Root, "pending"))
+	return s.fsys().SyncDir(filepath.Join(s.Root, "pending"))
 }
 
 type Pairing struct {
@@ -523,12 +623,12 @@ func (s *Store) Pairing() (Pairing, error) {
 }
 func (s *Store) SavePairing(p Pairing) error { return s.write("pairing.json", p) }
 func (s *Store) ClearPairing() error {
-	e := os.Remove(filepath.Join(s.Root, "pairing.json"))
-	if os.IsNotExist(e) {
+	e := s.fsys().Remove(filepath.Join(s.Root, "pairing.json"))
+	if errors.Is(e, os.ErrNotExist) {
 		return nil
 	}
 	if e != nil {
 		return e
 	}
-	return syncDir(s.Root)
+	return s.fsys().SyncDir(s.Root)
 }

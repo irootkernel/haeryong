@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 )
 
-var _ = It("T00804 management reads reject unknown, duplicate and empty query fields before query dispatch", Label("integration"), func() {
+var _ = It("T00804 management reads reject unknown, duplicate and empty query fields before query dispatch", Label("unit"), func() {
 	h := New(&query.Service{AIEnabled: true, ManagementOverlaysAvailable: true}, nil, nil)
 	for _, disabled := range []*Handler{
 		New(nil, nil, nil),

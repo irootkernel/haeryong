@@ -19,6 +19,11 @@ import (
 
 const authoringPath = "/local/v1/authoring"
 
+type authoringHandler interface {
+	Request(ctx context.Context, token, key, checkout string, req importer.AuthoringRequest) (domain.Response, error)
+	ValidateSelection(ctx context.Context, token string, req importer.AuthoringRequest) error
+}
+
 // InvocationCheckout is populated by the trusted CLI from its own process CWD,
 // never accepted by browser/product generation admission.
 type AuthoringInvocation struct {
@@ -101,15 +106,19 @@ func (h *HTTP) authoring(w http.ResponseWriter, r *http.Request, p service.Profi
 		respond(workflowFailure(domain.ErrInvalidTarget))
 		return
 	}
+	var authz authoringHandler = h.authoringHandler
+	if authz == nil {
+		authz = h.Authoring
+	}
 	var response domain.Response
 	if in.Request.Action == "generate" {
 		if h.AuthoringGenerate == nil {
 			e = domain.ErrFeatureNotReady
-		} else if e = h.Authoring.ValidateSelection(r.Context(), token, in.Request); e == nil {
+		} else if e = authz.ValidateSelection(r.Context(), token, in.Request); e == nil {
 			response, e = h.AuthoringGenerate(r.Context(), token, key, in)
 		}
 	} else {
-		response, e = h.Authoring.Request(r.Context(), token, key, in.InvocationCheckout, in.Request)
+		response, e = authz.Request(r.Context(), token, key, in.InvocationCheckout, in.Request)
 	}
 	if e != nil {
 		response = workflowFailure(e)

@@ -3,10 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 
-	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/application/auth"
@@ -40,7 +38,7 @@ func reviewRecovery(ctx context.Context, opt options, emit func(any) error) erro
 		}
 		credentialPath = filepath.Join(root, "credential.json")
 	}
-	credential, e := client.LoadCredential(credentialPath)
+	credential, e := loadCredentialCtx(ctx, credentialPath)
 	if e != nil {
 		return e
 	}
@@ -67,7 +65,7 @@ func reviewRecovery(ctx context.Context, opt options, emit func(any) error) erro
 	if opt.flags["confirm"] != "true" {
 		return invalid("restore review choices require --confirm")
 	}
-	f, e := os.Open(opt.flags["choices"])
+	f, e := fsFor(ctx).Open(opt.flags["choices"])
 	if e != nil {
 		return e
 	}

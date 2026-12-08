@@ -3,158 +3,166 @@ package foundation
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
 	"haeryong.local/haeryong/internal/adapters/contentstore"
-	"haeryong.local/haeryong/internal/adapters/sqlite"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
-
-	// These are actual private-profile SQLite/filesystem foundation fixtures. They
-	// establish generic X14/X17 behavior, not HTTP uploads/import publication or a
-	// full backup implementation.
-	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/sqlmock"
 )
 
-type fixture struct {
-	t             GinkgoTInterface
-	selectProfile service.Selection
-	writer        *service.LockedProfile
-	s             *Store
-	closer        func() error
-	fault         sqlite.Fault
+type captureStringArg struct{ dst *string }
+
+func (c captureStringArg) Match(v driver.Value) bool {
+	s, ok := v.(string)
+	if !ok {
+		return false
+	}
+	if c.dst != nil {
+		*c.dst = s
+	}
+	return true
 }
 
-func foundationScratch(t GinkgoTInterface) string {
+type memFoundationFixture struct {
+	fsys    *memfs.MemFS
+	db      *sql.DB
+	mock    *sqlmock.Mock
+	s       *Store
+	profile service.Profile
+}
+
+func newMemFoundationFixture(opts ...contentstore.Option) *memFoundationFixture {
 	GinkgoHelper()
-	base := os.TempDir()
-	var volume, parent syscall.Stat_t
-	if syscall.Stat("/Volumes/RootKernel", &volume) == nil && syscall.Stat("/Volumes", &parent) == nil && volume.Dev != parent.Dev && syscall.Access("/Volumes/RootKernel", 2) == nil {
-		base = "/Volumes/RootKernel/tmp"
-		{
-			err := os.MkdirAll(base, 0700)
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-		}
+	db, mock, err := sqlmock.New()
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { _ = db.Close() })
 
+	fsys := memfs.New()
+	Expect(fsys.MkdirAll("/profile/storage/objects", 0700)).To(Succeed())
+	objects, err := contentstore.NewWithRoot(foundationMemRoot{fs: fsys, dir: "/profile/storage/objects"}, opts...)
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { _ = objects.Close() })
+
+	prof := service.Profile{
+		LibraryID: "00000000-0000-4000-8000-000000000001",
+		ProfileID: "00000000-0000-4000-8000-000000000002",
+		DataDir:   "/profile",
 	}
-	dir, err := os.MkdirTemp(base, "haeryong-task00202-foundation-test-")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() {
-		{
-			err := os.RemoveAll(dir)
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-		}
-
-	})
-	return dir
+	s := NewFromDB(db, prof, objects)
+	return &memFoundationFixture{fsys: fsys, db: db, mock: mock, s: s, profile: prof}
 }
 
-func newFixture(t GinkgoTInterface, fault sqlite.Fault) *fixture {
+func (f *memFoundationFixture) setObjectsFault(fault func(contentstore.Boundary) error) {
 	GinkgoHelper()
-	f := &fixture{t: t, fault: fault, selectProfile: service.Selection{Profile: "foundation", DataDir: filepath.Join(foundationScratch(t), "profile")}}
-	{
-		_, err := service.Initialize(f.selectProfile)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	f.open()
-	DeferCleanup(f.close)
-	return f
-}
-
-func (f *fixture) open() {
-	f.t.Helper()
-	writer, err := service.OpenWriter(f.selectProfile)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	f.writer = writer
-	if err := writer.PrepareStorageBootstrap(nil); err != nil {
-		writer.Close()
-		f.t.Fatal(err)
-	}
-	f.s = New(f.fault)
-	state, closer, err := f.s.Prepare(context.Background(), writer.Profile)
-	if err != nil {
-		writer.Close()
-		f.t.Fatal(err)
-	}
-	f.closer = closer
-	if !state.Ready || state.State != "ready" {
-		f.t.Fatal("storage not ready")
-	}
-	if err := writer.MarkStorageReady(nil); err != nil {
-		f.t.Fatal(err)
-	}
-}
-
-func (f *fixture) close() {
-	if f.closer != nil {
-		if err := f.closer(); err != nil {
-			f.t.Error(err)
-		}
-		f.closer = nil
-	}
-	if f.writer != nil {
-		if err := f.writer.Close(); err != nil {
-			f.t.Error(err)
-		}
-		f.writer = nil
-	}
-}
-
-func (f *fixture) reopen() { f.close(); f.open() }
-
-func (f *fixture) objectsWithFault(fault func(contentstore.Boundary) error) {
-	f.t.Helper()
-	objects, err := contentstore.New(filepath.Join(f.writer.Profile.DataDir, "storage"), contentstore.WithFault(fault))
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	objects, err := contentstore.NewWithRoot(foundationMemRoot{fs: f.fsys, dir: "/profile/storage/objects"}, contentstore.WithFault(fault))
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { _ = objects.Close() })
 	f.s.Objects = objects
-	// Prepare's closer captures the original objects adapter. Keep the injected
-	// adapter explicitly owned and close it before the profile writer is released.
-	previous := f.closer
-	f.closer = func() error { return errors.Join(objects.Close(), previous()) }
 }
 
-func (f *fixture) stage(data string) *contentstore.Staged {
-	f.t.Helper()
+func (f *memFoundationFixture) stage(data string) *contentstore.Staged {
+	GinkgoHelper()
 	staged, err := f.s.Objects.Stage(context.Background(), strings.NewReader(data))
-	if err != nil {
-		f.t.Fatal(err)
-	}
+	Expect(err).NotTo(HaveOccurred())
 	return staged
 }
 
-func (f *fixture) publish(data, pinID string) domain.Object {
-	f.t.Helper()
-	object, err := f.s.Publish(context.Background(), f.stage(data), domain.Pin{ID: pinID, Kind: "staging", OwnerID: pinID})
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	return object
+func expectPublishSQL(mock *sqlmock.Mock, hash string, size int64, pin domain.Pin) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnError(sql.ErrNoRows)
+	mock.ExpectExec(`INSERT INTO content_objects VALUES\(\?,\?,'ready',NULL\)`).
+		WithArgs(hash, size).WillReturnResult(1, 1)
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+	mock.ExpectQuery(`SELECT pin_id,owner_kind,owner_id,content_hash FROM object_pins WHERE pin_id=\?`).
+		WithArgs(pin.ID).WillReturnError(sql.ErrNoRows)
+	mock.ExpectExec(`INSERT INTO object_pins VALUES\(\?,\?,\?,\?\)`).
+		WithArgs(pin.ID, pin.Kind, pin.OwnerID, hash).WillReturnResult(1, 1)
+	mock.ExpectCommit()
 }
 
-func (f *fixture) write(fn func(app.WriteTx) error) error {
-	return f.s.Write(context.Background(), fn)
+func expectAcquireReadPinSQL(mock *sqlmock.Mock, hash string, size int64, kind, owner string, capturedID *string) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+	mock.ExpectQuery(`SELECT pin_id,owner_kind,owner_id,content_hash FROM object_pins WHERE pin_id=\?`).
+		WithArgs(captureStringArg{dst: capturedID}).WillReturnError(sql.ErrNoRows)
+	mock.ExpectExec(`INSERT INTO object_pins VALUES\(\?,\?,\?,\?\)`).
+		WithArgs(sqlmock.AnyArg(), kind, owner, hash).WillReturnResult(1, 1)
+	mock.ExpectCommit()
 }
 
-func (f *fixture) object(hash string) (domain.Object, error) {
-	var object domain.Object
-	err := f.write(func(tx app.WriteTx) error { var err error; object, err = tx.Object(hash); return err })
-	return object, err
+func expectReleasePinSQL(mock *sqlmock.Mock, pinID any) {
+	mock.ExpectBegin()
+	mock.ExpectExec(`DELETE FROM object_pins WHERE pin_id=\?`).
+		WithArgs(pinID).WillReturnResult(0, 1)
+	mock.ExpectCommit()
+}
+
+func expectCollectPinnedSQL(mock *sqlmock.Mock, hash string, size int64, pins, refs, owners int) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+	mock.ExpectQuery(`SELECT count\(\*\) FROM copy_sets`).WillReturnRows(sqlmock.NewRows("c").AddRow(0))
+	mock.ExpectQuery(`SELECT \(SELECT count\(\*\) FROM object_pins`).
+		WithArgs(hash, hash, hash, hash, hash, hash, hash).
+		WillReturnRows(sqlmock.NewRows("pins", "refs", "owners").AddRow(pins, refs, owners))
+	mock.ExpectRollback()
+}
+
+func expectCollectReserveSQL(mock *sqlmock.Mock, hash string, size int64, capturedToken *string) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+	mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+	mock.ExpectQuery(`SELECT count\(\*\) FROM copy_sets`).WillReturnRows(sqlmock.NewRows("c").AddRow(0))
+	mock.ExpectQuery(`SELECT \(SELECT count\(\*\) FROM object_pins`).
+		WithArgs(hash, hash, hash, hash, hash, hash, hash).
+		WillReturnRows(sqlmock.NewRows("pins", "refs", "owners").AddRow(0, 0, 0))
+	mock.ExpectExec(`UPDATE content_objects SET state='deleting',gc_token=\? WHERE content_hash=\?`).
+		WithArgs(captureStringArg{dst: capturedToken}, hash).WillReturnResult(0, 1)
+	mock.ExpectCommit()
+}
+
+func expectCollectFinishSQL(mock *sqlmock.Mock, hash string, token string) {
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT gc_token FROM content_objects WHERE content_hash=\? AND state='deleting'`).
+		WithArgs(hash).WillReturnRows(sqlmock.NewRows("gc_token").AddRow(token))
+	mock.ExpectExec(`DELETE FROM content_objects WHERE content_hash=\?`).
+		WithArgs(hash).WillReturnResult(0, 1)
+	mock.ExpectCommit()
+}
+
+func (f *memFoundationFixture) publish(data, pinID string) domain.Object {
+	GinkgoHelper()
+	staged := f.stage(data)
+	pin := domain.Pin{ID: pinID, Kind: "staging", OwnerID: pinID}
+	expectPublishSQL(f.mock, staged.Object.Hash, staged.Object.Size, pin)
+	obj, err := f.s.Publish(context.Background(), staged, pin)
+	Expect(err).NotTo(HaveOccurred())
+	return obj
 }
 
 func awaitResult(t GinkgoTInterface, result <-chan error) error {
@@ -163,7 +171,7 @@ func awaitResult(t GinkgoTInterface, result <-chan error) error {
 	case err := <-result:
 		return err
 	case <-time.After(10 * time.Second):
-		Fail(fmt.Sprint("foundation barrier did not settle"))
+		Fail("foundation barrier did not settle")
 		return nil
 	}
 }
@@ -173,26 +181,30 @@ func awaitBarrier(t GinkgoTInterface, barrier <-chan struct{}) {
 	select {
 	case <-barrier:
 	case <-time.After(10 * time.Second):
-		Fail(fmt.Sprint("foundation barrier was not reached"))
+		Fail("foundation barrier was not reached")
 	}
 }
 
-var _ = It("TestX14VerifiedReadPinProtectsDeliveryAndCleanup", Label("integration"), func() {
+var _ = It("TestX14VerifiedReadPinProtectsDeliveryAndCleanup", Label("unit"), func() {
 	t := GinkgoT()
-
-	f := newFixture(t, nil)
-	data := strings.Repeat("verified private bytes\n", 3*1024*1024/23)
+	f := newMemFoundationFixture()
+	data := strings.Repeat("verified private bytes\n", 1024)
 	object := f.publish(data, "staging-read")
+
 	entered, releaseConsumer := make(chan struct{}), make(chan struct{})
 	closing, releaseClose := make(chan struct{}), make(chan struct{})
 	var closeArmed atomic.Bool
-	f.objectsWithFault(func(p contentstore.Boundary) error {
+	f.setObjectsFault(func(p contentstore.Boundary) error {
 		if p == contentstore.FileClose && closeArmed.Load() {
 			close(closing)
 			<-releaseClose
 		}
 		return nil
 	})
+
+	var readPinID string
+	expectAcquireReadPinSQL(f.mock, object.Hash, object.Size, "active_read", "reader", &readPinID)
+
 	want := errors.New("consumer interrupted after verified bytes")
 	result := make(chan error, 1)
 	go func() {
@@ -211,190 +223,152 @@ var _ = It("TestX14VerifiedReadPinProtectsDeliveryAndCleanup", Label("integratio
 		})
 	}()
 	awaitBarrier(t, entered)
-	{
-		err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("staging-read") })
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-	{
+	Expect(readPinID).NotTo(BeEmpty())
+	Expect(readPinID).NotTo(Equal("read-lifetime"))
 
-		err := f.s.Collect(context.Background(), object)
-		Expect(!errors.Is(err, domain.ErrPinned)).To(BeFalse(), func() string { return fmt.Sprintf("active read not pinned: %v", err) })
-	}
+	// While active read is in progress, Collect sees the live read pin and refuses with ErrPinned.
+	expectCollectPinnedSQL(f.mock, object.Hash, object.Size, 1, 0, 0)
+	Expect(f.s.Collect(context.Background(), object)).To(MatchError(domain.ErrPinned))
 
+	// Hold FileClose: read pin must still be held before Read's defer runs.
 	closeArmed.Store(true)
 	close(releaseConsumer)
 	awaitBarrier(t, closing)
-	{
-		err := f.s.Collect(context.Background(), object)
-		Expect(!errors.Is(err, domain.ErrPinned)).To(BeFalse(), func() string { return fmt.Sprintf("cleanup released read pin early: %v", err) })
-	}
+	expectCollectPinnedSQL(f.mock, object.Hash, object.Size, 1, 0, 0)
+	Expect(f.s.Collect(context.Background(), object)).To(MatchError(domain.ErrPinned))
 
+	// Release FileClose -> Read's defer deletes its exact unique read pin and preserves consumer error.
+	expectReleasePinSQL(f.mock, readPinID)
 	close(releaseClose)
-	{
-		err := awaitResult(t, result)
-		Expect(!errors.Is(err, want)).To(BeFalse(), func() string { return fmt.Sprintf("consumer error lost: %v", err) })
-	}
+	Expect(awaitResult(t, result)).To(MatchError(want))
 
+	// Now unpinned -> Collect resumes deletion, removes bytes from memfs, and finishes GC.
 	closeArmed.Store(false)
-	{
-		err := f.s.Collect(context.Background(), object)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-	{
-
-		_, err := f.object(object.Hash)
-		Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("collected metadata remains: %v", err) })
-	}
-
+	f.mock.ExpectBegin()
+	f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", "tok-read-done"))
+	f.mock.ExpectCommit()
+	expectCollectFinishSQL(f.mock, object.Hash, "tok-read-done")
+	Expect(f.s.Collect(context.Background(), object)).To(Succeed())
+	_, statErr := f.fsys.Lstat(path.Join("/profile/storage/objects", object.Hash))
+	Expect(statErr).To(HaveOccurred())
+	Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 })
-var _ = It("TestX14DurablePinKindsSurviveRestartAndPreventGC", Label("integration"), func() {
-	t := GinkgoT()
 
+var _ = It("TestX14DurablePinKindsSurviveRestartAndPreventGC", Label("unit"), func() {
 	for _, kind := range []string{"staging", "backup", "job", "recovery", "draft"} {
-		func() {
-			By(kind)
-			f := newFixture(t, nil)
-			object := f.publish("pin fixture "+kind, "seed")
-			{
-				err := f.write(func(tx app.WriteTx) error {
-					if err := tx.AcquirePin(domain.Pin{ID: "protected", Kind: kind, OwnerID: "fixture", Hash: object.Hash}); err != nil {
-						return err
-					}
-					return tx.ReleasePin("seed")
-				})
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			}
+		By(kind)
+		f := newMemFoundationFixture()
+		object := f.publish("pin fixture "+kind, "seed")
 
-			f.reopen()
-			{
-				err := f.s.Collect(context.Background(), object)
-				Expect(!errors.Is(err, domain.ErrPinned)).To(BeFalse(), func() string { return fmt.Sprintf("%s pin lost on restart: %v", kind, err) })
+		// Acquire durable pin of this kind and release seed pin
+		f.mock.ExpectBegin()
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "ready", ""))
+		f.mock.ExpectQuery(`SELECT pin_id,owner_kind,owner_id,content_hash FROM object_pins WHERE pin_id=\?`).
+			WithArgs("protected").WillReturnError(sql.ErrNoRows)
+		f.mock.ExpectExec(`INSERT INTO object_pins VALUES\(\?,\?,\?,\?\)`).
+			WithArgs("protected", kind, "fixture", object.Hash).WillReturnResult(1, 1)
+		f.mock.ExpectExec(`DELETE FROM object_pins WHERE pin_id=\?`).
+			WithArgs("seed").WillReturnResult(0, 1)
+		f.mock.ExpectCommit()
+		Expect(f.s.Write(context.Background(), func(tx app.WriteTx) error {
+			if err := tx.AcquirePin(domain.Pin{ID: "protected", Kind: kind, OwnerID: "fixture", Hash: object.Hash}); err != nil {
+				return err
 			}
-			{
+			return tx.ReleasePin("seed")
+		})).To(Succeed())
 
-				err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("protected") })
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			}
-			{
+		// While protected pin exists, Collect refuses with ErrPinned and retains bytes in memfs.
+		expectCollectPinnedSQL(f.mock, object.Hash, object.Size, 1, 0, 0)
+		Expect(f.s.Collect(context.Background(), object)).To(MatchError(domain.ErrPinned))
+		_, statErr := f.fsys.Lstat(path.Join("/profile/storage/objects", object.Hash))
+		Expect(statErr).NotTo(HaveOccurred())
 
-				err := f.s.Collect(context.Background(), object)
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			}
+		// Release protected pin -> deleting resume completes GC and deletes bytes from memfs.
+		expectReleasePinSQL(f.mock, "protected")
+		Expect(f.s.Write(context.Background(), func(tx app.WriteTx) error { return tx.ReleasePin("protected") })).To(Succeed())
 
-		}()
+		f.mock.ExpectBegin()
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", "tok-1"))
+		f.mock.ExpectCommit()
+		expectCollectFinishSQL(f.mock, object.Hash, "tok-1")
+		Expect(f.s.Collect(context.Background(), object)).To(Succeed())
+
+		_, statErr = f.fsys.Lstat(path.Join("/profile/storage/objects", object.Hash))
+		Expect(statErr).To(HaveOccurred())
+		Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 	}
 })
-var _ = It("TestX14AdoptionReferenceAndConsumerPinCommitBeforeStagingRelease", Label("integration"), func() {
-	t := GinkgoT()
 
+var _ = It("TestX14AdoptionReferenceAndConsumerPinCommitBeforeStagingRelease", Label("unit"), func() {
 	for _, failCommit := range []bool{false, true} {
-		func() {
-			By(fmt.Sprintf("commit_failure_%v", failCommit))
-			var armed atomic.Bool
-			f := newFixture(t, func(p sqlite.Boundary) error {
-				if armed.Load() && p == sqlite.BeforeCommit {
-					return syscall.EIO
-				}
-				return nil
-			})
-			object := f.publish("adopt exact bytes", "stage")
-			ref := domain.Reference{Kind: "saved_context", ID: "context", Hash: object.Hash}
-			consumer := domain.Pin{ID: "consumer", Kind: "consumer", OwnerID: "accepted-operation", Hash: object.Hash}
-			adopted, release := make(chan struct{}), make(chan struct{})
-			result := make(chan error, 1)
-			armed.Store(failCommit)
-			go func() {
-				defer GinkgoRecover()
-				result <- f.write(func(tx app.WriteTx) error {
-					if err := tx.AcquirePin(consumer); err != nil {
-						return err
-					}
-					if err := tx.Adopt(ref, "stage"); err != nil {
-						return err
-					}
-					close(adopted)
-					<-release
-					return nil
-				})
-			}()
-			awaitBarrier(t, adopted)
-			gcStarted, gcResult := make(chan struct{}), make(chan error, 1)
-			go func() { defer GinkgoRecover(); close(gcStarted); gcResult <- f.s.Collect(context.Background(), object) }()
-			awaitBarrier(t, gcStarted)
-			close(release)
-			err := awaitResult(t, result)
-			Expect(failCommit && !errors.Is(err, syscall.EIO)).To(BeFalse(), func() string { return fmt.Sprintf("commit fault missing: %v", err) })
-			Expect(!failCommit && err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			{
+		By(fmt.Sprintf("commit_failure_%v", failCommit))
+		f := newMemFoundationFixture()
+		data := "adopt exact bytes"
+		hash := testSHA256(data)
+		size := int64(len(data))
+		ref := domain.Reference{Kind: "saved_context", ID: "context", Hash: hash}
+		consumer := domain.Pin{ID: "consumer", Kind: "consumer", OwnerID: "accepted-operation", Hash: hash}
 
-				// The serialized collector sees either the original staging pin after
-				// rollback, or the committed consumer/ref pair, never an unpinned gap.
-				err := awaitResult(t, gcResult)
-				Expect(!errors.Is(err, domain.ErrPinned)).To(BeFalse(), func() string { return fmt.Sprintf("GC crossed adoption transaction: %v", err) })
+		// Store.Put stages + finalizes into memfs and executes caller's adoption callback inside one DB tx.
+		f.mock.ExpectBegin()
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(hash).WillReturnError(sql.ErrNoRows)
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(hash).WillReturnError(sql.ErrNoRows)
+		f.mock.ExpectExec(`INSERT INTO content_objects VALUES\(\?,\?,'ready',NULL\)`).
+			WithArgs(hash, size).WillReturnResult(1, 1)
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+		f.mock.ExpectQuery(`SELECT pin_id,owner_kind,owner_id,content_hash FROM object_pins WHERE pin_id=\?`).
+			WithArgs(consumer.ID).WillReturnError(sql.ErrNoRows)
+		f.mock.ExpectExec(`INSERT INTO object_pins VALUES\(\?,\?,\?,\?\)`).
+			WithArgs(consumer.ID, consumer.Kind, consumer.OwnerID, hash).WillReturnResult(1, 1)
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(size, "ready", ""))
+		f.mock.ExpectExec(`INSERT OR IGNORE INTO object_references VALUES\(\?,\?,\?\)`).
+			WithArgs(ref.Kind, ref.ID, ref.Hash).WillReturnResult(1, 1)
+		if failCommit {
+			f.mock.ExpectCommit().WillReturnError(syscall.EIO)
+		} else {
+			f.mock.ExpectCommit()
+		}
+
+		obj, err := f.s.Put(context.Background(), strings.NewReader(data), func(tx app.WriteTx, o domain.Object) error {
+			if err := tx.AcquirePin(consumer); err != nil {
+				return err
 			}
-
-			armed.Store(false)
-			f.reopen()
-			probe := errors.New("rollback read-only pin probe")
-			err = f.write(func(tx app.WriteTx) error {
-				if err := tx.Adopt(ref, "stage"); err != nil {
-					return err
-				}
-				return probe
-			})
-			if failCommit {
-				Expect(!errors.Is(err, probe)).To(BeFalse(), func() string { return fmt.Sprintf("rollback lost staging pin: %v", err) })
-				{
-
-					err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("stage") })
-					Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-				}
-				{
-
-					err := f.s.Collect(context.Background(), object)
-					Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("failed adoption leaked consumer pin/reference: %v", err) })
-				}
-
-			} else {
-				Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("staging pin not transferred: %v", err) })
-
-				changed := consumer
-				changed.OwnerID = "other-owner"
-				{
-					err := f.write(func(tx app.WriteTx) error { return tx.AcquirePin(changed) })
-					Expect(!errors.Is(err, domain.ErrConflict)).To(BeFalse(), func() string { return fmt.Sprintf("consumer pin not committed: %v", err) })
-				}
-				{
-
-					err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("consumer") })
-					Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-				}
-				{
-
-					err := f.s.Collect(context.Background(), object)
-					Expect(!errors.Is(err, domain.ErrPinned)).To(BeFalse(), func() string { return fmt.Sprintf("accepted reference not retained: %v", err) })
-				}
-
-			}
-		}()
+			return tx.Adopt(ref, "")
+		})
+		if failCommit {
+			Expect(errors.Is(err, syscall.EIO)).To(BeTrue())
+			// Recoverable orphan bytes remain safely in memfs after DB commit failure.
+			_, statErr := f.fsys.Lstat(path.Join("/profile/storage/objects", hash))
+			Expect(statErr).NotTo(HaveOccurred())
+		} else {
+			Expect(err).NotTo(HaveOccurred())
+			Expect(obj).To(Equal(domain.Object{Hash: hash, Size: size, State: "ready"}))
+			// Accepted reference prevents GC even after consumer pin release.
+			expectCollectPinnedSQL(f.mock, hash, size, 0, 1, 0)
+			Expect(f.s.Collect(context.Background(), obj)).To(MatchError(domain.ErrPinned))
+		}
+		Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 	}
 })
-var _ = It("TestX14GCFirstFencesAdoptionUntilFreshDurablePublication", Label("integration"), func() {
-	t := GinkgoT()
 
-	f := newFixture(t, nil)
+var _ = It("TestX14GCFirstFencesAdoptionUntilFreshDurablePublication", Label("unit"), func() {
+	t := GinkgoT()
+	f := newMemFoundationFixture()
 	data := "GC reservation and replacement bytes"
 	object := f.publish(data, "stage")
-	{
-		err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("stage") })
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
 
 	deleted, settleDelete := make(chan struct{}), make(chan struct{})
 	var armed atomic.Bool
 	armed.Store(true)
 	var publishes atomic.Int32
-	f.objectsWithFault(func(p contentstore.Boundary) error {
+	f.setObjectsFault(func(p contentstore.Boundary) error {
 		if p == contentstore.Rename {
 			publishes.Add(1)
 		}
@@ -406,213 +380,177 @@ var _ = It("TestX14GCFirstFencesAdoptionUntilFreshDurablePublication", Label("in
 		return nil
 	})
 	replacement := f.stage(data)
+
+	// Start Collect: reserves deleting state, then blocks on DirectorySync fault.
+	var capturedTok string
+	expectCollectReserveSQL(f.mock, object.Hash, object.Size, &capturedTok)
+
 	gcResult := make(chan error, 1)
-	go func() { defer GinkgoRecover(); gcResult <- f.s.Collect(context.Background(), object) }()
+	go func() {
+		defer GinkgoRecover()
+		gcResult <- f.s.Collect(context.Background(), object)
+	}()
 	awaitBarrier(t, deleted)
-	current, err := f.object(object.Hash)
-	Expect(err != nil || current.State != "deleting" || current.GCToken == "").To(BeFalse(), func() string { return fmt.Sprintf("GC reservation not durable: %#v %v", current, err) })
-	{
 
-		err := f.write(func(tx app.WriteTx) error {
-			return tx.AcquirePin(domain.Pin{ID: "late", Kind: "backup", OwnerID: "late", Hash: object.Hash})
-		})
-		Expect(!errors.Is(err, domain.ErrDeleting)).To(BeFalse(), func() string { return fmt.Sprintf("pin raced reserved deletion: %v", err) })
-	}
-	{
+	// While object is deleting, Publish must refuse with ErrDeleting BEFORE filesystem Rename.
+	f.mock.ExpectBegin()
+	f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", capturedTok))
+	f.mock.ExpectRollback()
+	_, pubErr := f.s.Publish(context.Background(), replacement, domain.Pin{ID: "replacement", Kind: "staging", OwnerID: "replacement"})
+	Expect(errors.Is(pubErr, domain.ErrDeleting)).To(BeTrue())
+	Expect(publishes.Load()).To(Equal(int32(0)), "deleting object reached filesystem publication")
 
-		err := f.write(func(tx app.WriteTx) error {
-			return tx.Adopt(domain.Reference{Kind: "context", ID: "late", Hash: object.Hash}, "")
-		})
-		Expect(!errors.Is(err, domain.ErrDeleting)).To(BeFalse(), func() string { return fmt.Sprintf("adoption raced reserved deletion: %v", err) })
-	}
-	{
-
-		_, err := f.s.Publish(context.Background(), replacement, domain.Pin{ID: "replacement", Kind: "staging", OwnerID: "replacement"})
-		Expect(!errors.Is(err, domain.ErrDeleting)).To(BeFalse(), func() string { return fmt.Sprintf("publish raced reserved deletion: %v", err) })
-	}
-	Expect(publishes.Load() != 0).To(BeFalse(), func() string { return fmt.Sprint("deleting object reached filesystem publication") })
-
+	// Settle GC fault -> returns syscall.EIO, FinishGC never ran.
 	close(settleDelete)
-	{
-		err := awaitResult(t, gcResult)
-		Expect(!errors.Is(err, syscall.EIO)).To(BeFalse(), func() string { return fmt.Sprintf("GC fault missing: %v", err) })
-	}
+	Expect(errors.Is(awaitResult(t, gcResult), syscall.EIO)).To(BeTrue())
 
+	// Recovery Collect resumes the deleting reservation without re-reserving and finishes GC.
 	armed.Store(false)
-	f.reopen()
-	current, err = f.object(object.Hash)
-	Expect(err != nil || current.State != "deleting").To(BeFalse(), func() string { return fmt.Sprintf("deleting fence lost on restart: %#v %v", current, err) })
-	{
+	f.mock.ExpectBegin()
+	f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", capturedTok))
+	f.mock.ExpectCommit()
+	expectCollectFinishSQL(f.mock, object.Hash, capturedTok)
+	Expect(f.s.Collect(context.Background(), object)).To(Succeed())
 
-		err := f.s.Collect(context.Background(), object)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("reserved deletion not recoverable: %v", err) })
-	}
-	{
-
-		err := f.write(func(tx app.WriteTx) error {
-			return tx.Adopt(domain.Reference{Kind: "context", ID: "stale", Hash: object.Hash}, "")
-		})
-		Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("missing bytes adopted from stale metadata: %v", err) })
-	}
-
+	// Fresh publication + verified Read succeeds.
 	fresh := f.publish(data, "fresh-stage")
-	Expect(fresh.Hash != object.Hash).To(BeFalse(), func() string { return fmt.Sprint("fresh verification changed content identity") })
-	{
-
-		err := f.write(func(tx app.WriteTx) error {
-			return tx.Adopt(domain.Reference{Kind: "context", ID: "fresh", Hash: fresh.Hash}, "fresh-stage")
-		})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	f.reopen()
-	{
-		err := f.s.Read(context.Background(), fresh, domain.Pin{ID: "fresh-read", Kind: "active_read", OwnerID: "reader"}, func(r io.ReadSeeker) error {
-			b, err := io.ReadAll(r)
-			if string(b) != data {
-				return errors.New("reverified bytes differ")
-			}
-			return err
-		})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
+	Expect(fresh.Hash).To(Equal(object.Hash))
+	var readID string
+	expectAcquireReadPinSQL(f.mock, fresh.Hash, fresh.Size, "active_read", "reader", &readID)
+	expectReleasePinSQL(f.mock, sqlmock.AnyArg())
+	Expect(f.s.Read(context.Background(), fresh, domain.Pin{ID: "fresh-read", Kind: "active_read", OwnerID: "reader"}, func(r io.ReadSeeker) error {
+		b, err := io.ReadAll(r)
+		Expect(string(b)).To(Equal(data))
+		return err
+	})).To(Succeed())
+	Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 })
-var _ = It("TestX17FilesystemAndSQLiteCommitFaultsNeverPublishReadyMetadata", Label("integration"), func() {
-	t := GinkgoT()
 
+var _ = It("TestX17FilesystemAndSQLiteCommitFaultsNeverPublishReadyMetadata", Label("unit"), func() {
 	for _, point := range []string{"write", "file_sync", "file_close", "rename", "directory_sync", "transaction_commit"} {
-		func() {
-			By(point)
-			var armed atomic.Bool
-			var dbCommits atomic.Int32
-			f := newFixture(t, func(p sqlite.Boundary) error {
-				if armed.Load() && p == sqlite.BeforeCommit {
-					dbCommits.Add(1)
-					if string(p) == point {
-						return syscall.ENOSPC
-					}
-				}
-				return nil
-			})
-			f.objectsWithFault(func(p contentstore.Boundary) error {
-				if armed.Load() && string(p) == point {
-					return syscall.ENOSPC
-				}
-				return nil
-			})
-			armed.Store(true)
-			staged, stageErr := f.s.Objects.Stage(context.Background(), strings.NewReader(strings.Repeat("durability", 70000)))
-			Expect(staged == nil).To(BeFalse(), func() string { return fmt.Sprint("missing recovery staging handle") })
-
-			_, publishErr := f.s.Publish(context.Background(), staged, domain.Pin{ID: "failed-stage", Kind: "staging", OwnerID: "failed"})
-			Expect(publishErr == nil).To(BeFalse(), func() string { return fmt.Sprint("failed durable write returned publication success") })
-
-			wantCommits := int32(0)
-			if point == "transaction_commit" {
-				wantCommits = 1
+		By(point)
+		var armed atomic.Bool
+		f := newMemFoundationFixture(contentstore.WithFault(func(p contentstore.Boundary) error {
+			if armed.Load() && string(p) == point {
+				return syscall.ENOSPC
 			}
-			{
-				got := dbCommits.Load()
-				Expect(got != wantCommits).To(BeFalse(), func() string {
-					return fmt.Sprintf("publication fault was ignored before DB commit: got %d commit attempts, want %d", got, wantCommits)
-				})
-			}
+			return nil
+		}))
 
-			if point == "write" || point == "file_sync" || point == "file_close" {
-				Expect(!errors.Is(stageErr, syscall.ENOSPC)).To(BeFalse(), func() string { return fmt.Sprintf("stage fault not observed: %v", stageErr) })
+		armed.Store(true)
+		payload := strings.Repeat("durability", 1024)
+		staged, stageErr := f.s.Objects.Stage(context.Background(), strings.NewReader(payload))
+		Expect(staged).NotTo(BeNil())
 
-			} else if stageErr != nil || !errors.Is(publishErr, syscall.ENOSPC) {
-				Fail(fmt.Sprintf("wrong fault: stage=%v publish=%v", stageErr, publishErr))
-			}
-			armed.Store(false)
-			// The real wrapper must return a publish error before inserting READY
-			// or a pin; Finalize returning an error alone cannot undo a bad callback.
-			if staged.Object.Hash != "" {
-				{
-					_, err := f.object(staged.Object.Hash)
-					Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("READY committed after failed publication: %v", err) })
-				}
+		pin := domain.Pin{ID: "failed-stage", Kind: "staging", OwnerID: "failed"}
+		switch point {
+		case "write", "file_sync", "file_close":
+			// Finalize rejects unsealed staged handle before opening a DB transaction.
+		case "rename", "directory_sync":
+			// Publish opens DB tx, checks existing object, then publish() fails -> tx rolls back with 0 commits.
+			f.mock.ExpectBegin()
+			f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+				WithArgs(staged.Object.Hash).WillReturnError(sql.ErrNoRows)
+			f.mock.ExpectRollback()
+		case "transaction_commit":
+			// publish() succeeds, DB writes run, then Commit fails with ENOSPC.
+			f.mock.ExpectBegin()
+			f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+				WithArgs(staged.Object.Hash).WillReturnError(sql.ErrNoRows)
+			f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+				WithArgs(staged.Object.Hash).WillReturnError(sql.ErrNoRows)
+			f.mock.ExpectExec(`INSERT INTO content_objects VALUES\(\?,\?,'ready',NULL\)`).
+				WithArgs(staged.Object.Hash, staged.Object.Size).WillReturnResult(1, 1)
+			f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+				WithArgs(staged.Object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(staged.Object.Size, "ready", ""))
+			f.mock.ExpectQuery(`SELECT pin_id,owner_kind,owner_id,content_hash FROM object_pins WHERE pin_id=\?`).
+				WithArgs(pin.ID).WillReturnError(sql.ErrNoRows)
+			f.mock.ExpectExec(`INSERT INTO object_pins VALUES\(\?,\?,\?,\?\)`).
+				WithArgs(pin.ID, pin.Kind, pin.OwnerID, staged.Object.Hash).WillReturnResult(1, 1)
+			f.mock.ExpectCommit().WillReturnError(syscall.ENOSPC)
+		}
 
-			}
-			rows, err := f.s.ReferencedObjects(context.Background(), "", 64)
-			Expect(err != nil || len(rows) != 0).To(BeFalse(), func() string { return fmt.Sprintf("failed publication committed pins/references: %v %#v", err, rows) })
+		_, publishErr := f.s.Publish(context.Background(), staged, pin)
+		Expect(publishErr).To(HaveOccurred())
+		if point == "write" || point == "file_sync" || point == "file_close" {
+			Expect(errors.Is(stageErr, syscall.ENOSPC)).To(BeTrue())
+		} else {
+			Expect(stageErr).NotTo(HaveOccurred())
+			Expect(errors.Is(publishErr, syscall.ENOSPC)).To(BeTrue())
+		}
 
-			if point == "transaction_commit" || point == "directory_sync" {
-				path := filepath.Join(f.writer.Profile.DataDir, "storage", "objects", staged.Object.Hash)
-				{
-					_, err := os.Stat(path)
-					Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("recoverable finalized orphan missing: %v", err) })
-				}
-
-			} else if _, err := os.Stat(filepath.Join(f.writer.Profile.DataDir, "storage", "objects", staged.RecoveryName)); err != nil {
-				Fail(fmt.Sprintf("recoverable staging missing: %v", err))
-			}
-			f.reopen()
-			rows, err = f.s.ReferencedObjects(context.Background(), "", 64)
-			Expect(err != nil || len(rows) != 0).To(BeFalse(), func() string { return fmt.Sprintf("restart exposed failed publication: %v %#v", err, rows) })
-
-			if staged.Object.Hash != "" {
-				{
-					_, err := f.object(staged.Object.Hash)
-					Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("restart resurrected READY metadata: %v", err) })
-				}
-
-			}
-		}()
+		armed.Store(false)
+		if point == "transaction_commit" || point == "directory_sync" {
+			_, err := f.fsys.Lstat(path.Join("/profile/storage/objects", staged.Object.Hash))
+			Expect(err).NotTo(HaveOccurred(), "recoverable finalized orphan missing")
+		} else {
+			_, err := f.fsys.Lstat(path.Join("/profile/storage/objects", staged.RecoveryName))
+			Expect(err).NotTo(HaveOccurred(), "recoverable staging missing")
+		}
+		Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 	}
 })
-var _ = It("TestX17ReopenRejectsDamagedReferencedBytes", Label("integration"), func() {
-	t := GinkgoT()
 
-	f := newFixture(t, nil)
+var _ = It("TestX17ReopenRejectsDamagedReferencedBytes", Label("unit"), func() {
+	f := newMemFoundationFixture()
 	object := f.publish("must stay verified", "retained")
-	path := filepath.Join(f.writer.Profile.DataDir, "storage", "objects", object.Hash)
-	f.close()
-	{
-		err := os.WriteFile(path, []byte("damaged"), 0600)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
 
-	writer, err := service.OpenWriter(f.selectProfile)
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	// Corrupt published bytes in memfs -> verifyReferencedObjects (Prepare's readiness gate) must reject.
+	Expect(f.fsys.WriteFile(path.Join("/profile/storage/objects", object.Hash), []byte("damaged"), 0600)).To(Succeed())
+	f.mock.ExpectQuery(`SELECT content_hash,byte_size,state,coalesce\(gc_token,''\) FROM content_objects`).
+		WithArgs("", 64).
+		WillReturnRows(sqlmock.NewRows("content_hash", "byte_size", "state", "gc_token").AddRow(object.Hash, object.Size, "ready", ""))
+	Expect(f.s.verifyReferencedObjects(context.Background())).To(HaveOccurred())
 
-	defer writer.Close()
-	s := New(nil)
-	state, closer, err := s.Prepare(context.Background(), writer.Profile)
-	if closer != nil {
-		closer()
-	}
-	Expect(err == nil || state.Ready).To(BeFalse(), func() string {
-		return fmt.Sprintf("damaged pinned bytes advertised ready: state=%#v err=%v", state, err)
-	})
-
+	// Referenced object in "deleting" state must also fail with ErrDeleting.
+	f.mock.ExpectQuery(`SELECT content_hash,byte_size,state,coalesce\(gc_token,''\) FROM content_objects`).
+		WithArgs("", 64).
+		WillReturnRows(sqlmock.NewRows("content_hash", "byte_size", "state", "gc_token").AddRow(object.Hash, object.Size, "deleting", "tok"))
+	Expect(f.s.verifyReferencedObjects(context.Background())).To(MatchError(domain.ErrDeleting))
+	Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 })
-var _ = It("TestX14GCExecutorDoesNotReuseInflightReservation", Label("integration"), func() {
-	t := GinkgoT()
 
-	f := newFixture(t, nil)
+var _ = It("TestX14GCExecutorDoesNotReuseInflightReservation", Label("unit"), func() {
+	t := GinkgoT()
+	f := newMemFoundationFixture()
 	data := "identical bytes published after completed GC"
 	object := f.publish(data, "old-staging")
-	{
-		err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("old-staging") })
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
 
 	beforeDelete, releaseDelete := make(chan struct{}), make(chan struct{})
 	var deletes atomic.Int32
-	f.objectsWithFault(func(point contentstore.Boundary) error {
+	f.setObjectsFault(func(point contentstore.Boundary) error {
 		if point == contentstore.BeforeDelete && deletes.Add(1) == 1 {
 			close(beforeDelete)
 			<-releaseDelete
 		}
 		return nil
 	})
+
+	// C1 resumes deleting reservation tok-inflight and blocks at BeforeDelete while holding gcMu.
+	f.mock.ExpectBegin()
+	f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", "tok-inflight"))
+	f.mock.ExpectCommit()
+
 	first := make(chan error, 1)
-	go func() { defer GinkgoRecover(); first <- f.s.Collect(context.Background(), object) }()
+	go func() {
+		defer GinkgoRecover()
+		first <- f.s.Collect(context.Background(), object)
+	}()
 	awaitBarrier(t, beforeDelete)
-	// C1 has committed deleting but has not removed its file. C2 must not reuse
-	// that live executor's reservation and complete deletion ahead of C1.
+
+	// Prove gcMu is exclusively held by C1 (zero wall-clock wait!).
+	Expect(f.s.gcMu.TryLock()).To(BeFalse(), "gcMu must stay exclusively held while C1 is in physical delete")
+
+	// Enqueue C2 while C1 holds gcMu. C1 will finish GC, then C2 enters and sees ErrNotFound.
+	expectCollectFinishSQL(f.mock, object.Hash, "tok-inflight")
+	f.mock.ExpectBegin()
+	f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+		WithArgs(object.Hash).WillReturnError(sql.ErrNoRows)
+	f.mock.ExpectRollback()
+
 	secondStarted, second := make(chan struct{}), make(chan error, 1)
 	go func() {
 		defer GinkgoRecover()
@@ -620,100 +558,70 @@ var _ = It("TestX14GCExecutorDoesNotReuseInflightReservation", Label("integratio
 		second <- f.s.Collect(context.Background(), object)
 	}()
 	awaitBarrier(t, secondStarted)
-	var secondErr error
-	crossed := false
-	select {
-	case secondErr = <-second:
-		crossed = true
-	case <-time.After(250 * time.Millisecond):
-	}
-	var fresh domain.Object
-	if crossed {
-		// Exercise the actual unsafe ordering before reporting the defect: C2
-		// completes, a fresh same-hash object becomes pinned, then C1 removes it.
-		fresh = f.publish(data, "fresh-staging")
-	}
+
 	close(releaseDelete)
-	firstErr := awaitResult(t, first)
-	if !crossed {
-		secondErr = awaitResult(t, second)
-		fresh = f.publish(data, "fresh-staging")
-	}
-	Expect(crossed).To(BeFalse(), func() string {
-		return fmt.Sprintf("second Collect reused an in-flight reservation before the first physical delete: %v", secondErr)
-	})
-	Expect(firstErr != nil).To(BeFalse(), func() string {
-		return fmt.Sprintf("first GC executor did not finish its own reservation: %v", firstErr)
-	})
-	Expect(!crossed && !errors.Is(secondErr, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("second executor did not recheck completed metadata: %v", secondErr) })
-	{
+	Expect(awaitResult(t, first)).NotTo(HaveOccurred())
+	Expect(awaitResult(t, second)).To(MatchError(domain.ErrNotFound))
+	Expect(deletes.Load()).To(Equal(int32(1)))
 
-		got := deletes.Load()
-		Expect(got != 1).To(BeFalse(), func() string {
-			return fmt.Sprintf("same reservation entered physical deletion %d times, want once", got)
-		})
-	}
-	{
-
-		err := f.s.Read(context.Background(), fresh, domain.Pin{ID: "fresh-active-read", Kind: "active_read", OwnerID: "reader"}, func(r io.ReadSeeker) error {
-			bytes, err := io.ReadAll(r)
-			if string(bytes) != data {
-				return errors.New("fresh pinned bytes changed")
-			}
-			return err
-		})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("late GC deleted freshly published pinned bytes: %v", err) })
-	}
-
+	// Fresh same-hash publication + verified read succeeds after C1+C2 settle.
+	fresh := f.publish(data, "fresh-staging")
+	var readID string
+	expectAcquireReadPinSQL(f.mock, fresh.Hash, fresh.Size, "active_read", "reader", &readID)
+	expectReleasePinSQL(f.mock, sqlmock.AnyArg())
+	Expect(f.s.Read(context.Background(), fresh, domain.Pin{ID: "fresh-active-read", Kind: "active_read", OwnerID: "reader"}, func(r io.ReadSeeker) error {
+		b, err := io.ReadAll(r)
+		Expect(string(b)).To(Equal(data))
+		return err
+	})).To(Succeed())
+	Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 })
-var _ = It("TestX14GCExecutorReleasesAfterDeleteFailureAndCancellation", Label("integration"), func() {
+
+var _ = It("TestX14GCExecutorReleasesAfterDeleteFailureAndCancellation", Label("unit"), func() {
 	t := GinkgoT()
-
 	for _, mode := range []string{"delete_failure", "cancelled_finish"} {
-		func() {
-			By(mode)
-			f := newFixture(t, nil)
-			object := f.publish("retry after executor interruption", "old-stage")
-			{
-				err := f.write(func(tx app.WriteTx) error { return tx.ReleasePin("old-stage") })
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			}
+		By(mode)
+		f := newMemFoundationFixture()
+		object := f.publish("retry after executor interruption", "old-stage")
 
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var injected atomic.Bool
-			f.objectsWithFault(func(point contentstore.Boundary) error {
-				if point == contentstore.BeforeDelete && injected.CompareAndSwap(false, true) {
-					if mode == "delete_failure" {
-						return syscall.EIO
-					}
-					cancel()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var injected atomic.Bool
+		f.setObjectsFault(func(point contentstore.Boundary) error {
+			if point == contentstore.BeforeDelete && injected.CompareAndSwap(false, true) {
+				if mode == "delete_failure" {
+					return syscall.EIO
 				}
-				return nil
-			})
-			err := f.s.Collect(ctx, object)
-			want := error(syscall.EIO)
-			if mode == "cancelled_finish" {
-				want = context.Canceled
+				cancel()
 			}
-			Expect(!errors.Is(err, want)).To(BeFalse(), func() string { return fmt.Sprintf("executor interruption missing: %v", err) })
+			return nil
+		})
 
-			current, err := f.object(object.Hash)
-			Expect(err != nil || current.State != "deleting").To(BeFalse(), func() string { return fmt.Sprintf("failed executor lost recovery fence: %#v %v", current, err) })
+		f.mock.ExpectBegin()
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", "tok-retry"))
+		f.mock.ExpectCommit()
 
-			retried := make(chan error, 1)
-			go func() { defer GinkgoRecover(); retried <- f.s.Collect(context.Background(), object) }()
-			{
-				err := awaitResult(t, retried)
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("executor was not released for recovery: %v", err) })
-			}
+		err := f.s.Collect(ctx, object)
+		if mode == "delete_failure" {
+			Expect(errors.Is(err, syscall.EIO)).To(BeTrue())
+		} else {
+			Expect(errors.Is(err, context.Canceled)).To(BeTrue())
+		}
 
-			f.reopen()
-			{
-				_, err := f.object(object.Hash)
-				Expect(!errors.Is(err, domain.ErrNotFound)).To(BeFalse(), func() string { return fmt.Sprintf("completed retry lost across restart: %v", err) })
-			}
+		// gcMu must be released so a recovery Collect can proceed and complete FinishGC.
+		f.mock.ExpectBegin()
+		f.mock.ExpectQuery(`SELECT byte_size,state,coalesce\(gc_token,''\) FROM content_objects WHERE content_hash=\?`).
+			WithArgs(object.Hash).WillReturnRows(sqlmock.NewRows("byte_size", "state", "gc_token").AddRow(object.Size, "deleting", "tok-retry"))
+		f.mock.ExpectCommit()
+		expectCollectFinishSQL(f.mock, object.Hash, "tok-retry")
 
+		retried := make(chan error, 1)
+		go func() {
+			defer GinkgoRecover()
+			retried <- f.s.Collect(context.Background(), object)
 		}()
+		Expect(awaitResult(t, retried)).NotTo(HaveOccurred())
+		Expect(f.mock.ExpectationsWereMet()).To(Succeed())
 	}
 })

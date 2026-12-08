@@ -4,22 +4,24 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/render"
 	app "haeryong.local/haeryong/internal/application/storage"
-	"haeryong.local/haeryong/internal/testutil/portband"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 func cockpitHandlers(t GinkgoTInterface, f *fixture, lazy *render.Lazy) (http.Handler, http.Handler) {
@@ -29,7 +31,7 @@ func cockpitHandlers(t GinkgoTInterface, f *fixture, lazy *render.Lazy) (http.Ha
 	product, err := httpauth.New(f.auth, httpauth.Policy{
 		Hosts:   []string{host},
 		Origins: []string{origin},
-	}, routes{New(f.query, lazy, nil), httpimports.New(f.imports)})
+	}, routes{New(f.query, lazy, nil), memImportsHandler(f.imports)})
 	Expect(err).NotTo(HaveOccurred())
 	cockpit, err := httpauth.NewCockpit(f.auth, product, "inst-v1-cockpit-gaps", "0.1.0", nil)
 	Expect(err).NotTo(HaveOccurred())
@@ -78,8 +80,8 @@ func decodeError(body []byte) (string, string) {
 
 func configureShellLazy(t GinkgoTInterface, f *fixture, subDir string) (string, string, *render.Lazy) {
 	GinkgoHelper()
-	poolPort := portband.MustPort(t)
-	shellPort := portband.MustPort(t, poolPort)
+	const poolPort = 39311
+	const shellPort = 39312
 	shellOrigin := fmt.Sprintf("http://127.0.0.1:%d", shellPort)
 
 	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
@@ -103,11 +105,14 @@ func configureShellLazy(t GinkgoTInterface, f *fixture, subDir string) (string, 
 	})).To(Succeed())
 
 	appState := filepath.Join(f.dir, subDir)
-	Expect(os.MkdirAll(appState, 0700)).To(Succeed())
+	Expect(f.originsFS.fs.MkdirAll(appState, 0700)).To(Succeed())
 	ledger := filepath.Join(appState, "origin-state", "ledger.json")
 	lazy := render.NewLazy(func() (*render.Service, error) {
 		return render.New(f.store, f.auth, f.store, render.Options{
-			AppStateDir:      appState,
+			Ledger: origins.NewManagerWithFS(appState, origins.Faults{}, f.originsFS),
+			Listen: func(network, address string) (net.Listener, error) {
+				return memnet.NewPipeListenerWithAddr(network, address), nil
+			},
 			ManagementOrigin: func() string { return f.server.URL },
 			NewServer:        func(origin string, binding render.Binding) render.Server { return noopRenderServer{} },
 		})
@@ -335,8 +340,8 @@ var _ = It("T-016-03 rejects raw Aquarium-Shell-Origin /evil suffix, comma-joine
 		if tc.reason != "" {
 			Expect(reason).To(Equal(tc.reason), tc.name)
 		}
-		_, statErr := os.Stat(ledger)
-		Expect(os.IsNotExist(statErr)).To(BeTrue(), "%s must not create origin ledger", tc.name)
+		_, statErr := f.originsFS.fs.Stat(ledger)
+		Expect(errors.Is(statErr, fs.ErrNotExist)).To(BeTrue(), "%s must not create origin ledger", tc.name)
 		opStatus, _ := doCockpit(cockpitH, http.MethodGet, "/api/v1/operations/"+key, nil, nil)
 		Expect(opStatus).To(Equal(http.StatusNotFound), "%s must not record an operation receipt", tc.name)
 	}

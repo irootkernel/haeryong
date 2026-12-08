@@ -1,12 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"sync"
 
@@ -16,6 +16,7 @@ import (
 	appsource "haeryong.local/haeryong/internal/application/source"
 	"haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 // G1(a): a definitive failure releases the automatic pending key after it is
@@ -26,11 +27,11 @@ var _ = It("TestActualCLIVerifyDefinitiveFailureReleasesPendingKey", Label("inte
 	root, _, flags := e.callerRoot(t, e.f.base)
 	// An unknown version fails definitively (404, exit 3) on one route.
 	failing := append([]string{"evidence", "verify", "--version", "00000000-0000-4000-8000-0000000000ff", "--evidence", "ev"}, flags...)
-	first := failedOperation(t, cli(t, 3, failing...))
-	Expect(pendingOperations(t, root)).To(BeEmpty(), "the definitive failure released its pending key")
-	second := failedOperation(t, cli(t, 3, failing...))
+	first := failedOperation(t, wCLI(e.f.w, 3, failing...))
+	Expect(e.f.w.PendingOperations(root)).To(BeEmpty(), "the definitive failure released its pending key")
+	second := failedOperation(t, wCLI(e.f.w, 3, failing...))
 	Expect(second).NotTo(Equal(first), "the same command is a new operation, not a replay of the old failure")
-	Expect(pendingOperations(t, root)).To(BeEmpty())
+	Expect(e.f.w.PendingOperations(root)).To(BeEmpty())
 })
 
 // E1/G1(a): a lost response is not a definitive failure: the automatic
@@ -40,16 +41,15 @@ var _ = It("TestActualCLIVerifyLostResponseKeepsPendingKey", Label("integration"
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	proxy := &faultProxy{inner: e.f.handler, host: hostOf(t, e.f.base), method: http.MethodPost, path: "/source-evidence-verifications", drop: true}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
-	root, _, proxyFlags := e.callerRoot(t, front.URL)
-	cli(t, 5, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, proxyFlags...)...)
-	pending := pendingOperations(t, root)
+	frontURL := e.f.w.RegisterTransport(proxy)
+	root, _, proxyFlags := e.callerRoot(t, frontURL)
+	wCLI(e.f.w, 5, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, proxyFlags...)...)
+	pending := e.f.w.PendingOperations(root)
 	Expect(pending).To(HaveLen(1), "the uncertain outcome keeps the pending key")
 	_, verifications := e.counts(t)
 	Expect(verifications).To(Equal(1), "the server applied the request before its response was lost")
 	_, _, flags := e.callerRoot(t, e.f.base)
-	out := cli(t, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, flags...)...)
+	out := wCLI(e.f.w, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, flags...)...)
 	var verified struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -63,7 +63,7 @@ var _ = It("TestActualCLIVerifyLostResponseKeepsPendingKey", Label("integration"
 	Expect(verified.Data.Result.Outcome).To(Equal("captured"))
 	_, verifications = e.counts(t)
 	Expect(verifications).To(Equal(1), "no second verification")
-	Expect(pendingOperations(t, root)).To(BeEmpty(), "released after the result was emitted")
+	Expect(e.f.w.PendingOperations(root)).To(BeEmpty(), "released after the result was emitted")
 })
 
 // E1/G1(a): a 5xx answer may leave an accepted receipt behind, so it is not
@@ -73,14 +73,13 @@ var _ = It("TestActualCLIVerifyServerErrorKeepsPendingKey", Label("integration")
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	proxy := &faultProxy{inner: e.f.handler, host: hostOf(t, e.f.base), method: http.MethodPost, path: "/source-evidence-verifications", status: http.StatusServiceUnavailable}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
-	root, _, proxyFlags := e.callerRoot(t, front.URL)
-	cli(t, 5, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, proxyFlags...)...)
-	pending := pendingOperations(t, root)
+	frontURL := e.f.w.RegisterTransport(proxy)
+	root, _, proxyFlags := e.callerRoot(t, frontURL)
+	wCLI(e.f.w, 5, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, proxyFlags...)...)
+	pending := e.f.w.PendingOperations(root)
 	Expect(pending).To(HaveLen(1), "a 5xx answer keeps the pending key")
 	_, _, flags := e.callerRoot(t, e.f.base)
-	out := cli(t, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, flags...)...)
+	out := wCLI(e.f.w, 0, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev"}, flags...)...)
 	var verified struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -90,7 +89,7 @@ var _ = It("TestActualCLIVerifyServerErrorKeepsPendingKey", Label("integration")
 	Expect(verified.Data.OperationID).To(Equal(pending[0]), "the rerun resumed the same operation")
 	_, verifications := e.counts(t)
 	Expect(verifications).To(Equal(1))
-	Expect(pendingOperations(t, root)).To(BeEmpty())
+	Expect(e.f.w.PendingOperations(root)).To(BeEmpty())
 })
 
 // G1(b): a completed staging is reused only for the same large expectation.
@@ -99,12 +98,11 @@ var _ = It("TestActualCLIChangedLargeExpectationFileRejected", Label("integratio
 	e := newExpectationFixture(t)
 	_, _, flags := e.callerRoot(t, e.f.base)
 	verify := append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, flags...)
-	cli(t, 0, verify...)
-	// Different bytes above the inline bound take the staged path again.
+	wCLI(e.f.w, 0, verify...)
 	changed := "func main() {}\n" + strings.Repeat("// CHANGED padding line for the fingerprint test\n", 1600)
 	Expect(len(changed)).To(BeNumerically(">", appsource.MaxInlineExcerpt))
-	Expect(os.WriteFile(e.filePath, []byte(changed), 0o600)).To(Succeed())
-	cli(t, 4, verify...)
+	Expect(e.f.w.fs.WriteFile(e.filePath, []byte(changed), 0o600)).To(Succeed())
+	wCLI(e.f.w, 4, verify...)
 	uploads, verifications := e.counts(t)
 	Expect(uploads).To(Equal(1), "no second upload for the changed input")
 	Expect(verifications).To(Equal(1), "no second verification for the changed input")
@@ -115,49 +113,44 @@ var _ = It("TestActualCLIChangedExpectationAfterInterruptedStagingRejected", Lab
 	t := GinkgoT()
 	e := newExpectationFixture(t)
 	proxy := &interruptingProxy{inner: e.f.handler, host: hostOf(t, e.f.base), killPath: "/uploads/", method: http.MethodPut, remaining: 3}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
-	e.runAgainst(t, proxy, front.URL, 5)
+	frontURL := e.f.w.RegisterTransport(proxy)
+	e.runAgainst(t, frontURL, 5)
 	uploads, verifications := e.counts(t)
 	Expect(uploads).To(Equal(1), "the upload exists with no accepted bytes")
 	Expect(verifications).To(Equal(0))
 	changed := "func main() {}\n" + strings.Repeat("// CHANGED padding line for the fingerprint test\n", 1600)
 	Expect(len(changed)).To(BeNumerically(">", appsource.MaxInlineExcerpt))
-	Expect(os.WriteFile(e.filePath, []byte(changed), 0o600)).To(Succeed())
+	Expect(e.f.w.fs.WriteFile(e.filePath, []byte(changed), 0o600)).To(Succeed())
 	_, _, flags := e.callerRoot(t, e.f.base)
-	cli(t, 4, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, flags...)...)
+	wCLI(e.f.w, 4, append([]string{"evidence", "verify", "--version", e.version, "--evidence", "ev", "--expected-excerpt-file", e.filePath, "--operation-id", e.key}, flags...)...)
 	uploads, verifications = e.counts(t)
 	Expect(uploads).To(Equal(1), "the interrupted staging was not continued with other bytes")
 	Expect(verifications).To(Equal(0))
 })
 
-// G7: the server applies the commit but its response is lost. A rerun with a
-// changed flag is a different request; the unchanged rerun resumes the
-// journaled plan and commit on the same caller state without another plan.
+// G7: the server applies the commit but its response is lost.
 var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
-	root := filepath.Join(t.TempDir(), "caller")
-	Expect(os.MkdirAll(root, 0o700)).To(Succeed())
+	root := path.Join(f.w.MemDir(), "caller")
+	Expect(f.w.fs.MkdirAll(root, 0o700)).To(Succeed())
 	flags := f.sharedCaller(t, root, f.base)
-	project := registerProject(t, flags, "Lost Commit Project")
+	project := registerProject(t, f.w, flags, "Lost Commit Project")
 	proxy := &faultProxy{inner: f.handler, host: hostOf(t, f.base), method: http.MethodPost, path: "/commit", drop: true}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
-	sourceRoot, err := filepath.EvalSymlinks(t.TempDir())
-	Expect(err).NotTo(HaveOccurred())
+	frontURL := f.w.RegisterTransport(proxy)
+	sourceRoot := f.w.MemDir()
 	approve := []string{"sources", "approve", "--project", project, "--source-id", "9b000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", sourceRoot, "--confirmed"}
 	before := configRevision(t, f)
-	cli(t, 5, append(approve, f.sharedCaller(t, root, front.URL)...)...)
+	wCLI(f.w, 5, append(approve, f.sharedCaller(t, root, frontURL)...)...)
 	Expect(configRevision(t, f)).To(Equal(before+1), "the commit was applied; only its response was lost")
 	planID := proxy.planID(t)
-	Expect(pendingOperations(t, root)).To(HaveLen(1), "the uncertain commit keeps the preparation key")
+	Expect(f.w.PendingOperations(root)).To(HaveLen(1), "the uncertain commit keeps the preparation key")
 
-	changed := []string{"sources", "approve", "--project", project, "--source-id", "9b000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", t.TempDir(), "--confirmed"}
-	cli(t, 4, append(changed, flags...)...)
+	changed := []string{"sources", "approve", "--project", project, "--source-id", "9b000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", f.w.MemDir(), "--confirmed"}
+	wCLI(f.w, 4, append(changed, flags...)...)
 	Expect(configRevision(t, f)).To(Equal(before + 1))
 
-	out := cli(t, 0, append(approve, flags...)...)
+	out := wCLI(f.w, 0, append(approve, flags...)...)
 	var committed struct {
 		Data struct {
 			PlanID      string `json:"plan_id"`
@@ -171,7 +164,7 @@ var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("integr
 	sources := projectSources(t, f, project)
 	Expect(sources).To(HaveLen(1))
 	Expect(sources[0]["root_path"]).To(Equal(sourceRoot))
-	Expect(pendingOperations(t, root)).To(BeEmpty(), "released after the result was emitted")
+	Expect(f.w.PendingOperations(root)).To(BeEmpty(), "released after the result was emitted")
 })
 
 // G7: a definitive commit failure releases the preparation key after it is
@@ -179,20 +172,17 @@ var _ = It("TestActualCLISourcesApproveLostCommitResponseResumes", Label("integr
 var _ = It("TestActualCLISourcesApproveDefinitiveCommitFailureReleasesPlan", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
-	root := filepath.Join(t.TempDir(), "caller")
-	Expect(os.MkdirAll(root, 0o700)).To(Succeed())
+	root := path.Join(f.w.MemDir(), "caller")
+	Expect(f.w.fs.MkdirAll(root, 0o700)).To(Succeed())
 	flags := f.sharedCaller(t, root, f.base)
-	project := registerProject(t, flags, "Stale Plan Project")
-	// Another configuration change lands between the plan and its commit, so
-	// the commit fails definitively as a stale plan.
+	project := registerProject(t, f.w, flags, "Stale Plan Project")
 	proxy := &faultProxy{inner: f.handler, host: hostOf(t, f.base), method: http.MethodPost, path: "/commit", before: func() { bumpConfiguration(t, f) }}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
-	approve := []string{"sources", "approve", "--project", project, "--source-id", "9b000000-0000-4000-8000-000000000002", "--kind", "files", "--root-path", t.TempDir(), "--confirmed"}
-	cli(t, 4, append(approve, f.sharedCaller(t, root, front.URL)...)...)
+	frontURL := f.w.RegisterTransport(proxy)
+	approve := []string{"sources", "approve", "--project", project, "--source-id", "9b000000-0000-4000-8000-000000000002", "--kind", "files", "--root-path", f.w.MemDir(), "--confirmed"}
+	wCLI(f.w, 4, append(approve, f.sharedCaller(t, root, frontURL)...)...)
 	stale := proxy.planID(t)
-	Expect(pendingOperations(t, root)).To(BeEmpty(), "the definitive failure released the preparation key")
-	out := cli(t, 0, append(approve, flags...)...)
+	Expect(f.w.PendingOperations(root)).To(BeEmpty(), "the definitive failure released the preparation key")
+	out := wCLI(f.w, 0, append(approve, flags...)...)
 	var committed struct {
 		Data struct {
 			PlanID string `json:"plan_id"`
@@ -203,16 +193,13 @@ var _ = It("TestActualCLISourcesApproveDefinitiveCommitFailureReleasesPlan", Lab
 	Expect(projectSources(t, f, project)).To(HaveLen(1))
 })
 
-// G7: an explicit --operation-id fixes the whole approval: an identical rerun
-// after completion replays the original plan and commit, and a changed flag
-// under the same key is a different request.
+// G7: an explicit --operation-id fixes the whole approval.
 var _ = It("TestActualCLISourcesApproveExplicitKeyReplaysAfterCompletion", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
-	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
-	project := registerProject(t, flags, "Explicit Key Project")
-	sourceRoot, err := filepath.EvalSymlinks(t.TempDir())
-	Expect(err).NotTo(HaveOccurred())
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	project := registerProject(t, f.w, flags, "Explicit Key Project")
+	sourceRoot := f.w.MemDir()
 	approve := append([]string{"sources", "approve", "--project", project, "--source-id", "9d000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", sourceRoot, "--confirmed", "--operation-id", "9d000000-0000-4000-8000-0000000000aa"}, flags...)
 	var first, again struct {
 		Data struct {
@@ -220,27 +207,25 @@ var _ = It("TestActualCLISourcesApproveExplicitKeyReplaysAfterCompletion", Label
 			OperationID string `json:"operation_id"`
 		} `json:"data"`
 	}
-	Expect(json.Unmarshal(cli(t, 0, approve...), &first)).To(Succeed())
+	Expect(json.Unmarshal(wCLI(f.w, 0, approve...), &first)).To(Succeed())
 	Expect(first.Data.OperationID).To(Equal("9d000000-0000-4000-8000-0000000000aa"))
 	revision := configRevision(t, f)
-	Expect(json.Unmarshal(cli(t, 0, approve...), &again)).To(Succeed(), "the identical rerun replays")
+	Expect(json.Unmarshal(wCLI(f.w, 0, approve...), &again)).To(Succeed(), "the identical rerun replays")
 	Expect(again.Data.PlanID).To(Equal(first.Data.PlanID), "no new plan")
 	Expect(again.Data.OperationID).To(Equal(first.Data.OperationID))
 	Expect(configRevision(t, f)).To(Equal(revision), "nothing committed twice")
-	cli(t, 4, append([]string{"sources", "approve", "--project", project, "--source-id", "9d000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", t.TempDir(), "--confirmed", "--operation-id", "9d000000-0000-4000-8000-0000000000aa"}, flags...)...)
+	wCLI(f.w, 4, append([]string{"sources", "approve", "--project", project, "--source-id", "9d000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", f.w.MemDir(), "--confirmed", "--operation-id", "9d000000-0000-4000-8000-0000000000aa"}, flags...)...)
 	Expect(configRevision(t, f)).To(Equal(revision))
 	Expect(projectSources(t, f, project)).To(HaveLen(1))
 })
 
-// G7: a preview is committed later through --plan-id with its original
-// expected revision and replays on rerun; approvals in a row keep every
-// source.
+// G7: a preview is committed later through --plan-id.
 var _ = It("TestActualCLISourcesApprovePreviewPlanIdAndApprovalsInARow", Label("integration"), func() {
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
-	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
-	project := registerProject(t, flags, "Journal Project")
-	preview := cli(t, 0, append([]string{"sources", "approve", "--project", project, "--source-id", "9a000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", t.TempDir()}, flags...)...)
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	project := registerProject(t, f.w, flags, "Journal Project")
+	preview := wCLI(f.w, 0, append([]string{"sources", "approve", "--project", project, "--source-id", "9a000000-0000-4000-8000-000000000001", "--kind", "files", "--root-path", f.w.MemDir()}, flags...)...)
 	var planOut struct {
 		Data struct {
 			PlanID string `json:"plan_id"`
@@ -256,16 +241,16 @@ var _ = It("TestActualCLISourcesApprovePreviewPlanIdAndApprovalsInARow", Label("
 			OperationID string `json:"operation_id"`
 		} `json:"data"`
 	}
-	Expect(json.Unmarshal(cli(t, 0, commitPlan...), &committed)).To(Succeed())
+	Expect(json.Unmarshal(wCLI(f.w, 0, commitPlan...), &committed)).To(Succeed())
 	Expect(committed.Data.PlanID).To(Equal(planOut.Data.PlanID))
 	Expect(committed.Data.OperationID).To(Equal(planOut.Data.PlanID))
 	revision := configRevision(t, f)
-	Expect(json.Unmarshal(cli(t, 0, commitPlan...), &committed)).To(Succeed(), "the recorded preview replays")
+	Expect(json.Unmarshal(wCLI(f.w, 0, commitPlan...), &committed)).To(Succeed(), "the recorded preview replays")
 	Expect(committed.Data.OperationID).To(Equal(planOut.Data.PlanID))
 	Expect(configRevision(t, f)).To(Equal(revision), "a replay commits nothing new")
 
 	for _, id := range []string{"9a000000-0000-4000-8000-000000000002", "9a000000-0000-4000-8000-000000000003"} {
-		cli(t, 0, append([]string{"sources", "approve", "--project", project, "--source-id", id, "--kind", "files", "--root-path", t.TempDir(), "--confirmed"}, flags...)...)
+		wCLI(f.w, 0, append([]string{"sources", "approve", "--project", project, "--source-id", id, "--kind", "files", "--root-path", f.w.MemDir(), "--confirmed"}, flags...)...)
 	}
 	Expect(projectSources(t, f, project)).To(HaveLen(3))
 })
@@ -275,20 +260,15 @@ var _ = It("TestActualCLISourcesApproveRejectsInvalidRetentionMode", Label("inte
 	t := GinkgoT()
 	f := newSourceCommandFixture(t)
 	proxy := &faultProxy{inner: f.handler, host: hostOf(t, f.base)}
-	front := httptest.NewServer(proxy)
-	DeferCleanup(front.Close)
-	_, flags := callerProfile(t, f.sel, f.session, f.token, front.URL)
-	cli(t, 2, append([]string{"sources", "approve", "--project", "9c000000-0000-4000-8000-000000000001", "--source-id", "9c000000-0000-4000-8000-000000000002", "--kind", "files", "--root-path", t.TempDir(), "--retention-mode", "forever", "--confirmed"}, flags...)...)
-	// Only the CLI's own session and identity checks ran: no configuration
-	// read and no plan.
+	frontURL := f.w.RegisterTransport(proxy)
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, frontURL)
+	wCLI(f.w, 2, append([]string{"sources", "approve", "--project", "9c000000-0000-4000-8000-000000000001", "--source-id", "9c000000-0000-4000-8000-000000000002", "--kind", "files", "--root-path", f.w.MemDir(), "--retention-mode", "forever", "--confirmed"}, flags...)...)
 	Expect(proxy.paths()).NotTo(ContainElement(HavePrefix("/api/v1/configuration")))
 	Expect(proxy.paths()).To(ContainElement("/api/v1/capabilities"), "the request path was observed")
 })
 
-// faultProxy forwards CLI requests to the fixture handler, recording them. For
-// a matching request it can run before ahead of forwarding; with drop it loses
-// the response after the server handled it (the request was applied); with
-// status it answers that server error itself without forwarding.
+// faultProxy forwards CLI requests to the fixture handler in memory via memnet,
+// recording paths and responses and injecting deterministic faults with zero TCP sockets.
 type faultProxy struct {
 	inner  http.Handler
 	host   string
@@ -308,11 +288,12 @@ type recordedResponse struct {
 	body         []byte
 }
 
-func (p *faultProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (p *faultProxy) RoundTrip(r *http.Request) (*http.Response, error) {
 	clone := r.Clone(r.Context())
-	clone.Host = p.host
-	clone.URL.Host = p.host
-	clone.RequestURI = ""
+	if p.host != "" {
+		clone.Host = p.host
+		clone.URL.Host = p.host
+	}
 	matched := p.path != "" && r.Method == p.method && strings.Contains(r.URL.Path, p.path)
 	p.mu.Lock()
 	p.received = append(p.received, r.URL.Path)
@@ -325,40 +306,40 @@ func (p *faultProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		before()
 	}
 	if matched && p.status != 0 {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(p.status)
-		_, _ = w.Write([]byte(`{"error":{"code":"SERVICE_RECOVERING","message":"Service Unavailable","retryable":true,"details":{}},"request_id":"fault-proxy"}`))
-		return
+		body := `{"error":{"code":"SERVICE_RECOVERING","message":"Service Unavailable","retryable":true,"details":{}},"request_id":"fault-proxy"}`
+		return &http.Response{
+			StatusCode: p.status,
+			Status:     http.StatusText(p.status),
+			Header:     http.Header{"Content-Type": []string{"application/json; charset=utf-8"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+			Request:    r,
+		}, nil
 	}
-	recorder := httptest.NewRecorder()
-	p.inner.ServeHTTP(recorder, clone)
+	resp, err := memnet.HandlerRoundTripper(p.inner).RoundTrip(clone)
+	if err != nil {
+		return nil, err
+	}
+	bodyBytes, err := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
-	p.responses = append(p.responses, recordedResponse{method: r.Method, path: r.URL.Path, body: recorder.Body.Bytes()})
+	p.responses = append(p.responses, recordedResponse{method: r.Method, path: r.URL.Path, body: bodyBytes})
 	p.mu.Unlock()
 	if matched && p.drop {
-		if hijacker, ok := w.(http.Hijacker); ok {
-			if conn, _, err := hijacker.Hijack(); err == nil {
-				_ = conn.Close()
-				return
-			}
-		}
-		panic(http.ErrAbortHandler)
+		return nil, io.ErrUnexpectedEOF
 	}
-	for name, values := range recorder.Header() {
-		w.Header()[name] = values
-	}
-	w.WriteHeader(recorder.Code)
-	_, _ = w.Write(recorder.Body.Bytes())
+	resp.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+	return resp, nil
 }
 
-// paths lists the request paths the proxy received, in order.
 func (p *faultProxy) paths() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]string{}, p.received...)
 }
 
-// planID returns the plan id of the single plan created through the proxy.
 func (p *faultProxy) planID(t GinkgoTInterface) string {
 	t.Helper()
 	p.mu.Lock()
@@ -383,21 +364,18 @@ func (p *faultProxy) planID(t GinkgoTInterface) string {
 	return ""
 }
 
-// sharedCaller returns CLI flags for one caller directory shared by several
-// endpoints (a proxy and the fixture itself), so an interrupted run and its
-// rerun use the same journals and pending keys.
 func (f *sourceCommandFixture) sharedCaller(t GinkgoTInterface, root, base string) []string {
 	t.Helper()
-	credential := filepath.Join(root, "credential-"+strings.NewReplacer(":", "-", "/", "-").Replace(hostOf(t, base))+".json")
+	credential := path.Join(root, "credential-"+strings.NewReplacer(":", "-", "/", "-").Replace(hostOf(t, base))+".json")
 	raw, err := json.Marshal(client.Credential{Endpoint: base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
 	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	ExpectWithOffset(1, os.WriteFile(credential, raw, 0o600)).To(Succeed())
+	ExpectWithOffset(1, f.w.fs.WriteFile(credential, raw, 0o600)).To(Succeed())
 	return []string{"--profile", f.sel.Profile, "--client-dir", root, "--credential", credential, "--json"}
 }
 
-func registerProject(t GinkgoTInterface, flags []string, name string) string {
+func registerProject(t GinkgoTInterface, w *memWorld, flags []string, name string) string {
 	t.Helper()
-	out := cli(t, 0, append([]string{"projects", "register", "--name", name}, flags...)...)
+	out := wCLI(w, 0, append([]string{"projects", "register", "--name", name}, flags...)...)
 	var registered struct {
 		Data struct {
 			Result struct {
@@ -417,7 +395,6 @@ func configRevision(t GinkgoTInterface, f sourceCommandFixture) int64 {
 	return configuration.Revision
 }
 
-// bumpConfiguration commits an unrelated configuration revision.
 func bumpConfiguration(t GinkgoTInterface, f sourceCommandFixture) {
 	t.Helper()
 	ExpectWithOffset(1, f.store.Write(context.Background(), func(tx storage.WriteTx) error {
@@ -431,42 +408,17 @@ func bumpConfiguration(t GinkgoTInterface, f sourceCommandFixture) {
 
 func projectSources(t GinkgoTInterface, f sourceCommandFixture, project string) []map[string]any {
 	t.Helper()
-	var config struct {
+	var cfg struct {
 		Configuration struct {
 			Projects map[string]struct {
 				Sources []map[string]any `json:"sources"`
 			} `json:"projects"`
 		} `json:"configuration"`
 	}
-	ExpectWithOffset(1, f.ReadConfigurationForTest(t, &config)).To(Succeed())
-	return config.Configuration.Projects[project].Sources
+	ExpectWithOffset(1, f.ReadConfigurationForTest(t, &cfg)).To(Succeed())
+	return cfg.Configuration.Projects[project].Sources
 }
 
-// pendingOperations lists the operation ids of the caller's pending commands.
-func pendingOperations(t GinkgoTInterface, root string) []string {
-	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(root, "pending"))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	ExpectWithOffset(1, err).NotTo(HaveOccurred())
-	ids := []string{}
-	for _, entry := range entries {
-		if !strings.HasSuffix(entry.Name(), ".json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(root, "pending", entry.Name()))
-		ExpectWithOffset(1, err).NotTo(HaveOccurred())
-		var saved struct {
-			ID string `json:"operation_id"`
-		}
-		ExpectWithOffset(1, json.Unmarshal(raw, &saved)).To(Succeed())
-		ids = append(ids, saved.ID)
-	}
-	return ids
-}
-
-// failedOperation returns the operation id a definitive failure reported.
 func failedOperation(t GinkgoTInterface, out []byte) string {
 	t.Helper()
 	var failure struct {

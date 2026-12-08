@@ -6,21 +6,50 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/security/session"
 )
 
-// importInput keeps exact submitted metadata bytes in a private temporary file.
+type MetadataSpoolFile interface {
+	io.ReadWriteSeeker
+	io.Closer
+	Name() string
+	Stat() (fs.FileInfo, error)
+}
+
+type metadataSpoolFactory struct {
+	create func(pattern string) (MetadataSpoolFile, error)
+	remove func(name string) error
+}
+
+var defaultMetadataSpool = metadataSpoolFactory{
+	create: func(pattern string) (MetadataSpoolFile, error) {
+		f, err := os.CreateTemp("", pattern)
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
+	},
+	remove: os.Remove,
+}
+
+// importInputWithSpool keeps exact submitted metadata bytes in a private temporary file.
 // It is transport preparation only: the byte-store copies and syncs those bytes
 // on the destination filesystem before any durable adoption or publication.
-func importInput(body io.Reader, validation bool) (input importer.ImportRequest, cleanup func(), err error) {
-	var metadata *os.File
+func importInputWithSpool(body io.Reader, validation bool, spool metadataSpoolFactory) (input importer.ImportRequest, cleanup func(), err error) {
+	if spool.create == nil {
+		spool = defaultMetadataSpool
+	}
+	var metadata MetadataSpoolFile
 	cleanup = func() {
 		if metadata != nil {
-			metadata.Close()
-			os.Remove(metadata.Name())
+			_ = metadata.Close()
+			if spool.remove != nil {
+				_ = spool.remove(metadata.Name())
+			}
 		}
 	}
 	defer func() {
@@ -67,11 +96,17 @@ func importInput(body io.Reader, validation bool) (input importer.ImportRequest,
 			return
 		}
 		if key == "metadata" {
-			metadata, err = os.CreateTemp("", "haeryong-request-metadata-*")
+			var f MetadataSpoolFile
+			f, err = spool.create("haeryong-request-metadata-*")
 			if err != nil {
 				return
 			}
-			if err = copyValue(r, metadata); err != nil {
+			metadata = f
+			bw := bufio.NewWriterSize(metadata, 32*1024)
+			if err = copyValue(r, bw); err != nil {
+				return
+			}
+			if err = bw.Flush(); err != nil {
 				return
 			}
 			if _, err = metadata.Seek(0, io.SeekStart); err != nil {

@@ -14,7 +14,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	adapter "haeryong.local/haeryong/internal/adapters/source"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
@@ -67,6 +66,7 @@ type vFixture struct {
 	auth     *appauth.Service
 	core     *source.Service
 	reader   *fakeReader
+	files    *memCaptureFiles
 	token    string
 	project  string
 	document string
@@ -105,11 +105,12 @@ func managedFixture(retention string) (*vFixture, string, string) {
 	h, e := f.store.Health(context.Background())
 	Expect(e).NotTo(HaveOccurred())
 	f.project = h.Library.UnfiledProjectID
-	root := GinkgoT().TempDir()
+	root := "/mem/managed-source-" + sid()
 	id := "managed-source"
 	mapping, _ := json.Marshal(domain.ManagedSourceMapping{SourceID: id, Kind: "files", RootPath: root, RetentionMode: retention, ProviderIDs: []string{"codex"}})
 	f.configure(string(mapping))
-	f.core.Files = adapter.Files{}
+	f.files = newMemCaptureFiles()
+	f.core.Files = f.files
 	return f, root, id
 }
 
@@ -221,7 +222,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		blob := "package main\n\nfunc main() {}\n"
 		f.reader.blobs[gitRevision+"\x00pkg/main.go"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 
 		response, e := f.verify("10000000-0000-4000-8000-000000000001", "")
 		Expect(e).NotTo(HaveOccurred())
@@ -263,7 +264,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 	It("records linkage and location facts as typed unavailable outcomes", func() {
 		f := newVerificationFixture(t)
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		f.reader.rootMissing = true
 		response, e := f.verify("20000000-0000-4000-8000-000000000001", "")
 		Expect(e).NotTo(HaveOccurred())
@@ -306,7 +307,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		f4 := newVerificationFixture(t)
 		f4.reader.blobs[gitRevision+"\x00pkg/main.go"] = "one line\n"
 		f4.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":2,"line_end":2}`, "", nil)
-		f4.configure(gitMapping(t.TempDir()))
+		f4.configure(gitMapping("/mem/repo"))
 		response, e = f4.verify("20000000-0000-4000-8000-000000000005", "")
 		Expect(e).NotTo(HaveOccurred())
 		Expect(outcome(t, response)["reason"]).To(Equal("line_range_out_of_bounds"))
@@ -317,7 +318,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		blob := "alpha\nbeta\n"
 		f.reader.blobs[gitRevision+"\x00f.txt"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt","line_start":1,"line_end":1}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "40000000-0000-4000-8000-000000000001"
 		first, e := f.verify(key, `{"expected_excerpt":`+jsonEscape("alpha\n")+`}`)
 		Expect(e).NotTo(HaveOccurred())
@@ -338,7 +339,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		f2 := newVerificationFixture(t)
 		f2.reader.blobs[gitRevision+"\x00f.txt"] = blob
 		f2.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt","line_start":1,"line_end":1}`, "", nil)
-		f2.configure(gitMapping(t.TempDir()))
+		f2.configure(gitMapping("/mem/repo"))
 		// C7: a cancelled request no longer strands a pending receipt — the
 		// check runs detached and the retry reaches a terminal result.
 		pendingKey := "40000000-0000-4000-8000-000000000003"
@@ -365,7 +366,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "50000000-0000-4000-8000-000000000001"
 		f.core.Fault = func(stage string) error {
 			if stage == "after_reservation" {
@@ -394,7 +395,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "60000000-0000-4000-8000-000000000001"
 		// The reader advances the project permission generation mid-read.
 		f.reader.hook = func() {
@@ -426,7 +427,7 @@ var _ = Describe("staged imported-evidence verification", Label("unit"), func() 
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00pkg/main.go"] = asset
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "70000000-0000-4000-8000-000000000001"
 		uploadID := "71000000-0000-4000-8000-000000000001"
 		principal := ownerPrincipal(f)

@@ -60,7 +60,7 @@ func reviewCLIInput(opt options) (string, map[string]string, error) {
 func reviewActionState(action string) string {
 	return map[string]string{"start": "reviewing", "complete": "reviewed", "reopen": "reviewing", "clear": "unreviewed"}[action]
 }
-func reviewCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func reviewCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	path, conditions, err := reviewCLIInput(opt)
 	if err != nil {
 		return err

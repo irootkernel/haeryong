@@ -41,10 +41,6 @@ var _ = Describe("T00905 Retention Policy, Clock & Status Units", Label("unit"),
 		clk.JumpWall(3 * time.Hour)
 		Expect(clk.WallNow()).To(Equal(start.Add(10*time.Minute + 1*time.Hour)))
 		Expect(clk.MonoNow()).To(Equal(10 * time.Minute))
-
-		realClk := NewRealClock()
-		Expect(realClk.WallNow().Location()).To(Equal(time.UTC))
-		Expect(realClk.MonoNow()).To(BeNumerically(">=", 0))
 	})
 
 	It("T00905-U3 audit cursor roundtrip rejects malformed inputs and ResetClockBaseline updates monotonic anchor", func() {

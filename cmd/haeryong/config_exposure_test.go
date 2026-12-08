@@ -4,8 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"path"
 	"reflect"
 	"strconv"
 	"sync/atomic"
@@ -32,14 +31,14 @@ var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Lab
 	f := newCommandFixture(t)
 	var restarts atomic.Int64
 	f.configuration.Restart = func() { restarts.Add(1) }
-	_, flags := callerProfile(t, f.selection, f.session, f.token, f.base)
-	input := filepath.Join(t.TempDir(), "private-route.json")
+	_, flags := f.w.CallerProfile(f.selection, f.session, f.token, f.base)
+	input := path.Join(f.w.MemDir(), "private-route.json")
 	changes, e := json.Marshal(privateIngressChanges())
 	Expect(e).NotTo(HaveOccurred())
-	Expect(os.WriteFile(input, changes, 0600)).To(Succeed())
+	Expect(f.w.fs.WriteFile(input, changes, 0o600)).To(Succeed())
 	view, e := f.configuration.Read(context.Background(), f.token)
 	Expect(e).NotTo(HaveOccurred())
-	out := cli(t, 0, append([]string{"config", "plan", input, "--expected-config-revision", strconv.FormatInt(view.ConfigRevision, 10)}, flags...)...)
+	out := wCLI(f.w, 0, append([]string{"config", "plan", input, "--expected-config-revision", strconv.FormatInt(view.ConfigRevision, 10)}, flags...)...)
 	var planned struct {
 		Data struct {
 			Result domain.ConfigurationPlan `json:"result"`
@@ -71,15 +70,15 @@ var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Lab
 	Expect(impact.Exposure.ProxyChanged).To(BeFalse())
 	Expect(impact.Exposure.Action).To(Equal("inspect_apply_and_verify_private_proxy_separately"))
 	apply := []string{"config", "apply", plan.ID, "--expected-config-revision", strconv.FormatInt(plan.BaseRevision, 10)}
-	cli(t, 2, append(append([]string(nil), apply...), flags...)...)
+	wCLI(f.w, 2, append(append([]string(nil), apply...), flags...)...)
 	after, e := f.configuration.Read(context.Background(), f.token)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(after.ConfigRevision).To(Equal(view.ConfigRevision))
 	Expect(restarts.Load()).To(BeZero())
 	apply = append(apply, "--confirmed")
-	first := cli(t, 0, append(append([]string(nil), apply...), flags...)...)
+	first := wCLI(f.w, 0, append(append([]string(nil), apply...), flags...)...)
 	Expect(restarts.Load()).To(Equal(int64(1)))
-	replay := cli(t, 0, append(apply, flags...)...)
+	replay := wCLI(f.w, 0, append(apply, flags...)...)
 	var one, two struct {
 		Data struct {
 			Result json.RawMessage `json:"result"`
@@ -91,8 +90,6 @@ var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Lab
 	Expect(restarts.Load()).To(Equal(int64(1)))
 })
 
-// This retained-row fixture represents a plan made by the pre-preview binary.
-// It exercises durable compatibility, separately from the real CLI flow above.
 func legacyExposurePlan(f commandFixture, changes map[string]any) domain.ConfigurationPlan {
 	GinkgoHelper()
 	view, e := f.configuration.Read(context.Background(), f.token)

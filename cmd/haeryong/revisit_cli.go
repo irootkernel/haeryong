@@ -39,7 +39,7 @@ func revisitCLIInput(opt options) (string, map[string]string, error) {
 
 	return path, conditions, nil
 }
-func revisitCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func revisitCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	path, conditions, err := revisitCLIInput(opt)
 	if err != nil {
 		return err

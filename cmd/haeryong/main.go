@@ -218,21 +218,21 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 		}
 		return generationCommand(ctx, opt, emit)
 	}
-	if isProductCommand(opt) {
+	if isProductCommandCtx(ctx, opt) {
 		if e := validateCommandFlags(opt); e != nil {
 			return e
 		}
 		return productCommand(ctx, opt, emit)
 	}
 	if len(opt.command) >= 2 && opt.command[0] == "auth" {
-		return bootstrapCommand(ctx, opt, emit, os.Stdin)
+		return bootstrapCommand(ctx, opt, emit, stdinFor(ctx))
 	}
 	switch command {
 	case "context refs":
 		if len(opt.flags) != 0 || opt.profileSelected || opt.endpoint != "" {
 			return invalid("context refs accepts no profile or request flags")
 		}
-		cwd, e := os.Getwd()
+		cwd, e := fsFor(ctx).Getwd()
 		if e != nil {
 			return invalid("working directory unavailable")
 		}
@@ -244,7 +244,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 	case "version":
 		return emitVersion(emit)
 	case "init":
-		p, err := service.Initialize(opt.selection)
+		p, err := initProfileCtx(ctx, opt.selection)
 		if err != nil {
 			return err
 		}
@@ -482,11 +482,11 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			}
 		}
 	case "service status", "status", "doctor", "service stop":
-		p, err := service.Load(opt.selection)
+		p, err := loadProfileCtx(ctx, opt.selection)
 		if err != nil {
 			return err
 		}
-		id, err := service.ReadDiscovery(p)
+		id, err := readDiscoveryCtx(ctx, p)
 		if err != nil {
 			if command == "doctor" {
 				return fmt.Errorf("service discovery unavailable; use haeryong daemon run with the same --profile/--data-dir selection; for a port conflict choose an explicit unused --port, then rerun doctor: %w", err)
@@ -502,7 +502,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			}
 			return emit(map[string]any{"stopped": true, "instance_id": id.InstanceID})
 		}
-		actual, err := localcontrol.Verify(ctx, p, id)
+		actual, err := verifyLocalCtx(ctx, p, id)
 		if err != nil {
 			if command == "doctor" {
 				return fmt.Errorf("local endpoint identity check failed; preserve the existing listener, verify the selected profile and use daemon run with an explicit unused --port for recovery: %w", err)
@@ -545,12 +545,12 @@ func managedProfileMismatch() error {
 }
 
 func stopService(ctx context.Context, p service.Profile, id service.Identity) error {
-	if err := localcontrol.Stop(ctx, p, id); err != nil {
+	if err := stopLocalCtx(ctx, p, id); err != nil {
 		return err
 	}
 	deadline, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
-	return service.WaitStopped(deadline, p)
+	return waitStoppedCtx(deadline, p)
 }
 
 // The daemon loop uses this decision only after Runner has joined all owners.
@@ -602,6 +602,31 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
+	code, errCode, err := classifyCommandFailure(opt, err)
+	var recorded *recordedCommandError
+	var data any
+	if errors.As(err, &recorded) {
+		data = map[string]any{"operation_id": recorded.operation, "original_status": recorded.status}
+	}
+	var pending interface{ PendingOperationID() string }
+	if errors.As(err, &pending) {
+		data = map[string]any{"operation_id": pending.PendingOperationID(), "original_status": nil}
+	}
+	var emitted error
+	if opt.json {
+		emitted = json.NewEncoder(stdout).Encode(envelope{Warnings: warnings, Data: data, Error: &errorBody{Code: errCode, Message: err.Error()}, RequestID: requestID})
+	}
+	_, diagnosticError := fmt.Fprintln(stderr, err)
+	if recorded != nil && emitted == nil && diagnosticError == nil && recorded.acknowledge != nil {
+		if e := recorded.acknowledge(); e != nil {
+			fmt.Fprintln(stderr, e)
+			return 5
+		}
+	}
+	return code
+}
+
+func classifyCommandFailure(opt options, err error) (int, string, error) {
 	code := 5
 	var typed commandError
 	if errors.As(err, &typed) {
@@ -617,27 +642,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
-	var recorded *recordedCommandError
-	var data any
-	if errors.As(err, &recorded) {
-		data = map[string]any{"operation_id": recorded.operation, "original_status": recorded.status}
-	}
-	var pending interface{ PendingOperationID() string }
-	if errors.As(err, &pending) {
-		data = map[string]any{"operation_id": pending.PendingOperationID(), "original_status": nil}
-	}
-	var emitted error
-	if opt.json {
-		emitted = json.NewEncoder(stdout).Encode(envelope{Warnings: warnings, Data: data, Error: &errorBody{Code: map[int]string{2: "INVALID_INPUT", 3: "DENIED", 4: "CONFLICT", 5: "UNAVAILABLE", 6: "RECONCILIATION_REQUIRED"}[code], Message: err.Error()}, RequestID: requestID})
-	}
-	_, diagnosticError := fmt.Fprintln(stderr, err)
-	if recorded != nil && emitted == nil && diagnosticError == nil && recorded.acknowledge != nil {
-		if e := recorded.acknowledge(); e != nil {
-			fmt.Fprintln(stderr, e)
-			return 5
-		}
-	}
-	return code
+	errCode := map[int]string{2: "INVALID_INPUT", 3: "DENIED", 4: "CONFLICT", 5: "UNAVAILABLE", 6: "RECONCILIATION_REQUIRED"}[code]
+	return code, errCode, err
 }
 
 func main() {

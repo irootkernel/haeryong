@@ -13,7 +13,6 @@ import (
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/service"
-	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 var _ = It("T-016-03 refuses shell_origins plans and commits over Cockpit without leaking receipts or events while permitting TCP owner bearer", Label("integration"), func() {
@@ -112,7 +111,7 @@ var _ = It("T-016-03 refuses shell_origins plans and commits over Cockpit withou
 	Expect(code).To(Equal(http.StatusOK))
 
 	// A plan touching shell_origins is refused over Cockpit with 403 FORBIDDEN and zero receipt/event side effects.
-	shellPort := portband.MustPort(t)
+	const shellPort = 39111
 	shell := map[string]any{
 		"origin":                fmt.Sprintf("http://127.0.0.1:%d", shellPort),
 		"scope":                 "local",

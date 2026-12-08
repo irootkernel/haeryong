@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 	generation "haeryong.local/haeryong/internal/application/generation"
-	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -38,7 +36,7 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	}
 	intent := clientstate.CommandIntent{Method: "POST", Target: target, SourcePath: path, ProjectID: opt.flags["project"], ExpectedRevision: explicit}
 	var request generation.Request
-	prepare := func(state *clientstate.Store, identity transfer.Identity) error {
+	prepare := func(state callerState, identity transfer.Identity) error {
 		var err error
 		request, err = readGenerationRequest(ctx, state, identity, path, opt.flags["project"])
 		return err
@@ -163,7 +161,7 @@ func generationCommand(ctx context.Context, opt options, emit func(any) error) (
 	}
 	return followGeneration(ctx, api, state, j, intent, opt.flags["operation-id"] == "", emit)
 }
-func readGenerationRequest(ctx context.Context, state *clientstate.Store, identity transfer.Identity, path, explicitProject string) (generation.Request, error) {
+func readGenerationRequest(ctx context.Context, state callerState, identity transfer.Identity, path, explicitProject string) (generation.Request, error) {
 	selection, e := state.Association()
 	if e != nil && !errors.Is(e, domain.ErrNotFound) {
 		return generation.Request{}, e
@@ -177,7 +175,7 @@ func readGenerationRequest(ctx context.Context, state *clientstate.Store, identi
 			selection.ProjectID = identity.UnfiledProjectID
 		}
 	}
-	file, e := os.Open(path)
+	file, e := fsFor(ctx).Open(path)
 	if e != nil {
 		return generation.Request{}, e
 	}
@@ -195,7 +193,7 @@ func readGenerationRequest(ctx context.Context, state *clientstate.Store, identi
 	return request, nil
 }
 
-func captureGenerationRequest(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, request generation.Request, path, explicitProject, key, target, match string) (transfer.Journal, error) {
+func captureGenerationRequest(ctx context.Context, api *client.Client, state callerState, identity transfer.Identity, request generation.Request, path, explicitProject, key, target, match string) (transfer.Journal, error) {
 	var j transfer.Journal
 	refs, ambientOnly, e := cliContextRefs(ctx, request.ContextRefs)
 	if e != nil {
@@ -260,12 +258,13 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 		}
 		// Capture the exact prompt in the existing protected snapshot format. This
 		// private temporary file is removed after the immutable copy is flushed.
-		temp, e := os.CreateTemp(filepath.Join(state.Root, "snapshots"), "generation-request-*")
+		fsys := fsFor(ctx)
+		temp, e := fsys.CreateTemp(filepath.Join(state.RootDir(), "snapshots"), "generation-request-*")
 		if e != nil {
 			return j, e
 		}
 		name := temp.Name()
-		defer os.Remove(name)
+		defer fsys.Remove(name)
 		_, e = io.Copy(temp, strings.NewReader(request.Prompt))
 		e = errors.Join(e, temp.Sync(), temp.Close())
 		if e != nil {
@@ -293,7 +292,7 @@ func captureGenerationRequest(ctx context.Context, api *client.Client, state *cl
 	return j, nil
 }
 
-func generationDispatchClient(ctx context.Context, opt options, selected *client.Client, state *clientstate.Store, j *transfer.Journal) (*client.Client, error) {
+func generationDispatchClient(ctx context.Context, opt options, selected *client.Client, state callerState, j *transfer.Journal) (*client.Client, error) {
 	if j.Generation.DispatchReady {
 		current, e := selected.Identity(ctx)
 		if e != nil {
@@ -307,7 +306,7 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 		}
 	}
 	if j.Generation.CredentialPath != "" {
-		credential, e := client.LoadCredential(j.Generation.CredentialPath)
+		credential, e := loadCredentialCtx(ctx, j.Generation.CredentialPath)
 		if e != nil {
 			return nil, productError(e)
 		}
@@ -315,7 +314,7 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 		if endpoint == "" {
 			endpoint = credential.Endpoint
 		}
-		api, e := client.New(endpoint, opt.selection.Profile, credential)
+		api, e := newClientCtx(ctx, endpoint, opt.selection.Profile, credential)
 		if e != nil {
 			return nil, e
 		}
@@ -336,15 +335,15 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 	// issuance is used only after exact local discovery matches that owner API.
 	local := false
 	if actor.Scope.Kind == "owner" && opt.endpoint == "" {
-		profile, e := service.Load(opt.selection)
+		profile, e := loadProfileCtx(ctx, opt.selection)
 		if e == nil {
-			discovery, e := service.ReadDiscovery(profile)
+			discovery, e := readDiscoveryCtx(ctx, profile)
 			if e == nil && discovery.LibraryID == j.Generation.Launcher.LibraryID {
 				ownerPath := opt.flags["credential"]
 				if ownerPath == "" {
-					ownerPath = filepath.Join(state.Root, "credential.json")
+					ownerPath = filepath.Join(state.RootDir(), "credential.json")
 				}
-				credential, e := client.LoadCredential(ownerPath)
+				credential, e := loadCredentialCtx(ctx, ownerPath)
 				if e != nil {
 					return nil, e
 				}
@@ -391,7 +390,7 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 	defer release()
 	grantOpt := opt
 	grantOpt.command = []string{"auth", "grant", "create"}
-	grantOpt.flags = map[string]string{"input": path, "client-dir": state.Root}
+	grantOpt.flags = map[string]string{"input": path, "client-dir": state.RootDir()}
 	if value := opt.flags["credential"]; value != "" {
 		grantOpt.flags["credential"] = value
 	}
@@ -413,11 +412,11 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 	if e != nil {
 		return nil, e
 	}
-	credential, e := client.LoadCredential(credentialPath)
+	credential, e := loadCredentialCtx(ctx, credentialPath)
 	if e != nil {
 		return nil, e
 	}
-	api, e := client.New(credential.Endpoint, opt.selection.Profile, credential)
+	api, e := newClientCtx(ctx, credential.Endpoint, opt.selection.Profile, credential)
 	if e != nil {
 		return nil, e
 	}
@@ -437,7 +436,7 @@ func generationDispatchClient(ctx context.Context, opt options, selected *client
 	}
 	return api, nil
 }
-func followGeneration(ctx context.Context, api *client.Client, state *clientstate.Store, j transfer.Journal, intent clientstate.CommandIntent, automatic bool, emit func(any) error) error {
+func followGeneration(ctx context.Context, api *client.Client, state callerState, j transfer.Journal, intent clientstate.CommandIntent, automatic bool, emit func(any) error) error {
 	if j.Response == nil {
 		return productError(transfer.ErrReconcile)
 	}

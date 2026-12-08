@@ -1,36 +1,105 @@
 package client
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/application/transfer"
-	sec "haeryong.local/haeryong/internal/security/session"
+	"io"
+	"io/fs"
 	"net/http"
-	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"haeryong.local/haeryong/internal/application/transfer"
+	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-var _ = It("TestPendingKResponsePollsOnlyLocalIdentityAndKeepsOther202Kinds", Label("integration"), func() {
+type memClientFS struct {
+	fs *memfs.MemFS
+}
+
+func (m memClientFS) Abs(p string) (string, error) {
+	cleaned := filepath.ToSlash(p)
+	if !strings.HasPrefix(cleaned, "/") {
+		cleaned = "/" + cleaned
+	}
+	return path.Clean(cleaned), nil
+}
+func (m memClientFS) Lstat(name string) (fs.FileInfo, error) { return m.fs.Lstat(name) }
+func (m memClientFS) Open(name string) (File, error)         { return m.fs.Open(name) }
+func (m memClientFS) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	return m.fs.OpenFile(name, flag, perm)
+}
+func (m memClientFS) RenameNoReplace(from, to string) error {
+	if _, err := m.fs.Lstat(to); err == nil {
+		return syscall.EEXIST
+	}
+	return m.fs.Rename(from, to)
+}
+func (m memClientFS) Remove(name string) error       { return m.fs.Remove(name) }
+func (m memClientFS) SyncDir(string) error           { return nil }
+func (m memClientFS) SameFile(a, b fs.FileInfo) bool { return m.fs.SameFile(a, b) }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type hostRouter struct {
+	routes map[string]http.RoundTripper
+}
+
+func (h hostRouter) RoundTrip(r *http.Request) (*http.Response, error) {
+	rt, ok := h.routes[r.URL.Host]
+	if !ok {
+		return nil, fmt.Errorf("unexpected host %q", r.URL.Host)
+	}
+	return rt.RoundTrip(r)
+}
+
+type truncatedBody struct {
+	data []byte
+	pos  int
+}
+
+func (b *truncatedBody) Read(p []byte) (int, error) {
+	if b.pos >= len(b.data) {
+		return 0, io.ErrUnexpectedEOF
+	}
+	n := copy(p, b.data[b.pos:])
+	b.pos += n
+	return n, nil
+}
+func (b *truncatedBody) Close() error { return nil }
+
+var _ = It("TestPendingKResponsePollsOnlyLocalIdentityAndKeepsOther202Kinds", Label("unit"), func() {
 	t := GinkgoT()
 
 	const key = "12345678-1234-1234-1234-123456789abc"
+	const primaryOrigin = "http://127.0.0.1:41001"
+	const otherOrigin = "http://127.0.0.1:41002"
 	var forwarded atomic.Int64
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { forwarded.Add(1); w.WriteHeader(204) }))
-	defer other.Close()
+	otherRT := memnet.HandlerRoundTripper(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		forwarded.Add(1)
+		w.WriteHeader(204)
+	}))
 	for _, kind := range []string{"pending", "job_creation", "natural_pending", "foreign_url", "different_id"} {
 		func() {
 			By(kind)
 			var polls atomic.Int64
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			primaryRT := memnet.HandlerRoundTripper(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == "GET" {
 					Expect(r.URL.Path != "/api/v1/operations/"+key).To(BeFalse(), func() string { return fmt.Sprint("poll changed original operation target", r.URL.Path) })
@@ -44,17 +113,20 @@ var _ = It("TestPendingKResponsePollsOnlyLocalIdentityAndKeepsOther202Kinds", La
 					fmt.Fprint(w, `{"data":{"job_id":"original-job"}}`)
 					return
 				}
-				id, path := key, "/api/v1/operations/"+key
+				id, opPath := key, "/api/v1/operations/"+key
 				if kind == "foreign_url" {
-					path = other.URL + path
+					opPath = otherOrigin + opPath
 				}
 				if kind == "different_id" {
 					id = "87654321-1234-1234-1234-123456789abc"
 				}
-				json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"state": "accepted", "operation_id": id, "operation_url": path}})
+				json.NewEncoder(w).Encode(map[string]any{"data": map[string]string{"state": "accepted", "operation_id": id, "operation_url": opPath}})
 			}))
-			defer server.Close()
-			api, e := New(server.URL, "fixture", testCredential(t, server.URL))
+			router := hostRouter{routes: map[string]http.RoundTripper{
+				"127.0.0.1:41001": primaryRT,
+				"127.0.0.1:41002": otherRT,
+			}}
+			api, e := New(primaryOrigin, "fixture", testCredential(t, primaryOrigin), WithTransport(router))
 			Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
 			selectedKey := key
@@ -84,7 +156,6 @@ var _ = It("TestPendingKResponsePollsOnlyLocalIdentityAndKeepsOther202Kinds", La
 		}()
 	}
 	Expect(forwarded.Load() != 0).To(BeFalse(), func() string { return fmt.Sprint("server operation_url received request/credential") })
-
 })
 
 func testCredential(t GinkgoTInterface, endpoint string) Credential {
@@ -95,74 +166,62 @@ func testCredential(t GinkgoTInterface, endpoint string) Credential {
 	return Credential{Endpoint: endpoint, Profile: "fixture", LibraryID: "labelled-library", Token: token}
 }
 
-var _ = It("TestCredentialOriginProfileBindingAndRedirectNeverForward", Label("integration"), func() {
+var _ = It("TestCredentialOriginProfileBindingAndRedirectNeverForward", Label("unit"), func() {
 	t := GinkgoT()
 
+	const sourceOrigin = "http://127.0.0.1:41011"
+	const otherOrigin = "http://127.0.0.1:41012"
 	var forwarded atomic.Int64
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	otherRT := memnet.HandlerRoundTripper(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "" {
 			forwarded.Add(1)
 		}
 		w.WriteHeader(204)
 	}))
-	defer other.Close()
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL+"/api/v1/private", 302) }))
-	defer source.Close()
-	credential := testCredential(t, source.URL)
-	api, e := New(source.URL, "fixture", credential)
+	sourceRT := memnet.HandlerRoundTripper(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, otherOrigin+"/api/v1/private", 302)
+	}))
+	router := hostRouter{routes: map[string]http.RoundTripper{
+		"127.0.0.1:41011": sourceRT,
+		"127.0.0.1:41012": otherRT,
+	}}
+	credential := testCredential(t, sourceOrigin)
+	api, e := New(sourceOrigin, "fixture", credential, WithTransport(router))
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 	{
-
 		_, e = api.Call(context.Background(), "GET", "/api/v1/private", "", nil, nil)
 		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("redirect followed") })
 	}
 	Expect(forwarded.Load() != 0).To(BeFalse(), func() string { return fmt.Sprint("bearer reached redirect target") })
 	{
-
-		_, e = New(other.URL, "fixture", credential)
+		_, e = New(otherOrigin, "fixture", credential, WithTransport(router))
 		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("endpoint change widened credential") })
 	}
 	{
-
-		_, e = New(source.URL, "other-profile", credential)
+		_, e = New(sourceOrigin, "other-profile", credential, WithTransport(router))
 		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("profile binding ignored") })
 	}
 
-	path := filepath.Join(t.TempDir(), "selected.json")
+	fsys := memfs.New()
+	mfs := memClientFS{fs: fsys}
+	credPath := "/mem/selected.json"
 	b, _ := json.Marshal(credential)
-	{
-		e = os.WriteFile(path, b, 0600)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-	{
+	Expect(fsys.WriteBytes(credPath, b, 0600)).To(Succeed())
 
-		_, e = LoadCredential(path)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
+	_, e = LoadCredentialFS(mfs, credPath)
+	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-	link := path + ".link"
-	{
-		e = os.Symlink(path, link)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-	{
+	link := credPath + ".link"
+	Expect(fsys.Symlink(credPath, link)).To(Succeed())
+	_, e = LoadCredentialFS(mfs, link)
+	Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("symlink credential accepted") })
 
-		_, e = LoadCredential(link)
-		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("symlink credential accepted") })
-	}
-	{
-
-		e = os.Chmod(path, 0644)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-	{
-
-		_, e = LoadCredential(path)
-		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("public credential accepted") })
-	}
-
+	Expect(fsys.Chmod(credPath, 0644)).To(Succeed())
+	_, e = LoadCredentialFS(mfs, credPath)
+	Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("public credential accepted") })
 })
-var _ = It("TestVerifiedDownloadResumesExactRangeAfterInterruptedBody", Label("integration"), func() {
+
+var _ = It("TestVerifiedDownloadResumesExactRangeAfterInterruptedBody", Label("unit"), func() {
 	t := GinkgoT()
 
 	content := []byte(strings.Repeat("exact-stream-", 10000))
@@ -170,56 +229,68 @@ var _ = It("TestVerifiedDownloadResumesExactRangeAfterInterruptedBody", Label("i
 	representation := "sha-256=:" + base64.StdEncoding.EncodeToString(hash[:]) + ":"
 	var calls atomic.Int64
 	var ranged atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	const origin = "http://127.0.0.1:41021"
+
+	rt := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		call := calls.Add(1)
 		if call == 1 {
-			connection, buffer, e := w.(http.Hijacker).Hijack()
-			if e != nil {
-				Fail(fmt.Sprint(e))
-				return
-			}
-			defer connection.Close()
-			fmt.Fprintf(buffer, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\nETag: \"immutable\"\r\nRepr-Digest: %s\r\nHaeryong-Resolved-Path: first.html\r\n\r\n", len(content), representation)
-			buffer.Write(content[:4000])
-			buffer.Flush()
-			return
+			h := make(http.Header)
+			h.Set("Content-Type", "application/octet-stream")
+			h.Set("Content-Length", fmt.Sprint(len(content)))
+			h.Set("ETag", `"immutable"`)
+			h.Set("Repr-Digest", representation)
+			h.Set("Haeryong-Resolved-Path", "first.html")
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				Status:        "200 OK",
+				Header:        h,
+				ContentLength: int64(len(content)),
+				Body:          &truncatedBody{data: content[:4000]},
+				Request:       r,
+			}, nil
 		}
-		Expect(r.Header.Get("Range") != "bytes=4000-" || r.Header.Get("If-Range") != "\"immutable\"").To(BeFalse(), func() string { return fmt.Sprintf("lost stable range validator") })
+		Expect(r.Header.Get("Range") != "bytes=4000-" || r.Header.Get("If-Range") != `"immutable"`).To(BeFalse(), func() string { return fmt.Sprintf("lost stable range validator") })
 
 		ranged.Store(true)
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("ETag", "\"immutable\"")
-		w.Header().Set("Repr-Digest", representation)
-		w.Header().Set("Haeryong-Resolved-Path", "first.html")
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes 4000-%d/%d", len(content)-1, len(content)))
-		w.Header().Set("Content-Length", fmt.Sprint(len(content)-4000))
-		w.WriteHeader(206)
-		w.Write(content[4000:])
-	}))
-	defer server.Close()
-	api, e := New(server.URL, "fixture", testCredential(t, server.URL))
+		h := make(http.Header)
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("ETag", `"immutable"`)
+		h.Set("Repr-Digest", representation)
+		h.Set("Haeryong-Resolved-Path", "first.html")
+		h.Set("Content-Range", fmt.Sprintf("bytes 4000-%d/%d", len(content)-1, len(content)))
+		h.Set("Content-Length", fmt.Sprint(len(content)-4000))
+		return &http.Response{
+			StatusCode:    http.StatusPartialContent,
+			Status:        "206 Partial Content",
+			Header:        h,
+			ContentLength: int64(len(content) - 4000),
+			Body:          io.NopCloser(bytes.NewReader(content[4000:])),
+			Request:       r,
+		}, nil
+	})
+
+	fsys := memfs.New()
+	Expect(fsys.MkdirAll("/mem/dl", 0700)).To(Succeed())
+	api, e := New(origin, "fixture", testCredential(t, origin), WithTransport(rt), WithFS(memClientFS{fs: fsys}))
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-	target := filepath.Join(t.TempDir(), "first.html")
+	target := "/mem/dl/first.html"
 	{
 		_, _, e = api.Download(context.Background(), "version-fixture", "first.html", target, false)
 		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("interruption reported complete") })
 	}
 	{
-
-		_, e = os.Stat(target)
-		Expect(!os.IsNotExist(e)).To(BeFalse(), func() string { return fmt.Sprint("partial output published") })
+		_, e = fsys.Stat(target)
+		Expect(!errors.Is(e, os.ErrNotExist)).To(BeFalse(), func() string { return fmt.Sprint("partial output published") })
 	}
 
 	result, _, e := api.Download(context.Background(), "version-fixture", "first.html", target, false)
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-	actual, e := os.ReadFile(target)
+	actual, e := fsys.ReadFile(target)
 	Expect(e != nil || !strings.EqualFold(result.SHA256, fmt.Sprintf("%x", hash)) || string(actual) != string(content) || !result.Resumed || !ranged.Load()).To(BeFalse(), func() string { return fmt.Sprint("resumed output differed", e) })
 	{
-
 		_, _, e = api.Download(context.Background(), "version-fixture", "first.html", target, false)
 		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("existing destination overwritten") })
 	}
-
 })

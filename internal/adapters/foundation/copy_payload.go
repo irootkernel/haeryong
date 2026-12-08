@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 
 	"haeryong.local/haeryong/internal/domain"
@@ -111,13 +112,52 @@ func (v *exportView) exactPayloadRoot(handle *os.Root, root string) error {
 	return nil
 }
 
+func (v *exportView) exactPayloadRootFS(root string) error {
+	if root == "." {
+		return nil
+	}
+	if v.rootDirectories == nil {
+		v.rootDirectories = map[string]map[string]string{}
+	}
+	parent := "."
+	for _, component := range strings.Split(root, "/") {
+		if e := v.ctx.Err(); e != nil {
+			return e
+		}
+		children, ok := v.rootDirectories[parent]
+		if !ok {
+			entries, e := v.fsys.ReadDir(path.Join(v.directory, parent))
+			if e != nil {
+				return e
+			}
+			children = map[string]string{}
+			for _, entry := range entries {
+				if e := v.ctx.Err(); e != nil {
+					return e
+				}
+				children[entry.Name()] = exportEntryKind(entry.Type())
+			}
+			v.rootDirectories[parent] = children
+		}
+		if children[component] != "directory" {
+			return domain.ErrContentIntegrity
+		}
+		if parent == "." {
+			parent = component
+		} else {
+			parent += "/" + component
+		}
+	}
+	return nil
+}
+
 // Enumerate a typed logical namespace. Directory names come from non-following
 // traversal after literal root checks; ZIP names include its implied parents.
 func (v *exportView) walkNamespace(root string, visit func(string, string) error) error {
 	if e := v.ctx.Err(); e != nil {
 		return e
 	}
-	if v.archive != nil {
+	if v.isArchive {
 		// The ZIP prefix may be implicit. An explicit entry at the claimed
 		// directory root, however, cannot contradict that logical type.
 		if root != "." {
@@ -145,6 +185,50 @@ func (v *exportView) walkNamespace(root string, visit func(string, string) error
 					return e
 				}
 			}
+		}
+	} else if v.fsys != nil {
+		if e := v.exactPayloadRootFS(root); e != nil {
+			return e
+		}
+		base := v.directory
+		if root != "." {
+			base = path.Join(v.directory, root)
+		}
+		var walk func(rel string) error
+		walk = func(rel string) error {
+			if e := v.ctx.Err(); e != nil {
+				return e
+			}
+			dir := base
+			if rel != "" {
+				dir = path.Join(base, rel)
+			}
+			entries, e := v.fsys.ReadDir(dir)
+			if e != nil {
+				return e
+			}
+			for _, entry := range entries {
+				if e := v.ctx.Err(); e != nil {
+					return e
+				}
+				child := entry.Name()
+				if rel != "" {
+					child = rel + "/" + child
+				}
+				kind := exportEntryKind(entry.Type())
+				if e := visit(child, kind); e != nil {
+					return e
+				}
+				if kind == "directory" {
+					if e := walk(child); e != nil {
+						return e
+					}
+				}
+			}
+			return nil
+		}
+		if e := walk(""); e != nil {
+			return e
 		}
 	} else {
 		handle, e := os.OpenRoot(v.directory)

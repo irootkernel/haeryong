@@ -5,11 +5,12 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"syscall"
 	"time"
@@ -24,129 +25,22 @@ import (
 )
 
 func directoryFixture(mode string) (*Driver, domain.ProviderAttempt, []domain.ProviderInput, *testStore) {
-	root := GinkgoT().TempDir()
-	binary := filepath.Join(root, "controlled-codex")
-	script := `#!/usr/bin/env python3
-import sys,json,os,time,signal,shutil
-mode=MODE
-if '--version' in sys.argv:print('codex-cli 0.164.0');sys.exit(0)
-cwd=None
-def send(value):sys.stdout.write(json.dumps(value)+'\n');sys.stdout.flush()
-def full():return {'id':'generation-turn','status':'completed','itemsView':'full','items':[{'type':'reasoning','summary':['PRIVATE_REASONING']},{'type':'agentMessage','phase':'final_answer','text':'First final'},{'type':'agentMessage','phase':'commentary','text':'COMMENTARY'},{'type':'agentMessage','phase':'final_answer','text':'Second final'}]}
-def late(signum,frame):
- if cwd:
-  with open(os.path.join(cwd,'result','drained.txt'),'w') as f:
-   f.write('late owned writer drained');f.flush();os.fsync(f.fileno())
-  with open(sys.argv[0]+'.late-written','w') as f:f.write('late writer persisted')
- sys.exit(0)
-if mode=='late_writer':signal.signal(signal.SIGTERM,late)
-for line in sys.stdin:
- r=json.loads(line);method=r['method'];p=r.get('params',{});result={}
- with open(sys.argv[0]+'.trace','a') as f:f.write(json.dumps({'method':method,'view':p.get('itemsView')})+'\n')
- if method=='initialized':continue
- if method=='initialize':result={'userAgent':'controlled'}
- if method=='account/read':result={'requiresOpenaiAuth':True,'account':{'type':'chatgpt'}}
- if method=='config/read':result={'config':{}}
- if method=='account/rateLimits/read':result={'ordinaryUsageAllowed':None}
- if method=='model/list':result={'data':[{'model':'controlled-model'}],'nextCursor':None}
- if method=='thread/start':
-  cwd=p['cwd'];assert p['sandbox']=='workspace-write' and p['approvalPolicy']=='never'
-  result={'approvalPolicy':'never','cwd':cwd,'model':'controlled-model','modelProvider':'openai','sandbox':{'type':'readOnly' if mode=='wrong_mode' else 'workspaceWrite','networkAccess':False},'thread':{'id':'generation-thread'}}
- if method=='skills/list':
-  selected=p['cwds'][0];skill=os.path.join(selected,'.agents','skills','use-haeryong','SKILL.md')
-  assert os.path.isfile(skill)
-  result={'data':[{'cwd':selected,'skills':[] if mode=='skill_missing' else [{'name':'use-haeryong','path':skill,'enabled':mode!='skill_disabled'}],'errors':[]}]}
- if method=='turn/start':
-  policy=p['sandboxPolicy'];assert policy=={'type':'workspaceWrite','writableRoots':[cwd],'networkAccess':False,'excludeTmpdirEnvVar':True,'excludeSlashTmp':True}
-  skill=[x for x in p['input'] if x['type']=='skill'];assert len(skill)==1 and skill[0]['path']==os.path.join(cwd,'.agents','skills','use-haeryong','SKILL.md')
-  assert p['input'][-1]['text']=='Exact source: π\n'
-  if mode=='prompt_ref':
-   import hashlib
-   assert p['input'][0]['text']==('large exact request π\n'*4096)
-   contexts=[(i,json.loads(x['text'])) for i,x in enumerate(p['input']) if x['type']=='text' and x['text'].startswith('{"authority":')]
-   assert len(contexts)==1
-   i,context=contexts[0]
-   assert context['basis']=='explanation_context' and context['reference']['version_id']=='11111111-1111-4111-8111-111111111111'
-   assert hashlib.sha256(p['input'][i+1]['text'].encode()).hexdigest()==context['reference']['bytes_sha256']==context['supplied_object_sha256']
+	root := "/mem/codex-gen"
+	mfs := newMemScratchFS(root)
+	binary := path.Join(root, "controlled-codex")
+	binaryBytes := "fake-codex-gen-" + mode
+	binSum := sha256.Sum256([]byte(binaryBytes))
+	runner := newScriptedRunner(mode, root, mfs.fs)
+	runner.directoryMode = true
 
-  if mode=='whole_ref':
-   import base64,hashlib
-   assert p['input'][0]['text']=='Generate using the complete prior version π'
-   metadata=[]
-   for i,part in enumerate(p['input']):
-    if part['type']!='text':continue
-    try:value=json.loads(part['text'])
-    except (ValueError,TypeError):continue
-    if isinstance(value,dict):metadata.append((i,value))
-   contexts=[(i,m) for i,m in metadata if m.get('basis')=='explanation_context']
-   assert len(contexts)==1
-   i,context=contexts[0]
-   reference=context['reference']
-   assert reference=={'version_id':'11111111-1111-4111-8111-111111111111','page_path':None,'region_id':None,'bytes_sha256':'b'*64}
-   manifest=p['input'][i+1]['text'].encode()
-   assert manifest==b'{"inventory":"immutable whole directory"}'
-   assert context['supplied_object_sha256']==hashlib.sha256(manifest).hexdigest()
-   assert context['byte_size']==len(manifest) and context['supplied_object_sha256']!=reference['bytes_sha256']
-   expected={'pages/%02d.html'%i:('<html>complete page %d π</html>'%i).encode() for i in range(66)}
-   expected.update({'behavior.js':b'globalThis.savedQuestion=true','attachment.bin':bytes([0,255,1,2])})
-   entries=[(i,m) for i,m in metadata if m.get('basis') in ('explanation_file','explanation_entry')]
-   assert [m['path'] for _,m in entries]==sorted([*expected,'empty','alias.html']), 'complete immutable directory is required before ACK'
-   files=0
-   for i,entry in entries:
-    path=entry['path']
-    if entry['basis']=='explanation_entry':
-     assert (path,entry['kind'],entry['link_target']) in [('empty','directory',''),('alias.html','symlink','pages/00.html')]
-     continue
-    files+=1
-    raw=expected[path]
-    assert entry['kind']=='file' and entry['bytes_sha256']==hashlib.sha256(raw).hexdigest() and entry['byte_size']==len(raw)
-    body=p['input'][i+1]
-    assert body['type']=='text'
-    if path=='attachment.bin':
-     assert entry['encoding']=='base64' and base64.b64decode(body['text'],validate=True)==raw
-    else:
-     assert entry['encoding']=='utf-8' and body['text'].encode()==raw
-   assert len(entries)==70 and files==68
-   source=[m for _,m in metadata if 'source' in m and 'location' in m]
-   assert len(source)==1 and source[0]['bytes_sha256']==hashlib.sha256('Exact source: π\n'.encode()).hexdigest()
-   with open(sys.argv[0]+'.whole-frame-checked','w') as f:json.dump({'entries':len(entries),'files':files},f)
-
-  out=os.path.join(cwd,'result');os.makedirs(os.path.join(out,'pages'));os.makedirs(os.path.join(out,'empty'))
-  with open(os.path.join(out,'read.html'),'w') as f:f.write('<a href="pages/next.html">next</a><script src="app.js"></script>')
-  with open(os.path.join(out,'pages','next.html'),'w') as f:f.write('<html>complete next</html>')
-  with open(os.path.join(out,'app.js'),'w') as f:f.write('globalThis.complete=true')
-  with open(os.path.join(out,'attachment.任意'),'wb') as f:f.write(bytes([0,255,1,2]))
-  os.symlink('pages/next.html',os.path.join(out,'alias'))
-  if mode=='bad_skill':
-   with open(skill[0]['path'],'a') as f:f.write('\nmodified guidance')
-  if mode=='symlink_root':
-   shutil.rmtree(out);outside=os.path.join(os.path.dirname(sys.argv[0]),'outside');os.mkdir(outside)
-   with open(os.path.join(outside,'private.txt'),'w') as f:f.write('must not capture')
-   os.symlink(outside,out)
-  send({'id':r['id'],'result':{'turn':{'id':'generation-turn','status':'inProgress','items':[]}}})
-  if mode=='unknown':break
-  terminal=full()
-  if mode=='summary':terminal['itemsView']='summary';terminal['items']=terminal['items'][-1:]
-  send({'method':'turn/completed','params':{'threadId':'generation-thread','turn':terminal}})
-  continue
- if method=='thread/turns/list':
-  complete=mode!='unknown' or os.path.exists(sys.argv[0]+'.complete')
-  terminal=full() if complete else {'id':'generation-turn','status':'inProgress','items':[]}
-  terminal['itemsView']=p['itemsView']
-  if p['itemsView']=='notLoaded':terminal.pop('items',None)
-  result={'data':[terminal],'nextCursor':None}
- send({'id':r['id'],'result':result})
-if mode=='late_writer':
- while True:time.sleep(1)
-`
-	encoded, _ := json.Marshal(mode)
-	script = strings.Replace(script, "MODE", string(encoded), 1)
-	Expect(os.WriteFile(binary, []byte(script), 0700)).To(Succeed())
 	tx := &testTx{}
 	store := &testStore{tx: tx}
-	path, owned, e := skills.Materialize(root)
+	owned, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	inv := domain.ProviderInvocation{Prompt: "Generate the complete selected tree", Generation: &domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version, Intent: "draft"}}
+	skillPath := path.Join(root, owned.SHA256, "use-haeryong", "SKILL.md")
+	Expect(mfs.fs.WriteBytes(skillPath, skills.Content(), 0600)).To(Succeed())
+
+	inv := domain.ProviderInvocation{Prompt: "Generate the complete selected tree", Generation: &domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: owned.SHA256, SkillVersion: owned.Version, Intent: "draft"}}
 	read, e := tx.CapturedRead("read")
 	Expect(e).NotTo(HaveOccurred())
 	target := json.RawMessage(`{"project_id":"project","document_id":null,"intent":"draft"}`)
@@ -159,7 +53,12 @@ if mode=='late_writer':
 	a := domain.ProviderAttempt{ID: attempt, JobID: "job", RequestSHA: sha, TargetSetID: "target"}
 	d := New(store, testBytes{}, root)
 	d.Binary = binary
-	d.BinarySHA = fmt.Sprintf("%x", sha256.Sum256([]byte(script)))
+	d.BinarySHA = hex.EncodeToString(binSum[:])
+	d.ReadBinary = func(string) (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(binaryBytes)), nil
+	}
+	d.Runner = runner
+	d.FS = mfs
 	return d, a, []domain.ProviderInput{{AttemptID: a.ID, ReadID: "read", Hash: read.BytesSHA}}, store
 }
 
@@ -173,27 +72,6 @@ type directoryCloseBarrierStore struct {
 func (s *directoryCloseBarrierStore) Job(ctx context.Context, id string) (domain.Job, error) {
 	s.install()
 	return s.testStore.Job(ctx, id)
-}
-
-func waitDirectoryWriteAcknowledgment(path string) error {
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for {
-		body, e := os.ReadFile(path)
-		if e == nil && string(body) == "late writer persisted" {
-			return nil
-		}
-		if e != nil && !os.IsNotExist(e) {
-			return e
-		}
-		select {
-		case <-deadline.C:
-			return fmt.Errorf("controlled late-writer acknowledgment not observed")
-		case <-tick.C:
-		}
-	}
 }
 
 func directoryEntries(out work.ProviderOutcome) map[string][]byte {
@@ -217,9 +95,10 @@ func directoryEntries(out work.ProviderOutcome) map[string][]byte {
 var _ = It("C04DIR1 controlled native generation discovers one owned skill and captures full ordinary directory only after owned process drain", Label("integration"), func() {
 	for _, mode := range []string{"complete", "summary", "late_writer"} {
 		d, a, inputs, store := directoryFixture(mode)
+		runner := fixtureRunner(d)
+		fsys := fixtureMemFS(d).fs
 		var closing *transport
-		var acknowledgmentErr error
-		fileAbsentBeforeTERM, readerDoneBeforeKILL, killForwarded := false, false, false
+		fileAbsentBeforeTERM, readerDoneBeforeKILL, killForwarded, lateAck := false, false, false, false
 		if mode == "late_writer" {
 			cwd, e := d.generationCWD(a)
 			Expect(e).NotTo(HaveOccurred())
@@ -233,19 +112,17 @@ var _ = It("C04DIR1 controlled native generation discovers one owned skill and c
 				closing = active.transport
 				ownedSignal := closing.signal
 				closing.signal = func(group int, sig syscall.Signal) error {
-					if sig == syscall.SIGTERM {
-						_, e := os.Stat(filepath.Join(cwd, "result", "drained.txt"))
+					if sig == sigGraceful {
+						_, e := fsys.Stat(path.Join(cwd, "result", "drained.txt"))
 						fileAbsentBeforeTERM = os.IsNotExist(e)
 					}
-					if sig == syscall.SIGKILL {
+					if sig == sigForce {
 						select {
 						case <-closing.done:
 							readerDoneBeforeKILL = true
 						default:
 						}
-						// The fixture must acknowledge its own completed late write.
-						// Even a failed ACK never skips the actual bounded KILL/drain.
-						acknowledgmentErr = waitDirectoryWriteAcknowledgment(d.Binary + ".late-written")
+						lateAck = runner.isLateWritten()
 						killForwarded = true
 					}
 					return ownedSignal(group, sig)
@@ -258,12 +135,12 @@ var _ = It("C04DIR1 controlled native generation discovers one owned skill and c
 			AddReportEntry("late writer shutdown barrier", map[string]any{
 				"file_absent_before_actual_TERM":     fileAbsentBeforeTERM,
 				"reader_done_before_controlled_KILL": readerDoneBeforeKILL,
-				"write_acknowledged":                 acknowledgmentErr == nil && killForwarded,
+				"write_acknowledged":                 lateAck && killForwarded,
 				"actual_KILL_forwarded":              killForwarded,
 			})
 			Expect(closing).NotTo(BeNil(), "install the existing signal seam before close")
 			Expect(fileAbsentBeforeTERM).To(BeTrue(), "late output must not exist before actual TERM")
-			Expect(acknowledgmentErr).NotTo(HaveOccurred(), "actual TERM handler flush/fsync must precede controlled KILL")
+			Expect(lateAck).To(BeTrue(), "actual TERM handler flush/fsync must precede controlled KILL")
 			Expect(killForwarded).To(BeTrue())
 			Eventually(closing.waitDone, time.Second).Should(BeClosed())
 			Expect(closing.done).To(BeClosed())
@@ -317,13 +194,14 @@ var _ = It("C04DIR2 missing disabled altered guidance and unsupported setup refu
 })
 var _ = It("C04DIR3 exact history reconciliation captures retained owned directory without a second turn and status-only lookup never retrieves it", Label("integration"), func() {
 	d, a, inputs, _ := directoryFixture("unknown")
+	runner := fixtureRunner(d)
 	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
 	Expect(out.State).To(Equal("outcome_unknown"))
 	Expect(out.Body).To(BeNil())
 	Expect(out.Transport.LocalClosed).To(BeTrue())
 	a.RequestID, a.SessionID, a.Transport = out.RequestID, out.SessionID, out.Transport
-	Expect(os.WriteFile(d.Binary+".complete", []byte("completed"), 0600)).To(Succeed())
+	runner.setComplete()
 	status, e := d.Reconcile(context.Background(), a, false)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(status.Body).To(BeNil())
@@ -335,15 +213,8 @@ var _ = It("C04DIR3 exact history reconciliation captures retained owned directo
 	Expect(recovered.State).To(Equal("result_saved"))
 	Expect(directoryEntries(recovered)).To(HaveKey("pages/next.html"))
 	Expect(recovered.Transport.Generation.CapturedAt).NotTo(BeEmpty())
-	trace, e := os.ReadFile(d.Binary + ".trace")
-	Expect(e).NotTo(HaveOccurred())
 	turns, full := 0, 0
-	for _, line := range strings.Split(strings.TrimSpace(string(trace)), "\n") {
-		var row struct {
-			Method string
-			View   string
-		}
-		Expect(json.Unmarshal([]byte(line), &row)).To(Succeed())
+	for _, row := range runner.traceSnapshot() {
 		if row.Method == "turn/start" {
 			turns++
 		}
@@ -367,10 +238,11 @@ var _ = It("C04DIR3 exact history reconciliation captures retained owned directo
 })
 var _ = It("C04DIR4 explicit new attempt never mixes old partial tree and produced archive byte corruption fails before consumption", Label("integration"), func() {
 	d, a, inputs, _ := directoryFixture("complete")
+	fsys := fixtureMemFS(d).fs
 	oldCWD, e := d.generationCWD(a)
 	Expect(e).NotTo(HaveOccurred())
-	Expect(os.MkdirAll(filepath.Join(oldCWD, "result"), 0700)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(oldCWD, "result", "old-only.bin"), []byte("partial old output"), 0600)).To(Succeed())
+	Expect(fsys.MkdirAll(path.Join(oldCWD, "result"), 0700)).To(Succeed())
+	Expect(fsys.WriteFile(path.Join(oldCWD, "result", "old-only.bin"), []byte("partial old output"), 0600)).To(Succeed())
 	a.ID, e = service.NewID()
 	Expect(e).NotTo(HaveOccurred())
 	inputs[0].AttemptID = a.ID
@@ -388,15 +260,17 @@ var _ = It("C04DIR4 explicit new attempt never mixes old partial tree and produc
 	}
 	Expect(names).To(ContainElements("read.html", "pages/next.html", "attachment.任意"))
 	Expect(names).NotTo(ContainElement("old-only.bin"), "the previous partial tree is not part of the fresh attempt")
-	file, e := os.OpenFile(reader.file.Name(), os.O_WRONLY, 0600)
+	file, e := fsys.OpenFile(reader.file.Name(), os.O_WRONLY, 0600)
 	Expect(e).NotTo(HaveOccurred())
-	_, e = file.WriteAt([]byte{255}, 0)
+	_, e = file.Seek(0, io.SeekStart)
+	Expect(e).NotTo(HaveOccurred())
+	_, e = file.Write([]byte{255})
 	Expect(e).NotTo(HaveOccurred())
 	Expect(file.Close()).To(Succeed())
 	_, e = io.Copy(io.Discard, out.Body)
 	Expect(e).To(MatchError(domain.ErrContentIntegrity))
 	Expect(out.Body.Close()).To(Succeed())
-	remaining, e := os.ReadFile(filepath.Join(oldCWD, "result", "old-only.bin"))
+	remaining, e := fsys.ReadFile(path.Join(oldCWD, "result", "old-only.bin"))
 	Expect(e).NotTo(HaveOccurred())
 	Expect(string(remaining)).To(Equal("partial old output"))
 })
@@ -541,6 +415,8 @@ func wholeGenerationFixture() (*Driver, domain.ProviderAttempt, []domain.Provide
 
 var _ = It("C04DIR6 whole-version generation delivers every immutable directory entry before matching native ACK without source observations", Label("integration"), func() {
 	d, a, inputs, store, objects := wholeGenerationFixture()
+	runner := fixtureRunner(d)
+	fsys := fixtureMemFS(d).fs
 	var scope domain.ProviderScope
 	Expect(json.Unmarshal(store.tx.job.Scope, &scope)).To(Succeed())
 	expectedObserved := append([]domain.ProviderInput(nil), inputs...)
@@ -551,10 +427,9 @@ var _ = It("C04DIR6 whole-version generation delivers every immutable directory 
 		beforeSend++
 		Expect(acknowledgements).To(BeZero())
 		Expect(store.tx.metadata.Generation.ReferencesAcknowledged).To(BeFalse())
-		staged, e := filepath.Glob(filepath.Join(d.Scratch, "provider-input-*"))
-		Expect(e).NotTo(HaveOccurred())
+		staged := memGlobPrefix(fsys, d.Scratch, "provider-input-")
 		Expect(staged).To(HaveLen(1))
-		raw, e := os.ReadFile(staged[0])
+		raw, e := fsys.ReadFile(staged[0])
 		Expect(e).NotTo(HaveOccurred())
 		frameSHA = fmt.Sprintf("%x", sha256.Sum256(raw))
 		Expect(store.tx.metadata.FrameSHA).To(Equal(frameSHA))
@@ -574,9 +449,11 @@ var _ = It("C04DIR6 whole-version generation delivers every immutable directory 
 		return nil
 	}, func(p work.ProviderProgress) error {
 		acknowledgements++
-		checked, e := os.ReadFile(d.Binary + ".whole-frame-checked")
-		Expect(e).NotTo(HaveOccurred(), "the native peer must inspect the complete frame before acknowledging it")
-		Expect(checked).To(MatchJSON("{\"entries\":70,\"files\":68}"))
+		runner.mu.Lock()
+		checked := runner.wholeChecked
+		runner.mu.Unlock()
+		Expect(checked).NotTo(BeEmpty(), "the native peer must inspect the complete frame before acknowledging it")
+		Expect(checked).To(MatchJSON(`{"entries":70,"files":68}`))
 		Expect(p.Observed).To(Equal(expectedObserved), "explanation files never become source observations")
 		Expect(p.RequestID).To(Equal("generation-turn"))
 		return nil
@@ -609,7 +486,7 @@ var _ = It("C04DIR6 whole-version generation delivers every immutable directory 
 	Expect(directoryEntries(out)).To(HaveKey("read.html"))
 })
 
-var _ = It("C04FRAME1 whole-version generation refuses revoked or corrupt immutable context before dispatch and removes its incomplete frame", Label("unit"), func() {
+var _ = It("C04FRAME1 whole-version generation refuses revoked or corrupt immutable context before dispatch and removes its incomplete frame", Label("integration"), func() {
 	for _, mode := range []string{"revoked", "corrupt", "cancelled"} {
 		d, a, inputs, store, objects := wholeGenerationFixture()
 		var scope domain.ProviderScope
@@ -635,17 +512,14 @@ var _ = It("C04FRAME1 whole-version generation refuses revoked or corrupt immuta
 		}
 		frame, sha, e := d.frame(ctx, a, inputs, *scope.Invocation, "generation-thread")
 		if frame != nil {
-			DeferCleanup(func() { frame.Close(); os.Remove(frame.Name()) })
+			DeferCleanup(func() { frame.Close(); d.fsys().Remove(frame.Name()) })
 		}
 		Expect(e).To(MatchError(expected), mode)
 		Expect(frame).To(BeNil(), mode)
 		Expect(sha).To(BeEmpty(), mode)
 		Expect(store.directory.cursors).NotTo(BeEmpty(), "the failure must be inside directory delivery, not earlier setup")
 		Expect(store.tx.metadata).To(BeNil(), "frame preparation alone cannot acknowledge source input")
-		_, e = os.Stat(d.Binary + ".trace")
-		Expect(os.IsNotExist(e)).To(BeTrue(), "this unit case must not start a provider process")
-		staged, e := filepath.Glob(filepath.Join(d.Scratch, "provider-input-*"))
-		Expect(e).NotTo(HaveOccurred())
-		Expect(staged).To(BeEmpty(), mode)
+		Expect(fixtureRunner(d).startedCount()).To(BeZero(), "this unit case must not start a provider process")
+		Expect(memGlobPrefix(fixtureMemFS(d).fs, d.Scratch, "provider-input-")).To(BeEmpty(), mode)
 	}
 })

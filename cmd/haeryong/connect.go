@@ -8,8 +8,6 @@ import (
 	"fmt"
 	client "haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/clientstate"
-	"haeryong.local/haeryong/internal/adapters/localcontrol"
-	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 	"net/http"
 	"path/filepath"
@@ -26,7 +24,7 @@ func connectCommand(ctx context.Context, opt options, emit func(any) error) erro
 	if e != nil {
 		return e
 	}
-	state, e := clientstate.New(root)
+	state, e := openCallerState(ctx, root, false)
 	if e != nil {
 		return e
 	}
@@ -36,18 +34,18 @@ func connectCommand(ctx context.Context, opt options, emit func(any) error) erro
 	}
 	endpoint := opt.endpoint
 	if endpoint == "" {
-		if saved, e := client.LoadCredential(path); e == nil {
+		if saved, e := loadCredentialCtx(ctx, path); e == nil {
 			endpoint = saved.Endpoint
 		} else {
-			profile, e := service.Load(opt.selection)
+			profile, e := loadProfileCtx(ctx, opt.selection)
 			if e != nil {
 				return e
 			}
-			discovery, e := service.ReadDiscovery(profile)
+			discovery, e := readDiscoveryCtx(ctx, profile)
 			if e != nil {
 				return e
 			}
-			identity, e := localcontrol.Verify(ctx, profile, discovery)
+			identity, e := verifyLocalCtx(ctx, profile, discovery)
 			if e != nil {
 				return e
 			}
@@ -59,8 +57,8 @@ func connectCommand(ctx context.Context, opt options, emit func(any) error) erro
 		return invalid(e.Error())
 	}
 	if len(opt.command) != 3 {
-		if saved, e := client.LoadCredential(path); e == nil {
-			api, e := client.New(endpoint, opt.selection.Profile, saved)
+		if saved, e := loadCredentialCtx(ctx, path); e == nil {
+			api, e := newClientCtx(ctx, endpoint, opt.selection.Profile, saved)
 			if e != nil {
 				return commandError{3, e}
 			}
@@ -78,7 +76,10 @@ func connectCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return e
 		}
 	}
-	public := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("pairing redirect rejected") }}
+	public := &http.Client{
+		Transport:     transportFor(ctx, endpoint),
+		CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("pairing redirect rejected") },
+	}
 	call := func(path string, body any, out any) error {
 		encoded, e := json.Marshal(body)
 		if e != nil {
@@ -137,7 +138,7 @@ func connectCommand(ctx context.Context, opt options, emit func(any) error) erro
 		return commandError{6, errors.New("redemption outcome missing; start a new pairing")}
 	}
 	credential := client.Credential{Endpoint: endpoint, Profile: opt.selection.Profile, LibraryID: polled.Session.LibraryID, Token: polled.Token}
-	if e = client.SaveCredential(path, credential); e != nil {
+	if e = saveCredentialCtx(ctx, path, credential); e != nil {
 		return commandError{6, fmt.Errorf("credential could not be durably remembered; start a new pairing: %w", e)}
 	}
 	if e = state.ClearPairing(); e != nil {

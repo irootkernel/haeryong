@@ -6,15 +6,12 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
-	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
-	adapter "haeryong.local/haeryong/internal/adapters/source"
 	generation "haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/source"
@@ -26,10 +23,9 @@ import (
 )
 
 func generationService(f *vFixture) *generation.Service {
-	root, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	owned, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	path, owned, e := skills.Materialize(root)
-	Expect(e).NotTo(HaveOccurred())
+	path := "/mem/skills/" + owned.SHA256 + "/use-haeryong/SKILL.md"
 	return generation.New(f.store, f.auth, f.core, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 }
 func generatedIDs(r domain.Response) (string, string) {
@@ -96,7 +92,7 @@ func (d *admittedDirectoryDriver) Reconcile(context.Context, domain.ProviderAtte
 var _ = It("GGEN10 authenticated generation admission atomically hands exact captured source to the existing dispatcher and replays one job", Label("unit"), func() {
 	ctx := context.Background()
 	f, root, id := managedFixture("selected_snapshot")
-	Expect(os.WriteFile(filepath.Join(root, "readme.txt"), []byte("exact original source"), 0600)).To(Succeed())
+	f.files.set(root, "readme.txt", []byte("exact original source"))
 	core := generationService(f)
 	input := generationInput(f, id)
 	key := sid()
@@ -125,7 +121,7 @@ var _ = It("GGEN10 authenticated generation admission atomically hands exact cap
 		return nil
 	})).To(Succeed())
 	// A response-loss retry cannot reread changed input or allocate a second job.
-	Expect(os.WriteFile(filepath.Join(root, "readme.txt"), []byte("later changed source"), 0600)).To(Succeed())
+	f.files.set(root, "readme.txt", []byte("later changed source"))
 	replay, e := core.Start(ctx, f.token, key, input)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(replay).To(Equal(response))
@@ -205,10 +201,10 @@ var _ = It("GGEN11 accepted project-scoped workflow survives bearer expiry but b
 	for _, mode := range []string{"expiry", "binding-revoked", "source-action-revoked"} {
 		ctx := context.Background()
 		f, root, id := managedFixture("selected_snapshot")
-		Expect(os.WriteFile(filepath.Join(root, "readme.txt"), []byte("accepted source"), 0600)).To(Succeed())
+		f.files.set(root, "readme.txt", []byte("accepted source"))
 		token, principal, expiry := generationWorkflow(f)
 		core := generationService(f)
-		f.core.Files = &generationCaptureFiles{inner: adapter.Files{ExcludedPaths: []string{f.dataDir}}, before: func() {
+		f.core.Files = &generationCaptureFiles{inner: f.files, before: func() {
 			if mode == "expiry" {
 				f.auth.Now = func() time.Time { return expiry.Add(time.Second) }
 				return
@@ -297,9 +293,9 @@ var _ = It("GGEN13 source-free admission stays unverified and runtime skill path
 	Expect(scope.ReadIDs).To(BeEmpty())
 	changed := *scope.Invocation
 	g := *changed.Generation
-	g.SkillPath = filepath.Join(GinkgoT().TempDir(), "different-cache", "SKILL.md")
+	g.SkillPath = "/mem/different-cache/SKILL.md"
 	changed.Generation = &g
-	changed.CWD = GinkgoT().TempDir()
+	changed.CWD = "/mem/different-cwd"
 	var target map[string]any
 	Expect(json.Unmarshal(scope.Target, &target)).To(Succeed())
 	target["operation_id"] = sid()

@@ -13,6 +13,7 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,6 +21,40 @@ import (
 	"regexp"
 	"strings"
 )
+
+// File is the minimal file handle used by FS.
+type File interface {
+	io.ReadWriteSeeker
+	io.Closer
+	Stat() (fs.FileInfo, error)
+	Sync() error
+}
+
+// FS abstracts filesystem operations for Client.Download and LoadCredentialFS.
+// When nil, real OS filesystem calls are used.
+type FS interface {
+	Abs(path string) (string, error)
+	Lstat(name string) (fs.FileInfo, error)
+	Open(name string) (File, error)
+	OpenFile(name string, flag int, perm fs.FileMode) (File, error)
+	RenameNoReplace(from, to string) error
+	Remove(name string) error
+	SyncDir(path string) error
+	SameFile(fi1, fi2 fs.FileInfo) bool
+}
+
+type osFS struct{}
+
+func (osFS) Abs(path string) (string, error)        { return filepath.Abs(path) }
+func (osFS) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
+func (osFS) Open(name string) (File, error)         { return os.Open(name) }
+func (osFS) OpenFile(name string, flag int, perm fs.FileMode) (File, error) {
+	return os.OpenFile(name, flag, perm)
+}
+func (osFS) RenameNoReplace(from, to string) error { return renameNoReplace(from, to) }
+func (osFS) Remove(name string) error              { return os.Remove(name) }
+func (osFS) SyncDir(path string) error             { return syncDirectory(path) }
+func (osFS) SameFile(a, b fs.FileInfo) bool        { return os.SameFile(a, b) }
 
 type Error struct {
 	Status  int
@@ -56,6 +91,14 @@ type Client struct {
 	origin     string
 	credential Credential
 	http       *http.Client
+	fs         FS
+}
+
+func (c *Client) fsys() FS {
+	if c.fs != nil {
+		return c.fs
+	}
+	return osFS{}
 }
 
 // Endpoint is the origin captured when the credential-bound client was created.
@@ -74,21 +117,30 @@ func Origin(raw string) (string, error) {
 	return u.Scheme + "://" + u.Host, nil
 }
 func LoadCredential(path string) (Credential, error) {
+	return LoadCredentialFS(osFS{}, path)
+}
+
+// LoadCredentialFS reads and validates a protected credential file using fsys
+// (defaulting to real OS when nil).
+func LoadCredentialFS(fsys FS, path string) (Credential, error) {
+	if fsys == nil {
+		fsys = osFS{}
+	}
 	var c Credential
-	info, e := os.Lstat(path)
+	info, e := fsys.Lstat(path)
 	if e != nil {
 		return c, e
 	}
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 		return c, fmt.Errorf("credential must be a protected regular file")
 	}
-	f, e := os.Open(path)
+	f, e := fsys.Open(path)
 	if e != nil {
 		return c, e
 	}
 	defer f.Close()
 	actual, e := f.Stat()
-	if e != nil || !os.SameFile(info, actual) {
+	if e != nil || !fsys.SameFile(info, actual) {
 		return c, fmt.Errorf("credential changed while opening")
 	}
 	d := json.NewDecoder(f)
@@ -111,6 +163,15 @@ func WithTransport(rt http.RoundTripper) Option {
 	return func(c *Client) {
 		if rt != nil && c.http != nil {
 			c.http.Transport = rt
+		}
+	}
+}
+
+// WithFS injects a filesystem implementation (e.g. memfs) for Client.Download.
+func WithFS(fsys FS) Option {
+	return func(c *Client) {
+		if fsys != nil {
+			c.fs = fsys
 		}
 	}
 }

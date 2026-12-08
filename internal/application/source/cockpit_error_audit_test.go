@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"syscall"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -12,6 +11,7 @@ import (
 	"haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/tests/contracts"
 )
 
 // assertCockpitError compares the native envelope with the published row.
@@ -30,8 +30,6 @@ func assertCockpitError(status int, body []byte, code string, branch ...struct {
 	Expect(native.Error.Code).To(Equal(code))
 	Expect(native.Error.Retryable).NotTo(BeNil())
 
-	raw, err := os.ReadFile("../../../tests/contracts/operation-manifest.json")
-	Expect(err).NotTo(HaveOccurred())
 	var manifest struct {
 		Errors []struct {
 			Code      string
@@ -40,7 +38,7 @@ func assertCockpitError(status int, body []byte, code string, branch ...struct {
 			Action    string `json:"action_class"`
 		}
 	}
-	Expect(json.Unmarshal(raw, &manifest)).To(Succeed())
+	Expect(json.Unmarshal([]byte(contracts.OperationManifest), &manifest)).To(Succeed())
 	for _, row := range manifest.Errors {
 		if row.Code != code {
 			continue

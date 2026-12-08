@@ -28,42 +28,44 @@ func (d *Driver) attemptCWD(a domain.ProviderAttempt, prefix string) (string, er
 	if !generationAttemptID.MatchString(a.ID) || !filepath.IsAbs(d.Scratch) {
 		return "", domain.ErrInvalidTarget
 	}
-	physical, e := filepath.EvalSymlinks(d.Scratch)
+	fsys := d.fsys()
+	physical, e := fsys.EvalSymlinks(d.Scratch)
 	if e != nil || physical != d.Scratch {
 		return "", domain.ErrInvalidTarget
 	}
-	info, e := os.Lstat(d.Scratch)
+	info, e := fsys.Lstat(d.Scratch)
 	if e != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return "", domain.ErrInvalidTarget
 	}
 	return filepath.Join(d.Scratch, prefix+a.ID), nil
 }
-func readGenerationSkill(path, expected string) ([]byte, error) {
+func (d *Driver) readGenerationSkill(path, expected string) ([]byte, error) {
 	if !filepath.IsAbs(path) || len(expected) != 64 {
 		return nil, domain.ErrInvalidTarget
 	}
-	info, e := os.Lstat(path)
+	fsys := d.fsys()
+	info, e := fsys.Lstat(path)
 	if e != nil {
 		return nil, e
 	}
 	if !info.Mode().IsRegular() {
 		return nil, domain.ErrInvalidTarget
 	}
-	file, e := os.Open(path)
+	file, e := fsys.Open(path)
 	if e != nil {
 		return nil, e
 	}
 	defer file.Close()
 	actual, e := file.Stat()
-	if e != nil || !os.SameFile(info, actual) {
+	if e != nil || !fsys.SameFile(info, actual) {
 		return nil, domain.ErrContentIntegrity
 	}
 	data, e := io.ReadAll(file)
 	if e != nil {
 		return nil, e
 	}
-	after, e := os.Lstat(path)
-	if e != nil || !os.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
+	after, e := fsys.Lstat(path)
+	if e != nil || !fsys.SameFile(info, after) || info.Size() != after.Size() || !info.ModTime().Equal(after.ModTime()) {
 		return nil, domain.ErrContentIntegrity
 	}
 	hash := sha256.Sum256(data)
@@ -80,7 +82,7 @@ func (d *Driver) prepareGeneration(a domain.ProviderAttempt, inv *domain.Provide
 	if g.SkillVersion == "" || (g.Intent != "publish" && g.Intent != "draft") {
 		return nil, domain.ErrInvalidTarget
 	}
-	data, e := readGenerationSkill(g.SkillPath, g.SkillSHA)
+	data, e := d.readGenerationSkill(g.SkillPath, g.SkillSHA)
 	if e != nil {
 		return nil, e
 	}
@@ -88,21 +90,22 @@ func (d *Driver) prepareGeneration(a domain.ProviderAttempt, inv *domain.Provide
 	if e != nil {
 		return nil, e
 	}
+	fsys := d.fsys()
 	// An actual attempt gets a fresh destination. Never merge a prior partial
 	// directory into a new attempt or retarget a restored profile's old path.
-	if e = os.Mkdir(cwd, 0700); e != nil {
+	if e = fsys.Mkdir(cwd, 0700); e != nil {
 		return nil, e
 	}
 	result := filepath.Join(cwd, "result")
-	if e = os.Mkdir(result, 0700); e != nil {
+	if e = fsys.Mkdir(result, 0700); e != nil {
 		return nil, e
 	}
 	skillDirectory := filepath.Join(cwd, ".agents", "skills", "use-haeryong")
-	if e = os.MkdirAll(skillDirectory, 0700); e != nil {
+	if e = fsys.MkdirAll(skillDirectory, 0700); e != nil {
 		return nil, e
 	}
 	skillPath := filepath.Join(skillDirectory, "SKILL.md")
-	file, e := os.OpenFile(skillPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	file, e := fsys.OpenFile(skillPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if e != nil {
 		return nil, e
 	}
@@ -172,7 +175,7 @@ func (d *Driver) captureGeneration(ctx context.Context, a domain.ProviderAttempt
 	if g.OutputDirectory != filepath.Join(cwd, "result") || g.NativeSkillPath != filepath.Join(cwd, ".agents", "skills", "use-haeryong", "SKILL.md") || !g.SkillDiscovered || !g.SkillInputAcknowledged {
 		return generationUnavailable(out, domain.ErrInvalidTarget)
 	}
-	if _, e = readGenerationSkill(g.NativeSkillPath, g.SkillSHA); e != nil {
+	if _, e = d.readGenerationSkill(g.NativeSkillPath, g.SkillSHA); e != nil {
 		return generationUnavailable(out, e)
 	}
 	h := sha256.New()
@@ -190,14 +193,15 @@ func (d *Driver) captureGeneration(ctx context.Context, a domain.ProviderAttempt
 		return generationUnavailable(out, domain.ErrConflict)
 	}
 	g.PublicFinalSHA, g.PublicFinalSize = finalSHA, n
-	file, e := os.CreateTemp(d.Scratch, "provider-output-*")
+	fsys := d.fsys()
+	file, e := fsys.CreateTemp(d.Scratch, "provider-output-*")
 	if e != nil {
 		return generationUnavailable(out, e)
 	}
-	discard := func() { _ = file.Close(); _ = os.Remove(file.Name()) }
+	discard := func() { _ = file.Close(); _ = fsys.Remove(file.Name()) }
 	archiveHash := sha256.New()
 	guard := func() error { return d.guard(ctx, a, reconcile) }
-	if e = staging.ArchiveDirectory(ctx, g.OutputDirectory, io.MultiWriter(file, archiveHash), guard); e != nil {
+	if e = staging.ArchiveDirectoryFS(ctx, fsys.DirectoryFS(), g.OutputDirectory, io.MultiWriter(file, archiveHash), guard); e != nil {
 		discard()
 		return generationUnavailable(out, e)
 	}
@@ -219,7 +223,7 @@ func (d *Driver) captureGeneration(ctx context.Context, a domain.ProviderAttempt
 	if g.CapturedAt == "" {
 		g.CapturedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	out.Body = &directoryResultReader{resultReader: resultReader{file: file, guard: func() error { return d.guard(context.WithoutCancel(ctx), a, reconcile) }}, hash: sha256.New(), expected: digest, size: size}
+	out.Body = &directoryResultReader{resultReader: resultReader{file: file, remove: fsys.Remove, guard: func() error { return d.guard(context.WithoutCancel(ctx), a, reconcile) }}, hash: sha256.New(), expected: digest, size: size}
 	return out, nil
 }
 

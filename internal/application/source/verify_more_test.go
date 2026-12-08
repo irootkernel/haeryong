@@ -102,7 +102,7 @@ var _ = Describe("referenced expectations", Label("unit"), func() {
 		blob := "package main\n\nfunc main() {}\n"
 		f.reader.blobs[gitRevision+"\x00pkg/main.go"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "92000000-0000-4000-8000-000000000001"
 		uploadID := stageBodyExpectation(t, f, core, key, "func main() {}\n")
 		response, e := f.core.Verify(context.Background(), f.token, f.version, "ev", key, []byte(`{"expected_excerpt_ref":{"upload_id":"`+uploadID+`"}}`))
@@ -196,7 +196,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		blob := "alpha\nbeta\n"
 		f.reader.blobs[gitRevision+"\x00f.txt"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt","line_start":1,"line_end":1}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "93000000-0000-4000-8000-000000000001"
 		ownerPrincipal := ownerPrincipal(f)
 		response, e := f.verify(key, "")
@@ -233,10 +233,14 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		blob := "slow blob\n"
 		f.reader.blobs[gitRevision+"\x00f.txt"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "93000000-0000-4000-8000-000000000002"
+		entered := make(chan struct{})
 		release := make(chan struct{})
-		f.reader.hook = func() { <-release }
+		f.reader.hook = func() {
+			close(entered)
+			<-release
+		}
 		first := make(chan domain.Response, 1)
 		firstErr := make(chan error, 1)
 		go func() {
@@ -244,7 +248,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 			first <- response
 			firstErr <- e
 		}()
-		time.Sleep(80 * time.Millisecond)
+		<-entered
 		pending, e := f.core.Verify(context.Background(), f.token, f.version, "ev", key, []byte(`{}`))
 		Expect(e).NotTo(HaveOccurred())
 		Expect(pending.Status).To(Equal(202))
@@ -268,7 +272,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "93000000-0000-4000-8000-000000000003"
 		f.reader.hook = func() {
 			f.reader.hook = nil
@@ -301,7 +305,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		// the checkout is missing, the retained bytes still verify (C9).
 		f.reader.rootMissing = true
 		f.buildVersion(`{"id":"src","kind":"git","retention_mode":"selected_snapshot","repo_id":"77777777-7777-4777-8777-777777777777","object_format":"sha1","exact_revision":"`+gitRevision+`","asset_path":"snap.bin"}`, `{"id":"ev","source_id":"src","capture_status":"verified","path":"snap.bin"}`, "snap.bin", []byte(asset))
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		response, e := f.verify("93000000-0000-4000-8000-000000000004", `{"expected_bytes_sha256":"`+vsha([]byte(asset))+`"}`)
 		Expect(e).NotTo(HaveOccurred())
 		first := outcome(t, response)
@@ -312,7 +316,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		f2 := newVerificationFixture(t)
 		f2.reader.blobs[gitRevision+"\x00snap.bin"] = asset
 		f2.buildVersion(`{"id":"src","kind":"git","retention_mode":"selected_snapshot","repo_id":"77777777-7777-4777-8777-777777777777","object_format":"sha1","exact_revision":"`+gitRevision+`","asset_path":"snap.bin"}`, `{"id":"ev","source_id":"src","capture_status":"verified","path":"snap.bin"}`, "snap.bin", []byte(asset))
-		f2.configure(gitMapping(t.TempDir()))
+		f2.configure(gitMapping("/mem/repo"))
 		var hash string
 		Expect(f2.store.Write(context.Background(), func(tx app.WriteTx) error {
 			entry, e := tx.QueryEntry("14141414-1414-4141-8141-141414141414", "snap.bin")
@@ -335,7 +339,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		blob := "shape\n"
 		f.reader.blobs[gitRevision+"\x00f.txt"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		_, e := f.verify("93000000-0000-4000-8000-000000000006", "")
 		Expect(e).NotTo(HaveOccurred())
 		var selection, targets map[string]any
@@ -366,13 +370,15 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 		blob := "detached\n"
 		f.reader.blobs[gitRevision+"\x00f.txt"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "93000000-0000-4000-8000-000000000007"
 		ctx, cancel := context.WithCancel(context.Background())
+		entered := make(chan struct{})
 		release := make(chan struct{})
 		f.reader.hook = func() {
 			f.reader.hook = nil
 			cancel()
+			close(entered)
 			<-release
 		}
 		var wg sync.WaitGroup
@@ -381,7 +387,7 @@ var _ = Describe("verification corrections", Label("unit"), func() {
 			defer wg.Done()
 			_, _ = f.core.Verify(ctx, f.token, f.version, "ev", key, []byte(`{}`))
 		}()
-		time.Sleep(80 * time.Millisecond)
+		<-entered
 		close(release)
 		wg.Wait()
 		retry, e := f.verify(key, "")
@@ -399,7 +405,7 @@ var _ = Describe("detached bound settlement", Label("unit"), func() {
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "bound\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "96000000-0000-4000-8000-000000000001"
 		f.core.CheckBound = time.Nanosecond
 		response, e := f.verify(key, "")

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"syscall"
-	"time"
 
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
@@ -242,18 +241,7 @@ var _ = It("TestActualHTTPFailedImportMetadataReferenceReplayAfterAbandonAndGC",
 	})
 
 	_, changedRef := makeMetadata("different valid metadata")
-	// Pause the fixture executor after sealing so the fault is applied to this
-	// accepted import's generated-object write, rather than an unrelated job.
-	f.stop()
-	select {
-	case err := <-f.worker:
-		if err != nil && !errors.Is(err, context.Canceled) {
-			Fail(fmt.Sprint(err))
-		}
-	case <-time.After(10 * time.Second):
-		Fail(fmt.Sprint("fixture worker did not stop"))
-	}
-	f.stop = nil
+	// Apply the generated-object write fault directly to this accepted import.
 	request := map[string]any{"upload_id": result, "document_id": nil, "metadata_ref": ref}
 	status, data = f.json("POST", "/api/v1/imports", key, request)
 	requireStatus(t, status, 202, data)

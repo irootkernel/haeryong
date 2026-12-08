@@ -29,9 +29,7 @@ var _ = It("TestActualHTTPResponseLossReplaysOriginalImportWithoutDuplicatePubli
 	r.Header.Set("Authorization", "Bearer "+f.token)
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set("Idempotency-Key", key)
-	transport := &http.Transport{DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	response, err := (&http.Client{Transport: transport}).Do(r)
+	response, err := f.server.Client().Do(r)
 	if response != nil {
 		response.Body.Close()
 	}

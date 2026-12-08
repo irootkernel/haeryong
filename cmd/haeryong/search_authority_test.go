@@ -2,14 +2,13 @@ package main
 
 import (
 	"context"
-	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
@@ -93,8 +92,7 @@ var _ = It("I3 actual CLI exits 3 when revocation expiry or version.read removal
 		}
 		return nil
 	})).To(Succeed())
-	// Each credential captures one current workflow grant; expiry uses the auth
-	// clock rather than a sleeping test or production timing hook.
+
 	for _, change := range []string{"revoked", "expired", "action"} {
 		token, e := sec.Secret()
 		Expect(e).NotTo(HaveOccurred())
@@ -134,25 +132,22 @@ var _ = It("I3 actual CLI exits 3 when revocation expiry or version.read removal
 					c.Revoked = true
 					return tx.PutScopedCredential(c)
 				}
-				principal, e := tx.WorkflowPrincipal(principal)
+				wp, e := tx.WorkflowPrincipal(principal)
 				if e != nil {
 					return e
 				}
-				principal.Scope.Actions = nil
-				return tx.PutWorkflowPrincipal(principal)
+				wp.Scope.Actions = nil
+				return tx.PutWorkflowPrincipal(wp)
 			})).To(Succeed())
 		}
-		server := httptest.NewUnstartedServer(nil)
-		base := "http://" + server.Listener.Addr().String()
+		base := f.w.NextOrigin()
 		endpoint, e := url.Parse(base)
 		Expect(e).NotTo(HaveOccurred())
 		handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, v1.New(query.New(observed, f.auth, f.store), nil, nil))
 		Expect(e).NotTo(HaveOccurred())
-		server.Config.Handler = handler
-		server.Start()
-		_, flags := callerProfile(GinkgoT(), f.sel, f.session, token, server.URL)
-		raw := cli(GinkgoT(), 3, append([]string{"search", "--query", "needle"}, flags...)...)
-		server.Close()
+		f.w.BindHandler(base, handler)
+		_, flags := f.w.CallerProfile(f.sel, f.session, token, base)
+		raw := wCLI(f.w, 3, append([]string{"search", "--query", "needle"}, flags...)...)
 		Expect(changed).To(BeTrue(), change)
 		Expect(string(raw)).NotTo(ContainSubstring("SERVICE_RECOVERING"))
 	}

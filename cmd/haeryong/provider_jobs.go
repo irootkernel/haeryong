@@ -22,7 +22,7 @@ func resumeProviderInput(opt options) (map[string]any, error) {
 	}
 	return map[string]any{"decision": decision, "expected_attempt_generation": g}, nil
 }
-func resumeProviderCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func resumeProviderCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	body, e := resumeProviderInput(opt)
 	if e != nil {
 		return e

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -19,7 +19,8 @@ import (
 
 var _ = Describe("macOS user service decisions", Label("integration"), func() {
 	It("installs a fresh private plist when the GUI domain is explicitly absent", func() {
-		job := testLaunchdProfile(func(_ context.Context, args ...string) (string, error) {
+		w := newMemWorld()
+		job := testLaunchdProfile(w, func(_ context.Context, args ...string) (string, error) {
 			Expect(args).To(Equal([]string{"print", "gui/501"}))
 			return "Bad request.\nCould not find domain for user gui: 501\n",
 				launchctlError{"print", 112, errors.New("exit status 112")}
@@ -28,8 +29,8 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			Expect(data).To(HaveKeyWithValue("installed", true))
 			return nil
 		}
-		Expect(job.apply(context.Background(), "service install", options{}, "", emit)).To(Succeed())
-		agent, err := job.read(context.Background())
+		Expect(job.apply(w.Context(), "service install", options{}, "", emit)).To(Succeed())
+		agent, err := job.read(w.Context())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(agent.Label).To(Equal(job.label))
 		Expect(agent.ProgramArguments[1:]).To(Equal(append(job.baseArguments(), "--"+managedProfileFlag, job.profile.ProfileID)))
@@ -37,7 +38,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 		Expect(agent.KeepAlive).To(HaveValue(BeFalse()))
 
 		neverEmit := func(any) error { Fail("operation emitted success without a GUI domain"); return nil }
-		Expect(job.apply(context.Background(), "service start", options{}, "", neverEmit)).
+		Expect(job.apply(w.Context(), "service start", options{}, "", neverEmit)).
 			To(MatchError(ContainSubstring("graphical login domain")))
 	})
 
@@ -50,25 +51,27 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			{112, "Could not find domain for user gui: 502"},
 			{112, "unrecognized diagnostic holding test-private text"},
 		} {
-			job := testLaunchdProfile(func(_ context.Context, args ...string) (string, error) {
+			w := newMemWorld()
+			job := testLaunchdProfile(w, func(_ context.Context, args ...string) (string, error) {
 				Expect(args).To(Equal([]string{"print", "gui/501"}))
 				return sample.line + "\n", launchctlError{"print", sample.code, errors.New("launchctl failed")}
 			})
-			err := job.apply(context.Background(), "service install", options{}, "", func(any) error {
+			err := job.apply(w.Context(), "service install", options{}, "", func(any) error {
 				Fail("unknown domain emitted installation success")
 				return nil
 			})
 			Expect(err).To(MatchError(ContainSubstring("cannot inspect the owner's launchd domain")))
 			Expect(err.Error()).NotTo(ContainSubstring("test-private text"))
-			_, err = os.Stat(filepath.Dir(filepath.Dir(job.path)))
+			_, err = w.fs.Stat(path.Dir(path.Dir(job.path)))
 			Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
 		}
 	})
 
 	DescribeTable("checks only the optional reinstall overrides for flag-like profile names",
 		func(profileName string, requested options, requestedProvider string) {
-			ctx := context.Background()
-			job := testLaunchdProfile(nil)
+			w := newMemWorld()
+			ctx := w.Context()
+			job := testLaunchdProfile(w, nil)
 			job.profile.Name = profileName
 			job.control = func(_ context.Context, args ...string) (string, error) {
 				Expect(args[0]).To(Equal("print"))
@@ -90,7 +93,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(bound.legacy).To(BeFalse())
 			Expect(bound.ProgramArguments).To(Equal(job.invocation(bound.ProgramArguments[0], original, provider)))
-			unchangedPlist, err := os.ReadFile(job.path)
+			unchangedPlist, err := w.fs.ReadFile(job.path)
 			Expect(err).NotTo(HaveOccurred())
 
 			verifyConflict := func(before []byte) {
@@ -102,12 +105,12 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 				Expect(errors.As(err, &failure)).To(BeTrue())
 				Expect(failure.code).To(Equal(4))
 				Expect(failure.Error()).To(ContainSubstring("reinstall preserves " + profileName))
-				Expect(os.ReadFile(job.path)).To(Equal(before))
+				Expect(w.fs.ReadFile(job.path)).To(Equal(before))
 			}
 			verifyConflict(unchangedPlist)
 			Expect(job.apply(ctx, "service install", original, provider, emit)).To(Succeed())
 			Expect(job.apply(ctx, "service install", options{}, "", emit)).To(Succeed())
-			Expect(os.ReadFile(job.path)).To(Equal(unchangedPlist))
+			Expect(w.fs.ReadFile(job.path)).To(Equal(unchangedPlist))
 
 			legacy := *bound
 			legacy.ProgramArguments = append([]string{"/earlier/haeryong"}, job.baseArguments()...)
@@ -116,7 +119,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			stopped, err := job.read(ctx)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(stopped.legacy).To(BeTrue())
-			legacyPlist, err := os.ReadFile(job.path)
+			legacyPlist, err := w.fs.ReadFile(job.path)
 			Expect(err).NotTo(HaveOccurred())
 			verifyConflict(legacyPlist)
 			Expect(job.apply(ctx, "service install", options{}, "", emit)).To(Succeed())
@@ -130,16 +133,17 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 	)
 
 	It("waits for the same pending job without a kickstart or foreground suggestion", func() {
-		job := testLaunchdProfile(nil)
+		w := newMemWorld()
+		job := testLaunchdProfile(w, nil)
 		agent := &launchAgent{ProgramArguments: []string{"/path/to/haeryong"}}
 		job.control = func(_ context.Context, args ...string) (string, error) {
 			Expect(args).To(Equal([]string{"print", job.target()}))
 			return "job = {\n\tpath = " + job.path + "\n\tprogram = /path/to/haeryong\n" +
 				"\tstate = spawn scheduled\n\tlast exit code = 4\n}\n", nil
 		}
-		state, err := job.status(context.Background(), agent)
+		state, err := job.status(w.Context(), agent)
 		Expect(err).NotTo(HaveOccurred())
-		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		ctx, cancel := context.WithTimeout(w.Context(), 150*time.Millisecond)
 		defer cancel()
 		err = job.start(ctx, agent, state, func(any) error {
 			Fail("pending launchd job emitted success")
@@ -152,8 +156,10 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 	})
 
 	It("protects malformed and foreign plists with typed errors", func() {
-		job := testLaunchdProfile(nil)
-		Expect(os.MkdirAll(filepath.Dir(job.path), 0700)).To(Succeed())
+		w := newMemWorld()
+		ctx := w.Context()
+		job := testLaunchdProfile(w, nil)
+		Expect(w.fs.MkdirAll(path.Dir(job.path), 0o700)).To(Succeed())
 		keepAlive := false
 		bound := job.invocation("/path/to/haeryong", options{}, "")
 		for _, sample := range []struct {
@@ -167,7 +173,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			{"foreign selection", nil, 3},
 		} {
 			if sample.data != nil {
-				Expect(os.WriteFile(job.path, sample.data, 0600)).To(Succeed())
+				Expect(w.fs.WriteFile(job.path, sample.data, 0o600)).To(Succeed())
 			} else {
 				agent := launchAgent{Label: job.label, ProgramArguments: append([]string{}, bound...), RunAtLoad: true, KeepAlive: &keepAlive}
 				if sample.code == 3 {
@@ -175,50 +181,53 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 				} else {
 					agent.ProgramArguments = append(agent.ProgramArguments, "--port", "invalid")
 				}
-				Expect(writeLaunchAgent(context.Background(), job.path, agent)).To(Succeed())
+				Expect(writeLaunchAgent(ctx, job.path, agent)).To(Succeed())
 			}
-			original, err := os.ReadFile(job.path)
+			original, err := w.fs.ReadFile(job.path)
 			Expect(err).NotTo(HaveOccurred())
-			_, err = job.read(context.Background())
+			_, err = job.read(ctx)
 			var failure commandError
 			Expect(errors.As(err, &failure)).To(BeTrue(), sample.name)
 			Expect(failure.code).To(Equal(sample.code), sample.name)
 			Expect(err.Error()).NotTo(ContainSubstring("test-private-mark"))
-			Expect(os.ReadFile(job.path)).To(Equal(original))
+			Expect(w.fs.ReadFile(job.path)).To(Equal(original))
 		}
 
-		Expect(writeLaunchAgent(context.Background(), job.path, launchAgent{Label: job.label, ProgramArguments: bound, RunAtLoad: true, KeepAlive: &keepAlive})).To(Succeed())
-		ctx, cancel := context.WithCancel(context.Background())
+		Expect(writeLaunchAgent(ctx, job.path, launchAgent{Label: job.label, ProgramArguments: bound, RunAtLoad: true, KeepAlive: &keepAlive})).To(Succeed())
+		canceledCtx, cancel := context.WithCancel(ctx)
 		cancel()
-		_, err := job.read(ctx)
+		_, err := job.read(canceledCtx)
 		var failure commandError
 		Expect(errors.As(err, &failure)).To(BeFalse())
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue())
 	})
 
 	It("waits through a stale publication and denies a live wrong-process publication", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		w := newMemWorld()
+		ctx, cancel := context.WithTimeout(w.Context(), 5*time.Second)
 		defer cancel()
-		job := testLaunchdProfile(nil)
-		profile, err := service.Initialize(service.Selection{Profile: job.profile.Name, DataDir: job.profile.DataDir})
+		job := testLaunchdProfile(w, nil)
+		profile, err := service.Initialize(service.Selection{Profile: job.profile.Name, DataDir: job.profile.DataDir, FS: memServiceFS{w.fs}})
 		Expect(err).NotTo(HaveOccurred())
 		job.profile = profile
 		newInstance, err := service.NewID()
 		Expect(err).NotTo(HaveOccurred())
 		oldInstance, err := service.NewID()
 		Expect(err).NotTo(HaveOccurred())
-		endpoint := &localcontrol.HTTP{}
+		listenPipe, closePipe := w.ListenPipe()
+		DeferCleanup(closePipe)
+		endpoint := &localcontrol.HTTP{Listen: listenPipe}
 		fresh, err := endpoint.Start(ctx, profile, service.Identity{
 			LibraryID: profile.LibraryID, ProfileID: profile.ProfileID,
 			InstanceID: newInstance, API: service.APIVersion,
-		}, 0, func() {})
+		}, 19401, func() {})
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(endpoint.Close(context.Background())).To(Succeed()) })
 
 		writeRecord := func(name string, record any) {
 			data, err := json.Marshal(record)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(os.WriteFile(filepath.Join(profile.DataDir, "runtime", name), data, 0600)).To(Succeed())
+			Expect(w.fs.WriteFile(path.Join(profile.DataDir, "runtime", name), data, 0o600)).To(Succeed())
 		}
 		publish := func(identity service.Identity, pid int) {
 			writeRecord("endpoint-process.json", map[string]any{"instance_id": identity.InstanceID, "process_id": pid})

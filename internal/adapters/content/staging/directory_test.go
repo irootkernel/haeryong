@@ -7,19 +7,21 @@ import (
 	"errors"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
 
 var _ = It("GDIR01 captures a complete ordinary output tree through the real ZIP consumer", Label("unit"), func() {
-	root := GinkgoT().TempDir()
-	output := filepath.Join(root, "output")
-	Expect(os.MkdirAll(filepath.Join(output, "assets", "empty"), 0700)).To(Succeed())
-	Expect(os.MkdirAll(filepath.Join(output, "자료"), 0700)).To(Succeed())
+	fsys := memfs.New()
+	root := "/mem/gdir01"
+	output := path.Join(root, "output")
+	Expect(fsys.MkdirAll(path.Join(output, "assets", "empty"), 0700)).To(Succeed())
+	Expect(fsys.MkdirAll(path.Join(output, "자료"), 0700)).To(Succeed())
 	files := map[string][]byte{
 		"overview.html":     []byte(`<a href="자료/detail.HTML">detail</a><script src="assets/app.js"></script>`),
 		"자료/detail.HTML":    []byte(`<a href="../overview.html">back</a>`),
@@ -29,14 +31,14 @@ var _ = It("GDIR01 captures a complete ordinary output tree through the real ZIP
 		"manifest.json":     []byte("ordinary payload, not service metadata"),
 	}
 	for name, body := range files {
-		Expect(os.WriteFile(filepath.Join(output, filepath.FromSlash(name)), body, 0600)).To(Succeed())
+		Expect(fsys.WriteBytes(path.Join(output, name), body, 0600)).To(Succeed())
 	}
-	outside := filepath.Join(root, "outside")
-	Expect(os.WriteFile(outside, []byte("unrelated source"), 0600)).To(Succeed())
-	Expect(os.Symlink("../outside", filepath.Join(output, "link"))).To(Succeed())
+	outside := path.Join(root, "outside")
+	Expect(fsys.WriteBytes(outside, []byte("unrelated source"), 0600)).To(Succeed())
+	Expect(fsys.Symlink("../outside", path.Join(output, "link"))).To(Succeed())
 	var archive bytes.Buffer
 	checks := 0
-	Expect(ArchiveDirectory(context.Background(), output, &archive, func() error { checks++; return nil })).To(Succeed())
+	Expect(ArchiveDirectoryFS(context.Background(), memDirFS{fs: fsys}, output, &archive, func() error { checks++; return nil })).To(Succeed())
 	actual := map[string][]byte{}
 	kinds := map[string]string{}
 	links := map[string]string{}
@@ -56,18 +58,19 @@ var _ = It("GDIR01 captures a complete ordinary output tree through the real ZIP
 	Expect(kinds["link"]).To(Equal("symlink"))
 	Expect(links["link"]).To(Equal("../outside"))
 	Expect(checks).To(BeNumerically(">", len(files)))
-	b, err := os.ReadFile(outside)
+	b, err := fsys.ReadFile(outside)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(string(b)).To(Equal("unrelated source"))
 })
 
 var _ = It("GDIR02 does not finalize an output archive after current authority or cancellation is lost", Label("unit"), func() {
 	for _, cause := range []error{domain.ErrDenied, context.Canceled, context.DeadlineExceeded} {
-		root := GinkgoT().TempDir()
-		Expect(os.WriteFile(filepath.Join(root, "page.html"), bytes.Repeat([]byte("x"), 131072), 0600)).To(Succeed())
+		fsys := memfs.New()
+		root := "/mem/gdir02"
+		Expect(fsys.WriteBytes(path.Join(root, "page.html"), bytes.Repeat([]byte("x"), 131072), 0600)).To(Succeed())
 		var archive bytes.Buffer
 		checks := 0
-		err := ArchiveDirectory(context.Background(), root, &archive, func() error {
+		err := ArchiveDirectoryFS(context.Background(), memDirFS{fs: fsys}, root, &archive, func() error {
 			checks++
 			if checks >= 5 {
 				return cause
@@ -81,15 +84,16 @@ var _ = It("GDIR02 does not finalize an output archive after current authority o
 })
 
 var _ = It("GDIR03 detects a changed file and rejects a substituted symlink root without following it", Label("unit"), func() {
-	root := GinkgoT().TempDir()
-	name := filepath.Join(root, "page.html")
-	Expect(os.WriteFile(name, bytes.Repeat([]byte("x"), 131072), 0600)).To(Succeed())
+	fsys := memfs.New()
+	root := "/mem/gdir03/root"
+	name := path.Join(root, "page.html")
+	Expect(fsys.WriteBytes(name, bytes.Repeat([]byte("x"), 131072), 0600)).To(Succeed())
 	var archive bytes.Buffer
 	checks := 0
-	err := ArchiveDirectory(context.Background(), root, &archive, func() error {
+	err := ArchiveDirectoryFS(context.Background(), memDirFS{fs: fsys}, root, &archive, func() error {
 		checks++
 		if checks == 5 {
-			f, err := os.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0600)
+			f, err := fsys.OpenFile(name, os.O_APPEND|os.O_WRONLY, 0600)
 			if err != nil {
 				return err
 			}
@@ -101,9 +105,9 @@ var _ = It("GDIR03 detects a changed file and rejects a substituted symlink root
 	Expect(errors.Is(err, importer.ErrInputChanged)).To(BeTrue())
 	_, err = zip.NewReader(bytes.NewReader(archive.Bytes()), int64(archive.Len()))
 	Expect(err).To(HaveOccurred())
-	alias := filepath.Join(GinkgoT().TempDir(), "alias")
-	Expect(os.Symlink(root, alias)).To(Succeed())
+	alias := "/mem/gdir03/alias"
+	Expect(fsys.Symlink(root, alias)).To(Succeed())
 	archive.Reset()
-	Expect(ArchiveDirectory(context.Background(), alias, &archive, func() error { return nil })).To(MatchError(importer.ErrInputChanged))
+	Expect(ArchiveDirectoryFS(context.Background(), memDirFS{fs: fsys}, alias, &archive, func() error { return nil })).To(MatchError(importer.ErrInputChanged))
 	Expect(archive.Len()).To(BeZero())
 })

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io/fs"
+	"path"
 	"path/filepath"
 	"sort"
 
@@ -17,13 +18,15 @@ import (
 // Hash original relative paths/types/bytes/link text with the existing inventory
 // codec; ZIP container ordering/compression is not payload identity.
 func exportOutputIdentity(ctx context.Context, input string) (string, error) {
-	view, e := openExportView(ctx, input)
+	return exportOutputIdentityFS(ctx, nil, input)
+}
+
+func exportOutputIdentityFS(ctx context.Context, fsys ExportFS, input string) (string, error) {
+	view, e := openExportViewFS(ctx, fsys, input)
 	if e != nil {
 		return "", e
 	}
-	if view.archive != nil {
-		defer view.archive.Close()
-	}
+	defer view.close()
 	digest := sha256.New()
 	consume := func(name string) error {
 		if e := ctx.Err(); e != nil {
@@ -60,7 +63,7 @@ func exportOutputIdentity(ctx context.Context, input string) (string, error) {
 		_, e = digest.Write(line)
 		return e
 	}
-	if view.archive != nil {
+	if view.isArchive {
 		names := make([]string, 0, len(view.entries))
 		for name := range view.entries {
 			names = append(names, name)
@@ -70,6 +73,39 @@ func exportOutputIdentity(ctx context.Context, input string) (string, error) {
 			if e = consume(name); e != nil {
 				return "", e
 			}
+		}
+	} else if fsys != nil {
+		var walk func(rel string) error
+		walk = func(rel string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			dir := input
+			if rel != "" {
+				dir = path.Join(input, rel)
+			}
+			entries, err := fsys.ReadDir(dir)
+			if err != nil {
+				return err
+			}
+			for _, entry := range entries {
+				child := entry.Name()
+				if rel != "" {
+					child = rel + "/" + child
+				}
+				if err := consume(child); err != nil {
+					return err
+				}
+				if exportEntryKind(entry.Type()) == "directory" {
+					if err := walk(child); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		}
+		if e = walk(""); e != nil {
+			return "", e
 		}
 	} else {
 		e = filepath.WalkDir(input, func(name string, _ fs.DirEntry, err error) error {

@@ -5,6 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
@@ -16,11 +21,6 @@ import (
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"path/filepath"
-	"strings"
 )
 
 var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and replays the original operation with its captured If-Match", Label("integration"), func() {
@@ -51,16 +51,15 @@ var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and re
 		generation = j.AttemptGeneration
 		return e
 	})).To(Succeed())
-	proxy := &faultProxy{inner: f.handler, host: hostOf(GinkgoT(), f.base), method: http.MethodPost, path: "/resume", drop: true}
-	front := httptest.NewServer(proxy)
-	defer front.Close()
-	root, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, front.URL)
+	proxy := &faultRoundTripper{inner: f.handler, host: hostOf(GinkgoT(), f.base), method: http.MethodPost, path: "/resume", drop: true}
+	frontURL := f.w.RegisterTransport(proxy)
+	root, flags := f.w.CallerProfile(f.sel, f.session, f.token, frontURL)
 	command := []string{"jobs", "resume", jobID, "--decision", "continue", "--expected-attempt-generation", fmt.Sprint(generation), "--if-match", validator}
-	cli(GinkgoT(), 5, append(append([]string{}, command...), flags...)...)
-	pending := pendingOperations(GinkgoT(), root)
+	wCLI(f.w, 5, append(append([]string{}, command...), flags...)...)
+	pending := f.w.PendingOperations(root)
 	Expect(pending).To(HaveLen(1))
 	flags = f.sharedCaller(GinkgoT(), root, f.base)
-	output := cli(GinkgoT(), 0, append(append([]string{}, command...), flags...)...)
+	output := wCLI(f.w, 0, append(append([]string{}, command...), flags...)...)
 	var response struct {
 		Data struct {
 			OperationID string     `json:"operation_id"`
@@ -70,7 +69,7 @@ var _ = It("PA46 actual CLI provider resume journals a lost HTTP response and re
 	Expect(json.Unmarshal(output, &response)).To(Succeed())
 	Expect(response.Data.OperationID).To(Equal(pending[0]))
 	Expect(response.Data.Result.ID).To(Equal(jobID))
-	Expect(pendingOperations(GinkgoT(), root)).To(BeEmpty())
+	Expect(f.w.PendingOperations(root)).To(BeEmpty())
 	current, e := f.store.Job(context.Background(), jobID)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(current.AttemptGeneration).To(Equal(generation))
@@ -113,8 +112,8 @@ var _ = It("PA31 actual CLI job detail retains scoped unknown accounting for a t
 		RequestID:  "private-turn",
 		SessionID:  "private-thread",
 	})
-	_, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
-	output := cli(GinkgoT(), 0, append([]string{"jobs", "show", jobID}, flags...)...)
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	output := wCLI(f.w, 0, append([]string{"jobs", "show", jobID}, flags...)...)
 	var response struct {
 		Data domain.Job `json:"data"`
 	}
@@ -184,11 +183,11 @@ var _ = It("PA65 actual CLI reports permanent saved-result supersession as exit4
 		validator, generation = appauth.JobETag(j), j.AttemptGeneration
 		return e
 	})).To(Succeed())
-	root, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
+	root, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
 	args := []string{"jobs", "resume", jobID, "--decision", "continue", "--expected-attempt-generation", fmt.Sprint(generation), "--if-match", validator}
-	output := cli(GinkgoT(), 4, append(args, flags...)...)
+	output := wCLI(f.w, 4, append(args, flags...)...)
 	Expect(string(output)).To(ContainSubstring("INVALID_TRANSITION"))
-	Expect(pendingOperations(GinkgoT(), root)).To(BeEmpty())
+	Expect(f.w.PendingOperations(root)).To(BeEmpty())
 	j, e := f.store.Job(context.Background(), jobID)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(j.State).To(Equal("paused"))
@@ -201,20 +200,18 @@ var _ = It("PA65 actual CLI reports permanent saved-result supersession as exit4
 func providerCommandFixture() sourceCommandFixture {
 	GinkgoHelper()
 	ctx := context.Background()
-	sel := service.Selection{Profile: "test", DataDir: filepath.Join(GinkgoT().TempDir(), "library")}
+	w := newMemWorld()
+	sel := service.Selection{Profile: "test", DataDir: path.Join(w.MemDir(), "library"), FS: memServiceFS{w.fs}}
 	store := storagetest.New()
 	auth := appauth.New(store)
-	server := httptest.NewUnstartedServer(nil)
-	base := "http://" + server.Listener.Addr().String()
+	base := w.NextOrigin()
 	endpoint, e := url.Parse(base)
 	Expect(e).NotTo(HaveOccurred())
 	q := query.New(store, auth, store)
 	q.AIEnabled = true
 	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, v1.New(q, nil, nil))
 	Expect(e).NotTo(HaveOccurred())
-	server.Config.Handler = handler
-	server.Start()
-	DeferCleanup(server.Close)
+	w.BindHandler(base, handler)
 	pair, e := auth.CreatePairing(ctx, base, "provider command owner", "fixture")
 	Expect(e).NotTo(HaveOccurred())
 	operation, e := service.NewID()
@@ -225,7 +222,7 @@ func providerCommandFixture() sourceCommandFixture {
 	Expect(e).NotTo(HaveOccurred())
 	session, e := auth.Authenticate(ctx, poll.Token)
 	Expect(e).NotTo(HaveOccurred())
-	return sourceCommandFixture{store: store, auth: auth, handler: handler, base: base, token: poll.Token, session: session, sel: sel}
+	return sourceCommandFixture{w: w, store: store, auth: auth, handler: handler, base: base, token: poll.Token, session: session, sel: sel}
 }
 
 var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only saved continuation has permanent exit4 with a converged journal", Label("integration"), func() {
@@ -282,16 +279,16 @@ var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only save
 		}
 		before, e := f.store.Job(context.Background(), job)
 		Expect(e).NotTo(HaveOccurred())
-		root, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
+		root, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
 		if mode == "orphan" {
-			cli(GinkgoT(), 4, append([]string{"jobs", "resume", job, "--decision", "continue", "--expected-attempt-generation", fmt.Sprint(before.AttemptGeneration), "--if-match", appauth.JobETag(before)}, flags...)...)
-			Expect(pendingOperations(GinkgoT(), root)).To(BeEmpty())
+			wCLI(f.w, 4, append([]string{"jobs", "resume", job, "--decision", "continue", "--expected-attempt-generation", fmt.Sprint(before.AttemptGeneration), "--if-match", appauth.JobETag(before)}, flags...)...)
+			Expect(f.w.PendingOperations(root)).To(BeEmpty())
 			after, e := f.store.Job(context.Background(), job)
 			Expect(e).NotTo(HaveOccurred())
 			Expect(after).To(Equal(before))
 		} else {
 			Expect(before.State).To(Equal("interrupted"))
-			cli(GinkgoT(), 0, append([]string{"jobs", "cancel", job}, flags...)...)
+			wCLI(f.w, 0, append([]string{"jobs", "cancel", job}, flags...)...)
 			after, e := f.store.Job(context.Background(), job)
 			Expect(e).NotTo(HaveOccurred())
 			Expect(after.CancelRequested).To(BeTrue())
@@ -303,7 +300,7 @@ var _ = It("PA82 actual CLI cancel normalizes reopened work and orphan-only save
 			} else {
 				Expect(after.State).To(Equal("cancelled"))
 			}
-			Expect(pendingOperations(GinkgoT(), root)).To(BeEmpty())
+			Expect(f.w.PendingOperations(root)).To(BeEmpty())
 		}
 	}
 })
@@ -377,8 +374,8 @@ var _ = It("C03PROJECTION private invocation stays out of job views and persiste
 
 var _ = It("C03CLI actual provider status emits nullable safe data and canonical authentication errors", Label("integration"), func() {
 	f := providerCommandFixture()
-	_, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
-	output := cli(GinkgoT(), 0, append([]string{"providers", "status"}, flags...)...)
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	output := wCLI(f.w, 0, append([]string{"providers", "status"}, flags...)...)
 	var response struct {
 		Data domain.ProviderStatus `json:"data"`
 	}
@@ -392,7 +389,7 @@ var _ = It("C03CLI actual provider status emits nullable safe data and canonical
 	Expect(string(output)).NotTo(ContainSubstring(f.token))
 	_, e := f.auth.Revoke(context.Background(), f.token, "")
 	Expect(e).NotTo(HaveOccurred())
-	failure := cli(GinkgoT(), 3, append([]string{"providers", "status"}, flags...)...)
+	failure := wCLI(f.w, 3, append([]string{"providers", "status"}, flags...)...)
 	Expect(string(failure)).NotTo(ContainSubstring(f.token))
 })
 
@@ -492,9 +489,9 @@ func restartProviderDiagnostic(cleanup bool) error {
 		return j.State
 	}).Should(Equal("paused"))
 	Eventually(func() error { Expect(p.PollProvider(ctx)).To(Succeed()); return p.ScheduleProvider(ctx, "missing-job") }).Should(MatchError(domain.ErrNotFound))
-	run, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
 	cancel()
-	diagnostic := (work.Dispatcher{Store: store, Provider: p}).Run(run)
+	diagnostic := (work.Dispatcher{Store: store, Provider: p}).Run(runCtx)
 	Expect(diagnostic).To(HaveOccurred())
 	Expect(errors.Is(diagnostic, errRestartFixture)).To(BeTrue())
 	Expect(driver.calls).To(Equal(1))

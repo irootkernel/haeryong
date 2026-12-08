@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -46,10 +44,10 @@ var _ = It("T-016-07 lifecycle plan/show/commit and trash list CLI exercise arch
 		return tx.PublishVersion(verID, 1)
 	})).To(Succeed())
 
-	callerDir := filepath.Join(t.TempDir(), "caller")
-	Expect(os.MkdirAll(callerDir, 0o700)).To(Succeed())
-	credPath := filepath.Join(callerDir, "credential.json")
-	Expect(client.SaveCredential(credPath, client.Credential{
+	callerDir := path.Join(f.w.MemDir(), "caller")
+	Expect(f.w.fs.MkdirAll(callerDir, 0o700)).To(Succeed())
+	credPath := path.Join(callerDir, "credential.json")
+	Expect(f.w.Env().SaveCredential(credPath, client.Credential{
 		Endpoint:  f.base,
 		Profile:   f.sel.Profile,
 		LibraryID: f.session.LibraryID,
@@ -64,9 +62,7 @@ var _ = It("T-016-07 lifecycle plan/show/commit and trash list CLI exercise arch
 	}
 	runCLI := func(wantCode int, cmd ...string) []byte {
 		GinkgoHelper()
-		code, stdout, stderr := runInProcess(append(cmd, baseFlags...)...)
-		Expect(code).To(Equal(wantCode), "cmd=%v stdout=%s stderr=%s", cmd, string(stdout), string(stderr))
-		return stdout
+		return wCLI(f.w, wantCode, append(cmd, baseFlags...)...)
 	}
 
 	// Input guards (exit 2): invalid action, bad revision, missing --confirm, invalid operation-id.
@@ -103,7 +99,6 @@ var _ = It("T-016-07 lifecycle plan/show/commit and trash list CLI exercise arch
 		}
 		Expect(planID).NotTo(BeEmpty(), string(planOut))
 
-		// lifecycle show returns the exact planned ID.
 		showOut := runCLI(0, "lifecycle", "show", planID)
 		var shown struct {
 			Data struct {
@@ -128,11 +123,9 @@ var _ = It("T-016-07 lifecycle plan/show/commit and trash list CLI exercise arch
 		return planID, committed.Data.Result.Lifecycle
 	}
 
-	// 1. Archive.
 	_, lc := planAndCommit("archive")
 	Expect(lc).To(Equal("archived"))
 
-	// 2. Trash; verify trash list --project ... --limit 1 returns docID.
 	_, lc = planAndCommit("trash")
 	Expect(lc).To(Equal("trash"))
 	trashOut := runCLI(0, "trash", "list", "--project", projectID, "--limit", "1")
@@ -148,13 +141,11 @@ var _ = It("T-016-07 lifecycle plan/show/commit and trash list CLI exercise arch
 	Expect(trashList.Data.Items).To(HaveLen(1))
 	Expect(trashList.Data.Items[0].DocumentID).To(Equal(docID))
 
-	// 3. Restore (from trash -> archived), then Trash again for purge.
 	_, lc = planAndCommit("restore")
 	Expect(lc).To(Equal("archived"))
 	_, lc = planAndCommit("trash")
 	Expect(lc).To(Equal("trash"))
 
-	// 4. Purge plan + show + commit (with explicit --operation-id).
 	opKey, err := service.NewID()
 	Expect(err).NotTo(HaveOccurred())
 	purgeRev := strconv.FormatInt(rev, 10)
@@ -184,61 +175,57 @@ var _ = It("T-016-07 lifecycle plan/show/commit and trash list CLI exercise arch
 })
 
 var _ = It("T-016-07 retention reconcile-clock CLI enforces confirm and revision guards and dispatches canonical POST", Label("integration"), func() {
-	t := GinkgoT()
+	w := newMemWorld()
 	var seenMethod, seenPath, seenKey string
 	var seenBody map[string]any
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
+	origin := w.RegisterHandler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		rw.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodGet {
 			switch r.URL.Path {
 			case "/api/v1/session":
-				_, _ = w.Write([]byte(`{"data":{"session_id":"s1","principal_id":"p1","library_id":"11111111-1111-4111-8111-111111111111"}}`))
+				_, _ = rw.Write([]byte(`{"data":{"session_id":"s1","principal_id":"p1","library_id":"11111111-1111-4111-8111-111111111111"}}`))
 			case "/api/v1/capabilities":
-				_, _ = w.Write([]byte(`{"data":{"library_id":"11111111-1111-4111-8111-111111111111","features":{"retention":true}}}`))
+				_, _ = rw.Write([]byte(`{"data":{"library_id":"11111111-1111-4111-8111-111111111111","features":{"retention":true}}}`))
 			default:
-				w.WriteHeader(http.StatusNotFound)
-				_, _ = w.Write([]byte(`{"error":{"code":"NOT_FOUND","message":"no prior receipt"}}`))
+				rw.WriteHeader(http.StatusNotFound)
+				_, _ = rw.Write([]byte(`{"error":{"code":"NOT_FOUND","message":"no prior receipt"}}`))
 			}
 			return
 		}
 		seenMethod, seenPath, seenKey = r.Method, r.URL.Path, r.Header.Get("Idempotency-Key")
 		_ = json.NewDecoder(r.Body).Decode(&seenBody)
-		_, _ = w.Write([]byte(`{"data":{"reconciled":true,"previous_pause_reason":"clock_anomaly"}}`))
+		_, _ = rw.Write([]byte(`{"data":{"reconciled":true,"previous_pause_reason":"clock_anomaly"}}`))
 	}))
-	DeferCleanup(srv.Close)
 
-	callerDir := filepath.Join(t.TempDir(), "caller")
-	Expect(os.MkdirAll(callerDir, 0o700)).To(Succeed())
-	credPath := filepath.Join(callerDir, "credential.json")
-	Expect(client.SaveCredential(credPath, client.Credential{
-		Endpoint:  srv.URL,
+	callerDir := path.Join(w.MemDir(), "caller")
+	Expect(w.fs.MkdirAll(callerDir, 0o700)).To(Succeed())
+	credPath := path.Join(callerDir, "credential.json")
+	Expect(w.Env().SaveCredential(credPath, client.Credential{
+		Endpoint:  origin,
 		Profile:   "retention-cli",
 		LibraryID: "11111111-1111-4111-8111-111111111111",
 		Token:     "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
 	})).To(Succeed())
-	flags := []string{"--profile", "retention-cli", "--endpoint", srv.URL, "--client-dir", callerDir, "--credential", credPath, "--json"}
+	flags := []string{"--profile", "retention-cli", "--endpoint", origin, "--client-dir", callerDir, "--credential", credPath, "--json"}
 
-	// Input guards (exit 2): missing --confirm, missing/non-positive --expected-config-revision, extra positional arg.
 	for _, bad := range [][]string{
 		{"retention", "reconcile-clock", "--expected-config-revision", "3"},
 		{"retention", "reconcile-clock", "--confirm"},
 		{"retention", "reconcile-clock", "--expected-config-revision", "0", "--confirm"},
 		{"retention", "reconcile-clock", "extra", "--expected-config-revision", "3", "--confirm"},
 	} {
-		code, stdout, _ := runInProcess(append(bad, flags...)...)
-		Expect(code).To(Equal(2), "%v: %s", bad, string(stdout))
+		wCLI(w, 2, append(bad, flags...)...)
 	}
 	Expect(seenMethod).To(BeEmpty())
 
 	opID, err := service.NewID()
 	Expect(err).NotTo(HaveOccurred())
-	code, stdout, stderr := runInProcess(append([]string{
+	wCLI(w, 0, append([]string{
 		"retention", "reconcile-clock",
 		"--expected-config-revision", "7",
 		"--confirm",
 		"--operation-id", opID,
 	}, flags...)...)
-	Expect(code).To(Equal(0), "stdout=%s stderr=%s", string(stdout), string(stderr))
 	Expect(seenMethod).To(Equal(http.MethodPost))
 	Expect(seenPath).To(Equal("/api/v1/retention/reconcile-clock"))
 	Expect(seenKey).To(Equal(opID))

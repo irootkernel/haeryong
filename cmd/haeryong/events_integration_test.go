@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,20 +31,20 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
-	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 func eventID(t GinkgoTInterface) string {
 	GinkgoHelper()
 	id, err := service.NewID()
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	Expect(err).NotTo(HaveOccurred())
 	return id
 }
 
 type eventsLoopbackFixture struct {
+	w       *memWorld
 	store   *storagetest.MemoryStore
-	server  *httptest.Server
 	base    string
 	session domain.Session
 	token   string
@@ -59,19 +57,17 @@ type eventsLoopbackFixture struct {
 func newEventsLoopbackFixture(t GinkgoTInterface) *eventsLoopbackFixture {
 	GinkgoHelper()
 	ctx := context.Background()
+	w := newMemWorld()
 	store := storagetest.New()
-	sel := service.Selection{Profile: "events-test", DataDir: filepath.Join(t.TempDir(), "library")}
-	f := &eventsLoopbackFixture{store: store, sel: sel}
-	f.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	sel := w.Selection()
+	f := &eventsLoopbackFixture{w: w, store: store, sel: sel, base: w.NextOrigin()}
+	f.rebuildHandler(t)
+	w.BindHandler(f.base, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		f.mu.RLock()
 		h := f.handler
 		f.mu.RUnlock()
-		h.ServeHTTP(w, r)
+		h.ServeHTTP(rw, r)
 	}))
-	f.base = "http://" + f.server.Listener.Addr().String()
-	f.rebuildHandler(t)
-	f.server.Start()
-	DeferCleanup(f.server.Close)
 
 	auth := appauth.New(store)
 	pair, err := auth.CreatePairing(ctx, f.base, "synthetic events owner", "fixture")
@@ -113,58 +109,51 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 	Expect(err).NotTo(HaveOccurred())
 
 	var writes atomic.Int64
-	transport := &http.Transport{DisableKeepAlives: true}
-	defer transport.CloseIdleConnections()
-	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	proxyRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method != "GET" {
 			writes.Add(1)
 		}
 		if r.Method == "PUT" {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(503)
-			io.WriteString(w, `{"error":{"code":"TRANSFER_INTERRUPTED","message":"controlled unsent payload","retryable":true,"details":{}}}`)
-			return
+			return &http.Response{
+				StatusCode: 503,
+				Status:     "503 Service Unavailable",
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"TRANSFER_INTERRUPTED","message":"controlled unsent payload","retryable":true,"details":{}}}`)),
+				Request:    r,
+			}, nil
 		}
-		request := r.Clone(r.Context())
-		request.URL.Scheme, request.URL.Host = backend.Scheme, backend.Host
-		request.Host, request.RequestURI = backend.Host, ""
-		response, err := transport.RoundTrip(request)
-		if err != nil {
-			w.WriteHeader(502)
-			return
-		}
-		defer response.Body.Close()
-		for key, values := range response.Header {
-			for _, value := range values {
-				w.Header().Add(key, value)
-			}
-		}
-		w.WriteHeader(response.StatusCode)
-		_, _ = io.Copy(w, response.Body)
-	}))
-	defer proxy.Close()
-	caller, flags := callerProfile(t, f.sel, f.session, f.token, proxy.URL)
-	api, err := client.New(proxy.URL, f.sel.Profile, client.Credential{Endpoint: proxy.URL, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
+		clone := r.Clone(r.Context())
+		clone.URL.Scheme, clone.URL.Host = backend.Scheme, backend.Host
+		clone.Host = backend.Host
+		f.mu.RLock()
+		h := f.handler
+		f.mu.RUnlock()
+		return memnet.HandlerRoundTripper(h).RoundTrip(clone)
+	})
+	proxyURL := f.w.RegisterTransport(proxyRT)
+	caller, flags := f.w.CallerProfile(f.sel, f.session, f.token, proxyURL)
+	api, err := f.w.NewClient(proxyURL, f.sel.Profile, client.Credential{Endpoint: proxyURL, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
 	Expect(err).NotTo(HaveOccurred())
-	direct, err := client.New(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
+	direct, err := f.w.NewClient(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
 	Expect(err).NotTo(HaveOccurred())
 
 	identity, err := direct.Identity(ctx)
 	Expect(err).NotTo(HaveOccurred())
 
-	input := filepath.Join(t.TempDir(), "unsent.html")
-	Expect(os.WriteFile(input, []byte("<p>actual pending caller input</p>"), 0o600)).To(Succeed())
+	input := path.Join(f.w.MemDir(), "unsent.html")
+	Expect(f.w.fs.WriteFile(input, []byte("<p>actual pending caller input</p>"), 0o600)).To(Succeed())
 
 	operation := eventID(t)
-	cli(t, 5, append([]string{"import", input, "--operation-id", operation}, flags...)...)
-	journalPath := filepath.Join(caller, "journals", operation+".json")
-	originalJournal, err := os.ReadFile(journalPath)
+	wCLI(f.w, 5, append([]string{"import", input, "--operation-id", operation}, flags...)...)
+	pending := f.w.ReadJournal(caller, operation)
+	originalJournal, err := json.Marshal(pending)
 	Expect(err).NotTo(HaveOccurred())
-
-	var pending transfer.Journal
-	Expect(json.Unmarshal(originalJournal, &pending) != nil || pending.Response != nil || pending.FinalBody != nil || pending.Result.UploadID == "" || pending.Result.CreateKey == "" || pending.Result.CompleteKey == "" || pending.Result.Checkpoint.Complete).To(BeFalse(), func() string {
-		return "real failed transfer did not retain an unfinished composite intent"
-	})
+	Expect(pending.Response).To(BeNil())
+	Expect(pending.FinalBody).To(BeNil())
+	Expect(pending.Result.UploadID).NotTo(BeEmpty())
+	Expect(pending.Result.CreateKey).NotTo(BeEmpty())
+	Expect(pending.Result.CompleteKey).NotTo(BeEmpty())
+	Expect(pending.Result.Checkpoint.Complete).To(BeFalse())
 
 	writeCount := writes.Load()
 	poll := func(cursor string) client.EventPage {
@@ -176,12 +165,13 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 		var result struct {
 			Data client.EventPage `json:"data"`
 		}
-		Expect(json.Unmarshal(cli(t, 0, append(args, flags...)...), &result)).To(Succeed())
+		Expect(json.Unmarshal(wCLI(f.w, 0, append(args, flags...)...), &result)).To(Succeed())
 		return result.Data
 	}
 	initial := poll("")
 	head, err := strconv.ParseInt(initial.Head, 10, 64)
-	Expect(err != nil || initial.StreamEpoch == "").To(BeFalse(), func() string { return fmt.Sprint("actual polling head absent", err) })
+	Expect(err).NotTo(HaveOccurred())
+	Expect(initial.StreamEpoch).NotTo(BeEmpty())
 
 	document := eventID(t)
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
@@ -198,21 +188,23 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 	f.store.DeleteEvent(head + 1)
 
 	gap := poll(initial.StreamEpoch + ":" + initial.Head)
-	Expect(gap.Resync == nil || gap.Resync.Reason != "sequence_gap" || gap.Resync.Head != strconv.FormatInt(head+3, 10) || gap.Resync.StreamEpoch != initial.StreamEpoch || len(gap.Items) != 0).To(BeFalse(), func() string {
-		return "real retained-history gap did not force explicit current-head resync"
-	})
+	Expect(gap.Resync).NotTo(BeNil())
+	Expect(gap.Resync.Reason).To(Equal("sequence_gap"))
+	Expect(gap.Resync.Head).To(Equal(strconv.FormatInt(head+3, 10)))
+	Expect(gap.Resync.StreamEpoch).To(Equal(initial.StreamEpoch))
+	Expect(gap.Items).To(BeEmpty())
 
 	for cursor, reason := range map[string]string{"malformed": "malformed_cursor", eventID(t) + ":0": "epoch_changed", initial.StreamEpoch + ":" + strconv.FormatInt(head+100, 10): "future_cursor"} {
 		page := poll(cursor)
-		Expect(page.Resync == nil || page.Resync.Reason != reason || page.Resync.ResumeCursor != gap.Resync.ResumeCursor || len(page.Items) != 0).To(BeFalse(), func() string {
-			return "reconnect control fabricated replay or lost current resume head"
-		})
+		Expect(page.Resync).NotTo(BeNil())
+		Expect(page.Resync.Reason).To(Equal(reason))
+		Expect(page.Resync.ResumeCursor).To(Equal(gap.Resync.ResumeCursor))
+		Expect(page.Items).To(BeEmpty())
 	}
-	// Capture head first, then fetch actual authorized state. A later real config
-	// commit races with this recovery cycle and must be replayed after that head.
-	cli(t, 0, append([]string{"projects", "list"}, flags...)...)
-	cli(t, 0, append([]string{"jobs", "list"}, flags...)...)
-	cli(t, 0, append([]string{"uploads", "list"}, flags...)...)
+
+	wCLI(f.w, 0, append([]string{"projects", "list"}, flags...)...)
+	wCLI(f.w, 0, append([]string{"jobs", "list"}, flags...)...)
+	wCLI(f.w, 0, append([]string{"uploads", "list"}, flags...)...)
 	var documents query.List[query.Document]
 	_, err = api.JSON(ctx, "GET", "/api/v1/documents", "", nil, &documents)
 	Expect(err).NotTo(HaveOccurred())
@@ -234,31 +226,29 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 	Expect(err).NotTo(HaveOccurred())
 
 	replay := poll(gap.Resync.ResumeCursor)
-	Expect(replay.Resync != nil || len(replay.Items) != 1 || replay.Items[0].Type != "policy.changed" || replay.Items[0].Sequence != strconv.FormatInt(head+4, 10)).To(BeFalse(), func() string {
-		return "head-before-refetch recovery lost the concurrent confirmed mutation"
-	})
+	Expect(replay.Resync).To(BeNil())
+	Expect(replay.Items).To(HaveLen(1))
+	Expect(replay.Items[0].Type).To(Equal("policy.changed"))
+	Expect(replay.Items[0].Sequence).To(Equal(strconv.FormatInt(head+4, 10)))
 
-	// Simulated restart + handler rebuild exercises preserved stream epoch and cursor across
-	// HTTP handler reload (RuntimeGeneration stays unchanged per sqlite/generation_test.go:87).
-	// Real daemon process restart stream_epoch and cursor continuity without resync is verified
-	// under Label("integration") in cmd/haeryong/listener_recovery_test.go (alongside real SQLite
-	// reopen stream_epoch preservation in internal/adapters/sqlite/bootstrap_test.go:89).
 	f.store.SimulateRestart()
 	f.rebuildHandler(t)
 	restarted := poll(replay.NextCursor)
-	Expect(restarted.Resync != nil || restarted.StreamEpoch != initial.StreamEpoch || restarted.NextCursor != replay.NextCursor).To(BeFalse(), func() string {
-		return "ordinary restart invalidated current event epoch/cursor"
-	})
+	Expect(restarted.Resync).To(BeNil())
+	Expect(restarted.StreamEpoch).To(Equal(initial.StreamEpoch))
+	Expect(restarted.NextCursor).To(Equal(replay.NextCursor))
 
 	Expect(f.store.SetDocumentLifecycle(document, "trash")).To(BeTrue())
-	// The deleted acknowledgement takes the implementation's conservative
-	// resync path; it must expose no domain or now-private target data.
 	expired := poll(initial.StreamEpoch + ":" + strconv.FormatInt(head+1, 10))
 	expiredWire, _ := json.Marshal(expired)
-	Expect(expired.Resync == nil || expired.Resync.Reason != "trimmed_cursor" || expired.Resync.StreamEpoch != initial.StreamEpoch || expired.Resync.ResumeCursor != replay.NextCursor || len(expired.Items) != 0 || bytes.Contains(expiredWire, []byte(document)) || bytes.Contains(expiredWire, []byte("synthetic event-visible"))).To(BeFalse(), func() string {
-		return "pruned cursor did not resync safely without exposing the hidden target"
-	})
-	// Use the retained acknowledgement to exercise per-event visibility below.
+	Expect(expired.Resync).NotTo(BeNil())
+	Expect(expired.Resync.Reason).To(Equal("trimmed_cursor"))
+	Expect(expired.Resync.StreamEpoch).To(Equal(initial.StreamEpoch))
+	Expect(expired.Resync.ResumeCursor).To(Equal(replay.NextCursor))
+	Expect(expired.Items).To(BeEmpty())
+	Expect(bytes.Contains(expiredWire, []byte(document))).To(BeFalse())
+	Expect(bytes.Contains(expiredWire, []byte("synthetic event-visible"))).To(BeFalse())
+
 	hidden := poll(initial.StreamEpoch + ":" + strconv.FormatInt(head+2, 10))
 	encoded, _ := json.Marshal(hidden)
 	foundInvalidation := false
@@ -267,30 +257,37 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 			foundInvalidation = event.Type == "library.invalidated" && event.Resource == nil
 		}
 	}
-	Expect(hidden.Resync != nil || !foundInvalidation || bytes.Contains(encoded, []byte(document)) || bytes.Contains(encoded, []byte("synthetic event-visible"))).To(BeFalse(), func() string {
-		return "replayed hidden target leaked identity or suppressed content-free invalidation"
-	})
+	Expect(hidden.Resync).To(BeNil())
+	Expect(foundInvalidation).To(BeTrue())
+	Expect(bytes.Contains(encoded, []byte(document))).To(BeFalse())
+	Expect(bytes.Contains(encoded, []byte("synthetic event-visible"))).To(BeFalse())
 
 	_, err = api.JSON(ctx, "GET", "/api/v1/documents/"+document, "", nil, nil)
 	Expect(client.IsNotFound(err)).To(BeTrue(), "fresh private query did not apply current lifecycle")
 
-	status, _ := authRequest(t, f.base, "DELETE", "/api/v1/session", f.token, nil)
-	Expect(status).To(Equal(204), "actual session revocation failed")
+	delReq, err := http.NewRequest("DELETE", f.base+"/api/v1/session", nil)
+	Expect(err).NotTo(HaveOccurred())
+	delReq.Header.Set("Authorization", "Bearer "+f.token)
+	delResp, err := f.w.HTTPClient(f.base).Do(delReq)
+	Expect(err).NotTo(HaveOccurred())
+	_ = delResp.Body.Close()
+	Expect(delResp.StatusCode).To(Equal(204), "actual session revocation failed")
 
-	denied := cli(t, 3, append([]string{"events", "--cursor", replay.NextCursor}, flags...)...)
+	denied := wCLI(f.w, 3, append([]string{"events", "--cursor", replay.NextCursor}, flags...)...)
 	Expect(strings.Contains(string(denied), "stream_epoch") || strings.Contains(string(denied), "items")).To(BeFalse(), "revoked event polling returned private state")
 	Expect(writes.Load()).To(Equal(writeCount), "event/refetch recovery issued a POST or retried a pending write")
 
-	afterJournal, err := os.ReadFile(journalPath)
-	Expect(err != nil || !bytes.Equal(originalJournal, afterJournal)).To(BeFalse(), "resync/replay/auth failure acknowledged or changed unsent caller intent")
+	afterJournal, err := json.Marshal(f.w.ReadJournal(caller, operation))
+	Expect(err).NotTo(HaveOccurred())
+	Expect(afterJournal).To(Equal(originalJournal))
 })
 
 var _ = It("TestActualCLIAndSSEInteriorEventGapRequiresResyncBeforeDomainDelivery", Label("integration"), func() {
 	t := GinkgoT()
 	ctx := context.Background()
 	f := newEventsLoopbackFixture(t)
-	_, flags := callerProfile(t, f.sel, f.session, f.token, f.base)
-	api, err := client.New(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
+	api, err := f.w.NewClient(f.base, f.sel.Profile, client.Credential{Endpoint: f.base, Profile: f.sel.Profile, LibraryID: f.session.LibraryID, Token: f.token})
 	Expect(err).NotTo(HaveOccurred())
 
 	initial, err := api.PollEvents(ctx, "")
@@ -316,12 +313,13 @@ var _ = It("TestActualCLIAndSSEInteriorEventGapRequiresResyncBeforeDomainDeliver
 		var result struct {
 			Data client.EventPage `json:"data"`
 		}
-		Expect(json.Unmarshal(cli(t, 0, append([]string{"events", "--cursor", cursor}, flags...)...), &result)).To(Succeed())
-
+		Expect(json.Unmarshal(wCLI(f.w, 0, append([]string{"events", "--cursor", cursor}, flags...)...), &result)).To(Succeed())
 		page := result.Data
-		Expect(page.Resync == nil || page.Resync.Reason != "sequence_gap" || page.Resync.ResumeCursor != resume || page.NextCursor != resume || len(page.Items) != 0).To(BeFalse(), func() string {
-			return "interior gap was skipped or domain notifications preceded current-head resync"
-		})
+		Expect(page.Resync).NotTo(BeNil())
+		Expect(page.Resync.Reason).To(Equal("sequence_gap"))
+		Expect(page.Resync.ResumeCursor).To(Equal(resume))
+		Expect(page.NextCursor).To(Equal(resume))
+		Expect(page.Items).To(BeEmpty())
 	}()
 	func() {
 		By("SSE")
@@ -329,12 +327,10 @@ var _ = It("TestActualCLIAndSSEInteriorEventGapRequiresResyncBeforeDomainDeliver
 		defer cancel()
 		request, err := http.NewRequestWithContext(sseCtx, "GET", f.base+"/api/v1/events", nil)
 		Expect(err).NotTo(HaveOccurred())
-
 		request.Header.Set("Authorization", "Bearer "+f.token)
 		request.Header.Set("Last-Event-ID", cursor)
-		response, err := http.DefaultClient.Do(request)
+		response, err := f.w.HTTPClient(f.base).Do(request)
 		Expect(err).NotTo(HaveOccurred())
-
 		defer response.Body.Close()
 		Expect(response.StatusCode).To(Equal(200), "actual authenticated SSE unavailable")
 
@@ -351,9 +347,10 @@ var _ = It("TestActualCLIAndSSEInteriorEventGapRequiresResyncBeforeDomainDeliver
 			if strings.HasPrefix(line, "data: ") {
 				var control client.EventResync
 				Expect(json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &control)).To(Succeed())
-				Expect(kind != "resync.required" || control.Reason != "sequence_gap" || control.ResumeCursor != resume || eventCursor != resume).To(BeFalse(), func() string {
-					return "SSE skipped an interior gap or emitted a domain notification before resync"
-				})
+				Expect(kind).To(Equal("resync.required"))
+				Expect(control.Reason).To(Equal("sequence_gap"))
+				Expect(control.ResumeCursor).To(Equal(resume))
+				Expect(eventCursor).To(Equal(resume))
 				return
 			}
 		}

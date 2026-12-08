@@ -7,16 +7,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net/http/httptest"
+	"fmt"
 	"net/url"
-	"os"
-	"path/filepath"
+	"path"
 	"strconv"
-
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
@@ -32,12 +31,10 @@ import (
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-
-	"fmt"
-	. "github.com/onsi/gomega"
 )
 
 type commandFixture struct {
+	w             *memWorld
 	store         *storagetest.MemoryStore
 	auth          *appauth.Service
 	imports       *importer.Service
@@ -51,10 +48,9 @@ type commandFixture struct {
 func newCommandFixture(t GinkgoTInterface) commandFixture {
 	GinkgoHelper()
 	ctx := context.Background()
-	tmpRoot, e := filepath.EvalSymlinks(t.TempDir())
-	Expect(e).NotTo(HaveOccurred())
-	s := service.Selection{Profile: "test", DataDir: filepath.Join(tmpRoot, "library")}
-	Expect(os.MkdirAll(filepath.Join(s.DataDir, "storage"), 0o700)).To(Succeed())
+	w := newMemWorld()
+	s := w.Selection()
+	Expect(w.fs.MkdirAll(path.Join(s.DataDir, "storage"), 0o700)).To(Succeed())
 
 	store := storagetest.New()
 	health, e := store.Health(ctx)
@@ -71,116 +67,93 @@ func newCommandFixture(t GinkgoTInterface) commandFixture {
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
 	configuration := config.New(store, auth, nil)
-	server := httptest.NewUnstartedServer(nil)
-	base := "http://" + server.Listener.Addr().String()
+	base := w.NextOrigin()
 	endpoint, _ := url.Parse(base)
 	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, productRoutes{httpconfig.New(configuration), v1.New(query.New(store, auth, store), nil, nil), httpimports.New(imports)})
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
+	w.BindHandler(base, handler)
 
-	server.Config.Handler = handler
-	server.Start()
-	DeferCleanup(server.Close)
 	pair, e := auth.CreatePairing(ctx, base, "command boundary owner", "fixture")
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
+	Expect(e).NotTo(HaveOccurred())
 	id, _ := service.NewID()
-	{
-		_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id, Action: "approve"})
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-
+	_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id, Action: "approve"})
+	Expect(e).NotTo(HaveOccurred())
 	poll, e := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
+	Expect(e).NotTo(HaveOccurred())
 	session, e := auth.Authenticate(ctx, poll.Token)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
 
-	return commandFixture{store: store, auth: auth, imports: imports, configuration: configuration, selection: s, profile: profile, base: base, token: poll.Token, session: session}
+	return commandFixture{w: w, store: store, auth: auth, imports: imports, configuration: configuration, selection: s, profile: profile, base: base, token: poll.Token, session: session}
 }
 
 var _ = It("TestActualCLIConfigurationPostcommitExpiryRetainsPendingUntilOriginalOutcome", Label("integration"), func() {
 	t := GinkgoT()
-
 	f := newCommandFixture(t)
 	ctx := context.Background()
 	future := time.Now().UTC().Add(2 * time.Hour)
 	f.auth.Now = func() time.Time { return future }
 	f.configuration.Now = func() time.Time { return future }
-	root, flags := callerProfile(t, f.selection, f.session, f.token, f.base)
-	input := filepath.Join(t.TempDir(), "expiry.json")
-	{
-		e := os.WriteFile(input, []byte(`{"security":{"session_absolute_seconds":3600}}`), 0600)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
+	root, flags := f.w.CallerProfile(f.selection, f.session, f.token, f.base)
+	input := path.Join(f.w.MemDir(), "expiry.json")
+	Expect(f.w.fs.WriteFile(input, []byte(`{"security":{"session_absolute_seconds":3600}}`), 0o600)).To(Succeed())
 
-	planned := cli(t, 0, append([]string{"config", "plan", input}, flags...)...)
+	planned := wCLI(f.w, 0, append([]string{"config", "plan", input}, flags...)...)
 	var plan struct {
 		Data struct {
 			Result domain.ConfigurationPlan `json:"result"`
 		} `json:"data"`
 	}
-	{
-		e := json.Unmarshal(planned, &plan)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
+	Expect(json.Unmarshal(planned, &plan)).To(Succeed())
 
 	args := append([]string{"config", "apply", plan.Data.Result.ID, "--expected-config-revision", strconv.FormatInt(plan.Data.Result.BaseRevision, 10), "--confirmed"}, flags...)
-	cli(t, 3, args...)
-	journal := readCallerJournal(t, root, plan.Data.Result.ID)
-	Expect(journal.Response != nil || journal.Phase == "failed").To(BeFalse(), func() string { return fmt.Sprint("response guard denial was recorded as original mutation failure") })
+	wCLI(f.w, 3, args...)
+	journal := f.w.ReadJournal(root, plan.Data.Result.ID)
+	Expect(journal.Response != nil || journal.Phase == "failed").To(BeFalse(), "response guard denial was recorded as original mutation failure")
 
 	current, e := f.store.Configuration(ctx)
-	Expect(e != nil || current.Revision != plan.Data.Result.BaseRevision+1).To(BeFalse(), func() string { return fmt.Sprint("valid approved policy was not durable", e) })
+	Expect(e).NotTo(HaveOccurred())
+	Expect(current.Revision).To(Equal(plan.Data.Result.BaseRevision + 1))
 
-	// The same principal's fresh device can reconcile the original natural plan
-	// outcome. The original response guard denial did not allocate another plan.
 	pair, e := f.auth.CreatePairing(ctx, f.base, "new valid owner", "fresh")
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
+	Expect(e).NotTo(HaveOccurred())
 	i, _ := service.NewID()
-	{
-		_, e = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: i, Action: "approve"})
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-
+	_, e = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: i, Action: "approve"})
+	Expect(e).NotTo(HaveOccurred())
 	poll, e := f.auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	{
+	Expect(e).NotTo(HaveOccurred())
+	Expect(f.w.Env().SaveCredential(path.Join(root, "credential.json"), client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: poll.Token})).To(Succeed())
 
-		e = client.SaveCredential(filepath.Join(root, "credential.json"), client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: poll.Token})
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-
-	cli(t, 0, args...)
-	journal = readCallerJournal(t, root, plan.Data.Result.ID)
-	Expect(journal.Response == nil || journal.Response.Status != 200).To(BeFalse(), func() string { return fmt.Sprint("original natural outcome was not reconciled") })
+	wCLI(f.w, 0, args...)
+	journal = f.w.ReadJournal(root, plan.Data.Result.ID)
+	Expect(journal.Response).NotTo(BeNil())
+	Expect(journal.Response.Status).To(Equal(200))
 
 	after, e := f.store.Configuration(ctx)
-	Expect(e != nil || after.Revision != current.Revision).To(BeFalse(), func() string { return fmt.Sprint("recovery changed effective configuration twice", e) })
-
+	Expect(e).NotTo(HaveOccurred())
+	Expect(after.Revision).To(Equal(current.Revision))
 })
+
 var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Label("integration"), func() {
 	t := GinkgoT()
-
 	f := newCommandFixture(t)
 	ctx := context.Background()
-	_, flags := callerProfile(t, f.selection, f.session, f.token, f.base)
-	api, e := client.New(f.base, f.selection.Profile, client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: f.token})
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	_, flags := f.w.CallerProfile(f.selection, f.session, f.token, f.base)
+	api, e := f.w.NewClient(f.base, f.selection.Profile, client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: f.token})
+	Expect(e).NotTo(HaveOccurred())
 
 	identity, e := api.Identity(ctx)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
 
 	target, _ := json.Marshal(map[string]any{"project_id": identity.UnfiledProjectID, "document_id": nil})
 	u, _ := service.NewID()
 	created, e := api.Create(ctx, u, importer.CreateRequest{Purpose: "result", InputMode: "file", SelectionName: "retained.html", Target: target})
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
 
 	content := []byte("retained input after explicit job cancel")
 	hash := sha256.Sum256(content)
 	size := int64(len(content))
 	ack, e := api.Put(ctx, created.ID, importer.Chunk{Path: "_input", Kind: "file", Hash: hex.EncodeToString(hash[:]), Length: &size, Final: true}, bytes.NewReader(content))
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
 
 	checkStatus := func(wantBytes string, wantCount int64) {
 		GinkgoHelper()
@@ -188,7 +161,7 @@ var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Labe
 		if wantCount == 0 {
 			command = "doctor"
 		}
-		out := cli(t, 0, append([]string{command}, flags...)...)
+		out := wCLI(f.w, 0, append([]string{command}, flags...)...)
 		var view struct {
 			Data struct {
 				Storage domain.StagingSummary `json:"storage"`
@@ -198,11 +171,12 @@ var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Labe
 				} `json:"source"`
 			} `json:"data"`
 		}
-		{
-			e := json.Unmarshal(out, &view)
-			Expect(e != nil || view.Data.Storage.Bytes != wantBytes || view.Data.Storage.PendingUploads != wantCount || view.Data.Storage.PendingUploadsURL != "/api/v1/uploads" || view.Data.Source.Available || view.Data.Source.Reason != "not_observed").To(BeFalse(), func() string { return fmt.Sprint("status disagrees with retained staging", view, e) })
-		}
-
+		Expect(json.Unmarshal(out, &view)).To(Succeed())
+		Expect(view.Data.Storage.Bytes).To(Equal(wantBytes))
+		Expect(view.Data.Storage.PendingUploads).To(Equal(wantCount))
+		Expect(view.Data.Storage.PendingUploadsURL).To(Equal("/api/v1/uploads"))
+		Expect(view.Data.Source.Available).To(BeFalse())
+		Expect(view.Data.Source.Reason).To(Equal("not_observed"))
 	}
 	checkStatus(strconv.Itoa(len(content)), 1)
 	cp := ack.Checkpoint
@@ -210,97 +184,70 @@ var _ = It("TestActualCLIQueuedSealCancelRetainsInputUntilExplicitAbandon", Labe
 	cp.Complete = true
 	s, _ := service.NewID()
 	response, e := api.Complete(ctx, created.ID, s, cp)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
+	Expect(e).NotTo(HaveOccurred())
 
 	var job struct {
 		ID string `json:"job_id"`
 	}
-	{
-		e = json.Unmarshal(response.Body, &job)
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
+	Expect(json.Unmarshal(response.Body, &job)).To(Succeed())
 
-	cli(t, 0, append([]string{"jobs", "cancel", job.ID}, flags...)...)
+	wCLI(f.w, 0, append([]string{"jobs", "cancel", job.ID}, flags...)...)
 	j, e := f.store.Job(ctx, job.ID)
-	Expect(e != nil || j.State != "cancelled").To(BeFalse(), func() string { return fmt.Sprint("queued cancellation was not stop confirmed", j, e) })
+	Expect(e).NotTo(HaveOccurred())
+	Expect(j.State).To(Equal("cancelled"))
 
 	detail, e := api.Upload(ctx, created.ID)
-	Expect(e != nil || detail.State != "open" || detail.StagingBytes != strconv.Itoa(len(content))).To(BeFalse(), func() string {
-		return fmt.Sprint("cancel discarded retained staging", detail.State, detail.StagingBytes, e)
-	})
+	Expect(e).NotTo(HaveOccurred())
+	Expect(detail.State).To(Equal("open"))
+	Expect(detail.StagingBytes).To(Equal(strconv.Itoa(len(content))))
 
-	cli(t, 0, append([]string{"uploads", "abandon", created.ID}, flags...)...)
+	wCLI(f.w, 0, append([]string{"uploads", "abandon", created.ID}, flags...)...)
 	detail, e = api.Upload(ctx, created.ID)
-	Expect(e != nil || detail.State != "abandoned").To(BeFalse(), func() string { return fmt.Sprint("explicit abandonment missing", e) })
-	{
-
-		e = f.store.Collect(ctx, domain.Object{Hash: hex.EncodeToString(hash[:]), Size: size})
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint("abandoned unowned bytes remain pinned", e) })
-	}
+	Expect(e).NotTo(HaveOccurred())
+	Expect(detail.State).To(Equal("abandoned"))
+	Expect(f.store.Collect(ctx, domain.Object{Hash: hex.EncodeToString(hash[:]), Size: size})).To(Succeed())
 
 	checkStatus("0", 0)
 })
+
 var _ = It("TestActualHTTPConfigurationAndStatusScopedDenialUsesCanonicalCode", Label("integration"), func() {
 	t := GinkgoT()
-
 	f := newCommandFixture(t)
 	ctx := context.Background()
 	principal, binding, credential := newIDForCommand(t), newIDForCommand(t), newIDForCommand(t)
 	token, e := sec.Secret()
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	{
+	Expect(e).NotTo(HaveOccurred())
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		library, e := tx.Library()
+		if e != nil {
+			return e
+		}
+		scope := domain.CredentialScope{Kind: "workflow", Actions: []string{"project.read"}, ProjectIDs: []string{library.UnfiledProjectID}}
+		if e = tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{ID: principal, BindingID: binding, Active: true, Scope: scope}); e != nil {
+			return e
+		}
+		project, e := tx.Scope(library.UnfiledProjectID)
+		if e != nil {
+			return e
+		}
+		return tx.PutScopedCredential(domain.ScopedCredential{ID: credential, PrincipalID: principal, TokenHash: sec.Verifier("workflow", token), AuthEpoch: library.AuthEpoch, Scope: scope, Permissions: map[string]int64{library.UnfiledProjectID: project.Project.PermissionsRevision}, ConfigRevision: project.ConfigRevision, CreatedAt: time.Now().UTC().Truncate(time.Millisecond)})
+	})).To(Succeed())
 
-		e = f.store.Write(ctx, func(tx app.WriteTx) error {
-			library, e := tx.Library()
-			if e != nil {
-				return e
-			}
-			scope := domain.CredentialScope{Kind: "workflow", Actions: []string{"project.read"}, ProjectIDs: []string{library.UnfiledProjectID}}
-			if e = tx.PutWorkflowPrincipal(domain.WorkflowPrincipal{ID: principal, BindingID: binding, Active: true, Scope: scope}); e != nil {
-				return e
-			}
-			project, e := tx.Scope(library.UnfiledProjectID)
-			if e != nil {
-				return e
-			}
-			return tx.PutScopedCredential(domain.ScopedCredential{ID: credential, PrincipalID: principal, TokenHash: sec.Verifier("workflow", token), AuthEpoch: library.AuthEpoch, Scope: scope, Permissions: map[string]int64{library.UnfiledProjectID: project.Project.PermissionsRevision}, ConfigRevision: project.ConfigRevision, CreatedAt: time.Now().UTC().Truncate(time.Millisecond)})
-		})
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
+	api, e := f.w.NewClient(f.base, f.selection.Profile, client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: token})
+	Expect(e).NotTo(HaveOccurred())
 
-	api, e := client.New(f.base, f.selection.Profile, client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: token})
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
-	for _, path := range []string{"/api/v1/configuration", "/api/v1/status"} {
-		_, e = api.JSON(ctx, "GET", path, "", nil, nil)
+	for _, p := range []string{"/api/v1/configuration", "/api/v1/status"} {
+		_, e = api.JSON(ctx, "GET", p, "", nil, nil)
 		var denied *client.Error
-		Expect(!errors.As(e, &denied) || denied.Status != 403 || denied.Code != "FORBIDDEN").To(BeFalse(), func() string { return fmt.Sprintf("scoped %s canonical denial: %v", path, e) })
-
+		Expect(errors.As(e, &denied)).To(BeTrue(), fmt.Sprintf("scoped %s canonical denial: %v", p, e))
+		Expect(denied.Status).To(Equal(403))
+		Expect(denied.Code).To(Equal("FORBIDDEN"))
 	}
 })
 
 func newIDForCommand(t GinkgoTInterface) string {
 	GinkgoHelper()
 	id, e := service.NewID()
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
+	Expect(e).NotTo(HaveOccurred())
 	return id
 }
-
-var _ = It("TestProductHandlerRefusesExternalHostCollisionWithActualEndpoint", Label("integration"), func() {
-	t := GinkgoT()
-	f := newCommandFixture(t)
-	configuration := []byte(`{"network":{"remote_enabled":true,"external_base_url":"https://127.0.0.1:9443","allowed_origins":["http://127.0.0.1:9443","https://127.0.0.1:9443"]}}`)
-	// The actual --port endpoint sharing the external host cannot be
-	// distinguished on the wire (the Host header carries no scheme), so
-	// startup fails visibly instead of misclassifying local callers.
-	_, e := productHandler(f.auth, "http://127.0.0.1:9443", configuration)
-	Expect(e == nil).To(BeFalse(), func() string { return "ambiguous endpoint tuple accepted" })
-	Expect(e.Error()).To(ContainSubstring("differ"))
-	// A distinct actual local host keeps serving.
-	_, e = productHandler(f.auth, "http://127.0.0.1:9270", configuration)
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint("noncolliding endpoint rejected: ", e) })
-	// Remote disabled ignores the external URL entirely.
-	_, e = productHandler(f.auth, "http://127.0.0.1:9443", []byte(`{"network":{"remote_enabled":false}}`))
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint("remote-disabled startup rejected: ", e) })
-})

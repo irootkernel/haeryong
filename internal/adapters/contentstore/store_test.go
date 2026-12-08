@@ -7,47 +7,35 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 	"io"
 	"os"
-	"path/filepath"
+	"path"
 	"reflect"
 	"strings"
 	"syscall"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
 
-func scratch(t GinkgoTInterface) string {
-	GinkgoHelper()
-	base := os.TempDir()
-	var volume, parent syscall.Stat_t
-	if syscall.Stat("/Volumes/RootKernel", &volume) == nil && syscall.Stat("/Volumes", &parent) == nil && volume.Dev != parent.Dev && syscall.Access("/Volumes/RootKernel", 2) == nil {
-		base = "/Volumes/RootKernel/tmp"
-		{
-			err := os.MkdirAll(base, 0700)
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-		}
-
-	}
-	dir, err := os.MkdirTemp(base, "haeryong-contentstore-test-")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() {
-		{
-			err := os.RemoveAll(dir)
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-		}
-
-	})
-	return dir
+type memStoreEnv struct {
+	fs        *memfs.MemFS
+	dir       string
+	hardlinks map[string]bool
 }
 
-func newStore(t GinkgoTInterface, options ...Option) (*Store, string) {
+func newStore(t GinkgoTInterface, options ...Option) (*Store, *memStoreEnv) {
 	GinkgoHelper()
-	dir := scratch(t)
-	s, err := New(dir, options...)
+	fsys := memfs.New()
+	dir := "/objects"
+	Expect(fsys.MkdirAll(dir, 0700)).To(Succeed())
+	env := &memStoreEnv{fs: fsys, dir: dir, hardlinks: map[string]bool{}}
+	s, err := NewWithRoot(memRootFS{fs: fsys, dir: dir, hardlinks: env.hardlinks}, options...)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	DeferCleanup(func() { s.Close() })
-	return s, filepath.Join(dir, "objects")
+	return s, env
 }
 
 func stage(t GinkgoTInterface, s *Store, data string) *Staged {
@@ -90,7 +78,7 @@ var _ = It("TestStreamDurabilityOrderingAndDuplicateVerification", Label("unit")
 	t := GinkgoT()
 
 	var events []string
-	s, dir := newStore(t, WithFault(func(p Boundary) error { events = append(events, string(p)); return nil }))
+	s, env := newStore(t, WithFault(func(p Boundary) error { events = append(events, string(p)); return nil }))
 	reader := &boundedReader{left: 9*1024*1024 + 17}
 	staged, err := s.Stage(context.Background(), reader)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
@@ -108,12 +96,11 @@ var _ = It("TestStreamDurabilityOrderingAndDuplicateVerification", Label("unit")
 	})
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	{
-
 		got := events[len(events)-6:]
 		Expect(!reflect.DeepEqual(got, []string{"file_sync", "file_close", "transaction", "rename", "directory_sync", "metadata_commit"})).To(BeFalse(), func() string { return fmt.Sprintf("durability order: %v", got) })
 	}
 
-	data, err := os.ReadFile(filepath.Join(dir, object.Hash))
+	data, err := env.fs.ReadFile(path.Join(env.dir, object.Hash))
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	digest := sha256.Sum256(data)
@@ -125,8 +112,7 @@ var _ = It("TestStreamDurabilityOrderingAndDuplicateVerification", Label("unit")
 		Expect(got != object).To(BeFalse(), func() string { return fmt.Sprint("identical bytes did not deduplicate identity") })
 	}
 	{
-
-		err := os.WriteFile(filepath.Join(dir, object.Hash), []byte("corrupt target"), 0600)
+		err := env.fs.WriteFile(path.Join(env.dir, object.Hash), []byte("corrupt target"), 0600)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
 
@@ -135,8 +121,8 @@ var _ = It("TestStreamDurabilityOrderingAndDuplicateVerification", Label("unit")
 	Expect(err == nil || called).To(BeFalse(), func() string {
 		return fmt.Sprintf("unverified target trusted by its name: called=%v err=%v", called, err)
 	})
-
 })
+
 var _ = It("TestPublicationFaultsLeaveRecoverableUnpublishedBytes", Label("unit"), func() {
 	t := GinkgoT()
 
@@ -145,7 +131,7 @@ var _ = It("TestPublicationFaultsLeaveRecoverableUnpublishedBytes", Label("unit"
 			By(string(boundary))
 			injected := syscall.ENOSPC
 			armed := true
-			s, dir := newStore(t, WithFault(func(point Boundary) error {
+			s, env := newStore(t, WithFault(func(point Boundary) error {
 				if armed && point == boundary {
 					return injected
 				}
@@ -172,7 +158,6 @@ var _ = It("TestPublicationFaultsLeaveRecoverableUnpublishedBytes", Label("unit"
 				Expect(!errors.Is(stageErr, injected) || called).To(BeFalse(), func() string {
 					return fmt.Sprintf("stage failure reached commit: stage=%v called=%v", stageErr, called)
 				})
-
 			} else if stageErr != nil || !errors.Is(finalErr, injected) {
 				Fail(fmt.Sprintf("wrong fault boundary: stage=%v final=%v", stageErr, finalErr))
 			}
@@ -181,17 +166,14 @@ var _ = It("TestPublicationFaultsLeaveRecoverableUnpublishedBytes", Label("unit"
 				name = staged.Object.Hash
 			}
 			{
-				_, err := os.Stat(filepath.Join(dir, name))
+				_, err := env.fs.Stat(path.Join(env.dir, name))
 				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("recovery bytes removed: %v", err) })
 			}
 
 			armed = false
 			if boundary == "metadata_commit" {
-				{
-					err := s.VerifiedRead(context.Background(), staged.Object, func(r io.ReadSeeker) error { _, err := io.Copy(io.Discard, r); return err })
-					Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("durable orphan unavailable: %v", err) })
-				}
-
+				err := s.VerifiedRead(context.Background(), staged.Object, func(r io.ReadSeeker) error { _, err := io.Copy(io.Discard, r); return err })
+				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("durable orphan unavailable: %v", err) })
 			}
 		}()
 	}
@@ -214,7 +196,7 @@ var _ = It("TestPartialWriteAndInputFailureRetainRecoveryFile", Label("unit"), f
 		func() {
 			By(kind)
 			writes := 0
-			s, dir := newStore(t, WithFault(func(p Boundary) error {
+			s, env := newStore(t, WithFault(func(p Boundary) error {
 				if p == Write {
 					writes++
 					if kind == "partial_write" && writes == 2 {
@@ -230,25 +212,23 @@ var _ = It("TestPartialWriteAndInputFailureRetainRecoveryFile", Label("unit"), f
 			staged, err := s.Stage(context.Background(), input)
 			Expect(err == nil || staged == nil || staged.complete || staged.Object.Size == 0).To(BeFalse(), func() string { return fmt.Sprintf("partial failure lost recovery: staged=%#v err=%v", staged, err) })
 
-			info, err := os.Stat(filepath.Join(dir, staged.RecoveryName))
+			info, err := env.fs.Stat(path.Join(env.dir, staged.RecoveryName))
 			Expect(err != nil || info.Size() != staged.Object.Size).To(BeFalse(), func() string { return fmt.Sprintf("partial byte checkpoint mismatch: %v", err) })
-
 		}()
 	}
 })
+
 var _ = It("TestVerifiedReadDeliversSnapshotAndRejectsDamageBeforeConsumer", Label("unit"), func() {
 	t := GinkgoT()
 
-	s, dir := newStore(t)
+	s, env := newStore(t)
 	data := strings.Repeat("source bytes", bufferSize)
 	object := finalize(t, s, stage(t, s, data))
 	err := s.VerifiedRead(context.Background(), object, func(r io.ReadSeeker) error {
-		{
-			_, ok := r.(io.Writer)
-			Expect(ok).To(BeFalse(), func() string { return fmt.Sprint("delivery exposed a writable handle") })
-		}
+		_, ok := r.(io.Writer)
+		Expect(ok).To(BeFalse(), func() string { return fmt.Sprint("delivery exposed a writable handle") })
 
-		if err := os.WriteFile(filepath.Join(dir, object.Hash), bytes.Repeat([]byte{'!'}, len(data)), 0600); err != nil {
+		if err := env.fs.WriteFile(path.Join(env.dir, object.Hash), bytes.Repeat([]byte{'!'}, len(data)), 0600); err != nil {
 			return err
 		}
 		got, err := io.ReadAll(r)
@@ -262,55 +242,44 @@ var _ = It("TestVerifiedReadDeliversSnapshotAndRejectsDamageBeforeConsumer", Lab
 	err = s.VerifiedRead(context.Background(), object, func(io.ReadSeeker) error { called = true; return nil })
 	Expect(err == nil || called).To(BeFalse(), func() string { return fmt.Sprintf("damaged object reached consumer: called=%v err=%v", called, err) })
 
-	entries, err := os.ReadDir(dir)
+	entries, err := env.fs.ReadDir(env.dir)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	for _, entry := range entries {
 		Expect(strings.HasPrefix(entry.Name(), ".delivery-")).To(BeFalse(), func() string { return fmt.Sprint("transient delivery leaked") })
-
 	}
 })
+
 var _ = It("TestRejectSymlinkHardlinkAndStagingSubstitution", Label("unit"), func() {
 	t := GinkgoT()
 
 	for _, kind := range []string{"symlink", "hardlink", "public_file", "stage_substitution"} {
 		func() {
 			By(kind)
-			s, dir := newStore(t)
+			s, env := newStore(t)
 			staged := stage(t, s, "exact bytes")
-			path := filepath.Join(dir, staged.Object.Hash)
-			other := filepath.Join(dir, "other")
-			{
-				err := os.WriteFile(other, []byte("exact bytes"), 0600)
-				Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-			}
+			targetPath := path.Join(env.dir, staged.Object.Hash)
+			other := path.Join(env.dir, "other")
+			Expect(env.fs.WriteFile(other, []byte("exact bytes"), 0600)).To(Succeed())
 
 			switch kind {
 			case "symlink":
-				if err := os.Symlink("other", path); err != nil {
-					Fail(fmt.Sprint(err))
-				}
+				Expect(env.fs.Symlink("other", targetPath)).To(Succeed())
 			case "hardlink":
-				if err := os.Link(other, path); err != nil {
-					Fail(fmt.Sprint(err))
-				}
+				Expect(env.fs.WriteFile(targetPath, []byte("exact bytes"), 0600)).To(Succeed())
+				env.hardlinks[staged.Object.Hash] = true
 			case "public_file":
-				if err := os.WriteFile(path, []byte("exact bytes"), 0644); err != nil {
-					Fail(fmt.Sprint(err))
-				}
-				// Establish the unsafe mode even when the caller uses a private umask.
-				if err := os.Chmod(path, 0644); err != nil {
-					Fail(fmt.Sprint(err))
-				}
+				Expect(env.fs.WriteFile(targetPath, []byte("exact bytes"), 0644)).To(Succeed())
+				Expect(env.fs.Chmod(targetPath, 0644)).To(Succeed())
 			}
 			ready := false
 			_, err := s.Finalize(context.Background(), staged, func(_ Object, publish func() error) error {
 				if kind == "stage_substitution" {
-					stagePath := filepath.Join(dir, staged.RecoveryName)
-					if err := os.Remove(stagePath); err != nil {
+					stagePath := path.Join(env.dir, staged.RecoveryName)
+					if err := env.fs.Remove(stagePath); err != nil {
 						return err
 					}
-					if err := os.Symlink("other", stagePath); err != nil {
+					if err := env.fs.Symlink("other", stagePath); err != nil {
 						return err
 					}
 				}
@@ -321,14 +290,14 @@ var _ = It("TestRejectSymlinkHardlinkAndStagingSubstitution", Label("unit"), fun
 				return nil
 			})
 			Expect(err == nil || ready).To(BeFalse(), func() string { return fmt.Sprintf("unsafe file accepted: ready=%v err=%v", ready, err) })
-
 		}()
 	}
 })
+
 var _ = It("TestCancelInputAndDeliveryErrorsNeverSucceed", Label("unit"), func() {
 	t := GinkgoT()
 
-	s, dir := newStore(t)
+	s, env := newStore(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	staged, err := s.Stage(ctx, strings.NewReader("cancelled"))
@@ -354,21 +323,18 @@ var _ = It("TestCancelInputAndDeliveryErrorsNeverSucceed", Label("unit"), func()
 			}
 			return nil
 		}
-		{
-			err := s.VerifiedRead(context.Background(), object, func(io.ReadSeeker) error { return nil })
-			Expect(!errors.Is(err, syscall.ENOSPC)).To(BeFalse(), func() string { return fmt.Sprintf("delivery fault %s returned %v", point, err) })
-		}
-
+		err := s.VerifiedRead(context.Background(), object, func(io.ReadSeeker) error { return nil })
+		Expect(!errors.Is(err, syscall.ENOSPC)).To(BeFalse(), func() string { return fmt.Sprintf("delivery fault %s returned %v", point, err) })
 	}
 	s.fault = nil
-	entries, err := os.ReadDir(dir)
+	entries, err := env.fs.ReadDir(env.dir)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	for _, entry := range entries {
 		Expect(strings.HasPrefix(entry.Name(), ".delivery-")).To(BeFalse(), func() string { return fmt.Sprint("failed delivery leaked") })
-
 	}
 })
+
 var _ = It("TestPublicationRequiresExactlyOneSuccessfulClosure", Label("unit"), func() {
 	t := GinkgoT()
 
@@ -395,14 +361,14 @@ var _ = It("TestPublicationRequiresExactlyOneSuccessfulClosure", Label("unit"), 
 				return nil
 			})
 			Expect(err == nil).To(BeFalse(), func() string { return fmt.Sprint("invalid metadata callback reported success") })
-
 		}()
 	}
 })
+
 var _ = It("TestDeleteSyncFailureRetainsRetryableGCBoundary", Label("unit"), func() {
 	t := GinkgoT()
 
-	s, dir := newStore(t)
+	s, env := newStore(t)
 	object := finalize(t, s, stage(t, s, "collect after reservation"))
 	s.fault = func(p Boundary) error {
 		if p == DirectorySync {
@@ -415,8 +381,7 @@ var _ = It("TestDeleteSyncFailureRetainsRetryableGCBoundary", Label("unit"), fun
 		Expect(!errors.Is(err, syscall.EIO)).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
 	{
-
-		_, err := os.Stat(filepath.Join(dir, object.Hash))
+		_, err := env.fs.Stat(path.Join(env.dir, object.Hash))
 		Expect(!errors.Is(err, os.ErrNotExist)).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
 
@@ -425,5 +390,4 @@ var _ = It("TestDeleteSyncFailureRetainsRetryableGCBoundary", Label("unit"), fun
 		err := s.Delete(object)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprintf("reserved deletion not retryable: %v", err) })
 	}
-
 })

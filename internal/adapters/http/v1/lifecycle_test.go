@@ -7,7 +7,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	"haeryong.local/haeryong/internal/application/query"
 	"io"
 	"net/http"
@@ -34,24 +33,23 @@ var _ = It("Lifecycle real trash interrupts an active saved context stream witho
 		Revision int64  `json:"expected_revision"`
 	}
 	Expect(json.Unmarshal(response.Body, &p)).To(Succeed())
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, routes{New(f.query, nil, nil), httpimports.New(f.imports)})
+	const host = "127.0.0.1:9272"
+	origin := "http://" + host
+	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(f.query, nil, nil), memImportsHandler(f.imports)})
 	Expect(e).NotTo(HaveOccurred())
 	trashed := make(chan error, 1)
-	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := startMemPipeServer(host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(&packageRevokingWriter{ResponseWriter: w, afterFirstWrite: func() {
 			_, e := f.query.LifecycleCommit(context.Background(), f.token, p.ID, "", []byte(fmt.Sprintf(`{"plan_id":%q,"expected_revision":%d,"confirmed":true}`, p.ID, p.Revision)))
 			trashed <- e
 		}}, r)
-	})
-	server.Start()
+	}))
 	DeferCleanup(server.Close)
 	request, e := http.NewRequest("GET", origin+"/api/v1/annotations/"+note.AnnotationID+"/context?revision=1", nil)
 	Expect(e).NotTo(HaveOccurred())
 	request.Header.Set("Authorization", "Bearer "+f.token)
 	request.Header.Set("Origin", origin)
-	result, e := http.DefaultClient.Do(request)
+	result, e := server.Client().Do(request)
 	Expect(e).NotTo(HaveOccurred())
 	read, e := io.ReadAll(result.Body)
 	result.Body.Close()

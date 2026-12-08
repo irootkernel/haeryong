@@ -3,31 +3,29 @@ package client
 import (
 	"context"
 	"fmt"
-	"net/http/httptest"
 	"strconv"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 var _ = It("TestPollEventsTraversesActualAuthenticatedBatchesWithNumericSequence", Label("integration"), func() {
 	ctx := context.Background()
 	store := storagetest.New()
 	core := appauth.New(store)
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	var err error
-	server.Config.Handler, err = httpauth.New(core, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, nil)
+	host := "127.0.0.1:41041"
+	origin := "http://" + host
+	handler, err := httpauth.New(core, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, nil)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
-	server.Start()
-	defer server.Close()
 	pairing, err := core.CreatePairing(ctx, origin, "synthetic event client", "event-client-fixture")
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
@@ -41,7 +39,7 @@ var _ = It("TestPollEventsTraversesActualAuthenticatedBatchesWithNumericSequence
 	poll, err := core.Poll(ctx, pairing.ID, pairing.PollingSecret, origin)
 	Expect(err != nil || poll.Session == nil).To(BeFalse(), func() string { return fmt.Sprint("actual single-use session issuance failed", err) })
 
-	api, err := New(origin, "event-client", Credential{Endpoint: origin, Profile: "event-client", LibraryID: poll.Session.LibraryID, Token: poll.Token})
+	api, err := New(origin, "event-client", Credential{Endpoint: origin, Profile: "event-client", LibraryID: poll.Session.LibraryID, Token: poll.Token}, WithTransport(memnet.HandlerRoundTripper(handler)))
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	epoch, head, err := core.EventHead(ctx, poll.Token)

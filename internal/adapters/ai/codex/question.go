@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"unicode/utf8"
 
@@ -26,7 +25,7 @@ func (d *Driver) prepareQuestion(a domain.ProviderAttempt, inv *domain.ProviderI
 	if e != nil {
 		return nil, e
 	}
-	if e = os.Mkdir(cwd, 0700); e != nil {
+	if e = d.fsys().Mkdir(cwd, 0700); e != nil {
 		return nil, e
 	}
 	inv.CWD = cwd

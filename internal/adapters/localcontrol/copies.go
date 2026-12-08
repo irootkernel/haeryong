@@ -160,7 +160,7 @@ func CopyCall(ctx context.Context, p service.Profile, id service.Identity, token
 	req.Header.Set("Idempotency-Key", key)
 	req.Header.Set("X-Haeryong-Nonce", nonce)
 	req.Header.Set("X-Haeryong-Proof", copyRequestProof(p, id, nonce, key, token, body))
-	transport := &http.Transport{Proxy: nil}
+	transport := &http.Transport{Proxy: nil, DialContext: dialContextFor(ctx)}
 	defer transport.CloseIdleConnections()
 	client := http.Client{Transport: transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	res, e := client.Do(req)

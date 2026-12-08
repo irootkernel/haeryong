@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http/httptest"
 	"strings"
 
@@ -20,7 +21,7 @@ import (
 
 func workflowTestID() string { id, e := service.NewID(); Expect(e).NotTo(HaveOccurred()); return id }
 
-func workflowMemoryFixture() (*storagetest.MemoryStore, *HTTP, service.Profile, service.Identity, string, string) {
+func workflowMemoryFixture() (*storagetest.MemoryStore, *HTTP, *loopbackPipeListener, service.Profile, service.Identity, string, string) {
 	ctx := context.Background()
 	store := storagetest.New()
 	core := appauth.New(store)
@@ -39,12 +40,16 @@ func workflowMemoryFixture() (*storagetest.MemoryStore, *HTTP, service.Profile, 
 		ControlKey:   strings.Repeat("ef", 32),
 		StorageState: "ready",
 	}
-	endpoint := &HTTP{Auth: core}
+	ln := newLoopbackPipeListener(0)
+	endpoint := &HTTP{
+		Auth:   core,
+		Listen: func(string, string) (net.Listener, error) { return ln, nil },
+	}
 	id := service.Identity{InstanceID: workflowTestID(), LibraryID: profile.LibraryID, ProfileID: profile.ProfileID, API: service.APIVersion, Storage: service.StorageState{Ready: true}}
 	id, e = endpoint.Start(ctx, profile, id, 0, func() {})
 	Expect(e).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(endpoint.Close(ctx)).To(Succeed()); Expect(<-endpoint.Done()).To(Succeed()) })
-	return store, endpoint, profile, id, redeemed.Token, health.Library.UnfiledProjectID
+	return store, endpoint, ln, profile, id, redeemed.Token, health.Library.UnfiledProjectID
 }
 
 func workflowRequest(project string) (appauth.WorkflowGrantRequest, string) {
@@ -67,9 +72,9 @@ type workflowUnreadBody struct{ reads int }
 func (b *workflowUnreadBody) Read([]byte) (int, error) { b.reads++; return 0, io.EOF }
 
 var _ = It("GGR09 workflow preauthentication preserves transient store503 versus session401 and nonowner403 without consuming content", Label("integration"), func() {
-	store, endpoint, profile, id, owner, project := workflowMemoryFixture()
+	store, endpoint, ln, profile, id, owner, project := workflowMemoryFixture()
 	input, workflowToken := workflowRequest(project)
-	_, e := IssueWorkflowGrant(context.Background(), profile, id, owner, workflowTestID(), input)
+	_, e := IssueWorkflowGrant(WithDialContext(context.Background(), ln.DialContext), profile, id, owner, workflowTestID(), input)
 	Expect(e).NotTo(HaveOccurred())
 	check := func(h *HTTP, token string, status int, code string) {
 		body := &workflowUnreadBody{}

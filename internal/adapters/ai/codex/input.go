@@ -11,7 +11,6 @@ import (
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -370,15 +369,16 @@ func quoted(w io.Writer, r io.Reader) error {
 	_, e := io.WriteString(w, `"`)
 	return e
 }
-func (d *Driver) frame(ctx context.Context, a domain.ProviderAttempt, inputs []domain.ProviderInput, inv domain.ProviderInvocation, threadID string) (*os.File, string, error) {
-	f, e := os.CreateTemp(d.Scratch, "provider-input-*")
+func (d *Driver) frame(ctx context.Context, a domain.ProviderAttempt, inputs []domain.ProviderInput, inv domain.ProviderInvocation, threadID string) (ScratchFile, string, error) {
+	fsys := d.fsys()
+	f, e := fsys.CreateTemp(d.Scratch, "provider-input-*")
 	if e != nil {
 		return nil, "", e
 	}
-	fail := func(e error) (*os.File, string, error) {
+	fail := func(e error) (ScratchFile, string, error) {
 		name := f.Name()
 		f.Close()
-		os.Remove(name)
+		fsys.Remove(name)
 		return nil, "", e
 	}
 	hash := sha256.New()
@@ -422,7 +422,7 @@ func (d *Driver) frame(ctx context.Context, a domain.ProviderAttempt, inputs []d
 		return fail(e)
 	}
 	if inv.Generation != nil {
-		if _, e = readGenerationSkill(inv.Generation.SkillPath, inv.Generation.SkillSHA); e != nil {
+		if _, e = d.readGenerationSkill(inv.Generation.SkillPath, inv.Generation.SkillSHA); e != nil {
 			return fail(e)
 		}
 		skill, _ := json.Marshal(map[string]any{"type": "skill", "name": "use-haeryong", "path": inv.Generation.SkillPath})

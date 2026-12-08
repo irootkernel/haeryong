@@ -74,11 +74,12 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 		return err
 	}
 	defer func() { result = errors.Join(result, writer.Close()) }()
+	fsys := fsOrDefault(r.Selection.FS)
 	selectedPath, err := r.Selection.path()
 	if err != nil {
 		return err
 	}
-	if err := privateDir(selectedPath); err != nil {
+	if err := fsys.CheckPrivateDir(selectedPath); err != nil {
 		return err
 	}
 	if r.ValidateProfile != nil {
@@ -139,18 +140,18 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 	// The adapter's shutdown is bounded; it owns any graceful-drain timeout.
 	defer func() { result = errors.Join(result, r.Endpoint.Close(context.Background())) }()
 	runtimeDir := filepath.Join(writer.Profile.DataDir, "runtime")
-	if err := writeJSON(runtimeDir, discoveryProcessFile, discoveryProcess{id.InstanceID, os.Getpid()}); err != nil {
+	if err := writeJSONFS(fsys, runtimeDir, discoveryProcessFile, discoveryProcess{id.InstanceID, os.Getpid()}); err != nil {
 		return err
 	}
 	defer func() {
 		for _, name := range []string{discoveryFile, discoveryProcessFile} {
-			if err := os.Remove(filepath.Join(runtimeDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := fsys.Remove(filepath.Join(runtimeDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 				result = errors.Join(result, err)
 			}
 		}
-		result = errors.Join(result, syncDir(runtimeDir))
+		result = errors.Join(result, fsys.SyncDir(runtimeDir))
 	}()
-	if err := writeJSON(runtimeDir, discoveryFile, id); err != nil {
+	if err := writeJSONFS(fsys, runtimeDir, discoveryFile, id); err != nil {
 		return err
 	}
 	onReady(id)
@@ -167,7 +168,7 @@ func (r Runner) Run(ctx context.Context, onReady func(Identity)) (result error) 
 
 func ReadDiscovery(p Profile) (Identity, error) {
 	var id Identity
-	if err := readJSON(filepath.Join(p.DataDir, "runtime", discoveryFile), &id); err != nil {
+	if err := readJSONFS(fsOrDefault(p.fs), filepath.Join(p.DataDir, "runtime", discoveryFile), &id); err != nil {
 		return Identity{}, err
 	}
 	if id.LibraryID != p.LibraryID || id.ProfileID != p.ProfileID || id.API != APIVersion || !validID(id.InstanceID) || !id.ControlReady {
@@ -185,7 +186,7 @@ func ReadDiscoveryForProcess(p Profile, pid int) (Identity, error) {
 		return Identity{}, err
 	}
 	var process discoveryProcess
-	if err := readJSON(filepath.Join(p.DataDir, "runtime", discoveryProcessFile), &process); err != nil {
+	if err := readJSONFS(fsOrDefault(p.fs), filepath.Join(p.DataDir, "runtime", discoveryProcessFile), &process); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Identity{}, ErrDiscoveryProcessMismatch
 		}

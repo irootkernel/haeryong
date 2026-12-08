@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,14 +20,40 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
+// ExportFSFile is the minimal read-only file contract used by VerifyExportFS.
+type ExportFSFile interface {
+	io.Reader
+	io.ReaderAt
+	io.Closer
+	Stat() (fs.FileInfo, error)
+}
+
+// ExportFS is an optional filesystem seam for VerifyExportFS. Passing nil
+// preserves the exact OS filesystem implementation.
+type ExportFS interface {
+	Open(name string) (ExportFSFile, error)
+	Lstat(name string) (fs.FileInfo, error)
+	ReadDir(name string) ([]fs.DirEntry, error)
+	Readlink(name string) (string, error)
+}
+
 type exportView struct {
 	directory       string
 	ctx             context.Context
-	archive         *zip.ReadCloser
+	fsys            ExportFS
+	isArchive       bool
+	closeArchive    func() error
 	entries         map[string]*zip.File
 	archiveKinds    map[string]string
 	payloads        map[string]map[string]exportPayloadEntry
 	rootDirectories map[string]map[string]string
+}
+
+func (v *exportView) close() error {
+	if v != nil && v.closeArchive != nil {
+		return v.closeArchive()
+	}
+	return nil
 }
 
 func copyHashContextIndex(ctx context.Context, name string) (string, error) {
@@ -41,9 +68,7 @@ func exportIndexHash(ctx context.Context, input, indexPath string) (string, erro
 	if e != nil {
 		return "", e
 	}
-	if view.archive != nil {
-		defer view.archive.Close()
-	}
+	defer view.close()
 	f, e := view.open("export-index.json")
 	if e != nil {
 		return "", e
@@ -55,11 +80,21 @@ func exportIndexHash(ctx context.Context, input, indexPath string) (string, erro
 }
 
 func openExportView(ctx context.Context, input string) (*exportView, error) {
-	info, e := os.Lstat(input)
+	return openExportViewFS(ctx, nil, input)
+}
+
+func openExportViewFS(ctx context.Context, fsys ExportFS, input string) (*exportView, error) {
+	var info fs.FileInfo
+	var e error
+	if fsys != nil {
+		info, e = fsys.Lstat(input)
+	} else {
+		info, e = os.Lstat(input)
+	}
 	if e != nil {
 		return nil, e
 	}
-	v := &exportView{ctx: ctx}
+	v := &exportView{ctx: ctx, fsys: fsys}
 	if info.IsDir() {
 		v.directory = input
 		return v, nil
@@ -67,29 +102,48 @@ func openExportView(ctx context.Context, input string) (*exportView, error) {
 	if !info.Mode().IsRegular() {
 		return nil, domain.ErrInvalidTarget
 	}
-	v.archive, e = zip.OpenReader(input)
-	if e != nil {
-		return nil, e
+	var files []*zip.File
+	if fsys != nil {
+		f, err := fsys.Open(input)
+		if err != nil {
+			return nil, err
+		}
+		zr, err := zip.NewReader(f, info.Size())
+		if err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+		v.isArchive = true
+		v.closeArchive = f.Close
+		files = zr.File
+	} else {
+		rc, err := zip.OpenReader(input)
+		if err != nil {
+			return nil, err
+		}
+		v.isArchive = true
+		v.closeArchive = rc.Close
+		files = rc.File
 	}
 	v.entries = map[string]*zip.File{}
-	for _, f := range v.archive.File {
+	for _, f := range files {
 		if ctx.Err() != nil {
-			v.archive.Close()
+			_ = v.close()
 			return nil, ctx.Err()
 		}
 		key := strings.TrimSuffix(f.Name, "/")
 		if e = domain.ValidatePayloadPath(key); e != nil {
-			v.archive.Close()
+			_ = v.close()
 			return nil, e
 		}
 		if v.entries[key] != nil {
-			v.archive.Close()
+			_ = v.close()
 			return nil, errors.New("duplicate export ZIP entry")
 		}
 		v.entries[key] = f
 	}
 	if e = v.indexZIPNamespace(); e != nil {
-		v.archive.Close()
+		_ = v.close()
 		return nil, e
 	}
 	return v, nil
@@ -98,12 +152,23 @@ func (v *exportView) open(name string) (io.ReadCloser, error) {
 	if e := domain.ValidatePayloadPath(name); e != nil {
 		return nil, e
 	}
-	if v.archive != nil {
+	if v.isArchive {
 		entry := v.entries[name]
 		if entry == nil {
 			return nil, os.ErrNotExist
 		}
 		return entry.Open()
+	}
+	if v.fsys != nil {
+		full := path.Join(v.directory, name)
+		info, e := v.fsys.Lstat(full)
+		if e != nil {
+			return nil, e
+		}
+		if !info.Mode().IsRegular() {
+			return nil, errors.New("export file type mismatch")
+		}
+		return v.fsys.Open(full)
 	}
 	root, e := os.OpenRoot(v.directory)
 	if e != nil {
@@ -121,7 +186,7 @@ func (v *exportView) open(name string) (io.ReadCloser, error) {
 }
 func (v *exportView) kind(name string) (string, error) {
 	var mode os.FileMode
-	if v.archive != nil {
+	if v.isArchive {
 		kind, ok := v.archiveKinds[name]
 		if !ok {
 			return "", os.ErrNotExist
@@ -130,6 +195,12 @@ func (v *exportView) kind(name string) (string, error) {
 			return "", domain.ErrInvalidTarget
 		}
 		return kind, nil
+	} else if v.fsys != nil {
+		info, e := v.fsys.Lstat(path.Join(v.directory, name))
+		if e != nil {
+			return "", e
+		}
+		mode = info.Mode()
 	} else {
 		root, e := os.OpenRoot(v.directory)
 		if e != nil {
@@ -153,7 +224,10 @@ func (v *exportView) kind(name string) (string, error) {
 	return "", domain.ErrInvalidTarget
 }
 func (v *exportView) link(name string) (string, error) {
-	if v.archive == nil {
+	if !v.isArchive {
+		if v.fsys != nil {
+			return v.fsys.Readlink(path.Join(v.directory, name))
+		}
 		root, e := os.OpenRoot(v.directory)
 		if e != nil {
 			return "", e
@@ -173,18 +247,27 @@ func (v *exportView) link(name string) (string, error) {
 // VerifyExport compares complete original inventories and selected metadata.
 // Plain output needs its optional separate index to claim identity verification.
 func VerifyExport(ctx context.Context, input, indexPath string) (map[string]any, error) {
-	v, e := openExportView(ctx, input)
+	return VerifyExportFS(ctx, nil, input, indexPath)
+}
+
+// VerifyExportFS runs VerifyExport over an optional ExportFS (defaulting to
+// the OS filesystem when fsys is nil).
+func VerifyExportFS(ctx context.Context, fsys ExportFS, input, indexPath string) (map[string]any, error) {
+	v, e := openExportViewFS(ctx, fsys, input)
 	if e != nil {
 		return nil, e
 	}
-	if v.archive != nil {
-		defer v.archive.Close()
-	}
+	defer v.close()
 	var index io.ReadCloser
 	var metadata *exportView
 	if indexPath != "" {
-		index, e = os.Open(indexPath)
-		metadata = &exportView{directory: filepath.Dir(indexPath), ctx: ctx}
+		if fsys != nil {
+			index, e = fsys.Open(indexPath)
+			metadata = &exportView{directory: path.Dir(indexPath), ctx: ctx, fsys: fsys}
+		} else {
+			index, e = os.Open(indexPath)
+			metadata = &exportView{directory: filepath.Dir(indexPath), ctx: ctx}
+		}
 	} else {
 		index, e = v.open("export-index.json")
 		metadata = v

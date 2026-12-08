@@ -10,7 +10,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 )
 
-func retentionCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func retentionCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	args := opt.command
 	if len(args) < 2 {
 		return invalid("retention requires subcommand: status, eligibility, audit or reconcile-clock")

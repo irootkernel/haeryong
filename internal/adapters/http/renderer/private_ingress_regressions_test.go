@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,11 +20,11 @@ import (
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 func privateNetwork(f *fixture, change func(map[string]any)) error {
@@ -80,9 +80,9 @@ var _ = It("refuses cold unmapped private controls without a constructor, origin
 		Expect(response.Code).To(Equal(item.status), item.path)
 	}
 	Expect(calls).To(BeZero())
-	for _, path := range []string{"app-state.json", "origin-state"} {
-		_, err := os.Stat(filepath.Join(f.state, path))
-		Expect(os.IsNotExist(err)).To(BeTrue(), path)
+	for _, p := range []string{"app-state.json", "origin-state"} {
+		_, err := f.originsFS.fs.Stat(filepath.Join(f.state, p))
+		Expect(errors.Is(err, fs.ErrNotExist)).To(BeTrue(), p)
 	}
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		session, err := f.auth.AuthenticateWrite(ctx, tx, f.token)
@@ -125,7 +125,9 @@ var _ = It("stops private byte streaming at the next guarded write after route r
 		var armed atomic.Bool
 		var err error
 		core, err = render.New(f.control, auth.New(f.control), f.store, render.Options{
-			AppStateDir: f.state, Lease: time.Minute,
+			Ledger:           origins.NewManagerWithFS(f.state, origins.Faults{}, f.originsFS),
+			Listen:           f.bus.Listen,
+			Lease:            time.Minute,
 			ManagementOrigin: func() string { return "http://127.0.0.1:9270" },
 			NewServer: func(origin string, binding render.Binding) render.Server {
 				server := httprenderer.New(core, origin, binding)
@@ -152,15 +154,7 @@ var _ = It("stops private byte streaming at the next guarded write after route r
 		DeferCleanup(func() { Expect(core.Shutdown()).To(Succeed()) })
 		local := f.open()
 		const parent, remote = "https://node.private:9443", "https://node.private:9491"
-		var excluded []int
-		if parsed, pErr := url.Parse(local.Origin); pErr == nil && parsed.Port() != "" {
-			var p int
-			_, _ = fmt.Sscanf(parsed.Port(), "%d", &p)
-			if p > 0 {
-				excluded = append(excluded, p)
-			}
-		}
-		pool := portband.MustPort(GinkgoT(), excluded...)
+		const pool = 39203
 		Expect(privateNetwork(f, func(network map[string]any) {
 			network["renderer_pool"] = map[string]any{"base_port": pool, "count": 1}
 			network["remote_enabled"] = true

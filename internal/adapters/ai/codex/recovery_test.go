@@ -4,24 +4,24 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
-	"syscall"
-	"time"
 )
 
-var _ = It("C03W4 completed full-history RPC and spool failures preserve recoverable exact identity", Label("integration"), func() {
+var _ = It("C03W4 completed full-history RPC and spool failures preserve recoverable exact identity", Label("unit"), func() {
 	for _, mode := range []string{"full_rpc_error", "spool_error"} {
 		d, a, inputs, _ := fixture(mode)
 		out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error {
 			if mode == "spool_error" {
-				d.Scratch = filepath.Join(d.Scratch, "absent")
+				d.Scratch = path.Join(d.Scratch, "absent")
 			}
 			return nil
 		})
@@ -118,7 +118,7 @@ var _ = It("C03W4 submit accepts ACK only after the entire frame and keeps buffe
 	}
 })
 
-var _ = It("C03W4 every early preflight and fence exit closes owned transport without fabricating audit identity", Label("integration"), func() {
+var _ = It("C03W4 every early preflight and fence exit closes owned transport without fabricating audit identity", Label("unit"), func() {
 	for _, mode := range []string{"api_key", "quota", "wrong_mode", "null_config", "full_rpc_error"} {
 		d, a, inputs, _ := fixture(mode)
 		out, e := d.Execute(context.Background(), a, inputs, func() error { return domain.ErrDenied }, func(work.ProviderProgress) error { Fail("refused preparation cannot ACK"); return nil })
@@ -136,7 +136,7 @@ var _ = It("C03W4 every early preflight and fence exit closes owned transport wi
 	}
 })
 
-var _ = It("C03W4 initialization disclosure audit and frame failures retain truthful available cleanup only", Label("integration"), func() {
+var _ = It("C03W4 initialization disclosure audit and frame failures retain truthful available cleanup only", Label("unit"), func() {
 	for _, mode := range []string{"initialize_error", "disclosure", "audit", "frame"} {
 		fixtureMode := "complete"
 		if mode == "initialize_error" {
@@ -156,7 +156,7 @@ var _ = It("C03W4 initialization disclosure audit and frame failures retain trut
 		case "audit":
 			s.tx.recordError = io.ErrClosedPipe
 		case "frame":
-			d.Scratch = filepath.Join(d.Scratch, "absent")
+			d.Scratch = path.Join(d.Scratch, "absent")
 		}
 		out, e := d.Execute(context.Background(), a, inputs, func() error { Fail("setup failure cannot dispatch"); return nil }, func(work.ProviderProgress) error { Fail("setup failure cannot ACK"); return nil })
 		Expect(e).To(HaveOccurred())
@@ -166,7 +166,7 @@ var _ = It("C03W4 initialization disclosure audit and frame failures retain trut
 		if mode == "initialize_error" {
 			Expect(out.Reason).To(Equal("initialize_failed"))
 			Expect(out.LocalClosed).To(BeTrue())
-			raw, readErr := os.ReadFile(filepath.Join(d.Scratch, "preparation-failure-"+a.ID+".json"))
+			raw, readErr := fixtureMemFS(d).fs.ReadFile(path.Join(d.Scratch, "preparation-failure-"+a.ID+".json"))
 			Expect(readErr).NotTo(HaveOccurred())
 			var fact preparationFailure
 			Expect(json.Unmarshal(raw, &fact)).To(Succeed())
@@ -179,8 +179,6 @@ var _ = It("C03W4 initialization disclosure audit and frame failures retain trut
 			Expect(fact.NativeProcess.PID).To(BeNumerically(">", 0))
 			Expect(fact.NativeProcess.PGID).To(HaveValue(Equal(fact.NativeProcess.PID)))
 			Expect(fact.NativeProcess.UID).To(HaveValue(Equal(os.Geteuid())))
-			// Exit facts are recorded only when the owned native process made
-			// an actual normal exit status available; signals remain null.
 			if fact.NativeExitCode != nil {
 				Expect(*fact.NativeExitCode).To(BeNumerically(">=", 0))
 			}
@@ -221,7 +219,7 @@ var _ = It("C03W4 caller stop after known completion stays pending but actual pa
 	}
 })
 
-var _ = It("C03W4 conflicting reliable full-history terminal is explicit without erasing the known completed metadata", Label("integration"), func() {
+var _ = It("C03W4 conflicting reliable full-history terminal is explicit without erasing the known completed metadata", Label("unit"), func() {
 	d, a, _, _ := fixture("full_failed")
 	a.RequestID = "turn"
 	a.SessionID = "thread"
@@ -234,7 +232,7 @@ var _ = It("C03W4 conflicting reliable full-history terminal is explicit without
 	Expect(out.Body).To(BeNil())
 })
 
-var _ = It("C03W5 internal setup deadline stays local while caller cancellation keeps its own authority", Label("integration"), func() {
+var _ = It("C03W5 internal setup deadline stays local while caller cancellation keeps its own authority", Label("unit"), func() {
 	d, a, inputs, _ := fixture("happy")
 	caller := context.Background()
 	out, e := d.execute(caller, -time.Second, a, inputs, func() error { Fail("expired internal setup dispatched"); return nil }, func(work.ProviderProgress) error { Fail("expired setup acknowledged"); return nil })
@@ -251,19 +249,11 @@ var _ = It("C03W5 internal setup deadline stays local while caller cancellation 
 	Expect(out.Reason).NotTo(Equal("setup_timeout"))
 })
 
-func lateSetupTrace(binary string, stage string) int {
+func lateSetupTrace(runner *scriptedCodexRunner, stage string) int {
 	var pid int
 	Eventually(func() bool {
-		raw, e := os.ReadFile(binary + ".trace")
-		if e != nil {
-			return false
-		}
-		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-			var event struct {
-				Method string `json:"method"`
-				PID    int    `json:"pid"`
-			}
-			if json.Unmarshal([]byte(line), &event) == nil && event.Method == stage {
+		for _, event := range runner.traceSnapshot() {
+			if event.Method == stage {
 				pid = event.PID
 				return true
 			}
@@ -273,7 +263,7 @@ func lateSetupTrace(binary string, stage string) int {
 	Expect(pid).To(BeNumerically(">", 0))
 	return pid
 }
-func expectLateSetupClosed(out work.ProviderOutcome, binary string, pid int) {
+func expectLateSetupClosed(out work.ProviderOutcome, runner *scriptedCodexRunner, pid int) {
 	Expect(out.State).To(BeEmpty())
 	Expect(out.RequestID).To(BeEmpty())
 	Expect(out.SessionID).To(BeEmpty())
@@ -283,18 +273,21 @@ func expectLateSetupClosed(out work.ProviderOutcome, binary string, pid int) {
 	Expect(out.LocalClosed).To(BeTrue())
 	Expect(out.CleanupError).NotTo(HaveOccurred())
 	Expect(providerTestDrainedReason(out.LocalCleanupReason)).To(BeTrue())
-	raw, e := os.ReadFile(binary + ".trace")
-	Expect(e).NotTo(HaveOccurred())
-	Expect(string(raw)).NotTo(ContainSubstring(`"method": "turn/start"`))
-	Expect(syscall.Kill(pid, 0)).To(Equal(syscall.ESRCH))
+	for _, tr := range runner.traceSnapshot() {
+		Expect(tr.Method).NotTo(Equal("turn/start"))
+	}
+	stopped, err := runner.GroupStopped(pid)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(stopped).To(BeTrue())
 }
 func providerTestDrainedReason(reason string) bool {
 	return reason == "" || reason == "signal_error_drained"
 }
 
-var _ = It("C03L6 actual late inspect thread and MCP internal deadlines preserve live caller reason and drain without sending", Label("integration"), func() {
+var _ = It("C03L6 actual late inspect thread and MCP internal deadlines preserve live caller reason and drain without sending", Label("unit"), func() {
 	for _, row := range []struct{ mode, stage string }{{"stalled", "account/read"}, {"stalled_thread", "thread/start"}, {"stalled_mcp", "mcpServerStatus/list"}} {
 		d, a, inputs, _ := fixture(row.mode)
+		runner := fixtureRunner(d)
 		type response struct {
 			out work.ProviderOutcome
 			err error
@@ -303,25 +296,26 @@ var _ = It("C03L6 actual late inspect thread and MCP internal deadlines preserve
 		caller := context.Background()
 		go func() {
 			defer GinkgoRecover()
-			out, e := d.execute(caller, 2*time.Second, a, inputs, func() error { Fail("expired late setup dispatched"); return nil }, func(work.ProviderProgress) error { Fail("late setup ACK"); return nil })
+			out, e := d.execute(caller, 80*time.Millisecond, a, inputs, func() error { Fail("expired late setup dispatched"); return nil }, func(work.ProviderProgress) error { Fail("late setup ACK"); return nil })
 			done <- response{out, e}
 		}()
-		pid := lateSetupTrace(d.Binary, row.stage)
+		pid := lateSetupTrace(runner, row.stage)
 		var got response
-		Eventually(done, 10*time.Second).Should(Receive(&got))
+		Eventually(done, 5*time.Second).Should(Receive(&got))
 		Expect(caller.Err()).NotTo(HaveOccurred())
 		Expect(errors.Is(got.err, context.DeadlineExceeded)).To(BeTrue())
 		Expect(got.out.Reason).To(Equal("setup_timeout"))
-		expectLateSetupClosed(got.out, d.Binary, pid)
+		expectLateSetupClosed(got.out, runner, pid)
 	}
 })
-var _ = It("C03L6 actual late MCP caller cancel and caller deadline do not become an internal setup timeout", Label("integration"), func() {
+var _ = It("C03L6 actual late MCP caller cancel and caller deadline do not become an internal setup timeout", Label("unit"), func() {
 	for _, deadline := range []bool{false, true} {
 		d, a, inputs, _ := fixture("stalled_mcp")
+		runner := fixtureRunner(d)
 		caller, cancel := context.WithCancel(context.Background())
 		if deadline {
 			cancel()
-			caller, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+			caller, cancel = context.WithTimeout(context.Background(), 80*time.Millisecond)
 		}
 		defer cancel()
 		type response struct {
@@ -334,23 +328,23 @@ var _ = It("C03L6 actual late MCP caller cancel and caller deadline do not becom
 			out, e := d.execute(caller, 30*time.Second, a, inputs, func() error { Fail("cancelled late setup dispatched"); return nil }, func(work.ProviderProgress) error { Fail("late setup ACK"); return nil })
 			done <- response{out, e}
 		}()
-		pid := lateSetupTrace(d.Binary, "mcpServerStatus/list")
+		pid := lateSetupTrace(runner, "mcpServerStatus/list")
 		Expect(caller.Err()).NotTo(HaveOccurred())
 		if !deadline {
 			cancel()
 		}
 		var got response
-		Eventually(done, 10*time.Second).Should(Receive(&got))
+		Eventually(done, 5*time.Second).Should(Receive(&got))
 		expected := context.Canceled
 		if deadline {
 			expected = context.DeadlineExceeded
 		}
 		Expect(errors.Is(got.err, expected)).To(BeTrue())
 		Expect(got.out.Reason).NotTo(Equal("setup_timeout"))
-		expectLateSetupClosed(got.out, d.Binary, pid)
+		expectLateSetupClosed(got.out, runner, pid)
 	}
 })
-var _ = It("C03L6 pre-audit refusal and no-observation reconciliation report actual local closure without complete native identity", Label("integration"), func() {
+var _ = It("C03L6 pre-audit refusal and no-observation reconciliation report actual local closure without complete native identity", Label("unit"), func() {
 	d, a, inputs, s := fixture("complete")
 	s.tx.failGuardAt = 3
 	out, e := d.Execute(context.Background(), a, inputs, func() error { Fail("disclosure refusal dispatched"); return nil }, func(work.ProviderProgress) error { return nil })
@@ -379,6 +373,5 @@ var _ = It("C03L6 pre-audit refusal and no-observation reconciliation report act
 	Expect(out.LocalClosed).To(BeTrue())
 	Expect(out.CleanupError).NotTo(HaveOccurred())
 	Expect(out.Transport).To(BeNil())
-	_, e = os.Stat(d.Binary + ".trace")
-	Expect(os.IsNotExist(e)).To(BeTrue())
+	Expect(fixtureRunner(d).startedCount()).To(BeZero())
 })

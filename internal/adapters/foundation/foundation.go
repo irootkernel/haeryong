@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"sync"
 
@@ -21,6 +22,7 @@ type Store struct {
 	gcMu sync.Mutex
 	// CopyFault is an adapter fault boundary for isolated persistence tests.
 	CopyFault func(string) error
+	readDir   func(string) ([]fs.DirEntry, error)
 	*sqlite.Store
 	Objects *contentstore.Store
 }
@@ -56,31 +58,36 @@ func (s *Store) Prepare(ctx context.Context, p service.Profile) (service.Storage
 	}
 	s.Objects = objects
 	closeAll := func() error { s.gcMu.Lock(); defer s.gcMu.Unlock(); return errors.Join(objects.Close(), closeDB()) }
+	if err := s.verifyReferencedObjects(ctx); err != nil {
+		closeAll()
+		return service.StorageState{}, nil, err
+	}
+	return state, closeAll, nil
+}
+
+func (s *Store) verifyReferencedObjects(ctx context.Context) error {
 	// Iterate bounded metadata batches and verify referenced/pinned bytes before
 	// advertising recovery readiness. No whole-library inventory/RAM envelope.
 	after := ""
 	for {
 		rows, err := s.ReferencedObjects(ctx, after, 64)
 		if err != nil {
-			closeAll()
-			return service.StorageState{}, nil, err
+			return err
 		}
 		if len(rows) == 0 {
 			break
 		}
 		for _, o := range rows {
 			if o.State != "ready" {
-				closeAll()
-				return service.StorageState{}, nil, domain.ErrDeleting
+				return domain.ErrDeleting
 			}
-			if err := objects.VerifiedRead(ctx, contentstore.Object{Hash: o.Hash, Size: o.Size}, func(io.ReadSeeker) error { return nil }); err != nil {
-				closeAll()
-				return service.StorageState{}, nil, err
+			if err := s.Objects.VerifiedRead(ctx, contentstore.Object{Hash: o.Hash, Size: o.Size}, func(io.ReadSeeker) error { return nil }); err != nil {
+				return err
 			}
 			after = o.Hash
 		}
 	}
-	return state, closeAll, nil
+	return nil
 }
 
 // Publish owns the checked transaction callback: a publication error returns

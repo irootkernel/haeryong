@@ -9,8 +9,6 @@ import (
 	"net/http"
 	"strings"
 
-	"time"
-
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -180,19 +178,15 @@ var _ = It("TestUploadCompleteRequiresEveryFinalRangeAndCorruptZIPStaysUnpublish
 
 func waitJob(t GinkgoTInterface, f *httpFixture, id, state string) domain.Job {
 	GinkgoHelper()
-	for i := 0; i < 1500; i++ {
-		job, err := f.store.Job(context.Background(), id)
+	job, err := f.store.Job(context.Background(), id)
+	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	if job.State == "queued" || job.State == "interrupted" {
+		_ = f.core.Process(context.Background(), id)
+		job, err = f.store.Job(context.Background(), id)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-		if job.State == state {
-			return job
-		}
-		Expect(job.State == "completed" || job.State == "failed" || job.State == "cancelled").To(BeFalse(), func() string { return fmt.Sprintf("job state=%s want=%s", job.State, state) })
-
-		time.Sleep(10 * time.Millisecond)
 	}
-	Fail(fmt.Sprint("worker did not reach terminal state"))
-	return domain.Job{}
+	Expect(job.State).To(Equal(state), "job state=%s want=%s", job.State, state)
+	return job
 }
 
 var _ = It("TestHTTPControlUnicodeNeverSilentlyReplacesNames", Label("integration"), func() {

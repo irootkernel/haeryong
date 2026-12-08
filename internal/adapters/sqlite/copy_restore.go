@@ -27,6 +27,12 @@ func ProtectRestoredDatabase(ctx context.Context, path string, p service.Profile
 		return lib, e
 	}
 	defer db.Close()
+	return protectRestoredDatabaseDB(ctx, db, p, id, current, validate)
+}
+
+func protectRestoredDatabaseDB(ctx context.Context, db *sql.DB, p service.Profile, id string, current json.RawMessage, validate func(map[string]any) error) (domain.Library, error) {
+	var lib domain.Library
+	var e error
 	s := &Store{db: db, profile: p}
 	if e = s.validateTables(ctx, SchemaRevision); e != nil {
 		return lib, e

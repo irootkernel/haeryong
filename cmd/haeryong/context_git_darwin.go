@@ -10,6 +10,14 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const darwinDataMount = "/System/Volumes/Data"
+
+func isDarwinDataMountPath(resolved string) bool {
+	return len(resolved) >= len(darwinDataMount) &&
+		strings.EqualFold(resolved[:len(darwinDataMount)], darwinDataMount) &&
+		(len(resolved) == len(darwinDataMount) || resolved[len(darwinDataMount)] == '/')
+}
+
 func gitRealpath(path string) (string, error) {
 	resolved, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -22,15 +30,13 @@ func gitRealpath(path string) (string, error) {
 	defer unix.Close(fd)
 	// F_GETPATH presents the firmlink name by default. An explicit walk
 	// through the Data mount instead retains that mount in libc realpath.
-	const dataMount = "/System/Volumes/Data"
 	command := unix.F_GETPATH
-	if len(resolved) >= len(dataMount) && strings.EqualFold(resolved[:len(dataMount)], dataMount) &&
-		(len(resolved) == len(dataMount) || resolved[len(dataMount)] == '/') {
+	if isDarwinDataMountPath(resolved) {
 		var volume unix.Statfs_t
 		if err := unix.Fstatfs(fd, &volume); err != nil {
 			return "", err
 		}
-		if unix.ByteSliceToString(volume.Mntonname[:]) == dataMount {
+		if unix.ByteSliceToString(volume.Mntonname[:]) == darwinDataMount {
 			command = unix.F_GETPATH_NOFIRMLINK
 		}
 	}

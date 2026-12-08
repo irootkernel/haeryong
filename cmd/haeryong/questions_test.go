@@ -7,8 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
+	"path"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -17,7 +16,6 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/client"
-	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
@@ -36,7 +34,7 @@ import (
 )
 
 // Only the provider boundary is controlled; the CLI, authenticated HTTP,
-// receipts, stream/seal consumers and dispatcher run over storagetest.
+// receipts, stream/seal consumers and dispatcher run over storagetest, memfs, and memnet.
 type questionCLIOutcome struct {
 	store   *storagetest.MemoryStore
 	unknown bool
@@ -107,7 +105,9 @@ type questionCLIApplication struct {
 	driver *questionCLIOutcome
 }
 
-func startQuestionCLIApplication(t GinkgoTInterface, s service.Selection, unknown bool, wrappers ...func(http.Handler) http.Handler) *questionCLIApplication {
+func startQuestionCLIApplication(t GinkgoTInterface, w *memWorld, s service.Selection, unknown bool, wrappers ...func(http.Handler) http.Handler) *questionCLIApplication {
+	GinkgoHelper()
+	s.FS = memServiceFS{w.fs}
 	store := storagetest.New()
 	auth := appauth.New(store)
 	imports := importer.New(store, auth, store, staging.New())
@@ -121,28 +121,46 @@ func startQuestionCLIApplication(t GinkgoTInterface, s service.Selection, unknow
 	configurationCore.ProviderTransportAvailable = true
 	configurationCore.QuestionsAvailable = true
 	driver := &questionCLIOutcome{store: store, unknown: unknown}
-	endpoint := &localcontrol.HTTP{Auth: auth, Product: func(origin string) (http.Handler, error) {
-		cfg, e := store.Configuration(context.Background())
-		if e != nil {
-			return nil, e
-		}
-		handler, e := productHandler(auth, origin, cfg.Value, productRoutes{httpconfig.New(configurationCore), httpimports.NewQuestions(imports, nil, questionsCore), httpv1.New(queries, nil, func() (string, string) { return origin, "" })})
-		if e != nil {
-			return nil, e
-		}
-		for _, wrap := range wrappers {
-			handler = wrap(handler)
-		}
-		return handler, nil
-	}}
-	runner := service.Runner{Selection: s, Port: availablePort(t), Storage: memoryRunnerStorage{store: store}, Endpoint: endpoint, Work: (work.Dispatcher{Store: store, Imports: imports, Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: driver, Prepare: questionsCore.Prepare, Apply: questionsCore.Apply}, Derived: work.NewMaintenance(store, store)}).Run}
+	listenPipe, closePipe := w.ListenPipe()
+	endpoint := &localcontrol.HTTP{
+		Auth:   auth,
+		Listen: listenPipe,
+		Product: func(origin string) (http.Handler, error) {
+			cfg, e := store.Configuration(context.Background())
+			if e != nil {
+				return nil, e
+			}
+			handler, e := productHandler(auth, origin, cfg.Value, productRoutes{httpconfig.New(configurationCore), httpimports.NewQuestions(imports, nil, questionsCore), httpv1.New(queries, nil, func() (string, string) { return origin, "" })})
+			if e != nil {
+				return nil, e
+			}
+			for _, wrap := range wrappers {
+				handler = wrap(handler)
+			}
+			return handler, nil
+		},
+	}
+	runner := service.Runner{
+		Selection: s,
+		Port:      int(w.nextPort.Add(1)),
+		Storage:   memRunnerStorage{store: store, fs: w.fs},
+		Endpoint:  endpoint,
+		Work: (work.Dispatcher{
+			Store:    store,
+			Imports:  imports,
+			Provider: &work.ProviderCoordinator{Store: store, Bytes: store, Driver: driver, Prepare: questionsCore.Prepare, Apply: questionsCore.Apply},
+			Derived:  work.NewMaintenance(store, store),
+		}).Run,
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &questionCLIApplication{done: make(chan error, 1), driver: driver}
 	ready := make(chan service.Identity, 1)
 	go func() { a.done <- runner.Run(ctx, func(id service.Identity) { ready <- id }); close(a.done) }()
 	Eventually(ready, 8*time.Second).Should(Receive(&a.id))
+	w.BindAuth(a.id.Endpoint, auth)
 	DeferCleanup(func() {
 		cancel()
+		closePipe()
 		select {
 		case <-a.done:
 		case <-time.After(8 * time.Second):
@@ -151,12 +169,14 @@ func startQuestionCLIApplication(t GinkgoTInterface, s service.Selection, unknow
 	})
 	return a
 }
-func questionCLISeed(t GinkgoTInterface, flags []string, state *clientstate.Store, api *client.Client) string {
-	input := filepath.Join(t.TempDir(), "explanation")
-	Expect(os.Mkdir(input, 0700)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(input, "page.html"), []byte("<html>normal saved explanation</html>"), 0600)).To(Succeed())
+
+func questionCLISeed(w *memWorld, flags []string, state *memCallerState, api *client.Client) string {
+	GinkgoHelper()
+	input := path.Join(w.MemDir(), "explanation")
+	Expect(w.fs.Mkdir(input, 0o700)).To(Succeed())
+	Expect(w.fs.WriteFile(path.Join(input, "page.html"), []byte("<html>normal saved explanation</html>"), 0o600)).To(Succeed())
 	k, _ := service.NewID()
-	cli(t, 0, append([]string{"import", input, "--operation-id", k}, flags...)...)
+	wCLI(w, 0, append([]string{"import", input, "--operation-id", k}, flags...)...)
 	journal, e := state.Load(k)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(journal.Response).NotTo(BeNil())
@@ -176,17 +196,17 @@ func questionCLISeed(t GinkgoTInterface, flags []string, state *clientstate.Stor
 
 var _ = It("T5QCLI01 real owner CLI stages complete question/context independently and exact saved replay/read executes zero", Label("integration"), func() {
 	t := GinkgoT()
-	s := selection(t)
-	initProfile(t, s)
-	daemon := startQuestionCLIApplication(t, s, false)
-	owner, token := bootstrapOwnerCLI(t, s, daemon.id.Endpoint, "controlled Ask owner")
-	root, flags := callerProfile(t, s, owner, token, daemon.id.Endpoint)
+	w := newMemWorld()
+	s := w.Selection()
+	wInitProfile(w, s)
+	daemon := startQuestionCLIApplication(t, w, s, false)
+	owner, token := wBootstrapOwner(w, s, daemon.id.Endpoint, "controlled Ask owner")
+	root, flags := w.CallerProfile(s, owner, token, daemon.id.Endpoint)
 	flags = append(flags, "--data-dir", s.DataDir)
-	api, e := client.New(daemon.id.Endpoint, s.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: s.Profile, LibraryID: owner.LibraryID, Token: token})
+	api, e := w.NewClient(daemon.id.Endpoint, s.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: s.Profile, LibraryID: owner.LibraryID, Token: token})
 	Expect(e).NotTo(HaveOccurred())
-	state, e := clientstate.New(root)
-	Expect(e).NotTo(HaveOccurred())
-	status := cli(t, 0, append([]string{"status"}, flags...)...)
+	state := w.State(root)
+	status := wCLI(w, 0, append([]string{"status"}, flags...)...)
 	var reported struct {
 		Data struct {
 			Provider struct {
@@ -201,15 +221,15 @@ var _ = It("T5QCLI01 real owner CLI stages complete question/context independent
 	Expect(reported.Data.Provider.Available).To(BeNil())
 	Expect(reported.Data.Provider.Reason).To(Equal("status_not_observed"))
 	Expect(daemon.driver.calls.Load()).To(BeZero())
-	version := questionCLISeed(t, flags, state, api)
+	version := questionCLISeed(w, flags, state, api)
 	question := strings.Repeat("complete original CLI question π\n", 4096)
 	display := map[string]any{"selected_text": strings.Repeat("full captured context 한글\n", 4096), "scroll": 41}
 	raw, e := json.Marshal(map[string]any{"question": question, "display_state": display, "page_path": "page.html", "region_id": nil, "page_query": "original=1", "page_fragment": "exact", "provider_id": "codex", "source_selection": map[string]any{"selections": []any{}}})
 	Expect(e).NotTo(HaveOccurred())
-	path := filepath.Join(t.TempDir(), "question.json")
-	Expect(os.WriteFile(path, raw, 0600)).To(Succeed())
+	reqPath := path.Join(w.MemDir(), "question.json")
+	Expect(w.fs.WriteFile(reqPath, raw, 0o600)).To(Succeed())
 	k, _ := service.NewID()
-	out := cli(t, 0, append([]string{"ask", "--version", version, "--request-file", path, "--operation-id", k}, flags...)...)
+	out := wCLI(w, 0, append([]string{"ask", "--version", version, "--request-file", reqPath, "--operation-id", k}, flags...)...)
 	Expect(string(out)).To(ContainSubstring("Controlled saved CLI answer"))
 	Expect(bytes.Contains(out, []byte(token))).To(BeFalse())
 	j, e := state.Load(k)
@@ -237,14 +257,14 @@ var _ = It("T5QCLI01 real owner CLI stages complete question/context independent
 		Question string `json:"question_id"`
 	}
 	Expect(json.Unmarshal(j.Response.Body, &accepted)).To(Succeed())
-	Expect(os.Remove(path)).To(Succeed())
-	cli(t, 0, append([]string{"ask", "--version", version, "--request-file", path, "--operation-id", k}, flags...)...)
-	saved := cli(t, 0, append([]string{"questions", "show", accepted.Question}, flags...)...)
+	Expect(w.fs.Remove(reqPath)).To(Succeed())
+	wCLI(w, 0, append([]string{"ask", "--version", version, "--request-file", reqPath, "--operation-id", k}, flags...)...)
+	saved := wCLI(w, 0, append([]string{"questions", "show", accepted.Question}, flags...)...)
 	Expect(string(saved)).To(ContainSubstring("Controlled saved CLI answer"))
 	Expect(string(saved)).To(ContainSubstring("full captured context"))
 	Expect(string(saved)).To(ContainSubstring("complete original CLI question"))
 	Expect(daemon.driver.calls.Load()).To(Equal(int32(1)))
-	cli(t, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
+	wCLI(w, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
 	var stopped error
 	Eventually(daemon.done, 8*time.Second).Should(Receive(&stopped))
 	Expect(stopped).NotTo(HaveOccurred())
@@ -252,22 +272,22 @@ var _ = It("T5QCLI01 real owner CLI stages complete question/context independent
 
 var _ = It("T5QCLI02 uncertain controlled question keeps automatic original K and saved inputs after request removal with no fresh Execute", Label("integration"), func() {
 	t := GinkgoT()
-	s := selection(t)
-	initProfile(t, s)
-	daemon := startQuestionCLIApplication(t, s, true)
-	owner, token := bootstrapOwnerCLI(t, s, daemon.id.Endpoint, "controlled unknown Ask owner")
-	root, flags := callerProfile(t, s, owner, token, daemon.id.Endpoint)
+	w := newMemWorld()
+	s := w.Selection()
+	wInitProfile(w, s)
+	daemon := startQuestionCLIApplication(t, w, s, true)
+	owner, token := wBootstrapOwner(w, s, daemon.id.Endpoint, "controlled unknown Ask owner")
+	root, flags := w.CallerProfile(s, owner, token, daemon.id.Endpoint)
 	flags = append(flags, "--data-dir", s.DataDir)
-	api, e := client.New(daemon.id.Endpoint, s.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: s.Profile, LibraryID: owner.LibraryID, Token: token})
+	api, e := w.NewClient(daemon.id.Endpoint, s.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: s.Profile, LibraryID: owner.LibraryID, Token: token})
 	Expect(e).NotTo(HaveOccurred())
-	state, e := clientstate.New(root)
-	Expect(e).NotTo(HaveOccurred())
-	version := questionCLISeed(t, flags, state, api)
-	input := filepath.Join(t.TempDir(), "question.json")
-	Expect(os.WriteFile(input, []byte(`{"question":"one original uncertain question","provider_id":"codex","source_selection":{"selections":[]}}`), 0600)).To(Succeed())
+	state := w.State(root)
+	version := questionCLISeed(w, flags, state, api)
+	input := path.Join(w.MemDir(), "question.json")
+	Expect(w.fs.WriteFile(input, []byte(`{"question":"one original uncertain question","provider_id":"codex","source_selection":{"selections":[]}}`), 0o600)).To(Succeed())
 	args := append([]string{"ask", "--version", version, "--request-file", input}, flags...)
-	first := cli(t, 6, args...)
-	pending := pendingOperations(t, root)
+	first := wCLI(w, 6, args...)
+	pending := w.PendingOperations(root)
 	Expect(pending).To(HaveLen(1))
 	k := pending[0]
 	Expect(string(first)).To(ContainSubstring(k))
@@ -276,17 +296,17 @@ var _ = It("T5QCLI02 uncertain controlled question keeps automatic original K an
 	Expect(before.Question.Launcher.PrincipalID).To(Equal(owner.PrincipalID))
 	Expect(before.Response).NotTo(BeNil())
 	Expect(daemon.driver.calls.Load()).To(Equal(int32(1)))
-	Expect(os.Remove(input)).To(Succeed())
-	again := cli(t, 6, args...)
+	Expect(w.fs.Remove(input)).To(Succeed())
+	again := wCLI(w, 6, args...)
 	Expect(string(again)).To(ContainSubstring(k))
 	after, e := state.Load(k)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(after.FinalBody).To(Equal(before.FinalBody))
 	Expect(after.Result.CreateKey).To(Equal(before.Result.CreateKey))
 	Expect(after.Result.CompleteKey).To(Equal(before.Result.CompleteKey))
-	Expect(pendingOperations(t, root)).To(Equal([]string{k}))
+	Expect(w.PendingOperations(root)).To(Equal([]string{k}))
 	Expect(daemon.driver.calls.Load()).To(Equal(int32(1)))
-	cli(t, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
+	wCLI(w, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
 	var stopped error
 	Eventually(daemon.done, 8*time.Second).Should(Receive(&stopped))
 	Expect(stopped).NotTo(HaveOccurred())
@@ -294,40 +314,40 @@ var _ = It("T5QCLI02 uncertain controlled question keeps automatic original K an
 
 var _ = It("T5QCLI03 successful saved answer cannot acknowledge automatic pending identity until caller output succeeds", Label("integration"), func() {
 	t := GinkgoT()
-	s := selection(t)
-	initProfile(t, s)
-	daemon := startQuestionCLIApplication(t, s, false)
-	owner, token := bootstrapOwnerCLI(t, s, daemon.id.Endpoint, "controlled output Ask owner")
-	root, flags := callerProfile(t, s, owner, token, daemon.id.Endpoint)
+	w := newMemWorld()
+	s := w.Selection()
+	wInitProfile(w, s)
+	daemon := startQuestionCLIApplication(t, w, s, false)
+	owner, token := wBootstrapOwner(w, s, daemon.id.Endpoint, "controlled output Ask owner")
+	root, flags := w.CallerProfile(s, owner, token, daemon.id.Endpoint)
 	flags = append(flags, "--data-dir", s.DataDir)
-	api, e := client.New(daemon.id.Endpoint, s.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: s.Profile, LibraryID: owner.LibraryID, Token: token})
+	api, e := w.NewClient(daemon.id.Endpoint, s.Profile, client.Credential{Endpoint: daemon.id.Endpoint, Profile: s.Profile, LibraryID: owner.LibraryID, Token: token})
 	Expect(e).NotTo(HaveOccurred())
-	state, e := clientstate.New(root)
-	Expect(e).NotTo(HaveOccurred())
-	version := questionCLISeed(t, flags, state, api)
-	input := filepath.Join(t.TempDir(), "question.json")
-	Expect(os.WriteFile(input, []byte(`{"question":"one original output question","provider_id":"codex","source_selection":{"selections":[]}}`), 0600)).To(Succeed())
+	state := w.State(root)
+	version := questionCLISeed(w, flags, state, api)
+	input := path.Join(w.MemDir(), "question.json")
+	Expect(w.fs.WriteFile(input, []byte(`{"question":"one original output question","provider_id":"codex","source_selection":{"selections":[]}}`), 0o600)).To(Succeed())
 	args := append([]string{"ask", "--version", version, "--request-file", input}, flags...)
 	opt, e := parse(args)
 	Expect(e).NotTo(HaveOccurred())
-	e = questionCommand(context.Background(), opt, func(any) error { return io.ErrClosedPipe })
+	e = questionCommand(w.Context(), opt, func(any) error { return io.ErrClosedPipe })
 	Expect(errors.Is(e, io.ErrClosedPipe)).To(BeTrue())
-	pending := pendingOperations(t, root)
+	pending := w.PendingOperations(root)
 	Expect(pending).To(HaveLen(1))
 	k := pending[0]
 	before, e := state.Load(k)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(before.Response).NotTo(BeNil())
 	Expect(daemon.driver.calls.Load()).To(Equal(int32(1)))
-	Expect(os.Remove(input)).To(Succeed())
-	cli(t, 0, args...)
-	Expect(pendingOperations(t, root)).To(BeEmpty())
+	Expect(w.fs.Remove(input)).To(Succeed())
+	wCLI(w, 0, args...)
+	Expect(w.PendingOperations(root)).To(BeEmpty())
 	after, e := state.Load(k)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(after.FinalBody).To(Equal(before.FinalBody))
 	Expect(after.Identity).To(Equal(before.Identity))
 	Expect(daemon.driver.calls.Load()).To(Equal(int32(1)))
-	cli(t, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
+	wCLI(w, 0, append([]string{"service", "stop"}, profileArgs(s)...)...)
 	var stopped error
 	Eventually(daemon.done, 8*time.Second).Should(Receive(&stopped))
 	Expect(stopped).NotTo(HaveOccurred())

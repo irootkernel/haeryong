@@ -200,9 +200,6 @@ var _ = It("C03HTTP completed output remains durable and Dispatcher/Reader/Revie
 		body := []byte("<h1>Available after provider accounting failure</h1>")
 		f.put(upload, "hello.html", "file", body)
 		version := f.publish(upload, nil)
-		f.stop()
-		Expect(<-f.worker).To(Succeed())
-		f.stop = nil
 		jobID := id(GinkgoT())
 		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
 			library, e := tx.Library()

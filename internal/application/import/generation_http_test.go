@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -23,10 +22,9 @@ import (
 )
 
 func generationHTTP(f *fixture) http.Handler {
-	root, e := filepath.EvalSymlinks(GinkgoT().TempDir())
+	owned, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	path, owned, e := skills.Materialize(root)
-	Expect(e).NotTo(HaveOccurred())
+	path := "/mem/skills/" + owned.SHA256 + "/use-haeryong/SKILL.md"
 	gen := generation.New(f.store, f.auth, nil, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
 	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, httpimports.NewGeneration(f.core, gen))
 	Expect(e).NotTo(HaveOccurred())

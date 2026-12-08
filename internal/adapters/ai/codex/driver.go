@@ -32,6 +32,7 @@ type Driver struct {
 	Scratch    string
 	Runner     ProcessRunner
 	ReadBinary func(path string) (io.ReadCloser, error)
+	FS         ScratchFS
 	mu         sync.Mutex
 	active     map[string]activeTurn
 }
@@ -520,7 +521,7 @@ func (d *Driver) execute(ctx context.Context, setupTimeout time.Duration, a doma
 		}
 		return out, nil
 	}
-	defer func() { name := frame.Name(); frame.Close(); os.Remove(name) }()
+	defer func() { name := frame.Name(); frame.Close(); d.fsys().Remove(name) }()
 	metadata.FrameSHA = frameSHA
 	if e = record(); e != nil {
 		return out, e
@@ -632,7 +633,7 @@ func (d *Driver) result(ctx context.Context, a domain.ProviderAttempt, terminal 
 		if e := d.guard(ctx, a, reconcile); e != nil {
 			return completedUnavailable(out, e)
 		}
-		file, e := os.CreateTemp(d.Scratch, "provider-output-*")
+		file, e := d.fsys().CreateTemp(d.Scratch, "provider-output-*")
 		if e != nil {
 			return completedUnavailable(out, e)
 		}
@@ -641,7 +642,7 @@ func (d *Driver) result(ctx context.Context, a domain.ProviderAttempt, terminal 
 			if item.Type == "agentMessage" && item.Phase == "final_answer" {
 				if e = d.guard(ctx, a, reconcile); e != nil {
 					file.Close()
-					os.Remove(file.Name())
+					d.fsys().Remove(file.Name())
 					return completedUnavailable(out, e)
 				}
 				if count > 0 {
@@ -652,7 +653,7 @@ func (d *Driver) result(ctx context.Context, a domain.ProviderAttempt, terminal 
 				}
 				if e != nil {
 					file.Close()
-					os.Remove(file.Name())
+					d.fsys().Remove(file.Name())
 					return completedUnavailable(out, e)
 				}
 				count++
@@ -660,17 +661,17 @@ func (d *Driver) result(ctx context.Context, a domain.ProviderAttempt, terminal 
 		}
 		if count == 0 {
 			file.Close()
-			os.Remove(file.Name())
+			d.fsys().Remove(file.Name())
 			out.State = "failed"
 			out.Reason = "result_unavailable"
 			return out, nil
 		}
 		if _, e = file.Seek(0, 0); e != nil {
 			file.Close()
-			os.Remove(file.Name())
+			d.fsys().Remove(file.Name())
 			return completedUnavailable(out, e)
 		}
-		out.Body = &resultReader{file: file, guard: func() error { return d.guard(context.WithoutCancel(ctx), a, reconcile) }}
+		out.Body = &resultReader{file: file, remove: d.fsys().Remove, guard: func() error { return d.guard(context.WithoutCancel(ctx), a, reconcile) }}
 	default:
 		out.State = "outcome_unknown"
 		out.Reason = "transport_unknown"
@@ -712,8 +713,9 @@ func errorReason(t turn) string {
 }
 
 type resultReader struct {
-	file  *os.File
-	guard func() error
+	file   ScratchFile
+	remove func(string) error
+	guard  func() error
 }
 
 func (r *resultReader) Read(p []byte) (int, error) {
@@ -724,7 +726,11 @@ func (r *resultReader) Read(p []byte) (int, error) {
 }
 func (r *resultReader) Close() error {
 	name := r.file.Name()
-	return errors.Join(r.file.Close(), os.Remove(name))
+	rm := r.remove
+	if rm == nil {
+		rm = os.Remove
+	}
+	return errors.Join(r.file.Close(), rm(name))
 }
 func (d *Driver) Cancel(ctx context.Context, a domain.ProviderAttempt) error {
 	d.mu.Lock()
@@ -962,7 +968,7 @@ func (d *Driver) retainPreparation(a domain.ProviderAttempt, prefix string, fact
 	if e != nil {
 		return e
 	}
-	file, e := os.OpenFile(path+".json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	file, e := d.fsys().OpenFile(path+".json", os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if errors.Is(e, os.ErrExist) {
 		return nil
 	}

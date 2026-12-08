@@ -4,12 +4,163 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
+
+type memServiceFS struct {
+	fs    *memfs.MemFS
+	mu    sync.Mutex
+	locks map[string]bool
+}
+
+func newMemServiceFS() *memServiceFS {
+	return &memServiceFS{
+		fs:    memfs.New(),
+		locks: map[string]bool{},
+	}
+}
+
+func (m *memServiceFS) Abs(raw string) (string, error) {
+	cleaned := path.Clean(filepath.ToSlash(raw))
+	if !strings.HasPrefix(cleaned, "/") {
+		cleaned = "/" + cleaned
+	}
+	return cleaned, nil
+}
+
+func (m *memServiceFS) EvalSymlinks(raw string) (string, error) {
+	cleaned := path.Clean(filepath.ToSlash(raw))
+	if cleaned == "" || cleaned == "." || !strings.HasPrefix(cleaned, "/") {
+		return "", os.ErrNotExist
+	}
+	parts := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
+	cur := "/"
+	hops := 0
+	for i := 0; i < len(parts); i++ {
+		seg := parts[i]
+		if seg == "" || seg == "." {
+			continue
+		}
+		if seg == ".." {
+			cur = path.Dir(cur)
+			continue
+		}
+		next := path.Join(cur, seg)
+		info, err := m.fs.Lstat(next)
+		if err != nil {
+			return "", err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			hops++
+			if hops > 40 {
+				return "", errors.New("too many symlinks")
+			}
+			target, err := m.fs.Readlink(next)
+			if err != nil {
+				return "", err
+			}
+			target = filepath.ToSlash(target)
+			rest := parts[i+1:]
+			var combined string
+			if strings.HasPrefix(target, "/") {
+				combined = target
+			} else {
+				combined = path.Join(cur, target)
+			}
+			combined = path.Clean(combined)
+			parts = append(strings.Split(strings.TrimPrefix(combined, "/"), "/"), rest...)
+			cur = "/"
+			i = -1
+			continue
+		}
+		cur = next
+	}
+	if _, err := m.fs.Stat(cur); err != nil {
+		return "", err
+	}
+	return cur, nil
+}
+
+func (m *memServiceFS) Lstat(p string) (fs.FileInfo, error)       { return m.fs.Lstat(p) }
+func (m *memServiceFS) Mkdir(p string, perm fs.FileMode) error    { return m.fs.Mkdir(p, perm) }
+func (m *memServiceFS) MkdirAll(p string, perm fs.FileMode) error { return m.fs.MkdirAll(p, perm) }
+func (m *memServiceFS) ReadDir(p string) ([]fs.DirEntry, error)   { return m.fs.ReadDir(p) }
+func (m *memServiceFS) Remove(p string) error                     { return m.fs.Remove(p) }
+func (m *memServiceFS) Rename(oldp, newp string) error            { return m.fs.Rename(oldp, newp) }
+func (m *memServiceFS) CreateTemp(dir, pattern string) (File, error) {
+	return m.fs.CreateTemp(dir, pattern)
+}
+
+func (m *memServiceFS) CheckPrivateDir(p string) error {
+	info, err := m.fs.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0700 {
+		return fmt.Errorf("profile directory must be owned by this user with mode 0700: %s", p)
+	}
+	return nil
+}
+
+func (m *memServiceFS) OpenPrivateFile(p string, flags int) (File, error) {
+	if info, err := m.fs.Lstat(p); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("profile record must be a private regular file: %s", p)
+		}
+	}
+	f, err := m.fs.OpenFile(p, flags, 0600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
+		f.Close()
+		return nil, fmt.Errorf("profile record must be a private regular file: %s", p)
+	}
+	return f, nil
+}
+
+func (m *memServiceFS) SyncDir(p string) error {
+	f, err := m.fs.Open(p)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+func (m *memServiceFS) TryLock(f File) (func(), error) {
+	key := f.Name()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.locks[key] {
+		return nil, ErrLocked
+	}
+	m.locks[key] = true
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.mu.Lock()
+			delete(m.locks, key)
+			m.mu.Unlock()
+		})
+	}, nil
+}
+
+func (m *memServiceFS) RequireMount(string) error { return nil }
 
 type storageFunc func(context.Context, Profile) (StorageState, func() error, error)
 
@@ -39,33 +190,21 @@ func (e *endpointStub) Start(_ context.Context, _ Profile, id Identity, _ int, s
 func (e *endpointStub) Close(context.Context) error { e.closed = true; return nil }
 func (e *endpointStub) Done() <-chan error          { return e.done }
 
-func testSelection(t GinkgoTInterface) Selection {
+func testSelection(t GinkgoTInterface) (Selection, *memServiceFS) {
 	GinkgoHelper()
-	// Prefer the mounted writable scratch volume even for direct developer runs.
-	parent := os.TempDir()
-	if requireMount("/Volumes/RootKernel") == nil {
-		candidate := "/Volumes/RootKernel/tmp"
-		if path, err := os.MkdirTemp(candidate, "haeryong-service-tests-*"); err == nil {
-			parent = path
-			DeferCleanup(func() { os.RemoveAll(path) })
-		}
-	}
-	path, err := os.MkdirTemp(parent, "profile-*")
+	mfs := newMemServiceFS()
+	parent := "/mem/profile"
+	Expect(mfs.MkdirAll(parent, 0700)).To(Succeed())
+	s := Selection{Profile: "test", DataDir: path.Join(parent, "library"), FS: mfs}
+	_, err := Initialize(s)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	DeferCleanup(func() { os.RemoveAll(path) })
-	s := Selection{Profile: "test", DataDir: filepath.Join(path, "library")}
-	{
-		_, err := Initialize(s)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	return s
+	return s, mfs
 }
 
 var _ = It("TestStorageReadinessAndShutdownOwnership", Label("integration"), func() {
 	t := GinkgoT()
 
-	s := testSelection(t)
+	s, mfs := testSelection(t)
 	endpoint := &endpointStub{}
 	closed := false
 	dependentsClosed := false
@@ -77,7 +216,7 @@ var _ = It("TestStorageReadinessAndShutdownOwnership", Label("integration"), fun
 			Fail(fmt.Sprint("storage prepared without writer lock"))
 		}
 		{
-			_, err := os.Stat(filepath.Join(p.DataDir, "runtime", "endpoint.json"))
+			_, err := mfs.fs.Stat(filepath.Join(p.DataDir, "runtime", "endpoint.json"))
 			Expect(!os.IsNotExist(err)).To(BeFalse(), func() string { return fmt.Sprint("readiness before storage preparation") })
 		}
 
@@ -108,17 +247,17 @@ var _ = It("TestStorageReadinessAndShutdownOwnership", Label("integration"), fun
 		Expect(err != nil || discovered != id).To(BeFalse(), func() string { return fmt.Sprintf("published identity mismatch: %v", err) })
 		runtimeDir := filepath.Join(p.DataDir, "runtime")
 		var oldReader Identity
-		Expect(readJSON(filepath.Join(runtimeDir, discoveryFile), &oldReader)).To(Succeed())
+		Expect(readJSONFS(mfs, filepath.Join(runtimeDir, discoveryFile), &oldReader)).To(Succeed())
 		Expect(oldReader).To(Equal(id))
 		Expect(ReadDiscoveryForProcess(p, os.Getpid())).To(Equal(id))
 		_, err = ReadDiscoveryForProcess(p, os.Getpid()+1)
 		Expect(err).To(MatchError(ErrDiscoveryProcessMismatch))
-		Expect(writeJSON(runtimeDir, discoveryProcessFile, discoveryProcess{"older-instance", os.Getpid()})).To(Succeed())
+		Expect(writeJSONFS(mfs, runtimeDir, discoveryProcessFile, discoveryProcess{"older-instance", os.Getpid()})).To(Succeed())
 		_, err = ReadDiscoveryForProcess(p, os.Getpid())
 		Expect(err).To(MatchError(ErrDiscoveryProcessMismatch))
 
 		// Earlier daemons publish only the ordinary discovery record.
-		Expect(os.Remove(filepath.Join(runtimeDir, discoveryProcessFile))).To(Succeed())
+		Expect(mfs.Remove(filepath.Join(runtimeDir, discoveryProcessFile))).To(Succeed())
 		Expect(ReadDiscovery(p)).To(Equal(id))
 		_, err = ReadDiscoveryForProcess(p, os.Getpid())
 		Expect(err).To(MatchError(ErrDiscoveryProcessMismatch))
@@ -135,7 +274,7 @@ var _ = It("TestStorageReadinessAndShutdownOwnership", Label("integration"), fun
 var _ = It("TestStorageFailureDoesNotAdvertiseOrRetainLock", Label("integration"), func() {
 	t := GinkgoT()
 
-	s := testSelection(t)
+	s, _ := testSelection(t)
 	endpoint := &endpointStub{}
 	failure := errors.New("migration/recovery not ready")
 	runner := Runner{Selection: s, Port: DefaultPort, Storage: storageFunc(func(context.Context, Profile) (StorageState, func() error, error) {
@@ -151,7 +290,7 @@ var _ = It("TestStorageFailureDoesNotAdvertiseOrRetainLock", Label("integration"
 })
 
 var _ = It("validates process ownership under the writer lock before any startup writes", Label("integration"), func() {
-	s := testSelection(GinkgoT())
+	s, _ := testSelection(GinkgoT())
 	profile, err := Load(s)
 	Expect(err).NotTo(HaveOccurred())
 	rejected := errors.New("managed profile mismatch")
@@ -178,7 +317,7 @@ var _ = It("validates process ownership under the writer lock before any startup
 })
 
 var _ = It("drains dependent listeners before storage even when startup fails after preparation", Label("integration"), func() {
-	s := testSelection(GinkgoT())
+	s, _ := testSelection(GinkgoT())
 	dependentClosed, storageClosed := false, false
 	failure := errors.New("listener configuration unavailable")
 	runner := Runner{Selection: s, Port: DefaultPort, Endpoint: &endpointStub{}, Storage: storageFunc(func(context.Context, Profile) (StorageState, func() error, error) {
@@ -190,10 +329,10 @@ var _ = It("drains dependent listeners before storage even when startup fails af
 	Expect(err).NotTo(HaveOccurred())
 	Expect(w.Close()).To(Succeed())
 })
-var _ = It("TestProfilePrivateRecordsAndIdentityBinding", Label("integration"), func() {
+var _ = It("TestProfilePrivateRecordsAndIdentityBinding", Label("unit"), func() {
 	t := GinkgoT()
 
-	s := testSelection(t)
+	s, mfs := testSelection(t)
 	p, err := Load(s)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
@@ -204,9 +343,9 @@ var _ = It("TestProfilePrivateRecordsAndIdentityBinding", Label("integration"), 
 	}
 
 	s.Profile = p.Name
-	path := filepath.Join(p.DataDir, "profile.json")
+	recordPath := filepath.Join(p.DataDir, "profile.json")
 	{
-		err := os.Chmod(path, 0644)
+		err := mfs.fs.Chmod(recordPath, 0644)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
 	{
@@ -215,15 +354,15 @@ var _ = It("TestProfilePrivateRecordsAndIdentityBinding", Label("integration"), 
 		Expect(err == nil).To(BeFalse(), func() string { return fmt.Sprint("accepted exposed credential file") })
 	}
 
-	os.Chmod(path, 0600)
-	original := path + ".original"
+	Expect(mfs.fs.Chmod(recordPath, 0600)).To(Succeed())
+	original := recordPath + ".original"
 	{
-		err := os.Rename(path, original)
+		err := mfs.fs.Rename(recordPath, original)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
 	{
 
-		err := os.Symlink(original, path)
+		err := mfs.fs.Symlink(original, recordPath)
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
 	{
@@ -233,10 +372,10 @@ var _ = It("TestProfilePrivateRecordsAndIdentityBinding", Label("integration"), 
 	}
 
 })
-var _ = It("TestRunnerPortBoundaries", Label("integration"), func() {
+var _ = It("TestRunnerPortBoundaries", Label("unit"), func() {
 	t := GinkgoT()
 
-	s := testSelection(t)
+	s, _ := testSelection(t)
 	for _, port := range []int{1, 1023, 1024, 9000, 9999, 65535, 65536} {
 		endpoint := &endpointStub{}
 		runner := Runner{Selection: s, Port: port, Storage: pendingFixture{}, Endpoint: endpoint}
@@ -256,8 +395,8 @@ func (pendingFixture) Prepare(context.Context, Profile) (StorageState, func() er
 	return StorageState{State: "fixture_pending"}, func() error { return nil }, nil
 }
 
-var _ = It("Copies restore profile switch and rollback retain file rename directory-sync ordering and propagate sync failures", Label("integration"), func() {
-	s := testSelection(GinkgoT())
+var _ = It("Copies restore profile switch and rollback retain file rename directory-sync ordering and propagate sync failures", Label("unit"), func() {
+	s, mfs := testSelection(GinkgoT())
 	w, e := OpenWriter(s)
 	Expect(e).NotTo(HaveOccurred())
 	defer w.Close()
@@ -276,7 +415,7 @@ var _ = It("Copies restore profile switch and rollback retain file rename direct
 	order := []string{}
 	next := old
 	next.LibraryID = library
-	e = writeJSONWithFault(old.DataDir, "profile.json", next, func(phase string) error {
+	e = writeJSONWithFaultFS(mfs, old.DataDir, "profile.json", next, func(phase string) error {
 		order = append(order, phase)
 		if phase == "profile_directory_sync" {
 			// Reaching this boundary requires successful file sync, close and rename.
@@ -289,5 +428,5 @@ var _ = It("Copies restore profile switch and rollback retain file rename direct
 	})
 	Expect(e).To(MatchError(injected))
 	Expect(order).To(Equal([]string{"profile_file_sync", "profile_rename", "profile_directory_sync"}))
-	Expect(writeJSON(old.DataDir, "profile.json", old)).To(Succeed())
+	Expect(writeJSONFS(mfs, old.DataDir, "profile.json", old)).To(Succeed())
 })

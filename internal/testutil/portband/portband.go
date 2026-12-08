@@ -128,23 +128,24 @@ func BandFor(proc, offset int) (int, int, error) {
 	return start, end, nil
 }
 
+var portProbe = func(port int) bool {
+	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
 func probeContiguous(base, count int, excluded map[int]struct{}) bool {
-	listeners := make([]net.Listener, 0, count)
-	defer func() {
-		for _, ln := range listeners {
-			_ = ln.Close()
-		}
-	}()
 	for i := 0; i < count; i++ {
 		p := base + i
 		if _, skip := excluded[p]; skip {
 			return false
 		}
-		ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", p))
-		if err != nil {
+		if !portProbe(p) {
 			return false
 		}
-		listeners = append(listeners, ln)
 	}
 	return true
 }

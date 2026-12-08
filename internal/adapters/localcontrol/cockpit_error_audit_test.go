@@ -5,17 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
-	"os"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	"haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/tests/contracts"
 )
 
 type cockpitCopyError struct{ storage.Store }
@@ -49,8 +50,6 @@ var _ = It("audits the alternate ORIGIN_REJECTED status on the protected copy ro
 	Expect(w.Code).To(Equal(503))
 	Expect(native.Error).To(Equal(map[string]any{"code": "ORIGIN_REJECTED"}))
 
-	raw, err := os.ReadFile("../../../tests/contracts/operation-manifest.json")
-	Expect(err).NotTo(HaveOccurred())
 	var manifest struct {
 		Errors []struct {
 			Code       string
@@ -59,7 +58,7 @@ var _ = It("audits the alternate ORIGIN_REJECTED status on the protected copy ro
 			Retryable  *bool
 		}
 	}
-	Expect(json.Unmarshal(raw, &manifest)).To(Succeed())
+	Expect(json.Unmarshal([]byte(contracts.OperationManifest), &manifest)).To(Succeed())
 	for _, row := range manifest.Errors {
 		if row.Code == "ORIGIN_REJECTED" {
 			Expect(row.HTTPStatus).To(Equal(403))

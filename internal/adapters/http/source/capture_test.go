@@ -4,30 +4,72 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
 	"haeryong.local/haeryong/internal/application/service"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
+
+type memSourceFiles struct {
+	fs *memfs.MemFS
+}
+
+func newMemSourceFiles() *memSourceFiles {
+	return &memSourceFiles{fs: memfs.New()}
+}
+
+func (m *memSourceFiles) CheckLocation(ctx context.Context, root, rel string) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if rel == "" || filepath.IsAbs(rel) || filepath.Clean(rel) != rel || rel == "." || strings.ContainsRune(rel, 0) || strings.HasPrefix(rel, "../") {
+		return appsource.ErrInvalidLocation
+	}
+	return nil
+}
+
+func (m *memSourceFiles) Open(ctx context.Context, root, rel string) (io.ReadCloser, error) {
+	if e := m.CheckLocation(ctx, root, rel); e != nil {
+		return nil, e
+	}
+	full := path.Join(filepath.ToSlash(root), filepath.ToSlash(rel))
+	f, err := m.fs.Open(full)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, appsource.ErrInvalidLocation
+	}
+	return f, nil
+}
 
 var _ = It("SCAP16 public exact source capture/status/read/HEAD/diff keep hostile HTML inert and enforce current scope before bytes or counts", Label("integration"), func() {
 	f := newHTTPFixture(GinkgoT())
 	f.buildEvidenceVersion(GinkgoT(), []string{"ev"}, strings.Repeat("a", 40))
-	root := GinkgoT().TempDir()
+	files := newMemSourceFiles()
+	root := "/mem/source-scap16"
+	Expect(files.fs.MkdirAll(root, 0o700)).To(Succeed())
 	body := `<!doctype html><script>parent.document.body.textContent='owned';localStorage.getItem('haeryong.owner-session.v1');fetch('/api/v1/configuration/plans',{method:'POST'});parent.postMessage({kind:'review',action:'complete'},'*')</script>`
-	Expect(os.WriteFile(filepath.Join(root, "source.html"), []byte(body), 0600)).To(Succeed())
-	f.core.Files = sourcefiles.Files{}
+	Expect(files.fs.WriteFile(path.Join(root, "source.html"), []byte(body), 0600)).To(Succeed())
+	f.core.Files = files
 	Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
 		cfg, e := tx.Configuration()
 		if e != nil {
@@ -126,10 +168,12 @@ var _ = It("SCAP24 changed/missing exact source and corrupt stored bytes return 
 	health, e := f.store.Health(context.Background())
 	Expect(e).NotTo(HaveOccurred())
 	project := health.Library.UnfiledProjectID
-	root := GinkgoT().TempDir()
+	files := newMemSourceFiles()
+	root := "/mem/source-scap24"
+	Expect(files.fs.MkdirAll(root, 0o700)).To(Succeed())
 	body := []byte("exact input bytes")
-	Expect(os.WriteFile(filepath.Join(root, "file"), body, 0600)).To(Succeed())
-	f.core.Files = sourcefiles.Files{}
+	Expect(files.fs.WriteFile(path.Join(root, "file"), body, 0600)).To(Succeed())
+	f.core.Files = files
 	configure := func(retention string) {
 		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
 			cfg, e := tx.Configuration()
@@ -172,16 +216,16 @@ var _ = It("SCAP24 changed/missing exact source and corrupt stored bytes return 
 	}
 	configure("reference_only")
 	reference := capture()
-	Expect(os.WriteFile(filepath.Join(root, "file"), []byte("changed bytes"), 0600)).To(Succeed())
+	Expect(files.fs.WriteFile(path.Join(root, "file"), []byte("changed bytes"), 0600)).To(Succeed())
 	status, code := read(reference.ID)
 	Expect(status).To(Equal(409))
 	Expect(code).To(Equal("SOURCE_UNAVAILABLE"))
-	Expect(os.Remove(filepath.Join(root, "file"))).To(Succeed())
+	Expect(files.fs.Remove(path.Join(root, "file"))).To(Succeed())
 	status, code = read(reference.ID)
 	Expect(status).To(Equal(409))
 	Expect(code).To(Equal("SOURCE_UNAVAILABLE"))
 	configure("selected_snapshot")
-	Expect(os.WriteFile(filepath.Join(root, "file"), body, 0600)).To(Succeed())
+	Expect(files.fs.WriteFile(path.Join(root, "file"), body, 0600)).To(Succeed())
 	retained := capture()
 	f.store.CorruptObject(retained.Hash, []byte(strings.Repeat("x", len(body))))
 	status, code = read(retained.ID)
@@ -201,9 +245,11 @@ var _ = It("SCAP41 public omitted modes use actual remembered defaults and expli
 	h, e := f.store.Health(context.Background())
 	Expect(e).NotTo(HaveOccurred())
 	project := h.Library.UnfiledProjectID
-	root := GinkgoT().TempDir()
+	files := newMemSourceFiles()
+	root := "/mem/source-scap41"
+	Expect(files.fs.MkdirAll(root, 0o700)).To(Succeed())
 	id := "mode-source"
-	f.core.Files = sourcefiles.Files{}
+	f.core.Files = files
 	configure := func(mode string) {
 		Expect(f.store.Write(context.Background(), func(tx app.WriteTx) error {
 			cfg, e := tx.Configuration()
@@ -244,11 +290,11 @@ var _ = It("SCAP41 public omitted modes use actual remembered defaults and expli
 		return data.Data.ID, view["items"].([]domain.SourceCaptureRead)[0], data.Data.Selection.SourceMode
 	}
 	configure("current")
-	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("pinned original"), 0600)).To(Succeed())
+	Expect(files.fs.WriteFile(path.Join(root, "one"), []byte("pinned original"), 0600)).To(Succeed())
 	request := appsource.CaptureRequest{Selections: []appsource.CaptureSelection{{SourceID: id, Paths: []appsource.CapturePath{{Path: "one"}}}}}
 	_, old, mode := post(request)
 	Expect(mode).To(Equal("current"))
-	Expect(os.WriteFile(filepath.Join(root, "one"), []byte("current later"), 0600)).To(Succeed())
+	Expect(files.fs.WriteFile(path.Join(root, "one"), []byte("current later"), 0600)).To(Succeed())
 	request.Selections[0].Paths[0].ReadID = old.ID
 	for _, choice := range []string{"current_default", "absent_default", "explicit_pinned", "historical"} {
 		configure("current")
@@ -279,9 +325,11 @@ var _ = It("T4R1F5HTTP pinned files chooser enumerates existing capture metadata
 	health, e := f.store.Health(ctx)
 	Expect(e).NotTo(HaveOccurred())
 	project := health.Library.UnfiledProjectID
-	root := GinkgoT().TempDir()
-	Expect(os.WriteFile(filepath.Join(root, "one.txt"), []byte("historical A"), 0600)).To(Succeed())
-	f.core.Files = sourcefiles.Files{}
+	files := newMemSourceFiles()
+	root := "/mem/source-t4r1f5http"
+	Expect(files.fs.MkdirAll(root, 0o700)).To(Succeed())
+	Expect(files.fs.WriteFile(path.Join(root, "one.txt"), []byte("historical A"), 0600)).To(Succeed())
+	f.core.Files = files
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		cfg, e := tx.Configuration()
 		if e != nil {
@@ -339,7 +387,7 @@ var _ = It("T4R1F5HTTP pinned files chooser enumerates existing capture metadata
 	Expect(head.Body.Len()).To(BeZero())
 	Expect(request("GET", route, "").Code).To(Equal(401))
 	Expect(request("GET", route+"&source_id=files", f.token).Code).To(Equal(400))
-	Expect(os.WriteFile(filepath.Join(root, "one.txt"), []byte("current B"), 0600)).To(Succeed())
+	Expect(files.fs.WriteFile(path.Join(root, "one.txt"), []byte("current B"), 0600)).To(Succeed())
 	key, _ = service.NewID()
 	pin := f.post("/api/v1/projects/"+project+"/source-captures", f.token, key, `{"source_mode":"pinned","source_intent":"historical","selections":[{"source_id":"files","paths":[{"path":"one.txt","read_id":"`+read.ID+`"}]}]}`)
 	Expect(pin.Code).To(Equal(201), pin.Body.String())
@@ -383,12 +431,14 @@ var _ = It("T4R1F5PAGE retained chooser keyset pages are complete and source/per
 	h, e := f.store.Health(ctx)
 	Expect(e).NotTo(HaveOccurred())
 	project := h.Library.UnfiledProjectID
-	root := GinkgoT().TempDir()
-	f.core.Files = sourcefiles.Files{}
+	files := newMemSourceFiles()
+	root := "/mem/source-t4r1f5page"
+	Expect(files.fs.MkdirAll(root, 0o700)).To(Succeed())
+	f.core.Files = files
 	paths := []appsource.CapturePath{}
 	for i := 0; i < 65; i++ {
 		name := fmt.Sprintf("file-%02d", i)
-		Expect(os.WriteFile(filepath.Join(root, name), []byte(name), 0600)).To(Succeed())
+		Expect(files.fs.WriteFile(path.Join(root, name), []byte(name), 0600)).To(Succeed())
 		paths = append(paths, appsource.CapturePath{Path: name})
 	}
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {

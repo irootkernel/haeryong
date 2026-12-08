@@ -2,30 +2,52 @@ package gitreader_test
 
 import (
 	"context"
-	"os"
-	"os/exec"
-	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	"haeryong.local/haeryong/internal/adapters/gitreader"
+	"haeryong.local/haeryong/internal/testutil/fakeexec"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
 
-var _ = Describe("changed path listing", Label("integration"), func() {
+var _ = Describe("changed path listing", Label("unit"), func() {
 	// W3b L10: the listing is NUL-separated, so names with non-ASCII bytes,
 	// spaces or quotes are never C-quoted and compare byte for byte with a
 	// cited path.
 	It("reports changed paths exactly, without C-quoting", func() {
-		if _, err := exec.LookPath("git"); err != nil {
-			Skip("git binary unavailable")
-		}
-		r := newRepo()
-		base := r.commit(map[string]string{"plain.txt": "one\n"})
-		tip := r.commit(map[string]string{"문서 a.txt": "two\n", "quote\"d.txt": "three\n", "dir/tab\tname.txt": "four\n"})
-		paths, err := gitreader.New().ChangedPaths(context.Background(), r.dir, base, tip, nil)
+		fsys := memfs.New()
+		repoDir := newMemRepo(fsys, "/repo")
+		base := "1111111111111111111111111111111111111111"
+		tip := "2222222222222222222222222222222222222222"
+		blobA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		blobB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+		runner := fakeexec.NewFakeRunner()
+		runner.On(func(spec fakeexec.CommandSpec) bool {
+			return len(spec.Args) > 0 && spec.Args[0] == "diff-tree"
+		}, func(_ context.Context, spec fakeexec.CommandSpec) (fakeexec.CommandResult, error) {
+			Expect(spec.Args).To(ContainElement("-z"))
+			// Check whether cited paths were passed after "--".
+			for i, a := range spec.Args {
+				if a == "--" && i+1 < len(spec.Args) && spec.Args[i+1] == "문서 a.txt" {
+					return fakeexec.CommandResult{
+						Stdout: []byte(":000000 100644 0000000000000000000000000000000000000000 " + blobB + " A\x00문서 a.txt\x00"),
+					}, nil
+				}
+			}
+			out := ":000000 100644 0000000000000000000000000000000000000000 " + blobA + " A\x00문서 a.txt\x00" +
+				":000000 100644 0000000000000000000000000000000000000000 " + blobA + " A\x00quote\"d.txt\x00" +
+				":000000 100644 0000000000000000000000000000000000000000 " + blobB + " A\x00dir/tab\tname.txt\x00"
+			return fakeexec.CommandResult{Stdout: []byte(out)}, nil
+		})
+
+		reader := &gitreader.Reader{Binary: "git", FS: fsys, Runner: fakeGitRunner{inner: runner}}
+		paths, err := reader.ChangedPaths(context.Background(), repoDir, base, tip, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(ConsistOf("문서 a.txt", "quote\"d.txt", "dir/tab\tname.txt"))
-		cited, err := gitreader.New().ChangedPaths(context.Background(), r.dir, base, tip, []string{"문서 a.txt"})
+
+		cited, err := reader.ChangedPaths(context.Background(), repoDir, base, tip, []string{"문서 a.txt"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(cited).To(Equal([]string{"문서 a.txt"}))
 	})
@@ -33,21 +55,36 @@ var _ = Describe("changed path listing", Label("integration"), func() {
 	// W3d (plan r4 §7.6): a mode-only change keeps the blob, so it is no byte
 	// difference.
 	It("ignores a mode-only change", func() {
-		if _, err := exec.LookPath("git"); err != nil {
-			Skip("git binary unavailable")
-		}
-		r := newRepo()
-		base := r.commit(map[string]string{"run.sh": "echo\n"})
-		Expect(os.Chmod(filepath.Join(r.dir, "run.sh"), 0o755)).To(Succeed())
-		git(r.dir, "add", "-A")
-		git(r.dir, "commit", "-m", "mode only")
-		tip := git(r.dir, "rev-parse", "HEAD")
-		Expect(tip).NotTo(Equal(base))
-		paths, err := gitreader.New().ChangedPaths(context.Background(), r.dir, base, tip, nil)
+		fsys := memfs.New()
+		repoDir := newMemRepo(fsys, "/repo")
+		base := "1111111111111111111111111111111111111111"
+		tip := "2222222222222222222222222222222222222222"
+		changed := "3333333333333333333333333333333333333333"
+		sameBlob := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		newBlob := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+		runner := fakeexec.NewFakeRunner()
+		runner.On(func(spec fakeexec.CommandSpec) bool {
+			return len(spec.Args) >= 7 && spec.Args[0] == "diff-tree" && spec.Args[5] == base && spec.Args[6] == tip
+		}, func(_ context.Context, _ fakeexec.CommandSpec) (fakeexec.CommandResult, error) {
+			return fakeexec.CommandResult{
+				Stdout: []byte(":100644 100755 " + sameBlob + " " + sameBlob + " M\x00run.sh\x00"),
+			}, nil
+		})
+		runner.On(func(spec fakeexec.CommandSpec) bool {
+			return len(spec.Args) >= 7 && spec.Args[0] == "diff-tree" && spec.Args[5] == tip && spec.Args[6] == changed
+		}, func(_ context.Context, _ fakeexec.CommandSpec) (fakeexec.CommandResult, error) {
+			return fakeexec.CommandResult{
+				Stdout: []byte(":100755 100755 " + sameBlob + " " + newBlob + " M\x00run.sh\x00"),
+			}, nil
+		})
+
+		reader := &gitreader.Reader{Binary: "git", FS: fsys, Runner: fakeGitRunner{inner: runner}}
+		paths, err := reader.ChangedPaths(context.Background(), repoDir, base, tip, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(BeEmpty())
-		changed := r.commit(map[string]string{"run.sh": "echo changed\n"})
-		paths, err = gitreader.New().ChangedPaths(context.Background(), r.dir, tip, changed, nil)
+
+		paths, err = reader.ChangedPaths(context.Background(), repoDir, tip, changed, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(paths).To(Equal([]string{"run.sh"}), "a content change still counts")
 	})

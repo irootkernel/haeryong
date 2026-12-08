@@ -4,12 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	client "haeryong.local/haeryong/internal/adapters/client"
-	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"net/url"
 	"strconv"
 )
 
-func lifecycleCLI(ctx context.Context, api *client.Client, state *clientstate.Store, opt options, emit func(any) error) error {
+func lifecycleCLI(ctx context.Context, api *client.Client, state callerState, opt options, emit func(any) error) error {
 	args := opt.command
 	if len(args) < 2 {
 		return invalid("use lifecycle plan|show|commit or trash list")

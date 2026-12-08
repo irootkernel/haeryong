@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"os"
 	"strings"
 
 	"haeryong.local/haeryong/internal/domain"
@@ -29,7 +28,7 @@ func (d *Driver) prepareMaintenance(a domain.ProviderAttempt, inv *domain.Provid
 	if e != nil {
 		return false, e
 	}
-	if e = os.Mkdir(cwd, 0700); e != nil {
+	if e = d.fsys().Mkdir(cwd, 0700); e != nil {
 		return false, e
 	}
 	inv.CWD = cwd

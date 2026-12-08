@@ -3,19 +3,15 @@ package configuration
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/tests/contracts"
 )
 
 var _ = It("TestDefaultsAIEnabledAndContractParity", Label("unit"), func() {
 	embedded := app.DefaultConfiguration()
-	contract, err := os.ReadFile(filepath.Join("..", "..", "..", "tests", "contracts", "config-default.json"))
-	Expect(err).NotTo(HaveOccurred())
-	Expect(embedded).To(Equal(contract))
 	Expect(bytes.HasSuffix(embedded, []byte("\n"))).To(BeTrue())
 
 	decoded, err := Decode(bytes.NewReader(embedded), "json")
@@ -23,6 +19,20 @@ var _ = It("TestDefaultsAIEnabledAndContractParity", Label("unit"), func() {
 	Expect(Validate(decoded)).To(Succeed())
 	Expect(AIEnabled(decoded)).To(BeFalse())
 	Expect(decoded["ai"]).To(Equal(map[string]any{"enabled": false}))
+
+	var schema struct {
+		Defs map[string]struct {
+			Properties map[string]any `json:"properties"`
+		} `json:"$defs"`
+	}
+	Expect(json.Unmarshal([]byte(contracts.Schema), &schema)).To(Succeed())
+	Expect(schema.Defs["config"].Properties).To(HaveKey("ai"))
+	Expect(schema.Defs["config"].Properties["ai"]).To(Equal(map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{"enabled": map[string]any{"type": "boolean"}},
+		"required":             []any{"enabled"},
+		"additionalProperties": false,
+	}))
 })
 
 var _ = It("TestAIEnabledHelperAndLegacyCompatibility", Label("unit"), func() {

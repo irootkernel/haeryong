@@ -16,7 +16,6 @@ import (
 	"syscall"
 	"time"
 
-	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 )
@@ -54,7 +53,7 @@ func manageOSService(ctx context.Context, command string, opt options, provider 
 	if os.Getuid() == 0 || os.Geteuid() != os.Getuid() {
 		return commandError{3, errors.New("launchd management requires the regular account owner")}
 	}
-	p, err := service.Load(opt.selection)
+	p, err := loadProfileCtx(ctx, opt.selection)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			if command == "service install" {
@@ -76,7 +75,7 @@ func manageOSService(ctx context.Context, command string, opt options, provider 
 		return err
 	}
 	defer lock.Close()
-	current, err := service.Load(opt.selection)
+	current, err := loadProfileCtx(ctx, opt.selection)
 	if err != nil || current != p {
 		return commandError{4, errors.New("profile changed while acquiring service management ownership")}
 	}
@@ -94,10 +93,10 @@ func selectedLaunchdProfile(profile service.Profile) (launchdProfile, error) {
 	return launchdProfile{profile, "gui/" + strconv.Itoa(os.Getuid()), label, path, launchctl}, nil
 }
 
-func (job launchdProfile) inspectDirectories() error {
+func (job launchdProfile) inspectDirectories(ctx context.Context) error {
 	dir := filepath.Dir(job.path)
 	for _, path := range []string{filepath.Dir(dir), dir} {
-		if err := inspectLaunchAgentsDirectory(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := inspectLaunchAgentsDirectory(ctx, path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
@@ -107,7 +106,7 @@ func (job launchdProfile) inspectDirectories() error {
 func (job launchdProfile) apply(ctx context.Context, command string, opt options, provider string, emit func(any) error) error {
 	dir := filepath.Dir(job.path)
 	// A symlink or writable parent must not redirect a no-login install.
-	if err := job.inspectDirectories(); err != nil {
+	if err := job.inspectDirectories(ctx); err != nil {
 		return err
 	}
 	installed, err := job.read(ctx)
@@ -129,11 +128,12 @@ func (job launchdProfile) apply(ctx context.Context, command string, opt options
 	}
 	switch command {
 	case "service install":
+		fsys := fsFor(ctx)
 		for _, path := range []string{filepath.Dir(dir), dir} {
-			if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+			if err := fsys.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 				return err
 			}
-			if err := inspectLaunchAgentsDirectory(path); err != nil {
+			if err := inspectLaunchAgentsDirectory(ctx, path); err != nil {
 				return err
 			}
 		}
@@ -180,27 +180,31 @@ func openLaunchdLock(p service.Profile) (*os.File, error) {
 	return f, nil
 }
 
-func privateLaunchdFile(f *os.File) error {
+func privateLaunchdFile(f cmdFile) error {
+	return privateLaunchdFileWithFS(osCmdFS{}, f)
+}
+
+func privateLaunchdFileWithFS(fsys cmdFS, f cmdFile) error {
 	info, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	stat := info.Sys().(*syscall.Stat_t)
-	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || stat.Uid != uint32(os.Getuid()) || stat.Nlink != 1 {
+	if !info.Mode().IsRegular() || info.Mode().Perm() != 0600 {
 		return commandError{3, errors.New("launchd state must be a private user-owned regular file")}
 	}
-	return nil
+	return fsys.CheckPrivateFileOwner(info)
 }
 
-func inspectLaunchAgentsDirectory(path string) error {
-	info, err := os.Lstat(path)
+func inspectLaunchAgentsDirectory(ctx context.Context, path string) error {
+	fsys := fsFor(ctx)
+	info, err := fsys.Lstat(path)
 	if err != nil {
 		return err
 	}
-	if !info.IsDir() || info.Mode().Perm()&022 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Getuid()) {
+	if !info.IsDir() || info.Mode().Perm()&022 != 0 {
 		return commandError{3, errors.New("LaunchAgent directories must be real, user-owned directories without group/world write access")}
 	}
-	return nil
+	return fsys.CheckOwnedDir(info)
 }
 
 func (job launchdProfile) baseArguments() []string {
@@ -236,14 +240,14 @@ func validateManagedDaemon(ctx context.Context, opt options, profile service.Pro
 	if err != nil {
 		return err
 	}
-	if err := job.inspectDirectories(); err != nil {
+	if err := job.inspectDirectories(ctx); err != nil {
 		return err
 	}
 	installed, err := job.read(ctx)
 	if err != nil {
 		return err
 	}
-	path, err := launchdExecutable()
+	path, err := launchdExecutableCtx(ctx)
 	if err != nil {
 		return err
 	}
@@ -254,7 +258,7 @@ func validateManagedDaemon(ctx context.Context, opt options, profile service.Pro
 }
 
 func (job launchdProfile) read(ctx context.Context) (*launchAgent, error) {
-	f, err := os.OpenFile(job.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := fsFor(ctx).OpenFile(job.path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -265,7 +269,7 @@ func (job launchdProfile) read(ctx context.Context) (*launchAgent, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if err := privateLaunchdFile(f); err != nil {
+	if err := privateLaunchdFileWithFS(fsFor(ctx), f); err != nil {
 		return nil, err
 	}
 	info, err := f.Stat()
@@ -275,20 +279,18 @@ func (job launchdProfile) read(ctx context.Context) (*launchAgent, error) {
 	if info.Size() == 0 {
 		return nil, invalidLaunchAgent()
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
-	cmd.Env = append(contextrefs.WithoutEnv(os.Environ()), "LC_ALL=C")
-	cmd.Stdin = f
-	data, err := cmd.Output()
-	if err != nil {
-		var exit *exec.ExitError
-		if errors.As(err, &exit) && exit.ExitCode() == 1 {
-			diagnostic := strings.TrimSpace(string(exit.Stderr))
+	env := append(contextrefs.WithoutEnv(os.Environ()), "LC_ALL=C")
+	res := runCommandCtx(ctx, "", env, f, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
+	if res.Err != nil {
+		if res.ExitCode == 1 {
+			diagnostic := strings.TrimSpace(string(res.Stderr))
 			if strings.HasPrefix(diagnostic, "<stdin>: Property List error: ") || diagnostic == "<stdin>: Invalid object in plist for JSON format" {
 				return nil, invalidLaunchAgent()
 			}
 		}
-		return nil, fmt.Errorf("cannot decode the installed LaunchAgent: %w", err)
+		return nil, fmt.Errorf("cannot decode the installed LaunchAgent: %w", res.Err)
 	}
+	data := res.Stdout
 	var a launchAgent
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
@@ -415,6 +417,13 @@ func (job launchdProfile) status(ctx context.Context, installed *launchAgent) (l
 	return observed, nil
 }
 
+func launchdExecutableCtx(ctx context.Context) (string, error) {
+	if env := envFrom(ctx); env != nil && env.Executable != nil {
+		return env.Executable()
+	}
+	return launchdExecutable()
+}
+
 func launchdExecutable() (string, error) {
 	path, err := os.Executable()
 	if err != nil {
@@ -424,7 +433,7 @@ func launchdExecutable() (string, error) {
 }
 
 func (job launchdProfile) install(ctx context.Context, installed *launchAgent, state launchJob, opt options, provider string) error {
-	path, err := launchdExecutable()
+	path, err := launchdExecutableCtx(ctx)
 	if err != nil {
 		return err
 	}
@@ -473,36 +482,27 @@ func writeLaunchAgent(ctx context.Context, path string, agent launchAgent) error
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "-")
-	cmd.Env = contextrefs.WithoutEnv(cmd.Environ())
-	cmd.Stdin = bytes.NewReader(data)
-	xml, err := cmd.Output()
-	if err != nil {
-		return fmt.Errorf("encode LaunchAgent: %w", err)
+	env := contextrefs.WithoutEnv(os.Environ())
+	res := runCommandCtx(ctx, "", env, bytes.NewReader(data), "/usr/bin/plutil", "-convert", "xml1", "-o", "-", "-")
+	if res.Err != nil {
+		return fmt.Errorf("encode LaunchAgent: %w", res.Err)
 	}
+	xml := res.Stdout
+	fsys := fsFor(ctx)
 	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".haeryong-launch-agent-*")
+	f, err := fsys.CreateTemp(dir, ".haeryong-launch-agent-*")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer fsys.Remove(f.Name())
 	_, writeErr := f.Write(xml)
 	if err := errors.Join(writeErr, f.Sync(), f.Close()); err != nil {
 		return err
 	}
-	if err := os.Rename(f.Name(), path); err != nil {
+	if err := fsys.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	return syncLaunchAgentsDirectory(dir)
-}
-
-func syncLaunchAgentsDirectory(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
+	return fsys.SyncDir(dir)
 }
 
 func (job launchdProfile) start(ctx context.Context, installed *launchAgent, state launchJob, emit func(any) error) error {
@@ -511,7 +511,7 @@ func (job launchdProfile) start(ctx context.Context, installed *launchAgent, sta
 	if !state.startPending() {
 		// A writer launched in the foreground must not be adopted as a
 		// launchd service or stopped to make room for this command.
-		lock, err := service.OpenWriter(service.Selection{Profile: job.profile.Name, DataDir: job.profile.DataDir})
+		lock, err := openWriterCtx(ctx, service.Selection{Profile: job.profile.Name, DataDir: job.profile.DataDir})
 		if err != nil {
 			return err
 		}
@@ -560,11 +560,11 @@ func (job launchdProfile) start(ctx context.Context, installed *launchAgent, sta
 func (job launchdProfile) startIdentity(ctx context.Context, installed *launchAgent, pid int) (service.Identity, error) {
 	// An abrupt exit can leave discovery in place until the new process
 	// publishes. Only a live authenticated publication can establish a conflict.
-	id, err := service.ReadDiscovery(job.profile)
+	id, err := readDiscoveryCtx(ctx, job.profile)
 	if err != nil {
 		return service.Identity{}, nil
 	}
-	actual, err := localcontrol.Verify(ctx, job.profile, id)
+	actual, err := verifyLocalCtx(ctx, job.profile, id)
 	if err != nil {
 		return service.Identity{}, nil
 	}
@@ -572,13 +572,13 @@ func (job launchdProfile) startIdentity(ctx context.Context, installed *launchAg
 	if err != nil || confirmed.pid != pid {
 		return service.Identity{}, err
 	}
-	bound, err := service.ReadDiscoveryForProcess(job.profile, pid)
+	bound, err := readDiscoveryProcCtx(ctx, job.profile, pid)
 	if err == nil && bound == actual {
 		return actual, nil
 	}
 	if errors.Is(err, service.ErrDiscoveryProcessMismatch) {
 		// Recheck the publication in case it changed during verification.
-		if current, err := service.ReadDiscovery(job.profile); err == nil && current == actual {
+		if current, err := readDiscoveryCtx(ctx, job.profile); err == nil && current == actual {
 			return service.Identity{}, commandError{3, service.ErrDiscoveryProcessMismatch}
 		}
 	}
@@ -629,7 +629,7 @@ func (job launchdProfile) bootout(ctx context.Context, agent *launchAgent, drain
 
 func (job launchdProfile) uninstall(ctx context.Context, installed *launchAgent, state launchJob) error {
 	if state.pid != 0 {
-		id, err := service.ReadDiscoveryForProcess(job.profile, state.pid)
+		id, err := readDiscoveryProcCtx(ctx, job.profile, state.pid)
 		if err != nil {
 			return commandError{3, fmt.Errorf("cannot authenticate service for graceful uninstall: %w", err)}
 		}
@@ -642,8 +642,9 @@ func (job launchdProfile) uninstall(ctx context.Context, installed *launchAgent,
 			return err
 		}
 	}
-	if err := os.Remove(job.path); err != nil {
+	fsys := fsFor(ctx)
+	if err := fsys.Remove(job.path); err != nil {
 		return err
 	}
-	return syncLaunchAgentsDirectory(filepath.Dir(job.path))
+	return fsys.SyncDir(filepath.Dir(job.path))
 }

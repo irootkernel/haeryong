@@ -101,24 +101,29 @@ type ProcessRunner interface {
 }
 
 type transport struct {
-	cmd           *exec.Cmd
-	proc          Process
-	in            io.WriteCloser
-	out           io.ReadCloser
-	writes        sync.Mutex
-	mu            sync.Mutex
-	pending       map[string]chan envelope
-	next          atomic.Uint64
-	done          chan struct{}
-	turns         chan completed
-	closeOnce     sync.Once
-	closeErr      error
-	waitDone      chan struct{}
-	cleanupReason string
-	signal        func(int, syscall.Signal) error
-	groupStopped  func(int) (bool, error)
-	owned         ownedNativeProcess
-	setupErrors   *setupErrorClassifier
+	cmd            *exec.Cmd
+	proc           Process
+	in             io.WriteCloser
+	out            io.ReadCloser
+	writes         sync.Mutex
+	mu             sync.Mutex
+	pending        map[string]chan envelope
+	next           atomic.Uint64
+	done           chan struct{}
+	turns          chan completed
+	closeOnce      sync.Once
+	closeErr       error
+	waitDone       chan struct{}
+	cleanupReason  string
+	signal         func(int, syscall.Signal) error
+	groupStopped   func(int) (bool, error)
+	owned          ownedNativeProcess
+	setupErrors    *setupErrorClassifier
+	closeTermGrace time.Duration
+	closeGroupWait time.Duration
+	closeProcWait  time.Duration
+	closeReadWait  time.Duration
+	closePollTick  time.Duration
 }
 
 type ownedNativeProcess struct {
@@ -419,17 +424,37 @@ func (t *transport) close() error {
 		if groupCheck == nil {
 			groupCheck = ownedGroupStopped
 		}
+		termGrace := t.closeTermGrace
+		if termGrace <= 0 {
+			termGrace = 200 * time.Millisecond
+		}
+		groupWait := t.closeGroupWait
+		if groupWait <= 0 {
+			groupWait = 2 * time.Second
+		}
+		procWait := t.closeProcWait
+		if procWait <= 0 {
+			procWait = 3 * time.Second
+		}
+		readWait := t.closeReadWait
+		if readWait <= 0 {
+			readWait = time.Second
+		}
+		pollTick := t.closePollTick
+		if pollTick <= 0 {
+			pollTick = 20 * time.Millisecond
+		}
 		// Keep the leader unreaped until all signals and group checks finish.
 		// This prevents group-ID reuse from redirecting a later cleanup signal.
 		term := t.signal(-pid, syscall.SIGTERM)
 		select {
 		case <-t.done:
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(termGrace):
 		}
 		kill := t.signal(-pid, syscall.SIGKILL)
 		_ = t.out.Close()
 		groupStopped := false
-		deadline := time.Now().Add(2 * time.Second)
+		deadline := time.Now().Add(groupWait)
 		for {
 			stopped, e := groupCheck(pid)
 			if e != nil {
@@ -444,7 +469,7 @@ func (t *transport) close() error {
 				t.cleanupReason = "owned_group_still_running"
 				break
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(pollTick)
 		}
 		waited := make(chan error, 1)
 		t.waitDone = make(chan struct{})
@@ -469,14 +494,14 @@ func (t *transport) close() error {
 			if !leaderStopped {
 				t.cleanupReason = "process_wait_failed"
 			}
-		case <-time.After(3 * time.Second):
+		case <-time.After(procWait):
 			t.cleanupReason = "process_wait_unknown"
 		}
 		readersStopped := false
 		select {
 		case <-t.done:
 			readersStopped = true
-		case <-time.After(time.Second):
+		case <-time.After(readWait):
 			t.cleanupReason = "reader_wait_unknown"
 		}
 		if !groupStopped || !leaderStopped || !readersStopped {

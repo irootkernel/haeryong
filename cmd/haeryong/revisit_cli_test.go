@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 
@@ -21,12 +20,13 @@ var _ = It("Revisit CLI retains the original automatic key and condition after a
 	var mu sync.Mutex
 	var key string
 	writes, lookups := 0, 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	w := newMemWorld()
+	origin := w.RegisterHandler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		defer GinkgoRecover()
 		mu.Lock()
 		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		data := func(v any) { json.NewEncoder(w).Encode(map[string]any{"data": v}) }
+		rw.Header().Set("Content-Type", "application/json")
+		data := func(v any) { _ = json.NewEncoder(rw).Encode(map[string]any{"data": v}) }
 		switch {
 		case r.URL.Path == "/api/v1/session":
 			data(domain.Session{LibraryID: "revisit-library", PrincipalID: "owner", Scope: domain.CredentialScope{Kind: "owner"}})
@@ -36,33 +36,32 @@ var _ = It("Revisit CLI retains the original automatic key and condition after a
 			writes++
 			key = r.Header.Get("Idempotency-Key")
 			Expect(r.Header.Get("If-Match")).To(Equal(`"original"`))
-			w.WriteHeader(503)
-			json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "SERVICE_RECOVERING"}})
+			rw.WriteHeader(503)
+			_ = json.NewEncoder(rw).Encode(map[string]any{"error": map[string]any{"code": "SERVICE_RECOVERING"}})
 		case strings.HasPrefix(r.URL.Path, "/api/v1/operations/"):
 			lookups++
 			Expect(strings.TrimPrefix(r.URL.Path, "/api/v1/operations/")).To(Equal(key))
 			data(map[string]any{"operation_id": key, "state": "completed", "original_status": 200, "result_metadata": map[string]any{"document_id": document, "exists": true, "value": map[string]bool{"flag": true}, "revision": 1, "etag": `"saved"`, "page_position_url": nil}})
 		default:
-			w.WriteHeader(404)
+			rw.WriteHeader(404)
 		}
 	}))
-	DeferCleanup(server.Close)
 	token, err := sec.Secret()
 	Expect(err).NotTo(HaveOccurred())
-	root, flags := callerProfile(GinkgoT(), service.Selection{Profile: "revisit-recovery"}, domain.Session{LibraryID: "revisit-library"}, token, server.URL)
+	root, flags := w.CallerProfile(service.Selection{Profile: "revisit-recovery"}, domain.Session{LibraryID: "revisit-library"}, token, origin)
 	args := append([]string{"revisit", "set", "--document", document, "--flag", "true", "--if-match", `"original"`}, flags...)
-	first := failedOperation(GinkgoT(), cli(GinkgoT(), 5, args...))
-	Expect(pendingOperations(GinkgoT(), root)).To(Equal([]string{first}))
-	journal := readCallerJournal(GinkgoT(), root, first)
+	first := failedOperation(GinkgoT(), wCLI(w, 5, args...))
+	Expect(w.PendingOperations(root)).To(Equal([]string{first}))
+	journal := w.ReadJournal(root, first)
 	Expect(string(journal.FinalBody)).To(Equal(`{"flag":true}`))
 	Expect(journal.Preconditions).To(Equal(map[string]string{"If-Match": `"original"`}))
-	second := failedOperation(GinkgoT(), cli(GinkgoT(), 0, args...))
+	second := failedOperation(GinkgoT(), wCLI(w, 0, args...))
 	Expect(second).To(Equal(first))
 	mu.Lock()
 	Expect(writes).To(Equal(1))
 	Expect(lookups).To(Equal(1))
 	mu.Unlock()
-	Expect(pendingOperations(GinkgoT(), root)).To(BeEmpty())
+	Expect(w.PendingOperations(root)).To(BeEmpty())
 })
 
 var _ = It("T-016-04 Revisit CLI show, set, and documents?revisit=true filter roundtrip absent, true, and false states with exact preconditions", Label("integration"), func() {
@@ -89,13 +88,13 @@ var _ = It("T-016-04 Revisit CLI show, set, and documents?revisit=true filter ro
 		}
 		return tx.PublishVersion(version, 1)
 	})).To(Succeed())
-	_, flags := callerProfile(GinkgoT(), f.sel, f.session, f.token, f.base)
+	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
 
 	listRevisitTrue := func() []string {
 		req, e := http.NewRequest(http.MethodGet, f.base+"/api/v1/documents?revisit=true", nil)
 		Expect(e).NotTo(HaveOccurred())
 		req.Header.Set("Authorization", "Bearer "+f.token)
-		resp, e := http.DefaultClient.Do(req)
+		resp, e := f.w.HTTPClient(f.base).Do(req)
 		Expect(e).NotTo(HaveOccurred())
 		defer resp.Body.Close()
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
@@ -114,7 +113,7 @@ var _ = It("T-016-04 Revisit CLI show, set, and documents?revisit=true filter ro
 		return ids
 	}
 
-	showOut := cli(GinkgoT(), 0, append([]string{"revisit", "show", "--document", document}, flags...)...)
+	showOut := wCLI(f.w, 0, append([]string{"revisit", "show", "--document", document}, flags...)...)
 	var shown struct {
 		Data struct {
 			Exists   bool   `json:"exists"`
@@ -131,7 +130,7 @@ var _ = It("T-016-04 Revisit CLI show, set, and documents?revisit=true filter ro
 	Expect(shown.Data.Revision).To(BeNil())
 	Expect(listRevisitTrue()).To(BeEmpty())
 
-	setTrueOut := cli(GinkgoT(), 0, append([]string{"revisit", "set", "--document", document, "--flag", "true", "--if-none-match", "*"}, flags...)...)
+	setTrueOut := wCLI(f.w, 0, append([]string{"revisit", "set", "--document", document, "--flag", "true", "--if-none-match", "*"}, flags...)...)
 	var setRes struct {
 		Data struct {
 			Result struct {
@@ -150,7 +149,7 @@ var _ = It("T-016-04 Revisit CLI show, set, and documents?revisit=true filter ro
 	Expect(setRes.Data.Result.ETag).NotTo(BeEmpty())
 	Expect(listRevisitTrue()).To(Equal([]string{document}))
 
-	showAfterTrue := cli(GinkgoT(), 0, append([]string{"revisit", "show", "--document", document}, flags...)...)
+	showAfterTrue := wCLI(f.w, 0, append([]string{"revisit", "show", "--document", document}, flags...)...)
 	shown = struct {
 		Data struct {
 			Exists   bool   `json:"exists"`
@@ -166,8 +165,8 @@ var _ = It("T-016-04 Revisit CLI show, set, and documents?revisit=true filter ro
 	Expect(shown.Data.Value.Flag).To(BeTrue())
 	Expect(shown.Data.Revision).To(HaveValue(Equal(int64(1))))
 
-	cli(GinkgoT(), 0, append([]string{"revisit", "set", "--document", document, "--flag", "false", "--if-match", setRes.Data.Result.ETag}, flags...)...)
-	showAfterFalse := cli(GinkgoT(), 0, append([]string{"revisit", "show", "--document", document}, flags...)...)
+	wCLI(f.w, 0, append([]string{"revisit", "set", "--document", document, "--flag", "false", "--if-match", setRes.Data.Result.ETag}, flags...)...)
+	showAfterFalse := wCLI(f.w, 0, append([]string{"revisit", "show", "--document", document}, flags...)...)
 	Expect(json.Unmarshal(showAfterFalse, &shown)).To(Succeed())
 	Expect(shown.Data.Exists).To(BeTrue())
 	Expect(shown.Data.Value.Flag).To(BeFalse())

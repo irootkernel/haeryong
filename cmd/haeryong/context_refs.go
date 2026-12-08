@@ -53,12 +53,12 @@ func requestFileRefs(ctx context.Context, file contextrefs.Refs) (contextrefs.Re
 
 type requestFileLaunch struct {
 	api      *client.Client
-	state    *clientstate.Store
+	state    callerState
 	identity transfer.Identity
 	key      string
 }
 
-func prepareRequestFileLaunch(ctx context.Context, opt options, intent clientstate.CommandIntent, validate func(*clientstate.Store, transfer.Identity) error) (requestFileLaunch, error) {
+func prepareRequestFileLaunch(ctx context.Context, opt options, intent clientstate.CommandIntent, validate func(callerState, transfer.Identity) error) (requestFileLaunch, error) {
 	var launch requestFileLaunch
 	root, err := clientDirectory(opt)
 	if err != nil {
@@ -68,11 +68,11 @@ func prepareRequestFileLaunch(ctx context.Context, opt options, intent clientsta
 	if launch.key != "" && !operationID.MatchString(launch.key) {
 		return launch, invalid("canonical operation ID required")
 	}
-	launch.state, err = clientstate.OpenReadOnly(root)
+	launch.state, err = openCallerState(ctx, root, true)
 	if err != nil {
 		return launch, err
 	}
-	launch.api, err = credentialClient(opt, root)
+	launch.api, err = credentialClientCtx(ctx, opt, root)
 	if err != nil {
 		return launch, err
 	}
@@ -90,7 +90,7 @@ func prepareRequestFileLaunch(ctx context.Context, opt options, intent clientsta
 	// before the first caller-state write, including lock or pending ID files.
 	if launch.key != "" {
 		if _, err = launch.state.Load(launch.key); err == nil {
-			launch.state, err = clientstate.New(root)
+			launch.state, err = openCallerState(ctx, root, false)
 			return launch, err
 		}
 		if !errors.Is(err, domain.ErrNotFound) {
@@ -100,7 +100,7 @@ func prepareRequestFileLaunch(ctx context.Context, opt options, intent clientsta
 	if err = validate(launch.state, launch.identity); err != nil {
 		return launch, err
 	}
-	launch.state, err = clientstate.New(root)
+	launch.state, err = openCallerState(ctx, root, false)
 	if err != nil {
 		return launch, err
 	}
@@ -178,7 +178,7 @@ func prepareContextBody(ctx context.Context, api contextCapabilityClient, body [
 	return raw, ambientOnly, err
 }
 
-func dispatchContextMutation(ctx context.Context, api *client.Client, state *clientstate.Store, j transfer.Journal) (domain.Response, string, error) {
+func dispatchContextMutation(ctx context.Context, api *client.Client, state callerState, j transfer.Journal) (domain.Response, string, error) {
 	return mutationDispatch(ctx, api, state, j.OperationID, j.Method, j.Target, json.RawMessage(j.FinalBody), j.Preconditions, func(id string, raw []byte) (domain.Response, error) {
 		body, err := gateContextBody(ctx, api, raw, j.ContextRefsAmbientOnly)
 		if err != nil {

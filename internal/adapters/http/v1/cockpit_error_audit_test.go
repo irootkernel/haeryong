@@ -17,6 +17,7 @@ import (
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/tests/contracts"
 )
 
 // assertCockpitError compares the native envelope with the published row.
@@ -35,8 +36,7 @@ func assertCockpitError(status int, body []byte, code string, branch ...struct {
 	Expect(native.Error.Code).To(Equal(code))
 	Expect(native.Error.Retryable).NotTo(BeNil())
 
-	raw, err := os.ReadFile("../../../../tests/contracts/operation-manifest.json")
-	Expect(err).NotTo(HaveOccurred())
+	raw := []byte(contracts.OperationManifest)
 	var manifest struct {
 		Errors []struct {
 			Code      string

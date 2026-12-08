@@ -6,36 +6,34 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
+	"path"
 	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-// Counters surround the actual source/object adapters. Metadata requests must
+// Counters surround the in-memory source/object adapters. Metadata requests must
 // not cross these ports, including when the approved checkout is gone.
 type r1HTTPFiles struct {
-	sourcefiles.Files
+	*memSourceFiles
 	opens, locations atomic.Int64
 }
 
-func (r *r1HTTPFiles) Open(ctx context.Context, root, path string) (io.ReadCloser, error) {
+func (r *r1HTTPFiles) Open(ctx context.Context, root, p string) (io.ReadCloser, error) {
 	r.opens.Add(1)
-	return r.Files.Open(ctx, root, path)
+	return r.memSourceFiles.Open(ctx, root, p)
 }
 
-func (r *r1HTTPFiles) CheckLocation(ctx context.Context, root, path string) error {
+func (r *r1HTTPFiles) CheckLocation(ctx context.Context, root, p string) error {
 	r.locations.Add(1)
-	return r.Files.CheckLocation(ctx, root, path)
+	return r.memSourceFiles.CheckLocation(ctx, root, p)
 }
 
 type r1HTTPGit struct {
@@ -96,8 +94,9 @@ var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained refe
 	health, e := f.store.Health(ctx)
 	Expect(e).NotTo(HaveOccurred())
 	project := health.Library.UnfiledProjectID
-	root := GinkgoT().TempDir()
-	files := &r1HTTPFiles{}
+	root := "/mem/source-r1http2"
+	files := &r1HTTPFiles{memSourceFiles: newMemSourceFiles()}
+	Expect(files.fs.MkdirAll(root, 0o700)).To(Succeed())
 	git := &r1HTTPGit{Reader: f.core.Reader}
 	objects := &r1HTTPBytes{CaptureBytes: f.store}
 	f.core.Files, f.core.Reader, f.core.Bytes = files, git, objects
@@ -126,15 +125,27 @@ var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained refe
 			return tx.SetConfiguration(cfg, cfg.Revision)
 		})).To(Succeed())
 	}
-	// An actual loopback HTTP server supplies real HEAD semantics (the network
-	// response has no body), while reusing the authenticated production handler.
-	server := httptest.NewServer(f.handler)
-	DeferCleanup(server.Close)
-	get := func(method, path string) (int, []byte, http.Header) {
-		request, err := http.NewRequest(method, server.URL+path, nil)
+	// An in-memory PipeListener + http.Server supplies real net/http HEAD
+	// semantics (no response body) with zero OS sockets.
+	const baseURL = "http://127.0.0.1:9270"
+	ln := memnet.NewPipeListenerWithAddr("tcp", "127.0.0.1:9270")
+	srv := &http.Server{Handler: f.handler}
+	serveDone := make(chan struct{})
+	go func() {
+		defer close(serveDone)
+		_ = srv.Serve(ln)
+	}()
+	DeferCleanup(func() {
+		_ = srv.Close()
+		_ = ln.Close()
+		<-serveDone
+	})
+	client := ln.HTTPClient()
+	get := func(method, reqPath string) (int, []byte, http.Header) {
+		request, err := http.NewRequest(method, baseURL+reqPath, nil)
 		Expect(err).NotTo(HaveOccurred())
 		request.Header.Set("Authorization", "Bearer "+f.token)
-		response, err := server.Client().Do(request)
+		response, err := client.Do(request)
 		Expect(err).NotTo(HaveOccurred())
 		body, err := io.ReadAll(response.Body)
 		Expect(response.Body.Close()).To(Succeed())
@@ -271,9 +282,9 @@ var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained refe
 	}
 	request := appsource.CaptureRequest{SourceMode: "current", Selections: []appsource.CaptureSelection{{SourceID: "r1-http-source"}}}
 	for n := 0; n < 65; n++ {
-		path := fmt.Sprintf("unit-%02d.unknown", n)
-		request.Selections[0].Paths = append(request.Selections[0].Paths, appsource.CapturePath{Path: path})
-		Expect(os.WriteFile(filepath.Join(root, path), []byte("retained original "+path), 0600)).To(Succeed())
+		rel := fmt.Sprintf("unit-%02d.unknown", n)
+		request.Selections[0].Paths = append(request.Selections[0].Paths, appsource.CapturePath{Path: rel})
+		Expect(files.fs.WriteFile(path.Join(root, rel), []byte("retained original "+rel), 0600)).To(Succeed())
 	}
 	configure("selected_snapshot", true)
 	retained := post(sourceKey(), request)
@@ -297,8 +308,8 @@ var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained refe
 	Expect(body).To(Equal([]byte("retained original " + firstPath)))
 	Expect(first.Hash).To(Equal(shaOf(body)))
 	Expect(objects.reads.Load()).To(BeNumerically(">", 0))
-	for _, path := range request.Selections[0].Paths {
-		Expect(os.WriteFile(filepath.Join(root, path.Path), []byte("later input "+path.Path), 0600)).To(Succeed())
+	for _, p := range request.Selections[0].Paths {
+		Expect(files.fs.WriteFile(path.Join(root, p.Path), []byte("later input "+p.Path), 0600)).To(Succeed())
 	}
 	configure("reference_only", true)
 	reference := post(sourceKey(), request)
@@ -312,8 +323,8 @@ var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained refe
 		Expect(row.ReadState).To(Equal("not_read_by_view"))
 		Expect(row.Hash).To(Equal(shaOf([]byte("later input " + location(row.LocationJSON)))))
 	}
-	for _, path := range request.Selections[0].Paths {
-		Expect(os.WriteFile(filepath.Join(root, path.Path), []byte("partial input "+path.Path), 0600)).To(Succeed())
+	for _, p := range request.Selections[0].Paths {
+		Expect(files.fs.WriteFile(path.Join(root, p.Path), []byte("partial input "+p.Path), 0600)).To(Succeed())
 	}
 	configure("selected_snapshot", true)
 	partialRequest := request
@@ -375,7 +386,7 @@ var _ = It("R1HTTP2 metadata GET HEAD and both diff sides preserve retained refe
 	Expect(finished.Complete).To(BeTrue())
 	// The absent original checkout must not cause metadata to run another read
 	// or silently upgrade reference-only and failed capture facts.
-	Expect(os.RemoveAll(root)).To(Succeed())
+	Expect(files.fs.RemoveAll(root)).To(Succeed())
 	baseline := counts()
 	retained = inspect(retained.ID, request)
 	reference = inspect(reference.ID, request)

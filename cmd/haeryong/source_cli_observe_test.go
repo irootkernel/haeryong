@@ -4,31 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/application/storage"
 )
 
-// The observation CLI family: sources observe runs the owner POST through the
-// automatic pending key (E1), an explicit --operation-id replays identically
-// after completion, an uncertain outcome keeps the key, and assessments list
-// reads the composed summary and one coverage set's units.
 var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integration"), func() {
 	t := GinkgoT()
-	if _, err := exec.LookPath("git"); err != nil {
-		Skip("git binary unavailable")
-	}
 	e := newExpectationFixture(t)
 	_, _, flags := e.callerRoot(t, e.f.base)
 
 	observe := append([]string{"sources", "observe", "--version", e.version}, flags...)
-	out := cli(t, 0, observe...)
+	out := wCLI(e.f.w, 0, observe...)
 	var first struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -50,10 +38,8 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 	Expect(first.Data.Result.Sources[0].Classification).To(Equal("unchanged"))
 
 	// A direct change on the cited path classifies the next run direct.
-	Expect(os.WriteFile(filepath.Join(e.repo, "pkg", "main.go"), []byte("package main\n\nfunc main() { changed() }\n"), 0o644)).To(Succeed())
-	gitIn(e.repo, "add", "-A")
-	gitIn(e.repo, "commit", "-m", "advance")
-	out = cli(t, 0, observe...)
+	e.f.git.Commit(e.repo, map[string]string{"pkg/main.go": "package main\n\nfunc main() { changed() }\n"})
+	out = wCLI(e.f.w, 0, observe...)
 	var second struct {
 		Data struct {
 			Result struct {
@@ -71,7 +57,7 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 
 	// An explicit --operation-id replays the completed run identically.
 	replay := append([]string{"sources", "observe", "--version", e.version, "--operation-id", first.Data.OperationID}, flags...)
-	out = cli(t, 0, replay...)
+	out = wCLI(e.f.w, 0, replay...)
 	var replayed struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -87,13 +73,12 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 	// A lost response is not definitive: the pending key survives and a
 	// rerun completes the same operation (E1).
 	dropped := &faultProxy{inner: e.f.handler, host: hostOf(t, e.f.base), method: http.MethodPost, path: "/source-observations", drop: true}
-	front := httptest.NewServer(dropped)
-	DeferCleanup(front.Close)
-	root, _, proxyFlags := e.callerRoot(t, front.URL)
-	cli(t, 5, append([]string{"sources", "observe", "--version", e.version}, proxyFlags...)...)
-	pending := pendingOperations(t, root)
+	frontURL := e.f.w.RegisterTransport(dropped)
+	root, _, proxyFlags := e.callerRoot(t, frontURL)
+	wCLI(e.f.w, 5, append([]string{"sources", "observe", "--version", e.version}, proxyFlags...)...)
+	pending := e.f.w.PendingOperations(root)
 	Expect(pending).To(HaveLen(1), "the uncertain outcome keeps the automatic key")
-	out = cli(t, 0, append([]string{"sources", "observe", "--version", e.version}, flags...)...)
+	out = wCLI(e.f.w, 0, append([]string{"sources", "observe", "--version", e.version}, flags...)...)
 	var recovered struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -101,10 +86,10 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 	}
 	Expect(json.Unmarshal(out, &recovered)).NotTo(HaveOccurred(), string(out))
 	Expect(recovered.Data.OperationID).To(Equal(pending[0]), "the rerun resumes the same operation")
-	Expect(pendingOperations(t, root)).To(BeEmpty(), "released after the result was emitted")
+	Expect(e.f.w.PendingOperations(root)).To(BeEmpty(), "released after the result was emitted")
 
 	// assessments list reads the composed summary and one coverage set.
-	out = cli(t, 0, append([]string{"assessments", "list", "--version", e.version}, flags...)...)
+	out = wCLI(e.f.w, 0, append([]string{"assessments", "list", "--version", e.version}, flags...)...)
 	var assessments struct {
 		Data struct {
 			Items []any `json:"items"`
@@ -114,7 +99,7 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 	Expect(assessments.Data.Items).To(BeEmpty())
 	setID, ok := first.Data.Result.CoverageSet.(string)
 	Expect(ok).To(BeTrue())
-	out = cli(t, 0, append([]string{"assessments", "list", "--version", e.version, "--coverage-set", setID}, flags...)...)
+	out = wCLI(e.f.w, 0, append([]string{"assessments", "list", "--version", e.version, "--coverage-set", setID}, flags...)...)
 	var coverage struct {
 		Data struct {
 			Items []map[string]any `json:"items"`
@@ -124,7 +109,6 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 	Expect(coverage.Data.Items).To(HaveLen(1), "a pageless version carries one whole-version unit")
 	Expect(coverage.Data.Items[0]["kind"]).To(Equal("version"))
 
-	// The store holds exactly the dispatched runs.
 	runs := 0
 	Expect(e.f.store.Write(context.Background(), func(tx storage.WriteTx) error {
 		list, err := tx.ObservationRunsByVersion(e.version)
@@ -133,13 +117,3 @@ var _ = It("TestActualCLISourcesObserveRunsReplaysAndRecovers", Label("integrati
 	})).To(Succeed())
 	Expect(runs).To(Equal(3), "two automatic runs plus the recovered in-flight one")
 })
-
-func gitIn(dir string, args ...string) {
-	cmd := exec.Command("git", args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=fixture", "GIT_AUTHOR_EMAIL=fixture@example.invalid", "GIT_COMMITTER_NAME=fixture", "GIT_COMMITTER_EMAIL=fixture@example.invalid")
-	var out strings.Builder
-	cmd.Stdout = &out
-	cmd.Stderr = &out
-	ExpectWithOffset(1, cmd.Run()).To(Succeed(), "git %v: %s", args, out.String())
-}

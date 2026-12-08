@@ -10,7 +10,6 @@ import (
 	"hash/crc32"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -162,30 +161,18 @@ var _ = It("TestZIPRejectsPathsCorruptionAndIncompleteConsumption", Label("unit"
 var _ = It("TestZIPCountAboveClassicLimitAndPrefixedArchive", Label("unit"), func() {
 	t := GinkgoT()
 
-	dir := t.TempDir()
-	p, err := os.Create(filepath.Join(dir, "many.zip"))
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	defer p.Close()
-	w := zip.NewWriter(p)
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
 	const count = 65536
 	for i := 0; i < count; i++ {
-		{
-			_, err := w.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("entry-%05d", i), Method: zip.Store})
-			Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-		}
-
-	}
-	{
-		err = w.Close()
+		_, err := w.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("entry-%05d", i), Method: zip.Store})
 		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	}
-
-	info, err := p.Stat()
+	err := w.Close()
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	seen := 0
-	err = New().Expand(context.Background(), p, info.Size(), func(_ importer.EntryInput, r io.Reader) error { seen++; _, err := io.Copy(io.Discard, r); return err })
+	err = New().Expand(context.Background(), bytes.NewReader(buf.Bytes()), int64(buf.Len()), func(_ importer.EntryInput, r io.Reader) error { seen++; _, err := io.Copy(io.Discard, r); return err })
 	Expect(err != nil || seen != count).To(BeFalse(), func() string { return fmt.Sprintf("ZIP64 count lost: %d %v", seen, err) })
 
 	plain := zipFixture(t, map[string]string{"file": "contents"})

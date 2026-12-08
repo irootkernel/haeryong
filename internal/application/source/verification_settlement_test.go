@@ -23,7 +23,7 @@ var _ = It("TestPolicySettlementFailureTakesErrorPath", Label("unit"), func() {
 	f := newVerificationFixture(t)
 	f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 	f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-	f.configure(gitMapping(t.TempDir()))
+	f.configure(gitMapping("/mem/repo"))
 	key := "a1700000-0000-4000-8000-000000000001"
 	// Advance the configuration between reservation and commit (a 412
 	// policy failure), and resolve the intent first so the settlement's
@@ -49,7 +49,7 @@ var _ = It("TestSettledFailureResponseEqualsReplay", Label("unit"), func() {
 	f := newVerificationFixture(t)
 	f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 	f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-	f.configure(gitMapping(t.TempDir()))
+	f.configure(gitMapping("/mem/repo"))
 	key := "a1700000-0000-4000-8000-000000000002"
 	// The commit transaction fails with an ordinary storage error (not a
 	// test fault), so the quiet infrastructure settlement runs.
@@ -78,7 +78,7 @@ var _ = It("TestOwnerAdoptsBoundForeignExpectation", Label("unit"), func() {
 	core := importer.New(f.store, f.auth, f.store, staging.New())
 	f.reader.blobs[gitRevision+"\x00pkg/main.go"] = "package main\n\nfunc main() {}\n"
 	f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-	f.configure(gitMapping(t.TempDir()))
+	f.configure(gitMapping("/mem/repo"))
 	workflow := seedScopedSourceReader(t, f)
 	key := "a1700000-0000-4000-8000-000000000010"
 	uploadID := stageBodyExpectationAs(t, f, core, workflow, key, []byte("func main() {}\n"))
@@ -124,7 +124,7 @@ var _ = It("TestReadFailureReasonIsKindNeutral", Label("unit"), func() {
 	g := newVerificationFixture(t)
 	g.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 	g.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-	g.configure(gitMapping(t.TempDir()))
+	g.configure(gitMapping("/mem/repo"))
 	g.core = appsource.New(g.store, g.auth, g.store, &unavailableReader{inner: g.reader})
 	response, e = g.verify("a1700000-0000-4000-8000-000000000005", "")
 	Expect(e).NotTo(HaveOccurred())

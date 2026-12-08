@@ -9,14 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -27,14 +29,112 @@ import (
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/portband"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
+
+type renderMemOriginsFS struct {
+	fs    *memfs.MemFS
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
+}
+
+func newRenderMemOriginsFS() *renderMemOriginsFS {
+	return &renderMemOriginsFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
+}
+
+func (m *renderMemOriginsFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
+func (m *renderMemOriginsFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
+func (m *renderMemOriginsFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
+func (m *renderMemOriginsFS) Remove(name string) error                   { return m.fs.Remove(name) }
+func (m *renderMemOriginsFS) Rename(oldpath, newpath string) error {
+	return m.fs.Rename(oldpath, newpath)
+}
+func (m *renderMemOriginsFS) Mkdir(name string, perm fs.FileMode) error {
+	return m.fs.Mkdir(name, perm)
+}
+func (m *renderMemOriginsFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
+	return m.fs.OpenFile(name, flag, perm)
+}
+func (m *renderMemOriginsFS) SyncDir(dir string) error {
+	f, err := m.fs.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+func (m *renderMemOriginsFS) Lock(file origins.File) (func(), error) {
+	named, ok := file.(interface{ Name() string })
+	if !ok {
+		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
+	}
+	key := named.Name()
+	m.mu.Lock()
+	l, exists := m.locks[key]
+	if !exists {
+		l = &sync.Mutex{}
+		m.locks[key] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock, nil
+}
+
+type memNetBus struct {
+	mu        sync.Mutex
+	listeners map[string]*memnet.PipeListener
+}
+
+func newMemNetBus() *memNetBus {
+	return &memNetBus{listeners: map[string]*memnet.PipeListener{}}
+}
+
+type busListener struct {
+	*memnet.PipeListener
+	bus  *memNetBus
+	addr string
+	once sync.Once
+}
+
+func (l *busListener) Close() error {
+	l.once.Do(func() {
+		l.bus.mu.Lock()
+		if l.bus.listeners[l.addr] == l.PipeListener {
+			delete(l.bus.listeners, l.addr)
+		}
+		l.bus.mu.Unlock()
+	})
+	return l.PipeListener.Close()
+}
+
+func (b *memNetBus) Listen(network, address string) (net.Listener, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if _, exists := b.listeners[address]; exists {
+		return nil, &net.OpError{Op: "listen", Net: network, Err: syscall.EADDRINUSE}
+	}
+	ln := memnet.NewPipeListenerWithAddr(network, address)
+	b.listeners[address] = ln
+	return &busListener{PipeListener: ln, bus: b, addr: address}, nil
+}
+
+func (b *memNetBus) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	b.mu.Lock()
+	ln := b.listeners[address]
+	b.mu.Unlock()
+	if ln == nil {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+	}
+	return ln.DialContext(ctx, network, address)
+}
 
 var ctx = context.Background()
 
@@ -89,17 +189,27 @@ type fixture struct {
 	auth                            *auth.Service
 	coreAuth                        *auth.Service
 	core                            *render.Service
+	originsFS                       *renderMemOriginsFS
+	bus                             *memNetBus
 	token, version, document, state string
 	now                             atomic.Int64
 	client                          *http.Client
+	plainClient                     *http.Client
 	bytes                           query.Bytes
 	redirectBase                    string
 }
 
 func newFixture() *fixture {
 	GinkgoHelper()
-	t := GinkgoT()
-	f := &fixture{store: storagetest.New(), state: filepath.Join(t.TempDir(), "app"), redirectBase: "http://127.0.0.1:9270"}
+	originsFS := newRenderMemOriginsFS()
+	Expect(originsFS.fs.MkdirAll("/mem", 0o700)).To(Succeed())
+	f := &fixture{
+		store:        storagetest.New(),
+		originsFS:    originsFS,
+		bus:          newMemNetBus(),
+		state:        "/mem/app",
+		redirectBase: "http://127.0.0.1:9270",
+	}
 	f.auth = auth.New(f.store)
 	p, err := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "renderer fixture", "test")
 	Expect(err).NotTo(HaveOccurred())
@@ -165,7 +275,7 @@ func newFixture() *fixture {
 	}
 	Expect(json.Unmarshal(finished.Result, &published)).To(Succeed())
 	f.document, f.version = published.Document, published.Version
-	port := portband.MustPort(GinkgoT())
+	const port = 39201
 	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 		config, err := tx.Configuration()
 		if err != nil {
@@ -188,8 +298,10 @@ func newFixture() *fixture {
 	f.start()
 	jar, err := cookiejar.New(nil)
 	Expect(err).NotTo(HaveOccurred())
-	f.client = &http.Client{Jar: jar, Timeout: 5 * time.Second}
+	f.client = &http.Client{Transport: &http.Transport{DialContext: f.bus.DialContext}, Jar: jar, Timeout: 5 * time.Second}
+	f.plainClient = &http.Client{Transport: &http.Transport{DialContext: f.bus.DialContext}, Timeout: 5 * time.Second}
 	DeferCleanup(f.client.CloseIdleConnections)
+	DeferCleanup(f.plainClient.CloseIdleConnections)
 	return f
 }
 
@@ -197,14 +309,20 @@ func (f *fixture) start() {
 	var core *render.Service
 	var err error
 	f.coreAuth = auth.New(f.control)
-	core, err = render.New(f.control, f.coreAuth, f.bytes, render.Options{AppStateDir: f.state, Lease: time.Minute, Now: func() time.Time { return time.Unix(0, f.now.Load()) }, NewServer: func(origin string, binding render.Binding) render.Server {
-		server := httprenderer.New(core, origin, binding)
-		if f.redirectBase != "" {
-			base := f.redirectBase
-			server.SetPublicReaderBase(func() string { return base })
-		}
-		return server
-	}})
+	core, err = render.New(f.control, f.coreAuth, f.bytes, render.Options{
+		Ledger: origins.NewManagerWithFS(f.state, origins.Faults{}, f.originsFS),
+		Listen: f.bus.Listen,
+		Lease:  time.Minute,
+		Now:    func() time.Time { return time.Unix(0, f.now.Load()) },
+		NewServer: func(origin string, binding render.Binding) render.Server {
+			server := httprenderer.New(core, origin, binding)
+			if f.redirectBase != "" {
+				base := f.redirectBase
+				server.SetPublicReaderBase(func() string { return base })
+			}
+			return server
+		},
+	})
 	Expect(err).NotTo(HaveOccurred())
 	f.core = core
 	DeferCleanup(func() { Expect(core.Shutdown()).To(Succeed()) })
@@ -685,8 +803,8 @@ var _ = It("keeps authored CSS/classic script encoding rules and original bytes 
 	status, _ := f.handoff(d)
 	Expect(status).To(Equal(200))
 	originals := map[string]string{"legacy.css": "@charset \"windows-1252\"; body::after { content: 'caf\xe9'; }", "legacy.js": "window.legacy='caf\xe9';"}
-	api := httptest.NewServer(httpv1.New(query.New(f.store, f.auth, f.store), nil, nil))
-	DeferCleanup(api.Close)
+	const apiURL = "http://127.0.0.1:9270"
+	apiClient := &http.Client{Transport: memnet.HandlerRoundTripper(httpv1.New(query.New(f.store, f.auth, f.store), nil, nil))}
 	for name, want := range originals {
 		response, body := f.get(d, "/"+name, nil)
 		Expect(response.StatusCode).To(Equal(200))
@@ -695,10 +813,10 @@ var _ = It("keeps authored CSS/classic script encoding rules and original bytes 
 		response, body = f.get(d, "/"+name, map[string]string{"Range": "bytes=2-5", "If-Range": response.Header.Get("ETag")})
 		Expect(response.StatusCode).To(Equal(206))
 		Expect(body).To(Equal([]byte(want)[2:6]))
-		request, err := http.NewRequest("GET", api.URL+"/api/v1/versions/"+f.version+"/file?path="+url.QueryEscape(name), nil)
+		request, err := http.NewRequest("GET", apiURL+"/api/v1/versions/"+f.version+"/file?path="+url.QueryEscape(name), nil)
 		Expect(err).NotTo(HaveOccurred())
 		request.Header.Set("Authorization", "Bearer "+f.token)
-		original, err := http.DefaultClient.Do(request)
+		original, err := apiClient.Do(request)
 		Expect(err).NotTo(HaveOccurred())
 		data, err := io.ReadAll(original.Body)
 		original.Body.Close()
@@ -803,17 +921,7 @@ var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser
 
 	// Shift renderer_pool away from the version's sticky local port and map that sticky upstream to a private HTTPS renderer origin.
 	upstreamOrigin := dLocal.Origin
-	upstreamParsed, err := url.Parse(upstreamOrigin)
-	Expect(err).NotTo(HaveOccurred())
-	var excludedPorts []int
-	if pStr := upstreamParsed.Port(); pStr != "" {
-		var p int
-		_, _ = fmt.Sscanf(pStr, "%d", &p)
-		if p > 0 {
-			excludedPorts = append(excludedPorts, p)
-		}
-	}
-	shiftedPoolPort := portband.MustPort(GinkgoT(), excludedPorts...)
+	const shiftedPoolPort = 39202
 	remoteParent := "https://Node.Tailnet.ts.net:443"
 	remoteRenderer := "https://Node.Tailnet.ts.net:09291"
 
@@ -944,7 +1052,7 @@ var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser
 		for _, o := range originHeaders {
 			r.Header.Add("Origin", o)
 		}
-		resp, err := http.DefaultClient.Do(r)
+		resp, err := f.plainClient.Do(r)
 		Expect(err).NotTo(HaveOccurred())
 		defer resp.Body.Close()
 		b, err := io.ReadAll(resp.Body)
@@ -982,7 +1090,7 @@ var _ = It("supports mapped private HTTPS renderer lifecycle, normalized browser
 		for k, v := range headers {
 			r.Header.Set(k, v)
 		}
-		res, err := http.DefaultClient.Do(r)
+		res, err := f.plainClient.Do(r)
 		Expect(err).NotTo(HaveOccurred())
 		defer res.Body.Close()
 		b, err := io.ReadAll(res.Body)
@@ -1043,8 +1151,7 @@ var _ = It("keeps legacy Reader payload and top-level navigation usable with a s
 
 var _ = It("T-016-03 denies top-level GET with 403 delivery denied when two simultaneous valid external hyr_view cookies are presented", Label("integration"), func() {
 	f := newFixture()
-	p1 := portband.MustPort(GinkgoT())
-	p2 := portband.MustPort(GinkgoT(), p1)
+	const p1, p2 = 39211, 39212
 	shells := []string{
 		fmt.Sprintf("http://127.0.0.1:%d", p1),
 		fmt.Sprintf("http://127.0.0.1:%d", p2),
@@ -1096,7 +1203,7 @@ var _ = It("T-016-03 denies top-level GET with 403 delivery denied when two simu
 		Expect(err).NotTo(HaveOccurred())
 		handoffReq.Header.Set("Origin", shell)
 		handoffReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		handoffResp, err := http.DefaultClient.Do(handoffReq)
+		handoffResp, err := f.plainClient.Do(handoffReq)
 		Expect(err).NotTo(HaveOccurred())
 		_, _ = io.ReadAll(handoffResp.Body)
 		handoffResp.Body.Close()
@@ -1112,7 +1219,7 @@ var _ = It("T-016-03 denies top-level GET with 403 delivery denied when two simu
 	singleReq.Header.Set("Sec-Fetch-Site", "none")
 	singleReq.Header.Set("Sec-Fetch-Mode", "navigate")
 	singleReq.Header.Set("Sec-Fetch-Dest", "document")
-	singleResp, err := http.DefaultClient.Do(singleReq)
+	singleResp, err := f.plainClient.Do(singleReq)
 	Expect(err).NotTo(HaveOccurred())
 	_, _ = io.ReadAll(singleResp.Body)
 	singleResp.Body.Close()
@@ -1124,7 +1231,7 @@ var _ = It("T-016-03 denies top-level GET with 403 delivery denied when two simu
 	ambiguousReq.Header.Set("Sec-Fetch-Site", "none")
 	ambiguousReq.Header.Set("Sec-Fetch-Mode", "navigate")
 	ambiguousReq.Header.Set("Sec-Fetch-Dest", "document")
-	deniedResp, err := http.DefaultClient.Do(ambiguousReq)
+	deniedResp, err := f.plainClient.Do(ambiguousReq)
 	Expect(err).NotTo(HaveOccurred())
 	deniedBody, err := io.ReadAll(deniedResp.Body)
 	deniedResp.Body.Close()

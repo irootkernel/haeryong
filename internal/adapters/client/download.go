@@ -43,13 +43,14 @@ func digest(header string) (string, error) {
 }
 func (c *Client) Download(ctx context.Context, version, path, destination string, resolve bool) (Download, json.RawMessage, error) {
 	var out Download
-	full, e := filepath.Abs(destination)
+	fsys := c.fsys()
+	full, e := fsys.Abs(destination)
 	if e != nil {
 		return out, nil, e
 	}
-	if _, e = os.Lstat(full); e == nil {
+	if _, e = fsys.Lstat(full); e == nil {
 		return out, nil, fmt.Errorf("destination already exists")
-	} else if !os.IsNotExist(e) {
+	} else if !errors.Is(e, os.ErrNotExist) {
 		return out, nil, e
 	}
 	binding := sha256.Sum256([]byte(c.origin + "\x00" + c.credential.LibraryID + "\x00" + version + "\x00" + path + "\x00" + full))
@@ -58,11 +59,11 @@ func (c *Client) Download(ctx context.Context, version, path, destination string
 	var saved partial
 	offset := int64(0)
 	hasMetadata, hasData := false, false
-	if info, e := os.Lstat(metaPath); e == nil {
+	if info, e := fsys.Lstat(metaPath); e == nil {
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 			return out, nil, fmt.Errorf("unsafe partial metadata")
 		}
-		f, e := os.OpenFile(metaPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		f, e := fsys.OpenFile(metaPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 		if e != nil {
 			return out, nil, e
 		}
@@ -75,16 +76,16 @@ func (c *Client) Download(ctx context.Context, version, path, destination string
 		if saved.Endpoint != c.origin || saved.Library != c.credential.LibraryID || saved.Version != version || saved.Requested != path || saved.Destination != full {
 			return out, nil, fmt.Errorf("partial output binding mismatch")
 		}
-	} else if !os.IsNotExist(e) {
+	} else if !errors.Is(e, os.ErrNotExist) {
 		return out, nil, e
 	}
-	if info, e := os.Lstat(dataPath); e == nil {
+	if info, e := fsys.Lstat(dataPath); e == nil {
 		if !hasMetadata || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
 			return out, nil, fmt.Errorf("unsafe partial output")
 		}
 		offset = info.Size()
 		hasData = true
-	} else if !os.IsNotExist(e) {
+	} else if !errors.Is(e, os.ErrNotExist) {
 		return out, nil, e
 	}
 	values := url.Values{"path": {path}}
@@ -148,7 +149,7 @@ func (c *Client) Download(ctx context.Context, version, path, destination string
 	}
 	if !hasMetadata {
 		saved = partial{Endpoint: c.origin, Library: c.credential.LibraryID, Version: version, Requested: path, Resolved: resolved, ETag: etag, Hash: hash, Destination: full, Size: totalSize}
-		f, e := os.OpenFile(metaPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+		f, e := fsys.OpenFile(metaPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 		if e != nil {
 			return out, nil, e
 		}
@@ -157,7 +158,7 @@ func (c *Client) Download(ctx context.Context, version, path, destination string
 		if e != nil {
 			return out, nil, e
 		}
-		if e = syncDirectory(filepath.Dir(full)); e != nil {
+		if e = fsys.SyncDir(filepath.Dir(full)); e != nil {
 			return out, nil, e
 		}
 	}
@@ -165,7 +166,7 @@ func (c *Client) Download(ctx context.Context, version, path, destination string
 	if !hasData {
 		flags |= os.O_CREATE | os.O_EXCL
 	}
-	f, e := os.OpenFile(dataPath, flags, 0600)
+	f, e := fsys.OpenFile(dataPath, flags, 0600)
 	if e != nil {
 		return out, nil, e
 	}
@@ -194,19 +195,13 @@ func (c *Client) Download(ctx context.Context, version, path, destination string
 	}
 	// Native no-replace rename publishes only after full verification.
 	// Destination failures remain explicit rather than overwriting unrelated data.
-	if e = renameNoReplace(dataPath, full); e != nil {
+	if e = fsys.RenameNoReplace(dataPath, full); e != nil {
 		return out, nil, e
 	}
-	dir, e := os.Open(filepath.Dir(full))
-	if e != nil {
+	if e = fsys.SyncDir(filepath.Dir(full)); e != nil {
 		return out, nil, e
 	}
-	e = errors.Join(dir.Sync(), dir.Close())
-	if e != nil {
-		return out, nil, e
-	}
-
-	if e = os.Remove(metaPath); e != nil {
+	if e = fsys.Remove(metaPath); e != nil {
 		return out, nil, e
 	}
 	out = Download{Path: full, Size: fmt.Sprint(offset + n), ETag: etag, RequestedPath: path, ResolvedPath: resolved, SHA256: hash, Resumed: offset > 0}

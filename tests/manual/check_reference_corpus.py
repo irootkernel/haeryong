@@ -112,7 +112,7 @@ def run(receipt, knowledge=False):
         if knowledge:
             proof['knowledge']={};support.knowledge_checks(product,owner,fixture,proof['knowledge']);save()
         matrix=work/'matrix.json'
-        command=['go','tool','ginkgo','--race','--no-color','--fail-on-empty','--fail-on-pending','--timeout=1000s','--label-filter=manual_references','--output-dir='+str(work),'--json-report=matrix-ginkgo.json','./internal/adapters/sqlite']
+        command=['go','tool','ginkgo','--tags=manual_references','--race','--no-color','--fail-on-empty','--fail-on-pending','--timeout=1000s','--label-filter=manual_references','--output-dir='+str(work),'--json-report=matrix-ginkgo.json','./internal/adapters/sqlite']
         proof['commands'].append([arg.replace(str(work),'<private>') for arg in command]);save()
         with (work/'matrix.log').open('w') as log:
             result=subprocess.run(command,cwd=REPO,env=env|{'HAERYONG_REFERENCE_MATRIX_BINARY':str(work/'haeryong'),'HAERYONG_REFERENCE_MATRIX_RECEIPT':str(matrix)},stdout=log,stderr=subprocess.STDOUT)

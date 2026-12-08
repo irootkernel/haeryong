@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -13,35 +14,46 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-	"haeryong.local/haeryong/internal/testutil/portband"
 )
 
 var _ = It("TestProductResponseSurvivesControlDeadlineAndStillHonorsCancellation", Label("integration"), func() {
 	entered, release := make(chan struct{}), make(chan struct{})
 	cancelEntered, cancelled := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
-	endpoint := &HTTP{Product: func(string) (http.Handler, error) {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/api/v1/cancel" {
-				close(cancelEntered)
-				<-r.Context().Done()
-				close(cancelled)
-				return
-			}
-			close(entered)
-			select {
-			case <-release:
-				io.WriteString(w, "verified result")
-			case <-r.Context().Done():
-			}
-		}), nil
-	}}
+	var writeDeadlineCleared atomic.Bool
+
+	ln := newLoopbackPipeListener(0)
+	ln.onWriteDeadline = func(t time.Time) {
+		if t.IsZero() {
+			writeDeadlineCleared.Store(true)
+		}
+	}
+	endpoint := &HTTP{
+		Listen: func(string, string) (net.Listener, error) { return ln, nil },
+		Product: func(string) (http.Handler, error) {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v1/cancel" {
+					close(cancelEntered)
+					<-r.Context().Done()
+					close(cancelled)
+					return
+				}
+				close(entered)
+				select {
+				case <-release:
+					io.WriteString(w, "verified result")
+				case <-r.Context().Done():
+				}
+			}), nil
+		},
+	}
 	profile := service.Profile{LibraryID: "library", ProfileID: "profile", ControlKey: strings.Repeat("ab", 32)}
 	id, err := endpoint.Start(context.Background(), profile, service.Identity{
 		LibraryID: profile.LibraryID, ProfileID: profile.ProfileID, InstanceID: "instance", API: service.APIVersion,
@@ -52,7 +64,7 @@ var _ = It("TestProductResponseSurvivesControlDeadlineAndStillHonorsCancellation
 		releaseOnce.Do(func() { close(release) })
 		Expect(endpoint.Close(context.Background())).To(Succeed())
 	})
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 15 * time.Second}
+	client := ln.HTTPClient()
 	DeferCleanup(client.CloseIdleConnections)
 	type result struct {
 		body string
@@ -69,13 +81,9 @@ var _ = It("TestProductResponseSurvivesControlDeadlineAndStillHonorsCancellation
 		completed <- out
 	}()
 	Eventually(entered, 2*time.Second).Should(BeClosed())
-	// Cross the real server's five-second control-response deadline. The fake
-	// product's work is released only afterward; no product test hook is used.
-	timer := time.NewTimer(6 * time.Second)
-	DeferCleanup(func() { timer.Stop() })
-	_, err = Verify(context.Background(), profile, id)
+	Expect(writeDeadlineCleared.Load()).To(BeTrue(), "product route must clear the five-second control write deadline")
+	_, err = Verify(WithDialContext(context.Background(), ln.DialContext), profile, id)
 	Expect(err).To(Succeed())
-	<-timer.C
 	releaseOnce.Do(func() { close(release) })
 	var out result
 	Eventually(completed, 5*time.Second).Should(Receive(&out))
@@ -166,6 +174,8 @@ var _ = It("TestCopyRequestSurvivesControlDeadlineAndStillHonorsCancellation", L
 	entered, release := make(chan struct{}), make(chan struct{})
 	cancelEntered, cancelled := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
+	var writeDeadlineCleared atomic.Bool
+
 	store := &copyDeadlineStore{
 		tx: &copyDeadlineTx{
 			state:   state,
@@ -189,27 +199,38 @@ var _ = It("TestCopyRequestSurvivesControlDeadlineAndStillHonorsCancellation", L
 			return ctx.Err()
 		},
 	}
+	ln := newLoopbackPipeListener(0)
+	ln.onWriteDeadline = func(t time.Time) {
+		if t.IsZero() {
+			writeDeadlineCleared.Store(true)
+		}
+	}
 	authSvc := appauth.New(store)
 	copiesSvc := recovery.New(store, authSvc, nil)
-	endpoint := &HTTP{Auth: authSvc, Copies: copiesSvc}
+	endpoint := &HTTP{
+		Auth:   authSvc,
+		Copies: copiesSvc,
+		Listen: func(string, string) (net.Listener, error) { return ln, nil },
+	}
 	profile := service.Profile{LibraryID: state.LibraryID, ProfileID: "profile-1", ControlKey: strings.Repeat("ab", 32)}
 	id, err := endpoint.Start(context.Background(), profile, service.Identity{
 		LibraryID: profile.LibraryID, ProfileID: profile.ProfileID, InstanceID: "instance-1", API: service.APIVersion,
 		Storage: service.StorageState{State: "ready", Ready: true},
-	}, portband.MustPort(GinkgoT()), nil)
+	}, 0, nil)
 	Expect(err).To(Succeed())
 	DeferCleanup(func() {
 		releaseOnce.Do(func() { close(release) })
 		Expect(endpoint.Close(context.Background())).To(Succeed())
 	})
 
+	callCtx := WithDialContext(context.Background(), ln.DialContext)
 	type callResult struct {
 		resp domain.Response
 		err  error
 	}
 	done := make(chan callResult, 1)
 	go func() {
-		resp, callErr := CopyCall(context.Background(), profile, id, token, "33333333-3333-4333-8333-333333333333", domain.CopyRequest{
+		resp, callErr := CopyCall(callCtx, profile, id, token, "33333333-3333-4333-8333-333333333333", domain.CopyRequest{
 			Action:  "export.plan.show",
 			ID:      planID,
 			Runtime: runtimeID,
@@ -217,10 +238,7 @@ var _ = It("TestCopyRequestSurvivesControlDeadlineAndStillHonorsCancellation", L
 		done <- callResult{resp: resp, err: callErr}
 	}()
 	Eventually(entered, 2*time.Second).Should(BeClosed())
-	// Cross the five-second server WriteTimeout before releasing copy submission.
-	timer := time.NewTimer(6 * time.Second)
-	DeferCleanup(func() { timer.Stop() })
-	<-timer.C
+	Expect(writeDeadlineCleared.Load()).To(BeTrue(), "copy route must clear the five-second control write deadline")
 	releaseOnce.Do(func() { close(release) })
 
 	var out callResult
@@ -231,7 +249,7 @@ var _ = It("TestCopyRequestSurvivesControlDeadlineAndStillHonorsCancellation", L
 	Expect(json.Unmarshal(out.resp.Body, &page)).To(Succeed())
 	Expect(page.ID).To(Equal(planID))
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(callCtx)
 	DeferCleanup(cancel)
 	cancelDone := make(chan error, 1)
 	go func() {

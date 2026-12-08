@@ -3,44 +3,57 @@ package gitreader_test
 import (
 	"context"
 	"io"
-	"os"
-	"path/filepath"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	"haeryong.local/haeryong/internal/adapters/gitreader"
+	"haeryong.local/haeryong/internal/testutil/fakeexec"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
 
-func commandReader(script string) *gitreader.Reader {
-	binary := filepath.Join(GinkgoT().TempDir(), "git-probe")
-	ExpectWithOffset(1, os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o700)).To(Succeed())
-	return &gitreader.Reader{Binary: binary}
-}
-
-var _ = Describe("git command termination", Label("integration"), func() {
+var _ = Describe("git command termination", Label("unit"), func() {
 	It("keeps signal termination distinct from missing targets", func() {
-		r := newRepo()
-		revision := r.commit(map[string]string{"f.txt": "fixture\n"})
-		reader := commandReader("kill -KILL \"$$\"\n")
+		fsys := memfs.New()
+		repoDir := newMemRepo(fsys, "/repo")
+		revision := "1111111111111111111111111111111111111111"
+
+		runner := fakeexec.NewFakeRunner()
+		runner.SetDefault(func(_ context.Context, _ fakeexec.CommandSpec) (fakeexec.CommandResult, error) {
+			return fakeexec.CommandResult{ExitCode: 137}, &fakeexec.ExitError{ExitCode: 137, Signaled: true}
+		})
+		reader := &gitreader.Reader{Binary: "git", FS: fsys, Runner: fakeGitRunner{inner: runner}}
+
 		ctx := context.Background()
-		head, err := reader.ResolveHead(ctx, r.dir)
+		head, err := reader.ResolveHead(ctx, repoDir)
 		Expect(err).To(MatchError(gitreader.ErrGitUnavailable))
 		Expect(head).To(BeEmpty())
-		Expect(reader.ResolveRevision(ctx, r.dir, revision)).To(MatchError(gitreader.ErrGitUnavailable))
-		stream, err := reader.ReadBlob(ctx, r.dir, revision, "f.txt")
+		Expect(reader.ResolveRevision(ctx, repoDir, revision)).To(MatchError(gitreader.ErrGitUnavailable))
+		stream, err := reader.ReadBlob(ctx, repoDir, revision, "f.txt")
 		Expect(err).To(MatchError(gitreader.ErrGitUnavailable))
 		Expect(stream).To(BeNil())
 		Expect(ctx.Err()).NotTo(HaveOccurred(), "the process ended without context cancellation")
 	})
 
-	DescribeTable("classifies the blob process when closing its stream", func(termination string, cancelled bool, expected error) {
-		r := newRepo()
-		revision := r.commit(map[string]string{"f.txt": "fixture\n"})
-		// The pre-check uses real git; only the subsequent blob process fails.
-		reader := commandReader("if [ \"$2\" = \"-e\" ]; then exec git \"$@\"; fi\n" + termination + "\n")
+	DescribeTable("classifies the blob process when closing its stream", func(waitErr error, cancelled bool, expected error) {
+		fsys := memfs.New()
+		repoDir := newMemRepo(fsys, "/repo")
+		revision := "1111111111111111111111111111111111111111"
+
+		runner := fakeexec.NewFakeRunner()
+		runner.OnCommand("git", []string{"cat-file", "-e", revision + ":f.txt"}, fakeexec.CommandResult{}, nil)
+		runner.OnStart(func(spec fakeexec.CommandSpec) bool {
+			return len(spec.Args) >= 2 && spec.Args[0] == "cat-file" && spec.Args[1] == "blob"
+		}, func(ctx context.Context, _ fakeexec.CommandSpec) (fakeexec.Process, error) {
+			return fakeexec.NewFakeProcess(ctx, 4242, func(_ context.Context, _ io.Reader, _, _ io.Writer) error {
+				return waitErr
+			}), nil
+		})
+		reader := &gitreader.Reader{Binary: "git", FS: fsys, Runner: fakeGitRunner{inner: runner}}
+
 		ctx, cancel := context.WithCancel(context.Background())
 		DeferCleanup(cancel)
-		stream, err := reader.ReadBlob(ctx, r.dir, revision, "f.txt")
+		stream, err := reader.ReadBlob(ctx, repoDir, revision, "f.txt")
 		Expect(err).NotTo(HaveOccurred())
 		_, err = io.ReadAll(stream)
 		Expect(err).NotTo(HaveOccurred())
@@ -49,21 +62,28 @@ var _ = Describe("git command termination", Label("integration"), func() {
 		}
 		Expect(stream.Close()).To(MatchError(expected))
 	},
-		Entry("a signal is infrastructure failure", "kill -KILL \"$$\"", false, gitreader.ErrGitUnavailable),
-		Entry("a normal failure remains an early-ended stream", "exit 1", false, io.ErrUnexpectedEOF),
-		Entry("cancellation takes precedence over the process outcome", "kill -KILL \"$$\"", true, context.Canceled),
+		Entry("a signal is infrastructure failure", &fakeexec.ExitError{ExitCode: 137, Signaled: true}, false, gitreader.ErrGitUnavailable),
+		Entry("a normal failure remains an early-ended stream", &fakeexec.ExitError{ExitCode: 1, Signaled: false}, false, io.ErrUnexpectedEOF),
+		Entry("cancellation takes precedence over the process outcome", &fakeexec.ExitError{ExitCode: 137, Signaled: true}, true, context.Canceled),
 	)
 
 	It("preserves cancellation for target resolution and the blob pre-check", func() {
-		r := newRepo()
-		revision := r.commit(map[string]string{"f.txt": "fixture\n"})
+		fsys := memfs.New()
+		repoDir := newMemRepo(fsys, "/repo")
+		revision := "1111111111111111111111111111111111111111"
+
+		runner := fakeexec.NewFakeRunner()
+		runner.SetDefault(func(ctx context.Context, _ fakeexec.CommandSpec) (fakeexec.CommandResult, error) {
+			return fakeexec.CommandResult{}, ctx.Err()
+		})
+		reader := &gitreader.Reader{Binary: "git", FS: fsys, Runner: fakeGitRunner{inner: runner}}
+
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
-		reader := gitreader.New()
-		_, err := reader.ResolveHead(ctx, r.dir)
+		_, err := reader.ResolveHead(ctx, repoDir)
 		Expect(err).To(MatchError(context.Canceled))
-		Expect(reader.ResolveRevision(ctx, r.dir, revision)).To(MatchError(context.Canceled))
-		stream, err := reader.ReadBlob(ctx, r.dir, revision, "f.txt")
+		Expect(reader.ResolveRevision(ctx, repoDir, revision)).To(MatchError(context.Canceled))
+		stream, err := reader.ReadBlob(ctx, repoDir, revision, "f.txt")
 		Expect(err).To(MatchError(context.Canceled))
 		Expect(stream).To(BeNil())
 	})

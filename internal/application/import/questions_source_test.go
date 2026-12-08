@@ -7,19 +7,28 @@ import (
 	"errors"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"io"
-	"os"
+	"path"
 	"path/filepath"
 	"sync/atomic"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/internal/testutil/memfs"
 )
+
+type memQuestionFiles struct {
+	fs *memfs.MemFS
+}
+
+func (m *memQuestionFiles) Open(_ context.Context, root, rel string) (io.ReadCloser, error) {
+	full := path.Join(filepath.ToSlash(root), filepath.ToSlash(rel))
+	return m.fs.Open(full)
+}
 
 func questionMapping(f *fixture, id, root string, allowed bool) {
 	questionRetentionMapping(f, id, root, allowed, "selected_snapshot")
@@ -46,14 +55,20 @@ func questionRetentionMapping(f *fixture, id, root string, allowed bool, retenti
 		return tx.SetConfiguration(domain.Configuration{Revision: cfg.Revision, Value: raw, Actor: "controlled owner configuration"}, cfg.Revision)
 	})).To(Succeed())
 }
-func questionSource(f *fixture, s *questions.Service, input *questions.Request) (string, string) {
-	root := GinkgoT().TempDir()
+func questionSourceFS(f *fixture, s *questions.Service, input *questions.Request) (string, string, *memfs.MemFS) {
 	id := key(GinkgoT())
-	Expect(os.WriteFile(filepath.Join(root, "selected.txt"), []byte("exact selected project source\nsecond line\n"), 0600)).To(Succeed())
+	root := "/mem/question-source-" + id
+	mfs := memfs.New()
+	Expect(mfs.MkdirAll(root, 0o700)).To(Succeed())
+	Expect(mfs.WriteFile(path.Join(root, "selected.txt"), []byte("exact selected project source\nsecond line\n"), 0o600)).To(Succeed())
 	questionMapping(f, id, root, true)
-	s.Sources.Files = sourcefiles.Files{ExcludedPaths: []string{f.profile.DataDir}}
+	s.Sources.Files = &memQuestionFiles{fs: mfs}
 	input.Sources = source.CaptureRequest{SourceMode: "current", Selections: []source.CaptureSelection{{SourceID: id, Paths: []source.CapturePath{{Path: "selected.txt"}}}}}
 	input.SourcesPresent = true
+	return id, root, mfs
+}
+func questionSource(f *fixture, s *questions.Service, input *questions.Request) (string, string) {
+	id, root, _ := questionSourceFS(f, s, input)
 	return id, root
 }
 
@@ -125,7 +140,7 @@ var _ = It("T5QA08 project citation requires actual producing-attempt observatio
 	for _, observed := range []bool{false, true} {
 		f := newFixture(GinkgoT())
 		s, v, input := askFixture(f)
-		_, rootForCitation := questionSource(f, s, &input)
+		_, rootForCitation, mfsForCitation := questionSourceFS(f, s, &input)
 		qid, jid := askStart(s, f, v, input)
 		q, e := s.Question(ctx, f.token, qid)
 		Expect(e).NotTo(HaveOccurred())
@@ -157,7 +172,7 @@ var _ = It("T5QA08 project citation requires actual producing-attempt observatio
 			Expect(*c.BytesOrigin).To(Equal("retained_snapshot"))
 			Expect(c.TargetSetID).To(Equal(*q.TargetSetID))
 			// Inspect accepted B bytes, even after the approved workspace advances.
-			Expect(os.WriteFile(filepath.Join(rootForCitation, "selected.txt"), []byte("later workspace C"), 0600)).To(Succeed())
+			Expect(mfsForCitation.WriteFile(path.Join(rootForCitation, "selected.txt"), []byte("later workspace C"), 0o600)).To(Succeed())
 			var full bytes.Buffer
 			Expect(s.ReadCitation(ctx, f.token, a.ID, 0, func(row domain.SourceCaptureRead, reader io.Reader) error {
 				Expect(row.Hash).To(Equal(c.Hash))

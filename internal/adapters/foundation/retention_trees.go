@@ -16,11 +16,15 @@ import (
 // read transaction, and returns pathless summaries (never leaking raw host paths).
 func (s *Store) DiscoverProtectedTrees(ctx context.Context) (domain.ProtectedTreesSummary, error) {
 	dataDir := s.CopyProfile().DataDir
+	readDir := s.readDir
+	if readDir == nil {
+		readDir = os.ReadDir
+	}
 
 	// 1. Physical filesystem observations strictly outside Store.mu.
 	spoolItems := map[string]domain.ProtectedTreeItem{}
 	spoolRoot := filepath.Join(dataDir, "storage", "provider-spool")
-	if projects, err := os.ReadDir(spoolRoot); err == nil {
+	if projects, err := readDir(spoolRoot); err == nil {
 		for _, proj := range projects {
 			if ctx.Err() != nil {
 				return domain.ProtectedTreesSummary{}, ctx.Err()
@@ -28,7 +32,7 @@ func (s *Store) DiscoverProtectedTrees(ctx context.Context) (domain.ProtectedTre
 			if !proj.IsDir() {
 				continue
 			}
-			works, err := os.ReadDir(filepath.Join(spoolRoot, proj.Name()))
+			works, err := readDir(filepath.Join(spoolRoot, proj.Name()))
 			if err != nil {
 				continue
 			}
@@ -48,7 +52,7 @@ func (s *Store) DiscoverProtectedTrees(ctx context.Context) (domain.ProtectedTre
 
 	retainedItems := map[string]domain.ProtectedTreeItem{}
 	retainedRoot := filepath.Join(dataDir, "storage", "authoring-retained")
-	if entries, err := os.ReadDir(retainedRoot); err == nil {
+	if entries, err := readDir(retainedRoot); err == nil {
 		for _, entry := range entries {
 			if ctx.Err() != nil {
 				return domain.ProtectedTreesSummary{}, ctx.Err()
@@ -65,7 +69,7 @@ func (s *Store) DiscoverProtectedTrees(ctx context.Context) (domain.ProtectedTre
 	}
 
 	priorItems := map[string]domain.ProtectedTreeItem{}
-	if entries, err := os.ReadDir(dataDir); err == nil {
+	if entries, err := readDir(dataDir); err == nil {
 		for _, entry := range entries {
 			if ctx.Err() != nil {
 				return domain.ProtectedTreesSummary{}, ctx.Err()

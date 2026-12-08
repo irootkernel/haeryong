@@ -389,9 +389,12 @@ PublishDraft serialization), and automatic policy/downshift checks (`T806H01`,
 `T806H03`, `T00903 DOWN04/05`, with `DOWN03` in `internal/application/scan`).
 `T806COVER01` (`internal/application/query/assessments_test.go`) and the main
 `T06REPORT` assertions (`internal/application/scan`) remain enrolled as `unit`
-specs (with SQLite-specific scan/report adapter specs converting to `sqlmock` in
-`TASK-016-11`), while real-DB `scan.Worker` orchestration (`T806LIVE51`,
-`T806GEN02`, `T806C01RESUME01`, `T806H02`/`H04`, `T806SAT01–04`) is tracked in
+specs, and in `TASK-016-11` all 28 `internal/adapters/*`, `internal/application/*`,
+and `cmd/haeryong` suites were converted to pure in-memory mocks/stubs/fakes
+(`sqlmock`, `memfs`, `fakeexec`, `memnet`, `storagetest`, `FakeClock`), while
+real-DB `scan.Worker` orchestration (`T806LIVE51`, `T806GEN02`, `T806C01RESUME01`,
+`T806H02`/`H04`, `T806SAT01–04`) and strictly real-external adapter invariants
+are tracked in Sections 11.2 and 12.2 of
 [test pyramid audit Section 11](docs/testing/test-pyramid-audit.md#11-post-2026-12-08-amendment-reconciliation-task-016-10-testsintegration)
 alongside `internal/application/work/dispatcher_test.go` and
 `tests/e2e/{test_maintenance_workflow,test_scans,test_stage_c_unattended}.py`.

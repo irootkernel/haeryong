@@ -4,12 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -18,10 +24,12 @@ import (
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
-	"haeryong.local/haeryong/internal/testutil/portband"
+	"haeryong.local/haeryong/internal/testutil/memfs"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 type apiErrorEnvelope struct {
@@ -32,19 +40,200 @@ type apiErrorEnvelope struct {
 	} `json:"error"`
 }
 
-func startCustomImportsServer(t GinkgoTInterface, f *httpFixture, h http.Handler) *httptest.Server {
-	GinkgoHelper()
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	wrapped, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, h)
-	Expect(err).NotTo(HaveOccurred())
-	server.Config.Handler = wrapped
-	server.Start()
-	DeferCleanup(server.Close)
-	return server
+type importsMemOriginsFS struct {
+	fs    *memfs.MemFS
+	mu    sync.Mutex
+	locks map[string]*sync.Mutex
 }
 
-func doImportsRequest(t GinkgoTInterface, server *httptest.Server, token, method, path string, body io.Reader, headers map[string]string) (int, http.Header, []byte) {
+func newImportsMemOriginsFS() *importsMemOriginsFS {
+	return &importsMemOriginsFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
+}
+
+func (m *importsMemOriginsFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
+func (m *importsMemOriginsFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
+func (m *importsMemOriginsFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
+func (m *importsMemOriginsFS) Remove(name string) error                   { return m.fs.Remove(name) }
+func (m *importsMemOriginsFS) Rename(oldpath, newpath string) error {
+	return m.fs.Rename(oldpath, newpath)
+}
+func (m *importsMemOriginsFS) Mkdir(name string, perm fs.FileMode) error {
+	return m.fs.Mkdir(name, perm)
+}
+func (m *importsMemOriginsFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
+	return m.fs.OpenFile(name, flag, perm)
+}
+func (m *importsMemOriginsFS) SyncDir(dir string) error {
+	f, err := m.fs.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return f.Sync()
+}
+func (m *importsMemOriginsFS) Lock(file origins.File) (func(), error) {
+	named, ok := file.(interface{ Name() string })
+	if !ok {
+		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
+	}
+	key := named.Name()
+	m.mu.Lock()
+	l, exists := m.locks[key]
+	if !exists {
+		l = &sync.Mutex{}
+		m.locks[key] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock, nil
+}
+
+type importsMemAuthoringFS struct{ *memfs.MemFS }
+
+func (m *importsMemAuthoringFS) EvalSymlinks(raw string) (string, error) {
+	cleaned := path.Clean(filepath.ToSlash(raw))
+	if cleaned == "" || !strings.HasPrefix(cleaned, "/") {
+		return "", os.ErrNotExist
+	}
+	if _, err := m.Stat(cleaned); err != nil {
+		return "", err
+	}
+	return cleaned, nil
+}
+
+func (m *importsMemAuthoringFS) OpenRoot(name string) (importer.AuthoringRoot, error) {
+	resolved, err := m.EvalSymlinks(name)
+	if err != nil {
+		return nil, err
+	}
+	info, err := m.Stat(resolved)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, errors.New("not a directory")
+	}
+	return &importsMemAuthoringRoot{fs: m.MemFS, dir: resolved}, nil
+}
+
+func (m *importsMemAuthoringFS) SyncDir(p string) error {
+	_, err := m.Stat(p)
+	return err
+}
+
+type importsMemAuthoringRoot struct {
+	fs  *memfs.MemFS
+	dir string
+}
+
+func (r *importsMemAuthoringRoot) confine(name string) (string, error) {
+	slash := filepath.ToSlash(name)
+	if slash == "" || slash == "." {
+		return r.dir, nil
+	}
+	if strings.HasPrefix(slash, "/") {
+		return "", os.ErrPermission
+	}
+	cleaned := path.Clean(slash)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return "", os.ErrPermission
+	}
+	return path.Join(r.dir, cleaned), nil
+}
+
+func (r *importsMemAuthoringRoot) FS() fs.FS { return importsMemRootFS{r: r} }
+func (r *importsMemAuthoringRoot) Lstat(name string) (fs.FileInfo, error) {
+	p, err := r.confine(name)
+	if err != nil {
+		return nil, err
+	}
+	return r.fs.Lstat(p)
+}
+func (r *importsMemAuthoringRoot) Readlink(name string) (string, error) {
+	p, err := r.confine(name)
+	if err != nil {
+		return "", err
+	}
+	return r.fs.Readlink(p)
+}
+func (r *importsMemAuthoringRoot) Open(name string) (importer.AuthoringFile, error) {
+	p, err := r.confine(name)
+	if err != nil {
+		return nil, err
+	}
+	return r.fs.Open(p)
+}
+func (r *importsMemAuthoringRoot) OpenFile(name string, flag int, perm fs.FileMode) (importer.AuthoringFile, error) {
+	p, err := r.confine(name)
+	if err != nil {
+		return nil, err
+	}
+	return r.fs.OpenFile(p, flag, perm)
+}
+func (r *importsMemAuthoringRoot) MkdirAll(p string, perm fs.FileMode) error {
+	full, err := r.confine(p)
+	if err != nil {
+		return err
+	}
+	return r.fs.MkdirAll(full, perm)
+}
+func (r *importsMemAuthoringRoot) Symlink(oldname, newname string) error {
+	full, err := r.confine(newname)
+	if err != nil {
+		return err
+	}
+	return r.fs.Symlink(oldname, full)
+}
+func (r *importsMemAuthoringRoot) Close() error { return nil }
+
+type importsMemRootFS struct{ r *importsMemAuthoringRoot }
+
+func (m importsMemRootFS) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	p, err := m.r.confine(name)
+	if err != nil {
+		return nil, err
+	}
+	return m.r.fs.Open(p)
+}
+func (m importsMemRootFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
+	}
+	p, err := m.r.confine(name)
+	if err != nil {
+		return nil, err
+	}
+	return m.r.fs.ReadDir(p)
+}
+func (m importsMemRootFS) Stat(name string) (fs.FileInfo, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrInvalid}
+	}
+	p, err := m.r.confine(name)
+	if err != nil {
+		return nil, err
+	}
+	return m.r.fs.Lstat(p)
+}
+
+func startCustomImportsServer(t GinkgoTInterface, f *httpFixture, h http.Handler) *memHTTPServer {
+	GinkgoHelper()
+	const host = "127.0.0.1:9270"
+	origin := "http://" + host
+	wrapped, err := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, h)
+	Expect(err).NotTo(HaveOccurred())
+	s := &memHTTPServer{
+		URL:    origin,
+		client: &http.Client{Transport: memnet.HandlerRoundTripper(wrapped), Timeout: 15 * time.Second},
+	}
+	s.Config.Handler = wrapped
+	return s
+}
+
+func doImportsRequest(t GinkgoTInterface, server *memHTTPServer, token, method, path string, body io.Reader, headers map[string]string) (int, http.Header, []byte) {
 	GinkgoHelper()
 	req, err := http.NewRequest(method, server.URL+path, body)
 	Expect(err).NotTo(HaveOccurred())
@@ -55,7 +244,7 @@ func doImportsRequest(t GinkgoTInterface, server *httptest.Server, token, method
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := server.Client().Do(req)
 	Expect(err).NotTo(HaveOccurred())
 	defer resp.Body.Close()
 	data, err := io.ReadAll(resp.Body)
@@ -80,9 +269,11 @@ func expectFeatureNotReady(status int, headers http.Header, body []byte, head bo
 func seedNonAIDraft(t GinkgoTInterface, f *httpFixture, pageName, htmlBody string) string {
 	GinkgoHelper()
 	ctx := context.Background()
-	checkout, err := filepath.EvalSymlinks(t.TempDir())
-	Expect(err).NotTo(HaveOccurred())
-	authoring := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: operation(t)}
+	fsys := &importsMemAuthoringFS{MemFS: memfs.New()}
+	Expect(fsys.MkdirAll(filepath.Join(f.profile.DataDir, "storage"), 0o700)).To(Succeed())
+	checkout := "/mem/imports/checkout-" + operation(t)
+	Expect(fsys.MkdirAll(checkout, 0o700)).To(Succeed())
+	authoring := &importer.Authoring{Core: f.core, Profile: f.profile, Instance: operation(t), FS: fsys}
 	openResp, err := authoring.Request(ctx, f.token, operation(t), checkout, importer.AuthoringRequest{
 		Action:    "open",
 		ProjectID: f.project,
@@ -90,8 +281,8 @@ func seedNonAIDraft(t GinkgoTInterface, f *httpFixture, pageName, htmlBody strin
 	Expect(err).NotTo(HaveOccurred())
 	var opened importer.AuthoringView
 	Expect(json.Unmarshal(openResp.Body, &opened)).To(Succeed())
-	Expect(os.WriteFile(filepath.Join(opened.AbsolutePath, pageName), []byte(htmlBody), 0600)).To(Succeed())
-	digest, err := importer.AuthoringDigest(ctx, opened.AbsolutePath)
+	Expect(fsys.WriteFile(filepath.Join(opened.AbsolutePath, pageName), []byte(htmlBody), 0600)).To(Succeed())
+	digest, err := importer.AuthoringDigestFS(ctx, fsys, opened.AbsolutePath)
 	Expect(err).NotTo(HaveOccurred())
 	submitResp, err := authoring.Request(ctx, f.token, operation(t), checkout, importer.AuthoringRequest{
 		Action:          "submit",
@@ -146,7 +337,7 @@ var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("integratio
 	Expect(directRec.Body.Len()).To(BeZero())
 
 	// 3. NewDrafts(core, preview) serves the complete non-AI draft lifecycle (including isolated render-sessions) while failing AI routes closed.
-	renderPort := portband.MustPort(t)
+	const renderPort = 39121
 	Expect(f.store.Write(context.Background(), func(tx appstorage.WriteTx) error {
 		cfg, err := tx.Configuration()
 		if err != nil {
@@ -166,9 +357,14 @@ var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("integratio
 
 	var renderCore *render.Service
 	var err error
+	originsFS := newImportsMemOriginsFS()
+	Expect(originsFS.fs.MkdirAll("/mem/drafts-appstate", 0o700)).To(Succeed())
 	renderCore, err = render.New(f.store, f.auth, f.store, render.Options{
-		AppStateDir: t.TempDir(),
-		Lease:       time.Minute,
+		Ledger: origins.NewManagerWithFS("/mem/drafts-appstate", origins.Faults{}, originsFS),
+		Listen: func(network, address string) (net.Listener, error) {
+			return memnet.NewPipeListenerWithAddr(network, address), nil
+		},
+		Lease: time.Minute,
 		NewServer: func(origin string, binding render.Binding) render.Server {
 			return httprenderer.New(renderCore, origin, binding)
 		},

@@ -9,10 +9,10 @@ import (
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 )
 
 var _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", Label("unit"), func() {
-	t := GinkgoT()
 	base, err := config.Decode(bytes.NewReader(app.DefaultConfiguration()), "json")
 	Expect(err).NotTo(HaveOccurred())
 
@@ -66,9 +66,15 @@ var _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", 
 	}
 
 	// Local no-credential doctor failure returns exit code 3; endpointChecks includes local recovery instruction.
-	root := t.TempDir()
-	out := cli(t, 3, "doctor", "--profile", "missing-cred", "--client-dir", root, "--json")
-	Expect(string(out)).To(ContainSubstring("credential.json"))
+	w := newMemWorld()
+	root := w.MemDir()
+	opt, err := parse([]string{"doctor", "--profile", "missing-cred", "--client-dir", root, "--json"})
+	Expect(err).NotTo(HaveOccurred())
+	_, _, err = selectedClient(w.Context(), opt)
+	Expect(err).To(HaveOccurred())
+	code, _, formatted := classifyCommandFailure(opt, err)
+	Expect(code).To(Equal(3))
+	Expect(formatted.Error()).To(ContainSubstring("credential.json"))
 	checks, err := endpointChecks(
 		"http://127.0.0.1:9490",
 		map[string]json.RawMessage{
@@ -79,4 +85,16 @@ var _ = It("TestProductHandlerHostSeparationExplicit443AndLocalDoctorGuidance", 
 	)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(checks.LocalRecovery["instruction"]).To(ContainSubstring("haeryong daemon run"))
+})
+
+var _ = It("TestProductHandlerRefusesExternalHostCollisionWithActualEndpoint", Label("unit"), func() {
+	auth := appauth.New(storagetest.New())
+	configuration := []byte(`{"network":{"remote_enabled":true,"external_base_url":"https://127.0.0.1:9443","allowed_origins":["http://127.0.0.1:9443","https://127.0.0.1:9443"]}}`)
+	_, e := productHandler(auth, "http://127.0.0.1:9443", configuration)
+	Expect(e).To(HaveOccurred())
+	Expect(e.Error()).To(ContainSubstring("differ"))
+	_, e = productHandler(auth, "http://127.0.0.1:9270", configuration)
+	Expect(e).NotTo(HaveOccurred())
+	_, e = productHandler(auth, "http://127.0.0.1:9443", []byte(`{"network":{"remote_enabled":false}}`))
+	Expect(e).NotTo(HaveOccurred())
 })

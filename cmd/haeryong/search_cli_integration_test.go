@@ -118,9 +118,9 @@ var _ = It("SC14 seeded scoped and owner CLI preserve required safe reasons from
 		token   string
 		reasons []query.IndexReason
 	}{{f.token, []query.IndexReason{{Code: "read_failed", VersionCount: "1"}, {Code: "storage_failed", VersionCount: "1"}}}, {token, []query.IndexReason{{Code: "read_failed", VersionCount: "1"}}}} {
-		_, flags := callerProfile(t, f.sel, f.session, reader.token, f.base)
+		_, flags := f.w.CallerProfile(f.sel, f.session, reader.token, f.base)
 		args := []string{"search", "--query", "needle", "--project", p, "--versions", "all", "--kind", "page", "--limit", "1"}
-		raw := cli(t, 0, append(args, flags...)...)
+		raw := wCLI(f.w, 0, append(args, flags...)...)
 		var result struct {
 			Data query.SearchPage `json:"data"`
 		}
@@ -130,7 +130,7 @@ var _ = It("SC14 seeded scoped and owner CLI preserve required safe reasons from
 		request, e := http.NewRequest("GET", f.base+"/api/v1/search?"+url.Values{"q": {"needle"}, "project_id": {p}, "versions": {"all"}, "kind": {"page"}, "limit": {"1"}}.Encode(), nil)
 		Expect(e).NotTo(HaveOccurred())
 		request.Header.Set("Authorization", "Bearer "+reader.token)
-		response, e := http.DefaultClient.Do(request)
+		response, e := f.w.HTTPClient(f.base).Do(request)
 		Expect(e).NotTo(HaveOccurred())
 		var expected struct {
 			Data query.SearchPage `json:"data"`
@@ -139,7 +139,7 @@ var _ = It("SC14 seeded scoped and owner CLI preserve required safe reasons from
 		Expect(response.Body.Close()).To(Succeed())
 		Expect(response.StatusCode).To(Equal(200))
 		Expect(result.Data).To(Equal(expected.Data))
-		next := cli(t, 0, append(append(args, "--cursor", *result.Data.NextCursor), flags...)...)
+		next := wCLI(f.w, 0, append(append(args, "--cursor", *result.Data.NextCursor), flags...)...)
 		Expect(json.Unmarshal(next, &result)).To(Succeed())
 		Expect(result.Data.Index.Reasons).To(Equal(reader.reasons))
 	}

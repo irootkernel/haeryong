@@ -12,7 +12,7 @@ var _ = It("Task01102 AW18 complete ready replacement inherits the current candi
 	f := newAuthoringFixture()
 	f.write("overview.html", "original")
 	save := func(title string, purpose *string) {
-		digest, e := importer.AuthoringDigest(ctx, f.view.AbsolutePath)
+		digest, e := importer.AuthoringDigestFS(ctx, f.fsys, f.view.AbsolutePath)
 		Expect(e).To(Succeed())
 		r, e := f.a.Request(ctx, f.token, key(GinkgoT()), f.checkout, importer.AuthoringRequest{Action: "submit", Precondition: &f.view.Precondition, SubmittedDigest: digest, Title: title, DocumentPurpose: purpose})
 		Expect(e).To(Succeed())

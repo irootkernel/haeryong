@@ -3,13 +3,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/url"
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	client "haeryong.local/haeryong/internal/adapters/client"
-	"net/http"
-	"net/http/httptest"
-	"net/url"
-	"strings"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 var _ = Describe("reference CLI", Label("unit"), func() {
@@ -41,7 +42,7 @@ var _ = Describe("reference CLI", Label("unit"), func() {
 	It("RF08 issues one feature GET without retry and maps auth/gone/unavailable exits", func() {
 		for _, status := range []int{200, 400, 401, 403, 404, 410, 503} {
 			count := 0
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				count++
 				Expect(r.Method).To(Equal("GET"))
 				Expect(r.URL.Query().Get("reference_id")).To(Equal("../참조/%2F"))
@@ -51,14 +52,14 @@ var _ = Describe("reference CLI", Label("unit"), func() {
 				} else {
 					json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": map[int]string{400: "INVALID_REQUEST", 401: "AUTH_REQUIRED", 403: "FORBIDDEN", 404: "NOT_FOUND", 410: "TARGET_GONE", 503: "SERVICE_RECOVERING"}[status], "details": map[string]any{}}})
 				}
-			}))
-			api, err := client.New(server.URL, "default", client.Credential{Endpoint: server.URL, Profile: "default", LibraryID: version, Token: strings.Repeat("a", 64)})
+			})
+			const origin = "http://127.0.0.1:19270"
+			api, err := client.New(origin, "default", client.Credential{Endpoint: origin, Profile: "default", LibraryID: version, Token: strings.Repeat("a", 64)}, client.WithTransport(memnet.HandlerRoundTripper(handler)))
 			Expect(err).NotTo(HaveOccurred())
 			opt, err := parse([]string{"references", "resolve", "--version", version, "--reference-id", "../참조/%2F"})
 			Expect(err).NotTo(HaveOccurred())
 			emitted := false
 			err = referenceCLI(context.Background(), api, opt, func(any) error { emitted = true; return nil })
-			server.Close()
 			Expect(count).To(Equal(1))
 			if status == 200 {
 				Expect(err).NotTo(HaveOccurred())

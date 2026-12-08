@@ -21,7 +21,7 @@ var _ = Describe("typed stage-3 settlements", Label("unit"), func() {
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "a1200000-0000-4000-8000-000000000001"
 		session, se := f.auth.Authenticate(context.Background(), f.token)
 		Expect(se).NotTo(HaveOccurred())
@@ -50,7 +50,7 @@ var _ = Describe("typed stage-3 settlements", Label("unit"), func() {
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "a1200000-0000-4000-8000-000000000002"
 		f.reader.hook = func() {
 			f.reader.hook = nil
@@ -70,7 +70,7 @@ var _ = Describe("typed stage-3 settlements", Label("unit"), func() {
 		f := newVerificationFixture(t)
 		f.reader.blobs[gitRevision+"\x00f.txt"] = "data\n"
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"f.txt"}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		key := "a1200000-0000-4000-8000-000000000003"
 		// The commit transaction fails with an ordinary storage error.
 		failing := &armedStore{Store: f.store}
@@ -112,7 +112,7 @@ var _ = Describe("expectation upload ownership", Label("unit"), func() {
 		blob := "package main\n\nfunc main() {}\n"
 		f.reader.blobs[gitRevision+"\x00pkg/main.go"] = blob
 		f.buildVersion(gitMeta(gitRevision), `{"id":"ev","source_id":"src","capture_status":"reference_only","path":"pkg/main.go","line_start":3,"line_end":3}`, "", nil)
-		f.configure(gitMapping(t.TempDir()))
+		f.configure(gitMapping("/mem/repo"))
 		// Seed a foreign sealed body upload bound to this key, and call as a
 		// scoped principal (the owner keeps the adoption exception).
 		foreign := "a1400000-0000-4000-8000-000000000009"

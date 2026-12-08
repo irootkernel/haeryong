@@ -22,6 +22,10 @@ import (
 )
 
 func isProductCommand(opt options) bool {
+	return isProductCommandCtx(context.Background(), opt)
+}
+
+func isProductCommandCtx(ctx context.Context, opt options) bool {
 	if len(opt.command) >= 2 && opt.command[0] == "auth" && opt.command[1] == "sessions" {
 		return true
 	}
@@ -36,7 +40,7 @@ func isProductCommand(opt options) bool {
 		if e != nil {
 			return false
 		}
-		_, e = os.Stat(filepath.Join(root, "credential.json"))
+		_, e = fsFor(ctx).Stat(filepath.Join(root, "credential.json"))
 		return e == nil
 	}
 	return false
@@ -51,16 +55,16 @@ func clientDirectory(opt options) (string, error) {
 	}
 	return filepath.Join(home, "haeryong", "clients", opt.selection.Profile), nil
 }
-func selectedClient(ctx context.Context, opt options) (*client.Client, *clientstate.Store, error) {
+func selectedClient(ctx context.Context, opt options) (*client.Client, callerState, error) {
 	root, e := clientDirectory(opt)
 	if e != nil {
 		return nil, nil, e
 	}
-	state, e := clientstate.New(root)
+	state, e := openCallerState(ctx, root, false)
 	if e != nil {
 		return nil, nil, e
 	}
-	api, e := credentialClient(opt, root)
+	api, e := credentialClientCtx(ctx, opt, root)
 	if e != nil {
 		return nil, nil, e
 	}
@@ -70,12 +74,12 @@ func selectedClient(ctx context.Context, opt options) (*client.Client, *clientst
 	return api, state, nil
 }
 
-func credentialClient(opt options, root string) (*client.Client, error) {
+func credentialClientCtx(ctx context.Context, opt options, root string) (*client.Client, error) {
 	path := opt.flags["credential"]
 	if path == "" {
 		path = filepath.Join(root, "credential.json")
 	}
-	credential, e := client.LoadCredential(path)
+	credential, e := loadCredentialCtx(ctx, path)
 	if e != nil {
 		return nil, commandError{3, e}
 	}
@@ -83,7 +87,7 @@ func credentialClient(opt options, root string) (*client.Client, error) {
 	if endpoint == "" {
 		endpoint = credential.Endpoint
 	}
-	api, e := client.New(endpoint, opt.selection.Profile, credential)
+	api, e := newClientCtx(ctx, endpoint, opt.selection.Profile, credential)
 	if e != nil {
 		return nil, commandError{3, e}
 	}
@@ -439,7 +443,7 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 	}
 	return commandError{5, fmt.Errorf("FEATURE_NOT_READY: %s", strings.Join(args, " "))}
 }
-func configCommand(ctx context.Context, opt options, api *client.Client, state *clientstate.Store, emit func(any) error) error {
+func configCommand(ctx context.Context, opt options, api *client.Client, state callerState, emit func(any) error) error {
 	args := opt.command
 	if len(args) < 2 {
 		return invalid("use config show/plan/apply/export/import")
@@ -467,7 +471,7 @@ func configCommand(ctx context.Context, opt options, api *client.Client, state *
 			return e
 		}
 		if path := opt.flags["output"]; path != "" {
-			f, e := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+			f, e := fsFor(ctx).OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 			if e != nil {
 				return e
 			}
@@ -552,7 +556,7 @@ func configCommand(ctx context.Context, opt options, api *client.Client, state *
 			}
 			body = json.RawMessage(saved.FinalBody)
 		} else if errors.Is(e, domain.ErrNotFound) {
-			f, e := os.Open(path)
+			f, e := fsFor(ctx).Open(path)
 			if e != nil {
 				return e
 			}

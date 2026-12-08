@@ -34,6 +34,7 @@ type Selection struct {
 	Profile    string
 	DataDir    string
 	VolumeRoot string
+	FS         FS
 }
 
 type Profile struct {
@@ -45,6 +46,7 @@ type Profile struct {
 	DataDir      string `json:"data_dir"`
 	VolumeRoot   string `json:"volume_root,omitempty"`
 	ControlKey   string `json:"control_key"`
+	fs           FS
 }
 
 type RestoreSwitch struct {
@@ -57,7 +59,8 @@ type RestoreSwitch struct {
 
 type LockedProfile struct {
 	Profile Profile
-	lock    *os.File
+	lock    io.Closer
+	fs      FS
 }
 
 func (p *LockedProfile) Close() error { return p.lock.Close() }
@@ -86,7 +89,7 @@ func (s Selection) path() (string, error) {
 		return "", errors.New("invalid profile name")
 	}
 	if s.DataDir != "" {
-		return filepath.Abs(s.DataDir)
+		return fsOrDefault(s.FS).Abs(s.DataDir)
 	}
 	root, err := DefaultProfilesRoot()
 	if err != nil {
@@ -119,7 +122,7 @@ func DefaultProfilesRoot() (string, error) {
 	}
 }
 
-func volumeFor(path, explicit string) (string, error) {
+func volumeFor(fsys FS, path, explicit string) (string, error) {
 	root := explicit
 	if root == "" && runtime.GOOS == "darwin" && strings.HasPrefix(path, "/Volumes/") {
 		parts := strings.Split(strings.TrimPrefix(path, "/Volumes/"), string(os.PathSeparator))
@@ -128,18 +131,18 @@ func volumeFor(path, explicit string) (string, error) {
 	if root == "" {
 		return "", nil
 	}
-	root, err := filepath.Abs(root)
+	root, err := fsys.Abs(root)
 	if err != nil {
 		return "", err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err = fsys.EvalSymlinks(root)
 	if err != nil {
 		return "", fmt.Errorf("configured volume unavailable: %w", err)
 	}
 	if !within(root, path) {
 		return "", errors.New("data directory is outside volume root")
 	}
-	if err := requireMount(root); err != nil {
+	if err := fsys.RequireMount(root); err != nil {
 		return "", err
 	}
 	return root, nil
@@ -153,51 +156,52 @@ func within(root, path string) bool {
 // Initialize creates only an explicitly selected library. A custom directory's
 // parent must exist, so a missing mount hierarchy is never recreated implicitly.
 func Initialize(s Selection) (Profile, error) {
+	fsys := fsOrDefault(s.FS)
 	path, err := s.path()
 	if err != nil {
 		return Profile{}, err
 	}
-	if _, err := volumeFor(path, s.VolumeRoot); err != nil {
+	if _, err := volumeFor(fsys, path, s.VolumeRoot); err != nil {
 		return Profile{}, err
 	}
 	if s.DataDir == "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		if err := fsys.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			return Profile{}, err
 		}
 	}
-	parent, err := filepath.EvalSymlinks(filepath.Dir(path))
+	parent, err := fsys.EvalSymlinks(filepath.Dir(path))
 	if err != nil {
 		return Profile{}, fmt.Errorf("data parent unavailable (not created): %w", err)
 	}
 	path = filepath.Join(parent, filepath.Base(path))
-	volume, err := volumeFor(path, s.VolumeRoot)
+	volume, err := volumeFor(fsys, path, s.VolumeRoot)
 	if err != nil {
 		return Profile{}, err
 	}
 	// Existing empty directories are allowed, but an initialized identity is not.
-	if err := os.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := fsys.Mkdir(path, 0700); err != nil && !errors.Is(err, os.ErrExist) {
 		return Profile{}, err
 	}
-	path, err = filepath.EvalSymlinks(path)
+	path, err = fsys.EvalSymlinks(path)
 	if err != nil {
 		return Profile{}, err
 	}
-	if err := privateDir(path); err != nil {
+	if err := fsys.CheckPrivateDir(path); err != nil {
 		return Profile{}, err
 	}
-	volume, err = volumeFor(path, s.VolumeRoot)
+	volume, err = volumeFor(fsys, path, s.VolumeRoot)
 	if err != nil {
 		return Profile{}, err
 	}
-	lock, err := lockProfile(path)
+	lock, err := lockProfileFS(fsys, path)
 	if err != nil {
 		return Profile{}, err
 	}
 	defer lock.Close()
-	if _, err := os.Lstat(filepath.Join(path, "profile.json")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := fsys.Lstat(filepath.Join(path, "profile.json")); !errors.Is(err, os.ErrNotExist) {
 		return Profile{}, errors.New("profile identity already exists or cannot be inspected; initialization refused")
 	}
-	entries, err := os.ReadDir(path)
+	entries, err := fsys.ReadDir(path)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -218,16 +222,16 @@ func Initialize(s Selection) (Profile, error) {
 	if err != nil {
 		return Profile{}, err
 	}
-	p := Profile{Format: 2, StorageState: "pending", LibraryID: library, ProfileID: id, Name: s.Profile, DataDir: path, VolumeRoot: volume, ControlKey: key}
+	p := Profile{Format: 2, StorageState: "pending", LibraryID: library, ProfileID: id, Name: s.Profile, DataDir: path, VolumeRoot: volume, ControlKey: key, fs: s.FS}
 	for _, name := range []string{"runtime", "storage"} {
-		if err := os.Mkdir(filepath.Join(path, name), 0700); err != nil {
+		if err := fsys.Mkdir(filepath.Join(path, name), 0700); err != nil {
 			return Profile{}, err
 		}
 	}
-	if err := writeJSON(path, "profile.json", p); err != nil {
+	if err := writeJSONFS(fsys, path, "profile.json", p); err != nil {
 		return Profile{}, err
 	}
-	if err := syncDir(filepath.Dir(path)); err != nil {
+	if err := fsys.SyncDir(filepath.Dir(path)); err != nil {
 		return Profile{}, err
 	}
 	return p, nil
@@ -236,22 +240,23 @@ func Initialize(s Selection) (Profile, error) {
 // Load is read-only and never initializes missing paths or rewrites credentials.
 func Load(s Selection) (Profile, error) { return loadProfile(s, false) }
 func loadProfile(s Selection, recoverSwitch bool) (Profile, error) {
+	fsys := fsOrDefault(s.FS)
 	path, err := s.path()
 	if err != nil {
 		return Profile{}, err
 	}
-	if _, err := volumeFor(path, s.VolumeRoot); err != nil {
+	if _, err := volumeFor(fsys, path, s.VolumeRoot); err != nil {
 		return Profile{}, err
 	}
-	path, err = filepath.EvalSymlinks(path)
+	path, err = fsys.EvalSymlinks(path)
 	if err != nil {
 		return Profile{}, fmt.Errorf("profile unavailable; explicit init required: %w", err)
 	}
-	if err := privateDir(path); err != nil {
+	if err := fsys.CheckPrivateDir(path); err != nil {
 		return Profile{}, err
 	}
 	var p Profile
-	if err := readJSON(filepath.Join(path, "profile.json"), &p); err != nil {
+	if err := readJSONFS(fsys, filepath.Join(path, "profile.json"), &p); err != nil {
 		return Profile{}, err
 	}
 	if ((p.Format != 1 || p.StorageState != "") && (p.Format != 2 || (p.StorageState != "pending" && p.StorageState != "ready"))) || p.Name != s.Profile || p.DataDir != path || !validID(p.LibraryID) || !validID(p.ProfileID) {
@@ -261,20 +266,20 @@ func loadProfile(s Selection, recoverSwitch bool) (Profile, error) {
 	if err != nil || len(key) != 32 {
 		return Profile{}, errors.New("invalid protected local-control key")
 	}
-	if _, err := volumeFor(path, p.VolumeRoot); err != nil {
+	if _, err := volumeFor(fsys, path, p.VolumeRoot); err != nil {
 		return Profile{}, err
 	}
 	for _, name := range []string{"runtime", "storage"} {
-		if err := privateDir(filepath.Join(path, name)); err != nil {
+		if err := fsys.CheckPrivateDir(filepath.Join(path, name)); err != nil {
 			if recoverSwitch && name == "storage" && errors.Is(err, os.ErrNotExist) {
 				var marker RestoreSwitch
-				if e := readJSON(filepath.Join(path, "runtime", "restore-active.json"), &marker); e != nil {
+				if e := readJSONFS(fsys, filepath.Join(path, "runtime", "restore-active.json"), &marker); e != nil {
 					return Profile{}, e
 				}
 				if !validID(marker.ID) || (marker.Phase != "switching" && marker.Phase != "rolling_back" && marker.Phase != "rollback_incoming_saved") || marker.OldProfile.ProfileID != p.ProfileID || marker.OldProfile.DataDir != path || marker.Rollback != filepath.Join(path, ".restore-"+marker.ID+".prior") || marker.Staging != filepath.Join(path, ".restore-"+marker.ID+".staging") {
 					return Profile{}, errors.New("invalid restore switch binding")
 				}
-				if e := privateDir(marker.Rollback); e != nil {
+				if e := fsys.CheckPrivateDir(marker.Rollback); e != nil {
 					return Profile{}, e
 				}
 				continue
@@ -282,6 +287,7 @@ func loadProfile(s Selection, recoverSwitch bool) (Profile, error) {
 			return Profile{}, err
 		}
 	}
+	p.fs = s.FS
 	return p, nil
 }
 
@@ -293,11 +299,12 @@ func validID(s string) bool {
 func OpenWriter(s Selection) (*LockedProfile, error)         { return openWriter(s, false) }
 func OpenRecoveryWriter(s Selection) (*LockedProfile, error) { return openWriter(s, true) }
 func openWriter(s Selection, recoverSwitch bool) (*LockedProfile, error) {
+	fsys := fsOrDefault(s.FS)
 	p, err := loadProfile(s, recoverSwitch)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := lockProfile(p.DataDir)
+	lock, err := lockProfileFS(fsys, p.DataDir)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +314,7 @@ func openWriter(s Selection, recoverSwitch bool) (*LockedProfile, error) {
 		lock.Close()
 		return nil, errors.New("profile changed while acquiring writer ownership")
 	}
-	return &LockedProfile{Profile: p, lock: lock}, nil
+	return &LockedProfile{Profile: p, lock: lock, fs: s.FS}, nil
 }
 
 func privateDir(path string) error {
@@ -339,23 +346,21 @@ func privateFile(path string, flags int) (*os.File, error) {
 	return f, nil
 }
 
-func lockProfile(path string) (*os.File, error) {
-	f, err := privateFile(filepath.Join(path, "writer.lock"), os.O_RDWR|os.O_CREATE)
+func lockProfileFS(fsys FS, path string) (io.Closer, error) {
+	f, err := fsys.OpenPrivateFile(filepath.Join(path, "writer.lock"), os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+	unlock, err := fsys.TryLock(f)
+	if err != nil {
 		f.Close()
-		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, ErrLocked
-		}
 		return nil, err
 	}
-	return f, nil
+	return &lockHandle{file: f, unlock: unlock}, nil
 }
 
-func readJSON(path string, target any) error {
-	f, err := privateFile(path, os.O_RDONLY)
+func readJSONFS(fsys FS, path string, target any) error {
+	f, err := fsys.OpenPrivateFile(path, os.O_RDONLY)
 	if err != nil {
 		return err
 	}
@@ -374,15 +379,17 @@ func readJSON(path string, target any) error {
 	return nil
 }
 
-func writeJSON(dir, name string, value any) error { return writeJSONWithFault(dir, name, value, nil) }
+func writeJSONFS(fsys FS, dir, name string, value any) error {
+	return writeJSONWithFaultFS(fsys, dir, name, value, nil)
+}
 
-func writeJSONWithFault(dir, name string, value any, fault func(string) error) error {
-	f, err := os.CreateTemp(dir, ".record-*")
+func writeJSONWithFaultFS(fsys FS, dir, name string, value any, fault func(string) error) error {
+	f, err := fsys.CreateTemp(dir, ".record-*")
 	if err != nil {
 		return err
 	}
 	temp := f.Name()
-	defer os.Remove(temp)
+	defer fsys.Remove(temp)
 	if err := json.NewEncoder(f).Encode(value); err != nil {
 		f.Close()
 		return err
@@ -405,7 +412,7 @@ func writeJSONWithFault(dir, name string, value any, fault func(string) error) e
 			return err
 		}
 	}
-	if err := os.Rename(temp, filepath.Join(dir, name)); err != nil {
+	if err := fsys.Rename(temp, filepath.Join(dir, name)); err != nil {
 		return err
 	}
 	if fault != nil {
@@ -413,7 +420,7 @@ func writeJSONWithFault(dir, name string, value any, fault func(string) error) e
 			return err
 		}
 	}
-	return syncDir(dir)
+	return fsys.SyncDir(dir)
 }
 
 func syncDir(path string) error {
@@ -428,7 +435,8 @@ func syncDir(path string) error {
 // WaitStopped confirms writer release after a verified stop request. It never
 // creates a lock or opens storage; the lock inode remains stable across restarts.
 func WaitStopped(ctx context.Context, p Profile) error {
-	file, err := privateFile(filepath.Join(p.DataDir, "writer.lock"), os.O_RDONLY)
+	fsys := fsOrDefault(p.fs)
+	file, err := fsys.OpenPrivateFile(filepath.Join(p.DataDir, "writer.lock"), os.O_RDONLY)
 	if err != nil {
 		return err
 	}
@@ -436,9 +444,12 @@ func WaitStopped(ctx context.Context, p Profile) error {
 	tick := time.NewTicker(25 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+		if unlock, err := fsys.TryLock(file); err == nil {
+			if unlock != nil {
+				unlock()
+			}
 			return nil
-		} else if !errors.Is(err, syscall.EWOULDBLOCK) {
+		} else if !errors.Is(err, ErrLocked) {
 			return err
 		}
 		select {
@@ -455,7 +466,8 @@ func (p *LockedProfile) PrepareStorageBootstrap(fault func(string) error) error 
 	if p.Profile.Format == 2 {
 		return nil
 	}
-	entries, err := os.ReadDir(filepath.Join(p.Profile.DataDir, "storage"))
+	fsys := fsOrDefault(p.fs)
+	entries, err := fsys.ReadDir(filepath.Join(p.Profile.DataDir, "storage"))
 	if err != nil {
 		return err
 	}
@@ -465,7 +477,7 @@ func (p *LockedProfile) PrepareStorageBootstrap(fault func(string) error) error 
 	next := p.Profile
 	next.Format = 2
 	next.StorageState = "pending"
-	if err := writeJSONWithFault(next.DataDir, "profile.json", next, fault); err != nil {
+	if err := writeJSONWithFaultFS(fsys, next.DataDir, "profile.json", next, fault); err != nil {
 		return err
 	}
 	p.Profile = next
@@ -478,7 +490,7 @@ func (p *LockedProfile) MarkStorageReady(fault func(string) error) error {
 	next := p.Profile
 	next.Format = 2
 	next.StorageState = "ready"
-	if err := writeJSONWithFault(next.DataDir, "profile.json", next, fault); err != nil {
+	if err := writeJSONWithFaultFS(fsOrDefault(p.fs), next.DataDir, "profile.json", next, fault); err != nil {
 		return err
 	}
 	p.Profile = next
@@ -499,7 +511,7 @@ func (p *LockedProfile) RestoreIdentity(library, key string) error {
 	next.ControlKey = key
 	next.Format = 2
 	next.StorageState = "ready"
-	if err := writeJSON(next.DataDir, "profile.json", next); err != nil {
+	if err := writeJSONFS(fsOrDefault(p.fs), next.DataDir, "profile.json", next); err != nil {
 		return err
 	}
 	p.Profile = next
@@ -510,16 +522,17 @@ func (p *LockedProfile) RestorePriorProfile(prior Profile) error {
 	if prior.DataDir != p.Profile.DataDir || prior.ProfileID != p.Profile.ProfileID {
 		return errors.New("restore rollback profile mismatch")
 	}
-	if err := writeJSON(prior.DataDir, "profile.json", prior); err != nil {
+	if err := writeJSONFS(fsOrDefault(p.fs), prior.DataDir, "profile.json", prior); err != nil {
 		return err
 	}
+	prior.fs = p.fs
 	p.Profile = prior
 	return nil
 }
 
 func (p *LockedProfile) CheckRecoverySwitch() error {
 	var state RestoreSwitch
-	err := readJSON(filepath.Join(p.Profile.DataDir, "runtime", "restore-active.json"), &state)
+	err := readJSONFS(fsOrDefault(p.fs), filepath.Join(p.Profile.DataDir, "runtime", "restore-active.json"), &state)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}

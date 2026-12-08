@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 
@@ -13,6 +12,7 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
+	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
 var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /api/v1/operations/{id} without duplicate POST", Label("integration"), func() {
@@ -28,7 +28,7 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 	getOps := 0
 	dropped := false
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer GinkgoRecover()
 		mu.Lock()
 		defer mu.Unlock()
@@ -47,18 +47,6 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 			postScans++
 			recordedKey = r.Header.Get("Idempotency-Key")
 			Expect(recordedKey).NotTo(BeEmpty())
-			if !dropped {
-				dropped = true
-				if hijacker, ok := w.(http.Hijacker); ok {
-					conn, buf, err := hijacker.Hijack()
-					Expect(err).NotTo(HaveOccurred())
-					_, _ = buf.WriteString("HTTP/1.1 202 Accepted\r\nContent-Type: application/json\r\nContent-Length: 256\r\n\r\n{\"data\":")
-					_ = buf.Flush()
-					_ = conn.Close()
-					return
-				}
-				Fail("http.ResponseWriter does not implement http.Hijacker")
-			}
 			data(202, map[string]any{
 				"job_id":        jobID,
 				"job_url":       "/api/v1/jobs/" + jobID,
@@ -87,16 +75,35 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 		default:
 			w.WriteHeader(404)
 		}
-	}))
-	DeferCleanup(server.Close)
+	})
 
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp, err := memnet.HandlerRoundTripper(handler).RoundTrip(req)
+		if err != nil {
+			return nil, err
+		}
+		if req.Method == http.MethodPost && req.URL.Path == "/api/v1/scans" {
+			mu.Lock()
+			first := !dropped
+			dropped = true
+			mu.Unlock()
+			if first {
+				_ = resp.Body.Close()
+				return nil, io.ErrUnexpectedEOF
+			}
+		}
+		return resp, nil
+	})
+
+	w := newMemWorld()
+	origin := w.RegisterTransport(rt)
 	token, err := sec.Secret()
 	Expect(err).NotTo(HaveOccurred())
-	root, flags := callerProfile(GinkgoT(), service.Selection{Profile: "scan-recovery"}, domain.Session{LibraryID: "scan-lib"}, token, server.URL)
+	root, flags := w.CallerProfile(service.Selection{Profile: "scan-recovery"}, domain.Session{LibraryID: "scan-lib"}, token, origin)
 	scanArgs := append([]string{"scan", "--document", docID, "--version", verID, "--depth", "change-focused", "--source-mode", "pinned"}, flags...)
 
 	// 1. First invocation loses the HTTP 202 response and exits 5 with pending operation_id.
-	lostOut := cli(GinkgoT(), 5, scanArgs...)
+	lostOut := wCLI(w, 5, scanArgs...)
 	var lostEnv struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -104,10 +111,10 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 	}
 	Expect(json.Unmarshal(lostOut, &lostEnv)).To(Succeed(), string(lostOut))
 	Expect(lostEnv.Data.OperationID).NotTo(BeEmpty())
-	Expect(pendingOperations(GinkgoT(), root)).To(Equal([]string{lostEnv.Data.OperationID}))
+	Expect(w.PendingOperations(root)).To(Equal([]string{lostEnv.Data.OperationID}))
 
 	// 2. Retry without --operation-id recovers via GET /api/v1/operations/{lost_op} with zero duplicate POST.
-	retryOut := cli(GinkgoT(), 0, scanArgs...)
+	retryOut := wCLI(w, 0, scanArgs...)
 	var retryEnv struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -125,7 +132,7 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 	Expect(retryEnv.Data.Result.JobURL).To(Equal("/api/v1/jobs/" + jobID))
 	Expect(retryEnv.Data.Result.Coalesced).To(BeFalse())
 	Expect(retryEnv.Data.Result.TargetSetID).To(Equal(targetSetID))
-	Expect(pendingOperations(GinkgoT(), root)).To(BeEmpty())
+	Expect(w.PendingOperations(root)).To(BeEmpty())
 
 	mu.Lock()
 	Expect(postScans).To(Equal(1))
@@ -133,7 +140,7 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 	mu.Unlock()
 
 	// 3. Explicit --operation-id replay returns the same job_id without another POST.
-	replayOut := cli(GinkgoT(), 0, append([]string{"scan", "--document", docID, "--version", verID, "--depth", "change-focused", "--source-mode", "pinned", "--operation-id", lostEnv.Data.OperationID}, flags...)...)
+	replayOut := wCLI(w, 0, append([]string{"scan", "--document", docID, "--version", verID, "--depth", "change-focused", "--source-mode", "pinned", "--operation-id", lostEnv.Data.OperationID}, flags...)...)
 	var replayEnv struct {
 		Data struct {
 			OperationID string `json:"operation_id"`
@@ -150,3 +157,7 @@ var _ = It("T-016-04 haeryong scan recovers dropped HTTP 202 response via GET /a
 	Expect(postScans).To(Equal(1))
 	mu.Unlock()
 })
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

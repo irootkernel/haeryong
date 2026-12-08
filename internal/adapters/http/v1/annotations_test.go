@@ -10,14 +10,11 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	"haeryong.local/haeryong/internal/application/query"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strconv"
 	"strings"
-	"time"
 )
 
 var _ = It("Annotations B-1 current-context stream stops on owner revocation", Label("integration"), func() {
@@ -32,21 +29,20 @@ var _ = It("Annotations B-1 current-context stream stops on owner revocation", L
 	Expect(json.Unmarshal(response.Body, &note)).To(Succeed())
 	actor, e := f.auth.Authenticate(context.Background(), f.token)
 	Expect(e).NotTo(HaveOccurred())
-	server := httptest.NewUnstartedServer(nil)
-	origin := "http://" + server.Listener.Addr().String()
-	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{server.Listener.Addr().String()}, Origins: []string{origin}}, routes{New(f.query, nil, nil), httpimports.New(f.imports)})
+	const host = "127.0.0.1:9271"
+	origin := "http://" + host
+	handler, e := httpauth.New(f.auth, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, routes{New(f.query, nil, nil), memImportsHandler(f.imports)})
 	Expect(e).NotTo(HaveOccurred())
 	revoked := make(chan error, 1)
-	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := startMemPipeServer(host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(&packageRevokingWriter{ResponseWriter: w, afterFirstWrite: func() { _, e := f.auth.Revoke(context.Background(), f.token, actor.ID); revoked <- e }}, r)
-	})
-	server.Start()
+	}))
 	DeferCleanup(server.Close)
 	request, e := http.NewRequest("GET", origin+"/api/v1/annotations/"+note.AnnotationID+"/context?revision=1", nil)
 	Expect(e).NotTo(HaveOccurred())
 	request.Header.Set("Authorization", "Bearer "+f.token)
 	request.Header.Set("Origin", origin)
-	result, e := (&http.Client{Timeout: 30 * time.Second}).Do(request)
+	result, e := server.Client().Do(request)
 	Expect(e).NotTo(HaveOccurred())
 	read, err := io.ReadAll(result.Body)
 	result.Body.Close()

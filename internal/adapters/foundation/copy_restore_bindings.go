@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 
@@ -27,7 +28,14 @@ func checkRestoreBindings(ctx context.Context, p service.Profile, id string, ali
 // External bindings outlive replacement datasets. Return only aliases which
 // would establish a new binding; immutable replay is not current-DB admission.
 func restoreExternalBindings(p service.Profile, id string, aliases []string) ([]string, error) {
+	return restoreExternalBindingsFS(nil, p, id, aliases)
+}
+
+func restoreExternalBindingsFS(fsys restoreFS, p service.Profile, id string, aliases []string) ([]string, error) {
 	root := filepath.Join(p.DataDir, "runtime")
+	if fsys != nil {
+		root = path.Join(p.DataDir, "runtime")
+	}
 	var fresh []string
 	for _, key := range append([]string{id}, aliases...) {
 		if key == "" {
@@ -36,7 +44,13 @@ func restoreExternalBindings(p service.Profile, id string, aliases []string) ([]
 		if !copyUUID.MatchString(key) {
 			return nil, domain.ErrInvalidTarget
 		}
-		raw, e := os.ReadFile(filepath.Join(root, "restore-operation-"+key+".json"))
+		var raw []byte
+		var e error
+		if fsys != nil {
+			raw, e = fsys.ReadFile(path.Join(root, "restore-operation-"+key+".json"))
+		} else {
+			raw, e = os.ReadFile(filepath.Join(root, "restore-operation-"+key+".json"))
+		}
 		if e == nil {
 			var bound string
 			if json.Unmarshal(raw, &bound) != nil || bound != id {
@@ -51,7 +65,11 @@ func restoreExternalBindings(p service.Profile, id string, aliases []string) ([]
 			continue
 		}
 		for _, kind := range []string{"plan", "result"} {
-			_, e = os.Lstat(filepath.Join(root, "restore-"+kind+"-"+key+".json"))
+			if fsys != nil {
+				_, e = fsys.Lstat(path.Join(root, "restore-"+kind+"-"+key+".json"))
+			} else {
+				_, e = os.Lstat(filepath.Join(root, "restore-"+kind+"-"+key+".json"))
+			}
 			if e == nil {
 				return nil, domain.ErrConflict
 			}
@@ -59,7 +77,7 @@ func restoreExternalBindings(p service.Profile, id string, aliases []string) ([]
 				return nil, e
 			}
 		}
-		active, e := readRestoreSwitch(p)
+		active, e := readRestoreSwitchFS(fsys, p)
 		if e != nil {
 			return nil, e
 		}
@@ -71,8 +89,18 @@ func restoreExternalBindings(p service.Profile, id string, aliases []string) ([]
 }
 
 func readRestoreSwitch(p service.Profile) (restoreSwitch, error) {
+	return readRestoreSwitchFS(nil, p)
+}
+
+func readRestoreSwitchFS(fsys restoreFS, p service.Profile) (restoreSwitch, error) {
 	var active restoreSwitch
-	raw, e := os.ReadFile(filepath.Join(p.DataDir, "runtime", "restore-active.json"))
+	var raw []byte
+	var e error
+	if fsys != nil {
+		raw, e = fsys.ReadFile(path.Join(p.DataDir, "runtime", "restore-active.json"))
+	} else {
+		raw, e = os.ReadFile(filepath.Join(p.DataDir, "runtime", "restore-active.json"))
+	}
 	if errors.Is(e, os.ErrNotExist) {
 		return active, nil
 	}
@@ -208,18 +236,22 @@ func checkRestoreDatabases(ctx context.Context, p service.Profile, id string, ke
 // Known terminal natural/existing-alias replay has no dependency on a later
 // dataset. New aliases, or latest-success DB projection, still need admission.
 func admitRestoreBindings(ctx context.Context, p service.Profile, id string, aliases []string) error {
-	fresh, e := restoreExternalBindings(p, id, aliases)
+	return admitRestoreBindingsFS(ctx, nil, p, id, aliases, checkRestoreDatabases)
+}
+
+func admitRestoreBindingsFS(ctx context.Context, fsys restoreFS, p service.Profile, id string, aliases []string, checkDB func(context.Context, service.Profile, string, []string) error) error {
+	fresh, e := restoreExternalBindingsFS(fsys, p, id, aliases)
 	if e != nil {
 		return e
 	}
-	terminal, e := loadRestoreTerminal(p, id)
+	terminal, e := loadRestoreTerminalFS(fsys, p, id)
 	if errors.Is(e, os.ErrNotExist) {
-		return checkRestoreDatabases(ctx, p, id, append([]string{id}, aliases...))
+		return checkDB(ctx, p, id, append([]string{id}, aliases...))
 	}
 	if e != nil {
 		return e
 	}
-	active, e := readRestoreSwitch(p)
+	active, e := readRestoreSwitchFS(fsys, p)
 	if e != nil {
 		return e
 	}
@@ -230,7 +262,7 @@ func admitRestoreBindings(ctx context.Context, p service.Profile, id string, ali
 	if len(keys) == 0 {
 		return nil
 	}
-	return checkRestoreDatabases(ctx, p, id, keys)
+	return checkDB(ctx, p, id, keys)
 }
 
 // The preserved incoming owner's receipts are another available namespace.

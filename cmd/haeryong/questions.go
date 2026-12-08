@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -42,7 +41,7 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 	automatic := opt.flags["operation-id"] == ""
 	var request questions.Request
 	prepared := false
-	prepare := func(*clientstate.Store, transfer.Identity) error {
+	prepare := func(callerState, transfer.Identity) error {
 		var err error
 		request, err = readQuestionRequest(ctx, path)
 		prepared = err == nil
@@ -202,7 +201,7 @@ func questionCommand(ctx context.Context, opt options, emit func(any) error) (re
 }
 
 func readQuestionRequest(ctx context.Context, path string) (questions.Request, error) {
-	file, err := os.Open(path)
+	file, err := fsFor(ctx).Open(path)
 	if err != nil {
 		return questions.Request{}, err
 	}
@@ -216,7 +215,7 @@ func readQuestionRequest(ctx context.Context, path string) (questions.Request, e
 	return request, nil
 }
 
-func captureQuestion(ctx context.Context, api *client.Client, state *clientstate.Store, identity transfer.Identity, request questions.Request, opt options, path, target, k string) (transfer.Journal, error) {
+func captureQuestion(ctx context.Context, api *client.Client, state callerState, identity transfer.Identity, request questions.Request, opt options, path, target, k string) (transfer.Journal, error) {
 	var j transfer.Journal
 	refs, ambientOnly, e := cliContextRefs(ctx, request.ContextRefs)
 	if e != nil {
@@ -288,13 +287,14 @@ func captureQuestion(ctx context.Context, api *client.Client, state *clientstate
 	return j, nil
 }
 
-func captureQuestionBytes(ctx context.Context, state *clientstate.Store, raw []byte, name string) (transfer.Snapshot, error) {
-	temp, e := os.CreateTemp("/tmp", "haeryong-question-*")
+func captureQuestionBytes(ctx context.Context, state callerState, raw []byte, name string) (transfer.Snapshot, error) {
+	fsys := fsFor(ctx)
+	temp, e := fsys.CreateTemp("/tmp", "haeryong-question-*")
 	if e != nil {
 		return transfer.Snapshot{}, e
 	}
 	path := temp.Name()
-	defer os.Remove(path)
+	defer fsys.Remove(path)
 	_, e = temp.Write(raw)
 	e = errors.Join(e, temp.Sync(), temp.Close())
 	if e != nil {
@@ -309,7 +309,7 @@ func captureQuestionBytes(ctx context.Context, state *clientstate.Store, raw []b
 	return snapshot, nil
 }
 
-func followQuestion(ctx context.Context, api *client.Client, state *clientstate.Store, j transfer.Journal, intent clientstate.CommandIntent, automatic bool, emit func(any) error) error {
+func followQuestion(ctx context.Context, api *client.Client, state callerState, j transfer.Journal, intent clientstate.CommandIntent, automatic bool, emit func(any) error) error {
 	if j.Response == nil {
 		return productError(transfer.ErrReconcile)
 	}

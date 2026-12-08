@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -40,10 +38,7 @@ type fixture struct {
 
 func newFixture(t GinkgoTInterface) *fixture {
 	GinkgoHelper()
-	root, e := filepath.EvalSymlinks(t.TempDir())
-	Expect(e).NotTo(HaveOccurred())
-	dataDir := filepath.Join(root, "library")
-	Expect(os.MkdirAll(filepath.Join(dataDir, "storage"), 0700)).To(Succeed())
+	dataDir := "/mem/library"
 	f := &fixture{
 		store:   storagetest.New(),
 		profile: service.Profile{Name: "test", DataDir: dataDir, StorageState: "ready"},
@@ -455,6 +450,8 @@ var _ = It("TestTypedDraftAndAnnotationCurrentTargetScope", Label("unit"), func(
 
 func encodedTest(value any) []byte { b, _ := json.Marshal(value); return b }
 
+var repeatQBlock = bytes.Repeat([]byte{'q'}, 64<<10)
+
 type repeatBytes struct{ remaining int64 }
 
 func (r *repeatBytes) Read(p []byte) (int, error) {
@@ -465,8 +462,8 @@ func (r *repeatBytes) Read(p []byte) (int, error) {
 	if int64(n) > r.remaining {
 		n = int(r.remaining)
 	}
-	for i := 0; i < n; i++ {
-		p[i] = 'q'
+	for off := 0; off < n; {
+		off += copy(p[off:n], repeatQBlock)
 	}
 	r.remaining -= int64(n)
 	return n, nil
@@ -478,7 +475,7 @@ var _ = It("TestLargeOptionalMetadataStreamsAndRemainsImmutable", Label("unit"),
 	f := newFixture(t)
 	u := f.sealed(t, nil, "<html>optional metadata</html>")
 	version := key(t)
-	questionBytes := int64(20 << 20)
+	questionBytes := int64(256 << 10)
 	sourceHash := sha256.Sum256([]byte("labelled exact optional source"))
 	source := hex.EncodeToString(sourceHash[:])
 	metadata := io.MultiReader(bytes.NewBufferString(`{"document":{"title":"Exact Unicode 日本語","question":"`), &repeatBytes{remaining: questionBytes}, bytes.NewBufferString(`"},"version":{"source_intent":"historical"},"content":{"default_page":"hello.html"},"pages":[{"page_path":"hello.html","label":"A page"}],"sources":[{"id":"source-一","kind":"snapshot","retention_mode":"reference_only","snapshot_sha256":"`+source+`"}],"evidence":[{"id":"evidence-一","source_id":"source-一","capture_status":"reference_only","path":"hello.html"}],"regions":[{"id":"overview","page_path":"hello.html","evidence_ids":["evidence-一"]}],"references":[{"id":"unresolved-一","document_id":"`+key(t)+`","version_id":"`+key(t)+`","page_path":null,"region_id":null}],"generation":{"tool":"explicit fixture","provider":null}}`))

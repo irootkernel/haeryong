@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
+	"path"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+
 	"haeryong.local/haeryong/internal/adapters/client"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
@@ -18,12 +19,13 @@ import (
 func workflowID() string { id, e := service.NewID(); Expect(e).NotTo(HaveOccurred()); return id }
 
 var _ = It("GGR04 private pre-dispatch journal preserves one secret and refuses changed library owner request or unsafe file replacement", Label("unit"), func() {
-	s, e := New(GinkgoT().TempDir())
+	mfs := newMemStateFS()
+	s, e := NewWithFS("/mem/workflow", mfs)
 	Expect(e).NotTo(HaveOccurred())
 	secret, e := sec.Secret()
 	Expect(e).NotTo(HaveOccurred())
 	identity := transfer.Identity{LibraryID: "library", PrincipalID: "owner"}
-	input := filepath.Join(s.Root, "selection.json")
+	input := path.Join(s.Root, "selection.json")
 	binding, e := s.WorkflowBinding(context.Background(), identity, input, workflowID())
 	Expect(e).NotTo(HaveOccurred())
 	again, e := s.WorkflowBinding(context.Background(), identity, input, workflowID())
@@ -40,7 +42,8 @@ var _ = It("GGR04 private pre-dispatch journal preserves one secret and refuses 
 	Expect(e).NotTo(HaveOccurred())
 	Expect(saved.Credential.Token == secret).To(BeTrue())
 	Expect(saved.Response).To(BeNil())
-	info, e := os.Stat(filepath.Join(s.Root, "journals", "workflow-"+j.OperationID+".json"))
+	journalPath := path.Join(s.Root, "journals", "workflow-"+j.OperationID+".json")
+	info, e := mfs.fs.Stat(journalPath)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(info.Mode().Perm() & 0077).To(BeZero())
 	for _, mode := range []string{"library", "owner", "request", "secret"} {
@@ -60,7 +63,7 @@ var _ = It("GGR04 private pre-dispatch journal preserves one secret and refuses 
 		Expect(s.SaveWorkflow(changed)).To(HaveOccurred(), mode)
 	}
 	Expect(s.ActivateWorkflow(j)).To(HaveOccurred(), "unknown issuance is not an active credential")
-	Expect(os.Chmod(filepath.Join(s.Root, "journals", "workflow-"+j.OperationID+".json"), 0644)).To(Succeed())
+	Expect(mfs.fs.Chmod(journalPath, 0644)).To(Succeed())
 	_, e = s.LoadWorkflow(j.OperationID)
 	Expect(e).To(HaveOccurred())
 	Expect(errors.Is(e, os.ErrNotExist)).To(BeFalse())
