@@ -161,9 +161,12 @@ inherited acceptance scenario (`C01`–`C09`, `M01`–`M20`), supplemental contr
 case (`X01`–`X20`), or historical `docs/testing/*.md` evidence record. Active
 verification ownership follows the four-stage [vp-7](epic-016-verification-profile.md)
 contract (`prepare`, `unit`, `integration`, `e2e`), with all six external
-components banned across both `unit` and `integration` under permanent `prepare`
-guards and real external components isolated exclusively in deduplicated
-`tests/e2e`. Exact moved/pushed-down verification locations and complete
+components banned across both Go `unit` and Go `integration` under permanent
+`prepare` guards (alongside Master's narrow 2026-12-08 Python meta-tooling
+self-test exemption for `test_orchestration.py`, `test_purpose_authoring_corpus.py`
+[`tmp_path` disk I/O only], `test_validate_docs.py`, and opt-in
+`test_cockpit_contract.py` Gul probe) and real external components isolated
+exclusively in deduplicated `tests/e2e` for product tests. Exact moved/pushed-down verification locations and complete
 baseline-to-final coverage closure are owned by
 [test-pyramid-audit.md](test-pyramid-audit.md) (Sections 1–13) and summarized in
 the assembled gate record

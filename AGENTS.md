@@ -893,29 +893,33 @@ Gul installation, service startup, a network or proxy change and a release each
 need their own scoped authorization. Gul's repository owns its implementation,
 its schedule and the shared specification.
 
-## EPIC-016 test pyramid restructuring (`in_progress`)
+## EPIC-016 test pyramid restructuring (completed)
 
 The [2026-12-05](docs/decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate)
 and [2026-12-08](docs/decisions.md#owner-amendment-2026-12-08-zero-external-components-in-unit-and-integration-with-non-overlapping-layers)
-owner amendments govern [EPIC-016](docs/epics/EPIC-016.md) across twelve ordered
-Tasks (`TASK-016-01`..`07`, `TASK-016-09`..`12`, and final gate `TASK-016-08`)
-after completed EPIC-014 and ahead of planned EPIC-012 and EPIC-015
-(`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`). All
-twelve Tasks have completed member delivery: `persistence` is retired into a
-four-stage race-enabled gate (`prepare`, `unit`, `integration`, `e2e`) with
-permanent `prepare` AST and dependency guards (`tests/tools/checklayers` and
-`tests/run_checks.py`) banning all six external components (real SQLite DB, real
-`git`/OS subprocesses, real OS signals/file locks, real OS disk FS, real OS
-network sockets/`portband`, and real wall-clock sleeps) across both `unit`
-(`1,124` Go + `215` Python) and pure in-memory `integration` (`412` Go + `149`
-Python), plus production `internal/testutil` isolation, reserving real external
-components exclusively for deduplicated `tests/e2e` (`36` `-race` parallel
-cases, including `1` opt-in Gul discovery probe). Final `3×` hang-guard budgets (`tests/run_checks.py`,
-`.gaori/tester.yaml`), two consecutive passing full 4-stage runs (`make test`
-and `make test KEEP_GOING=1` with zero skips, zero data races, and all 7
-structured reports verified), and synchronized docs are recorded in
+owner amendments govern [EPIC-016](docs/epics/EPIC-016.md#canonical-outcomes),
+which is **Completed** after actual Master overall acceptance on 2026-12-08
+across all twelve ordered Tasks (`5176c17`..`e2abc85`) ahead of planned
+EPIC-012 and EPIC-015
+(`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`).
+`persistence` is retired into the four-stage race-enabled `vp-7` gate
+(`prepare`, `unit`, `integration`, `e2e`) with permanent zero-allowlist
+`prepare` AST and dependency guards (`tests/tools/checklayers` and
+`tests/run_checks.py`) banning all six external components across Go `unit`
+(`1,124` specs) and pure in-memory Go `integration` (`412` specs) plus
+production `internal/testutil` isolation, Master's narrow 2026-12-08 Python
+meta-tooling self-test exemption (`tests/unit/test_orchestration.py`,
+`tests/unit/test_purpose_authoring_corpus.py` [`tmp_path` disk I/O only],
+`docs/testing/test_validate_docs.py`, and opt-in
+`tests/contracts/test_cockpit_contract.py` Gul probe), and deduplicated
+parallel `-race` `tests/e2e` (`36` cases, including `1` opt-in Gul probe).
+Final `3×` hang-guard budgets (`tests/run_checks.py`, `.gaori/tester.yaml`),
+two consecutive passing full 4-stage runs (`make test` and
+`make test KEEP_GOING=1` with zero skips, zero data races, and all 7 structured
+reports verified), and Master-accepted bounded residuals are recorded in
 [epic-016-test-pyramid-gate.md](docs/testing/epic-016-test-pyramid-gate.md) and
-[test-pyramid-audit.md](docs/testing/test-pyramid-audit.md). `EPIC-016` remains
-`in_progress` and [TODO-EPIC-016-test-pyramid.md](docs/todo/TODO-EPIC-016-test-pyramid.md)
-remains preserved pending whole-Epic independent validation and actual Master
-overall acceptance; AI stays off by default.
+[test-pyramid-audit.md](docs/testing/test-pyramid-audit.md). Sole-consumer
+execution dossier `docs/todo/TODO-EPIC-016-test-pyramid.md` is retired into
+[Canonical Outcomes](docs/epics/EPIC-016.md#canonical-outcomes), historical
+`docs/testing/*.md` (including `vp-6`) stay untouched, and AI stays off by
+default.

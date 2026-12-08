@@ -104,17 +104,24 @@ verification_profile:
         prepare's production net/http and database/sql dependency boundary.
     layer_policy: >-
       Lowest-sufficient-layer placement per Master's 2026-12-07 clarification
-      and 2026-12-08 amendment: both unit and integration run 100% pure
-      in-memory (storagetest/sqlmock/memfs/fakeexec/memnet/FakeClock, zero real
-      external components enforced permanently by prepare Guards 2 and 3), with
-      unit covering single-component/domain/application invariants and
+      and 2026-12-08 amendment: all default-build Go unit and integration tests
+      run 100% pure in-memory (storagetest/sqlmock/memfs/fakeexec/memnet/FakeClock,
+      zero real external components enforced permanently by prepare Guards 2 and
+      3), with unit covering single-component/domain/application invariants and
       integration covering multi-component internal wiring and adapter/SQL/wire
-      contracts; e2e exclusively owns real external components (real SQLite DB,
-      real git/OS subprocesses/signals, real disk FS, real loopback sockets,
-      and real wall-clock operations) for end-to-end user happy paths and
-      black-box-only invariants unprovable in lower layers. Separate
-      persistence stage is retired; race detection (--race / go build -race)
-      stays mandatory across Go unit, Go integration, and the E2E binary.
+      contracts; four repository meta-tooling Python self-test files
+      (tests/unit/test_orchestration.py, tests/unit/test_purpose_authoring_corpus.py
+      [tmp_path disk I/O only, zero subprocess/socket/DB],
+      docs/testing/test_validate_docs.py, and the opt-in cross-repo Gul parity
+      check in tests/contracts/test_cockpit_contract.py) hold Master's narrow
+      2026-12-08 tooling self-test exemption; e2e exclusively owns real external
+      components
+      for product tests (real SQLite DB, real git/OS subprocesses/signals, real
+      disk FS, real loopback sockets, and real wall-clock operations) for
+      end-to-end user happy paths and black-box-only invariants unprovable in
+      lower layers. Separate persistence stage is retired; race detection
+      (--race / go build -race) stays mandatory across Go unit, Go integration,
+      and the E2E binary.
     delta_gate:
       always: [root formatting check without rewrite, Python syntax, three-tier structural guards + legacy func Test check, docs validation, contract digests, go mod verify, go vet ./..., production domain/application boundary, four headless cross-builds]
       changed_code: >-

@@ -607,9 +607,11 @@ Master adopted [EPIC-016](epics/EPIC-016.md) after completed
 and [EPIC-015](epics/EPIC-015.md) (`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012 -> EPIC-015`)
 to restructure Haeryong's headless test suite from an inverted `persistence`-heavy
 layout into a disciplined three-layer test pyramid (`unit > integration > e2e`)
-without losing behavioral coverage or runtime safety invariants. Its
-[execution dossier](todo/TODO-EPIC-016-test-pyramid.md) links the eight ordered
-Tasks and six-round independent plan-review resolutions.
+without losing behavioral coverage or runtime safety invariants. Its promoted
+[EPIC-016 Canonical Outcomes](epics/EPIC-016.md#canonical-outcomes) and
+[EPIC-016](epics/EPIC-016.md) preserve the durable test-architecture rules and
+ordered Task map after approved sole-consumer dossier retirement (the original
+six-round plan-review resolution table remains preserved in git history).
 
 1. **Three-layer pyramid and `persistence` fold.** The separate `persistence`
    stage is retired once upper-layer migrations complete (`TASK-016-06`).
@@ -680,4 +682,5 @@ Amends items 1, 2, and 8 of the 2026-12-05 owner amendment for `EPIC-016` (`TASK
 1. **All 6 external components banned in both `unit` and `integration` (mock/stub/fake only; `e2e` exclusively owns real external components).** Neither `unit` nor `integration` may spin up or depend on any component outside Haeryong's in-process Go code: (1) real SQLite DB (`modernc.org/sqlite`, real `sqlite.Open`, `service.OpenWriter`), (2) real `git` binaries (`exec.Command("git", ...)`), (3) real OS subprocesses, compiled binaries, or OS process signals/locks (`exec.Command`, `startDaemon`, `testBinary`, `SIGKILL`/`SIGTERM`/`flock`), (4) real OS disk filesystem I/O (`TempDir`, `os.MkdirTemp`, real disk `foundation`/`contentstore`/`staging`), (5) real OS network sockets (`net.Listen("tcp"|"unix")`, `httptest.NewServer`), or (6) real wall-clock waits (`time.Sleep`, `NewRealClock`). Both `unit` and `integration` must substitute these strictly with offline in-memory mocks, stubs, and fakes (`internal/testutil/{sqlmock,memfs,fakeexec,memnet}`, `storagetest`, `httptest.ResponseRecorder`, `FakeClock`) through thin zero-behavior-change adapter DI seams. The prior 2026-12-05 real-DB/filesystem allowlist inside `integration` is superseded and revoked.
 2. **Lowest-sufficient-layer pushdown in both directions.** Push every single-unit invariant down into `unit`, and push every `e2e` assertion provable without real external components down into `integration` or `unit`.
 3. **Zero cross-layer purpose duplication.** Each test purpose belongs to exactly one layer (`unit` for isolated logical units, `integration` for pure in-memory multi-component wiring and contracts, `e2e` exclusively for real external-component invariants and lean user happy paths).
-4. **Permanent 6-component guard enforcement in `prepare`.** `tests/tools/checklayers` and `tests/run_checks.py` permanently enforce all 6 external-component bans across both `unit` and `integration` (`TASK-016-12`).
+4. **Permanent 6-component guard enforcement in `prepare`.** `tests/tools/checklayers` and `tests/run_checks.py` permanently enforce all 6 external-component bans across both Go `unit` and Go `integration` (`TASK-016-12`).
+5. **Narrow Python meta-tooling self-test exemption (2026-12-08 Master acceptance).** All 6 external-component bans apply strictly with zero allowlist across all default-build Go `unit` and `integration` product tests. Four repository meta-tooling Python self-test files retain a narrow, explicit exemption because faking host OS orchestration/process-group/validator/corpus-permission checks would negate their self-test purpose: `tests/unit/test_orchestration.py` (verifying `Makefile`, `tests/run_checks.py`, `checklayers`, Go toolchain guards, and `SIGTERM`/`SIGKILL` owned-group cleanup), `tests/unit/test_purpose_authoring_corpus.py` (`tmp_path` disk I/O only—`write_text`, `chmod(0o600/0o644)`, `symlink_to`, `mkdir`—with zero real subprocess, socket, or SQLite DB), `docs/testing/test_validate_docs.py` (verifying `docs/testing/validate_docs.py` against disposable `git init` repository fixtures), and the opt-in cross-repo Gul parity check in `tests/contracts/test_cockpit_contract.py` (which returns early unless `HAERYONG_GUL_CONTRACT_SOURCE` is explicitly set).

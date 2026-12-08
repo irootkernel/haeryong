@@ -7,9 +7,10 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [EPIC-016 test pyramid](TODO-EPIC-016-test-pyramid.md): temporary execution integration map; sole consumer EPIC-016.
 - [EPIC-012 wiki manager](TODO-EPIC-012-wiki-manager.md): temporary execution integration map; sole consumer EPIC-012.
 - [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
+
+[EPIC-016 Canonical Outcomes](../epics/EPIC-016.md#canonical-outcomes) retain the promoted test-pyramid restructuring, permanent guard contract, Python meta-tooling self-test exemption, and downstream handoff map after Master overall acceptance and approved sole-consumer retirement.
 
 [EPIC-013 Canonical Outcomes](../epics/EPIC-013.md#canonical-outcomes) retain the promoted companion-skill authoring, compatibility-manifest, and external Aquarium handoff map after Master overall acceptance and approved sole-consumer retirement.
 
