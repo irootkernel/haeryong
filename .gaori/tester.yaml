@@ -9,7 +9,7 @@ commands:
     command: ["make", "test"]
     tags: [test, validation]
     parser: generic
-    timeout_sec: 18900
+    timeout_sec: 10200
   test-prepare:
     command: ["make", "test-prepare"]
     tags: [test, validation]
@@ -19,14 +19,14 @@ commands:
     command: ["make", "test-unit"]
     tags: [test, validation]
     parser: generic
-    timeout_sec: 480
+    timeout_sec: 660
   test-int:
     command: ["make", "test-int"]
     tags: [test, validation]
     parser: generic
-    timeout_sec: 4800
+    timeout_sec: 480
   test-e2e:
     command: ["make", "test-e2e"]
     tags: [test, validation]
     parser: generic
-    timeout_sec: 18900
+    timeout_sec: 8400

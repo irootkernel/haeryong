@@ -359,3 +359,81 @@ def test_configuration_runtime_restart_and_protected_connect(product, owner, tmp
     product.start()
     status = product.data("GET", "/api/v1/status", client=owner)
     assert status["listener"]["ephemeral_override"] is True
+
+
+def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and_preserves_data(product, owner, tmp_path):
+    """Real SQLite populated rev-30 -> rev-31 upgrade exercises pre-migration VACUUM INTO snapshot and lossless preservation."""
+    source, bodies = tree(tmp_path)
+    key = operation()
+    accepted = product.cli(["import", str(source), "--operation-id", key], client=owner)["data"]
+    published = product.job(owner, accepted["result"]["job_id"])
+    doc_id = published["document_id"]
+    version_id = published["version_id"]
+    receipt_before = product.data("GET", f"/api/v1/operations/{key}", client=owner)
+    library_id = product.identities[-1]["library_id"]
+    product.stop()
+
+    storage_dir = product.data_dir / "storage"
+    db_file = storage_dir / "library.sqlite"
+    assert list(storage_dir.glob("pre-migration-*.sqlite")) == []
+
+    # Roll the populated database back one schema revision (rev 31 -> rev 30) so the real
+    # binary executes store.go's pre-migration VACUUM INTO snapshot and live upgrade path.
+    conn = sqlite3.connect(str(db_file))
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 31
+        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 31
+        conn.executescript(
+            """
+            ALTER TABLE import_intents DROP COLUMN context_refs;
+            ALTER TABLE document_versions DROP COLUMN context_refs;
+            ALTER TABLE jobs DROP COLUMN context_refs;
+            DELETE FROM schema_migrations WHERE revision = 31;
+            UPDATE libraries SET schema_revision = 30;
+            PRAGMA user_version = 30;
+            PRAGMA wal_checkpoint(TRUNCATE);
+            """
+        )
+    finally:
+        conn.close()
+
+    product.start()
+    snapshots = sorted(storage_dir.glob("pre-migration-*.sqlite"))
+    assert len(snapshots) == 1
+    snap = snapshots[0]
+    assert snap.stat().st_mode & 0o777 == 0o600
+    sconn = sqlite3.connect(f"file:{snap}?mode=ro", uri=True)
+    try:
+        assert sconn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        assert sconn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 30)
+        assert sconn.execute("SELECT document_id FROM document_versions WHERE version_id = ?", (version_id,)).fetchone() == (doc_id,)
+    finally:
+        sconn.close()
+
+    uconn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
+    try:
+        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 31
+        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 31
+        assert uconn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert uconn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert uconn.execute("SELECT context_refs FROM document_versions WHERE version_id = ?", (version_id,)).fetchone() == ("[]",)
+    finally:
+        uconn.close()
+
+    receipt_after = product.data("GET", f"/api/v1/operations/{key}", client=owner)
+    assert receipt_after["original_status"] == receipt_before["original_status"]
+    assert receipt_after["result_metadata"] == receipt_before["result_metadata"]
+    shown = product.cli(["documents", "show", doc_id, "--version", version_id], client=owner)["data"]
+    assert shown == product.data("GET", f"/api/v1/versions/{version_id}", client=owner)
+    assert shown["document_id"] == doc_id and shown["version_id"] == version_id
+    for name, expected_body in bodies.items():
+        status, actual_body, _ = product.request(
+            "GET", f"/api/v1/versions/{version_id}/file?" + urllib.parse.urlencode({"path": name}), client=owner, raw=True
+        )
+        assert status == 200 and actual_body == expected_body
+
+    # Second restart at latest revision must be idempotent and create no extra pre-migration snapshot.
+    product.stop()
+    product.start()
+    assert sorted(storage_dir.glob("pre-migration-*.sqlite")) == snapshots

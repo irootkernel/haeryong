@@ -116,7 +116,7 @@ fail-fast/keep-going behavior or process cleanup.
 | prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (Guard 1: serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels and only `unit`, `integration`, or approved `manual_references`/`manual_sc19`; Guard 2: `go/parser` AST 6-component external-isolation guard via `tests/tools/checklayers` permanently banning real SQLite DB, real `git`/OS subprocesses, real OS signals/file locks, real OS disk FS/`.TempDir()`, real OS network sockets/`httptest.NewServer`, and real wall-clock waits/`time.Sleep`/`NewRealClock` across EVERY default-build `*_test.go` file in both `unit` and `integration` with zero allowlist, excluding only the 5 approved opt-in build tags, `browser/cmd/fixture/*`, and `tests/tools/checklayers/*_test.go`; Guard 3: `go list -test -deps` upper-layer DB and `os/exec` test bans across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`, plus a production dependency guard banning non-test packages in `cmd/...` and `internal/...` excluding `internal/testutil/...` from importing `internal/testutil/...`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
 | unit | Ginkgo specs labelled `unit`: pure domain logic, codecs, schedulers, policy evaluators, configuration, inventory identity, client snapshots, and `internal/application/*` business rules/state machines driven by composable `storagetest` fakes (zero real SQLite or filesystem store fixtures). Pytest `tests/unit` verifies actual serial/fail-fast Make behavior, permanent three-tier structural guards, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) without starting a build, product or database. |
 | integration | Ginkgo specs labelled `integration`: multi-component internal wiring and adapter/CLI/SQLite/foundation contracts across `tests/integration/...`, `internal/adapters/*`, `internal/application/*`, and `cmd/haeryong` run 100% pure in-memory (`storagetest`/`sqlmock`/`memfs`/`fakeexec`/`memnet`/`FakeClock`, zero real external components per Master's 2026-12-08 owner amendment, permanently enforced by `prepare` Guards 2 and 3 as of `TASK-016-12`). Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation and `docs/testing/test_validate_docs.py` against disposable public repository fixtures. |
-| E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions primarily use public responses, process outcomes and delivered file bytes, plus bounded on-disk SQLite/permission checks (`PRAGMA journal_mode`, `0600` DB/WAL permissions, and legacy pre-S1 config fixture setup in `test_headless.py` and `test_ai_off_viewer.py`). |
+| E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions primarily use public responses, process outcomes and delivered file bytes, plus bounded on-disk SQLite/permission checks (`PRAGMA journal_mode`, `0600` DB/WAL permissions, zero-byte ready-DB startup refusal, populated prior-revision `rev 30 -> rev 31` live migration + `pre-migration-*.sqlite` `VACUUM INTO` snapshot preservation, and legacy pre-S1 config fixture setup in `test_headless.py` and `test_ai_off_viewer.py`) and real cross-device `EXDEV` upload + `TMPDIR` spool verification (`test_crossvolume.py`) across distinct mounted filesystems when the host exposes two distinct mountpoints (for example `/System/Library/CoreServices/SystemVersion.plist` and `/Volumes/RootKernel`). |
 
 The retired `persistence` stage is folded atomically into `integration` in
 `TASK-016-06`; per Master's 2026-12-08 owner amendment, `TASK-016-10` and
@@ -142,22 +142,17 @@ Go leaf execution is `go tool ginkgo --race --procs=<N> --fail-on-empty
 --output-dir=<work> --json-report=<private-report> <packages>` using only
 packages containing that layer, where `N = max(1, min(4, os.cpu_count() or 1))`
 is capped at `4` and recorded as `parallel_workers` alongside `port_band_offset`
-in each stage's `environment.json`. The budget is `420s` for
-`unit` (recalibrated in `TASK-016-05` to about three times the observed passing
-Go `unit` duration of `123.59s–132.28s` across `644–669` specs after migrating
-`internal/application/{auth,origins,import,query,source}`, with `.gaori/tester.yaml`
-`test-unit` `timeout_sec: 480` covering about three times the slowest observed
-`154.86s` combined `go-unit` + `pytest-unit` wall clock as the outer Gaori
-ceiling while `run_checks.py`'s internal `pytest` timeout remains `1800s` until
-`TASK-016-08`), and `4200s` for folded `integration` (recalibrated in
-`TASK-016-06` to about three times the observed passing Go `integration`
-duration of `1329.33s` (`22m9.33s`) across all `1,340` folded specs across `26`
-suites, with native command watchdog `4700s` (`4200s + 500s`) and
-`.gaori/tester.yaml` `test-int` `timeout_sec: 4800` letting the native Go
-watchdog, `pytest-integration` (`22.82s`), and evidence finalization settle
-while `run_checks.py`'s internal `pytest` timeout remains `1800s` until
-`TASK-016-08`). Ginkgo uses one deadline for compilation and the complete
-selected package list, not that budget per package.
+in each stage's `environment.json`. Final `TASK-016-08` budgets calibrated to
+roughly three times the slowest observed passing duration under the 2026-12-08
+pure in-memory `unit`/`integration` architecture ([assembled gate record](docs/testing/epic-016-test-pyramid-gate.md))
+are `420s` for `unit` (slowest observed `go-unit` `117.60s` across `1,124` specs
+/ `43` suites; `pytest-unit` `180s` vs slowest `40.83s`; `.gaori/tester.yaml`
+`test-unit` `timeout_sec: 660` vs slowest combined `159.28s`) and `240s` for
+pure in-memory `integration` (slowest observed `go-integration` `43.79s` across
+`412` specs / `20` suites, tightened from `4200s` pre-amendment;
+`pytest-integration` `180s` vs slowest `41.47s`; `.gaori/tester.yaml` `test-int`
+`timeout_sec: 480` vs slowest combined `86.24s`). Ginkgo uses one deadline for
+compilation and the complete selected package list, not that budget per package.
 Ginkgo builds/runs its test executables without Go result caching. Required
 selected specs must pass; other-layer filtered specs are not required skips.
 A timed-out or unstarted suite remains failed. Its explicit Ginkgo failure reason
@@ -165,14 +160,18 @@ is retained even when Ginkgo emits a null `SpecReports` for a suite it could not
 start; null reports without a terminal failure reason remain malformed.
 
 The native command watchdog remains the selected Go budget plus 500 seconds.
-Configured Gaori `test` and `test-e2e` outer bounds remain `18900s` (pending
-`TASK-016-08` final 4-stage recalibration after `TASK-016-07` E2E slimming),
-`test-prepare` is `600s` (covering the `300s` Guard 1 dry-run watchdog plus AST,
-dependency, and four cross-build checks; observed `28.20s` total with `19.97s`
-`layers-dryrun`), `test-unit` is `480s`, and `test-int` is `4800s`. These outer
-bounds do not replace or override inner Ginkgo guards. The canonical Make/helper
-entrypoint exposes no ambient or per-invocation timeout override; changing a
-budget requires a reviewed canonical change and separately bound execution.
+Final `.gaori/tester.yaml` outer ceilings calibrated in `TASK-016-08` are
+`10200s` for aggregate `test` (slowest observed `2,974.34s`), `600s` for
+`test-prepare` (covering the `300s` Guard 1 dry-run watchdog plus AST,
+dependency, and four cross-build checks; slowest observed `33.19s`), `660s` for
+`test-unit`, `480s` for `test-int`, and `8400s` for `test-e2e` (covering the
+`8100s` `pytest-e2e` hang guard vs slowest observed `2,703.55s` across `36`
+cases). These outer bounds cover the inner `Ginkgo --timeout` + `pytest` leaf
+sums plus margin (`60s` for `unit`/`int`, `300s` for `e2e`) without replacing or
+overriding inner Ginkgo guards (the `+500s` Python subprocess grace watchdog for
+report flush remains inner-only). The canonical Make/helper entrypoint exposes
+no ambient or per-invocation timeout override; changing a budget requires a
+reviewed canonical change and separately bound execution.
 
 Every finite test time limit, from the Go and pytest leaf bounds to scenario
 waits such as F12's, is a hang guard for a shared and usually heavily loaded
@@ -198,11 +197,11 @@ standalone non-xdist runs) via lazy-imported `filelock` + atomic rename +
 non-xdist `pytest --junitxml=...` runs with zero warnings, and manual browser
 drivers importing `tests/e2e/harness.py` without calling `ensure_shared_artifact`
 need no `filelock` dependency).
-Per-layer hang-guard budgets in `tests/run_checks.py` are `1800s` for `pytest-unit`
-and `pytest-integration` and `10800s` for `pytest-e2e` (historical `3×`
-slowest-passing-duration ceiling from the pre-`EPIC-016` E2E suite; `TASK-016-07`
-slimmed `tests/e2e` to `34` cases, and final `3×` recalibration belongs to
-`TASK-016-08`).
+Per-layer hang-guard budgets in `tests/run_checks.py` are `180s` for `pytest-unit`
+and `pytest-integration` and `8100s` for `pytest-e2e` (recalibrated in
+`TASK-016-08` to roughly `3×` the slowest observed passing runs across the
+reconciled `36`-case `tests/e2e` suite; see
+[the EPIC-016 gate record](docs/testing/epic-016-test-pyramid-gate.md)).
 Ambient `PYTEST_ADDOPTS` must be unset; it cannot replace a required run with
 collection-only or partial-selection behavior. The unit path is `tests/unit`; integration selects `tests/contracts` and the
 documentation-validator regression file; E2E selects `tests/e2e`. Each selected
@@ -505,7 +504,7 @@ Reader campaigns.
 
 ## EPIC-011 metadata regressions
 
-TASK-011-01 enrolls pure in-memory `integration`-labelled `T011P01–10` in `tests/integration/application/importer/document_purpose_integration_test.go` (converted in `TASK-016-10`), `T011M01/M02` in `internal/adapters/sqlite` (converting in `TASK-016-11`), pure `T011ID01` generation identity under `unit`, and public real-component `tests/e2e/test_document_purpose.py`; there is no additional test runner. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.
+TASK-011-01 enrolls pure in-memory `integration`-labelled `T011P01–10` in `tests/integration/application/importer/document_purpose_integration_test.go` (converted in `TASK-016-10`), pure `T011ID01` generation identity under `unit`, and public real-component `tests/e2e/test_document_purpose.py` (historical pre-amendment `T011M01`/`T011M02` SQLite migration/metadata specs were superseded in `TASK-016-11`/`TASK-016-08` by validator/targeted DDL checks in `internal/adapters/sqlite/search_migration_test.go`, live populated `rev 30 -> rev 31` schema upgrade + `pre-migration-*.sqlite` snapshot verification in `tests/e2e/test_headless.py`, and purpose metadata roundtrips in `tests/e2e/test_document_purpose.py`, with historical `rev 1 -> rev 29` populated data-transform replay retained as a documented bounded residual in [epic-016-test-pyramid-gate.md](docs/testing/epic-016-test-pyramid-gate.md)); there is no additional test runner. [The metadata record](docs/testing/document-purpose.md) maps original requirements and current execution qualifications.
 
 ## EPIC-009 scheduling and policy regressions
 

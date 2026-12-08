@@ -580,6 +580,7 @@ var _ = It("T00903 EP01 C5 enforces Store.mu -> p.mu lock order, defers lowered 
 		j, _ := st.Job(ctx, "m1")
 		return j.State
 	}, 2*time.Second).Should(Equal("completed"))
+	Expect(coord.StopProviders()).To(Succeed())
 
 	Expect(coord.ScheduleProvider(ctx, "m2")).To(Succeed())
 	Eventually(func() string {
@@ -587,6 +588,7 @@ var _ = It("T00903 EP01 C5 enforces Store.mu -> p.mu lock order, defers lowered 
 		j, _ := st.Job(ctx, "m2")
 		return j.State
 	}, 2*time.Second).Should(Equal("completed"))
+	Expect(coord.StopProviders()).To(Succeed())
 
 	// Verify r1 (non-exhausted, non-cancelled) passed outputAllowed == true to Reconcile.
 	r1OutAllowed, ok := drv.reconcileOutput.Load("r1")
@@ -625,6 +627,7 @@ var _ = It("T00903 EP01 C5 enforces Store.mu -> p.mu lock order, defers lowered 
 		j, _ := st.Job(ctx, "r_exh")
 		return j.State
 	}, 2*time.Second).Should(Equal("paused"))
+	Expect(coord.StopProviders()).To(Succeed())
 	rExhOutAllowed, ok := drv.reconcileOutput.Load("r_exh")
 	Expect(ok).To(BeTrue())
 	Expect(rExhOutAllowed).To(Equal(false))
@@ -649,6 +652,7 @@ var _ = It("T00903 EP01 C5 enforces Store.mu -> p.mu lock order, defers lowered 
 		j, _ := st.Job(ctx, "m_commit_fault")
 		return j.State
 	}, 2*time.Second).Should(Equal("completed"))
+	Expect(coord.StopProviders()).To(Succeed())
 
 	// (2) Verify an owned driver invocation with LocalClosed=false records unsafe drain evidence,
 	// keeps PollProvider usable, and holds the automatic slot unavailable until Reconcile settles it.
@@ -691,6 +695,7 @@ var _ = It("T00903 EP01 C5 enforces Store.mu -> p.mu lock order, defers lowered 
 		j, _ := st.Job(ctx, "m_undrained")
 		return j.State
 	}, 2*time.Second).Should(Equal("paused"))
+	Expect(coord.StopProviders()).To(HaveOccurred())
 
 	// Status-only Reconcile must NOT release the earlier undrained automatic reservation.
 	Expect(coord.ScheduleProvider(ctx, "m_blocked")).To(Succeed())

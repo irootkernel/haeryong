@@ -397,10 +397,12 @@ def go_packages(layer, root=None):
 def go_suite(layer, work, env, keep_going=False):
     report = work / f"go-{layer}.json"
     # Ginkgo applies one deadline to compilation and all selected package suites.
-    # Folded integration holds 4200s (~3.16x the observed 1329.33s passing run
-    # across 1,340 specs in TASK-016-06; native watchdog 4700s settles inside
-    # .gaori/tester.yaml test-int 4800s); unit retains 420s.
-    budget = 4200 if layer == "integration" else 420
+    # Final EPIC-016 (TASK-016-08) 3x hang-guard budgets under 2026-12-08 pure
+    # in-memory unit/integration isolation: unit 420s (~3.57x slowest observed
+    # Run 1/2 117.60s across 1,124 specs / 43 suites); integration 240s (~5.48x
+    # slowest observed Run 1/2 43.79s across 412 pure in-memory specs / 20
+    # suites, tightened from 4200s pre-amendment).
+    budget = 240 if layer == "integration" else 420
     workers = parallel_workers()
     offset = port_band_offset(env)
     packages = go_packages(layer)
@@ -787,7 +789,7 @@ def pytest_suite(layer, paths, work, env, keep_going=False):
         args.insert(4, "-x")
     command(args, work / f"pytest-{layer}.log",
             env | {"HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)},
-            timeout=10800 if layer == "e2e" else 1800,
+            timeout=8100 if layer == "e2e" else 180,
             progress=progress)
 
 

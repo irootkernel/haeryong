@@ -151,3 +151,20 @@ E2E, controlled Chrome/Wails budget/Reader/Review, real offline-daemon Chrome
 Notes, and full-inventory Pair A Settings preservation).
 [Unattended operation evidence](unattended-operation.md) records the passing C1
 Canonical Common and delegated member acceptance.
+
+## Test pyramid restructuring (`EPIC-016`)
+
+[EPIC-016](../epics/EPIC-016.md) (`TASK-016-01` through `TASK-016-07`,
+`TASK-016-09` through `TASK-016-12`, and final gate `TASK-016-08`) restructures
+the headless verification suite without altering any requirement (`R01`–`R40`),
+inherited acceptance scenario (`C01`–`C09`, `M01`–`M20`), supplemental contract
+case (`X01`–`X20`), or historical `docs/testing/*.md` evidence record. Active
+verification ownership follows the four-stage [vp-7](epic-016-verification-profile.md)
+contract (`prepare`, `unit`, `integration`, `e2e`), with all six external
+components banned across both `unit` and `integration` under permanent `prepare`
+guards and real external components isolated exclusively in deduplicated
+`tests/e2e`. Exact moved/pushed-down verification locations and complete
+baseline-to-final coverage closure are owned by
+[test-pyramid-audit.md](test-pyramid-audit.md) (Sections 1–13) and summarized in
+the assembled gate record
+[epic-016-test-pyramid-gate.md](epic-016-test-pyramid-gate.md).
