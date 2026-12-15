@@ -7,7 +7,6 @@ providers:
   grok:
     model: "grok-4.7"
     reasoning_effort: "high"
-  codex: {}
 roles:
   logic: {enabled: true, primary_provider: "zcode"}
   security: {enabled: true, primary_provider: "zcode"}
