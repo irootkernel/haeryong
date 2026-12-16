@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/cockpit"
 	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
@@ -29,6 +30,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/gitreader"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
@@ -38,6 +40,7 @@ import (
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	generation "haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/recovery"
@@ -83,6 +86,16 @@ type envelope struct {
 type errorBody struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	Details any    `json:"details,omitempty"`
+}
+
+type daemonLogSinkKey struct{}
+
+func daemonLogSink(ctx context.Context) io.Writer {
+	if w, ok := ctx.Value(daemonLogSinkKey{}).(io.Writer); ok && w != nil {
+		return w
+	}
+	return os.Stderr
 }
 
 func parse(args []string) (options, error) {
@@ -145,6 +158,9 @@ func parse(args []string) (options, error) {
 			port, err := strconv.Atoi(value)
 			if err != nil || port < 1024 || port > 65535 {
 				return opt, invalid("port must be between 1024 and 65535")
+			}
+			if err := appconfig.ValidateReservedPort(port); err != nil {
+				return opt, commandError{2, err}
 			}
 			opt.port = port
 			opt.portSelected = true
@@ -300,6 +316,9 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 			sourceCore.Lifetime = runCtx
 			var restart atomic.Bool
 			configurationCore.Restart = func() { restart.Store(true); cancelRun() }
+			configurationCore.OriginRecords = func() ([]origins.Record, error) { return configuredOriginRecordsCtx(ctx) }
+			configurationCore.OriginBindingMatch = configuredOriginBindingMatchCtx(ctx)
+			sharedLog := requestmeta.NewSyncLogWriter(daemonLogSink(ctx))
 			authoringCore := &importer.Authoring{Core: imports, Profile: profile}
 			// Pre-initialize with the Zero-AI baseline so unready-storage
 			// startup never runs a nil-Store dispatcher and AI OFF runs zero
@@ -315,7 +334,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 				Derived:   work.NewMaintenance(store, store),
 			}
 			var endpoint *localcontrol.HTTP
-			endpoint = &localcontrol.HTTP{Authoring: authoringCore, Auth: core, Copies: copyCore, BeforeDrain: cancelRun, Product: func(origin string) (http.Handler, error) {
+			endpoint = &localcontrol.HTTP{Authoring: authoringCore, Auth: core, Copies: copyCore, Log: sharedLog, BeforeDrain: cancelRun, Product: func(origin string) (http.Handler, error) {
 				if err := sourceCore.Recover(runCtx); err != nil {
 					return nil, err
 				}
@@ -333,7 +352,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 				if err = appconfig.Validate(parsedConfig); err != nil {
 					return nil, err
 				}
-				if err = configurationCore.ValidateRuntimeOrigins(parsedConfig); err != nil {
+				if err = configurationCore.ValidateStoredRuntimeOrigins(runCtx, parsedConfig); err != nil {
 					return nil, err
 				}
 
@@ -362,7 +381,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					endpoint.AuthoringGenerate = nil
 					dispatcher.Provider = &work.ProviderCoordinator{Store: store, Disabled: true}
 					dispatcher.Scans = work.DisabledScans{Store: store}
-					return productHandler(core, origin, configuration.Value, productRoutes{
+					return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 						httpsource.New(sourceCore),
 						httpimports.NewDrafts(imports, readerHTTP.DraftPreviewHandler(imports)),
 						readerHTTP,
@@ -428,7 +447,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					},
 				}
 				dispatcher.Scans = scanWorker
-				return productHandler(core, origin, configuration.Value, productRoutes{
+				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 					httpsource.New(sourceCore),
 					httpscans.New(scanCore),
 					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
@@ -436,7 +455,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 					httpconfig.New(configurationCore),
 				})
 			}}
-			configureCockpit(endpoint, core, configurationCore, queries, renderFacade)
+			configureCockpit(endpoint, core, configurationCore, queries, renderFacade, sharedLog)
 			runner := service.Runner{Selection: opt.selection, Port: opt.port, Storage: store, Endpoint: endpoint, Work: func(workCtx context.Context) error {
 				return dispatcher.Run(workCtx)
 			}, CloseDependents: renderFacade.Shutdown, ListenerPort: func(ctx context.Context) (int, error) {
@@ -451,7 +470,20 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 				if e = appconfig.Validate(parsed); e != nil {
 					return 0, e
 				}
+				if e = configurationCore.ValidateStoredRuntimeOrigins(ctx, parsed); e != nil {
+					return 0, e
+				}
 				if opt.portSelected {
+					if e = appconfig.ValidateReservedPort(opt.port); e != nil {
+						return 0, commandError{2, e}
+					}
+					records, recErr := configuredOriginRecordsCtx(ctx)
+					if recErr != nil {
+						return 0, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or select an unreserved alternate non-privileged port", recErr)
+					}
+					if e = appconfig.ValidatePortAgainstLedger(opt.port, records); e != nil {
+						return 0, commandError{2, e}
+					}
 					return opt.port, nil
 				}
 				var value struct {
@@ -463,6 +495,18 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 				}
 				if e = json.Unmarshal(configuration.Value, &value); e != nil {
 					return 0, e
+				}
+				if e = appconfig.ValidateReservedPort(value.Network.Listener.Port); e != nil {
+					return 0, commandError{2, e}
+				}
+				records, recErr := configuredOriginRecordsCtx(ctx)
+				if recErr != nil && value.Network.Listener.Port != 9270 {
+					return 0, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or select an unreserved alternate non-privileged port", recErr)
+				}
+				if recErr == nil {
+					if e = appconfig.ValidatePortAgainstLedger(value.Network.Listener.Port, records); e != nil {
+						return 0, commandError{2, e}
+					}
 				}
 				return value.Network.Listener.Port, nil
 			}}
@@ -597,7 +641,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		if opt.portSelected && (opt.port < 9000 || opt.port > 9999) {
 			fmt.Fprintf(stderr, "Warning: explicitly selected port %d is outside preferred range 9000..9999\n", opt.port)
 		}
-		err = execute(ctx, opt, emit)
+		err = execute(context.WithValue(ctx, daemonLogSinkKey{}, stderr), opt, emit)
 	}
 	if err == nil {
 		return 0
@@ -612,9 +656,21 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if errors.As(err, &pending) {
 		data = map[string]any{"operation_id": pending.PendingOperationID(), "original_status": nil}
 	}
+	var details any
+	var apiErr *client.Error
+	var cfgErr *appconfig.Error
+	switch {
+	case errors.As(err, &apiErr) && len(apiErr.Details) > 0:
+		var parsed map[string]any
+		if json.Unmarshal(apiErr.Details, &parsed) == nil && len(parsed) > 0 {
+			details = parsed
+		}
+	case errors.As(err, &cfgErr):
+		details = map[string]any{"field": cfgErr.Field, "reason": cfgErr.Reason}
+	}
 	var emitted error
 	if opt.json {
-		emitted = json.NewEncoder(stdout).Encode(envelope{Warnings: warnings, Data: data, Error: &errorBody{Code: errCode, Message: err.Error()}, RequestID: requestID})
+		emitted = json.NewEncoder(stdout).Encode(envelope{Warnings: warnings, Data: data, Error: &errorBody{Code: errCode, Message: err.Error(), Details: details}, RequestID: requestID})
 	}
 	_, diagnosticError := fmt.Fprintln(stderr, err)
 	if recorded != nil && emitted == nil && diagnosticError == nil && recorded.acknowledge != nil {
@@ -637,8 +693,8 @@ func classifyCommandFailure(opt options, err error) (int, string, error) {
 		var op *net.OpError
 		if errors.As(err, &op) && errors.Is(err, syscall.EADDRINUSE) {
 			code = 4
-			if strings.Join(opt.command, " ") == "daemon run" && op.Op == "listen" && op.Net == "tcp4" {
-				err = fmt.Errorf("%w; preserve the existing listener; run haeryong daemon run with an explicit unused --port and the same --profile/--data-dir selection for temporary recovery, then review the persisted network.listener through configuration", err)
+			if strings.Join(opt.command, " ") == "daemon run" && op.Op == "listen" && (op.Net == "tcp4" || op.Net == "tcp") {
+				err = fmt.Errorf("%w; preserve the existing listener (no random port fallback); run haeryong daemon run with an explicit unused --port (not reserved) and the same --profile/--data-dir selection for temporary recovery, then review the persisted network.listener through configuration or roll back to the previous port", err)
 			}
 		}
 	}

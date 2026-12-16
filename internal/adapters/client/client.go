@@ -57,12 +57,36 @@ func (osFS) SyncDir(path string) error             { return syncDirectory(path) 
 func (osFS) SameFile(a, b fs.FileInfo) bool        { return os.SameFile(a, b) }
 
 type Error struct {
-	Status  int
-	Code    string
-	Details json.RawMessage
+	Status    int
+	Code      string
+	Details   json.RawMessage
+	RequestID string
 }
 
-func (e *Error) Error() string { return e.Code }
+func (e *Error) Error() string {
+	if len(e.Details) > 0 {
+		var detail struct {
+			Field   string `json:"field"`
+			Pointer string `json:"pointer"`
+			Reason  string `json:"reason"`
+		}
+		if json.Unmarshal(e.Details, &detail) == nil {
+			field := detail.Field
+			if field == "" {
+				field = detail.Pointer
+			}
+			switch {
+			case field != "" && detail.Reason != "":
+				return fmt.Sprintf("%s: %s: %s", e.Code, field, detail.Reason)
+			case detail.Reason != "":
+				return fmt.Sprintf("%s: %s", e.Code, detail.Reason)
+			case field != "":
+				return fmt.Sprintf("%s: %s", e.Code, field)
+			}
+		}
+	}
+	return e.Code
+}
 func (e *Error) Unwrap() error {
 	if e.Code == "OPERATION_RECONCILIATION_REQUIRED" || e.Code == "PROVIDER_OUTCOME_UNKNOWN" {
 		return transfer.ErrReconcile
@@ -92,6 +116,7 @@ type Client struct {
 	credential Credential
 	http       *http.Client
 	fs         FS
+	features   map[string]bool
 }
 
 func (c *Client) fsys() FS {
@@ -103,6 +128,43 @@ func (c *Client) fsys() FS {
 
 // Endpoint is the origin captured when the credential-bound client was created.
 func (c *Client) Endpoint() string { return c.origin }
+
+// Features returns a copy of the feature flags observed during the latest
+// authenticated /api/v1/capabilities read.
+func (c *Client) Features() map[string]bool {
+	if len(c.features) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(c.features))
+	for k, v := range c.features {
+		out[k] = v
+	}
+	return out
+}
+
+// HealthLive probes /health/live on the exact captured origin without sending
+// any bearer token or following redirects.
+func (c *Client) HealthLive(ctx context.Context) (bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.origin+"/health/live", nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return false, nil
+	}
+	var payload struct {
+		Live bool `json:"live"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return false, nil
+	}
+	return payload.Live, nil
+}
 
 var operationIdentity = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
@@ -183,7 +245,7 @@ func New(endpoint, profile string, c Credential, opts ...Option) (*Client, error
 	}
 	bound, e := Origin(c.Endpoint)
 	if e != nil || origin != bound || c.Profile != profile || !sec.ValidSecret(c.Token) || c.LibraryID == "" {
-		return nil, fmt.Errorf("credential endpoint/profile/library binding mismatch")
+		return nil, fmt.Errorf("credential endpoint/profile/library binding mismatch; re-authenticate on the new origin with haeryong auth connect")
 	}
 	cl := &Client{origin: origin, credential: c, http: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return fmt.Errorf("API redirect rejected") }}}
 	for _, opt := range opts {
@@ -222,7 +284,8 @@ func (c *Client) Call(ctx context.Context, method, path, key string, body io.Rea
 	if response.StatusCode >= 400 {
 		defer response.Body.Close()
 		var envelope struct {
-			Error struct {
+			RequestID string `json:"request_id"`
+			Error     struct {
 				Code    string          `json:"code"`
 				Details json.RawMessage `json:"details"`
 			} `json:"error"`
@@ -230,7 +293,11 @@ func (c *Client) Call(ctx context.Context, method, path, key string, body io.Rea
 		if e = json.NewDecoder(response.Body).Decode(&envelope); e != nil {
 			return nil, fmt.Errorf("API failure HTTP %d", response.StatusCode)
 		}
-		return nil, &Error{response.StatusCode, envelope.Error.Code, envelope.Error.Details}
+		reqID := envelope.RequestID
+		if reqID == "" {
+			reqID = response.Header.Get("Haeryong-Request-Id")
+		}
+		return nil, &Error{Status: response.StatusCode, Code: envelope.Error.Code, Details: envelope.Error.Details, RequestID: reqID}
 	}
 	if response.StatusCode >= 300 && response.StatusCode != 304 {
 		response.Body.Close()
@@ -310,13 +377,17 @@ func (c *Client) Identity(ctx context.Context) (transfer.Identity, error) {
 			Unfiled string `json:"unfiled_project_id"`
 			Runtime string `json:"runtime_generation"`
 		} `json:"library"`
-		LibraryID string `json:"library_id"`
-		Unfiled   string `json:"unfiled_project_id"`
-		Runtime   string `json:"runtime_generation"`
+		LibraryID string          `json:"library_id"`
+		Unfiled   string          `json:"unfiled_project_id"`
+		Runtime   string          `json:"runtime_generation"`
+		Features  map[string]bool `json:"features"`
 	}
 	_, e := c.JSON(ctx, "GET", "/api/v1/capabilities", "", nil, &caps)
 	if e != nil {
 		return out, e
+	}
+	if len(caps.Features) > 0 {
+		c.features = caps.Features
 	}
 	out.LibraryID = caps.LibraryID
 	out.UnfiledProjectID = caps.Unfiled

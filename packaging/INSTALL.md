@@ -40,13 +40,18 @@ available and explicitly retry `service start` in the owning login session.
 Open `http://127.0.0.1:9270` in your local browser (or the configured listener
 port) and complete first-device pairing on the browser's Connect screen against
 the verified daemon, confirming the library identity before remembering the
-device. A configured Tailscale connection uses the owner's separate trusted
-HTTPS management origin, its own first pairing, and a manual per-version
-`network.renderer_mappings` entry with a matching private Serve origin. AI
-features (`ai.enabled: false`), automatic purge, and private exposure are off
-by default, and maintenance starts in manual mode. No Codex executable is
-required for Plan/Report viewing, local drafting, review, notes, search, or
-backup.
+device. A configured Tailscale connection uses single-port HTTPS on the same
+configured port (`https://<host>.ts.net:<port>`) enabled through
+`network.remote_enabled: true` and `network.external_base_url` (which
+auto-reconciles `network.allowed_origins` before impact preview and commit),
+paired with persistent `tailscale serve --bg --https=<port> http://127.0.0.1:<port>`
+(unlike foreground `tailscale serve`, `--bg` survives terminal exit; never
+enable Funnel and preserve unrelated Serve routes). Changing the listening port
+or Tailscale origin requires explicit browser and CLI re-authentication on the
+new origin. AI features (`ai.enabled: false`), automatic purge, and private
+exposure are off by default, and maintenance starts in manual mode. No Codex
+executable is required for Plan/Report viewing, local drafting, review, notes,
+search, or backup.
 
 `Haeryong Companion.app` is bundled alongside the headless executable in the
 companion archive and connects from its fixed app origin,
@@ -103,11 +108,20 @@ performs a controlled daemon restart. The installed service checks the provider
 pin on use only after AI is enabled.
 
 Leave `--port` off the install command to use the profile's current
-configured listener. If supplied, the override stays in the LaunchAgent and
-takes precedence on every managed start. For a durable port change, set
-`network.listener.port` through the normal configuration flow and install
-without an override. Reinstall preserves any existing override. Uninstall and
-install again to remove or change it.
+configured listener (`network.listener.port`). Precedence is:
+foreground `haeryong daemon run --port` > LaunchAgent install-time `--port`
+override > persisted `network.listener.port`. Reserved ports (`9271` frozen
+Companion, `9272..9273` legacy fixtures, and prior `origin-state/ledger.json`
+entries) are permanently rejected. For a durable port change or to migrate off
+a LaunchAgent plist that pinned `--port`, update `network.listener.port` via
+`config plan` / `config apply --confirmed`, stop the verified service, run
+`service uninstall`, run `service install` without `--port`, start the service,
+re-authenticate on the new origin, and cut over Tailscale Serve with
+`tailscale serve --bg --https=<port> http://127.0.0.1:<port>`. To roll back,
+restore the previous `network.listener.port` (or reinstall the prior `--port`
+override) and point `tailscale serve --bg` back to the restored port. Default
+LaunchAgent plists preserve scrubbed diagnostic logs under
+`<data-dir>/runtime/daemon.stdout.log` and `<data-dir>/runtime/daemon.stderr.log`.
 
 Extract a new package to its own versioned directory and verify its checksums.
 Make a verified backup and stop the service using the old package. Run

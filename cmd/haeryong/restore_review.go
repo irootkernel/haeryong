@@ -9,6 +9,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/application/auth"
 	config "haeryong.local/haeryong/internal/application/configuration"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -88,6 +89,10 @@ func reviewRecovery(ctx context.Context, opt options, emit func(any) error) erro
 		return e
 	}
 	core := config.New(store, a, configpath.Resolver{})
+	core.OriginRecords = func() ([]origins.Record, error) {
+		return configuredOriginRecordsCtx(ctx)
+	}
+	core.OriginBindingMatch = configuredOriginBindingMatchCtx(ctx)
 	core.RestoreReviewID = hold.ID
 	core.RestoreCleanupJobs = choices.Jobs
 	key, e := service.NewID()

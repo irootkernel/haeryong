@@ -3,9 +3,54 @@ package configuration
 import (
 	"net"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var (
+	originHostnameRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+	numericLabelRE   = regexp.MustCompile(`^(?:[0-9]+|0[xX][0-9a-fA-F]*)$`)
+)
+
+func validOriginHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for _, r := range host {
+		if r <= 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return true
+	}
+	if !originHostnameRE.MatchString(host) {
+		return false
+	}
+	last := host
+	if idx := strings.LastIndexByte(host, '.'); idx >= 0 {
+		last = host[idx+1:]
+	}
+	return !numericLabelRE.MatchString(last)
+}
+
+func canonicalHost(host string) string {
+	lower := strings.ToLower(host)
+	if ip := net.ParseIP(lower); ip != nil {
+		return ip.String()
+	}
+	return lower
+}
+
+func hasControlOrWhitespace(text string) bool {
+	for _, r := range text {
+		if r <= 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
 
 // RendererMapping describes configuration intent, not an allocated origin or
 // reachable listener. Callers supply a configuration accepted by Validate.
@@ -44,22 +89,42 @@ func originAuthority(origin *url.URL) string {
 	if number, e := strconv.Atoi(port); e == nil {
 		port = strconv.Itoa(number)
 	}
-	return net.JoinHostPort(strings.ToLower(origin.Hostname()), port)
+	return net.JoinHostPort(canonicalHost(origin.Hostname()), port)
+}
+
+// EffectiveOriginPort returns the explicit or scheme-default TCP port of a
+// validated HTTP/HTTPS origin.
+func EffectiveOriginPort(raw string) (int, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return 0, false
+	}
+	if p := u.Port(); p != "" {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 1 || n > 65535 {
+			return 0, false
+		}
+		return n, true
+	}
+	if u.Scheme == "https" {
+		return 443, true
+	}
+	return 80, true
 }
 
 // CanonicalOrigin normalizes a valid HTTP or HTTPS origin to its browser URL
-// origin (lowercased host, default port omitted, numeric port without leading
-// zeros), its corresponding browser wire Host, and its scheme-independent
-// host:port authority.
+// origin (lowercased host, canonical IPv6 compression, default port omitted,
+// numeric port without leading zeros), its corresponding browser wire Host, and
+// its scheme-independent host:port authority.
 func CanonicalOrigin(raw string) (string, string, string, bool) {
-	if raw == "" || strings.ContainsAny(raw, "*\\\r\n\t ?#") {
+	if raw == "" || hasControlOrWhitespace(raw) || strings.ContainsAny(raw, "*\\?#") {
 		return "", "", "", false
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" || strings.ContainsAny(u.Host, "/") || u.Hostname() == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || raw != u.Scheme+"://"+u.Host {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil || u.Host == "" || strings.ContainsAny(u.Host, "/") || !validOriginHost(u.Hostname()) || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || raw != u.Scheme+"://"+u.Host {
 		return "", "", "", false
 	}
-	host := strings.ToLower(u.Hostname())
+	host := canonicalHost(u.Hostname())
 	defaultPort := 80
 	if u.Scheme == "https" {
 		defaultPort = 443

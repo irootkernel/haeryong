@@ -16,6 +16,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/clientstate"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/transfer"
 	"haeryong.local/haeryong/internal/domain"
@@ -138,27 +139,30 @@ type cmdExecResult struct {
 // cmdEnv carries optional per-context test doubles for cmd/haeryong.
 // When absent (all production calls), every helper uses the real OS/network implementation.
 type cmdEnv struct {
-	Transport         func(origin string) http.RoundTripper
-	OpenState         func(root string, readOnly bool) (callerState, error)
-	LoadCredential    func(path string) (client.Credential, error)
-	SaveCredential    func(path string, c client.Credential) error
-	FS                cmdFS
-	ServiceFS         service.FS
-	Stdin             io.Reader
-	RunCommand        func(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) cmdExecResult
-	Realpath          func(path string) (string, error)
-	AuthoringDigest   func(ctx context.Context, root string) (string, error)
-	BootstrapPairings func(ctx context.Context, p service.Profile, id service.Identity) ([]domain.Pairing, error)
-	BootstrapDecision func(ctx context.Context, p service.Profile, id service.Identity, d domain.PairingDecision) (domain.Pairing, error)
-	InitProfile       func(s service.Selection) (service.Profile, error)
-	LoadProfile       func(s service.Selection) (service.Profile, error)
-	ReadDiscovery     func(p service.Profile) (service.Identity, error)
-	ReadDiscoveryProc func(p service.Profile, pid int) (service.Identity, error)
-	WaitStopped       func(ctx context.Context, p service.Profile) error
-	OpenWriter        func(s service.Selection) (io.Closer, error)
-	VerifyLocal       func(ctx context.Context, p service.Profile, expected service.Identity) (service.Identity, error)
-	StopLocal         func(ctx context.Context, p service.Profile, expected service.Identity) error
-	Executable        func() (string, error)
+	Transport            func(origin string) http.RoundTripper
+	OpenState            func(root string, readOnly bool) (callerState, error)
+	LoadCredential       func(path string) (client.Credential, error)
+	SaveCredential       func(path string, c client.Credential) error
+	FS                   cmdFS
+	ServiceFS            service.FS
+	Stdin                io.Reader
+	RunCommand           func(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) cmdExecResult
+	Realpath             func(path string) (string, error)
+	AuthoringDigest      func(ctx context.Context, root string) (string, error)
+	BootstrapPairings    func(ctx context.Context, p service.Profile, id service.Identity) ([]domain.Pairing, error)
+	BootstrapDecision    func(ctx context.Context, p service.Profile, id service.Identity, d domain.PairingDecision) (domain.Pairing, error)
+	InitProfile          func(s service.Selection) (service.Profile, error)
+	LoadProfile          func(s service.Selection) (service.Profile, error)
+	ReadDiscovery        func(p service.Profile) (service.Identity, error)
+	ReadDiscoveryProc    func(p service.Profile, pid int) (service.Identity, error)
+	WaitStopped          func(ctx context.Context, p service.Profile) error
+	OpenWriter           func(s service.Selection) (io.Closer, error)
+	VerifyLocal          func(ctx context.Context, p service.Profile, expected service.Identity) (service.Identity, error)
+	StopLocal            func(ctx context.Context, p service.Profile, expected service.Identity) error
+	Executable           func() (string, error)
+	OriginRecords        func() ([]origins.Record, error)
+	OriginBindingMatch   func([]byte) error
+	TailscaleServeStatus func(ctx context.Context) ([]byte, error)
 }
 
 type cmdEnvKey struct{}

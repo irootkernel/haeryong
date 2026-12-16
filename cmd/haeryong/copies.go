@@ -12,6 +12,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	config "haeryong.local/haeryong/internal/application/configuration"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/recovery"
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -66,7 +67,16 @@ func copyCommand(ctx context.Context, opt options, emit func(any) error) error {
 			if len(args) != 3 || !operationID.MatchString(args[2]) || opt.flags["confirm"] != "true" {
 				return invalid("restore apply PLAN_ID --confirm --profile DEST")
 			}
-			result, e := foundation.ApplyRestore(ctx, opt.selection, args[2], config.Validate, opt.flags["operation-id"])
+			validateRestored := func(candidate map[string]any) error {
+				if err := config.Validate(candidate); err != nil {
+					return err
+				}
+				validator := &config.Service{OriginRecords: func() ([]origins.Record, error) {
+					return configuredOriginRecordsCtx(ctx)
+				}}
+				return validator.ValidateRuntimeOrigins(candidate)
+			}
+			result, e := foundation.ApplyRestoreWithOriginBinding(ctx, opt.selection, args[2], validateRestored, configuredOriginBindingMatchCtx(ctx), opt.flags["operation-id"])
 			if e != nil {
 				return copyError(e)
 			}

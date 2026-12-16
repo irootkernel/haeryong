@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -123,11 +124,58 @@ func restoreIdentity(tx app.WriteTx, state restoreSwitch) error {
 	}
 	return nil
 }
-func (s *Store) checkRestoreIdentity(ctx context.Context, p service.Profile, state restoreSwitch) error {
+
+// verifyRestoreBindingPreSwitch re-verifies origin_ledger_binding on the staged
+// database during switching resume before active storage is moved to rollback.
+func verifyRestoreBindingPreSwitch(fsys restoreFS, state restoreSwitch, check func(stagedDB string) error) error {
+	if check == nil || state.Phase != "switching" {
+		return nil
+	}
+	var err error
+	if fsys != nil {
+		_, err = fsys.Lstat(state.Rollback)
+	} else {
+		_, err = os.Lstat(state.Rollback)
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return check(filepath.Join(state.Staging, "library.sqlite"))
+	} else if err != nil {
+		return err
+	}
+	return nil
+}
+
+func checkRestoreOriginBindingTx(tx app.WriteTx, state restoreSwitch, checkOriginBinding func([]byte) error) error {
+	if checkOriginBinding == nil {
+		return nil
+	}
+	row, err := tx.ResourceRow("origin_ledger_binding", state.Library.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if bindErr := checkOriginBinding(row.Value); bindErr != nil {
+		return fmt.Errorf("restored profile origin_ledger_binding mismatch: %w", bindErr)
+	}
+	return nil
+}
+
+func (s *Store) checkRestoreIdentity(ctx context.Context, p service.Profile, state restoreSwitch, checkOriginBinding ...func([]byte) error) error {
 	if p.ProfileID != state.Library.ProfileID || p.LibraryID != state.Library.ID || p.ControlKey != state.NewKey {
 		return domain.ErrContentIntegrity
 	}
-	return s.Write(ctx, func(tx app.WriteTx) error { return restoreIdentity(tx, state) })
+	var bindCheck func([]byte) error
+	if len(checkOriginBinding) > 0 {
+		bindCheck = checkOriginBinding[0]
+	}
+	return s.Write(ctx, func(tx app.WriteTx) error {
+		if err := restoreIdentity(tx, state); err != nil {
+			return err
+		}
+		return checkRestoreOriginBindingTx(tx, state, bindCheck)
+	})
 }
 
 // Each move has a durable direction before it starts. A retry may see either

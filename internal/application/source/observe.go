@@ -216,12 +216,12 @@ func (s *Service) reserveObservation(ctx context.Context, token, versionID, key 
 			if e != nil {
 				return e
 			}
-			response, done, e = replayObservation(receipt, key)
+			response, done, e = replayObservation(ctx, receipt, key)
 			return e
 		} else if !errors.Is(e, domain.ErrNotFound) {
 			return e
 		}
-		plan, failure, e := s.planObservation(tx, el, requested, scope)
+		plan, failure, e := s.planObservation(ctx, tx, el, requested, scope)
 		if e != nil {
 			return e
 		}
@@ -234,7 +234,7 @@ func (s *Service) reserveObservation(ctx context.Context, token, versionID, key 
 			return e
 		}
 		if existing {
-			response, done, e = replayObservation(receipt, key)
+			response, done, e = replayObservation(ctx, receipt, key)
 			return e
 		}
 		state, e := tx.Scope(el.ProjectID)
@@ -262,9 +262,10 @@ func (s *Service) reserveObservation(ctx context.Context, token, versionID, key 
 
 // replayObservation answers an existing receipt: a terminal one replays its
 // original response, an accepted one the stable 202 pending envelope.
-func replayObservation(receipt domain.Receipt, key string) (domain.Response, bool, error) {
+func replayObservation(ctx context.Context, receipt domain.Receipt, key string) (domain.Response, bool, error) {
 	switch receipt.State {
 	case "completed", "failed":
+		app.NotifyReplayed(ctx, *receipt.Response)
 		return *receipt.Response, true, nil
 	case "reconciling":
 		return domain.Response{}, false, domain.ErrReconciliation
@@ -368,12 +369,12 @@ func normalizeObservationRequest(raw []byte) ([]string, observationScope, []byte
 // 2, shared with the read selection) and projects the scope onto the
 // immutable version. A typed failure response (mapping ambiguity, unknown
 // page) is returned without a receipt; storage errors propagate.
-func (s *Service) planObservation(tx app.WriteTx, el Eligibility, requested []string, scope observationScope) (observationPlan, *domain.Response, error) {
+func (s *Service) planObservation(ctx context.Context, tx app.WriteTx, el Eligibility, requested []string, scope observationScope) (observationPlan, *domain.Response, error) {
 	sources, err := observableSources(tx, el)
 	if errors.Is(err, ErrMappingAmbiguous) {
 		// W3b L4(c): a cited repo_id mapped by several configured sources
 		// fails closed before any receipt.
-		failed := errorEnvelope(409, "SOURCE_UNAVAILABLE", "mapping_ambiguous")
+		failed := errorEnvelopeCtx(ctx, 409, "SOURCE_UNAVAILABLE", "mapping_ambiguous")
 		return observationPlan{}, &failed, nil
 	}
 	if err != nil {
@@ -409,7 +410,7 @@ func (s *Service) planObservation(tx app.WriteTx, el Eligibility, requested []st
 			}
 		}
 		if !found {
-			failed := invalidPageEnvelope(scope.PagePath)
+			failed := invalidPageEnvelopeCtx(ctx, scope.PagePath)
 			return observationPlan{}, &failed, nil
 		}
 	}
@@ -434,7 +435,11 @@ func (s *Service) planObservation(tx app.WriteTx, el Eligibility, requested []st
 // invalidPageEnvelope rejects a scope whose page_path names no HTML page of
 // the version, before any receipt.
 func invalidPageEnvelope(page string) domain.Response {
-	return domain.Response{Status: 400, Body: encoded(map[string]any{"error": map[string]any{"code": "INVALID_REQUEST", "message": "source observation scope names no page of this version", "retryable": false, "details": map[string]any{"page_path": page}}, "request_id": requestStamp()})}
+	return invalidPageEnvelopeCtx(context.Background(), page)
+}
+
+func invalidPageEnvelopeCtx(ctx context.Context, page string) domain.Response {
+	return domain.Response{Status: 400, Body: encoded(map[string]any{"error": map[string]any{"code": "INVALID_REQUEST", "message": "source observation scope names no page of this version", "retryable": false, "details": map[string]any{"page_path": page}}, "request_id": requestStampCtx(ctx)})}
 }
 
 // EffectiveSourceIDs is the effective requested source set of a version's
@@ -780,7 +785,7 @@ func (s *Service) commitObservation(ctx context.Context, token, key string, res 
 			policyReason = "config_changed"
 		}
 		if policyReason != "" {
-			failed := errorEnvelope(412, "PRECONDITION_FAILED", policyReason)
+			failed := errorEnvelopeCtx(ctx, 412, "PRECONDITION_FAILED", policyReason)
 			response = failed
 			if e := s.failObservationWithin(tx, res, 412, "PRECONDITION_FAILED", policyReason, observedAt, failed); e != nil {
 				return e
@@ -1138,7 +1143,7 @@ func (s *Service) settleObservationFailedQuiet(ctx context.Context, res observat
 // and any intent-owned pin is released. A run row already persisted by stage
 // 2 stays behind uncommitted and is never a selection candidate.
 func (s *Service) settleObservationFailed(ctx context.Context, res observationReservation, status int, code, reason string) (domain.Response, error) {
-	failed := errorEnvelope(status, code, reason)
+	failed := errorEnvelopeCtx(ctx, status, code, reason)
 	if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		return s.failObservationWithin(tx, res, status, code, reason, s.now(), failed)
 	}); err != nil {

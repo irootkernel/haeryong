@@ -707,6 +707,7 @@ func (s *Service) captureAndAdmit(ctx context.Context, token, key, project strin
 			done = true
 			if receipt.State == "completed" || receipt.State == "failed" {
 				response = *receipt.Response
+				app.NotifyReplayed(ctx, response)
 				return nil
 			}
 			if receipt.State == "reconciling" {
@@ -1043,7 +1044,7 @@ func (s *Service) failCapture(ctx context.Context, c domain.SourceCapture, cause
 	} else if actualStatus, actualCode := settleClass(cause); actualCode != "" {
 		status, code, reason = actualStatus, actualCode, settleReason(actualCode)
 	}
-	response := errorEnvelope(status, code, reason)
+	response := errorEnvelopeCtx(ctx, status, code, reason)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	e := s.Store.Write(cleanup, func(tx app.WriteTx) error {
@@ -1060,6 +1061,7 @@ func (s *Service) failCapture(ctx context.Context, c domain.SourceCapture, cause
 				return domain.ErrReconciliation
 			}
 			response = *receipt.Response
+			app.NotifyReplayed(ctx, response)
 			return nil
 		}
 		if e = tx.FinishSourceCapture(c.ID, "failed", reason); e != nil {

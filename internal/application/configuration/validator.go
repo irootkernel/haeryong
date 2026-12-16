@@ -32,11 +32,40 @@ var definitions = func() map[string]any {
 	return s["$defs"].(map[string]any)
 }()
 
-type Error struct{ Field, Reason string }
+type Error struct {
+	Field  string
+	Reason string
+	Cause  error
+}
 
-func (e *Error) Error() string          { return "INVALID_REQUEST: " + e.Field + ": " + e.Reason }
-func invalid(path, reason string) error { return &Error{path, reason} }
-func pointer(s string) string           { return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1") }
+func (e *Error) Error() string { return "INVALID_REQUEST: " + e.Field + ": " + e.Reason }
+func (e *Error) Unwrap() error { return e.Cause }
+func invalid(path, reason string) error {
+	return &Error{Field: path, Reason: reason}
+}
+func invalidCause(path, reason string, cause error) error {
+	return &Error{Field: path, Reason: reason, Cause: cause}
+}
+func pointer(s string) string { return EscapeJSONPointerToken(s) }
+
+// EscapeJSONPointerToken encodes one RFC 6901 JSON Pointer reference token
+// (~ -> ~0, then / -> ~1).
+func EscapeJSONPointerToken(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "~", "~0"), "/", "~1")
+}
+
+// JSONPointer builds an RFC 6901 JSON Pointer from unescaped segment names.
+func JSONPointer(segments ...string) string {
+	if len(segments) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, seg := range segments {
+		b.WriteByte('/')
+		b.WriteString(EscapeJSONPointerToken(seg))
+	}
+	return b.String()
+}
 
 // Decode accepts exactly one strict JSON or safe YAML configuration value.
 func Decode(r io.Reader, format string) (map[string]any, error) {
@@ -220,22 +249,31 @@ func Validate(value map[string]any) error {
 		return e
 	}
 	if listenerPort == companionPort {
-		return invalid("/network/listener/port", "listener port must not use the frozen local Companion origin 9271")
+		return invalid("/network/listener/port", "port 9271 is permanently reserved for the frozen local Companion origin (http://127.0.0.1:9271); choose an alternate non-privileged port")
 	}
 	if origins.LegacyReserved(listenerPort) {
-		return invalid("/network/listener/port", "listener port must not use the frozen legacy fixture origins 9272-9273")
+		return invalid("/network/listener/port", "port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate non-privileged port")
 	}
 	local := "http://127.0.0.1:" + strconv.Itoa(listenerPort)
 	localEndpoint, _ := url.Parse(local)
 	localHost := originAuthority(localEndpoint)
 	trusted := map[string]bool{local: true}
 	trustedHosts := map[string]bool{localHost: true}
+	if extRaw, ok := network["external_base_url"].(string); ok {
+		if extPort, portOK := EffectiveOriginPort(extRaw); portOK && origins.LegacyReserved(extPort) {
+			return invalid("/network/external_base_url", "origin port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate origin/port")
+		}
+	}
 	if network["remote_enabled"] == true {
 		origin, ok := network["external_base_url"].(string)
 		if !ok {
 			return invalid("/network/external_base_url", "remote HTTPS origin required")
 		}
-		trusted[origin] = true
+		normalizedExt, _, _, normOK := CanonicalOrigin(origin)
+		if !normOK {
+			return invalid("/network/external_base_url", "exact validated origin required")
+		}
+		trusted[normalizedExt] = true
 		// Static collision guard for the no-override path: the request Host
 		// header carries no scheme, so an external URL differing only by
 		// scheme from the configured listener host is indistinguishable on
@@ -249,11 +287,17 @@ func Validate(value map[string]any) error {
 			trustedHosts[remoteHost] = true
 		}
 	}
+	allowedList := network["allowed_origins"].([]any)
 	allowed := map[string]bool{}
-	for _, v := range network["allowed_origins"].([]any) {
-		allowed[v.(string)] = true
+	for _, v := range allowedList {
+		raw := v.(string)
+		norm, _, _, normOK := CanonicalOrigin(raw)
+		if !normOK {
+			return invalid("/network/allowed_origins", "exact configured management endpoints required")
+		}
+		allowed[norm] = true
 	}
-	if !reflect.DeepEqual(allowed, trusted) {
+	if len(allowed) != len(allowedList) || !reflect.DeepEqual(allowed, trusted) {
 		return invalid("/network/allowed_origins", "exact configured management endpoints required")
 	}
 	seen := map[string]bool{}
@@ -430,10 +474,19 @@ func shape(s map[string]any, v any, path string) error {
 		return shape(definitions[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any), v, path)
 	}
 	if alternatives, ok := s["anyOf"].([]any); ok {
+		var matchedTypeErr error
 		for _, a := range alternatives {
-			if shape(a.(map[string]any), v, path) == nil {
+			alt := a.(map[string]any)
+			err := shape(alt, v, path)
+			if err == nil {
 				return nil
 			}
+			if matchedTypeErr == nil && v != nil && matchesSchemaType(alt, v) {
+				matchedTypeErr = err
+			}
+		}
+		if matchedTypeErr != nil {
+			return matchedTypeErr
 		}
 		return invalid(path, "value does not match allowed types")
 	}
@@ -544,9 +597,15 @@ func format(kind, text string) error {
 		}
 		return nil
 	}
-	u, e := url.Parse(text)
-	if e != nil || u.User != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || text != u.Scheme+"://"+u.Host || strings.ContainsAny(text, "* \r\n\t") {
+	if text == "" || hasControlOrWhitespace(text) || strings.ContainsAny(text, "*\\") {
 		return fmt.Errorf("exact origin required")
+	}
+	u, e := url.Parse(text)
+	if e != nil || u.User != nil || u.Host == "" || strings.HasSuffix(u.Host, ":") || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || text != u.Scheme+"://"+u.Host {
+		return fmt.Errorf("exact origin required")
+	}
+	if !validOriginHost(u.Hostname()) {
+		return fmt.Errorf("valid hostname or IP origin required")
 	}
 	switch kind {
 	case "https-origin":
@@ -562,11 +621,75 @@ func format(kind, text string) error {
 			return fmt.Errorf("HTTP origin required")
 		}
 	}
+	isLoopbackHTTP := u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || strings.EqualFold(u.Hostname(), "localhost"))
 	if p := u.Port(); p != "" {
 		n, e := strconv.Atoi(p)
 		if e != nil || n < 1 || n > 65535 {
 			return fmt.Errorf("invalid origin port")
 		}
+		if (kind == "loopback-origin" || isLoopbackHTTP) && n < 1024 {
+			return fmt.Errorf("loopback origin port must be between 1024 and 65535")
+		}
+	} else if kind == "loopback-origin" || isLoopbackHTTP {
+		return fmt.Errorf("explicit loopback origin port required")
+	}
+	return nil
+}
+
+func matchesSchemaType(s map[string]any, v any) bool {
+	if ref, ok := s["$ref"].(string); ok {
+		return matchesSchemaType(definitions[strings.TrimPrefix(ref, "#/$defs/")].(map[string]any), v)
+	}
+	kind, _ := s["type"].(string)
+	switch kind {
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "integer":
+		_, ok := v.(json.Number)
+		return ok
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	case "object":
+		_, ok := v.(map[string]any)
+		return ok
+	}
+	return false
+}
+
+// ValidateSinglePortAlignment enforces single-port alignment between
+// network.listener.port and network.external_base_url for new or modified
+// Tailscale configurations while preserving safe loading and unrelated edits of
+// legacy :443 + :9270 or renderer_mappings profiles.
+func ValidateSinglePortAlignment(value map[string]any, allowLegacyPortMismatch bool) error {
+	network, ok := value["network"].(map[string]any)
+	if !ok || network["remote_enabled"] != true {
+		return nil
+	}
+	listener, ok := network["listener"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	listenerPort, err := integerValue(listener["port"], "/network/listener/port")
+	if err != nil {
+		return err
+	}
+	extRaw, ok := network["external_base_url"].(string)
+	if !ok {
+		return invalid("/network/external_base_url", "remote HTTPS origin required")
+	}
+	extPort, portOK := EffectiveOriginPort(extRaw)
+	if !portOK {
+		return invalid("/network/external_base_url", "exact validated origin required")
+	}
+	mappings := RendererMappings(value)
+	legacyMismatch := allowLegacyPortMismatch && ((listenerPort == 9270 && extPort == 443) || len(mappings) > 0)
+	if extPort != listenerPort && !legacyMismatch {
+		return invalid("/network/external_base_url", fmt.Sprintf("single-port Tailscale external_base_url port (%d) must match network.listener.port (%d)", extPort, listenerPort))
 	}
 	return nil
 }
@@ -678,8 +801,11 @@ func mergeProjectEntry(current, changes map[string]any) (map[string]any, bool) {
 }
 
 // Merge copies nested objects, replaces arrays, preserves explicit null, clears
-// inherited opposite-mode schedule fields on mode transitions, and removes
-// projects.<id>.maintenance.schedule when explicitly set to null.
+// inherited opposite-mode schedule fields on mode transitions, removes
+// projects.<id>.maintenance.schedule when explicitly set to null, and
+// auto-reconciles network.allowed_origins (and normalizes external_base_url)
+// when network listener/remote settings change without an explicit
+// allowed_origins override.
 func Merge(current, changes map[string]any) map[string]any {
 	out := map[string]any{}
 	for k, v := range current {
@@ -724,7 +850,68 @@ func Merge(current, changes map[string]any) map[string]any {
 			out[k] = v
 		}
 	}
+	reconcileMergedNetwork(out, changes)
 	return out
+}
+
+func reconcileMergedNetwork(out, changes map[string]any) {
+	netChanges, ok := changes["network"].(map[string]any)
+	if !ok {
+		return
+	}
+	netOut, ok := out["network"].(map[string]any)
+	if !ok {
+		return
+	}
+	if ext, ok := netOut["external_base_url"].(string); ok && format("https-origin", ext) == nil {
+		if norm, _, _, normOK := CanonicalOrigin(ext); normOK {
+			netOut["external_base_url"] = norm
+		}
+	}
+	if _, explicitAllowed := netChanges["allowed_origins"]; explicitAllowed {
+		if list, ok := netOut["allowed_origins"].([]any); ok {
+			normalized := make([]any, len(list))
+			for i, raw := range list {
+				if s, ok := raw.(string); ok && format("origin", s) == nil {
+					if norm, _, _, normOK := CanonicalOrigin(s); normOK {
+						normalized[i] = norm
+						continue
+					}
+				}
+				normalized[i] = raw
+			}
+			netOut["allowed_origins"] = normalized
+		}
+		return
+	}
+	_, hasListener := netChanges["listener"]
+	_, hasRemote := netChanges["remote_enabled"]
+	_, hasExternal := netChanges["external_base_url"]
+	if !hasListener && !hasRemote && !hasExternal {
+		return
+	}
+	listener, ok := netOut["listener"].(map[string]any)
+	if !ok {
+		return
+	}
+	port, err := integerValue(listener["port"], "")
+	if err != nil {
+		return
+	}
+	remoteEnabled, ok := netOut["remote_enabled"].(bool)
+	if !ok {
+		return
+	}
+	local := "http://127.0.0.1:" + strconv.Itoa(port)
+	if !remoteEnabled {
+		netOut["allowed_origins"] = []any{local}
+		return
+	}
+	if ext, ok := netOut["external_base_url"].(string); ok && format("https-origin", ext) == nil {
+		if norm, _, _, normOK := CanonicalOrigin(ext); normOK {
+			netOut["allowed_origins"] = []any{local, norm}
+		}
+	}
 }
 func Canonical(value map[string]any) []byte { b, _ := json.Marshal(value); return bytes.Clone(b) }
 

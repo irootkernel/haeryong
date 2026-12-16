@@ -325,6 +325,7 @@ func (s *Service) LifecycleCommit(ctx context.Context, token, id, alias string, 
 				return domain.ErrReconciliation
 			}
 			out = *receipt.Response
+			app.NotifyReplayed(ctx, out)
 		} else {
 			if d.Revision != rev || p.ExpectedRevision != rev {
 				return &PersonalConflict{Revision: &d.Revision}

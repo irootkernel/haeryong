@@ -11,6 +11,7 @@ import (
 
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	appauth "haeryong.local/haeryong/internal/application/auth"
@@ -22,6 +23,10 @@ import (
 )
 
 func productHandler(core *appauth.Service, local string, configuration []byte, protected ...http.Handler) (http.Handler, error) {
+	return productHandlerWithLog(core, local, configuration, nil, protected...)
+}
+
+func productHandlerWithLog(core *appauth.Service, local string, configuration []byte, logSink io.Writer, protected ...http.Handler) (http.Handler, error) {
 	var c struct {
 		Network struct {
 			RemoteEnabled bool     `json:"remote_enabled"`
@@ -69,7 +74,7 @@ func productHandler(core *appauth.Service, local string, configuration []byte, p
 		if err != nil || remote.Scheme != "https" || remote.Host == "" || remote.User != nil || remote.Path != "" || remote.RawQuery != "" || remote.Fragment != "" {
 			return nil, errors.New("invalid configured private HTTPS origin")
 		}
-		_, remoteCanonicalHost, remoteAuth, remoteOK := appconfig.CanonicalOrigin(*c.Network.External)
+		remoteCanonicalOrigin, remoteCanonicalHost, remoteAuth, remoteOK := appconfig.CanonicalOrigin(*c.Network.External)
 		if !remoteOK {
 			return nil, errors.New("invalid configured private HTTPS origin")
 		}
@@ -77,13 +82,18 @@ func productHandler(core *appauth.Service, local string, configuration []byte, p
 		for _, origin := range c.Network.Allowed {
 			if origin == *c.Network.External {
 				allowed = true
+				break
+			}
+			if normAllowed, _, _, ok := appconfig.CanonicalOrigin(origin); ok && normAllowed == remoteCanonicalOrigin {
+				allowed = true
+				break
 			}
 		}
 		if !allowed {
 			return nil, errors.New("private HTTPS endpoint is not an allowed origin")
 		}
-		policy.Hosts = append(policy.Hosts, remote.Host)
-		policy.Origins = append(policy.Origins, *c.Network.External)
+		policy.Hosts = append(policy.Hosts, remoteCanonicalHost)
+		policy.Origins = append(policy.Origins, remoteCanonicalOrigin)
 		if remote.Host == u.Host || (localOK && (remoteAuth == localAuth || remoteCanonicalHost == localCanonicalHost)) {
 			// The request Host header carries no scheme, so an external URL
 			// differing only by scheme from the actual local endpoint cannot
@@ -114,6 +124,7 @@ func productHandler(core *appauth.Service, local string, configuration []byte, p
 	if err != nil {
 		return nil, err
 	}
+	var inner http.Handler = authHandler
 	if facade := extractRenderFacade(next); facade != nil {
 		localHosts := []string{u.Host}
 		hosts := append([]string(nil), policy.Hosts...)
@@ -132,15 +143,15 @@ func productHandler(core *appauth.Service, local string, configuration []byte, p
 			LocalHosts:       func() []string { return localHosts },
 			PublicReaderBase: func() string { return local },
 		}
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inner = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !appauth.IsCockpit(r.Context()) && content.Handles(r) {
 				content.ServeHTTP(w, r)
 				return
 			}
 			authHandler.ServeHTTP(w, r)
-		}), nil
+		})
 	}
-	return authHandler, nil
+	return requestmeta.Middleware(requestmeta.MiddlewareOptions{Log: logSink}, inner), nil
 }
 
 func extractRenderFacade(next http.Handler) *render.Lazy {
@@ -258,13 +269,22 @@ func bootstrapCommand(ctx context.Context, opt options, emit func(any) error, in
 	return emit(out)
 }
 
-func configureCockpit(endpoint *localcontrol.HTTP, core *appauth.Service, configuration *appconfig.Service, queries *query.Service, renderer *render.Lazy) {
-	configuration.OriginRecords = configuredOriginRecords
+func configureCockpit(endpoint *localcontrol.HTTP, core *appauth.Service, configuration *appconfig.Service, queries *query.Service, renderer *render.Lazy, logSinks ...io.Writer) {
+	var logSink io.Writer
+	if len(logSinks) > 0 {
+		logSink = logSinks[0]
+	}
+	if configuration.OriginRecords == nil {
+		configuration.OriginRecords = configuredOriginRecords
+	}
+	if configuration.OriginBindingMatch == nil {
+		configuration.OriginBindingMatch = configuredOriginBindingMatch
+	}
 	core.GuardConfigurationReceipt = appconfig.GuardRegistryReceipt
 	core.GuardRenderReceipt = renderer.GuardReceipt
 	endpoint.Cockpit = func(p service.Profile, id service.Identity, product http.Handler) (http.Handler, error) {
 		configuration.Cockpit = func() domain.CockpitStatus { return endpoint.CockpitStatus(p) }
-		return httpauth.NewCockpit(core, product, id.InstanceID, binaryVersion, func() map[string]bool {
+		cockpitHandler, err := httpauth.NewCockpit(core, product, id.InstanceID, binaryVersion, func() map[string]bool {
 			features := queries.Features()
 			if !renderer.Unavailable() {
 				features["html_js_v1"], features["multi_page_loader"], features["renderer"] = true, true, true
@@ -273,5 +293,12 @@ func configureCockpit(endpoint *localcontrol.HTTP, core *appauth.Service, config
 		}, func(ctx context.Context) ([]string, render.ContentOriginBindings, error) {
 			return render.ContentOrigins(ctx, configuration.Store, configuration.OriginRecords, configuration.RuntimeEndpoint)
 		})
+		if err != nil {
+			return nil, err
+		}
+		return requestmeta.Middleware(requestmeta.MiddlewareOptions{
+			Log:     logSink,
+			Ingress: func(*http.Request) string { return "cockpit" },
+		}, cockpitHandler), nil
 	}
 }

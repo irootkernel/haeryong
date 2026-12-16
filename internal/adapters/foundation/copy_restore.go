@@ -105,9 +105,14 @@ func PlanRestore(ctx context.Context, selection service.Selection, input string)
 	return plan, e
 }
 func ApplyRestore(ctx context.Context, selection service.Selection, id string, validate func(map[string]any) error, aliases ...string) (map[string]any, error) {
-	return applyRestore(ctx, selection, id, validate, nil, aliases...)
+	return applyRestore(ctx, selection, id, validate, nil, nil, aliases...)
 }
-func applyRestore(ctx context.Context, selection service.Selection, id string, validate func(map[string]any) error, fault func(string) error, aliases ...string) (map[string]any, error) {
+
+func ApplyRestoreWithOriginBinding(ctx context.Context, selection service.Selection, id string, validate func(map[string]any) error, checkOriginBinding func([]byte) error, aliases ...string) (map[string]any, error) {
+	return applyRestore(ctx, selection, id, validate, checkOriginBinding, nil, aliases...)
+}
+
+func applyRestore(ctx context.Context, selection service.Selection, id string, validate func(map[string]any) error, checkOriginBinding func([]byte) error, fault func(string) error, aliases ...string) (map[string]any, error) {
 	boundary := func(phase string) error {
 		if fault != nil {
 			return fault(phase)
@@ -211,7 +216,7 @@ func applyRestore(ctx context.Context, selection service.Selection, id string, v
 				}
 				err = probe.checkRestoreIdentity(ctx, writer.Profile, active)
 				if err == nil {
-					err = probe.recordRestore(ctx, active, plan, aliases)
+					err = probe.recordRestore(ctx, active, plan, aliases, checkOriginBinding)
 				}
 				err = errors.Join(err, closeStore())
 				if err != nil {
@@ -255,7 +260,7 @@ func applyRestore(ctx context.Context, selection service.Selection, id string, v
 						if e != nil {
 							return nil, e
 						}
-						e = probe.recordRestore(ctx, state, plan, aliases)
+						e = probe.recordRestore(ctx, state, plan, aliases, checkOriginBinding)
 						e = errors.Join(e, closeStore())
 						if e != nil {
 							return nil, e
@@ -328,7 +333,7 @@ func applyRestore(ctx context.Context, selection service.Selection, id string, v
 		if e = boundary("staged_bytes"); e != nil {
 			return nil, e
 		}
-		state.Library, e = sqlite.ProtectRestoredDatabase(ctx, filepath.Join(state.Staging, "library.sqlite"), p, id, plan.KnownCurrentConfiguration, validate)
+		state.Library, e = sqlite.ProtectRestoredDatabase(ctx, filepath.Join(state.Staging, "library.sqlite"), p, id, plan.KnownCurrentConfiguration, validate, checkOriginBinding)
 		if e != nil {
 			return nil, e
 		}
@@ -380,6 +385,13 @@ func applyRestore(ctx context.Context, selection service.Selection, id string, v
 	}
 	active := filepath.Join(p.DataDir, "storage")
 	if state.Phase == "switching" {
+		if checkOriginBinding != nil {
+			if e = verifyRestoreBindingPreSwitch(nil, state, func(stagedDB string) error {
+				return sqlite.VerifyRestoredOriginBinding(ctx, stagedDB, checkOriginBinding)
+			}); e != nil {
+				return nil, e
+			}
+		}
 		if _, e = os.Stat(state.Rollback); errors.Is(e, os.ErrNotExist) {
 			if e = os.Rename(active, state.Rollback); e != nil {
 				return nil, e
@@ -421,7 +433,7 @@ func applyRestore(ctx context.Context, selection service.Selection, id string, v
 			_, closer, err := probe.Prepare(ctx, writer.Profile)
 			healthErr = err
 			if err == nil {
-				healthErr = errors.Join(probe.checkRestoreIdentity(ctx, writer.Profile, state), closer())
+				healthErr = errors.Join(probe.checkRestoreIdentity(ctx, writer.Profile, state, checkOriginBinding), closer())
 			}
 		}
 		if healthErr != nil {
@@ -452,7 +464,7 @@ func applyRestore(ctx context.Context, selection service.Selection, id string, v
 		}
 		e = probe.checkRestoreIdentity(ctx, writer.Profile, state)
 		if e == nil {
-			e = probe.recordRestore(ctx, state, plan, aliases)
+			e = probe.recordRestore(ctx, state, plan, aliases, checkOriginBinding)
 		}
 		e = errors.Join(e, closer())
 		if e != nil {
@@ -482,71 +494,78 @@ func (s *Store) RecoveryReview(ctx context.Context, id string, jobs []string) er
 
 // The maintenance owner records its result only after the real strict startup
 // and complete referenced-object verification. It is never a background task.
-func (s *Store) recordRestore(ctx context.Context, state restoreSwitch, plan RestorePlan, aliases []string) error {
+func (s *Store) recordRestore(ctx context.Context, state restoreSwitch, plan RestorePlan, aliases []string, checkOriginBinding func([]byte) error) error {
 	return s.Write(ctx, func(tx app.WriteTx) error {
-		if e := restoreIdentity(tx, state); e != nil {
+		return recordRestoreTx(tx, state, plan, aliases, checkOriginBinding)
+	})
+}
+
+func recordRestoreTx(tx app.WriteTx, state restoreSwitch, plan RestorePlan, aliases []string, checkOriginBinding func([]byte) error) error {
+	if e := restoreIdentity(tx, state); e != nil {
+		return e
+	}
+	owner, e := tx.AuthState()
+	if e != nil {
+		return e
+	}
+	req := domain.Request{Key: domain.OperationKey{PrincipalID: owner.OwnerID, OperationID: state.ID}, Method: "POST", Target: "/local/v1/restore/" + state.ID, Body: []byte(`{}`)}
+	_, exists, e := tx.ReserveOperation(req, nil)
+	if e != nil {
+		return e
+	}
+	firstCompletion := !exists
+	recorded := state
+	recorded.Phase = "complete"
+	raw, _ := json.Marshal(restoreResult(recorded))
+	if !exists {
+		if e = checkRestoreOriginBindingTx(tx, state, checkOriginBinding); e != nil {
 			return e
 		}
-		owner, e := tx.AuthState()
+		scope, _ := json.Marshal(map[string]string{"principal_id": owner.OwnerID, "restore_id": state.ID})
+		if e = tx.CreateJob(domain.Job{ID: state.ID, Kind: "restore", Scope: scope}); e != nil {
+			return e
+		}
+		j, e := tx.ClaimJob(state.ID)
 		if e != nil {
 			return e
 		}
-		req := domain.Request{Key: domain.OperationKey{PrincipalID: owner.OwnerID, OperationID: state.ID}, Method: "POST", Target: "/local/v1/restore/" + state.ID, Body: []byte(`{}`)}
-		_, exists, e := tx.ReserveOperation(req, nil)
+		if e = tx.SetJobResult(j.ID, raw); e != nil {
+			return e
+		}
+		if e = tx.FinishJob(j.ID, j.AttemptGeneration, "", nil); e != nil {
+			return e
+		}
+		if e = tx.CompleteOperation(req.Key, domain.Response{Status: 200, Body: raw}); e != nil {
+			return e
+		}
+	}
+	for _, alias := range aliases {
+		if alias == "" || alias == state.ID {
+			continue
+		}
+		req.Key.OperationID = alias
+		_, exists, e = tx.ReserveOperation(req, nil)
 		if e != nil {
 			return e
 		}
-		firstCompletion := !exists
-		recorded := state
-		recorded.Phase = "complete"
-		raw, _ := json.Marshal(restoreResult(recorded))
 		if !exists {
-			scope, _ := json.Marshal(map[string]string{"principal_id": owner.OwnerID, "restore_id": state.ID})
-			if e = tx.CreateJob(domain.Job{ID: state.ID, Kind: "restore", Scope: scope}); e != nil {
-				return e
-			}
-			j, e := tx.ClaimJob(state.ID)
-			if e != nil {
-				return e
-			}
-			if e = tx.SetJobResult(j.ID, raw); e != nil {
-				return e
-			}
-			if e = tx.FinishJob(j.ID, j.AttemptGeneration, "", nil); e != nil {
-				return e
-			}
 			if e = tx.CompleteOperation(req.Key, domain.Response{Status: 200, Body: raw}); e != nil {
 				return e
 			}
 		}
-		for _, alias := range aliases {
-			if alias == "" || alias == state.ID {
-				continue
-			}
-			req.Key.OperationID = alias
-			_, exists, e = tx.ReserveOperation(req, nil)
-			if e != nil {
-				return e
-			}
-			if !exists {
-				if e = tx.CompleteOperation(req.Key, domain.Response{Status: 200, Body: raw}); e != nil {
-					return e
-				}
-			}
-		}
-		// A same-library recovery is not an isolated trial restoration.
-		if firstCompletion && plan.DestinationLibrary != plan.LibraryID {
-			old, e := tx.ResourceRow("backup_trial_restore", "last")
-			if e != nil && !errors.Is(e, domain.ErrNotFound) {
-				return e
-			}
-			now := time.Now().UTC().Format(time.RFC3339Nano)
-			raw, _ = json.Marshal(domain.TrialRestore{State: "passed", CompletedAt: &now})
-			_, e = tx.MutateResource(domain.Resource{Kind: "backup_trial_restore", ID: "last", Value: raw}, old.Revision, "resource.invalidated")
+	}
+	// A same-library recovery is not an isolated trial restoration.
+	if firstCompletion && plan.DestinationLibrary != plan.LibraryID {
+		old, e := tx.ResourceRow("backup_trial_restore", "last")
+		if e != nil && !errors.Is(e, domain.ErrNotFound) {
 			return e
 		}
-		return nil
-	})
+		now := time.Now().UTC().Format(time.RFC3339Nano)
+		raw, _ = json.Marshal(domain.TrialRestore{State: "passed", CompletedAt: &now})
+		_, e = tx.MutateResource(domain.Resource{Kind: "backup_trial_restore", ID: "last", Value: raw}, old.Revision, "resource.invalidated")
+		return e
+	}
+	return nil
 }
 
 func restoreState(p service.Profile) (string, error) {

@@ -95,6 +95,7 @@ func (s *Service) Register(ctx context.Context, token, key, name string) (domain
 			switch receipt.State {
 			case "completed", "failed":
 				response = *receipt.Response
+				app.NotifyReplayed(ctx, response)
 				return nil
 			case "reconciling":
 				return domain.ErrReconciliation

@@ -8,7 +8,6 @@ import uuid
 
 import pytest
 
-from .harness import port, port_range
 from .test_annotations import create
 
 pytestmark = pytest.mark.e2e
@@ -38,22 +37,25 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     note_history = product.data('GET', path + '/history', client=owner)
     review_history = product.data('GET', '/api/v1/versions/' + version + '/review/history', client=owner)
     product.cli(['revisit','set','--document',imported['document_id'],'--flag','true','--if-none-match','*'],client=owner)
-    ext_host = 'node.private.ts.net:9443'
+    ext_host = f'node.private.ts.net:{product.address}'
     ext_origin = 'https://' + ext_host
-    render_origin = 'https://node.private.ts.net:9444'
-    pool_base = port_range(8, exclude=(product.address,))
-    upstream_port = port(exclude=(product.address, *range(pool_base, pool_base + 8)))
-    mapping = dict(version_id=version, origin=render_origin, upstream=f'http://127.0.0.1:{upstream_port}', reassignable=False)
-    doctor_mapping = dict(version_id=version, origin=render_origin, upstream=f'http://127.0.0.1:{upstream_port}')
+    # Verify local exit-code-2 guard for bare/invalid `auth sessions` before auth/network.
+    bad_sessions = product.cli(['auth', 'sessions'], code=2)
+    assert 'use auth sessions list|revoke' in bad_sessions['error']['message']
+    assert 'FEATURE_NOT_READY' not in bad_sessions['error']['message']
+    # Verify field-level `config plan` error details for permanently reserved legacy port 9272.
+    reserved_policy = tmp_path / 'reserved-port.json'
+    reserved_policy.write_text(json.dumps(dict(network=dict(listener=dict(port=9272)))))
+    reserved_err = product.cli(['config', 'plan', str(reserved_policy)], client=owner, code=2)
+    assert reserved_err['error']['details']['field'] == '/network/listener/port'
+    assert '9272' in reserved_err['error']['details']['reason']
+    # Omit allowed_origins to verify automatic single-port allowed_origins reconciliation.
     private_policy = tmp_path / 'private-network.json'
     private_policy.write_text(json.dumps(dict(
         network=dict(
             listener=dict(bind='127.0.0.1', port=product.address),
             remote_enabled=True,
             external_base_url=ext_origin,
-            allowed_origins=[product.endpoint, ext_origin],
-            renderer_pool=dict(base_port=pool_base, count=4),
-            renderer_mappings=[mapping],
         ),
         retention=dict(auto_purge_enabled=True),
     )))
@@ -67,7 +69,13 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert pre_doctor['ephemeral_override'] is False
     assert pre_doctor['remote_enabled'] is True
     assert pre_doctor['external_base_url'] == ext_origin
-    assert pre_doctor['renderer_mappings'] == [{**doctor_mapping, 'configured': True, 'supported': True, 'reason': None}]
+    assert pre_doctor['renderer_mappings'] == []
+    assert pre_doctor['states']['configured']['status'] == 'pass'
+    assert pre_doctor['states']['bound']['status'] == 'pass'
+    assert pre_doctor['states']['local_delivery']['status'] == 'pass'
+    assert pre_doctor['states']['remote_verified']['status'] in ('not_tested', 'fail')
+    assert pre_doctor['tailscale_guidance']['persistent_command'] == f'tailscale serve --bg --https={product.address} {product.endpoint}'
+    assert 'foreground `tailscale serve`' in pre_doctor['tailscale_guidance']['foreground_warning']
     remembered = product.owner('remembered device')
     assert product.data('GET', '/api/v1/session', client=remembered)['session_id'] == remembered['session']['session_id']
     before = product.data('GET', '/api/v1/capabilities', client=owner)
@@ -134,7 +142,7 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert net_cfg['external_base_url'] is None
     assert net_cfg['listener'] == dict(bind='127.0.0.1', port=product.address)
     assert net_cfg['allowed_origins'] == [product.endpoint]
-    assert net_cfg['renderer_mappings'] == [mapping]
+    assert net_cfg.get('renderer_mappings', []) == []
     assert configuration['configuration']['retention']['auto_purge_enabled'] is False
     post_doctor = product.cli(['doctor'], client=fresh)['data']['endpoint_checks']
     assert post_doctor['configured_local_endpoint'] == product.endpoint
@@ -142,10 +150,43 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert post_doctor['ephemeral_override'] is False
     assert post_doctor['remote_enabled'] is False
     assert post_doctor['external_base_url'] is None
-    assert post_doctor['renderer_mappings'] == [{**doctor_mapping, 'configured': True, 'supported': False, 'reason': 'renderer_remote_ingress'}]
-    assert product.request('GET', '/api/v1/session', client=fresh, headers={'Host': ext_host, 'Origin': ext_origin})[0] == 403
+    assert post_doctor['renderer_mappings'] == []
+    assert post_doctor['states']['configured']['status'] == 'pass'
+    assert post_doctor['states']['bound']['status'] == 'pass'
+    assert post_doctor['states']['local_delivery']['status'] == 'pass'
+    assert post_doctor['states']['remote_verified']['status'] == 'not_tested'
+    probe_cookie = 'haeryong_session=e2e-cookie-secret-999111'
+    rej_status, rej_body, rej_headers = product.request(
+        'GET', '/api/v1/session?secret_e2e_probe=should_never_log',
+        client=fresh,
+        headers={'Host': ext_host, 'Origin': ext_origin, 'Cookie': probe_cookie},
+    )
+    assert rej_status == 403
+    rej_req_id = rej_headers.get('Haeryong-Request-Id')
+    assert rej_req_id
+    assert rej_body['request_id'] == rej_req_id
+    # F11: Inspect real daemon stderr logs for exact 1 scrubbed RejectionLog matching Haeryong-Request-Id.
+    stderr_text = product._stderr_path.read_text(encoding='utf-8', errors='replace')
+    matched_logs = []
+    for line in stderr_text.splitlines():
+        line = line.strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if row.get('request_id') == rej_req_id:
+            matched_logs.append((line, row))
+    assert len(matched_logs) == 1, f'expected exactly 1 RejectionLog for {rej_req_id}, got {len(matched_logs)}'
+    raw_line, log_row = matched_logs[0]
+    assert log_row['status'] == 403
+    assert log_row['error_code'] == 'ORIGIN_REJECTED'
+    assert log_row['route_pattern'] == '/api/v1/session'
+    assert log_row['ingress'] == 'remote'
+    for forbidden in (fresh['token'], 'e2e-cookie-secret-999111', 'should_never_log', ext_host):
+        assert forbidden not in raw_line, f'sensitive value leaked in daemon RejectionLog: {forbidden}'
     assert product.request('POST', f'/api/v1/versions/{version}/render-sessions', client=fresh, headers={'Host': ext_host, 'Origin': ext_origin, 'Idempotency-Key': str(uuid.uuid4())}, body={})[0] == 403
-    assert render_origin not in product.request('GET', '/', raw=True)[2]['Content-Security-Policy']
     choices = tmp_path / 'review.json'
     choices.write_text(json.dumps(dict(configuration=configuration['configuration'], expected_config_revision=configuration['config_revision'], resume_cleanup_job_ids=[])))
     product.stop()
@@ -154,7 +195,7 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert preview['original_configuration']['network']['remote_enabled'] is True
     assert preview['original_configuration']['network']['external_base_url'] == ext_origin
     assert preview['original_configuration']['network']['allowed_origins'] == [product.endpoint, ext_origin]
-    assert preview['original_configuration']['network']['renderer_mappings'] == [mapping]
+    assert preview['original_configuration']['network'].get('renderer_mappings', []) == []
     assert preview['current_configuration']['security']['pairing_expiry_seconds'] == 180
     assert copy_cli(product, fresh, ['restore', 'review', '--choices', str(choices), '--confirm'])['data']['state'] == 'reviewed'
     product.start(configured=True)

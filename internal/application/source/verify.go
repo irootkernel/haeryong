@@ -231,6 +231,7 @@ func (s *Service) reserveVerification(ctx context.Context, token, versionID, evi
 			switch receipt.State {
 			case "completed", "failed":
 				response = *receipt.Response
+				app.NotifyReplayed(ctx, response)
 				done = true
 				return nil
 			case "reconciling":
@@ -677,7 +678,7 @@ func (s *Service) commitVerification(ctx context.Context, token, key string, res
 			policyReason = "config_changed"
 		}
 		if policyReason != "" {
-			failed := errorEnvelope(412, "PRECONDITION_FAILED", policyReason)
+			failed := errorEnvelopeCtx(ctx, 412, "PRECONDITION_FAILED", policyReason)
 			response = failed
 			if e := s.failWithin(tx, res, 412, "PRECONDITION_FAILED", policyReason, checkedAt, failed); e != nil {
 				// G2: failWithin itself failed — the settlement rolled back;
@@ -839,7 +840,18 @@ func settleReason(code string) string {
 
 // errorEnvelope is the registry's top-level error shape (C11).
 func errorEnvelope(status int, code, reason string) domain.Response {
-	return domain.Response{Status: status, Body: encoded(map[string]any{"error": map[string]any{"code": code, "message": "source check failed: " + reason, "retryable": false, "details": map[string]string{"reason": reason}}, "request_id": requestStamp()})}
+	return errorEnvelopeCtx(context.Background(), status, code, reason)
+}
+
+func errorEnvelopeCtx(ctx context.Context, status int, code, reason string) domain.Response {
+	return domain.Response{Status: status, Body: encoded(map[string]any{"error": map[string]any{"code": code, "message": "source check failed: " + reason, "retryable": false, "details": map[string]string{"reason": reason}}, "request_id": requestStampCtx(ctx)})}
+}
+
+func requestStampCtx(ctx context.Context) string {
+	if id := app.RequestID(ctx); id != "" {
+		return id
+	}
+	return requestStamp()
 }
 
 func requestStamp() string {
@@ -888,7 +900,7 @@ func (s *Service) settleFailedQuiet(ctx context.Context, res reservation, cause 
 // settled failure response reaches the caller like any durable outcome; an
 // unsettleable receipt surfaces its cause for reconciliation.
 func (s *Service) settleFailed(ctx context.Context, res reservation, status int, code, reason string) (domain.Response, error) {
-	failed := errorEnvelope(status, code, reason)
+	failed := errorEnvelopeCtx(ctx, status, code, reason)
 	if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		return s.failWithin(tx, res, status, code, reason, s.now(), failed)
 	}); err != nil {

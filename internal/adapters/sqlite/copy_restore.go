@@ -20,17 +20,56 @@ const providerAttemptInventory = `SELECT json_object('attempt_id',a.attempt_id,'
 // ProtectRestoredDatabase operates only on verified destination-local staging.
 // Live startup remains strict; missing destination DDL is repaired by replacing
 // the complete storage set, never by weakening its normal admission checks.
-func ProtectRestoredDatabase(ctx context.Context, path string, p service.Profile, id string, current json.RawMessage, validate func(map[string]any) error) (domain.Library, error) {
+func ProtectRestoredDatabase(ctx context.Context, path string, p service.Profile, id string, current json.RawMessage, validate func(map[string]any) error, checkOriginBinding ...func([]byte) error) (domain.Library, error) {
 	var lib domain.Library
 	db, e := openCopy(path)
 	if e != nil {
 		return lib, e
 	}
 	defer db.Close()
-	return protectRestoredDatabaseDB(ctx, db, p, id, current, validate)
+	var bindingCheck func([]byte) error
+	if len(checkOriginBinding) > 0 {
+		bindingCheck = checkOriginBinding[0]
+	}
+	return protectRestoredDatabaseDB(ctx, db, p, id, current, validate, bindingCheck)
 }
 
-func protectRestoredDatabaseDB(ctx context.Context, db *sql.DB, p service.Profile, id string, current json.RawMessage, validate func(map[string]any) error) (domain.Library, error) {
+// VerifyRestoredOriginBinding checks a staged or restored SQLite database's
+// persisted origin_ledger_binding row (if present) against checkOriginBinding.
+// A fresh unbound database with no origin_ledger_binding row succeeds.
+func VerifyRestoredOriginBinding(ctx context.Context, path string, checkOriginBinding func([]byte) error) error {
+	if checkOriginBinding == nil {
+		return nil
+	}
+	db, e := openCopy(path)
+	if e != nil {
+		return e
+	}
+	defer db.Close()
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	t := &writeTx{tx: tx, ctx: ctx}
+	lib, e := t.Library()
+	if e != nil {
+		return e
+	}
+	row, rowErr := t.ResourceRow("origin_ledger_binding", lib.ID)
+	if errors.Is(rowErr, domain.ErrNotFound) {
+		return nil
+	}
+	if rowErr != nil {
+		return rowErr
+	}
+	if bindErr := checkOriginBinding(row.Value); bindErr != nil {
+		return fmt.Errorf("restored profile origin_ledger_binding mismatch: %w", bindErr)
+	}
+	return nil
+}
+
+func protectRestoredDatabaseDB(ctx context.Context, db *sql.DB, p service.Profile, id string, current json.RawMessage, validate func(map[string]any) error, checkOriginBinding ...func([]byte) error) (domain.Library, error) {
 	var lib domain.Library
 	var e error
 	s := &Store{db: db, profile: p}
@@ -107,6 +146,16 @@ func protectRestoredDatabaseDB(ctx context.Context, db *sql.DB, p service.Profil
 	}
 	if e = validate(value); e != nil {
 		return lib, e
+	}
+	if len(checkOriginBinding) > 0 && checkOriginBinding[0] != nil {
+		row, rowErr := t.ResourceRow("origin_ledger_binding", lib.ID)
+		if rowErr == nil {
+			if bindErr := checkOriginBinding[0](row.Value); bindErr != nil {
+				return lib, fmt.Errorf("restored profile origin_ledger_binding mismatch: %w", bindErr)
+			}
+		} else if !errors.Is(rowErr, domain.ErrNotFound) {
+			return lib, rowErr
+		}
 	}
 	safe, _ := json.Marshal(value)
 	hold := domain.RecoveryHold{ID: id, State: "pending_review", OriginalConfiguration: old.Value, CurrentConfiguration: current}

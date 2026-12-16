@@ -110,19 +110,26 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		id, err := service.NewID()
-		if err != nil {
-			fail(w, r, session.ErrUnavailable)
-			return
+		requestmeta.SetIngress(r, "cockpit")
+		id, ok := requestmeta.ExistingID(r)
+		if !ok {
+			var err error
+			id, err = service.NewID()
+			if err != nil {
+				fail(w, r, session.ErrUnavailable)
+				return
+			}
+			r = requestmeta.WithID(r, id)
 		}
-		r = requestmeta.WithID(r, id)
 		w.Header().Set(requestmeta.RequestIDHeader, id)
 		if r.Host != "localhost" {
+			requestmeta.SetReason(r, "host_rejected")
 			fail(w, r, session.ErrOrigin)
 			return
 		}
 		for _, rawOrigin := range r.Header.Values("Origin") {
 			if strings.EqualFold(strings.TrimSpace(rawOrigin), "null") {
+				requestmeta.SetReason(r, "null_origin_rejected")
 				fail(w, r, session.ErrOrigin)
 				return
 			}

@@ -427,18 +427,24 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 	case "events":
 		return eventCommand(ctx, opt, api, emit)
 	case "auth":
-		if len(args) == 3 && args[1] == "sessions" && args[2] == "list" {
-			return call("GET", "/api/v1/sessions", nil)
-		}
-		if len(args) == 4 && args[1] == "sessions" && args[2] == "revoke" {
-			response, e := api.JSON(ctx, "DELETE", "/api/v1/sessions/"+args[3], "", nil, nil)
-			if e != nil {
-				return productError(e)
+		if len(args) >= 2 && args[1] == "sessions" {
+			if len(args) == 3 && args[2] == "list" {
+				return call("GET", "/api/v1/sessions", nil)
 			}
-			if response.Status != 204 {
-				return commandError{5, errors.New("unexpected revoke response")}
+			if len(args) == 4 && args[2] == "revoke" {
+				if !operationID.MatchString(args[3]) {
+					return invalid("invalid session id: canonical UUID required (use auth sessions list|revoke <session-id>)")
+				}
+				response, e := api.JSON(ctx, "DELETE", "/api/v1/sessions/"+url.PathEscape(args[3]), "", nil, nil)
+				if e != nil {
+					return productError(e)
+				}
+				if response.Status != 204 {
+					return commandError{5, errors.New("unexpected revoke response")}
+				}
+				return emit(map[string]any{"session_id": args[3], "revoked": true})
 			}
-			return emit(map[string]any{"session_id": args[3], "revoked": true})
+			return invalid("use auth sessions list|revoke")
 		}
 	}
 	return commandError{5, fmt.Errorf("FEATURE_NOT_READY: %s", strings.Join(args, " "))}

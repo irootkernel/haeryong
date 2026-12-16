@@ -20,8 +20,8 @@ import (
 
 func privateIngressChanges() map[string]any {
 	return map[string]any{"network": map[string]any{
-		"remote_enabled": true, "external_base_url": "https://node.private:9271",
-		"allowed_origins":   []any{"http://127.0.0.1:9270", "https://node.private:9271"},
+		"remote_enabled": true, "external_base_url": "https://node.private:9270",
+		"allowed_origins":   []any{"http://127.0.0.1:9270", "https://node.private:9270"},
 		"renderer_mappings": []any{map[string]any{"version_id": "00000000-0000-0000-0000-000000000001", "origin": "https://node.private:9291", "upstream": "http://127.0.0.1:9291", "reassignable": false}},
 	}}
 }
@@ -65,7 +65,7 @@ var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Lab
 	Expect(impact.Exposure.Changed).To(BeTrue())
 	Expect(impact.Exposure.Before.Remote).To(BeFalse())
 	Expect(impact.Exposure.After.Remote).To(BeTrue())
-	Expect(impact.Exposure.After.Origin).To(Equal("https://node.private:9271"))
+	Expect(impact.Exposure.After.Origin).To(Equal("https://node.private:9270"))
 	Expect(impact.Exposure.After.Mappings).To(HaveLen(1))
 	Expect(impact.Exposure.ProxyChanged).To(BeFalse())
 	Expect(impact.Exposure.Action).To(Equal("inspect_apply_and_verify_private_proxy_separately"))

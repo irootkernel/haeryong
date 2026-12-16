@@ -38,6 +38,14 @@ var _ = It("TestActualCLIPrivateIngressDoctorUsesCapturedOriginAndHonestSnapshot
 	var mu sync.Mutex
 	paths := []string{}
 	serverURL := w.RegisterHandler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health/live" {
+			mu.Lock()
+			paths = append(paths, r.Method+" "+r.URL.Path)
+			mu.Unlock()
+			rw.Header().Set("Content-Type", "application/json")
+			_, _ = rw.Write([]byte(`{"live":true}`))
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			rw.WriteHeader(401)
 			return
@@ -48,7 +56,7 @@ var _ = It("TestActualCLIPrivateIngressDoctorUsesCapturedOriginAndHonestSnapshot
 		rw.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/capabilities":
-			_, _ = rw.Write([]byte(`{"data":{"library_id":"doctor-library","runtime_generation":"fixture"}}`))
+			_, _ = rw.Write([]byte(`{"data":{"library_id":"doctor-library","runtime_generation":"fixture","features":{"renderer":true,"html_js_v1":true}}}`))
 		case "/api/v1/session":
 			_, _ = rw.Write([]byte(`{"data":{"library_id":"doctor-library","principal_id":"owner","scope":{"kind":"owner"}}}`))
 		case "/api/v1/status":
@@ -76,13 +84,18 @@ var _ = It("TestActualCLIPrivateIngressDoctorUsesCapturedOriginAndHonestSnapshot
 	Expect(checks.ConfiguredLocalEndpoint).To(Equal("http://127.0.0.1:9270"))
 	Expect(checks.EphemeralOverride).To(BeTrue())
 	Expect(checks.RendererMappings).To(HaveLen(1))
-	Expect(checks.RendererMappings[0].Supported).To(BeTrue())
+	Expect(checks.RendererMappings[0].Supported).To(BeFalse())
+	Expect(checks.RendererMappings[0].Reason).To(Equal("legacy_deprecated_single_port_active"))
+	Expect(checks.States.Configured.Status).To(Equal("pass"))
+	Expect(checks.States.Bound.Status).To(Equal("pass"))
+	Expect(checks.States.LocalDelivery.Status).To(Equal("pass"))
+	Expect(checks.States.RemoteVerified.Status).To(Equal("not_tested"))
 	Expect(checks.Reachability).To(Equal(map[string]string{"connected_endpoint": "verified", "other_endpoints": "not_tested"}))
 	Expect(trapRequests.Load()).To(BeZero())
 	mu.Lock()
 	observed := append([]string(nil), paths...)
 	mu.Unlock()
-	Expect(observed).To(Equal([]string{"GET /api/v1/capabilities", "GET /api/v1/session", "GET /api/v1/status", "GET /api/v1/configuration"}))
+	Expect(observed).To(Equal([]string{"GET /api/v1/capabilities", "GET /api/v1/session", "GET /api/v1/status", "GET /api/v1/configuration", "GET /health/live"}))
 	wCLI(w, 3, append([]string{"doctor", "--endpoint", trapURL}, flags...)...)
 	Expect(trapRequests.Load()).To(BeZero())
 

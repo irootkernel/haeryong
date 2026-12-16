@@ -2,12 +2,15 @@ package foundation
 
 import (
 	"context"
+	"errors"
 	"path"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"haeryong.local/haeryong/internal/application/service"
+	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/testutil/memfs"
 )
@@ -93,5 +96,91 @@ var _ = Describe("Protected restore terminal replay and external binding invaria
 		err := admitRestoreBindingsFS(ctx, memRestoreFS{fs: fsys}, prof, planID, []string{conflictID}, dbCheck)
 		Expect(err).To(MatchError(domain.ErrConflict))
 		Expect(dbCalls).To(Equal(1))
+	})
+
+	It("F1 re-verifies origin_ledger_binding on interrupted switching resume and health phase before completing restore", func() {
+		ctx := context.Background()
+		fsys := memfs.New()
+		prof := sampleRestoreProfile("/restore-binding")
+		newLib := domain.Library{
+			ID:                testUUID(480),
+			ProfileID:         prof.ProfileID,
+			RuntimeGeneration: "rt-switch",
+			AuthEpoch:         "ae-switch",
+			StreamEpoch:       "se-switch",
+		}
+		state := sampleRestoreSwitch(testUUID(481), prof, newLib, prof.ControlKey, "switching")
+
+		// 1. Pre-switch resume (Rollback does not exist yet): ledger vanished/swapped -> fails closed before storage swap!
+		var checkedPath string
+		bindingErr := errors.New("origin_ledger_binding mismatch")
+		err := verifyRestoreBindingPreSwitch(memRestoreFS{fs: fsys}, state, func(stagedDB string) error {
+			checkedPath = stagedDB
+			return bindingErr
+		})
+		Expect(err).To(MatchError(bindingErr))
+		Expect(checkedPath).To(Equal(path.Join(state.Staging, "library.sqlite")))
+
+		// When binding matches, pre-switch check passes.
+		Expect(verifyRestoreBindingPreSwitch(memRestoreFS{fs: fsys}, state, func(string) error { return nil })).To(Succeed())
+
+		// 2. Post-rename health phase: checkRestoreOriginBindingTx fails closed on mismatched binding (triggering rollback),
+		// while fresh unbound DBs succeed.
+		memStore := storagetest.New()
+		health, err := memStore.Health(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		healthState := state
+		healthState.Library.ID = health.Library.ID
+		healthState.Phase = "health"
+
+		// Unbound DB -> succeeds even with failing checker.
+		Expect(memStore.Write(ctx, func(tx app.WriteTx) error {
+			return checkRestoreOriginBindingTx(tx, healthState, func([]byte) error { return bindingErr })
+		})).To(Succeed())
+
+		// Persist origin_ledger_binding -> mismatched ledger fails closed (triggers rolling_back in applyRestore).
+		bindingVal := []byte(`{"ledger_id":"00000000-0000-4000-8000-00000000fade","path":"/mem/origin-state/ledger.json"}`)
+		Expect(memStore.Write(ctx, func(tx app.WriteTx) error {
+			_, err := tx.MutateResource(domain.Resource{Kind: "origin_ledger_binding", ID: health.Library.ID, Value: bindingVal}, 0, "origin.bound")
+			return err
+		})).To(Succeed())
+		err = memStore.Write(ctx, func(tx app.WriteTx) error {
+			return checkRestoreOriginBindingTx(tx, healthState, func(got []byte) error {
+				Expect(got).To(Equal(bindingVal))
+				return bindingErr
+			})
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("origin_ledger_binding mismatch"))
+
+		// Matching ledger succeeds.
+		Expect(memStore.Write(ctx, func(tx app.WriteTx) error {
+			return checkRestoreOriginBindingTx(tx, healthState, func([]byte) error { return nil })
+		})).To(Succeed())
+
+		// 3. Committing phase resume: before the first completion receipt exists, a missing/mismatched
+		// ledger fails closed without committing the restore job/receipt; once the receipt is already
+		// committed, replaying terminalization preserves committed-receipt replay semantics.
+		commitState := healthState
+		commitState.Phase = "committing"
+		commitState.Library = health.Library
+		memStore.Config.RecoveryHold = &domain.RecoveryHold{ID: commitState.ID, State: "pending"}
+		plan := RestorePlan{LibraryID: health.Library.ID, DestinationLibrary: health.Library.ID}
+
+		err = memStore.Write(ctx, func(tx app.WriteTx) error {
+			return recordRestoreTx(tx, commitState, plan, nil, func([]byte) error { return bindingErr })
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("origin_ledger_binding mismatch"))
+
+		// First completion with valid binding commits the receipt cleanly.
+		Expect(memStore.Write(ctx, func(tx app.WriteTx) error {
+			return recordRestoreTx(tx, commitState, plan, nil, func([]byte) error { return nil })
+		})).To(Succeed())
+
+		// Replay after committed receipt succeeds even if binding checker subsequently fails.
+		Expect(memStore.Write(ctx, func(tx app.WriteTx) error {
+			return recordRestoreTx(tx, commitState, plan, nil, func([]byte) error { return bindingErr })
+		})).To(Succeed())
 	})
 })

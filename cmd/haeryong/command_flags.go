@@ -69,7 +69,17 @@ func validateCommandFlags(opt options) error {
 			add("version cursor")
 		}
 	case "auth":
-		if len(args) >= 3 && args[1] == "grant" {
+		if len(args) >= 2 && args[1] == "sessions" {
+			if len(args) == 3 && args[2] == "list" {
+				// Valid auth sessions list; only global credential/client-dir flags permitted.
+			} else if len(args) == 4 && args[2] == "revoke" {
+				if !operationID.MatchString(args[3]) {
+					return invalid("invalid session id: canonical UUID required (use auth sessions list|revoke <session-id>)")
+				}
+			} else {
+				return invalid("use auth sessions list|revoke")
+			}
+		} else if len(args) >= 3 && args[1] == "grant" {
 			switch args[2] {
 			case "create", "rotate":
 				add("input operation-id")

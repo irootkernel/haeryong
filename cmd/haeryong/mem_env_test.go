@@ -29,6 +29,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/application/transfer"
@@ -858,28 +859,34 @@ func (s *memCallerState) Open(snapshot transfer.Snapshot, entry transfer.Entry) 
 // memWorld provides a complete isolated in-memory runtime for cmd/haeryong tests:
 // memfs, memnet, fakeexec, in-memory callerState, and in-memory service.FS.
 type memWorld struct {
-	fs         *memCmdFS
-	runner     *fakeexec.FakeRunner
-	mu         sync.Mutex
-	states     map[string]*memCallerState
-	transports map[string]http.RoundTripper
-	dials      map[string]func(context.Context, string, string) (net.Conn, error)
-	auths      map[string]*appauth.Service
-	stdin      io.Reader
-	executable string
-	nextPort   atomic.Int32
-	nextDir    atomic.Int32
+	fs                   *memCmdFS
+	runner               *fakeexec.FakeRunner
+	mu                   sync.Mutex
+	states               map[string]*memCallerState
+	transports           map[string]http.RoundTripper
+	dials                map[string]func(context.Context, string, string) (net.Conn, error)
+	auths                map[string]*appauth.Service
+	stdin                io.Reader
+	executable           string
+	originRecords        func() ([]origins.Record, error)
+	originBindingMatch   func([]byte) error
+	tailscaleServeStatus func(context.Context) ([]byte, error)
+	nextPort             atomic.Int32
+	nextDir              atomic.Int32
 }
 
 func newMemWorld() *memWorld {
 	w := &memWorld{
-		fs:         newMemCmdFS(),
-		runner:     fakeexec.NewFakeRunner(),
-		states:     map[string]*memCallerState{},
-		transports: map[string]http.RoundTripper{},
-		dials:      map[string]func(context.Context, string, string) (net.Conn, error){},
-		auths:      map[string]*appauth.Service{},
-		executable: "/mem/bin/haeryong",
+		fs:                   newMemCmdFS(),
+		runner:               fakeexec.NewFakeRunner(),
+		states:               map[string]*memCallerState{},
+		transports:           map[string]http.RoundTripper{},
+		dials:                map[string]func(context.Context, string, string) (net.Conn, error){},
+		auths:                map[string]*appauth.Service{},
+		executable:           "/mem/bin/haeryong",
+		originRecords:        func() ([]origins.Record, error) { return nil, nil },
+		originBindingMatch:   func([]byte) error { return nil },
+		tailscaleServeStatus: func(context.Context) ([]byte, error) { return nil, errors.New("tailscale not mocked") },
 	}
 	w.nextPort.Store(19300)
 	// Default fake plutil converting JSON <-> XML-tagged JSON for launchd tests.
@@ -1147,6 +1154,33 @@ func (w *memWorld) Env() *cmdEnv {
 			return out, nil
 		},
 		Executable: func() (string, error) { return w.executable, nil },
+		OriginRecords: func() ([]origins.Record, error) {
+			w.mu.Lock()
+			fn := w.originRecords
+			w.mu.Unlock()
+			if fn != nil {
+				return fn()
+			}
+			return nil, nil
+		},
+		OriginBindingMatch: func(binding []byte) error {
+			w.mu.Lock()
+			fn := w.originBindingMatch
+			w.mu.Unlock()
+			if fn != nil {
+				return fn(binding)
+			}
+			return nil
+		},
+		TailscaleServeStatus: func(ctx context.Context) ([]byte, error) {
+			w.mu.Lock()
+			fn := w.tailscaleServeStatus
+			w.mu.Unlock()
+			if fn != nil {
+				return fn(ctx)
+			}
+			return nil, errors.New("tailscale not mocked")
+		},
 	}
 }
 

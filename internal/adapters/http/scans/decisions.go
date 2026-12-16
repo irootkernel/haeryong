@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
 )
@@ -74,6 +75,9 @@ func (h *handler) decision(w http.ResponseWriter, r *http.Request, token string,
 		}
 	}
 	if result.Status >= 400 {
+		if id := requestmeta.ID(r, func() string { return "" }); id != "" {
+			w.Header().Set(requestmeta.RequestIDHeader, id)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(result.Status)
 		_, _ = w.Write(result.Body)

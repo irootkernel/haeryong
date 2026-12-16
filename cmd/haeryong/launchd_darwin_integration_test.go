@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 )
 
@@ -269,5 +270,87 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 		Expect(errors.As(err, &failure)).To(BeTrue())
 		Expect(failure.code).To(Equal(3))
 		Expect(errors.Is(failure, service.ErrDiscoveryProcessMismatch)).To(BeTrue())
+	})
+
+	It("enforces reserved ports, wires profile-local stdout/stderr logs, and guides --port migration/rollback", func() {
+		w := newMemWorld()
+		w.originRecords = func() ([]origins.Record, error) {
+			return []origins.Record{{VersionID: "00000000-0000-0000-0000-000000000001", Port: 9388}}, nil
+		}
+		job := testLaunchdProfile(w, nil)
+		job.control = func(_ context.Context, args ...string) (string, error) {
+			if len(args) >= 2 && args[0] == "print" && args[1] == job.domain {
+				return "gui/501 = {\n}", nil
+			}
+			return "Could not find service \"" + job.label + "\" in domain for user gui: 501\n",
+				launchctlError{"print", 113, errors.New("exit status 113")}
+		}
+
+		// Reserved Companion (9271), legacy (9272, 9273), and ledger port (9388) are rejected on install.
+		for _, badPort := range []int{9271, 9272, 9273, 9388} {
+			err := job.apply(w.Context(), "service install", options{portSelected: true, port: badPort}, "", func(any) error {
+				Fail("reserved port install must not emit")
+				return nil
+			})
+			Expect(err).To(HaveOccurred(), "expected reserved port %d to fail", badPort)
+			var ce commandError
+			Expect(errors.As(err, &ce)).To(BeTrue(), "port=%d err=%v", badPort, err)
+			Expect(ce.code).To(Equal(2))
+		}
+
+		// Valid install wires StandardOutPath/StandardErrorPath under profile DataDir/runtime and reports precedence + tailscale --bg hint.
+		var emitted map[string]any
+		Expect(job.apply(w.Context(), "service install", options{portSelected: true, port: 9370}, "", func(data any) error {
+			emitted = data.(map[string]any)
+			return nil
+		})).To(Succeed())
+
+		agent, err := job.read(w.Context())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(agent.StandardOutPath).To(Equal(path.Join(job.profile.DataDir, "runtime", "daemon.stdout.log")))
+		Expect(agent.StandardErrorPath).To(Equal(path.Join(job.profile.DataDir, "runtime", "daemon.stderr.log")))
+		Expect(emitted["port_source"]).To(Equal("launchd_override"))
+		Expect(emitted["tailscale_serve_hint"]).To(ContainSubstring("tailscale serve --bg --https=9370 http://127.0.0.1:9370"))
+
+		// Attempting to reinstall with a conflicting --port without uninstalling returns explicit migration & rollback guidance.
+		err = job.apply(w.Context(), "service install", options{portSelected: true, port: 9371}, "", func(any) error {
+			Fail("mismatched reinstall must not emit")
+			return nil
+		})
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).To(ContainSubstring("service uninstall"))
+		Expect(err.Error()).To(ContainSubstring("tailscale serve --bg"))
+		Expect(err.Error()).To(ContainSubstring("re-authentication"))
+
+		// F11: Full LaunchAgent port migration (9370 -> 9375) and rollback (9375 -> 9370) via uninstall + reinstall.
+		Expect(job.apply(w.Context(), "service uninstall", options{}, "", func(data any) error {
+			Expect(data).To(HaveKeyWithValue("uninstalled", true))
+			return nil
+		})).To(Succeed())
+
+		Expect(job.apply(w.Context(), "service install", options{portSelected: true, port: 9375}, "", func(data any) error {
+			emitted = data.(map[string]any)
+			return nil
+		})).To(Succeed())
+		Expect(emitted["port_override"]).To(Equal(9375))
+		migrated, err := job.read(w.Context())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(migrated.ProgramArguments).To(ContainElements("--port", "9375"))
+
+		Expect(job.apply(w.Context(), "service uninstall", options{}, "", func(data any) error {
+			Expect(data).To(HaveKeyWithValue("uninstalled", true))
+			return nil
+		})).To(Succeed())
+
+		Expect(job.apply(w.Context(), "service install", options{portSelected: true, port: 9370}, "", func(data any) error {
+			emitted = data.(map[string]any)
+			return nil
+		})).To(Succeed())
+		Expect(emitted["port_override"]).To(Equal(9370))
+		rolledBack, err := job.read(w.Context())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rolledBack.ProgramArguments).To(ContainElements("--port", "9370"))
+		Expect(rolledBack.StandardOutPath).To(Equal(path.Join(job.profile.DataDir, "runtime", "daemon.stdout.log")))
+		Expect(rolledBack.StandardErrorPath).To(Equal(path.Join(job.profile.DataDir, "runtime", "daemon.stderr.log")))
 	})
 })

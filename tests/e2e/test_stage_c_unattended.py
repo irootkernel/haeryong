@@ -16,7 +16,7 @@ import urllib.parse
 
 import pytest
 
-from .harness import PrivateClient, Task09ControlledRunner, operation, port, port_range
+from .harness import PrivateClient, Task09ControlledRunner, operation
 
 pytestmark = pytest.mark.e2e
 
@@ -312,32 +312,15 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         doc_trash = imp_trash["document_id"]
         doc_skip = imp_skip["document_id"]
 
-        # Configure synthetic same-host private exposure (test_copies.py:42-71) +
-        # long 3600s library schedule + owner-confirmed retention (trash=75s) BEFORE B_old.
-        ext_host = "node.private.ts.net:9443"
+        # Configure synthetic single-port private exposure + long 3600s library
+        # schedule + owner-confirmed retention (trash=75s) BEFORE B_old.
+        ext_host = f"node.private.ts.net:{app.address}"
         ext_origin = "https://" + ext_host
-        render_origin = "https://node.private.ts.net:9444"
-        pool_base = port_range(8, exclude=(app.address,))
-        upstream_port = port(exclude=(app.address, *range(pool_base, pool_base + 8)))
-        mapping = {
-            "version_id": ver_a,
-            "origin": render_origin,
-            "upstream": f"http://127.0.0.1:{upstream_port}",
-            "reassignable": False,
-        }
-        doctor_mapping = {
-            "version_id": ver_a,
-            "origin": render_origin,
-            "upstream": f"http://127.0.0.1:{upstream_port}",
-        }
         _commit_cfg(app, owner, {"kind": "library"}, {
             "network": {
                 "listener": {"bind": "127.0.0.1", "port": app.address},
                 "remote_enabled": True,
                 "external_base_url": ext_origin,
-                "allowed_origins": [app.endpoint, ext_origin],
-                "renderer_pool": {"base_port": pool_base, "count": 4},
-                "renderer_mappings": [mapping],
             },
             "maintenance": {
                 "schedule": {"mode": "interval", "interval_seconds": 3600, "timezone": "UTC"},
@@ -392,7 +375,12 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         assert pre_doctor["ephemeral_override"] is True
         assert pre_doctor["remote_enabled"] is True
         assert pre_doctor["external_base_url"] == ext_origin
-        assert pre_doctor["renderer_mappings"] == [{**doctor_mapping, "configured": True, "supported": True, "reason": None}]
+        assert pre_doctor["renderer_mappings"] == []
+        assert pre_doctor["states"]["configured"]["status"] == "pass"
+        assert pre_doctor["states"]["bound"]["status"] == "pass"
+        assert pre_doctor["states"]["local_delivery"]["status"] == "pass"
+        assert pre_doctor["states"]["remote_verified"]["status"] in ("not_tested", "fail")
+        assert pre_doctor["tailscale_guidance"]["persistent_command"] == f"tailscale serve --bg --https={app.address} {app.endpoint}"
         pre_ext_status, _, _ = app.request(
             "GET", "/api/v1/session", client=owner,
             headers={"Host": ext_host, "Origin": ext_origin},
@@ -808,21 +796,25 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         assert net_cfg["remote_enabled"] is False
         assert net_cfg["external_base_url"] is None
         assert net_cfg["allowed_origins"] == [app.endpoint]
-        assert net_cfg["renderer_mappings"] == [mapping]
+        assert net_cfg.get("renderer_mappings", []) == []
         post_doctor = app.cli(["doctor"], client=fresh)["data"]["endpoint_checks"]
         save("ph4-doctor-held", post_doctor)
         assert post_doctor["remote_enabled"] is False
         assert post_doctor["external_base_url"] is None
-        assert post_doctor["renderer_mappings"] == [{
-            **doctor_mapping, "configured": True, "supported": False, "reason": "renderer_remote_ingress",
-        }]
-        assert app.request("GET", "/api/v1/session", client=fresh, headers={"Host": ext_host, "Origin": ext_origin})[0] == 403
+        assert post_doctor["renderer_mappings"] == []
+        assert post_doctor["states"]["configured"]["status"] == "pass"
+        assert post_doctor["states"]["bound"]["status"] == "pass"
+        assert post_doctor["states"]["local_delivery"]["status"] == "pass"
+        assert post_doctor["states"]["remote_verified"]["status"] == "not_tested"
+        rej_status, rej_body, rej_headers = app.request("GET", "/api/v1/session", client=fresh, headers={"Host": ext_host, "Origin": ext_origin})
+        assert rej_status == 403
+        assert rej_headers.get("Haeryong-Request-Id")
+        assert rej_body["request_id"] == rej_headers.get("Haeryong-Request-Id")
         assert app.request(
             "POST", f"/api/v1/versions/{ver_a}/render-sessions", client=fresh,
             headers={"Host": ext_host, "Origin": ext_origin, "Idempotency-Key": operation()},
             body={},
         )[0] == 403
-        assert render_origin not in app.request("GET", "/", raw=True)[2]["Content-Security-Policy"]
 
         # Held retention & automation (doc_trash remains in Trash under recovery hold).
         st_held = app.data("GET", "/api/v1/status", client=fresh)
@@ -880,7 +872,7 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         assert preview["state"] == "pending_review"
         assert preview["original_configuration"]["network"]["remote_enabled"] is True
         assert preview["original_configuration"]["network"]["external_base_url"] == ext_origin
-        assert preview["original_configuration"]["network"]["renderer_mappings"] == [mapping]
+        assert preview["original_configuration"]["network"].get("renderer_mappings", []) == []
 
         reviewed = _local_cli(
             app, fresh, ["restore", "review", "--choices", str(choices_file), "--confirm"], cwd=tmp_path,

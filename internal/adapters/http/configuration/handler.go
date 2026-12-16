@@ -227,7 +227,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if h.Core.Cockpit != nil {
 				cockpit = h.Core.Cockpit()
 			}
-			writeJSON(http.StatusOK, map[string]any{"data": map[string]any{"library_id": health.Library.ID, "schema_revision": health.Library.SchemaRevision, "runtime_generation": health.Library.RuntimeGeneration, "storage": map[string]any{"state": "ready", "journal": health.Journal, "foreign_keys": health.ForeignKeys, "staging_bytes": staging.Bytes, "pending_upload_count": staging.PendingUploads, "pending_uploads_url": staging.PendingUploadsURL}, "source": source, "config_revision": view.ConfigRevision, "listener": map[string]any{"endpoint": h.Core.RuntimeEndpoint, "ephemeral_override": h.Core.ListenerOverride, "configured": configured.Network.Listener, "cockpit": cockpit}, "provider": provider, "scheduler": scheduler, "backup": backup, "retention": retentionStatus}, "request_id": requestID})
+			originLedger := h.Core.InspectOriginLedger(r.Context())
+			listenerMap := map[string]any{
+				"endpoint":           h.Core.RuntimeEndpoint,
+				"ephemeral_override": h.Core.ListenerOverride,
+				"configured":         configured.Network.Listener,
+				"cockpit":            cockpit,
+			}
+			if originLedger.Status != "not_configured" {
+				listenerMap["origin_ledger"] = originLedger
+			}
+			writeJSON(http.StatusOK, map[string]any{"data": map[string]any{"library_id": health.Library.ID, "schema_revision": health.Library.SchemaRevision, "runtime_generation": health.Library.RuntimeGeneration, "storage": map[string]any{"state": "ready", "journal": health.Journal, "foreign_keys": health.ForeignKeys, "staging_bytes": staging.Bytes, "pending_upload_count": staging.PendingUploads, "pending_uploads_url": staging.PendingUploadsURL}, "source": source, "config_revision": view.ConfigRevision, "listener": listenerMap, "provider": provider, "scheduler": scheduler, "backup": backup, "retention": retentionStatus}, "request_id": requestID})
 			return nil
 		})
 		if e != nil {
@@ -249,7 +259,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := ""
 	keys := r.Header.Values("Idempotency-Key")
 	if len(keys) > 1 || len(keys) == 1 && keys[0] == "" {
-		fail(sec.ErrInvalid)
+		fail(&app.Error{Field: "/Idempotency-Key", Reason: "one non-empty canonical UUID required"})
 		return
 	}
 	if len(keys) == 1 {
@@ -263,15 +273,29 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		for field := range value {
 			if field != "expected_config_revision" && field != "confirmed" {
-				fail(sec.ErrInvalid)
+				fail(&app.Error{Field: app.JSONPointer(field), Reason: "unknown field"})
 				return
 			}
+		}
+		if rawRev, exists := value["expected_config_revision"]; !exists {
+			fail(&app.Error{Field: "/expected_config_revision", Reason: "required field missing"})
+			return
+		} else if !isStrictPositiveInt(rawRev) {
+			fail(&app.Error{Field: "/expected_config_revision", Reason: "positive integer required"})
+			return
+		}
+		if rawConfirmed, exists := value["confirmed"]; !exists {
+			fail(&app.Error{Field: "/confirmed", Reason: "required field missing"})
+			return
+		} else if _, ok := rawConfirmed.(bool); !ok {
+			fail(&app.Error{Field: "/confirmed", Reason: "boolean required"})
+			return
 		}
 		var input retention.ReconcileClockRequest
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
 		if e = decoder.Decode(&input); e != nil {
-			fail(sec.ErrInvalid)
+			fail(&app.Error{Field: "", Reason: "invalid reconcile-clock request body"})
 			return
 		}
 		if h.Core.RetentionReconcileClock == nil {
@@ -282,41 +306,89 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	} else if r.URL.Path == "/api/v1/configuration/plans" {
 		for field := range value {
 			if field != "scope" && field != "changes" && field != "expected_config_revision" {
-				fail(sec.ErrInvalid)
+				fail(&app.Error{Field: app.JSONPointer(field), Reason: "unknown field"})
 				return
 			}
+		}
+		scope, ok := value["scope"].(map[string]any)
+		if !ok {
+			fail(&app.Error{Field: "/scope", Reason: "object required"})
+			return
+		}
+		for field := range scope {
+			if field != "kind" && field != "project_id" {
+				fail(&app.Error{Field: app.JSONPointer("scope", field), Reason: "unknown field"})
+				return
+			}
+		}
+		rawKind, exists := scope["kind"]
+		if !exists {
+			fail(&app.Error{Field: "/scope/kind", Reason: "required field missing"})
+			return
+		}
+		kindStr, ok := rawKind.(string)
+		if !ok {
+			fail(&app.Error{Field: "/scope/kind", Reason: "string required"})
+			return
+		}
+		if rawProj, exists := scope["project_id"]; exists {
+			if kindStr == "library" {
+				fail(&app.Error{Field: "/scope/project_id", Reason: "project_id is forbidden for library scope"})
+				return
+			}
+			if _, ok := rawProj.(string); !ok {
+				fail(&app.Error{Field: "/scope/project_id", Reason: "string required"})
+				return
+			}
+		}
+		if rawChanges, exists := value["changes"]; !exists {
+			fail(&app.Error{Field: "/changes", Reason: "required field missing"})
+			return
+		} else if _, ok := rawChanges.(map[string]any); !ok {
+			fail(&app.Error{Field: "/changes", Reason: "object required"})
+			return
+		}
+		if rawRev, exists := value["expected_config_revision"]; !exists {
+			fail(&app.Error{Field: "/expected_config_revision", Reason: "required field missing"})
+			return
+		} else if !isStrictPositiveInt(rawRev) {
+			fail(&app.Error{Field: "/expected_config_revision", Reason: "positive integer required"})
+			return
 		}
 		var input app.PlanRequest
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
 		if e = decoder.Decode(&input); e != nil {
-			fail(sec.ErrInvalid)
+			fail(&app.Error{Field: "", Reason: "invalid configuration plan request"})
 			return
-		}
-		scope, ok := value["scope"].(map[string]any)
-		if !ok {
-			fail(sec.ErrInvalid)
-			return
-		}
-		for field := range scope {
-			if field != "kind" && field != "project_id" {
-				fail(sec.ErrInvalid)
-				return
-			}
 		}
 		response, e = h.Core.Plan(r.Context(), token, key, input)
 	} else {
 		for field := range value {
 			if field != "confirmed" && field != "expected_config_revision" {
-				fail(sec.ErrInvalid)
+				fail(&app.Error{Field: app.JSONPointer(field), Reason: "unknown field"})
 				return
 			}
+		}
+		if rawRev, exists := value["expected_config_revision"]; !exists {
+			fail(&app.Error{Field: "/expected_config_revision", Reason: "required field missing"})
+			return
+		} else if !isStrictPositiveInt(rawRev) {
+			fail(&app.Error{Field: "/expected_config_revision", Reason: "positive integer required"})
+			return
+		}
+		if rawConfirmed, exists := value["confirmed"]; !exists {
+			fail(&app.Error{Field: "/confirmed", Reason: "required field missing"})
+			return
+		} else if _, ok := rawConfirmed.(bool); !ok {
+			fail(&app.Error{Field: "/confirmed", Reason: "boolean required"})
+			return
 		}
 		var input app.CommitRequest
 		decoder := json.NewDecoder(bytes.NewReader(body))
 		decoder.UseNumber()
 		if e = decoder.Decode(&input); e != nil {
-			fail(sec.ErrInvalid)
+			fail(&app.Error{Field: "", Reason: "invalid configuration commit request"})
 			return
 		}
 		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
@@ -334,4 +406,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(k, v)
 	}
 	writeJSON(response.Status, map[string]any{"data": json.RawMessage(response.Body), "request_id": requestID})
+}
+
+func isStrictPositiveInt(raw any) bool {
+	num, ok := raw.(json.Number)
+	if !ok {
+		return false
+	}
+	text := num.String()
+	if len(text) == 0 || text[0] < '1' || text[0] > '9' {
+		return false
+	}
+	for i := 1; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	v, err := strconv.ParseInt(text, 10, 64)
+	return err == nil && v >= 1
 }

@@ -255,7 +255,7 @@ var _ = It("TestConfigurationEffectiveEndpointCollisionFailsPlanAndCommit", Labe
 
 	// A noncolliding external plan commits and advances the revision, even
 	// while the daemon runs under a CLI listener override on another port.
-	committed, e := plain.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: changes("https://haeryong.private:9443")})
+	committed, e := plain.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: changes("https://haeryong.private:" + strconv.Itoa(port))})
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 	var plan struct {
 		ID string `json:"plan_id"`
@@ -273,16 +273,21 @@ var _ = It("TestConfigurationEffectiveEndpointCollisionFailsPlanAndCommit", Labe
 	Expect(e != nil).To(BeFalse())
 	Expect(after.ConfigRevision != baseline.ConfigRevision+1).To(BeFalse(), "commit did not advance the revision")
 
-	// Under the same override, a fresh proposal whose external host equals
+	// Under the same override, a fresh proposal whose shell origin equals
 	// the ACTUAL runtime endpoint fails the effective-endpoint rule even
 	// though the static listener comparison passes.
-	_, e = overridden.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: after.ConfigRevision, Changes: changes("https://127.0.0.1:9443")})
+	overrideShell := map[string]any{"shell_origins": []any{map[string]any{
+		"origin":                "http://127.0.0.1:9443",
+		"scope":                 "local",
+		"reader_route_template": "/reader/{version_id}",
+	}}}
+	_, e = overridden.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: after.ConfigRevision, Changes: overrideShell})
 	Expect(e == nil).To(BeFalse(), func() string { return "override collision accepted at plan time" })
 
 	// A plan persisted before the override existed becomes invalid at commit
 	// under the override, with no revision, effects or restart.
 	preOverride := config.New(f.store, f.auth, nil)
-	older, e := preOverride.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: after.ConfigRevision, Changes: changes("https://127.0.0.1:9443")})
+	older, e := preOverride.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: after.ConfigRevision, Changes: overrideShell})
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint("pre-override plan rejected: ", e) })
 	var olderPlan struct {
 		ID string `json:"plan_id"`

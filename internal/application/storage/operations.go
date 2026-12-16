@@ -56,6 +56,7 @@ func ExecuteNormalized(ctx context.Context, store Store, authority Authority, re
 		if existing {
 			if receipt.State == "completed" || receipt.State == "failed" {
 				response = *receipt.Response
+				NotifyReplayed(ctx, response)
 				return nil
 			}
 			if receipt.State == "reconciling" {
@@ -172,6 +173,7 @@ func Replay(ctx context.Context, store Store, authority Authority, request domai
 		switch receipt.State {
 		case "completed", "failed":
 			response = *receipt.Response
+			NotifyReplayed(ctx, response)
 		case "reconciling":
 			return domain.ErrReconciliation
 		default:
@@ -204,4 +206,49 @@ func CheckPurgedReceipt(request domain.Request, receipt domain.Receipt) (bool, e
 		return true, domain.ErrConflict
 	}
 	return true, domain.ErrNotFound
+}
+
+type (
+	requestIDContextKey      struct{}
+	replayObserverContextKey struct{}
+)
+
+// WithRequestID binds the outermost server-assigned HTTP request_id into ctx
+// so application-layer error envelopes stamp the live request_id rather than
+// minting a mismatched stamp.
+func WithRequestID(ctx context.Context, id string) context.Context {
+	if ctx == nil || id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, requestIDContextKey{}, id)
+}
+
+// RequestID returns the outermost server-assigned HTTP request_id bound in ctx,
+// or empty string when invoked outside an HTTP middleware boundary.
+func RequestID(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(requestIDContextKey{}).(string)
+	return v
+}
+
+// WithReplayObserver registers a callback invoked only when an idempotency or
+// operation receipt replays a stored 4xx/5xx error response body (F8).
+func WithReplayObserver(ctx context.Context, fn func(body []byte)) context.Context {
+	if ctx == nil || fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, replayObserverContextKey{}, fn)
+}
+
+// NotifyReplayed notifies the outermost HTTP diagnostic middleware that an
+// idempotency/operation receipt replayed a stored response.
+func NotifyReplayed(ctx context.Context, resp domain.Response) {
+	if ctx == nil || resp.Status < 400 {
+		return
+	}
+	if fn, ok := ctx.Value(replayObserverContextKey{}).(func([]byte)); ok && fn != nil {
+		fn(resp.Body)
+	}
 }

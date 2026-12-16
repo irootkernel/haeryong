@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/service"
 )
@@ -24,11 +25,13 @@ import (
 // We do not alter another job with the same label or adopt a manually edited
 // plist as an authorized command line.
 type launchAgent struct {
-	Label            string
-	ProgramArguments []string
-	RunAtLoad        bool
-	KeepAlive        *bool
-	legacy           bool
+	Label             string
+	ProgramArguments  []string
+	RunAtLoad         bool
+	KeepAlive         *bool
+	StandardOutPath   string `json:",omitempty"`
+	StandardErrorPath string `json:",omitempty"`
+	legacy            bool
 }
 
 type launchJob struct {
@@ -137,10 +140,28 @@ func (job launchdProfile) apply(ctx context.Context, command string, opt options
 				return err
 			}
 		}
-		if err := job.install(ctx, installed, state, opt, provider); err != nil {
+		installedAgent, err := job.install(ctx, installed, state, opt, provider)
+		if err != nil {
 			return err
 		}
-		return emit(map[string]any{"installed": true, "label": job.label, "profile_id": job.profile.ProfileID})
+		var portOverride any
+		portSource := "persisted_config"
+		portToken := "<port>"
+		if pinned, ok := installedAgent.pinnedPort(job); ok {
+			portOverride = pinned
+			portSource = "launchd_override"
+			portToken = strconv.Itoa(pinned)
+		}
+		return emit(map[string]any{
+			"installed":            true,
+			"label":                job.label,
+			"profile_id":           job.profile.ProfileID,
+			"port_override":        portOverride,
+			"port_source":          portSource,
+			"precedence":           "foreground --port > launchd --port > network.listener.port",
+			"log_paths":            map[string]string{"stdout": job.stdoutLogPath(), "stderr": job.stderrLogPath()},
+			"tailscale_serve_hint": fmt.Sprintf("Use `tailscale serve --bg --https=%s http://127.0.0.1:%s` for persistent background routing (foreground `tailscale serve` exits when the terminal closes). Changing port requires re-authentication on the new origin.", portToken, portToken),
+		})
 	case "service start":
 		if installed == nil {
 			return commandError{4, errors.New("service is not installed for this profile. Run service install first")}
@@ -205,6 +226,45 @@ func inspectLaunchAgentsDirectory(ctx context.Context, path string) error {
 		return commandError{3, errors.New("LaunchAgent directories must be real, user-owned directories without group/world write access")}
 	}
 	return fsys.CheckOwnedDir(info)
+}
+
+func (job launchdProfile) stdoutLogPath() string {
+	return filepath.Join(job.profile.DataDir, "runtime", "daemon.stdout.log")
+}
+
+func (job launchdProfile) stderrLogPath() string {
+	return filepath.Join(job.profile.DataDir, "runtime", "daemon.stderr.log")
+}
+
+func (a launchAgent) pinnedPort(job launchdProfile) (int, bool) {
+	baseLen := 1 + len(job.baseArguments())
+	if len(a.ProgramArguments) <= baseLen {
+		return 0, false
+	}
+	tail := a.ProgramArguments[baseLen:]
+	if len(tail) >= 2 && tail[0] == "--"+managedProfileFlag {
+		tail = tail[2:]
+	}
+	if len(tail) >= 2 && tail[0] == "--port" {
+		if port, err := strconv.Atoi(tail[1]); err == nil {
+			return port, true
+		}
+	}
+	return 0, false
+}
+
+func validateLaunchdPort(ctx context.Context, port int) error {
+	if err := appconfig.ValidateReservedPort(port); err != nil {
+		return commandError{2, err}
+	}
+	records, err := configuredOriginRecordsCtx(ctx)
+	if err != nil {
+		return commandError{4, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or omit --port / choose an unreserved alternate non-privileged port", err)}
+	}
+	if err := appconfig.ValidatePortAgainstLedger(port, records); err != nil {
+		return commandError{2, err}
+	}
+	return nil
 }
 
 func (job launchdProfile) baseArguments() []string {
@@ -298,6 +358,12 @@ func (job launchdProfile) read(ctx context.Context) (*launchAgent, error) {
 		return nil, invalidLaunchAgent()
 	}
 	if !a.RunAtLoad || a.KeepAlive == nil || *a.KeepAlive || len(a.ProgramArguments) == 0 || !filepath.IsAbs(a.ProgramArguments[0]) {
+		return nil, invalidLaunchAgent()
+	}
+	if a.StandardOutPath != "" && a.StandardOutPath != job.stdoutLogPath() {
+		return nil, invalidLaunchAgent()
+	}
+	if a.StandardErrorPath != "" && a.StandardErrorPath != job.stderrLogPath() {
 		return nil, invalidLaunchAgent()
 	}
 	base := job.baseArguments()
@@ -432,14 +498,21 @@ func launchdExecutable() (string, error) {
 	return filepath.EvalSymlinks(path)
 }
 
-func (job launchdProfile) install(ctx context.Context, installed *launchAgent, state launchJob, opt options, provider string) error {
+func (job launchdProfile) install(ctx context.Context, installed *launchAgent, state launchJob, opt options, provider string) (launchAgent, error) {
 	path, err := launchdExecutableCtx(ctx)
 	if err != nil {
-		return err
+		return launchAgent{}, err
 	}
 	args := job.invocation(path, opt, provider)
 	keepAlive := false
-	desired := launchAgent{Label: job.label, ProgramArguments: args, RunAtLoad: true, KeepAlive: &keepAlive}
+	desired := launchAgent{
+		Label:             job.label,
+		ProgramArguments:  args,
+		RunAtLoad:         true,
+		KeepAlive:         &keepAlive,
+		StandardOutPath:   job.stdoutLogPath(),
+		StandardErrorPath: job.stderrLogPath(),
+	}
 	if installed != nil {
 		previous := installed.ProgramArguments
 		legacyOptionsStart := 1 + len(job.baseArguments())
@@ -457,24 +530,41 @@ func (job launchdProfile) install(ctx context.Context, installed *launchAgent, s
 			if index >= 0 {
 				oldIndex := slices.Index(previousOptions, flag)
 				if oldIndex < 0 || requestedOptions[index+1] != previousOptions[oldIndex+1] {
-					return commandError{4, fmt.Errorf("reinstall preserves %s. Uninstall first to change it", flag)}
+					if flag == "--port" {
+						return launchAgent{}, commandError{4, fmt.Errorf("reinstall preserves %s. Stop the verified service, run service uninstall, then run service install (omit --port to follow persisted network.listener.port or pass an unreserved --port); changing port requires re-authentication and Tailscale Serve cutover (`tailscale serve --bg --https=<port> http://127.0.0.1:<port>`)", flag)}
+					}
+					return launchAgent{}, commandError{4, fmt.Errorf("reinstall preserves %s. Uninstall first to change it", flag)}
 				}
 			}
 		}
 		desired.ProgramArguments = append(args[:boundOptionsStart], previousOptions...)
-		if slices.Equal(previous, desired.ProgramArguments) {
-			return nil
+		if pinned, ok := desired.pinnedPort(job); ok {
+			if err := validateLaunchdPort(ctx, pinned); err != nil {
+				return launchAgent{}, err
+			}
+		}
+		if slices.Equal(previous, desired.ProgramArguments) &&
+			installed.StandardOutPath == desired.StandardOutPath &&
+			installed.StandardErrorPath == desired.StandardErrorPath {
+			return desired, nil
 		}
 		if state.startPending() {
-			return commandError{4, errors.New("stop the managed service before changing its executable path")}
+			return launchAgent{}, commandError{4, errors.New("stop the managed service before changing its executable path")}
 		}
 		if state.loaded {
 			if err := job.bootout(ctx, installed, 0); err != nil {
-				return err
+				return launchAgent{}, err
 			}
 		}
+	} else if opt.portSelected {
+		if err := validateLaunchdPort(ctx, opt.port); err != nil {
+			return launchAgent{}, err
+		}
 	}
-	return writeLaunchAgent(ctx, job.path, desired)
+	if err := writeLaunchAgent(ctx, job.path, desired); err != nil {
+		return launchAgent{}, err
+	}
+	return desired, nil
 }
 
 func writeLaunchAgent(ctx context.Context, path string, agent launchAgent) error {
@@ -506,6 +596,11 @@ func writeLaunchAgent(ctx context.Context, path string, agent launchAgent) error
 }
 
 func (job launchdProfile) start(ctx context.Context, installed *launchAgent, state launchJob, emit func(any) error) error {
+	if pinned, ok := installed.pinnedPort(job); ok {
+		if err := validateLaunchdPort(ctx, pinned); err != nil {
+			return err
+		}
+	}
 	wait, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	if !state.startPending() {

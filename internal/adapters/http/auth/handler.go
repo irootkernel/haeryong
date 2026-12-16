@@ -152,38 +152,53 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", h.csp)
-	for _, rawOrigin := range r.Header.Values("Origin") {
+	rawOrigins := r.Header.Values("Origin")
+	for _, rawOrigin := range rawOrigins {
 		if strings.EqualFold(strings.TrimSpace(rawOrigin), "null") {
+			requestmeta.SetReason(r, "null_origin_rejected")
 			fail(w, r, session.ErrOrigin)
 			return
 		}
 	}
 	if appauth.IsCockpit(r.Context()) {
+		requestmeta.SetIngress(r, "cockpit")
 		h.serveAPI(w, r, "")
 		return
 	}
 	if !h.hosts[r.Host] {
+		requestmeta.SetReason(r, "host_rejected")
 		fail(w, r, session.ErrOrigin)
 		return
 	}
 	for origin := range h.hostOrigins[r.Host] {
 		if strings.HasPrefix(origin, "https://") {
 			r = r.WithContext(appauth.WithRemoteManagement(r.Context()))
+			requestmeta.SetIngress(r, "remote")
 			break
 		}
 	}
-	origin := r.Header.Get("Origin")
-	if origin != "" && (!h.origins[origin] || !h.hostOrigins[r.Host][origin] || len(r.Header.Values("Origin")) != 1) {
+	if len(rawOrigins) > 1 || (len(rawOrigins) == 1 && strings.TrimSpace(rawOrigins[0]) == "") {
+		requestmeta.SetReason(r, "origin_rejected")
+		fail(w, r, session.ErrOrigin)
+		return
+	}
+	origin := ""
+	if len(rawOrigins) == 1 {
+		origin = rawOrigins[0]
+	}
+	if origin != "" && (!h.origins[origin] || !h.hostOrigins[r.Host][origin]) {
+		requestmeta.SetReason(r, "origin_rejected")
 		fail(w, r, session.ErrOrigin)
 		return
 	}
 	if origin != "" {
 		w.Header().Set("Access-Control-Allow-Origin", origin)
 		w.Header().Set("Vary", "Origin")
-		w.Header().Set("Access-Control-Expose-Headers", "ETag, Retry-After, Repr-Digest, Content-Digest, Content-Range, Accept-Ranges, Haeryong-Requested-Path, Haeryong-Resolved-Path, Haeryong-Context-Verified")
+		w.Header().Set("Access-Control-Expose-Headers", "ETag, Retry-After, Repr-Digest, Content-Digest, Content-Range, Accept-Ranges, Haeryong-Request-Id, Haeryong-Requested-Path, Haeryong-Resolved-Path, Haeryong-Context-Verified")
 	}
 	if r.Method == http.MethodOptions && strings.HasPrefix(r.URL.Path, "/api/v1/") {
 		if origin == "" {
+			requestmeta.SetReason(r, "missing_origin")
 			fail(w, r, session.ErrOrigin)
 			return
 		}
@@ -191,6 +206,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			switch strings.ToLower(strings.TrimSpace(header)) {
 			case "", "authorization", "content-type", "if-match", "idempotency-key", "last-event-id", "range", "if-range", "if-none-match", "haeryong-upload-offset", "haeryong-upload-chunk-sha256", "haeryong-upload-length", "haeryong-upload-final", "haeryong-context-binding", "haeryong-passive-read":
 			default:
+				requestmeta.SetReason(r, "cors_header_rejected")
 				fail(w, r, session.ErrOrigin)
 				return
 			}
@@ -198,6 +214,7 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch r.Header.Get("Access-Control-Request-Method") {
 		case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE":
 		default:
+			requestmeta.SetReason(r, "cors_method_rejected")
 			fail(w, r, session.ErrOrigin)
 			return
 		}
@@ -831,7 +848,11 @@ func failWithAI(w http.ResponseWriter, r *http.Request, err error, aiDisabled bo
 			message = "This capability is not implemented yet."
 		}
 	}
-	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": requestmeta.ID(r, requestID)})
+	reqID := requestmeta.ID(r, requestID)
+	if w.Header().Get(requestmeta.RequestIDHeader) == "" {
+		w.Header().Set(requestmeta.RequestIDHeader, reqID)
+	}
+	body, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message, "retryable": retryable, "details": details}, "request_id": reqID})
 	body = append(body, '\n')
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)

@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/domain"
@@ -137,6 +138,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Referrer-Policy", "no-referrer")
 
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		requestmeta.SetReason(r, "method_not_allowed")
 		w.Header().Set("Content-Security-Policy", inertCSP)
 		http.Error(w, "read only", http.StatusMethodNotAllowed)
 		return
@@ -144,6 +146,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/__haeryong/loader.js" {
 		if !h.loaderHostAllowed(r) {
+			requestmeta.SetReason(r, "unknown_host")
 			w.Header().Set("Content-Security-Policy", inertCSP)
 			http.Error(w, "unknown host", http.StatusNotFound)
 			return
@@ -154,6 +157,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	isDraft, token, relPath, ok := parseCapabilityPath(r.URL.EscapedPath())
 	if !ok {
+		requestmeta.SetReason(r, "invalid_capability_path")
 		w.Header().Set("Content-Security-Policy", inertCSP)
 		http.Error(w, "not found", http.StatusNotFound)
 		return
@@ -161,6 +165,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	core := h.core()
 	if core == nil {
+		requestmeta.SetReason(r, "renderer_unavailable")
 		h.denyCapability(w, r, isTopLevelNavigation(r))
 		return
 	}
@@ -169,21 +174,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var typed *render.Error
 		if errors.As(err, &typed) && typed.Reason == render.ReasonTransientOwner {
+			requestmeta.SetReason(r, "transient_owner")
 			w.Header().Set("Content-Security-Policy", inertCSP)
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "owner check retryable", http.StatusServiceUnavailable)
 			return
 		}
+		requestmeta.SetReason(r, "capability_denied")
 		h.denyCapability(w, r, isTopLevelNavigation(r))
 		return
 	}
 
 	if delivery.CompanionLocal && !h.companionHostAllowed(r.Host) {
+		requestmeta.SetReason(r, "companion_host_denied")
 		h.denyCapability(w, r, isTopLevelNavigation(r))
 		return
 	}
 
 	if !h.contentHostAllowed(r.Host, delivery) {
+		requestmeta.SetReason(r, "unknown_host")
 		w.Header().Set("Content-Security-Policy", inertCSP)
 		http.Error(w, "unknown host", http.StatusNotFound)
 		return
@@ -368,6 +377,7 @@ func contentCSP(delivery *render.DeliveryView) string {
 // entries receive an inert non-executable 403 refusal.
 func (h *Handler) deflectTopLevel(w http.ResponseWriter, r *http.Request, core *render.Service, delivery *render.DeliveryView, relPath, activeToken string) {
 	if delivery.IsDraft {
+		requestmeta.SetReason(r, "top_level_draft_deflected")
 		w.Header().Set("Content-Security-Policy", inertCSP)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
@@ -378,6 +388,7 @@ func (h *Handler) deflectTopLevel(w http.ResponseWriter, r *http.Request, core *
 	}
 	content, err := core.ResolveVersionContent(r.Context(), delivery.VersionID, relPath)
 	if err != nil || content.Kind != "file" || !content.HTML {
+		requestmeta.SetReason(r, "top_level_deflected")
 		w.Header().Set("Content-Security-Policy", inertCSP)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
@@ -557,32 +568,40 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.As(err, &typed) {
 		switch typed.Reason {
 		case render.ReasonTransientOwner:
+			requestmeta.SetReason(r, "transient_owner")
 			w.Header().Set("Retry-After", "1")
 			http.Error(w, "owner check retryable", http.StatusServiceUnavailable)
 			return
 		case render.ReasonDeniedDelivery, render.ReasonClosedSession:
+			requestmeta.SetReason(r, "delivery_denied")
 			http.Error(w, "delivery denied", http.StatusForbidden)
 			return
 		case "unresolved_link":
+			requestmeta.SetReason(r, "unresolved_link")
 			http.Error(w, "unresolved link", http.StatusNotFound)
 			return
 		case "ambiguous_path", "invalid_path":
+			requestmeta.SetReason(r, typed.Reason)
 			http.Error(w, typed.Reason, http.StatusBadRequest)
 			return
 		}
 	}
 	if errors.Is(err, domain.ErrNotFound) {
+		requestmeta.SetReason(r, "not_found")
 		http.Error(w, "not found", http.StatusNotFound)
 		return
 	}
 	if errors.Is(err, domain.ErrPrecondition) {
+		requestmeta.SetReason(r, "precondition_failed")
 		http.Error(w, "precondition failed", http.StatusPreconditionFailed)
 		return
 	}
 	if errors.Is(err, domain.ErrContentIntegrity) {
+		requestmeta.SetReason(r, "content_integrity_error")
 		http.Error(w, "content integrity error", http.StatusServiceUnavailable)
 		return
 	}
+	requestmeta.SetReason(r, "renderer_error")
 	http.Error(w, "renderer error", http.StatusServiceUnavailable)
 }
 

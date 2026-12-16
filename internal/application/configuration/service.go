@@ -13,7 +13,6 @@ import (
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
-	sec "haeryong.local/haeryong/internal/security/session"
 	"net/url"
 	"reflect"
 	"slices"
@@ -41,6 +40,7 @@ type Service struct {
 	Restart                    func()
 	RuntimeEndpoint            string
 	OriginRecords              func() ([]origins.Record, error)
+	OriginBindingMatch         func([]byte) error
 	Cockpit                    func() domain.CockpitStatus
 	ListenerOverride           bool
 	RestoreReviewID            string
@@ -407,9 +407,38 @@ func access(v map[string]any, id string) any {
 	p, _ := v["projects"].(map[string]any)[id].(map[string]any)
 	return []any{v["source"], p["sources"], p["output_destination"]}
 }
+func networkEndpointChanged(old, next map[string]any) bool {
+	oldNet, ok1 := old["network"].(map[string]any)
+	nextNet, ok2 := next["network"].(map[string]any)
+	if !ok1 || !ok2 {
+		return true
+	}
+	oldListener, _ := oldNet["listener"].(map[string]any)
+	nextListener, _ := nextNet["listener"].(map[string]any)
+	oldPort, _ := integerValue(oldListener["port"], "")
+	nextPort, _ := integerValue(nextListener["port"], "")
+	if oldPort != nextPort {
+		return true
+	}
+	if (oldNet["remote_enabled"] == true) != (nextNet["remote_enabled"] == true) {
+		return true
+	}
+	normExt := func(raw any) string {
+		s, ok := raw.(string)
+		if !ok || s == "" {
+			return ""
+		}
+		if norm, _, _, ok := CanonicalOrigin(s); ok {
+			return norm
+		}
+		return s
+	}
+	return normExt(oldNet["external_base_url"]) != normExt(nextNet["external_base_url"])
+}
+
 func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest) (domain.Response, error) {
 	if key != "" && !uuid.MatchString(key) {
-		return domain.Response{}, sec.ErrInvalid
+		return domain.Response{}, invalid("/Idempotency-Key", "one canonical lowercase UUID required")
 	}
 
 	original := encoded(input)
@@ -459,11 +488,20 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	if e != nil {
 		return domain.Response{}, e
 	}
-	if input.ExpectedRevision < 1 || input.Changes == nil {
-		return domain.Response{}, sec.ErrInvalid
+	if input.ExpectedRevision < 1 {
+		return domain.Response{}, invalid("/expected_config_revision", "positive expected_config_revision required")
 	}
-	if input.Scope.Kind != "library" && input.Scope.Kind != "project" || input.Scope.Kind == "library" && input.Scope.ProjectID != "" || input.Scope.Kind == "project" && !uuid.MatchString(input.Scope.ProjectID) {
-		return domain.Response{}, sec.ErrInvalid
+	if input.Changes == nil {
+		return domain.Response{}, invalid("/changes", "changes object required")
+	}
+	if input.Scope.Kind != "library" && input.Scope.Kind != "project" {
+		return domain.Response{}, invalid("/scope/kind", "scope.kind must be library or project")
+	}
+	if input.Scope.Kind == "library" && input.Scope.ProjectID != "" {
+		return domain.Response{}, invalid("/scope/project_id", "project_id is forbidden for library scope")
+	}
+	if input.Scope.Kind == "project" && !uuid.MatchString(input.Scope.ProjectID) {
+		return domain.Response{}, invalid("/scope/project_id", "canonical project_id UUID required for project scope")
 	}
 	if current.Revision != input.ExpectedRevision {
 		return domain.Response{}, domain.ErrPrecondition
@@ -487,6 +525,9 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	}
 	next := Merge(old, changes)
 	if e = Validate(next); e != nil {
+		return domain.Response{}, e
+	}
+	if e = ValidateSinglePortAlignment(next, !networkEndpointChanged(old, next)); e != nil {
 		return domain.Response{}, e
 	}
 	if e = s.validateRuntimeOriginChange(old, next); e != nil {
@@ -568,7 +609,7 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		if live.Revision != current.Revision || current.Revision != input.ExpectedRevision {
 			return domain.Response{}, domain.ErrPrecondition
 		}
-		if e = s.validateRuntimeOriginChange(old, next); e != nil {
+		if e = s.validateRuntimeOriginChangeTx(tx, old, next); e != nil {
 			return domain.Response{}, e
 		}
 		if e = tx.PutConfigurationPlan(plan); e != nil {
@@ -591,8 +632,17 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	return response, e
 }
 func (s *Service) Commit(ctx context.Context, token, id, alias string, input CommitRequest) (domain.Response, error) {
-	if !uuid.MatchString(id) || alias != "" && !uuid.MatchString(alias) || input.ExpectedRevision < 1 || !input.Confirmed {
-		return domain.Response{}, sec.ErrInvalid
+	if !uuid.MatchString(id) {
+		return domain.Response{}, invalid("/plan_id", "canonical plan_id UUID required")
+	}
+	if alias != "" && !uuid.MatchString(alias) {
+		return domain.Response{}, invalid("/Idempotency-Key", "one canonical lowercase UUID required")
+	}
+	if input.ExpectedRevision < 1 {
+		return domain.Response{}, invalid("/expected_config_revision", "positive expected_config_revision required")
+	}
+	if !input.Confirmed {
+		return domain.Response{}, invalid("/confirmed", "impact confirmation required")
 	}
 	var response domain.Response
 	restart := false
@@ -623,6 +673,7 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 				return domain.ErrReconciliation
 			}
 			response = *receipt.Response
+			app.NotifyReplayed(ctx, response)
 		} else {
 			plan, e := tx.ConfigurationPlan(id)
 			if e != nil {
@@ -656,7 +707,16 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 			if e = Validate(next); e != nil {
 				return e
 			}
-			if e = s.validateRuntimeOriginChange(old, next); e != nil {
+			// A legacy uncommitted exposure change must receive the current
+			// explicit preview. Completed receipts above retain their exact
+			// original response and never repeat this switch or its restart.
+			if s.exposureImpact(old, next).Changed && !hasExposurePreview(plan.Impact) {
+				return ErrStalePlan
+			}
+			if e = ValidateSinglePortAlignment(next, !networkEndpointChanged(old, next)); e != nil {
+				return e
+			}
+			if e = s.validateRuntimeOriginChangeTx(tx, old, next); e != nil {
 				return e
 			}
 			knownProjects := map[string]bool{}
@@ -677,12 +737,6 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 			}
 			if e = validateRegisteredProjects(next, nil, knownProjects); e != nil {
 				return e
-			}
-			// A legacy uncommitted exposure change must receive the current
-			// explicit preview. Completed receipts above retain their exact
-			// original response and never repeat this switch or its restart.
-			if s.exposureImpact(old, next).Changed && !hasExposurePreview(plan.Impact) {
-				return ErrStalePlan
 			}
 
 			for project, expected := range plan.Permissions {

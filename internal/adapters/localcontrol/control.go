@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"haeryong.local/haeryong/internal/adapters/cockpit"
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/recovery"
@@ -46,7 +47,9 @@ type HTTP struct {
 	// Listen overrides net.Listen for in-memory transport tests; defaults to net.Listen.
 	Listen func(network, address string) (net.Listener, error)
 	// ListenCockpit overrides cockpit.Listen for in-memory tests; defaults to cockpit.Listen.
-	ListenCockpit    func(ctx context.Context, profile string) (*cockpit.Listener, error)
+	ListenCockpit func(ctx context.Context, profile string) (*cockpit.Listener, error)
+	// Log receives scrubbed non-sensitive JSON rejection logs when configured.
+	Log              io.Writer
 	authoringHandler authoringHandler
 	server           *http.Server
 	listener         net.Listener
@@ -148,6 +151,7 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			h.requestMu.Lock()
 			if h.closing {
 				h.requestMu.Unlock()
+				requestmeta.SetReason(r, "service_closing")
 				w.WriteHeader(503)
 				return
 			}
@@ -157,7 +161,7 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			next.ServeHTTP(w, r)
 		})
 	}
-	handler := track(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	handler := requestmeta.Middleware(requestmeta.MiddlewareOptions{Log: h.Log}, track(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		// Control is not a browser API. Reject browser origins and alternate Host
 		// values even if they can reach loopback; no proxy/forwarded trust exists.
@@ -166,6 +170,7 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			// delivery and event streams renew their own socket-write deadlines;
 			// request cancellation still interrupts product work.
 			if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil {
+				requestmeta.SetReason(r, "deadline_unavailable")
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -173,11 +178,16 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			return
 		}
 		if r.Host != expectedHost || r.Header.Get("Origin") != "" {
+			if r.Header.Get("Origin") != "" {
+				requestmeta.SetReason(r, "origin_rejected")
+			} else {
+				requestmeta.SetReason(r, "host_rejected")
+			}
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, r)
-	}))
+	})))
 	requests, cancelRequests := context.WithCancel(ctx)
 	h.done = make(chan error, 2)
 	if id.Storage.Ready && h.Cockpit != nil {
@@ -190,7 +200,11 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			var socket *cockpit.Listener
 			socket, err = listenCockpit(requests, p.DataDir)
 			if err == nil {
-				h.socket = cockpit.NewEndpoint(requests, socket, track(socketHandler))
+				cockpitEdge := requestmeta.Middleware(requestmeta.MiddlewareOptions{
+					Log:     h.Log,
+					Ingress: func(*http.Request) string { return "cockpit" },
+				}, track(socketHandler))
+				h.socket = cockpit.NewEndpoint(requests, socket, cockpitEdge)
 				h.socket.Start(h.done)
 			}
 		}

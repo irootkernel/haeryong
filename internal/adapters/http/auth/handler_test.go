@@ -81,6 +81,8 @@ func (f *fixture) request(t GinkgoTInterface, method, path, token string, body a
 	for key, value := range headers {
 		if key == "Host" {
 			r.Host = value
+		} else if key == "Origin" && value == "" {
+			r.Header.Del(key)
 		} else {
 			r.Header.Set(key, value)
 		}

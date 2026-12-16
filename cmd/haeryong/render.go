@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
@@ -28,4 +30,26 @@ func configuredOriginRecords() ([]origins.Record, error) {
 		return nil, err
 	}
 	return origins.NewManager(base, origins.Faults{}).Records()
+}
+
+func configuredOriginRecordsCtx(ctx context.Context) ([]origins.Record, error) {
+	if env := envFrom(ctx); env != nil && env.OriginRecords != nil {
+		return env.OriginRecords()
+	}
+	return configuredOriginRecords()
+}
+
+func configuredOriginBindingMatch(value []byte) error {
+	base, err := renderStateBase()
+	if err != nil {
+		return err
+	}
+	return origins.NewManager(base, origins.Faults{}).BindingMatch(value)
+}
+
+func configuredOriginBindingMatchCtx(ctx context.Context) func([]byte) error {
+	if env := envFrom(ctx); env != nil && env.OriginBindingMatch != nil {
+		return env.OriginBindingMatch
+	}
+	return configuredOriginBindingMatch
 }
