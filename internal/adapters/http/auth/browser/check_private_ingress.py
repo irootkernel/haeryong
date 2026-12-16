@@ -882,7 +882,7 @@ fetch('./root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script
             run_task04_cohort(product.endpoint, product.endpoint, product.endpoint, 'local-deterministic')
         else:
             run_task02_cohort(product.endpoint, product.endpoint, 'local-deterministic')
-    external = args.external_base_url or 'https://node.tailnet.ts.net'
+    external = args.external_base_url or f'https://node.tailnet.ts.net:{product.address}'
     configure({'network': {'remote_enabled': True, 'external_base_url': external,
                           'allowed_origins': [product.endpoint, external],
                           'renderer_mappings': []}},
