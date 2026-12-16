@@ -238,3 +238,62 @@ Open and End are ordered for the ref. End cancels active delivery and unused
 handoffs. Its in-memory tombstone lasts at least 35 minutes and survives
 controlled reconfiguration within the same process. A retained receipt
 cannot revive delivery after tombstone expiry or a process restart.
+
+## Single-port capability tokens and four-environment policy (TASK-017-01)
+
+Under the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
+single-port opaque-sandbox delivery replaces per-version renderer cookies with
+short-lived, unguessable per-session capability path tokens on `/r/{session_token}/...`
+(published versions) and `/rd/{session_token}/...` (unpublished drafts):
+
+- **Capability-token binding and revocation:** Each capability token is
+  cryptographically random, stored server-side only as a hash/verifier, and bound
+  to the originating owner session (or verified cockpit `Aquarium-Principal-Ref`),
+  library ID, `auth_epoch`, `runtime_generation`, document trash generation, exact
+  immutable version or exact draft revision, and permitted parent scope (Haeryong
+  origin, registered Gul shell origin, or local Companion `http://127.0.0.1:9271`
+  strictly for local Companion sessions). Every content read (including relative
+  assets and Range requests) rechecks current authority; logout, session
+  revocation, `principal-end`, explicit Close, lease expiry, document Trash/Purge,
+  or draft revision change/publish/reject terminates token validity immediately.
+- **Receipt, replay, backup, and restore non-reactivation (and lost-`201`
+  recovery):** Raw capability tokens are never persisted in `operation_receipts`,
+  backups, portable exports, or logs, and same-key `Open` replays return only
+  non-secret session metadata (`session_id`, `state`, `expires_at`) without ever
+  re-emitting raw `session_token`. If a client loses the initial `201` `Open`
+  response and discovers an existing `session_id` via
+  `GET /api/v1/operations/{id}`, same-key replay, or
+  `409 OPERATION_RECONCILIATION_REQUIRED`, it has no raw token and MUST retire
+  that unreachable `session_id` via Close
+  (`POST /api/v1/versions/{id}/render-sessions/{session_id}/close` or
+  `DELETE /api/v1/drafts/{id}/render-sessions/{session_id}`), discard the
+  retired key only after confirmed Close or unavailability (`404`/`410`), and
+  open a fresh session with a new `Idempotency-Key`. Authorized Open receipt
+  replay never reactivates an expired, closed, or revoked capability token.
+  Daemon restart, session/authority loss, document Trash→Restore, and
+  application-managed restore (which rotates `auth_epoch`/`runtime_generation`)
+  permanently invalidate prior tokens; callers must obtain a fresh authorized
+  Open.
+- **Frozen Companion origin isolation (`9271`):** Port `9271`
+  (`http://127.0.0.1:9271`) is permanently reserved for the frozen local
+  Companion and forbidden as `network.listener.port` or `--port`, ensuring
+  `'self'` can never collide with the Companion-only `frame-ancestors` origin.
+- **Opaque-origin rejection on management APIs:** All `/api/v1/*` routes reject
+  `Origin: null` unconditionally. Capability tokens grant read-only access only to
+  their bound immutable version or draft revision under `/r/` or `/rd/` and never
+  authenticate any `/api/v1/*` or `/local/v1/*` route.
+- **Mandatory re-authentication on origin change:** Changing
+  `network.listener.port`, `--port`, or `network.external_base_url` establishes a
+  new origin. Neither browser `localStorage` nor bound CLI `--credential` files
+  automatically carry bearer credentials across origins; both browser and CLI
+  require explicit re-authentication/pairing on the new origin.
+
+### Four-environment policy matrix (`Haeryong`, `Gul`, and frozen `Companion`)
+
+| Environment | Credential & ingress | Content framing (`frame-ancestors`) | Published `/r/` | Draft `/rd/` | Draft publish & Config plan/commit | Remote `error.details` projection |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Haeryong local` | Owner bearer over `http://127.0.0.1:<port>` | `'self'` (+ registered Gul origins) | Allowed | Allowed | Allowed (owner) | Full field-level `error.details` |
+| `Haeryong Tailscale` | Owner bearer over `https://<host>.ts.net:<port>` (`remote_enabled: true`) | `'self'` (+ registered Gul origins) | Allowed | Allowed | Allowed (owner; excludes `/local/v1` and host-local copy paths) | Full non-sensitive field-level `error.details` |
+| `Gul local` | Same-UID cockpit socket + registered local `shell_origins` | `'self'` + registered Gul origins (independent of Haeryong `remote_enabled`) | Allowed | Allowed | Draft publish allowed; `config plan/commit` Mac-local per manifest (no `shell_origins` edits) | Local cockpit projection |
+| `Gul remote` | Same-UID cockpit socket (`Aquarium-Origin: remote`) + registered remote `shell_origins` | `'self'` + registered Gul origins (independent of Haeryong `remote_enabled`) | Allowed (`remote: true`) | **Disallowed** (`remote: false`) | **Disallowed** (`remote: false` per `operation-manifest.json`) | **Preserved** (`response-sensitivity.json`: `remote_error_fields: ["code","class","retryable"]`, `error.details.principal_id` Mac-only) |
+| `Companion` (frozen) | Local-only loopback + narrow native facade (`http://127.0.0.1:9271`) | Includes `http://127.0.0.1:9271` **exclusively** for local Companion-bound sessions; never remote or non-Companion sessions | Local-only | Local-only | Local-only (frozen; zero new features) | Local-only |

@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 import hashlib
 import io
+import ipaddress
 import json
 import math
 import re
@@ -66,32 +67,79 @@ def path(value):
     return value
 
 
+HOSTNAME_RE = re.compile(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    r'(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$'
+)
+
+
+def _valid_host(host):
+    if not host or len(host) > 253 or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in host):
+        return False
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        if not HOSTNAME_RE.fullmatch(host):
+            return False
+        last = host.split('.')[-1]
+        # Reject WHATWG shorthand/hex/octal numeric IPv4 hostnames (e.g., 100.64.1, 127.1, 0x7f000001, 100.64.1.0x).
+        if last.isdigit() or re.fullmatch(r'0[xX][0-9a-fA-F]*', last):
+            return False
+        return True
+
+
 def origin(value, kind='origin'):
+    if not isinstance(value, str) or not value or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7f for ch in value):
+        return False
     try:
         parts = urlsplit(value)
         port = parts.port
     except (ValueError, TypeError):
         return False
-    valid = (parts.scheme in ('http', 'https') and bool(parts.hostname)
+    scheme = value.split('://', 1)[0] if '://' in value else ''
+    host = parts.hostname or ''
+    valid = (scheme in ('http', 'https') and parts.scheme == scheme and _valid_host(host)
              and parts.username is None and parts.password is None
              and parts.path == '' and not parts.query and not parts.fragment
-             and '*' not in value and value == value.strip())
+             and '*' not in value and not parts.netloc.endswith(':'))
     if kind == 'https-origin':
         valid = valid and parts.scheme == 'https'
     if kind == 'loopback-origin':
-        valid = valid and parts.scheme == 'http' and parts.hostname == '127.0.0.1'
+        valid = valid and parts.scheme == 'http' and host == '127.0.0.1'
     if not valid:
         return False
     if port is None:
-        return kind != 'loopback-origin' and not (parts.scheme == 'http' and parts.hostname in ('127.0.0.1', 'localhost'))
-    if kind == 'loopback-origin' or (parts.scheme == 'http' and parts.hostname in ('127.0.0.1', 'localhost')):
+        return kind != 'loopback-origin' and not (parts.scheme == 'http' and host in ('127.0.0.1', 'localhost'))
+    if kind == 'loopback-origin' or (parts.scheme == 'http' and host in ('127.0.0.1', 'localhost')):
         return 1024 <= port <= 65535
     return 1 <= port <= 65535
 
 
+def _canonical_host(host):
+    host = (host or '').lower()
+    try:
+        return ipaddress.ip_address(host).compressed
+    except ValueError:
+        return host
+
+
+def normalize_origin(value):
+    parts = urlsplit(value)
+    scheme = parts.scheme.lower()
+    host = _canonical_host(parts.hostname)
+    if ':' in host and not host.startswith('['):
+        host = '[' + host + ']'
+    port = parts.port
+    default_port = 443 if scheme == 'https' else 80
+    if port is None or (port == default_port and not (scheme == 'http' and host in ('127.0.0.1', 'localhost'))):
+        return f'{scheme}://{host}'
+    return f'{scheme}://{host}:{port}'
+
+
 def canonical_authority(value):
     parts = urlsplit(value)
-    host = (parts.hostname or '').lower()
+    host = _canonical_host(parts.hostname)
     if ':' in host and not host.startswith('['):
         host = '[' + host + ']'
     port = parts.port
@@ -363,7 +411,38 @@ def strict_yaml(raw):
         fail(reason=str(error))
 
 
-def configuration(value):
+COMPANION_PORT = 9271
+FROZEN_RENDERER_PORTS = frozenset((9272, 9273))
+RESERVED_LOOPBACK_MANAGEMENT_PORTS = frozenset((COMPANION_PORT, *FROZEN_RENDERER_PORTS))
+
+
+def reconcile_allowed_origins(network):
+    """Derive exact normalized allowed_origins from listener port and Tailscale remote toggle."""
+    local = 'http://127.0.0.1:' + str(network['listener']['port'])
+    if network.get('remote_enabled'):
+        external = network.get('external_base_url')
+        if external is None:
+            fail(field='/network/external_base_url', reason='remote HTTPS origin required')
+        if not origin(external, 'https-origin'):
+            fail(field='/network/external_base_url', reason='exact validated origin required')
+        return [local, normalize_origin(external)]
+    return [local]
+
+
+def _normalize_reserved_origins(entries):
+    ports, authorities = set(FROZEN_RENDERER_PORTS), set()
+    for entry in entries or ():
+        if isinstance(entry, int) and not isinstance(entry, bool):
+            ports.add(entry)
+        elif isinstance(entry, str) and entry:
+            parts = urlsplit(entry)
+            authorities.add(canonical_authority(entry))
+            if parts.scheme == 'http' and parts.hostname == '127.0.0.1' and parts.port is not None:
+                ports.add(parts.port)
+    return ports, authorities
+
+
+def configuration(value, *, reserved_renderer_origins=None, allow_legacy_port_mismatch=False):
     validate('config', value)
     schedule = value['maintenance']['schedule']
     try:
@@ -390,21 +469,53 @@ def configuration(value):
                     if not (low <= min(values) <= max(values) <= high) or values != sorted(values):
                         fail(field='/maintenance/schedule/cron', reason='cron range outside field')
     network = value['network']
+    reserved_ports, reserved_authorities = _normalize_reserved_origins(reserved_renderer_origins)
+    listener_port = network['listener']['port']
+    if listener_port == COMPANION_PORT:
+        fail(field='/network/listener/port',
+             reason='port 9271 is permanently reserved for the frozen local Companion origin (http://127.0.0.1:9271); choose an alternate non-privileged port')
+    if listener_port in FROZEN_RENDERER_PORTS:
+        fail(field='/network/listener/port',
+             reason='port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate non-privileged port')
+    local = 'http://127.0.0.1:' + str(listener_port)
+    local_auth = canonical_authority(local)
+    if listener_port in reserved_ports or local_auth in reserved_authorities:
+        fail(field='/network/listener/port',
+             reason='port is permanently reserved in origin-state/ledger.json as a historical renderer origin; choose an alternate non-privileged port')
     if network['remote_enabled'] and network['external_base_url'] is None:
         fail(field='/network/external_base_url', reason='remote HTTPS origin required')
-    trusted = set(network['allowed_origins'])
-    local = 'http://127.0.0.1:' + str(network['listener']['port'])
-    if trusted != {local} | ({network['external_base_url']} if network['remote_enabled'] else set()):
+    ext_normalized = None
+    if network['external_base_url'] is not None:
+        ext_parts = urlsplit(network['external_base_url'])
+        ext_auth = canonical_authority(network['external_base_url'])
+        ext_normalized = normalize_origin(network['external_base_url'])
+        if ext_parts.port in FROZEN_RENDERER_PORTS:
+            fail(field='/network/external_base_url',
+                 reason='origin port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate origin/port')
+        if ext_auth in reserved_authorities:
+            fail(field='/network/external_base_url',
+                 reason='origin is permanently reserved in origin-state/ledger.json as a historical renderer origin; choose an alternate origin/port')
+    trusted = {normalize_origin(item) for item in network['allowed_origins']}
+    expected_trusted = {local} | ({ext_normalized} if network['remote_enabled'] else set())
+    if len(trusted) != len(network['allowed_origins']) or trusted != expected_trusted:
         fail(field='/network/allowed_origins', reason='exact configured management endpoints only')
     mappings = network.get('renderer_mappings', [])
     origins = [m['origin'] for m in mappings]
-    if len(set(origins)) != len(origins) or set(origins) & trusted:
+    if len(set(origins)) != len(origins) or set(origins) & set(network['allowed_origins']):
         fail(field='/network/renderer_mappings', reason='unique separate quarantined origins required')
-    management_auth = {canonical_authority(local)}
+    management_auth = {local_auth}
     if network['remote_enabled'] and network['external_base_url'] is not None:
+        ext_parts = urlsplit(network['external_base_url'])
         ext_auth = canonical_authority(network['external_base_url'])
         if ext_auth in management_auth:
             fail(field='/network/external_base_url', reason='external base URL host must differ from the local management listener host')
+        ext_port = ext_parts.port if ext_parts.port is not None else 443
+        legacy_mismatch_profile = allow_legacy_port_mismatch and (
+            (listener_port == 9270 and ext_port == 443) or bool(mappings)
+        )
+        if ext_port != listener_port and not legacy_mismatch_profile:
+            fail(field='/network/external_base_url',
+                 reason=f'single-port Tailscale external_base_url port ({ext_port}) must match network.listener.port ({listener_port})')
         management_auth.add(ext_auth)
     seen_versions, seen_origins, seen_upstreams = set(), set(), set()
     for i, mapping in enumerate(mappings):
@@ -442,20 +553,42 @@ def configuration(value):
             inherited = deepcopy(value)
             inherited['projects'] = {}
             inherited['maintenance'] = merge_configuration(value['maintenance'], settings['maintenance'])
-            configuration(inherited)
+            configuration(inherited, reserved_renderer_origins=reserved_renderer_origins,
+                          allow_legacy_port_mismatch=allow_legacy_port_mismatch)
         for source in settings.get('sources', []):
             if source['kind'] == 'git' and source['repo_id'] is None:
                 fail(field='/projects/' + project_id + '/sources', reason='Git repository identity required')
     return deepcopy(value)
 
 
-def merge_configuration(current, changes):
+def _deep_merge(current, changes):
     result = deepcopy(current)
     for key, value in changes.items():
         if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = merge_configuration(result[key], value)
+            result[key] = _deep_merge(result[key], value)
         else:
             result[key] = deepcopy(value)
+    return result
+
+
+def merge_configuration(current, changes):
+    result = _deep_merge(current, changes)
+    net_changes = changes.get('network') if isinstance(changes, dict) else None
+    network = result.get('network') if isinstance(result, dict) else None
+    if isinstance(net_changes, dict) and isinstance(network, dict):
+        ext = network.get('external_base_url')
+        if isinstance(ext, str) and origin(ext, 'https-origin'):
+            network['external_base_url'] = normalize_origin(ext)
+        if ('allowed_origins' not in net_changes
+                and any(k in net_changes for k in ('listener', 'remote_enabled', 'external_base_url'))):
+            listener = network.get('listener')
+            port = listener.get('port') if isinstance(listener, dict) else None
+            remote_enabled = network.get('remote_enabled')
+            if type(port) is int and isinstance(remote_enabled, bool):
+                if not remote_enabled:
+                    network['allowed_origins'] = reconcile_allowed_origins(network)
+                elif isinstance(network.get('external_base_url'), str) and origin(network['external_base_url'], 'https-origin'):
+                    network['allowed_origins'] = reconcile_allowed_origins(network)
     return result
 
 
@@ -696,6 +829,7 @@ class Model:
         self.latest, self.plans = {}, {}
         self.config_revision = self.permissions_revision = 1
         self.policy = {}
+        self.reserved_renderer_origins = []
         self.document_titles = {}
         self.objects = {}
 
@@ -920,7 +1054,7 @@ class Model:
         validate('upload_detail' if detail else 'upload_summary', value)
         return value
 
-    def commit_config(self, plan_id, expected_revision, changes, confirmed, alias=None, authority='owner', expired=False):
+    def commit_config(self, plan_id, expected_revision, changes, confirmed, alias=None, authority='owner', expired=False, reserved_renderer_origins=None):
         self.authorize(authority, 'owner')
         body = {'expected_revision': expected_revision, 'changes': changes, 'confirmed': confirmed}
         key = alias or plan_id
@@ -940,7 +1074,33 @@ class Model:
             fail(field='/confirmed', reason='impact confirmation required')
         if expected_revision != self.config_revision:
             fail('PRECONDITION_FAILED')
-        policy = configuration(merge_configuration(self.policy, changes))
+        ledger = self.reserved_renderer_origins if reserved_renderer_origins is None else reserved_renderer_origins
+        merged = merge_configuration(self.policy, changes)
+        old_net = self.policy.get('network') if isinstance(self.policy, dict) else None
+        new_net = merged.get('network') if isinstance(merged, dict) else None
+        existing_legacy_mismatch = False
+        if isinstance(old_net, dict) and isinstance(new_net, dict):
+            old_port = old_net.get('listener', {}).get('port') if isinstance(old_net.get('listener'), dict) else None
+            new_port = new_net.get('listener', {}).get('port') if isinstance(new_net.get('listener'), dict) else None
+            old_ext = old_net.get('external_base_url')
+            new_ext = new_net.get('external_base_url')
+            old_ext_norm = normalize_origin(old_ext) if isinstance(old_ext, str) and origin(old_ext, 'https-origin') else old_ext
+            new_ext_norm = normalize_origin(new_ext) if isinstance(new_ext, str) and origin(new_ext, 'https-origin') else new_ext
+            network_endpoint_changed = (
+                old_port != new_port
+                or old_net.get('remote_enabled') != new_net.get('remote_enabled')
+                or old_ext_norm != new_ext_norm
+            )
+            if (not network_endpoint_changed
+                    and old_net.get('remote_enabled') is True
+                    and isinstance(old_ext, str) and origin(old_ext, 'https-origin')):
+                old_ext_port = urlsplit(old_ext).port or 443
+                existing_legacy_mismatch = (old_port == 9270 and old_ext_port == 443) or bool(old_net.get('renderer_mappings'))
+        policy = configuration(
+            merged,
+            reserved_renderer_origins=ledger,
+            allow_legacy_port_mismatch=existing_legacy_mismatch,
+        )
         access_changed = access_projection(policy) != access_projection(self.policy)
         self.policy = policy
         self.config_revision += 1

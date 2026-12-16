@@ -2,7 +2,7 @@
 id: "EPIC-017"
 type: "epic"
 title: "Single-port configurable local and Tailscale runtime, isolated delivery, and actionable diagnostics"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-016"]
 completion_requires: ["TASK-017-01","TASK-017-02","TASK-017-03","TASK-017-04","TASK-017-05"]
 ---
@@ -21,7 +21,7 @@ This Epic is an adopted implementation plan, not a delivered capability. All mem
 
 ## Entry gate and execution order
 
-Complete and review [EPIC-016](EPIC-016.md), including its exit gate, before implementation. Apply the [execution protocol](../execution-protocol.md) and the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign).
+Complete and review [EPIC-016](EPIC-016.md), including its exit gate, before implementation. Apply the [execution protocol](../execution-protocol.md), the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign), and the [2026-12-16 pre-freeze probe ratification (W1/N1) and local-verified execution scope](../decisions.md#owner-execution-direction-2026-12-16-epic-017-pre-freeze-probe-ratification-w1n1-and-local-verified-execution-scope).
 
 This Epic runs immediately after completed `EPIC-016` and precedes [EPIC-018](EPIC-018.md), [EPIC-012](EPIC-012.md), and [EPIC-015](EPIC-015.md) (`EPIC-016 -> EPIC-017 -> EPIC-018 -> EPIC-012 -> EPIC-015`).
 

@@ -325,7 +325,31 @@ and [current renderer check scope](../../docs/testing/cockpit-renderer.md).
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
 | [`config-default.json`](config-default.json) | 1406 | `87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b` |
-| [`schema.json`](schema.json) | 288194 | `d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f` |
+| [`schema.json`](schema.json) | 288236 | `aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af` |
 | [`operation-manifest.json`](operation-manifest.json) | 72079 | `cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c` |
 | [`test_cockpit_contract.py`](test_cockpit_contract.py) | 27493 | `8959ead5a84921946a116e7d3344de70afa3928f72bfd091d9ead35d0f9df2bd` |
 | [`response-sensitivity.json`](response-sensitivity.json) | 34382 | `6d0a1bb716a40152ec3dca816e91cd6260c1a971b7ecfd624b170b82ee1e0a6c` |
+
+## Single-port opaque-sandbox contract revision (TASK-017-01)
+
+This additive revision adds `"single_port_opaque_sandbox"` to
+`$defs.render_bootstrap.properties.delivery.enum` in both `schema.json` and
+embedded `internal/application/configuration/schema.json`, while preserving
+exact byte parity between `config-default.json` and
+`internal/application/storage/defaults.json` (`ai.enabled: false`), Gul's
+unchanged `operation-manifest.json` remote permission ceiling, and
+`response-sensitivity.json`'s `remote_error_fields` projection ceiling.
+`contract.py` and `test_contracts.py` enforce permanent frozen Companion
+(`9271`) and historical renderer-origin reservation (`9272..9273` and prior
+`origin-state/ledger.json` loopback/HTTPS entries, including commit-time
+revalidation in `Model.commit_config`), automatic `allowed_origins`
+reconciliation in `merge_configuration`, strict hostname validation and origin
+normalization, single-port Tailscale port alignment (with explicit legacy
+`:443` + `:9270` and `renderer_mappings` admission), legacy profile
+compatibility (`renderer_mappings`, `renderer_pool`, `:443` + `:9270`,
+stale/restored profiles), and field-level validation error pointers for
+invalid/conflicting/reserved ports and malformed Tailscale endpoints.
+`manifest.json` refreshes `schema.json`, `contract.py`, and
+`test_contracts.py` exact bytes and SHA-256 digests. Pure fixtures remain
+distinct from runtime delivery and browser/Tailscale verification; see
+[single-port contract evidence](../../docs/testing/single-port-contracts.md).

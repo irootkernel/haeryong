@@ -167,11 +167,11 @@ Retry identities are defined in the [retry matrix](#preconditions-receipts-and-r
 | `GET/HEAD /api/v1/versions/{id}/references` | cursor, limit | scoped authenticated | Source-only cursor collection of persisted declarations and guarded live resolution states | - |
 | `GET/HEAD /api/v1/versions/{id}/references/resolve` | reference_id, page_path, region_id | scoped authenticated | One immutable query-form ID, optional bound source page_path/region_id; exact authorized target or minimal historical gone | - |
 | `GET/HEAD /api/v1/versions/{id}/related` | page_path, region_id, cursor, limit | scoped authenticated | Separate overlays with rationale, origin, current decision and individual validators | - |
-| `GET/HEAD /api/v1/versions/{id}/render-bootstrap` | page_path | authenticated host with version.read scope | Small selected-version/default-page/loader context; no whole-directory envelope or owner bearer. Local callers retain loopback delivery. Supported mapped private HTTPS ingress reports renderer_available=true and delivery=private_renderer_origin; unsupported or unmapped remote ingress reports renderer_available=false with renderer_unavailable_reason=renderer_remote_ingress and attachment fallback. Availability describes configured construction, not successful reservation or reachability | - |
+| `GET/HEAD /api/v1/versions/{id}/render-bootstrap` | page_path | authenticated host with version.read scope | Small selected-version/default-page/loader context; no whole-directory envelope or owner bearer. Single-port delivery reports renderer_available=true and delivery=single_port_opaque_sandbox for local and Tailscale remote callers without per-version mappings; legacy loopback_renderer_origin/private_renderer_origin and unmapped-HTTPS renderer_remote_ingress attachment fallback apply only to legacy multi-port delivery. Availability describes configured construction, not successful reservation or reachability | - |
 | `POST /api/v1/render-delivery/principal-end` | — | verified cockpit socket and one valid Aquarium-Principal-Ref | End the ref's live deliveries and unused handoffs. Empty 204 on first, duplicate or unknown ref. TCP bearer calls receive 403 FORBIDDEN | N |
-| `POST /api/v1/versions/{id}/render-sessions` | — | owner or current version.read for the exact version/project | Reserve/reuse the immutable sticky origin and return 201 with an ephemeral one-use form-POST handoff. Supported mapped private HTTPS ingress uses its exact configured delivery origin and upstream. Unsupported/unmapped remote ingress refuses 503 FEATURE_NOT_READY, details.reason=renderer_remote_ingress, retryable=false before construction, operation reservation or listener; no Retry-After or owner logout | K |
-| `POST /api/v1/versions/{id}/render-sessions/{session_id}/close` | — | current principal owning that known session | Idempotent terminal close, including after document visibility changes and from remote ingress; never release its origin reservation | N |
-| `POST /api/v1/versions/{id}/render-sessions/{session_id}/renew` | — | same current originating principal and exact known session | Reauthorize a live local or supported mapped private HTTPS selection under current owner, version and route authority; return 200 for a current session. Lease expiry alone is not logout; explicit close is terminal. Unsupported/unmapped remote ingress refuses the same 503 FEATURE_NOT_READY construction denial | N |
+| `POST /api/v1/versions/{id}/render-sessions` | — | owner or current version.read for the exact version/project | Single-port delivery returns 201 with `{session_id,delivery:"single_port_opaque_sandbox",content_base_url,entry_url,expires_at,renew_url,close_url}` (no cookie or form-POST; durable receipts/replays never re-emit raw session_token). Sticky origin reservation, one-use form-POST handoff, and unmapped-HTTPS 503 FEATURE_NOT_READY (`renderer_remote_ingress`) apply only to legacy multi-port delivery | K |
+| `POST /api/v1/versions/{id}/render-sessions/{session_id}/close` | — | current principal owning that known session | Idempotent terminal close, including after document visibility changes and from remote ingress; never release any legacy origin reservation | N |
+| `POST /api/v1/versions/{id}/render-sessions/{session_id}/renew` | — | same current originating principal and exact known session | Reauthorize a live selection under current owner, version and route authority; single-port delivery returns 200 extending `expires_at` on the existing `session_id` without minting or returning a new capability token. Lease expiry alone is not logout; explicit close is terminal. Unmapped-HTTPS 503 FEATURE_NOT_READY applies only to legacy multi-port delivery | N |
 | `GET/HEAD /api/v1/versions/{id}/review` | — | owner | State, exists, revision/etag or explicit create precondition | - |
 | `PUT /api/v1/versions/{id}/review` | — | owner + individual precondition | Body {action, state}; explicit start/complete/reopen/clear for exact version, with history | K |
 | `GET/HEAD /api/v1/versions/{id}/review/history` | cursor, limit | owner | Cursor history of exact-version explicit transitions; no page completion telemetry | - |
@@ -386,12 +386,16 @@ trailing values fail before construction or operation reservation. The open K
 replays its original response; renew/close use the exact natural session ID.
 Closing is terminal and idempotent, including when its document is hidden.
 
-Open returns `{version_id,render_origin,session_id,handoff:{url,secret,expires_at},lease_expires_at}`.
-The one-use secret is submitted by form POST to the renderer, never placed in a
-URL. The renderer-only HttpOnly cookie grants no management authority. Origin
-ownership remains durable after delivery close and daemon restart. A completed
-open receipt does not resurrect its ephemeral handoff after restart; an active
-selection obtains a new session under current owner authority.
+Open returns `{version_id,render_origin,session_id,handoff:{url,secret,expires_at},lease_expires_at}`
+under **legacy multi-port delivery** (`loopback_renderer_origin` /
+`private_renderer_origin`), superseded for new single-port delivery by
+[Single-port delivery (TASK-017-01)](#single-port-delivery-outermost-request-ids-and-field-level-diagnostics-task-017-01).
+In that legacy multi-port construction, the one-use secret is submitted by form
+POST to the renderer, never placed in a URL. The renderer-only HttpOnly cookie
+grants no management authority. Origin ownership remains durable after delivery
+close and daemon restart. A completed open receipt does not resurrect its
+ephemeral handoff after restart; an active selection obtains a new session under
+current owner authority.
 
 Capabilities and bootstrap reflect the actual wired renderer facade without
 constructing it during a read. An unavailable facade retains authenticated
@@ -1257,6 +1261,13 @@ uncertainty, pending/conflict and changed-runtime cases remain fenced.
 
 ## Private browser renderer delivery (TASK-007-01)
 
+*Scope note (2026-12-16):* This section describes **legacy multi-port delivery**
+(`private_renderer_origin` / `private_https_renderer_origin` with form-POST
+handoff, narrow delivery cookie, and unmapped-HTTPS `503 FEATURE_NOT_READY`
+`renderer_remote_ingress`), superseded for new single-port local and Tailscale
+delivery by
+[Single-port delivery, outermost request IDs, and field-level diagnostics (TASK-017-01)](#single-port-delivery-outermost-request-ids-and-field-level-diagnostics-task-017-01).
+
 A supported exact HTTPS mapping adds bootstrap delivery
 `private_renderer_origin` and construction `private_https_renderer_origin`, with
 the same Open/renew/close response shape.
@@ -1620,3 +1631,87 @@ and audit admission. Import admission uses optional body `context_refs` and
 returns the stored array on a 202 or explicit-version 200. Document and Job
 lists accept one `?context_ref=` value. Retrieval of result bodies, provider
 inputs and saved context does not use the filter.
+
+## Single-port delivery, outermost request IDs, and field-level diagnostics (TASK-017-01)
+
+Under the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
+single-port capability delivery adds three infrastructure paths outside the
+`/api/v1` operation manifest (`/r/{session_token}/...`, `/rd/{session_token}/...`,
+and `/__haeryong/loader.js`) alongside unified outermost request correlation and
+actionable diagnostics:
+
+- **Single-port `Open` (`201`), `Renew` (`200`), and lost-`201` recovery:**
+  - `Open` (`POST /api/v1/versions/{id}/render-sessions` or
+    `POST /api/v1/drafts/{id}/render-sessions`) returns `201` with
+    `{session_id, delivery: "single_port_opaque_sandbox", content_base_url, entry_url, expires_at, renew_url, close_url}`,
+    where `content_base_url` is `/r/{session_token}/` (published version) or
+    `/rd/{session_token}/` (unpublished draft), with **no delivery cookie** and
+    **no form-POST handoff**.
+  - `Renew` (`POST .../render-sessions/{session_id}/renew`) returns `200`
+    extending `expires_at` on the existing `session_id` without minting or
+    returning a new `session_token`.
+  - *Lost-initial-`201`-response recovery (hash-only capability token
+    invariant):* Durable operation receipts and same-key `Open` replays store
+    and return only non-secret session metadata (`session_id`, `state`,
+    `expires_at`; only the token hash is stored server-side and raw
+    `session_token` is **never** persisted or re-emitted on replay). When a
+    client loses the initial `201` response and discovers an existing
+    `session_id` via `GET /api/v1/operations/{id}`, same-key replay, or
+    `409 OPERATION_RECONCILIATION_REQUIRED`, it has no raw `session_token` and
+    MUST retire that unreachable `session_id` via Close
+    (`POST /api/v1/versions/{id}/render-sessions/{session_id}/close` for
+    versions; `DELETE /api/v1/drafts/{id}/render-sessions/{session_id}` for
+    drafts), discard the retired `Idempotency-Key` only after confirmed Close or
+    confirmed session unavailability (`404`/`410`), and open a fresh render
+    session with a new `Idempotency-Key`.
+- **Single-port content headers and top-level deflection:** Every `/r/` and `/rd/`
+  response (HTML, SVG, XHTML, XML, and all executable formats) sends
+  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' <registered-gul-origins>`
+  (adding frozen local Companion `http://127.0.0.1:9271` **exclusively** for local
+  Companion-bound render sessions, never remote or non-Companion sessions),
+  `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, and scoped read-only
+  `Access-Control-Allow-Origin: *`. Direct top-level browser navigations to `/r/`
+  or `/rd/` are deflected safely (non-executable response or credential-free
+  logical Reader route redirect) so capability paths never execute as interactive
+  top-level management-origin documents. Management API routes (`/api/v1/*`) keep
+  closed CORS and reject `Origin: null`.
+- **Four-environment policy boundary:** The
+  [four-environment policy matrix](authentication.md#four-environment-policy-matrix-haeryong-gul-and-frozen-companion)
+  governs `Haeryong local`, `Haeryong Tailscale`, `Gul local`, `Gul remote`, and
+  frozen local-only `Companion`. `tests/contracts/operation-manifest.json` and
+  `tests/contracts/response-sensitivity.json` preserve [EPIC-014](../epics/EPIC-014.md)
+  Gul's remote permission ceiling (published render sessions `remote: true`; draft
+  render sessions, draft publish, and config plan/commit `remote: false`) and
+  remote error projection ceiling (`remote_error_fields: ["code","class","retryable"]`).
+- **Outermost middleware `request_id` allocation:** The outermost HTTP middleware
+  allocates one server-generated `request_id` **before** `Host`, `Origin`, TLS, or
+  authentication guards and sets `Haeryong-Request-Id` on every response.
+  - For **newly generated rejections** (including earliest `Host`/`Origin`
+    `403 ORIGIN_REJECTED` rejections and all downstream
+    `401`/`403`/`404`/`409`/`410`/`503` responses), the same outermost
+    `request_id` appears identically in `Haeryong-Request-Id`, the JSON error
+    envelope `request_id`, and the scrubbed host rejection log entry (exact 1:1
+    correlation between UI diagnostics and host logs).
+  - For **idempotent replayed stored-error responses**, the replayed JSON error
+    body preserves its original stored `request_id` verbatim (per idempotent
+    receipt replay semantics), while the current `Haeryong-Request-Id` response
+    header and current scrubbed host rejection log record the current request's
+    outermost `request_id` (optionally alongside a non-sensitive
+    `replayed_request_id` field); UI diagnostics display the observed response
+    `request_id` honestly without overwriting or fabricating.
+- **Scrubbed non-sensitive host rejection log format:** Foreground and macOS
+  LaunchAgent logs emit one structured non-sensitive rejection record per HTTP
+  rejection (`401`, `403`, `404`, `409`, `410`, `503`) containing strictly:
+  `timestamp` (UTC RFC 3339), `status`, `error_code`, `reason_code`, `request_id`,
+  `method`, `route_pattern` (parameterized route template, never a raw path with
+  capability secrets or query strings), and `ingress` (`local` | `remote` |
+  `cockpit`). Logs MUST NOT contain bearer tokens, cookies, capability path
+  tokens, `Authorization` headers, raw `Host`, raw URL path/query, or freeform
+  sensitive strings.
+- **Field-level `400 INVALID_REQUEST` `error.details`:** Validation rejections on
+  configuration plans and request bodies populate `error.details` with exact JSON
+  Pointer `field` (e.g., `/network/listener/port`, `/network/external_base_url`,
+  `/network/allowed_origins`) and concrete non-sensitive `reason` identifying the
+  invalid/conflicting/reserved port or malformed Tailscale origin, subject to Gul's
+  remote projection ceiling on the cockpit remote surface.

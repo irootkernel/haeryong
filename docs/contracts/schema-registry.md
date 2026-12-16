@@ -414,7 +414,7 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f`.
+`sha256:aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
@@ -447,7 +447,7 @@ These additive selections make previously provisional production read shapes con
 | Document | document_id, project_id, title, lifecycle, nullable latest_version_id, revision, updated_at, versions_url, etag |
 | Version | version_id, document_id, sequence, nullable base_version_id, title_snapshot, nullable default_page, viewer_profile, source_basis, payload_sha256, manifest_sha256, nullable supplied_metadata_sha256, manifest_url, nullable supplied_metadata_url, files_url, render_bootstrap_url, etag |
 | File entry | path, kind, decimal byte_size, preview, file_url, etag; regular files add bytes_sha256/media_type, links add link_target, directories add files_url |
-| Render bootstrap | version_id, viewer_profile, nullable default_page/selected_page/requested_page/navigation_path/selected_file_url, files_url, delivery (authenticated_attachment, loopback_renderer_origin or private_renderer_origin), renderer_available, render_sessions_url, renderer_construction, optional nullable renderer_unavailable_reason (renderer_remote_ingress for unsupported remote ingress); machine shape in the selected contract schema |
+| Render bootstrap | version_id, viewer_profile, nullable default_page/selected_page/requested_page/navigation_path/selected_file_url, files_url, delivery (authenticated_attachment, loopback_renderer_origin, private_renderer_origin or single_port_opaque_sandbox), renderer_available, render_sessions_url, renderer_construction, optional nullable renderer_unavailable_reason (renderer_remote_ingress for unsupported remote ingress); machine shape in the selected contract schema |
 | Configuration | config_revision, etag, configuration (the selected effective config shape) |
 | Status staging | decimal staging_bytes, nonnegative pending_upload_count, pending_uploads_url |
 
@@ -1771,3 +1771,44 @@ matches one correlation ref exactly. Documents use the latest version visible
 to the caller under current permission and lifecycle, including Review and
 Revisit results. The filter applies before the page limit and binds the cursor.
 Jobs apply the filter after projection for the current caller.
+
+## Single-port opaque-sandbox contract additions (TASK-017-01)
+
+Under the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
+runtime `schema_version: "1.0"`, API `/api/v1`, `envelope: "haeryong.v1"`, and
+SQLite schema revision `31` remain unchanged while adding the following machine
+and wire contract registrations:
+
+- **`render_bootstrap.delivery` enum addition:** Adds
+  `"single_port_opaque_sandbox"` alongside `"authenticated_attachment"`,
+  `"loopback_renderer_origin"`, and `"private_renderer_origin"` in both schema
+  files (each pinned by its own exact byte size and SHA-256):
+  - `tests/contracts/schema.json`: `288236` bytes,
+    `sha256:aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af`
+  - `internal/application/configuration/schema.json`: `181530` bytes,
+    `sha256:0e1c14e1f6347b3567ef3a84ce978db649efacae5912756d2fe9354c71044975`
+- **Preserved Gul cockpit ceilings and defaults parity:**
+  `tests/contracts/operation-manifest.json`
+  (`sha256:cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c`) and
+  `tests/contracts/response-sensitivity.json`
+  (`sha256:6d0a1bb716a40152ec3dca816e91cd6260c1a971b7ecfd624b170b82ee1e0a6c`)
+  remain byte-identical, preserving Gul's remote permission ceiling (published
+  render sessions `remote: true`; draft render sessions, draft publish, and
+  config plan/commit `remote: false`) and remote error projection ceiling
+  (`remote_error_fields: ["code", "class", "retryable"]`).
+  `tests/contracts/config-default.json` and
+  `internal/application/storage/defaults.json` remain byte-identical with
+  `ai.enabled: false`.
+- **Field-level validation error details (`400 INVALID_REQUEST`):** Configuration
+  and request validation rejections carry `error.details.field` (RFC 6901 JSON
+  Pointer, e.g., `/network/listener/port`, `/network/external_base_url`,
+  `/network/allowed_origins`, `/network/renderer_pool`) and non-sensitive
+  `error.details.reason`, including permanent reservation refusals for frozen
+  Companion port `9271`, frozen legacy renderer ports `9272..9273`, and prior
+  `origin-state/ledger.json` entries.
+- **Diagnostic enums (`doctor` and host rejection logs):**
+  - `doctor` verification state enum: `configured`, `bound`, `local_delivery`,
+    `remote_verified`, `not_tested`.
+  - Scrubbed host HTTP rejection log `ingress` enum: `local`, `remote`, `cockpit`
+    (paired with `timestamp`, `status`, `error_code`, `reason_code`, `request_id`,
+    `method`, and parameterized `route_pattern`; zero raw secrets/tokens/Host/query).

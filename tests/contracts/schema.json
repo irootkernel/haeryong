@@ -3944,7 +3944,8 @@
           "enum": [
             "authenticated_attachment",
             "loopback_renderer_origin",
-            "private_renderer_origin"
+            "private_renderer_origin",
+            "single_port_opaque_sandbox"
           ]
         },
         "renderer_available": {

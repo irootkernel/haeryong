@@ -512,3 +512,59 @@ retain the existing authority and receipt paths. Conflicts with configured and
 effective management endpoints (including a CLI port override), the Companion,
 the renderer pool, mappings and permanent ledger ownership are checked against
 the candidate configuration.
+
+## Single-port configurable listener, Tailscale ON/OFF, and legacy origin reservation (TASK-017-01)
+
+Under the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
+schema-v1 effective configuration supports configurable single-port local +
+Tailscale delivery while preserving backward compatibility with legacy profiles
+and permanently protecting historical renderer origins:
+
+- **Single configurable listening port:** `network.listener.port` remains
+  configurable across non-privileged TCP ports `1024..65535` (default `9270`,
+  `9000..9999` preferred) and serves local (`http://127.0.0.1:<port>`) and
+  Tailscale HTTPS (`https://<host>.ts.net:<port>`) traffic for management UI/API,
+  published `/r/` rendering, and unpublished `/rd/` draft preview.
+- **Tailscale ON/OFF, origin validation/normalization, port alignment, and
+  automatic `allowed_origins` reconciliation:** Toggling `network.remote_enabled`
+  (with validated HTTPS `network.external_base_url`) or updating
+  `network.listener.port` automatically reconciles `network.allowed_origins` to
+  `[http://127.0.0.1:<port>]` when `remote_enabled` is `false` or
+  `[http://127.0.0.1:<port>, <normalized_external_base_url>]` when
+  `remote_enabled` is `true` **before** impact preview (`POST /api/v1/configuration/plans`)
+  and revalidates the reconciled set at commit (`POST /api/v1/configuration/plans/{id}/commit`).
+  Owners no longer need manual duplicate `allowed_origins` edits; explicit foreign
+  or wildcard origins remain rejected. `external_base_url` validation strictly
+  rejects whitespace, control characters, and non-LDH hostname characters (e.g.,
+  `https://mac bad.tailnet.ts.net:9443`), and normalizes valid origins (lowercase
+  host, canonical port form). For new or modified single-port Tailscale
+  configurations (`remote_enabled: true`), the `external_base_url` port MUST
+  match `network.listener.port`; legacy `:443` + `:9270` profiles and profiles
+  carrying legacy `network.renderer_mappings` remain explicitly admitted for
+  safe opening and migration.
+- **Legacy profile acceptance:** Existing profiles carrying legacy
+  `network.renderer_mappings`, `network.renderer_pool`, external `:443` + `:9270`
+  origins, stale mappings, open uncommitted plans, or restored profiles remain
+  valid and open without startup failure or data loss. New single-port deliveries
+  require neither `renderer_mappings` nor `renderer_pool` port bindings.
+- **Permanent reservation of frozen Companion and historical renderer
+  origins/ports:** Frozen local Companion port `9271` (`http://127.0.0.1:9271`,
+  ensuring `'self'` never collides with the local-Companion-only
+  `frame-ancestors` origin), frozen legacy fixture ports `9272..9273`, and all
+  loopback/HTTPS origins previously recorded in `origin-state/ledger.json` are
+  permanently reserved and prohibited from reuse as `network.listener.port`,
+  `--port` overrides, `network.external_base_url` (`9272..9273` and ledger
+  HTTPS origins), LaunchAgent overrides, configuration plans/commits (rechecked
+  against current ledger at commit time), or restored profiles so no management
+  endpoint inherits legacy authored browser storage, Service Workers, or
+  Companion framing privileges. If `origin-state/ledger.json` is missing when
+  historical reservations are expected or fails integrity/profile matching,
+  startup and plan validation fail closed against unsafe reuse and guide the
+  owner to recover the ledger or select an unreserved alternate non-privileged
+  port.
+- **Field-level `config plan` validation errors:** Invalid, conflicting, or
+  permanently reserved ports and malformed Tailscale `external_base_url` endpoints
+  fail with `400 INVALID_REQUEST` carrying exact JSON Pointer `error.details.field`
+  (e.g., `/network/listener/port`, `/network/external_base_url`,
+  `/network/renderer_pool`, `/network/allowed_origins`) and concrete non-sensitive
+  `error.details.reason` consistently across HTTP and CLI.

@@ -287,3 +287,125 @@ does not authorize renderer content. Handoff, retrieval and stream guards
 recheck the current registered origin, scope and template together with
 version lifecycle and authority. External requests do not extend the lease.
 Each write is bounded by the earlier of five seconds and the lease deadline.
+
+## Single-port response-enforced opaque-sandbox delivery (TASK-017-01)
+
+Under [ADR-006](../adr/ADR-006.md#single-port-response-enforced-opaque-sandbox-amendment-2026-12-16)
+and the [2026-12-16 owner execution direction](../decisions.md#owner-execution-direction-2026-12-16-epic-017-pre-freeze-probe-ratification-w1n1-and-local-verified-execution-scope),
+`render_bootstrap.delivery` adds `single_port_opaque_sandbox`. Published versions
+render at `/r/{session_token}/...` and unpublished drafts render at
+`/rd/{session_token}/...` on the single configured port without per-version
+`renderer_mappings` or `renderer_pool` bindings.
+
+### Dual sandbox enforcement, top-level deflection, and D-08/W1 trade-offs
+
+- **Dual enforcement:** Every rendered iframe sets
+  `<iframe sandbox="allow-scripts allow-forms allow-popups">` (explicitly omitting
+  `allow-same-origin` and `allow-popups-to-escape-sandbox`), and every `/r/` and
+  `/rd/` HTTP response (across HTML, SVG, XHTML, XML, and all executable formats)
+  emits:
+  `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' <registered-gul-origins>`
+  (adding frozen local Companion `http://127.0.0.1:9271` **exclusively** for local
+  Companion-bound render sessions, never remote or non-Companion sessions; port
+  `9271` is permanently forbidden as `network.listener.port` or `--port` so
+  `'self'` never collides with the Companion origin),
+  `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, and scoped read-only
+  `Access-Control-Allow-Origin: *` for opaque-origin relative ES module and `fetch`
+  subresources.
+- **Single-port `Open` (`201`) and `Renew` (`200`) wire responses:** `Open`
+  returns `201` with `{session_id, delivery: "single_port_opaque_sandbox", content_base_url, entry_url, expires_at, renew_url, close_url}`
+  (where `content_base_url` is `/r/{session_token}/` or `/rd/{session_token}/`;
+  no delivery cookie, no form-POST handoff). `Renew` returns `200` extending
+  `expires_at` on the existing `session_id` without minting or returning a new
+  `session_token`. Durable operation receipts and same-key `Open` replays store
+  and return only non-secret session metadata (`session_id`, `state`,
+  `expires_at`) and never re-emit raw `session_token`.
+- **Top-level deflection:** Direct top-level browser navigation to `/r/` or `/rd/`
+  is deflected safely (non-executable response or credential-free logical Reader
+  route redirect) and never executes authored bytes as an interactive top-level
+  management-origin document.
+- **Accepted D-08 trade-offs (W1):** Authored result directories use relative `./`
+  URLs (matching `use-haeryong`) rather than root-relative `/assets/...`, in-iframe
+  `localStorage`/`IndexedDB` is unavailable, and direct-URL
+  `new Worker('./...')` plus Module Workers are unsupported under opaque `null`
+  origin (ratified W1; Classic `Blob` Worker via `fetch` + `URL.createObjectURL` +
+  `importScripts(absUrl)` remains supported).
+
+### `ViewerChannel` null-origin security
+
+- **Separated outbound target vs. inbound verification:** Because the sandboxed
+  opaque frame executes at origin `"null"`, the trusted parent transfers the
+  `MessageChannel` port to `iframe.contentWindow` using an explicit initial
+  outbound handshake target while enforcing strict inbound verification of **both**
+  `event.origin === "null"` **and** `event.source === iframe.contentWindow`.
+- **Multi-factor channel binding:** Every channel binds the registered parent
+  origin, active `render_session_id`, exact canonical logical `page_path` (plus
+  version/draft identity), one-time cryptographic handshake token/nonce, and
+  monotonic document/channel generation.
+- **Immediate invalidation and rejection:** Navigation, reload, session close,
+  revocation, or unmount immediately invalidates the prior channel and generation.
+  Late bootstrap handshakes, stale-generation messages, and messages originating
+  from nested/sub-frames (`event.source !== iframe.contentWindow`) are dropped and
+  never mutate host state.
+- **Management API closure:** `/api/v1/*` rejects `Origin: null` unconditionally;
+  opaque frames hold zero access to owner bearers, cookies, `parent.document`, or
+  management routes.
+
+### `/__haeryong/loader.js`, logical-path separation, N1 nested hydration, and new-tab opening
+
+- **Loader serving and derivative injection:** `/__haeryong/loader.js` is served
+  on the single port (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
+  `Access-Control-Allow-Origin: *`) and injected into streamed HTML derivatives
+  (`derivative.go`) without mutating stored immutable version/draft bytes.
+- **Strict physical-vs-logical `page_path` separation:** Physical capability URLs
+  (`/r/{session_token}/{encoded_path}` and `/rd/{session_token}/{encoded_path}`)
+  are strictly separated from logical result-directory `page_path`, preserving
+  UTF-8 characters, spaces, percent-encoding, query strings, fragments, `<base>`,
+  and nested relative paths. Capability tokens are stripped from Copy link,
+  new-window links, browser history, reading positions, page positions, saved
+  context, and diagnostics/logs.
+- **N1 nested relative `<iframe src="./...">` hydration:** To keep strict HTTP
+  `frame-ancestors` on 100% of `/r/` and `/rd/` responses while supporting nested
+  same-document embeds (such as `stack-diagram` `<iframe src="./diagrams/...">`),
+  `derivative.go` / `/__haeryong/loader.js` transparently hydrate same-document
+  relative nested iframes via `fetch` + `<base href="...">` + `srcdoc`, preserving
+  opaque `null` origin isolation and relative ES module/`fetch` execution inside
+  the nested frame.
+- **Trusted-parent-initiated new-tab logical Reader opening:** In-result new-tab
+  activations (`target="_blank"`, `Ctrl/Cmd+Click`, middle-click) targeting a
+  logical page inside the result directory emit a validated `ViewerChannel` intent
+  carrying only logical `(page_path, page_query, page_fragment)` (zero capability
+  token). The **trusted parent shell** constructs and opens the credential-free
+  logical Reader URL in a new unsandboxed tab with normal owner authentication,
+  eliminating iframe-side `window.open()` for Reader tabs while keeping
+  `allow-popups-to-escape-sandbox` omitted.
+
+### Five-case `RenderSessionLease` `Idempotency-Key` contract
+
+1. **Confirmed server Open non-acceptance** (server returns a definitive JSON error
+   such as `400`, `401`, `403`, `404`, `410`, `412`, or `503` without establishing
+   a session): discard the stored Open `Idempotency-Key` immediately so the next
+   attempt allocates a fresh key without causing `409 OPERATION_CONFLICT`.
+2. **Uncertain transport outcome** (network disconnect, timeout, lost initial
+   `201` response, or non-JSON proxy error): retain the stored `Idempotency-Key`
+   and query `GET /api/v1/operations/{operation_id}` (or same-key replay) to
+   determine whether `Open` succeeded. Because server receipts store only a
+   token hash and never re-emit raw `session_token`, if an existing `session_id`
+   is discovered without the raw token, retire that unreachable `session_id` via
+   Close (`POST /api/v1/versions/{id}/render-sessions/{session_id}/close` or
+   `DELETE /api/v1/drafts/{id}/render-sessions/{session_id}`), discard the
+   retired key only after confirmed Close or confirmed unavailability
+   (`404`/`410`), and open a fresh session with a new `Idempotency-Key`.
+3. **`409 OPERATION_RECONCILIATION_REQUIRED`:** retain the `Idempotency-Key` and
+   query `GET /api/v1/operations/{operation_id}` for the existing operation; if
+   an unreachable `session_id` is present without a raw `session_token`, apply
+   the same Close-then-discard-then-fresh-Open recovery from case 2 rather than
+   blind-discarding or duplicate-opening.
+4. **Open succeeded, initial Renew failed:** execute existing Close retirement
+   (`POST .../close` or `DELETE .../render-sessions/{session_id}`) so the newly
+   opened server lease is retired cleanly.
+5. **No capability-token reactivation:** expired, closed, or revoked capability
+   tokens are never reactivated across daemon restart, session/authority loss,
+   Trash/Restore, or application-managed restore; recovery always performs a fresh
+   authorized Open.

@@ -775,3 +775,64 @@ entry in JSON mode. Uploads, seals, saved context prep and the internal authorin
 singular exact-match list filter `?context_ref=`. These list flags take one ref.
 The singular body field `context_ref` remains the existing immutable saved
 context handle. The plural `context_refs` body field holds correlation refs.
+
+## Configurable single-port Tailscale lifecycle, 5-state doctor, and pre-auth usage guards (TASK-017-01)
+
+Under the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
+the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
+5-state endpoint diagnostics, and local pre-auth usage validation:
+
+- **Configurable port, Tailscale ON/OFF, and field-level `config plan` errors:**
+  `haeryong config plan` / `config apply` manage `network.listener.port`,
+  `network.remote_enabled`, and `network.external_base_url` with automatic
+  `network.allowed_origins` reconciliation before preview and commit revalidation.
+  Validation failures on invalid, conflicting, or permanently reserved ports
+  (`9271` frozen Companion, `9272..9273` legacy renderer origins, or
+  `origin-state/ledger.json` entries) and malformed Tailscale origins report
+  structured JSON Pointer `field` and concrete `reason` in both text and
+  `--json` CLI output (exit `2`).
+- **macOS LaunchAgent fixed `--port` migration, precedence, occupied-port recovery,
+  mandatory re-auth, and rollback:**
+  - *Precedence:* explicit foreground `haeryong daemon run --port` > LaunchAgent
+    install-time `--port` override (when present in the plist) > persisted
+    `network.listener.port`.
+  - *Migration:* when switching from a legacy LaunchAgent plist that pinned
+    `--port` to configurable persisted port management, stop the verified managed
+    service, uninstall and reinstall without pinned `--port` (or with the newly
+    selected unreserved port), and restart. Never silently fall back to a random
+    port if the target port is occupied; report the occupied-port collision and
+    guide selecting an alternate unreserved port.
+  - *Mandatory re-authentication on origin change:* changing the active port or
+    Tailscale origin changes the browser and CLI origin; bound `--credential`
+    files and browser `localStorage` never carry bearers across origins, requiring
+    explicit re-authentication/pairing on the new origin.
+  - *Rollback:* restore the previous `network.listener.port` (or reinstall the
+    prior LaunchAgent selection) and re-point `tailscale serve` to the restored
+    loopback upstream without disturbing unrelated Serve routes.
+- **Persistent `tailscale serve --bg` vs. foreground guidance:** CLI diagnostics
+  and setup guidance explicitly instruct operators to configure persistent
+  `tailscale serve --bg --https=<port> http://127.0.0.1:<port>` (surviving shell
+  exit) rather than foreground `tailscale serve` (which stops when the terminal
+  closes), while never auto-mutating `tailscale serve` during `config apply`,
+  preserving unrelated Serve entries, and prohibiting Tailscale Funnel/public
+  exposure.
+- **Five-state `haeryong doctor --json`:** `doctor --json` reports five distinct
+  verification states instead of static syntax alone:
+  1. `configured` — effective persisted/override configuration is valid and
+     unreserved.
+  2. `bound` — the target local daemon listener is actively bound on the expected
+     loopback port.
+  3. `local_delivery` — local single-port delivery (`/health/live`, authenticated
+     API, and single-port renderer readiness) is confirmed on the loopback port.
+  4. `remote_verified` — when `remote_enabled: true`, the active `tailscale serve`
+     mapping and upstream port match the configured single port (catching
+     `remote_enabled: false` + stale Serve route, `remote_enabled: true` + missing
+     Serve route, and mismatched upstream port).
+  5. `not_tested` — a check was intentionally not executed (e.g., remote check
+     when `remote_enabled: false` with no Serve probe requested, or offline check
+     without live Tailnet reachability).
+- **Local exit-code-2 guard on bare/invalid `haeryong auth sessions`:** Invoking
+  bare `haeryong auth sessions` or an unrecognized subcommand fails locally
+  **before** credential lookup, authentication, or network I/O with exit code `2`
+  and actionable usage guidance (`use auth sessions list|revoke`) rather than
+  falling through to `503 FEATURE_NOT_READY`.

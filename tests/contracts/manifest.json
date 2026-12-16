@@ -61,8 +61,8 @@
     },
     {
       "path": "tests/contracts/contract.py",
-      "bytes": 54232,
-      "sha256": "19a0dec5d245a8ae42e83a91bde61593227c0e786e169e9bd39cebd39ba66099"
+      "bytes": 62815,
+      "sha256": "5fdbbf1c93411809cc3266f3643c9f64c52b51eab33b6c7fbb0a0f31679cc584"
     },
     {
       "path": "tests/contracts/operation-manifest.json",
@@ -81,8 +81,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 288194,
-      "sha256": "d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f"
+      "bytes": 288236,
+      "sha256": "aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",
@@ -106,8 +106,8 @@
     },
     {
       "path": "tests/contracts/test_contracts.py",
-      "bytes": 75414,
-      "sha256": "c6a98ce77110be3224935432f1894585ac55a7ab9afc4021456c6758f9a1f5e4"
+      "bytes": 93053,
+      "sha256": "67f61141b113f59c63eb99014f2a1743564b4dff00024da8424b994421d8b55b"
     },
     {
       "path": "tests/contracts/test_copy_contracts.py",
