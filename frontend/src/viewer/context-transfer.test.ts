@@ -211,3 +211,130 @@ test("a real page-channel binding is narrowed to the closed context target befor
   assert.equal(receipt.type, "context.transfer.ready");
   assert.deepEqual(server.freshProofs[0]!.binding, binding);
 });
+
+test("EPIC-017 cross-task #1: ContextTransferHost rejects raw, percent-encoded, and chunk-boundary-split capability tokens before uploading", async () => {
+  const activeToken = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+  const server = new Server();
+  const host = new ContextTransferHost(server, journal(), authority, binding, () => {}, async () => {}, async () => {}, activeToken);
+
+  // 1. Raw capability URL in single chunk -> rejected before putUploadEntry.
+  const id1 = crypto.randomUUID();
+  await begin(host, id1);
+  const rawBytes = new TextEncoder().encode(JSON.stringify({ href: `http://127.0.0.1:9270/r/${activeToken}/index.html` }));
+  await assert.rejects(
+    host.handle("context.transfer.chunk", { transfer_id: id1, offset: 0, bytes: rawBytes.buffer, bytes_sha256: sum(rawBytes) }),
+    /CONTEXT_CAPABILITY_TOKEN_FORBIDDEN/,
+  );
+  assert.equal(server.ranges.length, 0);
+
+  // 2. Double percent-encoded capability path -> rejected before putUploadEntry.
+  const id2 = crypto.randomUUID();
+  await begin(host, id2);
+  const encBytes = new TextEncoder().encode(JSON.stringify({ q: encodeURIComponent(encodeURIComponent(`/rd/${activeToken}/p.html`)) }));
+  await assert.rejects(
+    host.handle("context.transfer.chunk", { transfer_id: id2, offset: 0, bytes: encBytes.buffer, bytes_sha256: sum(encBytes) }),
+    /CONTEXT_CAPABILITY_TOKEN_FORBIDDEN/,
+  );
+  assert.equal(server.ranges.length, 0);
+
+  // 3. Token split across two consecutive chunks -> rejected on chunk 2 via sliding overlap window.
+  const id3 = crypto.randomUUID();
+  await begin(host, id3);
+  const part1 = new TextEncoder().encode(`{"url":"/r/${activeToken.slice(0, 20)}`);
+  const part2 = new TextEncoder().encode(`${activeToken.slice(20)}/index.html"}`);
+  await host.handle("context.transfer.chunk", { transfer_id: id3, offset: 0, bytes: part1.buffer, bytes_sha256: sum(part1) });
+  await assert.rejects(
+    host.handle("context.transfer.chunk", { transfer_id: id3, offset: part1.byteLength, bytes: part2.buffer, bytes_sha256: sum(part2) }),
+    /CONTEXT_CAPABILITY_TOKEN_FORBIDDEN/,
+  );
+
+  // 4. Token split across ACK-loss resume onto a brand-new ContextTransferHost instance -> still rejected!
+  const store4 = journal();
+  const server4 = new Server();
+  const origPut = server4.putUploadEntry.bind(server4);
+  let droppedOnce = false;
+  server4.putUploadEntry = async (uploadId, chunk) => {
+    const res = await origPut(uploadId, chunk);
+    if (!droppedOnce) {
+      droppedOnce = true;
+      throw new Error("simulated lost ACK after server commit");
+    }
+    return res;
+  };
+  const host4a = new ContextTransferHost(server4, store4, authority, binding, () => {}, async () => {}, async () => {}, activeToken);
+  const id4 = crypto.randomUUID();
+  await begin(host4a, id4);
+  await assert.rejects(
+    host4a.handle("context.transfer.chunk", { transfer_id: id4, offset: 0, bytes: part1.buffer, bytes_sha256: sum(part1) }),
+    /simulated lost ACK/,
+  );
+  // Resume on a brand-new host instance; server reports offset === part1.byteLength.
+  const host4b = new ContextTransferHost(server4, store4, authority, binding, () => {}, async () => {}, async () => {}, activeToken);
+  const resumed = await begin(host4b, id4);
+  assert.equal(resumed.payload.next_offset, part1.byteLength);
+  await assert.rejects(
+    host4b.handle("context.transfer.chunk", { transfer_id: id4, offset: part1.byteLength, bytes: part2.buffer, bytes_sha256: sum(part2) }),
+    /CONTEXT_CAPABILITY_TOKEN_FORBIDDEN/,
+  );
+
+  // 5a. 4x fully hex-percent-encoded capability path (>512 chars, zero plaintext token) split across 2 chunks -> rejected on chunk 2.
+  const encodeAllHex = (value: string): string =>
+    Array.from(value, (ch) => "%" + ch.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+  let fourLayer = encodeAllHex(`/r/${activeToken}/`);
+  for (let i = 0; i < 3; i++) fourLayer = encodeURIComponent(fourLayer);
+  assert.ok(fourLayer.length > 512, `expected >512 chars, got ${fourLayer.length}`);
+  assert.equal(fourLayer.toLowerCase().includes(activeToken), false, "token must not remain plaintext");
+  const server5a = new Server();
+  server5a.createContextUpload = async () => ({ upload_id: "upload-5a", checkpoint: checkpoint() });
+  const origPut5a = server5a.putUploadEntry.bind(server5a);
+  server5a.putUploadEntry = async (_u, c) => origPut5a("upload", c);
+  const host5a = new ContextTransferHost(server5a, journal(), authority, binding, () => {}, async () => {}, async () => {}, activeToken);
+  const id5a = crypto.randomUUID();
+  await begin(host5a, id5a);
+  const splitAt = Math.floor(fourLayer.length / 2);
+  const encPart1 = new TextEncoder().encode(fourLayer.slice(0, splitAt));
+  const encPart2 = new TextEncoder().encode(fourLayer.slice(splitAt));
+  await host5a.handle("context.transfer.chunk", { transfer_id: id5a, offset: 0, bytes: encPart1.buffer, bytes_sha256: sum(encPart1) });
+  await assert.rejects(
+    host5a.handle("context.transfer.chunk", { transfer_id: id5a, offset: encPart1.byteLength, bytes: encPart2.buffer, bytes_sha256: sum(encPart2) }),
+    /CONTEXT_CAPABILITY_TOKEN_FORBIDDEN/,
+  );
+
+  // 5b. 6x nested percent-encoding (%2525 | 2525252f) split across 2 chunks -> rejected fail-closed by EXCESSIVE_NESTED_ESCAPE_RE.
+  const server5b = new Server();
+  server5b.createContextUpload = async () => ({ upload_id: "upload-5b", checkpoint: checkpoint() });
+  const origPut5b = server5b.putUploadEntry.bind(server5b);
+  server5b.putUploadEntry = async (_u, c) => origPut5b("upload", c);
+  const host5b = new ContextTransferHost(server5b, journal(), authority, binding, () => {}, async () => {}, async () => {}, activeToken);
+  const id5b = crypto.randomUUID();
+  await begin(host5b, id5b);
+  const nestPart1 = new TextEncoder().encode('{"x":"%2525');
+  const nestPart2 = new TextEncoder().encode('2525252f"}');
+  await host5b.handle("context.transfer.chunk", { transfer_id: id5b, offset: 0, bytes: nestPart1.buffer, bytes_sha256: sum(nestPart1) });
+  await assert.rejects(
+    host5b.handle("context.transfer.chunk", { transfer_id: id5b, offset: nestPart1.byteLength, bytes: nestPart2.buffer, bytes_sha256: sum(nestPart2) }),
+    /CONTEXT_CAPABILITY_TOKEN_FORBIDDEN/,
+  );
+
+  // 6. Resume at offset > 0 when in-memory overlap tail cache is unavailable (e.g. reload/eviction) -> fail-closed!
+  const store6 = journal();
+  const server6 = new Server();
+  const coldUploadId = "upload-cold-cache-miss";
+  const prefixBytes = new TextEncoder().encode(`{"url":"/r/${activeToken.slice(0, 20)}`);
+  server6.createContextUpload = async () => ({ upload_id: coldUploadId, checkpoint: checkpoint() });
+  server6.ranges = [{ path: "_input", offset: "0", byte_size: String(prefixBytes.byteLength), bytes_sha256: sum(prefixBytes) }];
+  let coldPutCalls = 0;
+  server6.putUploadEntry = async () => {
+    coldPutCalls++;
+    return { accepted_offset: String(prefixBytes.byteLength), checkpoint: checkpoint() };
+  };
+  const host6 = new ContextTransferHost(server6, store6, authority, binding, () => {}, async () => {}, async () => {}, activeToken);
+  const id6 = crypto.randomUUID();
+  const coldAck = await begin(host6, id6);
+  assert.equal(coldAck.payload.next_offset, prefixBytes.byteLength);
+  await assert.rejects(
+    host6.handle("context.transfer.chunk", { transfer_id: id6, offset: prefixBytes.byteLength, bytes: part2.buffer, bytes_sha256: sum(part2) }),
+    /CONTEXT_SCAN_OVERLAP_UNAVAILABLE/,
+  );
+  assert.equal(coldPutCalls, 0);
+});

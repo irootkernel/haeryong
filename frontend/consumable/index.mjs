@@ -13000,7 +13000,45 @@ function Jn(e) {
 var Yn = (e) => {
 	if (!Un(e)) throw new qn("CONTEXT_OUTCOME_UNKNOWN", !0);
 	return e;
-}, Xn = class {
+}, Xn = /(?:^|[/?&#=\s"'])\/?rd?\/[0-9a-f]{32,}(?:[/?&#=\s"']|$)/i, Zn = /%(?:25){4,}/i, Qn = 64, $n = 256, er = /* @__PURE__ */ new Map();
+function tr(e, t, n) {
+	let r = `${e}:${t}`;
+	if (er.size >= $n && !er.has(r)) {
+		let e = er.keys().next().value;
+		e !== void 0 && er.delete(e);
+	}
+	er.set(r, n.slice(-8192));
+}
+function nr(e) {
+	if (!e) return;
+	let t = `${e}:`;
+	for (let e of Array.from(er.keys())) e.startsWith(t) && er.delete(e);
+}
+function rr(e, t) {
+	if (!e) return !1;
+	if (Zn.test(e)) return !0;
+	let n = t ? t.toLowerCase() : "", r = e;
+	for (let e = 0; e < Qn; e++) {
+		if (n && r.toLowerCase().includes(n) || Xn.test(r)) return !0;
+		if (!r.includes("%")) return !1;
+		let e;
+		try {
+			e = decodeURIComponent(r);
+		} catch {
+			e = r.replace(/%[0-9a-f]{2}/gi, (e) => {
+				try {
+					return decodeURIComponent(e);
+				} catch {
+					return e;
+				}
+			});
+		}
+		if (e === r) return !1;
+		r = e;
+	}
+	return !0;
+}
+var ir = class {
 	#e;
 	#t;
 	#n;
@@ -13008,27 +13046,29 @@ var Yn = (e) => {
 	#i;
 	#a;
 	#o;
-	#s = /* @__PURE__ */ new Map();
-	#c = /* @__PURE__ */ new Map();
-	constructor(e, t, n, r, i, a, o = (e) => new Promise((t) => setTimeout(t, e))) {
+	#s;
+	#c = new TextDecoder();
+	#l = /* @__PURE__ */ new Map();
+	#u = /* @__PURE__ */ new Map();
+	constructor(e, t, n, r, i, a, o = (e) => new Promise((t) => setTimeout(t, e)), s = null) {
 		this.#e = e, this.#t = t, this.#n = { ...n }, this.#r = {
 			version_id: r.version_id,
 			page_path: r.page_path,
 			render_instance_id: r.render_instance_id
-		}, this.#i = i, this.#a = a, this.#o = o;
+		}, this.#i = i, this.#a = a, this.#o = o, this.#s = s;
 	}
 	handle(e, t) {
 		let n = t.transfer_id;
 		if (typeof n != "string" || !n) return Promise.reject(new qn("INVALID_CONTEXT_TRANSFER", !1));
-		let r = (this.#c.get(n) ?? Promise.resolve()).catch(() => void 0).then(() => (this.#i(), this.#d(e, t, n)));
-		return this.#c.set(n, r), r.finally(() => {
-			this.#c.get(n) === r && this.#c.delete(n);
+		let r = (this.#u.get(n) ?? Promise.resolve()).catch(() => void 0).then(() => (this.#i(), this.#p(e, t, n)));
+		return this.#u.set(n, r), r.finally(() => {
+			this.#u.get(n) === r && this.#u.delete(n);
 		}).catch(() => void 0), r;
 	}
-	#l(e) {
+	#d(e) {
 		this.#i(), this.#t.save(e);
 	}
-	#u(e) {
+	#f(e) {
 		return {
 			type: "context.transfer.ack",
 			payload: {
@@ -13038,8 +13078,8 @@ var Yn = (e) => {
 			}
 		};
 	}
-	async #d(e, t, n) {
-		let r = this.#s.get(n);
+	async #p(e, t, n) {
+		let r = this.#l.get(n);
 		if (e === "context.transfer.begin") {
 			if (t.media_type !== "application/json" && t.media_type !== "text/plain") throw new qn("INVALID_CONTEXT_MEDIA", !1);
 			if (r ??= this.#t.load(this.#n, this.#r, n) ?? void 0, r && r.media !== t.media_type) throw new qn("CONTEXT_INTENT_CHANGED", !1);
@@ -13058,14 +13098,14 @@ var Yn = (e) => {
 				completeCheckpoint: null,
 				receipt: null,
 				aborted: !1
-			}, this.#l(r)), this.#s.set(n, r), r.aborted) throw new qn("CONTEXT_TRANSFER_CLOSED", !1);
+			}, this.#d(r)), this.#l.set(n, r), r.aborted) throw new qn("CONTEXT_TRANSFER_CLOSED", !1);
 			if (!r.uploadId) {
-				this.#l(r);
+				this.#d(r);
 				let e = await this.#e.createContextUpload(r.binding, r.createKey);
 				if (this.#i(), !e || typeof e.upload_id != "string" || !e.upload_id) throw new qn("CONTEXT_CREATE_OUTCOME_UNKNOWN", !0);
-				r.uploadId = e.upload_id, this.#l(r);
+				r.uploadId = e.upload_id, this.#d(r);
 			}
-			if (r.digest) return this.#f(r);
+			if (r.digest) return this.#m(r);
 			let e = 0, i = -1, a;
 			do {
 				let t = await this.#e.uploadRanges(r.uploadId, "_input", a);
@@ -13078,7 +13118,7 @@ var Yn = (e) => {
 				}
 				a = t.next_cursor ?? void 0;
 			} while (a);
-			return r.offset = e, this.#l(r), this.#u(r);
+			return r.offset = e, this.#d(r), this.#f(r);
 		}
 		if (!r || !r.uploadId) throw new qn("CONTEXT_TRANSFER_INTERRUPTED", !0);
 		if (r.aborted) throw new qn("CONTEXT_TRANSFER_CLOSED", !1);
@@ -13086,8 +13126,16 @@ var Yn = (e) => {
 			if (!(t.bytes instanceof ArrayBuffer) || !Number.isSafeInteger(t.offset) || t.offset < 0 || t.offset > r.offset || typeof t.bytes_sha256 != "string") throw new qn("CONTEXT_CHUNK_SEQUENCE", !1);
 			let e = new Uint8Array(t.bytes);
 			if (!e.length || e.length > 65536 || Ln(Dt(e)) !== t.bytes_sha256) throw new qn("CONTEXT_CHUNK_DIGEST", !1);
-			this.#l(r);
-			let n = t.offset, i = await this.#e.putUploadEntry(r.uploadId, {
+			let n = t.offset, i = this.#c.decode(e), a = "";
+			if (n > 0) {
+				let e = er.get(`${r.uploadId}:${n}`);
+				if (e === void 0) throw new qn("CONTEXT_SCAN_OVERLAP_UNAVAILABLE", !1);
+				a = e;
+			}
+			let o = a + i;
+			if (rr(o, this.#s)) throw new qn("CONTEXT_CAPABILITY_TOKEN_FORBIDDEN", !1);
+			tr(r.uploadId, n + e.length, o), this.#d(r);
+			let s = await this.#e.putUploadEntry(r.uploadId, {
 				path: "_input",
 				kind: "file",
 				offset: n,
@@ -13095,15 +13143,15 @@ var Yn = (e) => {
 				chunkSha256: t.bytes_sha256,
 				final: !1
 			});
-			if (this.#i(), Number(i.accepted_offset) !== n + e.length) throw new qn("CONTEXT_ACK_MISMATCH", !1);
-			return r.offset = Math.max(r.offset, n + e.length), this.#l(r), this.#u(r);
+			if (this.#i(), Number(s.accepted_offset) !== n + e.length) throw new qn("CONTEXT_ACK_MISMATCH", !1);
+			return r.offset = Math.max(r.offset, n + e.length), this.#d(r), this.#f(r);
 		}
 		if (e === "context.transfer.end") {
-			if (typeof t.bytes_sha256 != "string" || !/^[a-f0-9]{64}$/.test(t.bytes_sha256)) throw new qn("CONTEXT_FINAL_DIGEST", !1);
+			if (nr(r.uploadId), typeof t.bytes_sha256 != "string" || !/^[a-f0-9]{64}$/.test(t.bytes_sha256)) throw new qn("CONTEXT_FINAL_DIGEST", !1);
 			if (r.digest && r.digest !== t.bytes_sha256) throw new qn("CONTEXT_INTENT_CHANGED", !1);
-			return r.digest = t.bytes_sha256, this.#l(r), this.#f(r);
+			return r.digest = t.bytes_sha256, this.#d(r), this.#m(r);
 		}
-		if (e === "context.transfer.abort") return r.aborted = !0, this.#l(r), {
+		if (e === "context.transfer.abort") return nr(r.uploadId), r.aborted = !0, this.#d(r), {
 			type: "context.transfer.ack",
 			payload: {
 				transfer_id: n,
@@ -13112,12 +13160,12 @@ var Yn = (e) => {
 		};
 		throw new qn("INVALID_CONTEXT_MESSAGE", !1);
 	}
-	async #f(e) {
+	async #m(e) {
 		if (!e.uploadId || !e.digest) throw new qn("CONTEXT_TRANSFER_INTERRUPTED", !0);
 		let t = await this.#e.uploadDetail(e.uploadId);
 		if (this.#i(), t.state === "open") {
 			if (!e.completeCheckpoint) {
-				this.#l(e);
+				this.#d(e);
 				let t = await this.#e.putUploadEntry(e.uploadId, {
 					path: "_input",
 					kind: "file",
@@ -13131,21 +13179,21 @@ var Yn = (e) => {
 					...t.checkpoint,
 					generation: t.checkpoint.generation + 1,
 					complete_input: !0
-				}, this.#l(e);
+				}, this.#d(e);
 			}
-			this.#l(e), await this.#e.completeUpload(e.uploadId, e.completeCheckpoint, e.sealKey), this.#i(), t = await this.#e.uploadDetail(e.uploadId), this.#i();
+			this.#d(e), await this.#e.completeUpload(e.uploadId, e.completeCheckpoint, e.sealKey), this.#i(), t = await this.#e.uploadDetail(e.uploadId), this.#i();
 		}
 		for (; t.state === "sealing";) {
 			if (t.error) throw new qn(t.error, !1);
 			await this.#o(200), this.#i(), t = await this.#e.uploadDetail(e.uploadId), this.#i();
 		}
 		if (t.state !== "sealed" || t.sealed_object_ref?.bytes_sha256 !== e.digest || Number(t.sealed_object_ref.byte_size) !== e.offset) throw new qn("CONTEXT_SEAL_MISMATCH", !1);
-		this.#l(e);
+		this.#d(e);
 		let n = await this.#e.consumeContext(e.binding, e.uploadId, e.consumeKey);
 		if (this.#i(), n.kind !== "committed") throw new qn("CONTEXT_CONSUMER_PENDING", !0);
 		let r = Yn(n.body);
 		if (r.bytes_sha256 !== e.digest || e.media === "application/json" && r.media_type !== "application/json") throw new qn("CONTEXT_RECEIPT_MISMATCH", !1);
-		return await this.#a(e.binding, r), this.#i(), e.receipt = r, this.#l(e), {
+		return await this.#a(e.binding, r), this.#i(), e.receipt = r, this.#d(e), {
 			type: "context.transfer.ready",
 			payload: {
 				transfer_id: e.transferId,
@@ -13155,11 +13203,11 @@ var Yn = (e) => {
 	}
 	async acceptsEcho(e) {
 		this.#i();
-		let t = Array.from(this.#s.values()).find((t) => t.receipt?.context_ref === e && zn(t.authority, this.#n) && Bn(t.binding, this.#r));
+		let t = Array.from(this.#l.values()).find((t) => t.receipt?.context_ref === e && zn(t.authority, this.#n) && Bn(t.binding, this.#r));
 		return t?.receipt ? (await this.#a(t.binding, t.receipt), this.#i(), !0) : !1;
 	}
 };
-function Zn(e) {
+function ar(e) {
 	return e instanceof qn || e instanceof d ? {
 		code: e.code,
 		retryable: e.retryable
@@ -13170,11 +13218,11 @@ function Zn(e) {
 }
 //#endregion
 //#region src/viewer/channel.ts
-var Qn = (e) => !!e && typeof e == "object" && Object.getPrototypeOf(e) === Object.prototype, $n = (e) => typeof e == "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(e), er = /(?:^|[/?&#=\s])rd?\/[0-9a-f]{32,}(?:[/?&#=\s]|$)/i, tr = 64, nr = "haeryong.viewer.session.v1:";
-function rr(e) {
-	return Ln(Dt(new TextEncoder().encode(nr + e)));
+var or = (e) => !!e && typeof e == "object" && Object.getPrototypeOf(e) === Object.prototype, sr = (e) => typeof e == "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(e), cr = /(?:^|[/?&#=\s])rd?\/[0-9a-f]{32,}(?:[/?&#=\s]|$)/i, lr = 64, ur = "haeryong.viewer.session.v1:";
+function dr(e) {
+	return Ln(Dt(new TextEncoder().encode(ur + e)));
 }
-function ir(e) {
+function fr(e) {
 	if (!e || typeof e != "string" || e.includes("?") || e.includes("#") || e.includes("\\")) return null;
 	if (e.startsWith("/")) {
 		if (e.startsWith("//")) return null;
@@ -13191,12 +13239,12 @@ function ir(e) {
 	}
 	return n.protocol !== "http:" && n.protocol !== "https:" || n.search || n.hash || n.pathname !== t[1] ? null : t[2];
 }
-function ar(e, t) {
+function pr(e, t) {
 	if (!e) return !1;
 	let n = t ? t.toLowerCase() : "", r = e;
-	for (let e = 0; e < tr; e++) {
+	for (let e = 0; e < lr; e++) {
 		let e = r.toLowerCase();
-		if (n && e.includes(n) || er.test(r)) return !0;
+		if (n && e.includes(n) || cr.test(r)) return !0;
 		let t;
 		try {
 			t = decodeURIComponent(r);
@@ -13214,16 +13262,16 @@ function ar(e, t) {
 	}
 	return !0;
 }
-function or(e, t) {
-	return ar(e, t) ? "" : e;
+function mr(e, t) {
+	return pr(e, t) ? "" : e;
 }
-function sr(e) {
+function hr(e) {
 	let t = [{ value: e }], n = /* @__PURE__ */ new Set();
 	for (; t.length;) {
 		let e = t.pop(), r = e.value;
 		if (e.leave) n.delete(r);
 		else if (!(r === null || typeof r == "string" || typeof r == "boolean" || typeof r == "number" && Number.isFinite(r))) {
-			if (!Array.isArray(r) && !Qn(r) || n.has(r)) return !1;
+			if (!Array.isArray(r) && !or(r) || n.has(r)) return !1;
 			n.add(r), t.push({
 				value: r,
 				leave: !0
@@ -13233,7 +13281,7 @@ function sr(e) {
 	}
 	return !0;
 }
-var cr = class {
+var gr = class {
 	#e;
 	#t = null;
 	#n = null;
@@ -13252,14 +13300,14 @@ var cr = class {
 	#h;
 	constructor(e) {
 		this.#e = e, this.#d = e.seenAnnouncements ?? /* @__PURE__ */ new Set();
-		let t = e.capabilityToken !== void 0, n = e.contentBaseUrl !== void 0, r = typeof e.capabilityToken == "string" && e.capabilityToken.length > 0 ? e.capabilityToken : null, i = n ? ir(e.contentBaseUrl) : null, a = null;
+		let t = e.capabilityToken !== void 0, n = e.contentBaseUrl !== void 0, r = typeof e.capabilityToken == "string" && e.capabilityToken.length > 0 ? e.capabilityToken : null, i = n ? fr(e.contentBaseUrl) : null, a = null;
 		n ? i !== null && (!t || r === i) && (a = i) : t && (a = r);
 		let o = e.requireSessionProof === !0 || t || n;
-		this.#f = a, this.#p = a ? rr(a) : null, this.#m = o && this.#p === null;
+		this.#f = a, this.#p = a ? dr(a) : null, this.#m = o && this.#p === null;
 	}
 	accept(e) {
 		let t = e.data;
-		if (this.#l || this.#m || e.source !== this.#e.frame || e.origin !== this.#e.origin || !Qn(t) || t.type !== "viewer.loaded" || !$n(t.announcement_id) || !$n(t.render_instance_id) || this.#e.sessionId !== void 0 && t.session_id !== this.#e.sessionId || this.#p !== null && t.session_proof !== this.#p || !Object.entries(this.#e.page).every(([e, n]) => t[e] === n)) return !1;
+		if (this.#l || this.#m || e.source !== this.#e.frame || e.origin !== this.#e.origin || !or(t) || t.type !== "viewer.loaded" || !sr(t.announcement_id) || !sr(t.render_instance_id) || this.#e.sessionId !== void 0 && t.session_id !== this.#e.sessionId || this.#p !== null && t.session_proof !== this.#p || !Object.entries(this.#e.page).every(([e, n]) => t[e] === n)) return !1;
 		if (this.#e.guard(), t.announcement_id === this.#u) return !0;
 		if (this.#d.has(t.announcement_id)) return !1;
 		this.#v(), this.#u = t.announcement_id, this.#d.add(t.announcement_id), this.#n = {
@@ -13282,14 +13330,14 @@ var cr = class {
 		return this.#e.parentOrigin && (o.parent_origin = this.#e.parentOrigin), this.#e.sessionId && (o.session_id = this.#e.sessionId), this.#e.frame.postMessage(o, a, [i.port2]), !0;
 	}
 	async #g(e, t) {
-		if (t !== this.#i || !this.#n || !this.#t || (this.#e.guard(), !Qn(e) || e.protocol_version !== "1.0" || this.#e.sessionId !== void 0 && e.session_id !== this.#e.sessionId || !Object.entries(this.#n).every(([t, n]) => e[t] === n) || !Number.isSafeInteger(e.sequence) || e.sequence <= this.#o || typeof e.type != "string" || !Qn(e.payload))) return;
+		if (t !== this.#i || !this.#n || !this.#t || (this.#e.guard(), !or(e) || e.protocol_version !== "1.0" || this.#e.sessionId !== void 0 && e.session_id !== this.#e.sessionId || !Object.entries(this.#n).every(([t, n]) => e[t] === n) || !Number.isSafeInteger(e.sequence) || e.sequence <= this.#o || typeof e.type != "string" || !or(e.payload))) return;
 		let n = e.type, r = e.payload;
-		if (n === "context.transfer.chunk" || sr(r)) {
+		if (n === "context.transfer.chunk" || hr(r)) {
 			if (n === "viewer.ready") {
 				if (r.profile !== "html_js_v1" || this.#c) return;
 				this.#o = e.sequence, this.#c = !0;
 				let t = { ...r };
-				typeof t.page_query == "string" && (t.page_query = or(t.page_query, this.#f)), typeof t.page_fragment == "string" && (t.page_fragment = or(t.page_fragment, this.#f)), this.#e.ready(t);
+				typeof t.page_query == "string" && (t.page_query = mr(t.page_query, this.#f)), typeof t.page_fragment == "string" && (t.page_fragment = mr(t.page_fragment, this.#f)), this.#e.ready(t);
 			} else if (this.#c) {
 				if ([
 					"context.transfer.begin",
@@ -13305,7 +13353,7 @@ var cr = class {
 						this.#e.guard(), this.#_(e.type, e.payload);
 					} catch (e) {
 						if (t === this.#i) {
-							let t = Zn(e);
+							let t = ar(e);
 							this.#e.guard(), this.#_("context.transfer.error", {
 								transfer_id: r.transfer_id,
 								...t
@@ -13316,20 +13364,20 @@ var cr = class {
 					if (n !== "state.changed" && typeof r.region_id != "string" || r.context_ref !== void 0 && typeof r.context_ref != "string" || (this.#o = e.sequence, this.#s = e.sequence, typeof r.context_ref == "string" && (!this.#r || !await this.#r.acceptsEcho(r.context_ref))) || t !== this.#i || this.#s !== e.sequence) return;
 					this.#e.guard(), this.#e.display(n, r);
 				} else if (n === "viewer.error" && typeof r.code == "string" && typeof r.message == "string") this.#o = e.sequence, this.#e.error(r.code, r.message);
-				else if (n === "reader.position.snapshot" && typeof r.correlation_id == "string" && Qn(r.position)) this.#o = e.sequence, this.#e.position?.(r.correlation_id, r.position);
+				else if (n === "reader.position.snapshot" && typeof r.correlation_id == "string" && or(r.position)) this.#o = e.sequence, this.#e.position?.(r.correlation_id, r.position);
 				else if (n === "reader.position.applied" && typeof r.correlation_id == "string") this.#o = e.sequence, this.#e.positionApplied?.(r.correlation_id, r);
 				else if (n === "viewer.location" && r.page_path === this.#n.page_path) {
 					this.#o = e.sequence;
 					let t = { ...r };
-					typeof t.page_query == "string" && (t.page_query = or(t.page_query, this.#f)), typeof t.page_fragment == "string" && (t.page_fragment = or(t.page_fragment, this.#f)), this.#e.location?.(t);
+					typeof t.page_query == "string" && (t.page_query = mr(t.page_query, this.#f)), typeof t.page_fragment == "string" && (t.page_fragment = mr(t.page_fragment, this.#f)), this.#e.location?.(t);
 				} else if (n === "reference.requested" && this.#h && Object.keys(r).length === 1 && typeof r.reference_id == "string" && r.reference_id !== "") this.#o = e.sequence, this.#h(r.reference_id);
 				else if (n === "reader.open_tab" && this.#e.openTab) {
 					let t = Object.keys(r), n = r.page_path, i = r.page_query ?? "", a = r.page_fragment ?? "";
-					if (t.some((e) => e !== "page_path" && e !== "page_query" && e !== "page_fragment") || typeof n != "string" || n === "" || n.startsWith("/") || n.includes("\0") || n.split("/").includes("..") || /^[a-z][a-z0-9+.-]*:/i.test(n) || ar(n, this.#f) || typeof i != "string" || typeof a != "string") return;
+					if (t.some((e) => e !== "page_path" && e !== "page_query" && e !== "page_fragment") || typeof n != "string" || n === "" || n.startsWith("/") || n.includes("\0") || n.split("/").includes("..") || /^[a-z][a-z0-9+.-]*:/i.test(n) || pr(n, this.#f) || typeof i != "string" || typeof a != "string") return;
 					this.#o = e.sequence, this.#e.openTab({
 						page_path: n,
-						page_query: or(i, this.#f),
-						page_fragment: or(a, this.#f)
+						page_query: mr(i, this.#f),
+						page_fragment: mr(a, this.#f)
 					});
 				}
 			}
@@ -13374,14 +13422,14 @@ var cr = class {
 	dispose() {
 		this.#l = !0, this.#v();
 	}
-}, lr = class extends Error {
+}, _r = class extends Error {
 	code;
 	phase;
 	reason;
 	constructor(e, t, n, r = null) {
 		super(n), this.name = "ViewerConnectionError", this.phase = e, this.code = t, this.reason = r;
 	}
-}, ur = /^[A-Z][A-Z0-9_]{0,63}$/, dr = /^[a-z][a-z0-9_]{0,63}$/, fr = /^[a-z][a-z0-9_]{0,47}$/, pr = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, mr = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{2}$/, hr = /^[0-9a-f]{16}$/, gr = /^req-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,31})$/, _r = /[0-9a-f]{32,}/i, vr = /(?:bearer[\s_:-]+|authorization|set-cookie|cookie|host\s*[:=]|https?:\/\/|\/rd?\/)/i, yr = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?|localhost:\d{1,5}|\[[0-9a-f:]+\](?::\d{1,5})?)\b/i, br = /* @__PURE__ */ new Set([
+}, vr = /^[A-Z][A-Z0-9_]{0,63}$/, yr = /^[a-z][a-z0-9_]{0,63}$/, br = /^[a-z][a-z0-9_]{0,47}$/, xr = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, Sr = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{2}$/, Cr = /^[0-9a-f]{16}$/, wr = /^req-(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{8,31})$/, Tr = /[0-9a-f]{32,}/i, Er = /(?:bearer[\s_:-]+|authorization|set-cookie|cookie|host\s*[:=]|https?:\/\/|\/rd?\/)/i, Dr = /\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?|localhost:\d{1,5}|\[[0-9a-f:]+\](?::\d{1,5})?)\b/i, Or = /* @__PURE__ */ new Set([
 	"origin_rejected",
 	"host_rejected",
 	"null_origin_rejected",
@@ -13392,59 +13440,59 @@ var cr = class {
 	"cors_method_rejected",
 	"shell_origin_unregistered",
 	"shell_origin_scope_mismatch"
-]), xr = /* @__PURE__ */ new Set([
+]), kr = /* @__PURE__ */ new Set([
 	"feature_not_ready",
 	"ai_disabled",
 	"renderer_remote_ingress",
 	"renderer_account_unsupported"
-]), Sr = /* @__PURE__ */ new Set([
+]), Ar = /* @__PURE__ */ new Set([
 	"document_not_found",
 	"version_not_found",
 	"document_trashed",
 	"document_purged",
 	"target_no_longer_visible",
 	"target_gone"
-]), Cr = /* @__PURE__ */ new Set([
+]), jr = /* @__PURE__ */ new Set([
 	"delivery_denied",
 	"target_no_longer_visible",
 	"document_trashed",
 	"document_purged",
 	"document_archived"
-]), wr = /* @__PURE__ */ new Set([
+]), Mr = /* @__PURE__ */ new Set([
 	"reader_renew",
 	"reader_close",
 	"draft_renew",
 	"draft_close"
-]), Tr = /* @__PURE__ */ new Set([
+]), Nr = /* @__PURE__ */ new Set([
 	"NATIVE_SESSION_NOT_ATTACHED",
 	"NATIVE_NO_CREDENTIAL",
 	"NATIVE_SESSION_LOGGED_OUT",
 	"NATIVE_CREDENTIAL_MISMATCHED"
 ]);
-function Er(e, t) {
-	return !!(ar(e, t) || vr.test(e) || yr.test(e) || _r.test(e) || t && t.length >= 6 && e.toLowerCase().includes(t.toLowerCase()));
+function Pr(e, t) {
+	return !!(pr(e, t) || Er.test(e) || Dr.test(e) || Tr.test(e) || t && t.length >= 6 && e.toLowerCase().includes(t.toLowerCase()));
 }
-function Dr(e, t) {
+function Fr(e, t) {
 	if (typeof e != "string") return null;
 	let n = e.trim();
-	return !n || !ur.test(n) || Er(n, t) ? null : n;
+	return !n || !vr.test(n) || Pr(n, t) ? null : n;
 }
-function Or(e, t) {
+function Ir(e, t) {
 	if (typeof e != "string") return null;
 	let n = e.trim();
-	return !n || !dr.test(n) || Er(n, t) ? null : n;
+	return !n || !yr.test(n) || Pr(n, t) ? null : n;
 }
-function kr(e, t) {
+function Lr(e, t) {
 	if (typeof e != "string") return null;
 	let n = e.trim();
-	return !n || !(pr.test(n) || mr.test(n) || hr.test(n) || gr.test(n)) || Er(n, t) ? null : n;
+	return !n || !(xr.test(n) || Sr.test(n) || Cr.test(n) || wr.test(n)) || Pr(n, t) ? null : n;
 }
-function Ar(e, t) {
+function Rr(e, t) {
 	if (typeof e != "string") return null;
 	let n = e.trim();
-	return !n || n === "unknown" || !fr.test(n) || Er(n, t) ? null : n;
+	return !n || n === "unknown" || !br.test(n) || Pr(n, t) ? null : n;
 }
-function jr(e) {
+function zr(e) {
 	if (typeof e != "string") return null;
 	let t = e.trim().toLowerCase();
 	return [
@@ -13454,25 +13502,25 @@ function jr(e) {
 		"purged"
 	].includes(t) ? t : null;
 }
-function Mr(e, t) {
+function Br(e, t) {
 	let n = e.replace(/(^|[^a-z0-9_-])(?:Authorization|Set-Cookie|Cookie)\s*[:=]\s*[^\r\n]+/gi, (e, t) => `${t}[redacted]${t === "[" && e.endsWith("]") ? "]" : ""}`);
-	if (n = n.split(/(\s+)/).map((e) => !e || /^\s+$/.test(e) ? e : ar(e, t) ? "[redacted]" : e).join(""), t && t.length >= 6) {
+	if (n = n.split(/(\s+)/).map((e) => !e || /^\s+$/.test(e) ? e : pr(e, t) ? "[redacted]" : e).join(""), t && t.length >= 6) {
 		n = n.split(t).join("[redacted]");
 		try {
 			let e = encodeURIComponent(t);
 			e !== t && (n = n.split(e).join("[redacted]"));
 		} catch {}
 	}
-	return n = n.replace(/\bBearer\s+\S+/gi, "Bearer [redacted]"), n = n.replace(/\/rd?\/[0-9a-zA-Z_%-]{16,}/gi, "/r/[redacted]"), n = n.replace(/\bhost\s*[:=]\s*[^\s;,]+/gi, "Host: [redacted]"), n = n.replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]"), n = n.replace(new RegExp(yr.source, "gi"), "[redacted-host]"), n = n.replace(/[0-9a-f]{32,}/gi, "[redacted]"), ar(n, t) ? "[redacted]" : n;
+	return n = n.replace(/\bBearer\s+\S+/gi, "Bearer [redacted]"), n = n.replace(/\/rd?\/[0-9a-zA-Z_%-]{16,}/gi, "/r/[redacted]"), n = n.replace(/\bhost\s*[:=]\s*[^\s;,]+/gi, "Host: [redacted]"), n = n.replace(/https?:\/\/[^\s"'<>]+/gi, "[redacted-url]"), n = n.replace(new RegExp(Dr.source, "gi"), "[redacted-host]"), n = n.replace(/[0-9a-f]{32,}/gi, "[redacted]"), pr(n, t) ? "[redacted]" : n;
 }
-function Nr(e, t) {
+function Vr(e, t) {
 	return e === "PAGE_CHANNEL_ERROR" ? !0 : e === "AUTHORED_SCRIPT_ERROR" || e === "AUTHORED_PROMISE_ERROR" ? !1 : !t;
 }
-function Pr(e, t) {
+function Hr(e, t) {
 	let n = [`kind: ${e}`];
 	return t.operation !== null && n.push(`operation: ${t.operation}`), t.httpStatus !== null && n.push(`HTTP ${t.httpStatus}`), t.code !== null && n.push(`code: ${t.code}`), t.reason !== null && n.push(`reason: ${t.reason}`), t.requestId !== null && n.push(`Request ID: ${t.requestId}`), n.join("\n");
 }
-function Fr(e, t, n, r, i, a, o, s, c) {
+function Ur(e, t, n, r, i, a, o, s, c) {
 	return {
 		kind: e,
 		tone: t,
@@ -13482,12 +13530,12 @@ function Fr(e, t, n, r, i, a, o, s, c) {
 		guidance: a,
 		diagnostics: o,
 		actions: c ? s.filter((e) => e.kind !== "connect" && e.href !== "/connect") : s,
-		copyText: Pr(e, o)
+		copyText: Hr(e, o)
 	};
 }
-function Ir(e) {
-	let t = Or(e), n = t === "feature_not_ready" || t === "renderer_remote_ingress";
-	return Fr(n ? "feature_not_ready" : "origin_or_access_denied", "warning", !0, !1, n ? "초안 미리보기 기능이 비활성화되어 있습니다" : "원격 호스트에서 초안 미리보기가 제한됩니다", n ? "현재 호스트 설정에서 초안 미리보기 기능을 사용할 수 없습니다." : "원격 호스트(Gul) 경계에서는 미게시 초안 미리보기(/rd/)가 허용되지 않습니다. 로컬 호스트 환경에서 초안을 확인하세요.", {
+function Wr(e) {
+	let t = Ir(e), n = t === "feature_not_ready" || t === "renderer_remote_ingress";
+	return Ur(n ? "feature_not_ready" : "origin_or_access_denied", "warning", !0, !1, n ? "초안 미리보기 기능이 비활성화되어 있습니다" : "원격 호스트에서 초안 미리보기가 제한됩니다", n ? "현재 호스트 설정에서 초안 미리보기 기능을 사용할 수 없습니다." : "원격 호스트(Gul) 경계에서는 미게시 초안 미리보기(/rd/)가 허용되지 않습니다. 로컬 호스트 환경에서 초안을 확인하세요.", {
 		operation: "draft_open",
 		httpStatus: null,
 		code: n ? "FEATURE_NOT_READY" : "REMOTE_DRAFT_PREVIEW_DISALLOWED",
@@ -13500,8 +13548,8 @@ function Ir(e) {
 		primary: !0
 	}], !0);
 }
-function Lr(e, t = !1) {
-	return Fr("document_unavailable", "danger", !0, !0, "이 문서를 더 이상 표시할 수 없습니다.", e === "purged" ? "문서가 영구 삭제되어 페이지를 닫았습니다. 서재 또는 휴지통에서 상태를 확인하세요." : e === "archived" ? "문서가 보관 상태로 변경되어 페이지를 닫았습니다. 서재에서 다시 열 수 있습니다." : "문서가 휴지통으로 이동되어 페이지를 닫았습니다. 휴지통에서 복원하거나 서재로 이동하세요.", {
+function Gr(e, t = !1) {
+	return Ur("document_unavailable", "danger", !0, !0, "이 문서를 더 이상 표시할 수 없습니다.", e === "purged" ? "문서가 영구 삭제되어 페이지를 닫았습니다. 서재 또는 휴지통에서 상태를 확인하세요." : e === "archived" ? "문서가 보관 상태로 변경되어 페이지를 닫았습니다. 서재에서 다시 열 수 있습니다." : "문서가 휴지통으로 이동되어 페이지를 닫았습니다. 휴지통에서 복원하거나 서재로 이동하세요.", {
 		operation: "document_lifecycle",
 		httpStatus: null,
 		code: e === "purged" ? "DOCUMENT_PURGED" : e === "archived" ? "DOCUMENT_ARCHIVED" : "DOCUMENT_TRASHED",
@@ -13519,15 +13567,15 @@ function Lr(e, t = !1) {
 		href: "/library"
 	}], t);
 }
-function Rr(e, t = {}) {
-	let n = !!t.hosted, r = t.activeCapabilityToken ?? null, i = Ar(e instanceof d && e.operation ? e.operation : t.operation ?? null, r), a = !!t.draft || i !== null && i.startsWith("draft_");
-	if (e instanceof lr) {
+function Kr(e, t = {}) {
+	let n = !!t.hosted, r = t.activeCapabilityToken ?? null, i = Rr(e instanceof d && e.operation ? e.operation : t.operation ?? null, r), a = !!t.draft || i !== null && i.startsWith("draft_");
+	if (e instanceof _r) {
 		let t = e.phase === "iframe_load" ? "viewer_load" : "viewer_handshake";
-		return Fr("viewer_connection_failed", "warning", !0, !1, "뷰어 연결 실패", "문서 뷰어 프레임 로드 또는 채널 핸드셰이크를 완료하지 못했습니다. 서버 API 거부와는 별개의 뷰어·브라우저 연결 문제일 수 있습니다. 다시 열거나 화면을 새로고침하세요.", {
+		return Ur("viewer_connection_failed", "warning", !0, !1, "뷰어 연결 실패", "문서 뷰어 프레임 로드 또는 채널 핸드셰이크를 완료하지 못했습니다. 서버 API 거부와는 별개의 뷰어·브라우저 연결 문제일 수 있습니다. 다시 열거나 화면을 새로고침하세요.", {
 			operation: i ?? t,
 			httpStatus: null,
-			code: Dr(e.code, r) ?? "VIEWER_CONNECTION_FAILED",
-			reason: Or(e.reason, r),
+			code: Fr(e.code, r) ?? "VIEWER_CONNECTION_FAILED",
+			reason: Ir(e.reason, r),
 			requestId: null,
 			retryable: !0
 		}, [
@@ -13547,15 +13595,15 @@ function Rr(e, t = {}) {
 		], n);
 	}
 	if (e instanceof d && !e.statusObserved) {
-		let t = Dr(e.code, r), o = {
+		let t = Fr(e.code, r), o = {
 			operation: i,
 			httpStatus: null,
 			code: t,
-			reason: Or(e.details.reason, r),
-			requestId: kr(e.requestId, r),
+			reason: Ir(e.details.reason, r),
+			requestId: Lr(e.requestId, r),
 			retryable: e.retryable
 		};
-		return t === "RENDER_SESSION_NOT_FOUND" ? Fr("render_session_expired", "warning", !0, !1, "뷰어 세션이 만료되었거나 찾을 수 없습니다", "현재 로컬 뷰어 전달 세션을 찾을 수 없습니다. 문서는 삭제된 것이 아니며 새 세션으로 다시 열 수 있습니다.", o, [
+		return t === "RENDER_SESSION_NOT_FOUND" ? Ur("render_session_expired", "warning", !0, !1, "뷰어 세션이 만료되었거나 찾을 수 없습니다", "현재 로컬 뷰어 전달 세션을 찾을 수 없습니다. 문서는 삭제된 것이 아니며 새 세션으로 다시 열 수 있습니다.", o, [
 			{
 				kind: "reopen_session",
 				label: "새 세션으로 다시 열기",
@@ -13569,7 +13617,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : t !== null && Tr.has(t) ? Fr("auth_required", "danger", !0, !0, "로컬 세션 연결이 필요합니다", "로컬 앱 세션이 연결되어 있지 않거나 해제되었습니다. 다시 연결한 뒤 문서를 여세요.", o, n ? [{
+		], n) : t !== null && Nr.has(t) ? Ur("auth_required", "danger", !0, !0, "로컬 세션 연결이 필요합니다", "로컬 앱 세션이 연결되어 있지 않거나 해제되었습니다. 다시 연결한 뒤 문서를 여세요.", o, n ? [{
 			kind: "host_reconnect",
 			label: "호스트 연결 다시 확인",
 			primary: !0
@@ -13584,7 +13632,7 @@ function Rr(e, t = {}) {
 		}, {
 			kind: "reload_page",
 			label: "화면 새로고침"
-		}], n) : t === "NATIVE_DAEMON_UNAVAILABLE" ? Fr("service_recovering", "warning", !0, !1, "로컬 서비스에 연결할 수 없습니다", "로컬 Haeryong 데몬에 연결하지 못했습니다. 데몬 실행 상태를 확인한 뒤 다시 시도하세요.", o, [
+		}], n) : t === "NATIVE_DAEMON_UNAVAILABLE" ? Ur("service_recovering", "warning", !0, !1, "로컬 서비스에 연결할 수 없습니다", "로컬 Haeryong 데몬에 연결하지 못했습니다. 데몬 실행 상태를 확인한 뒤 다시 시도하세요.", o, [
 			{
 				kind: "reopen_session",
 				label: "다시 시도",
@@ -13598,7 +13646,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : Fr(t === "NETWORK_ERROR" ? "network_error" : "unknown_error", "warning", !0, !1, t === "NETWORK_ERROR" ? "네트워크 또는 전송 오류" : "로컬 전송 오류", "로컬 전송 경계에서 요청을 완료하지 못했습니다. 진단 정보를 확인한 뒤 다시 시도하세요.", o, [
+		], n) : Ur(t === "NETWORK_ERROR" ? "network_error" : "unknown_error", "warning", !0, !1, t === "NETWORK_ERROR" ? "네트워크 또는 전송 오류" : "로컬 전송 오류", "로컬 전송 경계에서 요청을 완료하지 못했습니다. 진단 정보를 확인한 뒤 다시 시도하세요.", o, [
 			{
 				kind: "reopen_session",
 				label: "다시 시도",
@@ -13614,12 +13662,12 @@ function Rr(e, t = {}) {
 			}] : []
 		], n);
 	}
-	if (e instanceof f || e instanceof h || e instanceof d && (!Number.isInteger(e.status) || e.status < 100 || e.status > 599 || e.code === "NETWORK_ERROR")) return Fr("network_error", "warning", !0, !1, "네트워크 또는 전송 오류", "서버 응답을 받지 못했습니다. 네트워크 연결 상태와 Haeryong 서비스 실행 여부를 확인한 뒤 다시 시도하세요.", {
+	if (e instanceof f || e instanceof h || e instanceof d && (!Number.isInteger(e.status) || e.status < 100 || e.status > 599 || e.code === "NETWORK_ERROR")) return Ur("network_error", "warning", !0, !1, "네트워크 또는 전송 오류", "서버 응답을 받지 못했습니다. 네트워크 연결 상태와 Haeryong 서비스 실행 여부를 확인한 뒤 다시 시도하세요.", {
 		operation: i,
 		httpStatus: null,
-		code: e instanceof h ? "UNCERTAIN_RESPONSE" : e instanceof d ? Dr(e.code, r) ?? "NETWORK_ERROR" : "NETWORK_ERROR",
-		reason: e instanceof d ? Or(e.details.reason, r) : null,
-		requestId: e instanceof d ? kr(e.requestId, r) : null,
+		code: e instanceof h ? "UNCERTAIN_RESPONSE" : e instanceof d ? Fr(e.code, r) ?? "NETWORK_ERROR" : "NETWORK_ERROR",
+		reason: e instanceof d ? Ir(e.details.reason, r) : null,
+		requestId: e instanceof d ? Lr(e.requestId, r) : null,
 		retryable: !0
 	}, [
 		{
@@ -13637,7 +13685,7 @@ function Rr(e, t = {}) {
 		}] : []
 	], n);
 	if (e instanceof d) {
-		let o = e.status, s = Dr(e.code, r), c = Or(e.details.reason, r), l = kr(e.requestId, r), u = jr(e.details.lifecycle) ?? jr(t.lifecycle), d = {
+		let o = e.status, s = Fr(e.code, r), c = Ir(e.details.reason, r), l = Lr(e.requestId, r), u = zr(e.details.lifecycle) ?? zr(t.lifecycle), d = {
 			operation: i,
 			httpStatus: o,
 			code: s,
@@ -13645,7 +13693,7 @@ function Rr(e, t = {}) {
 			requestId: l,
 			retryable: e.retryable
 		};
-		if ((o === 404 || o === 410) && (s === "TRANSPORT_ERROR" || s === "UNCERTAIN_RESPONSE")) return Fr("network_error", "warning", !0, !1, "프록시 또는 전송 응답 오류", "Haeryong의 구조화된 API 응답이 아닌 비JSON 프록시·전송 응답을 받았습니다. 문서 삭제 여부가 확인되지 않았으므로 프록시 경로와 연결 상태를 확인한 뒤 다시 시도하세요.", d, [
+		if ((o === 404 || o === 410) && (s === "TRANSPORT_ERROR" || s === "UNCERTAIN_RESPONSE")) return Ur("network_error", "warning", !0, !1, "프록시 또는 전송 응답 오류", "Haeryong의 구조화된 API 응답이 아닌 비JSON 프록시·전송 응답을 받았습니다. 문서 삭제 여부가 확인되지 않았으므로 프록시 경로와 연결 상태를 확인한 뒤 다시 시도하세요.", d, [
 			{
 				kind: "reopen_session",
 				label: "다시 시도",
@@ -13660,7 +13708,7 @@ function Rr(e, t = {}) {
 				label: "미리보기 닫기"
 			}] : []
 		], n);
-		if (o === 401) return Fr("auth_required", "danger", !0, !0, s === "SESSION_EXPIRED" ? "세션이 만료되었습니다" : s === "SESSION_REVOKED" ? "기기 연결이 해제되었습니다" : "세션 인증이 필요합니다", n ? "호스트 인증 세션이 만료되었거나 확인되지 않습니다. 아래 진단 정보를 확인한 뒤 호스트 연결을 다시 확인하거나 화면을 새로고침하세요." : "현재 기기 세션 인증이 유효하지 않거나 만료되었습니다. 아래 진단 정보를 확인한 뒤 연결 화면(/connect)에서 다시 인증하세요.", d, n ? [
+		if (o === 401) return Ur("auth_required", "danger", !0, !0, s === "SESSION_EXPIRED" ? "세션이 만료되었습니다" : s === "SESSION_REVOKED" ? "기기 연결이 해제되었습니다" : "세션 인증이 필요합니다", n ? "호스트 인증 세션이 만료되었거나 확인되지 않습니다. 아래 진단 정보를 확인한 뒤 호스트 연결을 다시 확인하거나 화면을 새로고침하세요." : "현재 기기 세션 인증이 유효하지 않거나 만료되었습니다. 아래 진단 정보를 확인한 뒤 연결 화면(/connect)에서 다시 인증하세요.", d, n ? [
 			{
 				kind: "host_reconnect",
 				label: "호스트 연결 다시 확인",
@@ -13691,7 +13739,7 @@ function Rr(e, t = {}) {
 			}] : []
 		], n);
 		if (o === 403) {
-			let e = s === "ORIGIN_REJECTED" || c !== null && br.has(c);
+			let e = s === "ORIGIN_REJECTED" || c !== null && Or.has(c);
 			if (n) {
 				let t = "호스트 접근 또는 출처(Origin)가 거부되었습니다", r = "현재 호스트 접근 정책 또는 원격 권한 경계에서 이 요청이 거부되었습니다. 호스트 연결 상태를 다시 확인하거나 서재로 이동하세요.";
 				e ? (t = "호스트 출처(Origin) 경계에서 거부되었습니다", r = "현재 호스트 출처가 등록된 셸 출처 정책과 일치하지 않습니다. 호스트 셸 등록과 로컬·원격 경계를 확인한 뒤 다시 연결하세요.") : c === "render_principal_ended" ? (t = "호스트 뷰어 세션이 종료되었습니다", r = "호스트 인증 경계가 종료되어 기존 뷰어 전달이 중단되었습니다. 호스트 연결을 다시 확인하세요.") : a && (t = "호스트 접근 경계에서 초안이 거부되었습니다", r = "원격 호스트 경계 또는 현재 권한 범위에서는 이 초안 미리보기가 허용되지 않습니다. 로컬 호스트에서 확인하거나 호스트 연결을 다시 확인하세요.");
@@ -13707,9 +13755,9 @@ function Rr(e, t = {}) {
 					label: "서재 열기",
 					href: "/library"
 				}]];
-				return Fr("origin_or_access_denied", "danger", !0, !0, t, r, d, i, n);
+				return Ur("origin_or_access_denied", "danger", !0, !0, t, r, d, i, n);
 			}
-			return Fr("origin_or_access_denied", "danger", !0, !0, e ? "접근 출처(Origin)가 거부되었습니다" : "접근 권한이 거부되었습니다", e ? "요청의 Host 또는 Origin이 허용된 접속 주소나 Tailscale 원격 설정과 일치하지 않습니다. 설정과 `haeryong doctor`로 포트·원격 주소(`external_base_url`) 및 `tailscale serve` 상태를 확인하세요." : "현재 세션 또는 권한 범위에서 이 문서·작업에 접근할 수 없습니다. 설정과 연결 권한을 확인하세요.", d, [
+			return Ur("origin_or_access_denied", "danger", !0, !0, e ? "접근 출처(Origin)가 거부되었습니다" : "접근 권한이 거부되었습니다", e ? "요청의 Host 또는 Origin이 허용된 접속 주소나 Tailscale 원격 설정과 일치하지 않습니다. 설정과 `haeryong doctor`로 포트·원격 주소(`external_base_url`) 및 `tailscale serve` 상태를 확인하세요." : "현재 세션 또는 권한 범위에서 이 문서·작업에 접근할 수 없습니다. 설정과 연결 권한을 확인하세요.", d, [
 				{
 					kind: "open_settings",
 					label: "설정 확인",
@@ -13731,8 +13779,8 @@ function Rr(e, t = {}) {
 			], n);
 		}
 		if (o === 404) {
-			let e = c !== null && Sr.has(c) || u === "trash" || u === "purged";
-			return s === "RENDER_SESSION_NOT_FOUND" || c === "render_session_not_found" || i !== null && wr.has(i) && !e ? Fr("render_session_expired", "warning", !0, !1, "뷰어 세션이 만료되었거나 찾을 수 없습니다", "문서가 삭제된 것이 아니라 현재 뷰어 전달 세션이 만료되었거나 서버 재시작으로 종료되었습니다. 새 세션으로 다시 열 수 있습니다.", d, [
+			let e = c !== null && Ar.has(c) || u === "trash" || u === "purged";
+			return s === "RENDER_SESSION_NOT_FOUND" || c === "render_session_not_found" || i !== null && Mr.has(i) && !e ? Ur("render_session_expired", "warning", !0, !1, "뷰어 세션이 만료되었거나 찾을 수 없습니다", "문서가 삭제된 것이 아니라 현재 뷰어 전달 세션이 만료되었거나 서버 재시작으로 종료되었습니다. 새 세션으로 다시 열 수 있습니다.", d, [
 				{
 					kind: "reopen_session",
 					label: "새 세션으로 다시 열기",
@@ -13746,7 +13794,7 @@ function Rr(e, t = {}) {
 					kind: "close_preview",
 					label: "미리보기 닫기"
 				}] : []
-			], n) : i === "reader_bootstrap" && !e ? Fr("unknown_error", "warning", !0, !1, "요청한 페이지를 찾을 수 없습니다", "선택한 페이지 경로가 이 버전에 없거나 열 수 없습니다. 파일 목록에서 다른 페이지를 선택하거나 다시 불러오세요.", d, [{
+			], n) : i === "reader_bootstrap" && !e ? Ur("unknown_error", "warning", !0, !1, "요청한 페이지를 찾을 수 없습니다", "선택한 페이지 경로가 이 버전에 없거나 열 수 없습니다. 파일 목록에서 다른 페이지를 선택하거나 다시 불러오세요.", d, [{
 				kind: "retry",
 				label: "다시 불러오기",
 				primary: !0
@@ -13754,7 +13802,7 @@ function Rr(e, t = {}) {
 				kind: "open_library",
 				label: "서재 열기",
 				href: "/library"
-			}], n) : Fr("document_unavailable", "danger", !0, !0, a ? "이 초안을 더 이상 표시할 수 없습니다." : "이 문서를 더 이상 표시할 수 없습니다.", a ? "초안 또는 후보 리비전이 삭제되었거나 접근할 수 없어 미리보기를 닫았습니다." : "문서 또는 버전이 휴지통으로 이동되었거나 삭제되어 페이지를 닫았습니다. 휴지통에서 복원하거나 서재에서 확인하세요.", d, a ? [{
+			}], n) : Ur("document_unavailable", "danger", !0, !0, a ? "이 초안을 더 이상 표시할 수 없습니다." : "이 문서를 더 이상 표시할 수 없습니다.", a ? "초안 또는 후보 리비전이 삭제되었거나 접근할 수 없어 미리보기를 닫았습니다." : "문서 또는 버전이 휴지통으로 이동되었거나 삭제되어 페이지를 닫았습니다. 휴지통에서 복원하거나 서재에서 확인하세요.", d, a ? [{
 				kind: "close_preview",
 				label: "미리보기 닫기",
 				primary: !0
@@ -13773,7 +13821,7 @@ function Rr(e, t = {}) {
 				href: "/library"
 			}], n);
 		}
-		if (o === 410) return Fr("document_unavailable", "danger", !0, !0, a ? "이 초안을 더 이상 표시할 수 없습니다." : "이 문서를 더 이상 표시할 수 없습니다.", a ? "초안 또는 대상 버전이 영구 삭제(410)되어 미리보기를 닫았습니다." : "문서 또는 버전이 영구 삭제(410)되어 페이지를 닫았습니다. 휴지통과 서재에서 상태를 확인하세요.", d, a ? [{
+		if (o === 410) return Ur("document_unavailable", "danger", !0, !0, a ? "이 초안을 더 이상 표시할 수 없습니다." : "이 문서를 더 이상 표시할 수 없습니다.", a ? "초안 또는 대상 버전이 영구 삭제(410)되어 미리보기를 닫았습니다." : "문서 또는 버전이 영구 삭제(410)되어 페이지를 닫았습니다. 휴지통과 서재에서 상태를 확인하세요.", d, a ? [{
 			kind: "close_preview",
 			label: "미리보기 닫기",
 			primary: !0
@@ -13791,7 +13839,7 @@ function Rr(e, t = {}) {
 			label: "서재 열기",
 			href: "/library"
 		}], n);
-		if (o === 409) return s === "OPERATION_CONFLICT" || c === "operation_conflict" ? Fr("operation_conflict", "warning", !0, !1, "요청 식별자(Idempotency-Key) 충돌", "동일한 요청 키로 다른 요청이 이미 처리되어 충돌이 발생했습니다. 기존 키를 폐기하고 새 키로 다시 시도하세요.", d, [
+		if (o === 409) return s === "OPERATION_CONFLICT" || c === "operation_conflict" ? Ur("operation_conflict", "warning", !0, !1, "요청 식별자(Idempotency-Key) 충돌", "동일한 요청 키로 다른 요청이 이미 처리되어 충돌이 발생했습니다. 기존 키를 폐기하고 새 키로 다시 시도하세요.", d, [
 			{
 				kind: "retry_fresh_key",
 				label: "새 키로 다시 시도",
@@ -13805,7 +13853,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : s === "OPERATION_RECONCILIATION_REQUIRED" || c === "operation_reconciliation_required" ? Fr("reconciliation_required", "warning", !0, !1, "이전 요청 결과 확인(조정) 필요", "이전 요청의 서버 처리 결과를 먼저 조회해야 합니다. 새 요청을 바로 보내지 말고 기존 작업 결과를 확인한 뒤 다시 여세요.", d, [
+		], n) : s === "OPERATION_RECONCILIATION_REQUIRED" || c === "operation_reconciliation_required" ? Ur("reconciliation_required", "warning", !0, !1, "이전 요청 결과 확인(조정) 필요", "이전 요청의 서버 처리 결과를 먼저 조회해야 합니다. 새 요청을 바로 보내지 말고 기존 작업 결과를 확인한 뒤 다시 여세요.", d, [
 			{
 				kind: "reconcile_operation",
 				label: "기존 작업 결과 확인 후 다시 열기",
@@ -13819,7 +13867,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : c === "render_session_closed" || c === "render_session_stale" ? Fr("render_session_stale", "warning", !0, !1, c === "render_session_closed" ? "뷰어 세션이 종료되었습니다" : "뷰어 세션이 만료·변경되었습니다", "기존 뷰어 전달 세션이 종료되었거나 서버 세대가 변경되어 갱신할 수 없습니다. 새 세션으로 다시 열 수 있습니다.", d, [
+		], n) : c === "render_session_closed" || c === "render_session_stale" ? Ur("render_session_stale", "warning", !0, !1, c === "render_session_closed" ? "뷰어 세션이 종료되었습니다" : "뷰어 세션이 만료·변경되었습니다", "기존 뷰어 전달 세션이 종료되었거나 서버 세대가 변경되어 갱신할 수 없습니다. 새 세션으로 다시 열 수 있습니다.", d, [
 			{
 				kind: "reopen_session",
 				label: "새 세션으로 다시 열기",
@@ -13833,7 +13881,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : s === "DELIVERY_DENIED" || c !== null && Cr.has(c) || u === "trash" || u === "purged" ? Fr("document_unavailable", "danger", !0, !0, a ? "이 초안을 더 이상 표시할 수 없습니다." : "이 문서를 더 이상 표시할 수 없습니다.", a ? "초안 상태가 변경되어(발행·거부 또는 교체됨) 기존 미리보기를 닫았습니다." : "문서 수명주기 상태 또는 접근 권한이 변경되어 기존 페이지를 닫았습니다. 휴지통 또는 서재에서 상태를 확인하세요.", d, a ? [{
+		], n) : s === "DELIVERY_DENIED" || c !== null && jr.has(c) || u === "trash" || u === "purged" ? Ur("document_unavailable", "danger", !0, !0, a ? "이 초안을 더 이상 표시할 수 없습니다." : "이 문서를 더 이상 표시할 수 없습니다.", a ? "초안 상태가 변경되어(발행·거부 또는 교체됨) 기존 미리보기를 닫았습니다." : "문서 수명주기 상태 또는 접근 권한이 변경되어 기존 페이지를 닫았습니다. 휴지통 또는 서재에서 상태를 확인하세요.", d, a ? [{
 			kind: "close_preview",
 			label: "미리보기 닫기",
 			primary: !0
@@ -13850,7 +13898,7 @@ function Rr(e, t = {}) {
 			kind: "open_library",
 			label: "서재 열기",
 			href: "/library"
-		}], n) : Fr("render_session_stale", "warning", !1, !1, "요청 상태 충돌이 발생했습니다", "현재 세션 또는 문서 상태와 요청이 충돌했습니다(상세 사유 미제공). 새 세션으로 다시 열거나 화면을 새로고침하여 최신 상태를 확인하세요.", d, [
+		}], n) : Ur("render_session_stale", "warning", !1, !1, "요청 상태 충돌이 발생했습니다", "현재 세션 또는 문서 상태와 요청이 충돌했습니다(상세 사유 미제공). 새 세션으로 다시 열거나 화면을 새로고침하여 최신 상태를 확인하세요.", d, [
 			{
 				kind: "reopen_session",
 				label: "새 세션으로 다시 열기",
@@ -13869,7 +13917,7 @@ function Rr(e, t = {}) {
 				href: "/library"
 			}]
 		], n);
-		if (o === 503) return s === "FEATURE_NOT_READY" || c !== null && xr.has(c) ? Fr("feature_not_ready", "warning", !0, !1, "기능이 비활성화되었거나 준비되지 않았습니다", c === "renderer_remote_ingress" ? "이 원격 접속 경로에서는 렌더러 기능이 비활성화되어 있거나 준비되지 않았습니다." + (n ? " 호스트 설정을 확인하세요." : " 설정에서 원격 접속 및 렌더러 구성을 확인하세요.") : c === "ai_disabled" ? "AI 기능이 꺼져 있어 이 요청을 수행할 수 없습니다." + (n ? "" : " 설정에서 AI 기능 상태를 확인하세요.") : "현재 서버 설정에서 이 기능이 비활성화되어 있거나 준비되지 않았습니다." + (n ? " 호스트 설정을 확인하세요." : " 설정에서 기능 상태를 확인하세요."), d, [
+		if (o === 503) return s === "FEATURE_NOT_READY" || c !== null && kr.has(c) ? Ur("feature_not_ready", "warning", !0, !1, "기능이 비활성화되었거나 준비되지 않았습니다", c === "renderer_remote_ingress" ? "이 원격 접속 경로에서는 렌더러 기능이 비활성화되어 있거나 준비되지 않았습니다." + (n ? " 호스트 설정을 확인하세요." : " 설정에서 원격 접속 및 렌더러 구성을 확인하세요.") : c === "ai_disabled" ? "AI 기능이 꺼져 있어 이 요청을 수행할 수 없습니다." + (n ? "" : " 설정에서 AI 기능 상태를 확인하세요.") : "현재 서버 설정에서 이 기능이 비활성화되어 있거나 준비되지 않았습니다." + (n ? " 호스트 설정을 확인하세요." : " 설정에서 기능 상태를 확인하세요."), d, [
 			...n ? [] : [{
 				kind: "open_settings",
 				label: "설정 열기",
@@ -13885,7 +13933,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : e.retryable ? Fr("service_recovering", "warning", !0, !1, "서비스가 일시적으로 복구 중입니다", "서비스가 재시작·복구 중이거나 일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도하세요.", d, [
+		], n) : e.retryable ? Ur("service_recovering", "warning", !0, !1, "서비스가 일시적으로 복구 중입니다", "서비스가 재시작·복구 중이거나 일시적으로 요청을 처리할 수 없습니다. 잠시 후 다시 시도하세요.", d, [
 			{
 				kind: "reopen_session",
 				label: "다시 시도",
@@ -13904,7 +13952,7 @@ function Rr(e, t = {}) {
 				kind: "close_preview",
 				label: "미리보기 닫기"
 			}] : []
-		], n) : Fr("service_recovering", "danger", !0, !1, "서비스 또는 렌더러를 사용할 수 없습니다", "서버가 자동 복구 불가(non-retryable) 상태를 보고했습니다. 호스트 로그와 `haeryong doctor`로 구성 및 렌더러 상태를 점검하세요.", d, [
+		], n) : Ur("service_recovering", "danger", !0, !1, "서비스 또는 렌더러를 사용할 수 없습니다", "서버가 자동 복구 불가(non-retryable) 상태를 보고했습니다. 호스트 로그와 `haeryong doctor`로 구성 및 렌더러 상태를 점검하세요.", d, [
 			...n ? [] : [{
 				kind: "open_settings",
 				label: "설정 확인",
@@ -13940,9 +13988,9 @@ function Rr(e, t = {}) {
 				label: "미리보기 닫기"
 			}] : []
 		];
-		return Fr(f ? "service_recovering" : "unknown_error", "warning", !0, !1, f ? "서버 또는 프록시 응답 오류" : "요청을 처리하지 못했습니다", f ? "서버 또는 프록시에서 오류 응답을 반환했습니다. 아래 진단 정보와 호스트 로그를 확인한 뒤 다시 시도하세요." : "서버가 요청을 거부했습니다. 아래 진단 정보를 확인한 뒤 다시 시도하세요.", d, p, n);
+		return Ur(f ? "service_recovering" : "unknown_error", "warning", !0, !1, f ? "서버 또는 프록시 응답 오류" : "요청을 처리하지 못했습니다", f ? "서버 또는 프록시에서 오류 응답을 반환했습니다. 아래 진단 정보와 호스트 로그를 확인한 뒤 다시 시도하세요." : "서버가 요청을 거부했습니다. 아래 진단 정보를 확인한 뒤 다시 시도하세요.", d, p, n);
 	}
-	return Fr("unknown_error", "warning", !0, !1, "페이지를 표시하지 못했습니다", "요청 처리 중 예기치 않은 오류가 발생했습니다. 다시 시도하거나 화면을 새로고침하세요.", {
+	return Ur("unknown_error", "warning", !0, !1, "페이지를 표시하지 못했습니다", "요청 처리 중 예기치 않은 오류가 발생했습니다. 다시 시도하거나 화면을 새로고침하세요.", {
 		operation: i,
 		httpStatus: null,
 		code: null,
@@ -13965,19 +14013,36 @@ function Rr(e, t = {}) {
 		}] : []
 	], n);
 }
+function qr() {
+	let e = -1, t = !1;
+	return {
+		reset() {
+			e = -1, t = !1;
+		},
+		onAnnouncement(n, r = !1) {
+			(r || t) && (e = n, t = !1);
+		},
+		onReArm(n) {
+			e = n, t = !0;
+		},
+		onFrameLoad(n) {
+			return e === n ? (t = !0, !0) : (e = n, t = n === 0, !1);
+		}
+	};
+}
 //#endregion
 //#region src/viewer/render-session.ts
-function zr(e, t) {
+function Jr(e, t) {
 	return e instanceof d && e.operation === null ? new d(e.status, e.code, e.retryable, e.retryAfter, e.details, {
 		requestId: e.requestId,
 		operation: t,
 		statusObserved: e.statusObserved
 	}) : e;
 }
-function Br(e) {
+function Yr(e) {
 	return !(e instanceof d) || e.code === "TRANSPORT_ERROR" || e.code === "UNCERTAIN_RESPONSE" ? !1 : e.status === 404 || e.status === 410 || e.status === 409 && ["render_session_closed", "render_session_stale"].includes(String(e.details?.reason));
 }
-var Vr = /* @__PURE__ */ new Set([
+var Xr = /* @__PURE__ */ new Set([
 	"document_not_found",
 	"version_not_found",
 	"document_trashed",
@@ -13985,27 +14050,27 @@ var Vr = /* @__PURE__ */ new Set([
 	"target_no_longer_visible",
 	"target_gone"
 ]);
-function Hr(e) {
+function Zr(e) {
 	if (!(e instanceof d) || e.code === "TRANSPORT_ERROR" || e.code === "UNCERTAIN_RESPONSE") return !1;
 	let t = typeof e.details?.reason == "string" ? e.details.reason : "", n = typeof e.details?.lifecycle == "string" ? e.details.lifecycle : "";
-	return !!(e.status === 410 || e.status === 404 && (Vr.has(t) || n === "trash" || n === "purged") || e.status === 409 && (t === "delivery_denied" || t === "target_no_longer_visible" || n === "trash" || n === "purged"));
+	return !!(e.status === 410 || e.status === 404 && (Xr.has(t) || n === "trash" || n === "purged") || e.status === 409 && (t === "delivery_denied" || t === "target_no_longer_visible" || n === "trash" || n === "purged"));
 }
-function Ur(e) {
-	return !(e instanceof d) || e.code === "TRANSPORT_ERROR" || e.code === "UNCERTAIN_RESPONSE" || Hr(e) ? !1 : e.status === 404 || e.status === 409 && ["render_session_closed", "render_session_stale"].includes(String(e.details?.reason));
+function Qr(e) {
+	return !(e instanceof d) || e.code === "TRANSPORT_ERROR" || e.code === "UNCERTAIN_RESPONSE" || Zr(e) ? !1 : e.status === 404 || e.status === 409 && ["render_session_closed", "render_session_stale"].includes(String(e.details?.reason));
 }
-function Wr(e) {
+function $r(e) {
 	return e instanceof d && e.status !== 404 && e.status !== 503 && e.code !== "TRANSPORT_ERROR" && e.code !== "UNCERTAIN_RESPONSE";
 }
-function Gr(e) {
+function ei(e) {
 	return e instanceof d && (e.status === 404 || e.status === 410) && e.code !== "TRANSPORT_ERROR" && e.code !== "UNCERTAIN_RESPONSE";
 }
-function Kr(e) {
+function ti(e) {
 	return e instanceof d && e.status === 409 && e.code === "OPERATION_RECONCILIATION_REQUIRED";
 }
-function qr(e) {
-	return e instanceof d && e.code !== "TRANSPORT_ERROR" && e.code !== "UNCERTAIN_RESPONSE" && !Kr(e);
+function ni(e) {
+	return e instanceof d && e.code !== "TRANSPORT_ERROR" && e.code !== "UNCERTAIN_RESPONSE" && !ti(e);
 }
-function Jr(e) {
+function ri(e) {
 	let t = e.result_metadata;
 	if (!t || typeof t != "object" || Array.isArray(t)) return null;
 	let n = t;
@@ -14015,7 +14080,7 @@ function Jr(e) {
 		content_base_url: typeof n.content_base_url == "string" ? n.content_base_url : void 0
 	};
 }
-var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
+var ii = /* @__PURE__ */ new Map(), ai = /* @__PURE__ */ new Map(), oi = class {
 	work;
 	predecessor;
 	key;
@@ -14028,10 +14093,10 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 	released = !1;
 	#t = null;
 	constructor(e, t, n, r, i = !0) {
-		this.work = e, this.key = t, this.storage = n, this.actor = r, this.#e = i, this.predecessor = Yr.get(t) ?? null, Yr.set(t, this);
+		this.work = e, this.key = t, this.storage = n, this.actor = r, this.#e = i, this.predecessor = ii.get(t) ?? null, ii.set(t, this);
 	}
 	#n() {
-		this.released = !0, Yr.get(this.key) === this && Yr.delete(this.key);
+		this.released = !0, ii.get(this.key) === this && ii.delete(this.key);
 	}
 	reacquire(e) {
 		return this.work !== e || this.kRetired || this.closeStatus !== "not-dispatched" || this.predecessor || this.released ? !1 : (this.cancelled = !0, this.#n(), !0);
@@ -14078,7 +14143,7 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 		try {
 			this.actor.guard(), this.closeStatus = "in-flight", await this.actor.client.renderSessionClose(e.version_id, e.session_id), this.closeStatus = "confirmed-closed";
 		} catch (e) {
-			if (e instanceof p && this.#n(), !(t ? Gr(e) : Br(e))) throw this.closeStatus = "unconfirmed-failure", zr(e, this.actor.scope === "draft" ? "draft_close" : "reader_close");
+			if (e instanceof p && this.#n(), !(t ? ei(e) : Yr(e))) throw this.closeStatus = "unconfirmed-failure", Jr(e, this.actor.scope === "draft" ? "draft_close" : "reader_close");
 			this.closeStatus = "observed-unavailable";
 		}
 		if (t && !this.kRetired) {
@@ -14087,7 +14152,7 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 		}
 		this.actor.closed?.(this.closeStatus), this.#n();
 	}
-}, Qr = class {
+}, si = class {
 	#e;
 	#t;
 	#n;
@@ -14120,7 +14185,7 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 			return Promise.reject(e);
 		}
 		if (e?.retirement && !e.failed && e.retirement.reacquire(e)) return e.active = !0, e.retirement = null, e.view && e.ready && this.#u(e, e.view), e.promise;
-		e?.active && (e.active = !1, e.view && (e.retirement ??= new Zr(e, this.#r, this.#n, this.#e)));
+		e?.active && (e.active = !1, e.view && (e.retirement ??= new oi(e, this.#r, this.#n, this.#e)));
 		let t = {
 			active: !0,
 			dispatched: !1,
@@ -14140,7 +14205,7 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 	}
 	async #c(e) {
 		for (;;) {
-			let t = Yr.get(this.#r);
+			let t = ii.get(this.#r);
 			if (!t) break;
 			this.#s(e), this.#a({ message: "이전 페이지 연결의 정리 결과를 확인하는 중입니다." });
 			let n = new Promise((t, n) => {
@@ -14158,16 +14223,16 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 			let t = this.#n.getItem(this.#r);
 			if (t !== null && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(t)) throw Error("페이지 열기 요청 기록을 확인하지 못했습니다.");
 			t ??= crypto.randomUUID(), this.#n.setItem(this.#r, t), e.key = t, e.dispatched = !0;
-			let n = Xr.get(this.#r);
+			let n = ai.get(this.#r);
 			if (n?.key === t) {
 				if (n.recoveredSession) {
 					let { versionId: r, sessionId: i } = n.recoveredSession;
 					try {
 						await this.#e.client.renderSessionClose(r, i);
 					} catch (e) {
-						if (!Gr(e)) throw zr(e, this.#e.scope === "draft" ? "draft_close" : "reader_close");
+						if (!ei(e)) throw Jr(e, this.#e.scope === "draft" ? "draft_close" : "reader_close");
 					}
-					Xr.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), e.view = null, this.#s(e);
+					ai.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), e.view = null, this.#s(e);
 					continue;
 				}
 				if (this.#e.client.operation) {
@@ -14179,29 +14244,29 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 			try {
 				r = await this.#e.client.renderSessionOpen(this.#t, t);
 			} catch (n) {
-				let r = zr(n, this.#e.scope === "draft" ? "draft_open" : "reader_open");
+				let r = Jr(n, this.#e.scope === "draft" ? "draft_open" : "reader_open");
 				if (!e.active) throw r;
-				if (qr(r)) throw Xr.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), r;
-				if (Kr(r) && Xr.set(this.#r, {
+				if (ni(r)) throw ai.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), r;
+				if (ti(r) && ai.set(this.#r, {
 					key: t,
 					error: r
 				}), this.#e.client.operation && await this.#l(e, t, r, !1) === "retry_fresh") continue;
 				throw r;
 			}
-			if (Xr.delete(this.#r), e.view = r, !e.active) return r;
+			if (ai.delete(this.#r), e.view = r, !e.active) return r;
 			this.#s(e);
 			let i = typeof r.content_base_url == "string" && r.content_base_url.length > 0, a = Date.parse(r.expires_at), o = !i || !Number.isFinite(a) || a <= Date.now(), s = null;
 			if (!o) try {
 				await this.#e.client.renderSessionRenew(r.version_id, r.session_id);
 			} catch (e) {
-				let t = zr(e, this.#e.scope === "draft" ? "draft_renew" : "reader_renew");
-				if (Hr(t)) s = t;
-				else if (Ur(t)) o = !0;
+				let t = Jr(e, this.#e.scope === "draft" ? "draft_renew" : "reader_renew");
+				if (Zr(t)) s = t;
+				else if (Qr(t)) o = !0;
 				else throw t;
 			}
 			if (!e.active) return r;
 			if (this.#s(e), s !== null) {
-				e.retirement ??= new Zr(e, this.#r, this.#n, this.#e, !1);
+				e.retirement ??= new oi(e, this.#r, this.#n, this.#e, !1);
 				let n = !1;
 				try {
 					await e.retirement.settle(), n = !0;
@@ -14212,7 +14277,7 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 				try {
 					await this.#e.client.renderSessionClose(r.version_id, r.session_id);
 				} catch (e) {
-					if (!(i ? Br(e) : Gr(e))) throw zr(e, this.#e.scope === "draft" ? "draft_close" : "reader_close");
+					if (!(i ? Yr(e) : ei(e))) throw Jr(e, this.#e.scope === "draft" ? "draft_close" : "reader_close");
 				}
 				if (this.#s(e), this.#n.getItem(this.#r) !== t) throw Error("페이지 열기 요청 기록이 변경되었습니다.");
 				if (this.#n.removeItem(this.#r), this.#n.getItem(this.#r) !== null) throw Error("페이지 열기 요청 기록을 지우지 못했습니다.");
@@ -14229,18 +14294,18 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 		try {
 			this.#s(e), i = await this.#e.client.operation(t);
 		} catch (i) {
-			let a = zr(i, "operation_lookup");
-			if (a instanceof d && a.status === 409 && (a.details?.reason === "render_session_closed" || a.details?.reason === "render_session_stale")) throw Xr.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), a;
-			if (Wr(a)) throw a;
-			if (a instanceof d && a.status === 404 && a.code !== "TRANSPORT_ERROR" && a.code !== "UNCERTAIN_RESPONSE" && r) return Xr.delete(this.#r), this.#s(e), "open_same_key";
+			let a = Jr(i, "operation_lookup");
+			if (a instanceof d && a.status === 409 && (a.details?.reason === "render_session_closed" || a.details?.reason === "render_session_stale")) throw ai.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), a;
+			if ($r(a)) throw a;
+			if (a instanceof d && a.status === 404 && a.code !== "TRANSPORT_ERROR" && a.code !== "UNCERTAIN_RESPONSE" && r) return ai.delete(this.#r), this.#s(e), "open_same_key";
 			throw r ? a : n;
 		}
 		if (!e.active) throw n;
 		if (this.#s(e), i.state === "completed") {
-			let a = Jr(i);
+			let a = ri(i);
 			if (a?.session_id && !a.content_base_url) {
 				let r = a.version_id || this.#t;
-				Xr.set(this.#r, {
+				ai.set(this.#r, {
 					key: t,
 					error: n,
 					recoveredSession: {
@@ -14251,12 +14316,12 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 				try {
 					await this.#e.client.renderSessionClose(r, a.session_id);
 				} catch (e) {
-					if (!Gr(e)) throw zr(e, this.#e.scope === "draft" ? "draft_close" : "reader_close");
+					if (!ei(e)) throw Jr(e, this.#e.scope === "draft" ? "draft_close" : "reader_close");
 				}
-				return Xr.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), e.view = null, this.#s(e), "retry_fresh";
+				return ai.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), e.view = null, this.#s(e), "retry_fresh";
 			}
-			if (Xr.delete(this.#r), r) return this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), e.view = null, "retry_fresh";
-		} else if (i.state === "failed" && (Xr.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), r || Kr(n))) return "retry_fresh";
+			if (ai.delete(this.#r), r) return this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), e.view = null, "retry_fresh";
+		} else if (i.state === "failed" && (ai.delete(this.#r), this.#n.getItem(this.#r) === t && this.#n.removeItem(this.#r), r || ti(n))) return "retry_fresh";
 		throw n;
 	}
 	#u(e, t) {
@@ -14271,7 +14336,7 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 		return !e?.active || !e.ready || !t ? Promise.resolve() : (e.validation ||= (async () => {
 			this.#s(e), await this.#e.client.renderSessionRenew(t.version_id, t.session_id), this.#s(e), this.#u(e, t);
 		})().catch((t) => {
-			let n = zr(t, this.#e.scope === "draft" ? "draft_renew" : "reader_renew");
+			let n = Jr(t, this.#e.scope === "draft" ? "draft_renew" : "reader_renew");
 			throw e.active && this.#o === e && (e.ready = !1, e.failed = !0, e.timer !== null && (clearTimeout(e.timer), e.timer = null), this.#i(n)), n;
 		}).finally(() => {
 			e.validation = null;
@@ -14279,10 +14344,10 @@ var Yr = /* @__PURE__ */ new Map(), Xr = /* @__PURE__ */ new Map(), Zr = class {
 	}
 	stop() {
 		let e = this.#o;
-		return !e || (e.active = !1, e.abortWait?.(), e.timer !== null && (clearTimeout(e.timer), e.timer = null), !e.dispatched) ? Promise.resolve() : (e.retirement ??= new Zr(e, this.#r, this.#n, this.#e), e.retirement.settle());
+		return !e || (e.active = !1, e.abortWait?.(), e.timer !== null && (clearTimeout(e.timer), e.timer = null), !e.dispatched) ? Promise.resolve() : (e.retirement ??= new oi(e, this.#r, this.#n, this.#e), e.retirement.settle());
 	}
 };
-function $r(e, t, n) {
+function ci(e, t, n) {
 	let { draft_id: r, revision: i, etag: a } = t;
 	return {
 		async renderSessionOpen(t, o) {
@@ -14295,7 +14360,7 @@ function $r(e, t, n) {
 		...e.operation ? { operation: (t) => e.operation(t) } : {}
 	};
 }
-function ei(e) {
+function li(e) {
 	return JSON.stringify([
 		e.draft_id,
 		e.revision,
@@ -14306,7 +14371,7 @@ function ei(e) {
 }
 //#endregion
 //#region src/viewer/delivery-error-card.tsx
-function ti({ error: e, contextPrefix: t, headingLevel: n = 3, hosted: r = !1, href: i, onNavigate: a, busy: o = !1, busyLabel: s = "처리 중…", onRetry: c, onReopen: u, onReconnect: d, onReload: f, onClosePreview: p }) {
+function ui({ error: e, contextPrefix: t, headingLevel: n = 3, hosted: r = !1, href: i, onNavigate: a, busy: o = !1, busyLabel: s = "처리 중…", onRetry: c, onReopen: u, onReconnect: d, onReload: f, onClosePreview: p }) {
 	let [m, h] = (0, l.useState)(""), [g, _] = (0, l.useState)(!1), { diagnostics: v } = e, y = v.httpStatus !== null || v.code !== null || v.reason !== null || v.operation !== null || v.requestId !== null, b = (e) => i ? i(e) : e, x = async () => {
 		try {
 			if (typeof navigator < "u" && navigator.clipboard && typeof navigator.clipboard.writeText == "function") {
@@ -14506,7 +14571,7 @@ function ti({ error: e, contextPrefix: t, headingLevel: n = 3, hosted: r = !1, h
 }
 //#endregion
 //#region src/viewer/reader-location.ts
-var ni = class {
+var di = class {
 	initialEcho = !0;
 	browser;
 	initial;
@@ -14516,15 +14581,15 @@ var ni = class {
 	observe(e) {
 		return (e.page !== this.initial.page || e.query !== this.browser.search.slice(1) || e.fragment !== this.browser.hash.slice(1)) && (this.initialEcho = !1), this.initialEcho ? { ...this.initial } : e;
 	}
-}, ri = (e) => typeof e == "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(e), ii = (e) => Mr(e instanceof Error ? e.message : String(e)), ai = 15e3;
-function oi(e) {
+}, fi = (e) => typeof e == "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(e), pi = (e) => Br(e instanceof Error ? e.message : String(e)), mi = 15e3;
+function hi(e) {
 	let t = re(), [n] = (0, l.useState)(e.initial), r = (0, l.useRef)(null), i = (0, l.useRef)(e);
 	i.current = e;
 	let a = (0, l.useRef)(null), o = G(e.controller.state.capabilities?.features, "references");
 	(0, l.useLayoutEffect)(() => {
 		a.current?.();
 	}, [o]);
-	let [s, c] = (0, l.useState)(null), u = (0, l.useRef)(null), d = (0, l.useRef)(null), [f, p] = (0, l.useState)(!1), [h, g] = (0, l.useState)(0), _ = (0, l.useRef)(!1), [v, y] = (0, l.useState)(!1), [b, x] = (0, l.useState)(null), [S] = (0, l.useState)(() => "haeryong-reader-" + crypto.randomUUID());
+	let [s, c] = (0, l.useState)(null), u = (0, l.useRef)(null), d = (0, l.useRef)(null), f = (0, l.useRef)(null), [p, h] = (0, l.useState)(!1), [g, _] = (0, l.useState)(0), v = (0, l.useRef)(!1), [y, b] = (0, l.useState)(!1), [x, S] = (0, l.useState)(null), [C] = (0, l.useState)(() => "haeryong-reader-" + crypto.randomUUID());
 	(0, l.useEffect)(() => {
 		s !== null && i.current.onConnectionFailure?.({
 			versionId: e.versionId,
@@ -14537,9 +14602,9 @@ function oi(e) {
 		e.context,
 		e.reload
 	]);
-	let C = (0, l.useMemo)(() => {
+	let w = (0, l.useMemo)(() => {
 		let t = e.controller.captureDispatchAuthority();
-		return new Qr({
+		return new si({
 			client: e.controller.client,
 			owner: e.owner,
 			version: e.versionId,
@@ -14548,28 +14613,28 @@ function oi(e) {
 			scope: "reader",
 			guard: () => e.controller.requireVerifiedDispatch(t),
 			failure: (e) => u.current?.(e),
-			notice: (e) => x(e.message)
+			notice: (e) => S(e.message)
 		});
 	}, [
 		e.controller,
 		e.owner,
 		e.versionId,
 		e.context,
-		h
+		g
 	]);
-	ie(e.controller, !0, () => C.revalidate().catch(() => {}));
-	let w = () => {
+	ie(e.controller, !0, () => w.revalidate().catch(() => {}));
+	let T = () => {
 		if (e.controller.prepareReconnect(s?.classified.diagnostics.code), !e.controller.hostMode) {
 			let e = I(location.pathname + location.search + location.hash);
 			t.navigate("/connect?" + new URLSearchParams({ return: e }));
 		}
-	}, T = async () => {
-		if (!_.current) {
-			_.current = !0, y(!0);
+	}, E = async () => {
+		if (!v.current) {
+			v.current = !0, b(!0);
 			try {
-				await C.stop(), c(null), g((e) => e + 1);
+				await w.stop(), c(null), _((e) => e + 1);
 			} catch (t) {
-				let n = Rr(t, {
+				let n = Kr(t, {
 					operation: "reader_close",
 					hosted: e.controller.hostMode
 				});
@@ -14578,153 +14643,153 @@ function oi(e) {
 					contextPrefix: "이전 페이지 연결의 종료를 확인하지 못했습니다"
 				});
 			} finally {
-				_.current = !1, y(!1);
+				v.current = !1, b(!1);
 			}
 		}
 	};
 	return (0, l.useEffect)(() => {
-		let t = e.controller, o = t.client, s = t.captureDispatchAuthority(), l = !0, f = null, h = null, g = null, _ = null, v = null, y = 0, b = /* @__PURE__ */ new Set(), S = /* @__PURE__ */ new Set(), w = null, T = null, E = !1, D = null, O = null, k = 0, A = null, j = new ni(n), M = n, N = null, P = null, F = e.handshakeTimeoutMs ?? ai, I = () => {
-			T !== null && (clearTimeout(T), T = null);
-		}, L = () => {
-			I(), E = !1, T = setTimeout(() => {
-				l && !E && te(new lr("handshake_timeout", "VIEWER_HANDSHAKE_TIMEOUT", "뷰어 프레임 핸드셰이크가 시간 내에 완료되지 않았습니다.", "handshake_timeout"), "viewer_handshake");
-			}, F);
-		}, R = () => {
+		let t = e.controller, o = t.client, s = t.captureDispatchAuthority(), l = !0, p = null, g = null, _ = null, v = null, y = null, b = 0, x = qr(), C = /* @__PURE__ */ new Set(), T = /* @__PURE__ */ new Set(), E = null, D = null, O = !1, k = null, A = null, j = 0, M = null, N = new di(n), P = n, F = null, I = null, L = e.handshakeTimeoutMs ?? mi, R = () => {
+			D !== null && (clearTimeout(D), D = null);
+		}, z = () => {
+			R(), O = !1, D = setTimeout(() => {
+				l && !O && re(new _r("handshake_timeout", "VIEWER_HANDSHAKE_TIMEOUT", "뷰어 프레임 핸드셰이크가 시간 내에 완료되지 않았습니다.", "handshake_timeout"), "viewer_handshake");
+			}, L);
+		}, B = () => {
 			if (!l) throw Error("이전 페이지 연결입니다.");
 			t.requireVerifiedDispatch(s);
-		}, z = (e) => {
-			l && i.current.onNotice(ii(e));
-		}, B = (t, n = null) => ({
+		}, V = (e) => {
+			l && i.current.onNotice(pi(e));
+		}, H = (t, n = null) => ({
 			version: e.versionId,
 			kind: t,
 			page: n
-		}), V = (t) => {
-			if (typeof t.page_path != "string" || typeof t.page_query != "string" || typeof t.page_fragment != "string" || ar(t.page_path, g)) return;
-			let n = or(t.page_query, g), r = or(t.page_fragment, g);
-			M = j.observe({
+		}), ee = (t) => {
+			if (typeof t.page_path != "string" || typeof t.page_query != "string" || typeof t.page_fragment != "string" || pr(t.page_path, _)) return;
+			let n = mr(t.page_query, _), r = mr(t.page_fragment, _);
+			P = N.observe({
 				page: t.page_path,
 				query: n,
 				fragment: r
-			}), i.current.onLocation(M);
-			let a = JSON.stringify(M);
-			a !== N && (N = a, e.personal.save(B("reading-position"), {
-				page_path: M.page,
-				page_query: M.query,
-				page_fragment: M.fragment,
+			}), i.current.onLocation(P);
+			let a = JSON.stringify(P);
+			a !== F && (F = a, e.personal.save(H("reading-position"), {
+				page_path: P.page,
+				page_query: P.query,
+				page_fragment: P.fragment,
 				opened: !0
-			}).catch(z));
-		}, H = (s) => {
+			}).catch(V));
+		}, te = (s) => {
 			let c = s.data;
-			if (!l || f === null || s.source !== r.current?.contentWindow || s.origin !== "null" || !c || typeof c != "object") return;
+			if (!l || p === null || s.source !== r.current?.contentWindow || s.origin !== "null" || !c || typeof c != "object") return;
 			let u = c;
-			if (u.type !== "viewer.loaded" || u.document_id !== e.documentId || u.version_id !== e.versionId || typeof u.page_path != "string" || !ri(u.render_instance_id) || !ri(u.announcement_id) || u.session_id !== f || _ === null || u.session_proof !== _ || b.has(u.announcement_id) || S.has(u.announcement_id)) return;
-			b.add(u.announcement_id);
-			let d = ++y;
-			v?.dispose(), v = null, a.current = null, k++, A = null, e.focusHandle && (e.focusHandle.current = null), i.current.onChannelClosed?.(), w && clearInterval(w), D = null, O = null, P = null, p(!1), L(), o.renderBootstrap(e.versionId, u.page_path).then((c) => {
-				if (R(), d !== y) return;
+			if (u.type !== "viewer.loaded" || u.document_id !== e.documentId || u.version_id !== e.versionId || typeof u.page_path != "string" || !fi(u.render_instance_id) || !fi(u.announcement_id) || u.session_id !== p || v === null || u.session_proof !== v || C.has(u.announcement_id) || T.has(u.announcement_id)) return;
+			C.add(u.announcement_id);
+			let d = ++b;
+			x.onAnnouncement(d, u.document_loaded === !0), y?.dispose(), y = null, a.current = null, j++, M = null, e.focusHandle && (e.focusHandle.current = null), i.current.onChannelClosed?.(), E && clearInterval(E), k = null, A = null, I = null, h(!1), z(), o.renderBootstrap(e.versionId, u.page_path).then((c) => {
+				if (B(), d !== b) return;
 				if (c.selected_page !== u.page_path) {
-					te(new lr("channel_error", "VIEWER_PAGE_MISMATCH", "열린 페이지와 서버 부트스트랩 대상이 일치하지 않습니다.", "viewer_page_mismatch"), "viewer_handshake");
+					re(new _r("channel_error", "VIEWER_PAGE_MISMATCH", "열린 페이지와 서버 부트스트랩 대상이 일치하지 않습니다.", "viewer_page_mismatch"), "viewer_handshake");
 					return;
 				}
-				let l = u.page_path, m = () => {
-					if (R(), d !== y) throw Error("이전 페이지 연결입니다.");
-				}, _ = {
+				let l = u.page_path, f = () => {
+					if (B(), d !== b) throw Error("이전 페이지 연결입니다.");
+				}, m = {
 					versionId: e.versionId,
 					pagePath: l,
 					context: e.context,
 					reload: e.reload,
 					renderGeneration: u.render_instance_id
-				}, b = o, x = {
+				}, v = o, x = {
 					libraryId: t.state.capabilities.library_id,
 					principalId: t.state.session.principal_id,
 					sessionId: t.journalScopeId
-				}, C = e.restore && l === n.page ? e.initialRegion ?? null : null, T = () => {
-					w && clearInterval(w), w = setInterval(() => {
+				}, S = e.restore && l === n.page ? e.initialRegion ?? null : null, C = () => {
+					E && clearInterval(E), E = setInterval(() => {
 						try {
-							m(), D || (D = crypto.randomUUID(), N.requestSnapshot(D));
+							f(), k || (k = crypto.randomUUID(), D.requestSnapshot(k));
 						} catch (e) {
-							z(e);
+							V(e);
 						}
 					}, 750);
-				}, j = () => {
-					O = crypto.randomUUID(), N.applyPosition({
-						correlation_id: O,
+				}, w = () => {
+					A = crypto.randomUUID(), D.applyPosition({
+						correlation_id: A,
 						position: e.restore
 					});
-				}, N = new cr({
+				}, D = new gr({
 					frame: r.current.contentWindow,
 					origin: "null",
 					targetOrigin: "*",
 					parentOrigin: location.origin,
-					sessionId: f,
-					contentBaseUrl: h ?? void 0,
-					capabilityToken: g,
+					sessionId: p,
+					contentBaseUrl: g ?? void 0,
+					capabilityToken: _,
 					requireSessionProof: !0,
-					seenAnnouncements: S,
+					seenAnnouncements: T,
 					page: {
 						document_id: e.documentId,
 						version_id: e.versionId,
 						page_path: l
 					},
-					guard: m,
-					contexts: (e, n) => new Xn(b, new Kn(t.journalStorage), x, e, n, Jn(b)),
+					guard: f,
+					contexts: (e, n) => new ir(v, new Kn(t.journalStorage), x, e, n, Jn(v), void 0, _),
 					openTab(t) {
-						if (m(), ar(t.page_path, g)) return;
-						let n = or(t.page_query, g), r = or(t.page_fragment, g), i = e.logicalRoute ?? (o.publicOrigin ? new URL(`/documents/${e.documentId}/versions/${e.versionId}`, o.publicOrigin).href : new URL(`/documents/${e.documentId}/versions/${e.versionId}`, location.origin).href), a = new URL(i, location.origin);
+						if (f(), pr(t.page_path, _)) return;
+						let n = mr(t.page_query, _), r = mr(t.page_fragment, _), i = e.logicalRoute ?? (o.publicOrigin ? new URL(`/documents/${e.documentId}/versions/${e.versionId}`, o.publicOrigin).href : new URL(`/documents/${e.documentId}/versions/${e.versionId}`, location.origin).href), a = new URL(i, location.origin);
 						a.searchParams.set("page", t.page_path), n ? a.searchParams.set("page_query", n) : a.searchParams.delete("page_query"), r ? a.searchParams.set("page_fragment", r) : a.searchParams.delete("page_fragment"), window.open(a.href, "_blank", "noopener");
 					},
 					ready(r) {
-						m(), E = !0, I(), p(!0), V({
+						f(), O = !0, R(), h(!0), ee({
 							...r,
 							page_path: l
-						}), Number.isFinite(r.scroll_x) && Number.isFinite(r.scroll_y) && (P = JSON.stringify([
+						}), Number.isFinite(r.scroll_x) && Number.isFinite(r.scroll_y) && (I = JSON.stringify([
 							r.scroll_x,
 							r.scroll_y,
-							M.query,
-							M.fragment
+							P.query,
+							P.fragment
 						])), a.current = () => {
-							m(), k++;
+							f(), j++;
 							let e = G(t.state.capabilities?.features, "references") && !!i.current.onReference;
-							e || (A = null), N.referenceNavigation(e ? (e) => {
-								if (m(), !G(t.state.capabilities?.features, "references")) return;
+							e || (M = null), D.referenceNavigation(e ? (e) => {
+								if (f(), !G(t.state.capabilities?.features, "references")) return;
 								let n = crypto.randomUUID();
-								A = {
+								M = {
 									correlation: n,
 									id: e,
-									generation: k
-								}, N.requestSnapshot(n);
+									generation: j
+								}, D.requestSnapshot(n);
 							} : void 0);
-						}, a.current(), i.current.onChannelReady?.(_);
+						}, a.current(), i.current.onChannelReady?.(m);
 						let s = o.publicOrigin;
-						e.logicalRoute ? N.route(e.logicalRoute) : s && N.route(new URL(`/documents/${e.documentId}/versions/${e.versionId}`, s).href), e.restore && l === n.page ? C === null && j() : T();
+						e.logicalRoute ? D.route(e.logicalRoute) : s && D.route(new URL(`/documents/${e.documentId}/versions/${e.versionId}`, s).href), e.restore && l === n.page ? S === null && w() : C();
 					},
 					positionApplied(t, n) {
-						t === O && [
+						t === A && [
 							"fragment",
 							"scroll",
 							"none"
-						].includes(String(n.applied)) && (O = null, n.applied === "scroll" && e.restore && (P = JSON.stringify([
+						].includes(String(n.applied)) && (A = null, n.applied === "scroll" && e.restore && (I = JSON.stringify([
 							e.restore.scroll_x ?? 0,
 							e.restore.scroll_y ?? 0,
-							M.query,
-							M.fragment
-						])), w && clearInterval(w), w = setInterval(() => {
+							P.query,
+							P.fragment
+						])), E && clearInterval(E), E = setInterval(() => {
 							try {
-								m(), D || (D = crypto.randomUUID(), N.requestSnapshot(D));
+								f(), k || (k = crypto.randomUUID(), D.requestSnapshot(k));
 							} catch (e) {
-								z(e);
+								V(e);
 							}
 						}, 750));
 					},
 					position(n, r) {
-						if (A?.correlation === n && Number.isFinite(r.scroll_x) && Number.isFinite(r.scroll_y)) {
-							let e = A;
-							A = null;
+						if (M?.correlation === n && Number.isFinite(r.scroll_x) && Number.isFinite(r.scroll_y)) {
+							let e = M;
+							M = null;
 							let n = () => {
-								if (m(), e.generation !== k || !G(t.state.capabilities?.features, "references")) throw Error("이전 참조 요청입니다.");
+								if (f(), e.generation !== j || !G(t.state.capabilities?.features, "references")) throw Error("이전 참조 요청입니다.");
 							};
 							n(), i.current.onReference?.({
-								..._,
+								...m,
 								referenceId: e.id,
 								position: {
 									scroll_x: r.scroll_x,
@@ -14734,39 +14799,39 @@ function oi(e) {
 							});
 							return;
 						}
-						if (n !== D || !Number.isFinite(r.scroll_x) || !Number.isFinite(r.scroll_y)) return;
-						D = null;
+						if (n !== k || !Number.isFinite(r.scroll_x) || !Number.isFinite(r.scroll_y)) return;
+						k = null;
 						let a = JSON.stringify([
 							r.scroll_x,
 							r.scroll_y,
-							M.query,
-							M.fragment
+							P.query,
+							P.fragment
 						]);
-						P === null ? P = a : a !== P && (P = a, e.personal.save(B("page-position", l), {
-							page_query: M.query,
-							page_fragment: M.fragment,
+						I === null ? I = a : a !== I && (I = a, e.personal.save(H("page-position", l), {
+							page_query: P.query,
+							page_fragment: P.fragment,
 							position: {
 								scroll_x: r.scroll_x,
 								scroll_y: r.scroll_y
 							}
-						}).catch(z));
+						}).catch(V));
 					},
-					location: V,
+					location: ee,
 					display(e, t) {
 						if ((e === "state.changed" || e === "region.selected") && i.current.onNoteContext?.({
-							..._,
+							...m,
 							payload: t
 						}), e === "region.selected") i.current.onRegion?.({
-							..._,
+							...m,
 							regionId: String(t.region_id)
 						}), i.current.onNotice(`선택한 영역: ${String(t.region_id)}`);
 						else if (e === "region.focused") {
-							if (C !== null && t.region_id === C) {
-								let e = C;
-								C = null, i.current.initialRegion === e ? j() : T();
+							if (S !== null && t.region_id === S) {
+								let e = S;
+								S = null, i.current.initialRegion === e ? w() : C();
 							}
 							i.current.onRegionFocus?.({
-								..._,
+								...m,
 								regionId: String(t.region_id),
 								found: t.found === !0,
 								focused: t.focused === !0
@@ -14774,33 +14839,33 @@ function oi(e) {
 						} else i.current.onNotice("페이지 context를 확인했습니다.");
 					},
 					error: (e, t) => {
-						e === "PAGE_CHANNEL_ERROR" ? te(new lr("channel_error", e, t, "page_channel_error"), "viewer_handshake") : i.current.onNotice(`페이지 오류(${Mr(e, g)}): ${Mr(t, g)}`);
+						e === "PAGE_CHANNEL_ERROR" ? re(new _r("channel_error", e, t, "page_channel_error"), "viewer_handshake") : i.current.onNotice(`페이지 오류(${Br(e, _)}): ${Br(t, _)}`);
 					}
-				}), F = r.current, L = (e) => {
-					m(), C !== null && e !== C && (C = null, T()), F?.focus({ preventScroll: !0 }), N.focus(e);
+				}), N = r.current, F = (e) => {
+					f(), S !== null && e !== S && (S = null, C()), N?.focus({ preventScroll: !0 }), D.focus(e);
 				};
-				v = N, N.accept(s), e.focusHandle && (e.focusHandle.current = (e) => {
+				y = D, D.accept(s), e.focusHandle && (e.focusHandle.current = (e) => {
 					try {
-						return L(e), !0;
+						return F(e), !0;
 					} catch {
 						return !1;
 					}
 				});
 			}).catch((e) => {
-				!l || d !== y || e instanceof m || te(e, "reader_bootstrap");
+				!l || d !== b || e instanceof m || re(e, "reader_bootstrap");
 			});
-		}, ee = () => {
-			l && (l = !1, y++, k++, A = null, a.current = null, I(), i.current.onChannelClosed?.(), window.removeEventListener("message", H), w && clearInterval(w), v?.dispose(), v = null, e.focusHandle && (e.focusHandle.current = null), C.stop().catch(() => {}));
-		}, te = (n, r) => {
+		}, ne = () => {
+			l && (l = !1, b++, j++, M = null, a.current = null, R(), i.current.onChannelClosed?.(), window.removeEventListener("message", te), E && clearInterval(E), y?.dispose(), y = null, e.focusHandle && (e.focusHandle.current = null), w.stop().catch(() => {}));
+		}, re = (n, r) => {
 			if (!l) return;
-			let a = g;
-			ee();
-			let o = Rr(n, {
+			let a = _;
+			ne();
+			let o = Kr(n, {
 				operation: r,
 				hosted: t.hostMode,
 				activeCapabilityToken: a
 			});
-			p(!1), c({
+			h(!1), c({
 				classified: o,
 				contextPrefix: "페이지 연결을 확인하지 못했습니다"
 			}), o.revokeProtectedReader && i.current.onDeliveryRevoked?.({
@@ -14810,19 +14875,21 @@ function oi(e) {
 				error: o
 			});
 		};
-		return u.current = (e) => te(e, "reader_renew"), d.current = () => {
-			l && f !== null && !E && te(new lr("iframe_load", "IFRAME_LOAD_FAILED", "뷰어 프레임을 불러오지 못했습니다.", "iframe_load_error"), "viewer_load");
-		}, window.addEventListener("message", H), c(null), p(!1), x(null), C.start().then((e) => {
+		return u.current = (e) => re(e, "reader_renew"), d.current = () => {
+			l && p !== null && re(new _r("iframe_load", "IFRAME_LOAD_FAILED", "뷰어 프레임을 불러오지 못했습니다.", "iframe_load_error"), "viewer_load");
+		}, f.current = () => {
+			l && p !== null && x.onFrameLoad(b) && (b++, x.onReArm(b), y?.dispose(), y = null, a.current = null, j++, M = null, e.focusHandle && (e.focusHandle.current = null), i.current.onChannelClosed?.(), E &&= (clearInterval(E), null), k = null, A = null, I = null, h(!1), z());
+		}, window.addEventListener("message", te), c(null), h(!1), S(null), w.start().then((e) => {
 			if (!l) return;
-			if (x(null), R(), !e.content_base_url) throw new lr("iframe_load", "VIEWER_URL_MISSING", "페이지 연결 주소를 확인하지 못했습니다.", "missing_content_base_url");
-			let t = ir(e.content_base_url);
-			if (!t) throw new lr("iframe_load", "VIEWER_TOKEN_INVALID", "페이지 연결 토큰 형식을 확인하지 못했습니다.", "invalid_capability_token");
-			f = e.session_id, h = e.content_base_url, g = t, _ = rr(t);
+			if (S(null), B(), !e.content_base_url) throw new _r("iframe_load", "VIEWER_URL_MISSING", "페이지 연결 주소를 확인하지 못했습니다.", "missing_content_base_url");
+			let t = fr(e.content_base_url);
+			if (!t) throw new _r("iframe_load", "VIEWER_TOKEN_INVALID", "페이지 연결 토큰 형식을 확인하지 못했습니다.", "invalid_capability_token");
+			p = e.session_id, g = e.content_base_url, _ = t, v = dr(t);
 			let i = e.render_origin || o.publicOrigin || location.origin, a = n.page.split("/").map(encodeURIComponent).join("/"), s = new URL(a, new URL(e.content_base_url, i));
-			if (n.query && (s.search = "?" + n.query), n.fragment && (s.hash = "#" + n.fragment), !r.current) throw new lr("iframe_load", "VIEWER_FRAME_UNAVAILABLE", "페이지 열기 준비를 완료하지 못했습니다.", "frame_unavailable");
-			r.current.dataset.renderDelivery = e.delivery, r.current.dataset.renderSession = e.session_id, L(), r.current.src = s.href;
-		}).catch((e) => te(e, "reader_open")), () => {
-			ee(), u.current = null, d.current = null;
+			if (n.query && (s.search = "?" + n.query), n.fragment && (s.hash = "#" + n.fragment), !r.current) throw new _r("iframe_load", "VIEWER_FRAME_UNAVAILABLE", "페이지 열기 준비를 완료하지 못했습니다.", "frame_unavailable");
+			r.current.dataset.renderDelivery = e.delivery, r.current.dataset.renderSession = e.session_id, x.reset(), z(), r.current.src = s.href;
+		}).catch((e) => re(e, "reader_open")), () => {
+			ne(), u.current = null, d.current = null, f.current = null;
 		};
 	}, [
 		e.controller,
@@ -14835,48 +14902,49 @@ function oi(e) {
 		e.logicalRoute,
 		e.handshakeTimeoutMs,
 		n,
-		h,
-		C
+		g,
+		w
 	]), /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "reader-content",
 		"aria-label": "결과 뷰어",
 		children: [
-			s && /* @__PURE__ */ (0, $.jsx)(ti, {
+			s && /* @__PURE__ */ (0, $.jsx)(ui, {
 				error: s.classified,
 				contextPrefix: s.contextPrefix,
 				headingLevel: 3,
 				hosted: e.controller.hostMode,
 				href: t.href,
 				onNavigate: t.navigate,
-				busy: v,
+				busy: y,
 				busyLabel: "이전 연결을 닫는 중…",
-				onReopen: () => void T(),
-				onRetry: () => void T(),
-				onReconnect: w,
+				onReopen: () => void E(),
+				onRetry: () => void E(),
+				onReconnect: T,
 				onReload: () => location.reload()
 			}),
-			!s && !f && /* @__PURE__ */ (0, $.jsx)("p", {
+			!s && !p && /* @__PURE__ */ (0, $.jsx)("p", {
 				role: "status",
-				children: b ?? "페이지를 여는 중…"
+				children: x ?? "페이지를 여는 중…"
 			}),
-			!s && (!f || v) && /* @__PURE__ */ (0, $.jsx)("button", {
+			!s && (!p || y) && /* @__PURE__ */ (0, $.jsx)("button", {
 				type: "button",
 				onClick: () => location.reload(),
 				children: "화면 전체 새로고침"
 			}),
 			s === null && /* @__PURE__ */ (0, $.jsx)("iframe", {
 				ref: r,
-				name: S,
+				name: C,
 				title: "결과 뷰어",
 				className: "reader-frame",
 				src: "about:blank",
 				sandbox: "allow-scripts allow-forms allow-popups",
+				onLoad: () => f.current?.(),
 				onError: () => d.current?.()
-			}, h)
+			}, g)
 		]
 	});
 }
-function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, closeHandle: a, handshakeTimeoutMs: o }) {
+function gi({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, closeHandle: a, handshakeTimeoutMs: o }) {
 	let s = re(), c = (0, l.useRef)(null), [u] = (0, l.useState)(() => "haeryong-draft-" + crypto.randomUUID()), [d, f] = (0, l.useState)(null), [p, m] = (0, l.useState)(!1), [h, g] = (0, l.useState)(!1), [_, v] = (0, l.useState)(!1), [y, b] = (0, l.useState)(0), x = (0, l.useRef)(!1), S = (0, l.useRef)({
 		onClose: r,
 		onNotice: i
@@ -14885,11 +14953,11 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 		onClose: r,
 		onNotice: i
 	};
-	let C = (0, l.useRef)(() => {}), w = (0, l.useRef)(null), T = (0, l.useRef)(null), E = ei(t), D = (0, l.useMemo)(() => {
+	let C = (0, l.useRef)(() => {}), w = (0, l.useRef)(null), T = (0, l.useRef)(null), E = (0, l.useRef)(null), D = li(t), O = (0, l.useMemo)(() => {
 		let r = e.captureDispatchAuthority();
-		return new Qr({
-			client: $r(e.client, t, n),
-			version: E,
+		return new si({
+			client: ci(e.client, t, n),
+			version: D,
 			owner: JSON.stringify([
 				e.state.capabilities?.library_id,
 				e.state.session?.principal_id,
@@ -14900,40 +14968,40 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 			scope: "draft",
 			guard: () => e.requireVerifiedDispatch(r),
 			failure: (t) => {
-				let n = T.current;
+				let n = E.current;
 				C.current(), f({
-					classified: Rr(t, {
+					classified: Kr(t, {
 						operation: "draft_renew",
 						hosted: e.hostMode,
 						draft: !0,
 						activeCapabilityToken: n
 					}),
 					contextPrefix: "미리보기 연결을 확인하지 못했습니다"
-				}), D.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + ii(e)));
+				}), O.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + pi(e)));
 			},
 			closed: (e) => S.current.onNotice(e === "confirmed-closed" ? "미리보기 종료 응답 204 확인 · capability 종료 완료" : "미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),
 			notice: (e) => S.current.onNotice(e.message)
 		});
 	}, [
 		e,
-		E,
+		D,
 		n,
 		y
 	]);
-	ie(e, !0, () => D.revalidate());
-	let O = () => {
+	ie(e, !0, () => O.revalidate());
+	let k = () => {
 		if (e.prepareReconnect(d?.classified.diagnostics.code), !e.hostMode) {
 			let e = I(location.pathname + location.search + location.hash);
 			s.navigate("/connect?" + new URLSearchParams({ return: e }));
 		}
-	}, k = async () => {
+	}, A = async () => {
 		if (!x.current) {
 			x.current = !0, g(!0);
 			try {
-				await D.stop(), f(null), v(!1), b((e) => e + 1);
+				await O.stop(), f(null), v(!1), b((e) => e + 1);
 			} catch (t) {
 				f({
-					classified: Rr(t, {
+					classified: Kr(t, {
 						operation: "draft_close",
 						hosted: e.hostMode,
 						draft: !0
@@ -14946,43 +15014,45 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 		}
 	};
 	(0, l.useEffect)(() => {
-		let r = !0, i = null, s = null, l = null, u = null, d = null, p = null, h = 0, g = /* @__PURE__ */ new Set(), _ = /* @__PURE__ */ new Set(), y = e.captureDispatchAuthority(), b = null, x = !1, E = o ?? ai, O = () => {
-			b !== null && (clearTimeout(b), b = null);
-		}, k = () => {
-			r && (r = !1, h++, O(), p?.dispose(), p = null, T.current = null, window.removeEventListener("message", N), m(!1), v(!0), c.current && (c.current.src = "about:blank"));
-		}, A = (t, n) => {
+		let r = !0, i = null, s = null, l = null, u = null, d = null, p = null, h = 0, g = qr(), _ = /* @__PURE__ */ new Set(), y = /* @__PURE__ */ new Set(), b = e.captureDispatchAuthority(), x = null, D = !1, k = o ?? mi, A = () => {
+			x !== null && (clearTimeout(x), x = null);
+		}, j = () => {
+			r && (r = !1, h++, A(), p?.dispose(), p = null, E.current = null, window.removeEventListener("message", F), m(!1), v(!0), c.current && (c.current.src = "about:blank"));
+		}, M = (t, n) => {
 			if (!r) return;
 			let i = l;
-			k(), f({
-				classified: Rr(t, {
+			j(), f({
+				classified: Kr(t, {
 					operation: n,
 					hosted: e.hostMode,
 					draft: !0,
 					activeCapabilityToken: i
 				}),
 				contextPrefix: "미리보기 연결을 확인하지 못했습니다"
-			}), D.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + ii(e)));
-		}, j = () => {
-			O(), x = !1, b = setTimeout(() => {
-				r && !x && A(new lr("handshake_timeout", "VIEWER_HANDSHAKE_TIMEOUT", "미리보기 핸드셰이크가 시간 내에 완료되지 않았습니다.", "handshake_timeout"), "viewer_handshake");
-			}, E);
+			}), O.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + pi(e)));
+		}, N = () => {
+			A(), D = !1, x = setTimeout(() => {
+				r && !D && M(new _r("handshake_timeout", "VIEWER_HANDSHAKE_TIMEOUT", "미리보기 핸드셰이크가 시간 내에 완료되지 않았습니다.", "handshake_timeout"), "viewer_handshake");
+			}, k);
 		};
-		C.current = k, w.current = () => {
-			r && i !== null && !x && A(new lr("iframe_load", "IFRAME_LOAD_FAILED", "미리보기 프레임을 불러오지 못했습니다.", "iframe_load_error"), "viewer_load");
+		C.current = j, w.current = () => {
+			r && i !== null && M(new _r("iframe_load", "IFRAME_LOAD_FAILED", "미리보기 프레임을 불러오지 못했습니다.", "iframe_load_error"), "viewer_load");
+		}, T.current = () => {
+			r && i !== null && g.onFrameLoad(h) && (h++, g.onReArm(h), p?.dispose(), p = null, m(!1), N());
 		};
-		let M = () => (k(), D.stop());
-		a && (a.current = M);
-		let N = (n) => {
-			if (!r || i === null || !e.isCurrentDispatchAuthority(y) || n.source !== c.current?.contentWindow || n.origin !== "null") return;
+		let P = () => (j(), O.stop());
+		a && (a.current = P);
+		let F = (n) => {
+			if (!r || i === null || !e.isCurrentDispatchAuthority(b) || n.source !== c.current?.contentWindow || n.origin !== "null") return;
 			let a = n.data;
-			if (a?.type !== "viewer.loaded" || a.document_id !== t.draft_id || a.version_id !== d || typeof a.page_path != "string" || !ri(a.render_instance_id) || !ri(a.announcement_id) || a.session_id !== i || u === null || a.session_proof !== u || g.has(a.announcement_id) || _.has(a.announcement_id)) return;
-			g.add(a.announcement_id);
+			if (a?.type !== "viewer.loaded" || a.document_id !== t.draft_id || a.version_id !== d || typeof a.page_path != "string" || !fi(a.render_instance_id) || !fi(a.announcement_id) || a.session_id !== i || u === null || a.session_proof !== u || _.has(a.announcement_id) || y.has(a.announcement_id)) return;
+			_.add(a.announcement_id);
 			let o = ++h;
-			p?.dispose(), m(!1), j();
+			g.onAnnouncement(o, a.document_loaded === !0), p?.dispose(), m(!1), N();
 			let f = () => {
 				if (!r || o !== h) throw Error("이전 미리보기 연결입니다.");
-				e.requireVerifiedDispatch(y);
-			}, v = new cr({
+				e.requireVerifiedDispatch(b);
+			}, v = new gr({
 				frame: c.current.contentWindow,
 				origin: "null",
 				targetOrigin: "*",
@@ -14991,7 +15061,7 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 				contentBaseUrl: s ?? void 0,
 				capabilityToken: l,
 				requireSessionProof: !0,
-				seenAnnouncements: _,
+				seenAnnouncements: y,
 				page: {
 					document_id: t.draft_id,
 					version_id: d,
@@ -14999,54 +15069,54 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 				},
 				guard: f,
 				ready() {
-					f(), x = !0, O(), v.referenceNavigation(), m(!0);
+					f(), D = !0, A(), v.referenceNavigation(), m(!0);
 				},
 				display() {},
 				error(e, t) {
-					f(), Nr(e, x) ? A(new lr("channel_error", e, t, e === "PAGE_CHANNEL_ERROR" ? "page_channel_error" : null), "viewer_handshake") : S.current.onNotice(`미리보기 페이지 오류(${Mr(e, l)}): ${Mr(t, l)}`);
+					f(), Vr(e, D) ? M(new _r("channel_error", e, t, e === "PAGE_CHANNEL_ERROR" ? "page_channel_error" : null), "viewer_handshake") : S.current.onNotice(`미리보기 페이지 오류(${Br(e, l)}): ${Br(t, l)}`);
 				}
 			});
 			p = v, v.accept(n);
-		}, P = be(e.hostMode, e.client.publicOrigin, e.state.capabilities);
-		if (!P.allowed) return k(), f({
-			classified: Ir(P.reason),
+		}, I = be(e.hostMode, e.client.publicOrigin, e.state.capabilities);
+		if (!I.allowed) return j(), f({
+			classified: Wr(I.reason),
 			contextPrefix: "미리보기 연결을 확인하지 못했습니다"
 		}), () => {
-			k(), w.current = null, a?.current === M && (a.current = null);
+			j(), w.current = null, a?.current === P && (a.current = null);
 		};
-		window.addEventListener("message", N), f(null), v(!1), m(!1);
-		let F = e.subscribe(() => {
-			e.isCurrentDispatchAuthority(y) || (k(), D.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + ii(e))));
+		window.addEventListener("message", F), f(null), v(!1), m(!1);
+		let L = e.subscribe(() => {
+			e.isCurrentDispatchAuthority(b) || (j(), O.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + pi(e))));
 		});
-		return D.start().then((t) => {
+		return O.start().then((t) => {
 			if (!r) return;
-			if (e.requireVerifiedDispatch(y), !t.content_base_url) throw new lr("iframe_load", "VIEWER_URL_MISSING", "미리보기 연결 주소를 확인하지 못했습니다.", "missing_content_base_url");
-			let a = ir(t.content_base_url);
-			if (!a) throw new lr("iframe_load", "VIEWER_TOKEN_INVALID", "미리보기 연결 토큰 형식을 확인하지 못했습니다.", "invalid_capability_token");
-			i = t.session_id, s = t.content_base_url, l = a, T.current = a, u = rr(a), d = t.version_id;
+			if (e.requireVerifiedDispatch(b), !t.content_base_url) throw new _r("iframe_load", "VIEWER_URL_MISSING", "미리보기 연결 주소를 확인하지 못했습니다.", "missing_content_base_url");
+			let a = fr(t.content_base_url);
+			if (!a) throw new _r("iframe_load", "VIEWER_TOKEN_INVALID", "미리보기 연결 토큰 형식을 확인하지 못했습니다.", "invalid_capability_token");
+			i = t.session_id, s = t.content_base_url, l = a, E.current = a, u = dr(a), d = t.version_id;
 			let o = t.render_origin || e.client.publicOrigin || location.origin, f = n.split("/").map(encodeURIComponent).join("/"), p = new URL(f, new URL(t.content_base_url, o));
-			if (!c.current) throw new lr("iframe_load", "VIEWER_FRAME_UNAVAILABLE", "미리보기 준비를 완료하지 못했습니다.", "frame_unavailable");
-			c.current.dataset.renderDelivery = t.delivery, c.current.dataset.renderSession = t.session_id, j(), c.current.src = p.href;
+			if (!c.current) throw new _r("iframe_load", "VIEWER_FRAME_UNAVAILABLE", "미리보기 준비를 완료하지 못했습니다.", "frame_unavailable");
+			c.current.dataset.renderDelivery = t.delivery, c.current.dataset.renderSession = t.session_id, g.reset(), N(), c.current.src = p.href;
 		}).catch((e) => {
-			A(e, "draft_open");
+			M(e, "draft_open");
 		}), () => {
-			k(), F(), w.current = null, a?.current === M && (a.current = null), D.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + ii(e)));
+			j(), L(), w.current = null, T.current = null, a?.current === P && (a.current = null), O.stop().catch((e) => S.current.onNotice("미리보기 종료 미확인: " + pi(e)));
 		};
 	}, [
 		e,
-		E,
-		n,
 		D,
+		n,
+		O,
 		o,
 		y
 	]);
-	let A = async () => {
+	let j = async () => {
 		C.current(), g(!0);
 		try {
-			await D.stop(), S.current.onClose();
+			await O.stop(), S.current.onClose();
 		} catch (t) {
 			f({
-				classified: Rr(t, {
+				classified: Kr(t, {
 					operation: "draft_close",
 					hosted: e.hostMode,
 					draft: !0
@@ -15060,7 +15130,7 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "draft-preview",
 		onKeyDown: (e) => {
-			e.key === "Escape" && (e.stopPropagation(), A());
+			e.key === "Escape" && (e.stopPropagation(), j());
 		},
 		"aria-label": "미게시 초안 격리 미리보기",
 		children: [
@@ -15070,7 +15140,7 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 				t.revision
 			] }),
 			/* @__PURE__ */ (0, $.jsx)("p", { children: "후보 페이지의 스크립트·상대 자산을 격리된 sandbox에서 표시합니다. 발행·개인 Review는 별도입니다." }),
-			d ? /* @__PURE__ */ (0, $.jsx)(ti, {
+			d ? /* @__PURE__ */ (0, $.jsx)(ui, {
 				error: d.classified,
 				contextPrefix: d.contextPrefix,
 				headingLevel: 3,
@@ -15079,11 +15149,11 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 				onNavigate: s.navigate,
 				busy: h,
 				busyLabel: "종료 확인 중…",
-				onReopen: () => void k(),
-				onRetry: () => void k(),
-				onReconnect: O,
+				onReopen: () => void A(),
+				onRetry: () => void A(),
+				onReconnect: k,
 				onReload: () => location.reload(),
-				onClosePreview: () => void A()
+				onClosePreview: () => void j()
 			}) : !p && !_ ? /* @__PURE__ */ (0, $.jsx)("p", {
 				role: "status",
 				children: "미리보기 연결 중…"
@@ -15091,7 +15161,7 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 			!d && /* @__PURE__ */ (0, $.jsx)("button", {
 				type: "button",
 				disabled: h,
-				onClick: () => void A(),
+				onClick: () => void j(),
 				children: h ? "종료 확인 중…" : "미리보기 닫기"
 			}),
 			!_ && !d ? /* @__PURE__ */ (0, $.jsx)("iframe", {
@@ -15101,6 +15171,7 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 				className: "reader-frame",
 				src: "about:blank",
 				sandbox: "allow-scripts allow-forms allow-popups",
+				onLoad: () => T.current?.(),
 				onError: () => w.current?.()
 			}, y) : null
 		]
@@ -15108,14 +15179,14 @@ function si({ controller: e, draft: t, pagePath: n, onClose: r, onNotice: i, clo
 }
 //#endregion
 //#region src/client/download.ts
-var ci = class extends Error {
+var _i = class extends Error {
 	stage;
 	cleanupError;
 	constructor(e, t) {
 		super(`package download incomplete at ${e}`), this.name = "PackageDownloadIncomplete", this.stage = e, t !== void 0 && (this.cause = t);
 	}
 };
-function li(e) {
+function vi(e) {
 	return {
 		write: async (t) => {
 			await e.write(t);
@@ -15128,12 +15199,12 @@ function li(e) {
 		}
 	};
 }
-async function ui(e, t, n, r = {}, i = {}) {
+async function yi(e, t, n, r = {}, i = {}) {
 	let a;
 	try {
 		a = await e.packageStream(t);
 	} catch (e) {
-		throw new ci("reader", e);
+		throw new _i("reader", e);
 	}
 	let o;
 	try {
@@ -15141,23 +15212,23 @@ async function ui(e, t, n, r = {}, i = {}) {
 		let e = { ...i };
 		a.validator && (e.expected = a.validator), o = await n.openWritable(e);
 	} catch (e) {
-		throw a.cancel(), new ci("write", e);
+		throw a.cancel(), new _i("write", e);
 	}
 	let s = a.body.getReader(), c = 0;
 	try {
 		for (;;) {
 			let e = await s.read();
-			if (r.shouldContinue && !r.shouldContinue()) throw new ci("cancelled");
+			if (r.shouldContinue && !r.shouldContinue()) throw new _i("cancelled");
 			if (r.guard?.(), e.done) break;
 			c += e.value.byteLength;
 			try {
 				await o.write(e.value);
 			} catch (e) {
-				throw new ci("write", e);
+				throw new _i("write", e);
 			}
 			r.onProgress?.(c);
 		}
-		if (r.shouldContinue && !r.shouldContinue()) throw new ci("cancelled");
+		if (r.shouldContinue && !r.shouldContinue()) throw new _i("cancelled");
 	} catch (e) {
 		let t;
 		try {
@@ -15166,7 +15237,7 @@ async function ui(e, t, n, r = {}, i = {}) {
 			t = e;
 		}
 		a.cancel();
-		let n = e instanceof ci ? e : new ci("reader", e);
+		let n = e instanceof _i ? e : new _i("reader", e);
 		throw t !== void 0 && (n.cleanupError = t), n;
 	}
 	try {
@@ -15176,24 +15247,24 @@ async function ui(e, t, n, r = {}, i = {}) {
 			warning: e && typeof e == "object" && typeof e.warning == "string" ? e.warning : void 0
 		};
 	} catch (e) {
-		throw new ci("close", e);
+		throw new _i("close", e);
 	}
 }
-function di() {
+function bi() {
 	let e = globalThis, t = typeof DataTransferItem < "u" ? DataTransferItem.prototype : void 0;
 	return {
 		savePicker: typeof e.showSaveFilePicker == "function",
 		directoryDrop: typeof t?.getAsFileSystemHandle == "function"
 	};
 }
-function fi(e) {
+function xi(e) {
 	return {
 		label: e.name,
 		exists: async () => null,
-		openWritable: async () => li(await e.createWritable())
+		openWritable: async () => vi(await e.createWritable())
 	};
 }
-function pi(e, t) {
+function Si(e, t) {
 	return {
 		label: `${e.name}/${t}`,
 		exists: async () => {
@@ -15204,15 +15275,15 @@ function pi(e, t) {
 				throw e;
 			}
 		},
-		openWritable: async () => li(await (await e.getFileHandle(t, { create: !0 })).createWritable())
+		openWritable: async () => vi(await (await e.getFileHandle(t, { create: !0 })).createWritable())
 	};
 }
-function mi(e) {
+function Ci(e) {
 	return `haeryong-${e}.zip`;
 }
 //#endregion
 //#region src/client/provider-status.ts
-var hi = /* @__PURE__ */ new Set([
+var wi = /* @__PURE__ */ new Set([
 	"ready",
 	"auth_required",
 	"quota_unavailable",
@@ -15222,11 +15293,11 @@ var hi = /* @__PURE__ */ new Set([
 	"paused",
 	"provider_error"
 ]);
-function gi(e) {
-	if (!e || !hi.has(e.state) || e.ordinary_usage_allowed !== null && typeof e.ordinary_usage_allowed != "boolean") throw Error("지원되는 제공자 상태 정보를 확인할 수 없습니다");
+function Ti(e) {
+	if (!e || !wi.has(e.state) || e.ordinary_usage_allowed !== null && typeof e.ordinary_usage_allowed != "boolean") throw Error("지원되는 제공자 상태 정보를 확인할 수 없습니다");
 	return e;
 }
-function _i(e, t) {
+function Ei(e, t) {
 	return !e.verified || e.busy || t === "bootstrap" && !e.sawDegraded || e.status === null && e.error === null && e.sawDegraded ? null : {
 		status: null,
 		error: null,
@@ -15236,8 +15307,8 @@ function _i(e, t) {
 }
 //#endregion
 //#region src/client/stream.ts
-var vi = o();
-function yi(e, t) {
+var Di = o();
+function Oi(e, t) {
 	let n = e.getReader();
 	return new ReadableStream({
 		async pull(e) {
@@ -15263,15 +15334,15 @@ function yi(e, t) {
 }
 //#endregion
 //#region src/client/native-wire.ts
-var bi = () => new h(/* @__PURE__ */ Error("Invalid native transport response"));
-function xi(e) {
+var ki = () => new h(/* @__PURE__ */ Error("Invalid native transport response"));
+function Ai(e) {
 	let t = atob(e);
-	if (btoa(t) !== e) throw bi();
+	if (btoa(t) !== e) throw ki();
 	return Uint8Array.from(t, (e) => e.charCodeAt(0));
 }
 //#endregion
 //#region src/client/native-fs.ts
-function Si(e, t, n, r) {
+function ji(e, t, n, r) {
 	return {
 		size: r,
 		slice(i, a) {
@@ -15279,7 +15350,7 @@ function Si(e, t, n, r) {
 				if (!Number.isSafeInteger(i) || !Number.isSafeInteger(a) || i < 0 || a < i || a > r) throw Error(`native range ${i}:${a} is outside the captured file`);
 				let o = [], s = i;
 				for (; s < a;) {
-					let r = Math.min(1048576, a - s), i = xi((await e.readSourceRange(t, n, s, r)).bytes_b64);
+					let r = Math.min(1048576, a - s), i = Ai((await e.readSourceRange(t, n, s, r)).bytes_b64);
 					if (i.byteLength !== r) throw Error("native source returned a truncated range");
 					o.push(i), s += r;
 				}
@@ -15290,7 +15361,7 @@ function Si(e, t, n, r) {
 		}
 	};
 }
-async function Ci(e, t) {
+async function Mi(e, t) {
 	let n = await e.chooseImportSource(t);
 	if (n.canceled) return { canceled: !0 };
 	try {
@@ -15304,12 +15375,12 @@ async function Ci(e, t) {
 			kind: t.kind,
 			size: t.size,
 			linkTarget: t.link_target,
-			file: t.kind === "file" ? Si(e, n.handle, t.path, t.size ?? 0) : void 0
+			file: t.kind === "file" ? ji(e, n.handle, t.path, t.size ?? 0) : void 0
 		})) : [{
 			path: Gt,
 			kind: "file",
 			size: t[0]?.size ?? 0,
-			file: Si(e, n.handle, t[0]?.path ?? "_input", t[0]?.size ?? 0)
+			file: ji(e, n.handle, t[0]?.path ?? "_input", t[0]?.size ?? 0)
 		}];
 		return {
 			input: {
@@ -15330,17 +15401,17 @@ async function Ci(e, t) {
 		throw t;
 	}
 }
-async function wi(e, t) {
+async function Ni(e, t) {
 	let n = await e.sourceVerifyStable(t);
 	if (!n.stable) throw new d(409, "NATIVE_SOURCE_CHANGED", !1, 0, n.changed_path ? { changed_path: n.changed_path } : {});
 }
-var Ti = class extends Error {
+var Pi = class extends Error {
 	constructor(e) {
 		super("완료 여부를 확인할 수 없습니다. 대상에 이미 파일이 있을 수 있으니 확인 후 다시 시도하세요."), this.name = "NativeCloseUncertainError", this.code = "NATIVE_CLOSE_UNCERTAIN", e !== void 0 && (this.cause = e);
 	}
 	code;
-}, Ei = "게시는 완료되었으나 디스크 동기화 확인에 실패했습니다.";
-function Di(e, t) {
+}, Fi = "게시는 완료되었으나 디스크 동기화 확인에 실패했습니다.";
+function Ii(e, t) {
 	let n = t.handle;
 	return {
 		label: t.label,
@@ -15351,9 +15422,9 @@ function Di(e, t) {
 			},
 			close: async () => {
 				try {
-					return (await e.destClose(n)).durability === "unconfirmed" ? { warning: Ei } : void 0;
+					return (await e.destClose(n)).durability === "unconfirmed" ? { warning: Fi } : void 0;
 				} catch (e) {
-					throw e instanceof d ? e : new Ti(e);
+					throw e instanceof d ? e : new Pi(e);
 				}
 			},
 			abort: async () => {
@@ -15364,41 +15435,41 @@ function Di(e, t) {
 }
 //#endregion
 //#region src/client/draft-actions.ts
-var Oi = (e, t, n) => {
+var Li = (e, t, n) => {
 	e.refused = {
 		status: t.status,
 		code: t.code
 	}, n(e);
 };
-async function ki(e, t, n, r, i) {
+async function Ri(e, t, n, r, i) {
 	if (i(), t.dispatchReady) try {
 		return await v(t.key, (t) => (i(), e.operation(t))), !0;
 	} catch (e) {
-		if (e instanceof d) throw Oi(t, e, r), e;
+		if (e instanceof d) throw Li(t, e, r), e;
 		if (!(e instanceof Error && e.cause instanceof d && e.cause.status === 404)) throw e;
 	}
 	if (t.refused) throw Error("확정된 거부를 확인하고 새 동작을 선택해 주세요.");
 	return dn(t.runtimeGeneration, n), !1;
 }
-async function Ai(e, t, n, r, i) {
+async function zi(e, t, n, r, i) {
 	if (i(), dn(t.runtimeGeneration, n), t.refused) throw Error("확정된 거부를 확인하고 새 동작을 선택해 주세요.");
 	t.dispatchReady = !0, r(t);
 	try {
 		t.action === "publish" ? await e.draftPublish(t.draftId, t.etag, t.key) : await e.draftPatch(t.draftId, t.body, t.etag, t.key);
 	} catch (e) {
-		throw e instanceof d && (e.status === 412 || e.status === 409 && e.code === "VERSION_CONFLICT") && Oi(t, e, r), e;
+		throw e instanceof d && (e.status === 412 || e.status === 409 && e.code === "VERSION_CONFLICT") && Li(t, e, r), e;
 	}
 }
-function ji(e, t, n) {
+function Bi(e, t, n) {
 	if (!n.refused || e.getItem(t + n.draftId) !== JSON.stringify(n)) throw Error("확정된 원래 거부를 먼저 확인해 주세요.");
 	e.setItem(t + "history:" + n.draftId + ":" + n.key, JSON.stringify(n)), e.removeItem(t + n.draftId);
 }
-function Mi(e) {
+function Vi(e) {
 	let t = e.captureDispatchAuthority();
 	if (t === null) throw new g();
 	return e.requireVerifiedDispatch(t), t;
 }
-var Ni = class {
+var Hi = class {
 	#e = null;
 	begin() {
 		let e = { stopped: !1 };
@@ -15414,13 +15485,13 @@ var Ni = class {
 		if (!this.continues(e)) throw Error("전송 중지됨. 원래 초안 작업을 유지합니다.");
 	}
 };
-function Pi(e) {
+function Ui(e) {
 	return e.status === 412 ? "다른 동작으로 초안이 바뀌었습니다. 거부를 확인한 뒤 현재 초안을 다시 읽고 새 동작을 선택하세요." : e.status === 409 && e.code === "VERSION_CONFLICT" ? "대상 문서에 새 버전이 발행되어 이 초안의 원래 기준으로는 발행할 수 없습니다. 이 초안과 교체 결과는 원래 기준을 유지합니다. 현재 기준을 사용하려면 새 연결 생성/초안을 명시적으로 요청하세요." : "원래 초안 동작의 실패가 확정되었습니다. 거부를 확인한 뒤 현재 초안에서 가능한 새 동작을 선택하세요.";
 }
 //#endregion
 //#region src/app/screens/generation-drafts.tsx
-var Fi = (e) => e instanceof d && (e.status === 412 || e.status === 409 && e.code === "VERSION_CONFLICT") ? Pi(e) : e instanceof Error ? e.message : String(e);
-function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
+var Wi = (e) => e instanceof d && (e.status === 412 || e.status === 409 && e.code === "VERSION_CONFLICT") ? Ui(e) : e instanceof Error ? e.message : String(e);
+function Gi({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 	let { navigate: i } = re(), a = e.client, o = e.state.capabilities?.library_id ?? "", s = e.state.session?.principal_id ?? "", c = e.state.capabilities?.features.document_purpose === !0, { canWrite: u, canRetryGeneration: f } = me(e.state.phase, e.state.session?.scope.kind, e.state.capabilities?.features), p = be(e.hostMode, e.client.publicOrigin, e.state.capabilities), h = `haeryong.draft-action.v1:${o}:${s}:`, [g] = (0, l.useState)(() => e.hostMode ? e.journalStorage : void 0), _ = () => g ?? e.journalStorage, [v] = (0, l.useState)(() => new Vt("haeryong.draft-uploads.v1", g)), [y] = (0, l.useState)(() => new Zt(a, v)), [b, x] = (0, l.useState)(""), [S, C] = (0, l.useState)([]), [w, T] = (0, l.useState)(null), [E, D] = (0, l.useState)(null), [O, k] = (0, l.useState)(null);
 	(0, l.useEffect)(() => {
 		k(null);
@@ -15480,7 +15551,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 	(0, l.useEffect)(() => {
 		se([]), W(null), ce(!1), ue(null);
 	}, [de]);
-	let [fe, pe] = (0, l.useState)(null), [he, J] = (0, l.useState)(null), [Y, ge] = (0, l.useState)(!1), [_e, ve] = (0, l.useState)(null), [ye, xe] = (0, l.useState)(""), [Se] = (0, l.useState)(() => new Ni()), X = (0, l.useRef)(!0), Ce = (0, l.useRef)(null), we = (0, l.useRef)(!1), Te = (0, l.useRef)(0), Ee = (0, l.useRef)(b);
+	let [fe, pe] = (0, l.useState)(null), [he, J] = (0, l.useState)(null), [Y, ge] = (0, l.useState)(!1), [_e, ve] = (0, l.useState)(null), [ye, xe] = (0, l.useState)(""), [Se] = (0, l.useState)(() => new Hi()), X = (0, l.useRef)(!0), Ce = (0, l.useRef)(null), we = (0, l.useRef)(!1), Te = (0, l.useRef)(0), Ee = (0, l.useRef)(b);
 	Ee.current = b;
 	let De = (0, l.useRef)(E);
 	De.current = E;
@@ -15496,7 +15567,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 		return C([]), T(null), ve(null), a.draftList(b || void 0, void 0, r).then((r) => {
 			t && s === I.current.project && Te.current === o && e.isCurrentReadAuthority(n, i) && (C(r.items), T(r.next_cursor));
 		}).catch((r) => {
-			t && s === I.current.project && Te.current === o && e.isCurrentReadAuthority(n, i) && ve(Fi(r));
+			t && s === I.current.project && Te.current === o && e.isCurrentReadAuthority(n, i) && ve(Wi(r));
 		}), () => {
 			t = !1;
 		};
@@ -15554,7 +15625,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 				401,
 				403,
 				404
-			].includes(r.status) && (D(null), C([]), j([]), se([]), ue(null), Se.stop()), ve(Fi(r))), t?.resync && X.current) throw r;
+			].includes(r.status) && (D(null), C([]), j([]), se([]), ue(null), Se.stop()), ve(Wi(r))), t?.resync && X.current) throw r;
 		}
 	}, () => we.current);
 	let je = (0, l.useRef)(e.captureDispatchAuthority()), Me = (0, l.useRef)(e.captureDispatchAuthority());
@@ -15569,7 +15640,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 				D(n), j([]), F(!1), J(null), pe(ke(n.draft_id));
 			}
 		}).catch((n) => {
-			o && e.isCurrentReadAuthority(t, i) && ve(Fi(n));
+			o && e.isCurrentReadAuthority(t, i) && ve(Wi(n));
 		}), () => {
 			o = !1;
 		};
@@ -15581,7 +15652,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 	]);
 	let Q = async (t) => {
 		if (we.current) return;
-		Me.current = Mi(e), Te.current += 1, e.bumpReadGeneration();
+		Me.current = Vi(e), Te.current += 1, e.bumpReadGeneration();
 		let n = Se.begin();
 		we.current = !0, ge(!0), ve(null);
 		try {
@@ -15591,7 +15662,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 				401,
 				403,
 				404
-			].includes(t.status) && (Se.stop(), D(null), C([]), j([]), se([]), ue(null), J(null), pe(null), ae(null)), ve(Fi(t)));
+			].includes(t.status) && (Se.stop(), D(null), C([]), j([]), se([]), ue(null), J(null), pe(null), ae(null)), ve(Wi(t)));
 		} finally {
 			we.current = !1, X.current && ge(!1);
 		}
@@ -15603,7 +15674,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 		Ne(t), ue(null), D(n), j([]), N(null), F(!1), J(null), pe(ke(n.draft_id)), Z && Ce.current && (await Z.releaseSource(Ce.current), Ce.current = null);
 	}, Fe = async (e) => {
 		if (!Z) return;
-		let t = await Ci(Z, "directory");
+		let t = await Mi(Z, "directory");
 		if (!("canceled" in t)) {
 			try {
 				Ne(e);
@@ -15622,8 +15693,8 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 		if (!E) return;
 		Ne(t);
 		let i = q.current;
-		ue(null), i && await i().catch((e) => xe("미리보기 종료 미확인: " + Fi(e))), Ne(t);
-		let c = Mi(e), l = () => {
+		ue(null), i && await i().catch((e) => xe("미리보기 종료 미확인: " + Wi(e))), Ne(t);
+		let c = Vi(e), l = () => {
 			Ne(t), e.requireVerifiedDispatch(c);
 		};
 		if (!navigator.locks?.request) throw Error("이 환경은 안전한 초안 작업 잠금을 지원하지 않습니다. CLI를 이용해 주세요.");
@@ -15640,7 +15711,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 				runtimeGeneration: c.runtimeGeneration
 			}, Ae(e));
 			let i = e;
-			if (await ki(a, i, c.runtimeGeneration, Ae, l)) await Re(i, l);
+			if (await Ri(a, i, c.runtimeGeneration, Ae, l)) await Re(i, l);
 			else {
 				if (i.action === "replace" && !i.body) {
 					if (!he) throw Error("원래 선택한 결과 폴더 또는 ZIP을 다시 선택해 주세요.");
@@ -15661,7 +15732,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 					let n = {
 						guard: l,
 						shouldContinue: () => X.current && Se.continues(t),
-						verifyInputStable: Z && Ce.current ? () => wi(Z, Ce.current) : void 0
+						verifyInputStable: Z && Ce.current ? () => Ni(Z, Ce.current) : void 0
 					};
 					for (await y.attachUpload(e, n), [
 						"completing",
@@ -15679,21 +15750,21 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 						upload_id: e.uploadId
 					}, Ae(i);
 				}
-				i.action === "reject" && (i.body = { action: "reject" }), await Ai(a, i, c.runtimeGeneration, Ae, l), await Re(i, l);
+				i.action === "reject" && (i.body = { action: "reject" }), await zi(a, i, c.runtimeGeneration, Ae, l), await Re(i, l);
 			}
 		});
 	}, Le = async (t) => {
 		if (!E) return;
 		Ne(t);
 		let n = q.current;
-		ue(null), n && await n().catch((e) => xe("미리보기 종료 미확인: " + Fi(e))), Ne(t);
-		let r = Mi(e);
+		ue(null), n && await n().catch((e) => xe("미리보기 종료 미확인: " + Wi(e))), Ne(t);
+		let r = Vi(e);
 		await navigator.locks.request(h + E.draft_id, async () => {
 			Ne(t), e.requireVerifiedDispatch(r);
 			let n = ke(E.draft_id);
 			if (!n?.refused || n.key !== fe?.key) throw Error("확정된 원래 거부를 먼저 확인해 주세요.");
 			let i = await a.draftGet(n.draftId);
-			Ne(t), e.requireVerifiedDispatch(r), ji(_(), h, n), pe(null), D(i), J(null), C((e) => e.map((e) => e.draft_id === i.draft_id ? i : e)), xe("원래 거부를 확인했습니다. 현재 초안에서 새 동작을 선택하세요. 기준 변경은 새 연결 생성이 필요합니다.");
+			Ne(t), e.requireVerifiedDispatch(r), Bi(_(), h, n), pe(null), D(i), J(null), C((e) => e.map((e) => e.draft_id === i.draft_id ? i : e)), xe("원래 거부를 확인했습니다. 현재 초안에서 새 동작을 선택하세요. 기준 변경은 새 연결 생성이 필요합니다.");
 		});
 	}, Re = async (e, t) => {
 		let n = await a.draftGet(e.draftId);
@@ -15728,7 +15799,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 	}, Ve = async (t, n) => {
 		if (!E) return;
 		Ne(t);
-		let r = E, i = Mi(e), o = () => {
+		let r = E, i = Vi(e), o = () => {
 			if (Ne(t), e.requireVerifiedDispatch(i), De.current?.etag !== r.etag) throw Error("초안 후보가 바뀌었습니다.");
 		};
 		if (!window.confirm("선택한 파일을 저장합니다. 대상에 같은 이름이 있으면 덮어쓰는 데 동의하십니까?")) return;
@@ -15736,14 +15807,14 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 		if (Z) {
 			let e = await Z.chooseDownloadDestination(n.path.split("/").at(-1), "save-file");
 			if (o(), e.canceled) return;
-			s = Di(Z, e);
+			s = Ii(Z, e);
 		} else {
 			let e = window.showSaveFilePicker;
 			if (!e) throw Error("이 환경에서 안전한 파일 저장을 지원하지 않습니다. CLI를 이용해 주세요.");
 			let t = await e({ suggestedName: n.path.split("/").at(-1) });
-			o(), s = fi(t);
+			o(), s = xi(t);
 		}
-		let c = await ui({ packageStream: () => a.draftFile(r.draft_id, r.revision, n.path) }, r.draft_id, s, {
+		let c = await yi({ packageStream: () => a.draftFile(r.draft_id, r.revision, n.path) }, r.draft_id, s, {
 			guard: o,
 			shouldContinue: () => X.current && Se.continues(t)
 		}, { replace: !0 });
@@ -15962,7 +16033,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 								onClick: () => void Q((e) => ze(e, !0)),
 								children: "후보 파일 더 보기"
 							}) : null,
-							le ? /* @__PURE__ */ (0, $.jsx)(si, {
+							le ? /* @__PURE__ */ (0, $.jsx)(gi, {
 								controller: e,
 								draft: E,
 								pagePath: le,
@@ -16040,7 +16111,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 						"원래 ",
 						fe.action,
 						" 작업을 확인해야 합니다. 새 작업을 자동으로 만들지 않습니다."
-					] }), fe.refused ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [/* @__PURE__ */ (0, $.jsx)("p", { children: Pi(fe.refused) }), /* @__PURE__ */ (0, $.jsx)("button", {
+					] }), fe.refused ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [/* @__PURE__ */ (0, $.jsx)("p", { children: Ui(fe.refused) }), /* @__PURE__ */ (0, $.jsx)("button", {
 						type: "button",
 						disabled: !u || Y,
 						onClick: () => void Q(Le),
@@ -16116,7 +16187,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 					}) : null
 				]
 			}) : null,
-			ne ? /* @__PURE__ */ (0, $.jsx)(Bi, {
+			ne ? /* @__PURE__ */ (0, $.jsx)(Yi, {
 				controller: e,
 				projects: t,
 				initialProjectId: ne.finding.project_id,
@@ -16130,7 +16201,7 @@ function Ii({ controller: e, projects: t, initialDraftId: n, scanJobId: r }) {
 }
 //#endregion
 //#region src/app/screens/generation-control.tsx
-var Li = (e) => e instanceof d && (e.status === 412 || e.status === 409 && e.code === "INVALID_TRANSITION") ? hn(e) : e instanceof Error ? e.message : String(e), Ri = (e) => ({
+var Ki = (e) => e instanceof d && (e.status === 412 || e.status === 409 && e.code === "INVALID_TRANSITION") ? hn(e) : e instanceof Error ? e.message : String(e), qi = (e) => ({
 	queued: "대기",
 	running: "생성 중",
 	paused: "확인 또는 재개 필요",
@@ -16138,7 +16209,7 @@ var Li = (e) => e instanceof d && (e.status === 412 || e.status === 409 && e.cod
 	failed: "생성 실패",
 	cancelled: "취소됨"
 })[e.state] ?? e.state;
-function zi({ record: e, projects: t, documents: n, controller: r }) {
+function Ji({ record: e, projects: t, documents: n, controller: r }) {
 	let i = r.captureDispatchAuthority(), a = JSON.stringify(i), o = e.accepted?.draft_id, s = r.state.capabilities?.features.document_purpose === !0, [c, u] = (0, l.useState)(null), d = (0, l.useMemo)(() => new bn((e) => u(e ? {
 		key: a + o,
 		draft: e
@@ -16206,7 +16277,7 @@ function zi({ record: e, projects: t, documents: n, controller: r }) {
 		]
 	});
 }
-function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, binding: i }) {
+function Yi({ controller: e, projects: t, initialProjectId: n, onClose: r, binding: i }) {
 	let { href: a } = re(), o = e.client, s = e.state.phase === "verified" && e.state.session?.scope.kind === "owner" && e.state.capabilities?.features.generation === !0, c = e.state.capabilities?.library_id ?? "", u = e.state.session?.principal_id ?? "", d = (0, l.useMemo)(() => new on(`${c}:${u}`, e.journalStorage), [c, u]), f = (0, l.useMemo)(() => new un(o, d, c, u, new Vt("haeryong.generation-uploads.v1", e.journalStorage), void 0, () => e.state.capabilities?.runtime_generation ?? ""), [
 		o,
 		d,
@@ -16292,7 +16363,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 		try {
 			Ae(d.read());
 		} catch (e) {
-			Ge(Li(e));
+			Ge(Ki(e));
 		}
 		return () => {
 			Ze.current = !1, Qe.current && (Qe.current.stopped = !0), $e.current++;
@@ -16310,7 +16381,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 			let s = /* @__PURE__ */ new Set([...t.map((e) => e.project_id), ...Object.keys(o.configuration.projects ?? {})]);
 			z(Object.fromEntries([...s].map((e) => [e, o.configuration.projects[e]?.source_mode_default ?? "pinned"]))), H(Object.fromEntries([...s].map((e) => [e, o.configuration.projects[e]?.provider_id ?? ""])));
 		}).catch((t) => {
-			n && a === Fe.current.defaults && e.isCurrentReadAuthority(r, i) && Ge(Li(t));
+			n && a === Fe.current.defaults && e.isCurrentReadAuthority(r, i) && Ge(Ki(t));
 		}), () => {
 			n = !1;
 		};
@@ -16325,7 +16396,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 		return Promise.all([o.listDocuments({ projectId: h }), kn(o, h)]).then(([o, s]) => {
 			t && a === Fe.current.project && tt.current === i && e.isCurrentReadAuthority(n, r) && (C(o.items), T(o.next_cursor), k(s), N(Object.fromEntries(s.map((e) => [e.source_id, e.last_observed_revision ?? ""]))));
 		}).catch((o) => {
-			t && a === Fe.current.project && tt.current === i && e.isCurrentReadAuthority(n, r) && Ge(Li(o));
+			t && a === Fe.current.project && tt.current === i && e.isCurrentReadAuthority(n, r) && Ge(Ki(o));
 		}), () => {
 			t = !1;
 		};
@@ -16370,7 +16441,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 				}
 			}) && t?.resync && Ze.current) throw new m();
 		} catch (a) {
-			if (Ze.current && !et.current && tt.current === i && e.isCurrentReadAuthority(n, r) && Ge(Li(a)), t?.resync && Ze.current) throw a;
+			if (Ze.current && !et.current && tt.current === i && e.isCurrentReadAuthority(n, r) && Ge(Ki(a)), t?.resync && Ze.current) throw a;
 		}
 	}, () => et.current);
 	let ct = (0, l.useRef)(JSON.stringify([c, u])), lt = (0, l.useRef)(e.captureDispatchAuthority());
@@ -16388,14 +16459,14 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 		try {
 			await t(n);
 		} catch (t) {
-			Ze.current && e.isCurrentDispatchAuthority(dt.current) && Ge(Li(t));
+			Ze.current && e.isCurrentDispatchAuthority(dt.current) && Ge(Ki(t));
 		} finally {
 			if (Qe.current === n && (et.current = !1, Ze.current)) {
 				Ue(!1);
 				try {
 					e.isCurrentDispatchAuthority(dt.current) && Ae(d.read());
 				} catch (e) {
-					Ge(Li(e));
+					Ge(Ki(e));
 				}
 			}
 		}
@@ -16550,7 +16621,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 			});
 			Ze.current && n === $e.current && Xe.current === r && e.isCurrentReadAuthority(i, a) && (be(r), ge((e) => t && ye === r ? [...e, ...s.items] : s.items), ve(s.next_cursor));
 		} catch (t) {
-			Ze.current && n === $e.current && Xe.current === r && e.isCurrentReadAuthority(i, a) && (ge([]), ve(null), Ge(Li(t)));
+			Ze.current && n === $e.current && Xe.current === r && e.isCurrentReadAuthority(i, a) && (ge([]), ve(null), Ge(Ki(t)));
 		}
 	};
 	return e.state.phase !== "verified" || !c || !u ? /* @__PURE__ */ (0, $.jsx)("p", {
@@ -16620,7 +16691,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 				role: "alert",
 				children: We
 			}) : null,
-			Je ? /* @__PURE__ */ (0, $.jsx)(Ii, {
+			Je ? /* @__PURE__ */ (0, $.jsx)(Gi, {
 				controller: e,
 				projects: t,
 				initialDraftId: v
@@ -16987,7 +17058,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 				Q ? /* @__PURE__ */ (0, $.jsxs)("section", {
 					"aria-label": "선택한 원래 생성 요청",
 					id: `generation-active-${Q.operationId}`,
-					children: [/* @__PURE__ */ (0, $.jsx)("h3", { children: "선택한 원래 생성 요청" }), /* @__PURE__ */ (0, $.jsx)(zi, {
+					children: [/* @__PURE__ */ (0, $.jsx)("h3", { children: "선택한 원래 생성 요청" }), /* @__PURE__ */ (0, $.jsx)(Ji, {
 						record: Q,
 						projects: t,
 						documents: Ve,
@@ -16998,7 +17069,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 					"aria-label": "생성 작업",
 					"aria-describedby": Q ? `generation-active-${Q.operationId}` : void 0,
 					children: [
-						/* @__PURE__ */ (0, $.jsx)("h3", { children: Ri(Pe) }),
+						/* @__PURE__ */ (0, $.jsx)("h3", { children: qi(Pe) }),
 						/* @__PURE__ */ (0, $.jsx)("p", { children: Pe.error }),
 						/* @__PURE__ */ (0, $.jsx)("button", {
 							type: "button",
@@ -17072,7 +17143,7 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 								" · ",
 								n.accepted ? "접수 확인됨" : "확인 필요"
 							] }),
-							/* @__PURE__ */ (0, $.jsx)(zi, {
+							/* @__PURE__ */ (0, $.jsx)(Ji, {
 								record: n,
 								projects: t,
 								documents: Ve,
@@ -17120,11 +17191,11 @@ function Bi({ controller: e, projects: t, initialProjectId: n, onClose: r, bindi
 }
 //#endregion
 //#region src/app/screens/evidence-view.ts
-function Vi(e) {
+function Xi(e) {
 	return e instanceof d && e.status === 404 && e.details.reason === "metadata_not_supplied";
 }
-var Hi = (e) => !!e && typeof e == "object" && !Array.isArray(e);
-function Ui(e) {
+var Zi = (e) => !!e && typeof e == "object" && !Array.isArray(e);
+function Qi(e) {
 	let t = e === null ? "null" : e === void 0 ? "missing" : typeof e, n = e === null ? "없음(null)" : e === void 0 ? "기록 없음" : typeof e == "object" ? JSON.stringify(e) : String(e);
 	return (0, l.createElement)("span", {
 		className: "semantic-detail-value",
@@ -17135,11 +17206,11 @@ function Ui(e) {
 		}
 	}, n);
 }
-function Wi(e, t) {
-	if (e.version_id !== t || !Hi(e.evidence) || !Array.isArray(e.evidence.units) || e.evidence.units.length === 0) return null;
+function $i(e, t) {
+	if (e.version_id !== t || !Zi(e.evidence) || !Array.isArray(e.evidence.units) || e.evidence.units.length === 0) return null;
 	let n = [], r = /* @__PURE__ */ new Set(), i = (e) => e === null || typeof e == "string";
 	for (let t of e.evidence.units) {
-		if (!Hi(t) || typeof t.kind != "string" || ![
+		if (!Zi(t) || typeof t.kind != "string" || ![
 			"version",
 			"page",
 			"region"
@@ -17156,7 +17227,7 @@ function Wi(e, t) {
 			"not_checked"
 		].includes(t.outcome) || typeof t.discrepancy != "string" || typeof t.reason != "string" || typeof t.rationale != "string" || !Array.isArray(t.citations))) return null;
 		for (let n of t.citations) {
-			if (!Hi(n) || typeof n.target_set_id != "string" || n.target_set_id === "" || n.target_set_id !== e.target_set_id || typeof n.bytes_sha256 != "string" || !Hi(n.source) || !Hi(n.location)) return null;
+			if (!Zi(n) || typeof n.target_set_id != "string" || n.target_set_id === "" || n.target_set_id !== e.target_set_id || typeof n.bytes_sha256 != "string" || !Zi(n.source) || !Zi(n.location)) return null;
 			if (n.basis === "observed_input") {
 				if (typeof n.read_id != "string" || n.read_id === "" || n.verification_id !== null || n.input_origin !== "daemon_supplied" && n.input_origin !== "native_observed") return null;
 			} else if (n.basis === "posthoc_verified") {
@@ -17167,27 +17238,27 @@ function Wi(e, t) {
 	}
 	return n;
 }
-function Gi(e) {
-	if (!Hi(e)) return null;
-	let t = [], n = [], r = [], i = Hi(e.version) ? e.version : null, a = i !== null && typeof i.source_intent == "string" ? i.source_intent : null;
+function ea(e) {
+	if (!Zi(e)) return null;
+	let t = [], n = [], r = [], i = Zi(e.version) ? e.version : null, a = i !== null && typeof i.source_intent == "string" ? i.source_intent : null;
 	if (e.sources !== void 0) {
 		if (!Array.isArray(e.sources)) return null;
 		for (let n of e.sources) {
-			if (!Hi(n) || typeof n.id != "string" || n.id === "") return null;
+			if (!Zi(n) || typeof n.id != "string" || n.id === "") return null;
 			t.push(n);
 		}
 	}
 	if (e.evidence !== void 0) {
 		if (!Array.isArray(e.evidence)) return null;
 		for (let t of e.evidence) {
-			if (!Hi(t) || typeof t.id != "string" || t.id === "") return null;
+			if (!Zi(t) || typeof t.id != "string" || t.id === "") return null;
 			n.push(t);
 		}
 	}
 	if (e.regions !== void 0) {
 		if (!Array.isArray(e.regions)) return null;
 		for (let t of e.regions) {
-			if (!Hi(t) || typeof t.id != "string" || t.id === "" || typeof t.page_path != "string" || t.page_path === "") return null;
+			if (!Zi(t) || typeof t.id != "string" || t.id === "" || typeof t.page_path != "string" || t.page_path === "") return null;
 			r.push(t);
 		}
 	}
@@ -17198,10 +17269,10 @@ function Gi(e) {
 		sourceIntent: a
 	};
 }
-function Ki(e) {
+function ta(e) {
 	return crypto.subtle.digest("SHA-256", e).then((e) => [...new Uint8Array(e)].map((e) => e.toString(16).padStart(2, "0")).join(""));
 }
-async function qi(e, t) {
+async function na(e, t) {
 	let n = e.getReader(), r = [];
 	for (;;) {
 		let e = await n.read();
@@ -17213,11 +17284,11 @@ async function qi(e, t) {
 	for (let e of r) a.set(e, o), o += e.length;
 	return a;
 }
-function Ji(e, t) {
+function ra(e, t) {
 	return !Object.prototype.hasOwnProperty.call(e, t) || !e[t];
 }
-async function Yi(e, t) {
-	let n = [], r = await Ki(e).catch(() => null);
+async function ia(e, t) {
+	let n = [], r = await ta(e).catch(() => null);
 	if (r === null) return {
 		ok: !1,
 		digest: null,
@@ -17238,10 +17309,10 @@ async function Yi(e, t) {
 		problems: n
 	};
 }
-function Xi(e, t) {
+function aa(e, t) {
 	return e.regions.filter((e) => e.page_path === t);
 }
-function Zi(e, t) {
+function oa(e, t) {
 	let n = [], r = [];
 	for (let i of t.evidence_ids ?? []) {
 		let t = e.evidence.find((e) => e.id === i);
@@ -17253,15 +17324,15 @@ function Zi(e, t) {
 		unresolved: r
 	};
 }
-var Qi = (e) => `${e.kind}\u0000${e.page_path ?? ""}\u0000${e.region_id ?? ""}`;
-function $i(e, t) {
+var sa = (e) => `${e.kind}\u0000${e.page_path ?? ""}\u0000${e.region_id ?? ""}`;
+function ca(e, t) {
 	let n = 0, r = 0, i = 0, a = 0, o = 0, s = 0, c = 0, l = 0, u = 0, d = [], f = /* @__PURE__ */ new Set(), p = t?.scope ?? { kind: "version" }, m = /* @__PURE__ */ new Set(), h = /* @__PURE__ */ new Map(), g = /* @__PURE__ */ new Set();
 	for (let _ of e) {
 		if (!(_.kind === "version" ? _.page_path === null && _.region_id === null : _.kind === "page" ? _.page_path !== null && _.region_id === null : _.kind === "region" && _.page_path !== null && _.region_id !== null)) {
 			u++, d.includes("invalid-unit-shape") || d.push("invalid-unit-shape");
 			continue;
 		}
-		let e = Qi(_);
+		let e = sa(_);
 		if (f.has(e)) {
 			u++, d.includes("duplicate-unit-tuple") || d.push("duplicate-unit-tuple");
 			continue;
@@ -17321,9 +17392,9 @@ function $i(e, t) {
 		aligned: y && n === _ && s === 0
 	};
 }
-function ea(e, t) {
+function la(e, t) {
 	if (e.eligible === 0) return "not_assessed";
-	let n = t.overlay !== null && ta(t.overlay.scope, t.scope);
+	let n = t.overlay !== null && ua(t.overlay.scope, t.scope);
 	if (n && t.overlay !== null && t.overlay.status === "unable_to_verify") return "unable_to_verify";
 	if (e.discrepancyUnits > 0) return "outdated_against_target";
 	if (n && t.overlay !== null && t.overlay.reassessment_required) return "reassessment_needed";
@@ -17331,11 +17402,11 @@ function ea(e, t) {
 	let r = n && t.overlay !== null && t.overlay.target_set_id !== null && t.overlay.captured_at !== null && (t.targetSetId === null || t.overlay.target_set_id === t.targetSetId), i = n && t.overlay !== null && t.overlay.status === "aligned_within_scope";
 	return e.aligned && r && i ? "aligned_within_scope" : "not_assessed";
 }
-function ta(e, t) {
+function ua(e, t) {
 	return t === void 0 ? e.kind === "version" && e.page_path === null && e.region_id === null : !(e.kind !== t.kind || t.pagePath !== void 0 && e.page_path !== t.pagePath || t.regionId !== void 0 && e.region_id !== t.regionId || t.kind === "page" && (t.pagePath === void 0 || t.regionId !== void 0) || t.kind === "region" && (t.pagePath === void 0 || t.regionId === void 0));
 }
-function na(e, t, n = null, r) {
-	let i = ea(e, {
+function da(e, t, n = null, r) {
+	let i = la(e, {
 		overlay: t,
 		targetSetId: n,
 		scope: r
@@ -17354,7 +17425,7 @@ function na(e, t, n = null, r) {
 		conflict: a !== o
 	};
 }
-function ra(e, t, n, r) {
+function fa(e, t, n, r) {
 	if (typeof e != "string" || e === "") return null;
 	let i, a;
 	if (e.startsWith("/")) {
@@ -17383,22 +17454,22 @@ function ra(e, t, n, r) {
 		...u.length === 1 ? { scanJobId: u[0] } : {}
 	};
 }
-function ia(e, t) {
+function pa(e, t) {
 	return e.versionId !== t.versionId || t.pagePath === null || e.pagePath !== t.pagePath ? !1 : e.regionId !== "";
 }
-function aa(e, t) {
+function ma(e, t) {
 	return e.versionId !== t.versionId || t.pagePath === null || e.pagePath !== t.pagePath || e.context !== t.context ? !1 : e.reload === t.reload;
 }
-function oa(e, t) {
+function ha(e, t) {
 	return e.versionId !== t.versionId || t.pagePath === null || e.pagePath !== t.pagePath ? !1 : e.regionId !== "";
 }
-function sa(e, t) {
+function ga(e, t) {
 	return !t.live || e.versionId !== t.versionId || e.context !== t.context || t.page === null || e.page !== t.page || e.reload !== t.reload || e.handle !== t.handle;
 }
-function ca(e, t) {
+function _a(e, t) {
 	return e.versionId === t.versionId && e.pagePath === t.pagePath && e.regionId === t.regionId && e.generation === t.generation;
 }
-var la = class {
+var va = class {
 	#e = 0;
 	#t = /* @__PURE__ */ new Map();
 	key;
@@ -17424,10 +17495,10 @@ var la = class {
 		};
 	}
 	accept(e, t) {
-		return ca(t.key, this.key) ? t.seq === this.#t.get(e) : !1;
+		return _a(t.key, this.key) ? t.seq === this.#t.get(e) : !1;
 	}
 };
-function ua() {
+function ya() {
 	return {
 		items: [],
 		nextCursor: null,
@@ -17435,7 +17506,7 @@ function ua() {
 		resumeFrom: null
 	};
 }
-function da(e, t) {
+function ba(e, t) {
 	return t === null ? {
 		...e,
 		failed: !0,
@@ -17447,12 +17518,12 @@ function da(e, t) {
 		resumeFrom: null
 	};
 }
-function fa(e) {
+function xa(e) {
 	return !e.failed && e.nextCursor === null;
 }
 //#endregion
 //#region src/app/screens/maintenance-state.ts
-var pa = [
+var Sa = [
 	{
 		id: "freshness",
 		label: "최신성",
@@ -17478,27 +17549,27 @@ var pa = [
 		label: "구조 검사",
 		kinds: ["backlink_index_repair"]
 	}
-], ma = [
+], Ca = [
 	"proposed",
 	"applied",
 	"rejected",
 	"stale",
 	"blocked",
 	"undone"
-], ha = (e) => ({
+], wa = (e) => ({
 	proposed: "제안",
 	applied: "적용됨",
 	rejected: "거절됨",
 	stale: "적용 조건 변경",
 	blocked: "차단됨",
 	undone: "실행 취소됨"
-})[e] ?? e, ga = (e) => typeof e == "object" && e && !Array.isArray(e) ? e : null, _a = (e) => e instanceof Error ? e.message : String(e), va = (e) => e instanceof d && [
+})[e] ?? e, Ta = (e) => typeof e == "object" && e && !Array.isArray(e) ? e : null, Ea = (e) => e instanceof Error ? e.message : String(e), Da = (e) => e instanceof d && [
 	401,
 	403,
 	404
 ].includes(e.status);
-function ya(e) {
-	let t = ga(e);
+function Oa(e) {
+	let t = Ta(e);
 	return t ? t.kind === "version" && t.page_path === null && t.region_id === null ? {
 		kind: "version",
 		page_path: null,
@@ -17513,9 +17584,9 @@ function ya(e) {
 		region_id: t.region_id
 	} : null : null;
 }
-function ba(e) {
+function ka(e) {
 	if (e.kind !== "freshness_assessment") return null;
-	let t = ga(e.proposal), n = ya(t?.scope);
+	let t = Ta(e.proposal), n = Oa(t?.scope);
 	return !t || !n || typeof t.assessment_id != "string" || typeof t.version_id != "string" || !t.version_id || typeof t.target_set_id != "string" || !t.target_set_id || typeof t.state != "string" || typeof t.assessed_at != "string" || e.version_id && e.version_id !== t.version_id || e.target_set_id && e.target_set_id !== t.target_set_id ? null : {
 		...t,
 		assessment_id: t.assessment_id,
@@ -17526,27 +17597,27 @@ function ba(e) {
 		assessed_at: t.assessed_at
 	};
 }
-function xa(e) {
+function Aa(e) {
 	return e ? e.kind === "version" ? "버전 전체" : e.kind === "page" ? `페이지 ${e.page_path}` : `영역 ${e.page_path} · ${e.region_id}` : "범위 기록 없음/해석할 수 없음";
 }
-function Sa(e, t, n, r) {
+function ja(e, t, n, r) {
 	let i = RegExp(`^${C}$`);
 	return typeof e != "string" || !i.test(e) || typeof t != "string" || !i.test(t) || n !== null && (typeof n != "string" || !n || n.startsWith("/") || /^[a-zA-Z]:/.test(n) || n.includes("\0") || n.split("/").some((e) => !e || e === "." || e === "..")) || r !== null && (typeof r != "string" || !r || n === null) ? null : z(e, t, n, "", "", r);
 }
-function Ca(e, t) {
+function Ma(e, t) {
 	if (!e || e.kind !== "scan" || t && e.job_id !== t.job_id) return null;
-	let n = ga(e.result);
+	let n = Ta(e.result);
 	if (!n || n.job_id !== void 0 && n.job_id !== e.job_id) return null;
-	let r = Array.isArray(n.coalesced_triggers) ? n.coalesced_triggers.map(ga).filter((e) => e !== null) : [];
+	let r = Array.isArray(n.coalesced_triggers) ? n.coalesced_triggers.map(Ta).filter((e) => e !== null) : [];
 	return {
 		report: n,
-		requested: ga(n.requested_scope),
+		requested: Ta(n.requested_scope),
 		targets: Array.isArray(n.source_targets) ? n.source_targets : null,
-		scheduleTrigger: ga(n.schedule_trigger),
+		scheduleTrigger: Ta(n.schedule_trigger),
 		coalescedTriggers: r
 	};
 }
-var wa = class {
+var Na = class {
 	era = 0;
 	disposed = !1;
 	controller;
@@ -17569,15 +17640,15 @@ var wa = class {
 	retire() {
 		this.era++;
 	}
-}, Ta = () => ({
+}, Pa = () => ({
 	items: [],
 	nextCursor: null,
 	complete: !1,
 	loading: !1,
 	error: null,
 	loadedPages: 0
-}), Ea = class {
-	state = Ta();
+}), Fa = class {
+	state = Pa();
 	#e = 0;
 	#t = /* @__PURE__ */ new Set();
 	#n = !1;
@@ -17590,7 +17661,7 @@ var wa = class {
 		this.fence = e, this.changed = t, this.read = n, this.identity = r, this.commit = i;
 	}
 	clear() {
-		this.#e++, this.#t.clear(), this.#n = !1, this.state = Ta();
+		this.#e++, this.#t.clear(), this.#n = !1, this.state = Pa();
 	}
 	async more(e = !1, t = !1) {
 		if (!this.state.loading) {
@@ -17639,7 +17710,7 @@ var wa = class {
 				loadedPages: c
 			}, this.changed();
 		} catch (t) {
-			if (s() ? va(t) ? this.fence.denied() : (this.#n = e || t instanceof d && [
+			if (s() ? Da(t) ? this.fence.denied() : (this.#n = e || t instanceof d && [
 				400,
 				409,
 				410,
@@ -17647,14 +17718,14 @@ var wa = class {
 			].includes(t.status), this.state = {
 				...a,
 				loading: !1,
-				error: _a(t)
+				error: Ea(t)
 			}, this.changed()) : i === this.#e && (this.state = {
 				...a,
 				loading: !1
 			}, this.changed()), n) throw t;
 		}
 	}
-}, Da = class {
+}, Ia = class {
 	members;
 	reviewedMembers;
 	items;
@@ -17688,14 +17759,14 @@ var wa = class {
 	controller;
 	jobId;
 	constructor(e, t) {
-		this.controller = e, this.jobId = t, this.#t = new wa(e, () => this.clearProtected()), this.#o = e.captureDispatchAuthority(), this.members = new Ea(this.#t, this.#s, (e, n) => e.jobMembersList(t, n ?? void 0), (e) => String(e.ordinal)), this.reviewedMembers = new Ea(this.#t, this.#s, (e, n) => e.jobMembersList(t, n ?? void 0, "reviewed"), (e) => String(e.ordinal)), this.items = new Ea(this.#t, this.#s, (e, n) => e.jobItemsList(t, n ?? void 0), (e) => String(e.ordinal)), this.drafts = new Ea(this.#t, this.#s, (e, n) => e.draftList(void 0, n ?? void 0, t), (e) => e.draft_id), this.jobs = new Ea(this.#t, this.#s, async (e, t) => {
+		this.controller = e, this.jobId = t, this.#t = new Na(e, () => this.clearProtected()), this.#o = e.captureDispatchAuthority(), this.members = new Fa(this.#t, this.#s, (e, n) => e.jobMembersList(t, n ?? void 0), (e) => String(e.ordinal)), this.reviewedMembers = new Fa(this.#t, this.#s, (e, n) => e.jobMembersList(t, n ?? void 0, "reviewed"), (e) => String(e.ordinal)), this.items = new Fa(this.#t, this.#s, (e, n) => e.jobItemsList(t, n ?? void 0), (e) => String(e.ordinal)), this.drafts = new Fa(this.#t, this.#s, (e, n) => e.draftList(void 0, n ?? void 0, t), (e) => e.draft_id), this.jobs = new Fa(this.#t, this.#s, async (e, t) => {
 			if (!e.jobsList || t !== null) throw Error("이 서비스는 작업 목록의 다음 페이지 조회를 제공하지 않습니다.");
 			let n = await e.jobsList();
 			return {
 				...n,
 				items: n.items.filter((e) => e.kind === "scan")
 			};
-		}, (e) => e.job_id), this.findings = new Ea(this.#t, this.#s, (e, n) => {
+		}, (e) => e.job_id), this.findings = new Fa(this.#t, this.#s, (e, n) => {
 			if (!t || !e.jobFindingsList) throw Error("발견 항목 조회를 제공하지 않습니다.");
 			return e.jobFindingsList(t, {
 				...this.filter,
@@ -17705,7 +17776,7 @@ var wa = class {
 				if (e.items.some((e) => e.job_id !== t)) throw Error("다른 작업의 발견 항목 응답을 적용하지 않았습니다.");
 				return e;
 			});
-		}, (e) => e.finding_id), this.projects = new Ea(this.#t, this.#s, (e, t) => e.listProjects(t ?? void 0), (e) => e.project_id);
+		}, (e) => e.finding_id), this.projects = new Fa(this.#t, this.#s, (e, t) => e.listProjects(t ?? void 0), (e) => e.project_id);
 	}
 	connect() {
 		this.#r ||= (this.#t.disposed = !1, this.#o = this.controller.captureDispatchAuthority(), this.controller.subscribe(() => {
@@ -17773,10 +17844,10 @@ var wa = class {
 	}
 	async loadMemberCoverage(e) {
 		if (!e.version_id || !e.coverage) throw Error("조회 가능한 고정 커버리지가 없습니다.");
-		let t = e.version_id, n = e.coverage, r = ra(n.units_url, t, n.coverage_set_id, this.controller.client.publicOrigin ?? null);
+		let t = e.version_id, n = e.coverage, r = fa(n.units_url, t, n.coverage_set_id, this.controller.client.publicOrigin ?? null);
 		if (!r || r.scanJobId !== this.jobId || r.attemptRunId !== void 0) throw Error("정확한 고정 커버리지 주소를 확인하지 못했습니다.");
 		let i = this.memberCoverage.get(e.ordinal);
-		i || (i = new Ea(this.#t, this.#s, (e, n) => e.assessmentCoverage(t, r.coverageSetId, n ?? void 0, void 0, r.scanJobId), (e) => JSON.stringify([
+		i || (i = new Fa(this.#t, this.#s, (e, n) => e.assessmentCoverage(t, r.coverageSetId, n ?? void 0, void 0, r.scanJobId), (e) => JSON.stringify([
 			e.kind,
 			e.page_path,
 			e.region_id
@@ -17798,7 +17869,7 @@ var wa = class {
 			if (t.job_id !== this.jobId) throw Error("다른 스캔의 보고서를 적용하지 않았습니다.");
 			this.report = t;
 		} catch (e) {
-			if (r === this.#e && this.#t.current(n) && (va(e) ? this.clearProtected() : this.reportError = _a(e)), t) throw e;
+			if (r === this.#e && this.#t.current(n) && (Da(e) ? this.clearProtected() : this.reportError = Ea(e)), t) throw e;
 		} finally {
 			r === this.#e && (this.reportLoading = !1, this.#s());
 		}
@@ -17819,7 +17890,7 @@ var wa = class {
 			if (t.job_id !== this.jobId || t.kind !== "scan") throw Error("요청한 스캔 작업과 응답이 일치하지 않습니다.");
 			this.job = t;
 		} catch (e) {
-			if (r === this.#i && this.#t.current(n) && (va(e) ? this.clearProtected() : this.jobError = _a(e)), t) throw e;
+			if (r === this.#i && this.#t.current(n) && (Da(e) ? this.clearProtected() : this.jobError = Ea(e)), t) throw e;
 		} finally {
 			r === this.#i && (this.jobLoading = !1, this.#s());
 		}
@@ -17838,7 +17909,7 @@ var wa = class {
 			if (t !== this.#a || !this.#t.current(e)) return;
 			this.configuration = n;
 		} catch (n) {
-			t === this.#a && this.#t.current(e) && (va(n) ? this.clearProtected() : this.optionsError = _a(n));
+			t === this.#a && this.#t.current(e) && (Da(n) ? this.clearProtected() : this.optionsError = Ea(n));
 		} finally {
 			t === this.#a && (this.optionsLoading = !1, this.#s());
 		}
@@ -17854,10 +17925,10 @@ var wa = class {
 			this.accepted = r, this.unconfirmedOperation = null;
 		} catch (e) {
 			if (!this.#t.current(n)) return;
-			if (va(e)) this.clearProtected();
+			if (Da(e)) this.clearProtected();
 			else {
 				let t = e instanceof d && e.status >= 400 && e.status < 500 && e.code !== "OPERATION_RECONCILIATION_REQUIRED";
-				t && (this.unconfirmedOperation = null), this.scanError = `${_a(e)} · ${t ? "요청이 거부되었습니다." : "요청 결과를 확인하지 못했습니다."} 자동 재전송하지 않습니다.`;
+				t && (this.unconfirmedOperation = null), this.scanError = `${Ea(e)} · ${t ? "요청이 거부되었습니다." : "요청 결과를 확인하지 못했습니다."} 자동 재전송하지 않습니다.`;
 			}
 		} finally {
 			this.#t.current(n) && (this.scanBusy = !1, this.#s());
@@ -17883,12 +17954,12 @@ var wa = class {
 				}, this.unconfirmedOperation = null;
 			} else this.scanError = "요청 결과가 아직 확정되지 않았습니다. 같은 영수증을 다시 확인할 수 있습니다.";
 		} catch (t) {
-			this.#t.current(e) && (va(t) ? this.clearProtected() : this.scanError = _a(t));
+			this.#t.current(e) && (Da(t) ? this.clearProtected() : this.scanError = Ea(t));
 		} finally {
 			this.#t.current(e) && (this.scanBusy = !1, this.#s());
 		}
 	}
-}, Oa = class {
+}, La = class {
 	history;
 	coverage;
 	applicable = null;
@@ -17902,7 +17973,7 @@ var wa = class {
 	scope;
 	targetSetId;
 	constructor(e, t, n, r) {
-		this.controller = e, this.versionId = t, this.scope = n, this.targetSetId = r, this.#e = new wa(e, () => this.clear()), this.#r = e.captureDispatchAuthority(), this.history = new Ea(this.#e, this.#i, async (e, i) => {
+		this.controller = e, this.versionId = t, this.scope = n, this.targetSetId = r, this.#e = new Na(e, () => this.clear()), this.#r = e.captureDispatchAuthority(), this.history = new Fa(this.#e, this.#i, async (e, i) => {
 			let a = await e.versionAssessments(t, {
 				targetSetId: r,
 				cursor: i ?? void 0,
@@ -17914,13 +17985,13 @@ var wa = class {
 			});
 			if (a.items.some((e) => e.version_id !== t || e.target_set_id !== r || n.kind !== "version" && e.scope.page_path !== n.page_path || n.kind === "region" && e.scope.region_id !== n.region_id)) throw Error("다른 버전/대상/페이지의 평가 이력을 적용하지 않았습니다.");
 			let o = a.applicable;
-			if (o && (o.target_set_id !== r || JSON.stringify(ya(o.scope)) !== JSON.stringify(n))) throw Error("선택한 대상/범위와 현재 적용 평가가 일치하지 않습니다.");
+			if (o && (o.target_set_id !== r || JSON.stringify(Oa(o.scope)) !== JSON.stringify(n))) throw Error("선택한 대상/범위와 현재 적용 평가가 일치하지 않습니다.");
 			return a;
 		}, (e) => e.assessment_id, (e) => {
 			let t = e[0].applicable;
 			JSON.stringify(this.applicable?.coverage) !== JSON.stringify(t?.coverage) && this.coverage.clear(), this.applicable = t;
-		}), this.coverage = new Ea(this.#e, this.#i, async (e, n) => {
-			let r = this.applicable, i = r && ra(r.coverage.units_url, t, r.coverage.coverage_set_id, e.publicOrigin ?? null);
+		}), this.coverage = new Fa(this.#e, this.#i, async (e, n) => {
+			let r = this.applicable, i = r && fa(r.coverage.units_url, t, r.coverage.coverage_set_id, e.publicOrigin ?? null);
 			if (!i) throw Error("선택한 버전/대상의 고정 커버리지 주소가 없습니다. 단위를 만들어 표시하지 않습니다.");
 			return e.assessmentCoverage(t, i.coverageSetId, n ?? void 0, i.attemptRunId);
 		}, (e) => JSON.stringify([
@@ -17963,7 +18034,7 @@ var wa = class {
 };
 //#endregion
 //#region src/app/screens/finding-actions-state.ts
-function ka(e) {
+function Ra(e) {
 	if (![
 		"related_explanation",
 		"topic_assignment",
@@ -17975,22 +18046,22 @@ function ka(e) {
 	let t = e.kind === "new_document_proposal" || e.kind === "new_version_proposal";
 	return e.status === "proposed" ? t ? ["reject"] : ["approve", "reject"] : e.status === "blocked" && !t ? ["approve"] : [];
 }
-function Aa(e) {
+function za(e) {
 	if (e.availability !== "available" || !e.etag || !["related_explanation", "topic_assignment"].includes(e.kind) || e.decision === "undone") return [];
 	if (e.decision === "rejected") return e.kind === "topic_assignment" ? ["reaccept"] : [];
 	let t = e.pinned ? [] : ["undo"];
 	return e.kind === "topic_assignment" && t.push(e.pinned ? "unpin" : "pin", "reject"), t;
 }
-function ja(e, t) {
-	let n = ba(e), r = e.kind === "freshness_assessment" ? n && ya(n.scope) : e.region_id ? ya({
+function Ba(e, t) {
+	let n = ka(e), r = e.kind === "freshness_assessment" ? n && Oa(n.scope) : e.region_id ? Oa({
 		kind: "region",
 		page_path: e.page_path,
 		region_id: e.region_id
-	}) : e.page_path ? ya({
+	}) : e.page_path ? Oa({
 		kind: "page",
 		page_path: e.page_path,
 		region_id: null
-	}) : ya({
+	}) : Oa({
 		kind: "version",
 		page_path: null,
 		region_id: null
@@ -18011,7 +18082,7 @@ function ja(e, t) {
 		...t.sources ? { sources: t.sources } : {}
 	};
 }
-function Ma(e) {
+function Va(e) {
 	if (!(e instanceof d)) return e instanceof Error ? e.message : String(e);
 	let t = typeof e.details.reason == "string" ? e.details.reason : "";
 	return `${e.status === 412 ? "상태가 변경되었습니다. 입력을 유지했습니다. 현재 상태를 불러온 뒤 검토하세요." : {
@@ -18032,7 +18103,7 @@ function Ma(e) {
 		content_requires_draft_generation: "콘텐츠 제안은 별도의 초안 만들기를 선택하세요. 승인은 초안 생성이나 발행을 실행하지 않습니다."
 	}[t] ?? (e.status === 409 ? "요청이 충돌했습니다. 원래 요청을 유지했습니다. 현재 상태와 비교한 뒤 새 결정을 선택하세요." : e.status === 428 ? "개별 리비전을 먼저 확인하세요." : "요청을 적용하지 못했습니다.")} (${e.status} ${e.code}${t ? ` · ${t}` : ""})`;
 }
-var Na = class {
+var Ha = class {
 	controller;
 	slot;
 	busy = !1;
@@ -18139,7 +18210,7 @@ var Na = class {
 				e.outcome = n ? { state: "pending" } : {
 					state: "failed",
 					error: t
-				}, this.error = n ? "결과 미확인 · 같은 요청 영수증을 확인하세요. 자동 재전송하지 않습니다." : Ma(t);
+				}, this.error = n ? "결과 미확인 · 같은 요청 영수증을 확인하세요. 자동 재전송하지 않습니다." : Va(t);
 			}
 		} finally {
 			!this.#t && n === this.#e && (this.busy = !1, this.#a());
@@ -18148,8 +18219,8 @@ var Na = class {
 };
 //#endregion
 //#region src/app/screens/finding-actions.tsx
-function Pa(e, t, n, r) {
-	let [i] = (0, l.useState)(() => new Na(e, t)), [, a] = (0, l.useState)(0), o = (0, l.useRef)(n);
+function Ua(e, t, n, r) {
+	let [i] = (0, l.useState)(() => new Ha(e, t)), [, a] = (0, l.useState)(0), o = (0, l.useRef)(n);
 	o.current = n;
 	let s = (0, l.useRef)(r);
 	s.current = r;
@@ -18163,7 +18234,7 @@ function Pa(e, t, n, r) {
 		};
 	}, [i]), i;
 }
-function Fa({ model: e, showRequest: t = !0 }) {
+function Wa({ model: e, showRequest: t = !0 }) {
 	let { navigate: n } = re(), r = e.intent;
 	return /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [
 		e.error && /* @__PURE__ */ (0, $.jsx)("p", {
@@ -18210,13 +18281,13 @@ function Fa({ model: e, showRequest: t = !0 }) {
 		})
 	] });
 }
-function Ia({ controller: e, onChanged: t }) {
+function Ga({ controller: e, onChanged: t }) {
 	if (e.state.phase !== "verified") return null;
 	let n = e.sourceWriteIntents().maintenance;
 	return n.size === 0 ? null : /* @__PURE__ */ (0, $.jsxs)("section", {
 		"aria-label": "이전 관리 요청 영수증",
 		"data-maintenance-recovery": !0,
-		children: [/* @__PURE__ */ (0, $.jsx)("h3", { children: "이전 관리 요청 결과" }), [...n].map(([n, r]) => /* @__PURE__ */ (0, $.jsx)(La, {
+		children: [/* @__PURE__ */ (0, $.jsx)("h3", { children: "이전 관리 요청 결과" }), [...n].map(([n, r]) => /* @__PURE__ */ (0, $.jsx)(Ka, {
 			controller: e,
 			slot: n,
 			operationId: r.operationId,
@@ -18228,8 +18299,8 @@ function Ia({ controller: e, onChanged: t }) {
 		])))]
 	});
 }
-function La({ controller: e, slot: t, operationId: n, onChanged: r }) {
-	let i = Pa(e, t, r);
+function Ka({ controller: e, slot: t, operationId: n, onChanged: r }) {
+	let i = Ua(e, t, r);
 	return i.denied ? /* @__PURE__ */ (0, $.jsx)("p", {
 		role: "alert",
 		children: "이전 요청의 현재 접근 권한을 확인할 수 없습니다."
@@ -18244,19 +18315,19 @@ function La({ controller: e, slot: t, operationId: n, onChanged: r }) {
 			},
 			children: "이전 요청 영수증 확인"
 		}),
-		/* @__PURE__ */ (0, $.jsx)(Fa, {
+		/* @__PURE__ */ (0, $.jsx)(Wa, {
 			model: i,
 			showRequest: !1
 		})
 	] });
 }
-function Ra({ controller: e, effect: t, onChanged: n, onDenied: r }) {
-	let i = Pa(e, `effect:${t.overlay_id}`, n, r);
+function qa({ controller: e, effect: t, onChanged: n, onDenied: r }) {
+	let i = Ua(e, `effect:${t.overlay_id}`, n, r);
 	if (e.state.phase !== "verified" || e.state.capabilities?.features.management_overlays !== !0 || i.denied || t.availability !== "available") return i.denied ? /* @__PURE__ */ (0, $.jsx)("p", {
 		role: "alert",
 		children: "현재 권한으로 관리 작업을 사용할 수 없습니다."
 	}) : null;
-	let a = Aa(t), o = i.busy || !!i.intent, s = {
+	let a = za(t), o = i.busy || !!i.intent, s = {
 		undo: "실행 취소",
 		pin: "주제 고정",
 		unpin: "주제 고정 해제",
@@ -18297,12 +18368,12 @@ function Ra({ controller: e, effect: t, onChanged: n, onDenied: r }) {
 					children: s[n]
 				}, n))
 			}),
-			/* @__PURE__ */ (0, $.jsx)(Fa, { model: i })
+			/* @__PURE__ */ (0, $.jsx)(Wa, { model: i })
 		]
 	});
 }
-function za({ controller: e, finding: t, onChanged: n, onDenied: r }) {
-	let i = Pa(e, `finding:${t.finding_id}`, n, r), [a, o] = (0, l.useState)(!1), s = e.captureDispatchAuthority(), c = e.state.phase === "verified" && e.state.capabilities?.features.management_overlays === !0;
+function Ja({ controller: e, finding: t, onChanged: n, onDenied: r }) {
+	let i = Ua(e, `finding:${t.finding_id}`, n, r), [a, o] = (0, l.useState)(!1), s = e.captureDispatchAuthority(), c = e.state.phase === "verified" && e.state.capabilities?.features.management_overlays === !0;
 	if ((0, l.useEffect)(() => {
 		(!c || i.denied) && o(!1);
 	}, [c, i.denied]), (0, l.useEffect)(() => {
@@ -18315,7 +18386,7 @@ function za({ controller: e, finding: t, onChanged: n, onDenied: r }) {
 		role: "status",
 		children: "현재 권한/연결에서 결정 작업을 사용할 수 없습니다."
 	});
-	let u = ka(t), d = i.busy || !!i.intent, f = t.effect?.availability === "unavailable";
+	let u = Ra(t), d = i.busy || !!i.intent, f = t.effect?.availability === "unavailable";
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		"aria-label": `발견 항목 결정 ${t.finding_id}`,
 		"data-finding-actions": t.finding_id,
@@ -18366,14 +18437,14 @@ function za({ controller: e, finding: t, onChanged: n, onDenied: r }) {
 				]
 			}),
 			(t.kind === "new_version_proposal" || t.kind === "new_document_proposal") && /* @__PURE__ */ (0, $.jsx)("p", { children: "콘텐츠 제안은 아직 초안이 아닙니다. 초안 생성·게시는 후속 기능입니다." }),
-			/* @__PURE__ */ (0, $.jsx)(Fa, { model: i }),
-			t.effect && /* @__PURE__ */ (0, $.jsx)(Ra, {
+			/* @__PURE__ */ (0, $.jsx)(Wa, { model: i }),
+			t.effect && /* @__PURE__ */ (0, $.jsx)(qa, {
 				controller: e,
 				effect: t.effect,
 				onChanged: n,
 				onDenied: r
 			}, t.effect.overlay_id),
-			a && /* @__PURE__ */ (0, $.jsx)(Ba, {
+			a && /* @__PURE__ */ (0, $.jsx)(Ya, {
 				controller: e,
 				finding: t,
 				model: i,
@@ -18386,8 +18457,8 @@ function za({ controller: e, finding: t, onChanged: n, onDenied: r }) {
 		]
 	});
 }
-function Ba({ controller: e, finding: t, model: n, onClose: r }) {
-	let i = (0, l.useRef)(null), a = ba(t), [o, s] = (0, l.useState)(a?.version_id ?? t.version_id ?? ""), [c, u] = (0, l.useState)(""), [d, f] = (0, l.useState)(""), [p, m] = (0, l.useState)(a?.target_set_id ?? t.target_set_id ?? ""), [h, g] = (0, l.useState)(""), [_, v] = (0, l.useState)(!1), [y, b] = (0, l.useState)(null), x = ya(a ? a.scope : {
+function Ya({ controller: e, finding: t, model: n, onClose: r }) {
+	let i = (0, l.useRef)(null), a = ka(t), [o, s] = (0, l.useState)(a?.version_id ?? t.version_id ?? ""), [c, u] = (0, l.useState)(""), [d, f] = (0, l.useState)(""), [p, m] = (0, l.useState)(a?.target_set_id ?? t.target_set_id ?? ""), [h, g] = (0, l.useState)(""), [_, v] = (0, l.useState)(!1), [y, b] = (0, l.useState)(null), x = Oa(a ? a.scope : {
 		kind: t.region_id ? "region" : t.page_path ? "page" : "version",
 		page_path: t.page_path ?? null,
 		region_id: t.region_id ?? null
@@ -18412,7 +18483,7 @@ function Ba({ controller: e, finding: t, model: n, onClose: r }) {
 				" · 문서 ",
 				t.document_id ?? "확인 불가",
 				" · ",
-				xa(x)
+				Aa(x)
 			] }),
 			/* @__PURE__ */ (0, $.jsxs)("form", {
 				onSubmit: (r) => {
@@ -18424,7 +18495,7 @@ function Ba({ controller: e, finding: t, model: n, onClose: r }) {
 							mode: d
 						})) : void 0;
 						if (r?.some((e) => !e.source_id)) throw Error("선택한 소스 ID를 확인하세요.");
-						let i = ja(t, {
+						let i = Ba(t, {
 							version: o,
 							depth: c,
 							sourceMode: d,
@@ -18524,7 +18595,7 @@ function Ba({ controller: e, finding: t, model: n, onClose: r }) {
 						role: "alert",
 						children: y
 					}),
-					/* @__PURE__ */ (0, $.jsx)(Fa, { model: n }),
+					/* @__PURE__ */ (0, $.jsx)(Wa, { model: n }),
 					/* @__PURE__ */ (0, $.jsx)("button", {
 						type: "button",
 						onClick: r,
@@ -18537,7 +18608,7 @@ function Ba({ controller: e, finding: t, model: n, onClose: r }) {
 }
 //#endregion
 //#region src/app/screens/source-presentation.ts
-function Va(e) {
+function Xa(e) {
 	if (e.availability === "denied") return "거부됨 — 이 보기에는 출처 읽기 권한이 없습니다";
 	switch (e.reason) {
 		case "not_read_by_view": return "확인 전 — 이 화면은 새 소스 읽기를 시작하지 않습니다";
@@ -18548,7 +18619,7 @@ function Va(e) {
 		default: return e.availability === "available" ? "사용 가능" : "사용 불가";
 	}
 }
-function Ha(e) {
+function Za(e) {
 	let t = {
 		unexamined_dependency_scope: "의존 범위 미검사 — 인용 바이트 외의 변경이며 재평가 판정이 아닙니다",
 		direct_source_change: "직접 인용한 소스 변경 — 이 대상/범위의 재평가 필요",
@@ -18562,7 +18633,7 @@ function Ha(e) {
 	};
 	return t[e] ? `${e} · ${t[e]}` : e;
 }
-function Ua(e) {
+function Qa(e) {
 	if (!e?.data_base64) return null;
 	try {
 		let t = Uint8Array.from(atob(e.data_base64), (e) => e.charCodeAt(0));
@@ -18575,36 +18646,36 @@ function Ua(e) {
 		return "보관된 내용을 표시할 수 없습니다.";
 	}
 }
-function Wa(e) {
+function $a(e) {
 	if (!e) return "관측 기록을 제공하지 않습니다.";
-	let t = e.reason ? Ha(e.reason) : e.available ? "마지막 관측에서 제한 없음" : "사유 미제공";
+	let t = e.reason ? Za(e.reason) : e.available ? "마지막 관측에서 제한 없음" : "사유 미제공";
 	return `${e.available ? "사용 가능" : "사용 불가"} · ${t} · 관측 ${e.last_observed_at ?? "없음"}`;
 }
 //#endregion
 //#region src/app/screens/source-queries.ts
-var Ga = (e) => e instanceof Error ? e.message : String(e), Ka = "서비스가 아직 이 기능을 제공하지 않습니다(503 FEATURE_NOT_READY).", qa = (e) => e instanceof d && e.status === 503 && e.code === "FEATURE_NOT_READY";
-function Ja(e, t, n = null) {
+var eo = (e) => e instanceof Error ? e.message : String(e), to = "서비스가 아직 이 기능을 제공하지 않습니다(503 FEATURE_NOT_READY).", no = (e) => e instanceof d && e.status === 503 && e.code === "FEATURE_NOT_READY";
+function ro(e, t, n = null) {
 	return {
 		phase: e,
 		reason: n,
 		items: t.items,
 		nextCursor: t.nextCursor,
 		resumeFrom: t.resumeFrom,
-		complete: fa(t) && e === "ready"
+		complete: xa(t) && e === "ready"
 	};
 }
-var Ya = class {
+var io = class {
 	#e;
 	#t;
 	#n;
 	#r = /* @__PURE__ */ new Set();
 	#i = 0;
-	#a = ua();
+	#a = ya();
 	#o = "idle";
 	#s = null;
 	#c = null;
 	#l = null;
-	#u = ua();
+	#u = ya();
 	#d = "idle";
 	#f = null;
 	#p = /* @__PURE__ */ new Map();
@@ -18620,7 +18691,7 @@ var Ya = class {
 			result: null,
 			reason: null
 		});
-		this.#e = e, this.#t = new la(t, n, r), this.#n = i;
+		this.#e = e, this.#t = new va(t, n, r), this.#n = i;
 	}
 	get revision() {
 		return this.#i;
@@ -18638,7 +18709,7 @@ var Ya = class {
 	rebind(e, t, n, r) {
 		if (this.#_) return !1;
 		let i = this.#t.rebind(e, t, n) !== null, a = r !== this.#n;
-		return !i && !a ? !1 : (a && !i && this.#t.bump(), this.#n = r, this.#a = ua(), this.#o = "idle", this.#s = null, this.#c = null, this.#l = null, this.#u = ua(), this.#d = "idle", this.#f = null, this.#h.clear(), this.#p.clear(), this.#m.clear(), this.#v(), !0);
+		return !i && !a ? !1 : (a && !i && this.#t.bump(), this.#n = r, this.#a = ya(), this.#o = "idle", this.#s = null, this.#c = null, this.#l = null, this.#u = ya(), this.#d = "idle", this.#f = null, this.#h.clear(), this.#p.clear(), this.#m.clear(), this.#v(), !0);
 	}
 	snapshot() {
 		let e = Object.create(null);
@@ -18651,7 +18722,7 @@ var Ya = class {
 		for (let [e, n] of this.#m) t[e] = {
 			phase: n.phase,
 			reason: n.reason,
-			records: Ja(n.phase, n.state, n.reason)
+			records: ro(n.phase, n.state, n.reason)
 		};
 		let n = Object.create(null);
 		for (let [e, t] of this.#h) n[e] = t;
@@ -18662,12 +18733,12 @@ var Ya = class {
 				reason: this.#s,
 				applicable: this.#c,
 				incompatibleApplicable: this.#l !== null,
-				history: Ja(this.#o, this.#a, this.#s)
+				history: ro(this.#o, this.#a, this.#s)
 			},
 			coverage: {
 				phase: this.#d,
 				reason: this.#f,
-				units: Ja(this.#d, this.#u, this.#f)
+				units: ro(this.#d, this.#u, this.#f)
 			},
 			items: e,
 			verifications: t
@@ -18706,7 +18777,7 @@ var Ya = class {
 				return;
 			}
 			if (!this.#t.accept("assessments", e)) return;
-			if (this.#c === null && n.applicable != null && (ta(n.applicable.scope, this.scope()) ? this.#c = n.applicable : this.#l = n.applicable), this.#a = da(this.#a, n), n.next_cursor === null) break;
+			if (this.#c === null && n.applicable != null && (ua(n.applicable.scope, this.scope()) ? this.#c = n.applicable : this.#l = n.applicable), this.#a = ba(this.#a, n), n.next_cursor === null) break;
 			t = n.next_cursor;
 		}
 		this.#o = "ready", this.#s = null, this.#v(), this.#x();
@@ -18715,11 +18786,11 @@ var Ya = class {
 		(this.#o === "error" || this.#o === "unavailable") && (this.#o = "idle", this.loadAssessments());
 	}
 	#b(e, t) {
-		this.#t.accept("assessments", t) && (qa(e) ? (this.#o = "unavailable", this.#s = Ka) : (this.#a = {
+		this.#t.accept("assessments", t) && (no(e) ? (this.#o = "unavailable", this.#s = to) : (this.#a = {
 			...this.#a,
 			failed: !0,
 			resumeFrom: this.#a.nextCursor
-		}, this.#o = "error", this.#s = Ga(e)), this.#v());
+		}, this.#o = "error", this.#s = eo(e)), this.#v());
 	}
 	async #x() {
 		let e = this.#c;
@@ -18741,15 +18812,15 @@ var Ya = class {
 				n = await this.#e.assessmentCoverage(this.#t.key.versionId, t.coverageSetId, r, t.attemptRunId);
 			} catch (t) {
 				if (!this.#t.accept("coverage", e)) return;
-				qa(t) ? (this.#d = "unavailable", this.#f = Ka) : (this.#u = {
+				no(t) ? (this.#d = "unavailable", this.#f = to) : (this.#u = {
 					...this.#u,
 					failed: !0,
 					resumeFrom: this.#u.nextCursor
-				}, this.#d = "error", this.#f = Ga(t)), this.#v();
+				}, this.#d = "error", this.#f = eo(t)), this.#v();
 				return;
 			}
 			if (!this.#t.accept("coverage", e)) return;
-			if (this.#u = da(this.#u, n), n.next_cursor === null) break;
+			if (this.#u = ba(this.#u, n), n.next_cursor === null) break;
 			r = n.next_cursor;
 		}
 		this.#d = "ready", this.#f = null, this.#v();
@@ -18759,7 +18830,7 @@ var Ya = class {
 	}
 	#S(e) {
 		let t = this.#e.publicOrigin ?? (typeof location < "u" ? location.origin : null), n = e.coverage.units_url, r = this.#t.key.versionId;
-		return ra(typeof n == "string" ? n : null, r, e.coverage.coverage_set_id, t);
+		return fa(typeof n == "string" ? n : null, r, e.coverage.coverage_set_id, t);
 	}
 	async loadEvidence(e, t = !1) {
 		if (this.#_) return;
@@ -18782,8 +18853,8 @@ var Ya = class {
 		} catch (t) {
 			if (!this.#t.accept(`evidence:${e}`, r)) return;
 			this.#p.set(e, {
-				phase: qa(t) ? "unavailable" : "error",
-				reason: qa(t) ? Ka : Ga(t),
+				phase: no(t) ? "unavailable" : "error",
+				reason: no(t) ? to : eo(t),
 				view: null
 			});
 		}
@@ -18834,7 +18905,7 @@ var Ya = class {
 				operationId: c,
 				request: l,
 				result: null,
-				reason: Ga(t)
+				reason: eo(t)
 			}), this.#v(), s.outcome.state === "failed" && s.outcome.error === t && this.#t.accept(`check:${e}`, u) && this.#g.get(a) === s && this.#g.delete(a);
 		}
 	}
@@ -18849,23 +18920,23 @@ var Ya = class {
 		this.#m.set(e, {
 			phase: "loading",
 			reason: null,
-			state: n?.state ?? ua()
+			state: n?.state ?? ya()
 		}), this.#v();
-		let r = n ? this.#y(Ja(n.phase, n.state)) : void 0;
+		let r = n ? this.#y(ro(n.phase, n.state)) : void 0;
 		for (;;) {
 			let t = this.#t.begin(`verifications:${e}`), n;
 			try {
 				n = await this.#e.evidenceVerifications(this.#t.key.versionId, e, r);
 			} catch (n) {
 				if (!this.#t.accept(`verifications:${e}`, t)) return;
-				let r = this.#m.get(e)?.state ?? ua();
-				qa(n) ? this.#m.set(e, {
+				let r = this.#m.get(e)?.state ?? ya();
+				no(n) ? this.#m.set(e, {
 					phase: "unavailable",
-					reason: Ka,
+					reason: to,
 					state: r
 				}) : this.#m.set(e, {
 					phase: "error",
-					reason: Ga(n),
+					reason: eo(n),
 					state: {
 						...r,
 						failed: !0,
@@ -18875,7 +18946,7 @@ var Ya = class {
 				return;
 			}
 			if (!this.#t.accept(`verifications:${e}`, t)) return;
-			let i = da(this.#m.get(e)?.state ?? ua(), n);
+			let i = ba(this.#m.get(e)?.state ?? ya(), n);
 			if (this.#m.set(e, {
 				phase: "loading",
 				reason: null,
@@ -18903,7 +18974,7 @@ var Ya = class {
 			return !1;
 		}, i = this.#t.key.versionId, a = [];
 		(this.#o === "ready" || this.#o === "error" || this.#o === "loading") && a.push((async () => {
-			let t = this.#t.begin("assessments"), a = this.#t.begin("coverage"), o = () => r("assessments", t) && r("coverage", a), s = ua(), c = null, l = null, u;
+			let t = this.#t.begin("assessments"), a = this.#t.begin("coverage"), o = () => r("assessments", t) && r("coverage", a), s = ya(), c = null, l = null, u;
 			try {
 				for (;;) {
 					let t = await e.versionAssessments(i, {
@@ -18911,10 +18982,10 @@ var Ya = class {
 						cursor: u
 					});
 					if (!o()) return;
-					if (c === null && t.applicable != null && (ta(t.applicable.scope, this.scope()) ? c = t.applicable : l = t.applicable), s = da(s, t), t.next_cursor === null) break;
+					if (c === null && t.applicable != null && (ua(t.applicable.scope, this.scope()) ? c = t.applicable : l = t.applicable), s = ba(s, t), t.next_cursor === null) break;
 					u = t.next_cursor;
 				}
-				let t = ua(), n = "idle";
+				let t = ya(), n = "idle";
 				if (c !== null && c.coverage.coverage_set_id !== null) {
 					let r = this.#S(c);
 					if (r !== null) {
@@ -18922,7 +18993,7 @@ var Ya = class {
 						for (;;) {
 							let n = await e.assessmentCoverage(i, r.coverageSetId, a, r.attemptRunId);
 							if (!o()) return;
-							if (t = da(t, n), n.next_cursor === null) break;
+							if (t = ba(t, n), n.next_cursor === null) break;
 							a = n.next_cursor;
 						}
 						n = "ready";
@@ -18932,11 +19003,11 @@ var Ya = class {
 				this.#a = s, this.#o = "ready", this.#s = null, this.#c = c, this.#l = l, this.#u = t, this.#d = n, this.#f = null, this.#v();
 			} catch (e) {
 				if (!o()) return;
-				if (qa(e) ? (this.#o = "unavailable", this.#s = Ka) : (this.#a = {
+				if (no(e) ? (this.#o = "unavailable", this.#s = to) : (this.#a = {
 					...this.#a,
 					failed: !0,
 					resumeFrom: this.#a.nextCursor
-				}, this.#o = "error", this.#s = Ga(e)), this.#v(), n && !qa(e)) throw e;
+				}, this.#o = "error", this.#s = eo(e)), this.#v(), n && !no(e)) throw e;
 			}
 		})());
 		for (let [t, o] of this.#p.entries()) (o.phase === "ready" || o.phase === "error" || o.phase === "loading") && a.push((async () => {
@@ -18952,19 +19023,19 @@ var Ya = class {
 			} catch (e) {
 				if (!r(`evidence:${t}`, a)) return;
 				if (this.#p.set(t, {
-					phase: qa(e) ? "unavailable" : "error",
-					reason: qa(e) ? Ka : Ga(e),
+					phase: no(e) ? "unavailable" : "error",
+					reason: no(e) ? to : eo(e),
 					view: o.view
-				}), this.#v(), n && !qa(e)) throw e;
+				}), this.#v(), n && !no(e)) throw e;
 			}
 		})());
 		for (let [t, o] of this.#m.entries()) (o.phase === "ready" || o.phase === "error" || o.phase === "loading") && a.push((async () => {
-			let a = this.#t.begin(`verifications:${t}`), s = ua(), c;
+			let a = this.#t.begin(`verifications:${t}`), s = ya(), c;
 			try {
 				for (;;) {
 					let n = await e.evidenceVerifications(i, t, c);
 					if (!r(`verifications:${t}`, a)) return;
-					if (s = da(s, n), n.next_cursor === null) break;
+					if (s = ba(s, n), n.next_cursor === null) break;
 					c = n.next_cursor;
 				}
 				if (!r(`verifications:${t}`, a)) return;
@@ -18976,19 +19047,19 @@ var Ya = class {
 			} catch (e) {
 				if (!r(`verifications:${t}`, a)) return;
 				let i = o.state;
-				if (qa(e) ? this.#m.set(t, {
+				if (no(e) ? this.#m.set(t, {
 					phase: "unavailable",
-					reason: Ka,
+					reason: to,
 					state: i
 				}) : this.#m.set(t, {
 					phase: "error",
-					reason: Ga(e),
+					reason: eo(e),
 					state: {
 						...i,
 						failed: !0,
 						resumeFrom: i.nextCursor
 					}
-				}), this.#v(), n && !qa(e)) throw e;
+				}), this.#v(), n && !no(e)) throw e;
 			}
 		})());
 		let o = await Promise.allSettled(a);
@@ -18997,14 +19068,14 @@ var Ya = class {
 			if (e) throw e.reason;
 		}
 	}
-}, Xa = (e) => {
+}, ao = (e) => {
 	switch (e) {
 		case "verified": return "verified(작성자 선언)";
 		case "reference_only": return "reference_only(작성자 선언)";
 		case "unavailable": return "unavailable(작성자 선언)";
 		default: return "선언 없음";
 	}
-}, Za = (e) => {
+}, oo = (e) => {
 	switch (e) {
 		case "captured": return "캡처됨(기대 비교 없음 — 작성자 바이트 일치 아님)";
 		case "matched": return "일치(기대 비교 — 사후 검증)";
@@ -19012,7 +19083,7 @@ var Ya = class {
 		case "unavailable": return "사용 불가";
 		default: return `미정(원본 표기: ${e})`;
 	}
-}, Qa = (e) => {
+}, so = (e) => {
 	switch (e) {
 		case "assessed": return "평가됨";
 		case "partial": return "부분";
@@ -19020,7 +19091,7 @@ var Ya = class {
 		case "not_checked": return "미확인";
 		default: return `미정(원본 표기: ${e})`;
 	}
-}, $a = (e) => {
+}, co = (e) => {
 	switch (e) {
 		case "aligned_within_scope": return "범위 내 정렬";
 		case "outdated_against_target": return "대비 구식";
@@ -19029,16 +19100,16 @@ var Ya = class {
 		case "not_assessed": return "미평가";
 		default: return e;
 	}
-}, eo = (e) => e.kind === "version" ? "버전 전체" : e.kind === "page" ? `페이지 ${e.page_path ?? ""}` : `영역 ${e.region_id ?? ""}(${e.page_path ?? ""})`;
-function to(e) {
-	return /* @__PURE__ */ (0, $.jsx)(no, { ...e }, JSON.stringify([
+}, lo = (e) => e.kind === "version" ? "버전 전체" : e.kind === "page" ? `페이지 ${e.page_path ?? ""}` : `영역 ${e.region_id ?? ""}(${e.page_path ?? ""})`;
+function uo(e) {
+	return /* @__PURE__ */ (0, $.jsx)(fo, { ...e }, JSON.stringify([
 		e.versionId,
 		e.pagePath,
 		e.regionId,
 		e.contextKey
 	]));
 }
-function no(e) {
+function fo(e) {
 	let [t, n] = (0, l.useState)(!1), r = G(e.controller.state.capabilities?.features, "scans"), i = r && t || e.pagePath === null;
 	return /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [r && /* @__PURE__ */ (0, $.jsxs)("div", {
 		className: "form-row",
@@ -19055,7 +19126,7 @@ function no(e) {
 			onClick: () => n(!0),
 			children: "버전 전체 평가"
 		})]
-	}), /* @__PURE__ */ (0, $.jsx)(ro, {
+	}), /* @__PURE__ */ (0, $.jsx)(po, {
 		...e,
 		pagePath: i ? null : e.pagePath,
 		regionId: i ? null : e.regionId
@@ -19067,9 +19138,9 @@ function no(e) {
 		e.contextKey
 	]))] });
 }
-function ro(e) {
+function po(e) {
 	let { controller: t, versionId: n, pagePath: r, regionId: i, contextKey: a, metadata: o } = e, s = (0, l.useRef)(null);
-	s.current === null && (s.current = new Ya(t.client, n, r, i, a, t.sourceWriteIntents()));
+	s.current === null && (s.current = new io(t.client, n, r, i, a, t.sourceWriteIntents()));
 	let c = s.current, [u, d] = (0, l.useState)(() => c.snapshot()), [f, p] = (0, l.useState)(null), [m, h] = (0, l.useState)(!1), [g, _] = (0, l.useState)({}), [v, y] = (0, l.useState)({});
 	(0, l.useEffect)(() => {
 		let e = () => d(c.snapshot()), t = c.subscribe(e);
@@ -19092,22 +19163,22 @@ function ro(e) {
 	let b = (e) => {
 		_((t) => ({
 			...t,
-			[e]: Ji(t, e)
+			[e]: ra(t, e)
 		})), c.loadEvidence(e);
 	}, x = (e) => {
 		y((t) => ({
 			...t,
-			[e]: Ji(t, e)
+			[e]: ra(t, e)
 		})), c.loadVerifications(e);
 	}, S = G(t.state.capabilities?.features, "source_verification"), C = (e, n) => {
 		p(null);
 		let r = n && typeof e.bytes_sha256 == "string" ? { expected_bytes_sha256: e.bytes_sha256 } : {};
 		c.runVerification(e.id, r, t).catch((e) => p(e instanceof Error ? e.message : String(e)));
-	}, w = u.assessments.applicable, T = u.assessments.history.items.length > 0 || w !== null && (w.target_set_id !== null || w.status !== "not_assessed"), E = Y(t.state.capabilities?.features, T), D = u.coverage.phase === "ready" && u.coverage.units.complete ? $i(u.coverage.units.items, {
+	}, w = u.assessments.applicable, T = u.assessments.history.items.length > 0 || w !== null && (w.target_set_id !== null || w.status !== "not_assessed"), E = Y(t.state.capabilities?.features, T), D = u.coverage.phase === "ready" && u.coverage.units.complete ? ca(u.coverage.units.items, {
 		targetSetId: w?.target_set_id ?? null,
 		scope: c.scope(),
 		unitKind: w?.coverage.unit_kind
-	}) : null, O = D === null ? null : na(D, w, w?.target_set_id ?? null, c.scope());
+	}) : null, O = D === null ? null : da(D, w, w?.target_set_id ?? null, c.scope());
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "source-panel",
 		"aria-label": "근거 및 출처 패널",
@@ -19150,8 +19221,8 @@ function ro(e) {
 				className: "evidence-list",
 				children: [
 					/* @__PURE__ */ (0, $.jsx)("h3", { children: "이 페이지의 영역 근거" }),
-					r !== null && Xi(o.metadata, r).map((e) => {
-						let n = Zi(o.metadata, e);
+					r !== null && aa(o.metadata, r).map((e) => {
+						let n = oa(o.metadata, e);
 						return /* @__PURE__ */ (0, $.jsxs)("div", {
 							className: "evidence-region",
 							"data-selected": i === e.id,
@@ -19168,9 +19239,9 @@ function ro(e) {
 									className: "muted",
 									children: "결속된 증거 없음 — 페이지/버전 문맥은 유지됩니다."
 								}),
-								/* @__PURE__ */ (0, $.jsxs)("ul", { children: [n.resolved.map((e) => /* @__PURE__ */ (0, $.jsx)(oo, {
+								/* @__PURE__ */ (0, $.jsxs)("ul", { children: [n.resolved.map((e) => /* @__PURE__ */ (0, $.jsx)(go, {
 									evidence: e,
-									source: ao(o.metadata, e),
+									source: ho(o.metadata, e),
 									expanded: g[e.id] === !0,
 									onToggle: () => b(e.id),
 									item: u.items[e.id],
@@ -19188,7 +19259,7 @@ function ro(e) {
 							]
 						}, e.id);
 					}),
-					r !== null && Xi(o.metadata, r).length === 0 && /* @__PURE__ */ (0, $.jsx)("p", {
+					r !== null && aa(o.metadata, r).length === 0 && /* @__PURE__ */ (0, $.jsx)("p", {
 						className: "muted",
 						children: "이 페이지에 선언된 영역이 없습니다 — 페이지/버전 문맥으로 표시합니다."
 					}),
@@ -19202,9 +19273,9 @@ function ro(e) {
 					}),
 					o.metadata.evidence.length > 0 && /* @__PURE__ */ (0, $.jsxs)("div", {
 						className: "version-evidence",
-						children: [/* @__PURE__ */ (0, $.jsx)("h4", { children: "버전 전체 증거(현재 영역과 무관)" }), /* @__PURE__ */ (0, $.jsx)("ul", { children: o.metadata.evidence.map((e) => /* @__PURE__ */ (0, $.jsx)(oo, {
+						children: [/* @__PURE__ */ (0, $.jsx)("h4", { children: "버전 전체 증거(현재 영역과 무관)" }), /* @__PURE__ */ (0, $.jsx)("ul", { children: o.metadata.evidence.map((e) => /* @__PURE__ */ (0, $.jsx)(go, {
 							evidence: e,
-							source: ao(o.metadata, e),
+							source: ho(o.metadata, e),
 							expanded: g[e.id] === !0,
 							onToggle: () => b(e.id),
 							item: u.items[e.id],
@@ -19247,7 +19318,7 @@ function ro(e) {
 							children: "실패한 지점부터 다시 불러오기"
 						})]
 					}),
-					u.assessments.phase === "ready" && /* @__PURE__ */ (0, $.jsx)(so, {
+					u.assessments.phase === "ready" && /* @__PURE__ */ (0, $.jsx)(_o, {
 						applicable: w,
 						sourceIntent: o.kind === "ready" ? o.metadata.sourceIntent : null,
 						coverage: u.coverage,
@@ -19256,7 +19327,7 @@ function ro(e) {
 						unitsOpen: m,
 						onUnitsOpen: () => h((e) => !e),
 						onRetryCoverage: () => c.retryCoverage(),
-						scopeTextValue: c.scope() === void 0 ? "버전 전체" : eo({
+						scopeTextValue: c.scope() === void 0 ? "버전 전체" : lo({
 							kind: c.scope().kind,
 							page_path: c.scope().pagePath ?? null,
 							region_id: c.scope().regionId ?? null
@@ -19275,7 +19346,7 @@ function ro(e) {
 						/* @__PURE__ */ (0, $.jsx)("div", {
 							className: "semantic-assessment-history",
 							"aria-label": "저장된 의미 평가 상세",
-							children: u.assessments.history.items.map((e) => /* @__PURE__ */ (0, $.jsx)(io, {
+							children: u.assessments.history.items.map((e) => /* @__PURE__ */ (0, $.jsx)(mo, {
 								item: e,
 								versionId: n,
 								membershipCoverageId: w?.coverage.coverage_set_id ?? null
@@ -19291,8 +19362,8 @@ function ro(e) {
 		]
 	});
 }
-function io({ item: e, versionId: t, membershipCoverageId: n }) {
-	let r = Wi(e, t);
+function mo({ item: e, versionId: t, membershipCoverageId: n }) {
+	let r = $i(e, t);
 	return /* @__PURE__ */ (0, $.jsxs)("details", {
 		className: "semantic-assessment",
 		"data-assessment-id": e.assessment_id,
@@ -19307,7 +19378,7 @@ function io({ item: e, versionId: t, membershipCoverageId: n }) {
 					children: [e.assessment_id.slice(0, 8), "…"]
 				}),
 				" · ",
-				eo(e.scope),
+				lo(e.scope),
 				" · 대상 ",
 				e.target_set_id ?? "없음",
 				typeof e.state == "string" ? ` · ${e.state}` : ""
@@ -19329,7 +19400,7 @@ function io({ item: e, versionId: t, membershipCoverageId: n }) {
 					"created_at"
 				].map((t) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: t }), /* @__PURE__ */ (0, $.jsx)("dd", {
 					"data-field": t,
-					children: Ui(e[t])
+					children: Qi(e[t])
 				})] }, t))
 			}),
 			r === null ? /* @__PURE__ */ (0, $.jsx)("p", {
@@ -19343,7 +19414,7 @@ function io({ item: e, versionId: t, membershipCoverageId: n }) {
 					"data-page-path": e.page_path ?? "",
 					"data-region-id": e.region_id ?? "",
 					children: [
-						/* @__PURE__ */ (0, $.jsx)("h5", { children: eo(e) }),
+						/* @__PURE__ */ (0, $.jsx)("h5", { children: lo(e) }),
 						/* @__PURE__ */ (0, $.jsx)("dl", { children: [
 							"kind",
 							"page_path",
@@ -19355,7 +19426,7 @@ function io({ item: e, versionId: t, membershipCoverageId: n }) {
 						].map((t) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: t }), /* @__PURE__ */ (0, $.jsx)("dd", {
 							"data-field": t,
 							"data-empty": e[t] === "",
-							children: e[t] === "" ? "빈 기록(없음)" : Ui(e[t])
+							children: e[t] === "" ? "빈 기록(없음)" : Qi(e[t])
 						})] }, t)) }),
 						/* @__PURE__ */ (0, $.jsx)("h6", { children: "이 판단에 저장된 출처 인용" }),
 						e.citations.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", {
@@ -19379,7 +19450,7 @@ function io({ item: e, versionId: t, membershipCoverageId: n }) {
 									"package_evidence_ref"
 								].map((t) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: t }), /* @__PURE__ */ (0, $.jsx)("dd", {
 									"data-field": t,
-									children: Ui(e[t])
+									children: Qi(e[t])
 								})] }, t)) })
 							}, t))
 						})
@@ -19393,10 +19464,10 @@ function io({ item: e, versionId: t, membershipCoverageId: n }) {
 		]
 	});
 }
-function ao(e, t) {
+function ho(e, t) {
 	return e.sources.find((e) => e.id === t.source_id) ?? null;
 }
-function oo(e) {
+function go(e) {
 	let [t, n] = (0, l.useState)(() => e.check?.request.expected_bytes_sha256 !== void 0), { enabled: r, check: i, onVerify: a, evidence: o, source: s, expanded: c, onToggle: u, item: d, verificationsOpen: f, onToggleVerifications: p, verifications: m, onRetryVerifications: h } = e;
 	return /* @__PURE__ */ (0, $.jsxs)("li", {
 		className: "evidence-row",
@@ -19409,7 +19480,7 @@ function oo(e) {
 				children: [
 					o.id,
 					" · ",
-					Xa(o.capture_status),
+					ao(o.capture_status),
 					typeof o.path == "string" ? ` · ${o.path}` : "",
 					typeof o.line_start == "number" || typeof o.line_end == "number" ? `:${o.line_start ?? ""}-${o.line_end ?? ""}` : ""
 				]
@@ -19452,7 +19523,7 @@ function oo(e) {
 						role: "status",
 						children: [
 							"확인 결과: ",
-							Za(i.result.outcome),
+							oo(i.result.outcome),
 							" · 확인 ",
 							i.result.checked_at ?? "시간 없음",
 							" · 검증 ",
@@ -19476,12 +19547,12 @@ function oo(e) {
 					d?.phase === "ready" && d.view !== null && /* @__PURE__ */ (0, $.jsxs)("div", { children: [
 						/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 							"작성자 선언(불변): ",
-							Xa(d.view.authored.capture_status),
+							ao(d.view.authored.capture_status),
 							typeof d.view.authored.path == "string" ? ` · ${d.view.authored.path}` : ""
 						] }),
 						/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 							"서비스 가용성(별도): ",
-							Va(d.view),
+							Xa(d.view),
 							d.view.reason === null ? "" : ` · 사유 ${d.view.reason}`,
 							d.view.bytes_origin === null ? "" : ` · 바이트 ${d.view.bytes_origin}`
 						] }),
@@ -19504,12 +19575,12 @@ function oo(e) {
 						d.view.availability === "available" && d.view.excerpt && /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsxs)("p", { children: ["보관된 근거 바이트 · SHA-256 ", /* @__PURE__ */ (0, $.jsx)("span", {
 							className: "muted-code",
 							children: d.view.excerpt.bytes_sha256
-						})] }), Ua(d.view.excerpt) === null ? /* @__PURE__ */ (0, $.jsx)("p", {
+						})] }), Qa(d.view.excerpt) === null ? /* @__PURE__ */ (0, $.jsx)("p", {
 							className: "muted",
 							children: "이 서비스 뷰에는 인라인 발췌가 없습니다."
 						}) : /* @__PURE__ */ (0, $.jsx)("pre", {
 							className: "evidence-excerpt",
-							children: Ua(d.view.excerpt)
+							children: Qa(d.view.excerpt)
 						})] }),
 						/* @__PURE__ */ (0, $.jsx)("button", {
 							type: "button",
@@ -19544,7 +19615,7 @@ function oo(e) {
 									children: [e.verification_id.slice(0, 8), "…"]
 								}),
 								" · ",
-								Za(e.outcome),
+								oo(e.outcome),
 								" · 확인 ",
 								e.checked_at ?? "시간 없음",
 								e.verified_at === null ? "" : ` · 검증 ${e.verified_at}`,
@@ -19569,7 +19640,7 @@ function oo(e) {
 		]
 	});
 }
-function so(e) {
+function _o(e) {
 	let { applicable: t, sourceIntent: n, coverage: r, coverageSummary: i, overlay: a, unitsOpen: o, onUnitsOpen: s, onRetryCoverage: c, scopeTextValue: l } = e;
 	return t === null ? /* @__PURE__ */ (0, $.jsxs)("p", { children: ["선택된 실제 캡처 대상이 없습니다 — 상태 미평가, 커버리지 알 수 없음.", n === null ? "" : ` (작성자 소스 의도: ${n})`] }) : /* @__PURE__ */ (0, $.jsxs)("div", { children: [
 		/* @__PURE__ */ (0, $.jsxs)("p", { children: [
@@ -19580,7 +19651,7 @@ function so(e) {
 			" · 캡처 ",
 			t.captured_at ?? "없음",
 			" · 범위 ",
-			eo(t.scope),
+			lo(t.scope),
 			" · 평가 시각 ",
 			t.assessed_at ?? "없음",
 			" · 재평가 필요 ",
@@ -19588,7 +19659,7 @@ function so(e) {
 		] }),
 		/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 			"기록된 배지: ",
-			$a(t.status),
+			co(t.status),
 			" · 커버리지 ",
 			t.coverage.assessed,
 			"/",
@@ -19609,14 +19680,14 @@ function so(e) {
 		}),
 		r.phase === "unavailable" && /* @__PURE__ */ (0, $.jsx)("p", { children: r.reason }),
 		(r.phase === "loading" || r.phase === "unavailable" || r.phase === "error") && r.units.items.length > 0 && /* @__PURE__ */ (0, $.jsx)("ul", { children: r.units.items.map((e, t) => /* @__PURE__ */ (0, $.jsxs)("li", { children: [
-			eo({
+			lo({
 				kind: e.kind,
 				page_path: e.page_path,
 				region_id: e.region_id
 			}),
 			" · ",
-			Qa(e.outcome),
-			e.reason !== null && e.reason !== void 0 ? ` · 사유 ${Ha(e.reason)}` : "",
+			so(e.outcome),
+			e.reason !== null && e.reason !== void 0 ? ` · 사유 ${Za(e.reason)}` : "",
 			e.discrepancy === !0 || typeof e.discrepancy == "string" && e.discrepancy !== "" ? " · 불일치 있음" : "",
 			e.assessment_id === null ? " · 기여 없음" : ` · 기여 ${e.assessment_id.slice(0, 8)}…`,
 			e.target_set_id === null ? "" : ` · 대상 ${e.target_set_id.slice(0, 8)}…`
@@ -19654,7 +19725,7 @@ function so(e) {
 				i.foreignTarget > 0 ? ` · 다른 대상 기여 ${i.foreignTarget}` : "",
 				i.outOfScope > 0 ? ` · 범위 밖 ${i.outOfScope}` : "",
 				" · 파생 상태 ",
-				$a(a?.derived ?? "not_assessed")
+				co(a?.derived ?? "not_assessed")
 			] }),
 			a?.conflict === !0 && /* @__PURE__ */ (0, $.jsx)("p", {
 				role: "alert",
@@ -19668,14 +19739,14 @@ function so(e) {
 				children: "단위/사유 펼치기/접기"
 			}),
 			o && /* @__PURE__ */ (0, $.jsx)("ul", { children: r.units.items.map((e, t) => /* @__PURE__ */ (0, $.jsxs)("li", { children: [
-				eo({
+				lo({
 					kind: e.kind,
 					page_path: e.page_path,
 					region_id: e.region_id
 				}),
 				" · ",
-				Qa(e.outcome),
-				e.reason !== null && e.reason !== void 0 ? ` · 사유 ${Ha(e.reason)}` : "",
+				so(e.outcome),
+				e.reason !== null && e.reason !== void 0 ? ` · 사유 ${Za(e.reason)}` : "",
 				e.discrepancy === !0 || typeof e.discrepancy == "string" && e.discrepancy !== "" ? " · 불일치 있음" : "",
 				e.assessment_id === null ? " · 기여 없음" : ` · 기여 ${e.assessment_id.slice(0, 8)}…`,
 				e.target_set_id === null ? "" : ` · 대상 ${e.target_set_id.slice(0, 8)}…`
@@ -19697,14 +19768,14 @@ function so(e) {
 				children: "단위/사유 펼치기/접기"
 			}),
 			o && /* @__PURE__ */ (0, $.jsx)("ul", { children: r.units.items.map((e, t) => /* @__PURE__ */ (0, $.jsxs)("li", { children: [
-				eo({
+				lo({
 					kind: e.kind,
 					page_path: e.page_path,
 					region_id: e.region_id
 				}),
 				" · ",
-				Qa(e.outcome),
-				e.reason !== null && e.reason !== void 0 ? ` · 사유 ${Ha(e.reason)}` : "",
+				so(e.outcome),
+				e.reason !== null && e.reason !== void 0 ? ` · 사유 ${Za(e.reason)}` : "",
 				e.discrepancy === !0 || typeof e.discrepancy == "string" && e.discrepancy !== "" ? " · 불일치 있음" : "",
 				e.assessment_id === null ? " · 기여 없음" : ` · 기여 ${e.assessment_id.slice(0, 8)}…`,
 				e.target_set_id === null ? "" : ` · 대상 ${e.target_set_id.slice(0, 8)}…`
@@ -19726,7 +19797,7 @@ function so(e) {
 }
 //#endregion
 //#region src/app/screens/management-presentation.ts
-function co(e) {
+function vo(e) {
 	switch (e) {
 		case "explanation_text": return "설명 본문 (explanation_text)";
 		case "source_verified": return "검증된 소스 (source_verified)";
@@ -19736,14 +19807,14 @@ function co(e) {
 }
 //#endregion
 //#region src/app/screens/maintenance.tsx
-function lo({ controller: e, jobId: t }) {
-	return /* @__PURE__ */ (0, $.jsx)(uo, {
+function yo({ controller: e, jobId: t }) {
+	return /* @__PURE__ */ (0, $.jsx)(bo, {
 		controller: e,
 		jobId: t
 	}, t ?? "overview");
 }
-function uo({ controller: e, jobId: t }) {
-	let { navigate: n } = re(), [r] = (0, l.useState)(() => new Da(e, t)), [i, a] = (0, l.useState)(() => r.snapshot()), [o, s] = (0, l.useState)(null), [c, u] = (0, l.useState)(), [d, f] = (0, l.useState)(!1), [p, m] = (0, l.useState)(null);
+function bo({ controller: e, jobId: t }) {
+	let { navigate: n } = re(), [r] = (0, l.useState)(() => new Ia(e, t)), [i, a] = (0, l.useState)(() => r.snapshot()), [o, s] = (0, l.useState)(null), [c, u] = (0, l.useState)(), [d, f] = (0, l.useState)(!1), [p, m] = (0, l.useState)(null);
 	(0, l.useEffect)(() => {
 		let e = r.subscribe(() => a(r.snapshot()));
 		return r.connect(), a(r.snapshot()), r.refresh(), () => {
@@ -19759,10 +19830,10 @@ function uo({ controller: e, jobId: t }) {
 			e.isCurrentDispatchAuthority(t) || (s(null), u(void 0), f(!1));
 		});
 	}, [e]);
-	let _ = pa.map((e) => ({
+	let _ = Sa.map((e) => ({
 		...e,
 		rows: i.findings.items.filter((t) => e.kinds.includes(t.kind))
-	})), v = i.findings.items.filter((e) => !pa.some((t) => t.kinds.includes(e.kind)));
+	})), v = i.findings.items.filter((e) => !Sa.some((t) => t.kinds.includes(e.kind)));
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "panel maintenance-screen",
 		"aria-label": "관리 및 발견 항목",
@@ -19807,7 +19878,7 @@ function uo({ controller: e, jobId: t }) {
 					})
 				]
 			}),
-			g && /* @__PURE__ */ (0, $.jsx)(Ia, {
+			g && /* @__PURE__ */ (0, $.jsx)(Ga, {
 				controller: e,
 				onChanged: () => r.refresh()
 			}),
@@ -19825,7 +19896,7 @@ function uo({ controller: e, jobId: t }) {
 			}),
 			g && !t && /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [
 				/* @__PURE__ */ (0, $.jsx)("h2", { children: "활성 및 과거 스캔 작업" }),
-				/* @__PURE__ */ (0, $.jsx)(fo, {
+				/* @__PURE__ */ (0, $.jsx)(xo, {
 					page: i.jobs,
 					noun: "작업",
 					onMore: () => {
@@ -19863,7 +19934,7 @@ function uo({ controller: e, jobId: t }) {
 						" — 이전에 확인된 상태가 있으면 유지합니다."
 					]
 				}),
-				i.job && /* @__PURE__ */ (0, $.jsx)(_o, {
+				i.job && /* @__PURE__ */ (0, $.jsx)(Eo, {
 					job: i.job,
 					controller: e,
 					onChanged: () => r.refresh()
@@ -19889,15 +19960,15 @@ function uo({ controller: e, jobId: t }) {
 								i.report.snapshot_basis.run_revision
 							] }),
 							/* @__PURE__ */ (0, $.jsx)("p", { children: "미측정 과거 값은 측정된 0이 아닙니다." }),
-							/* @__PURE__ */ (0, $.jsx)(mo, {
+							/* @__PURE__ */ (0, $.jsx)(Co, {
 								trigger: i.report.run_snapshot.schedule_trigger,
 								coalescedTriggers: i.report.run_snapshot.coalesced_triggers
 							}),
-							/* @__PURE__ */ (0, $.jsx)(po, {
+							/* @__PURE__ */ (0, $.jsx)(So, {
 								value: i.report.snapshot_basis.metric_known,
 								fields: Object.keys(i.report.snapshot_basis.metric_known)
 							}),
-							/* @__PURE__ */ (0, $.jsx)(po, {
+							/* @__PURE__ */ (0, $.jsx)(So, {
 								value: i.report.run_snapshot,
 								fields: Object.keys(i.report.run_snapshot)
 							}),
@@ -19907,7 +19978,7 @@ function uo({ controller: e, jobId: t }) {
 								i.report.current.as_of,
 								" · 이후 명시적 초안·재시도 및 현재 개인 Review가 반영될 수 있습니다. 실행 당시 기록을 수정하지 않습니다."
 							] }),
-							/* @__PURE__ */ (0, $.jsx)(po, {
+							/* @__PURE__ */ (0, $.jsx)(So, {
 								value: i.report.current,
 								fields: [
 									"drafts",
@@ -19919,13 +19990,13 @@ function uo({ controller: e, jobId: t }) {
 									"affected_reviewed_versions"
 								]
 							}),
-							/* @__PURE__ */ (0, $.jsxs)("p", { children: ["관측 사용량: ", i.report.current.usage === null ? "확인되지 않음" : Ui(i.report.current.usage)] })
+							/* @__PURE__ */ (0, $.jsxs)("p", { children: ["관측 사용량: ", i.report.current.usage === null ? "확인되지 않음" : Qi(i.report.current.usage)] })
 						] }) : /* @__PURE__ */ (0, $.jsx)("p", { children: "전체 보고서를 아직 확인하지 못했습니다." })
 					]
 				}),
 				/* @__PURE__ */ (0, $.jsxs)("details", { children: [
 					/* @__PURE__ */ (0, $.jsx)("summary", { children: "캡처 멤버 · 제외·열거 이유와 고정 커버리지" }),
-					/* @__PURE__ */ (0, $.jsx)(fo, {
+					/* @__PURE__ */ (0, $.jsx)(xo, {
 						page: i.members,
 						noun: "캡처 멤버",
 						onMore: () => {
@@ -19939,7 +20010,7 @@ function uo({ controller: e, jobId: t }) {
 							" · ",
 							e.availability
 						] }),
-						/* @__PURE__ */ (0, $.jsx)(po, {
+						/* @__PURE__ */ (0, $.jsx)(So, {
 							value: e,
 							fields: [
 								"project_id",
@@ -19958,18 +20029,18 @@ function uo({ controller: e, jobId: t }) {
 								r.loadMemberCoverage(e).catch((e) => m(String(e)));
 							},
 							children: "이 멤버의 고정 평가 단위 확인"
-						}), i.memberCoverage[e.ordinal] ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [/* @__PURE__ */ (0, $.jsx)(fo, {
+						}), i.memberCoverage[e.ordinal] ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [/* @__PURE__ */ (0, $.jsx)(xo, {
 							page: i.memberCoverage[e.ordinal],
 							noun: "고정 평가 단위",
 							onMore: () => {
 								r.loadMemberCoverage(e).catch((e) => m(String(e)));
 							}
-						}), i.memberCoverage[e.ordinal].items.map((e, t) => /* @__PURE__ */ (0, $.jsx)("div", { children: Ui(e) }, t))] }) : null] }) : null
+						}), i.memberCoverage[e.ordinal].items.map((e, t) => /* @__PURE__ */ (0, $.jsx)("div", { children: Qi(e) }, t))] }) : null] }) : null
 					] }, e.ordinal))
 				] }),
 				/* @__PURE__ */ (0, $.jsxs)("details", { children: [
 					/* @__PURE__ */ (0, $.jsx)("summary", { children: "전체 작업 단위 · 미시도·차단·실패 포함" }),
-					/* @__PURE__ */ (0, $.jsx)(fo, {
+					/* @__PURE__ */ (0, $.jsx)(xo, {
 						page: i.items,
 						noun: "작업 단위",
 						onMore: () => {
@@ -19983,7 +20054,7 @@ function uo({ controller: e, jobId: t }) {
 						e.unit_kind,
 						" · ",
 						e.state
-					] }), /* @__PURE__ */ (0, $.jsx)(po, {
+					] }), /* @__PURE__ */ (0, $.jsx)(So, {
 						value: e,
 						fields: [
 							"availability",
@@ -19997,7 +20068,7 @@ function uo({ controller: e, jobId: t }) {
 				] }),
 				/* @__PURE__ */ (0, $.jsxs)("details", { children: [
 					/* @__PURE__ */ (0, $.jsx)("summary", { children: "현재 Reviewed 영향과 기여 근거" }),
-					/* @__PURE__ */ (0, $.jsx)(fo, {
+					/* @__PURE__ */ (0, $.jsx)(xo, {
 						page: i.reviewedMembers,
 						noun: "Reviewed 영향 멤버",
 						onMore: () => {
@@ -20009,11 +20080,11 @@ function uo({ controller: e, jobId: t }) {
 						e.ordinal,
 						" · ",
 						e.version_id ?? "사용할 수 없음"
-					] }), Ui(e.reviewed_impact)] }, e.ordinal)),
+					] }), Qi(e.reviewed_impact)] }, e.ordinal)),
 					/* @__PURE__ */ (0, $.jsx)("p", { children: "영향 집계는 개인 Review를 다른 버전으로 이전하지 않습니다." })
 				] }),
 				/* @__PURE__ */ (0, $.jsx)("h2", { children: "이 스캔에 연결된 모든 초안과 재시도" }),
-				/* @__PURE__ */ (0, $.jsx)(fo, {
+				/* @__PURE__ */ (0, $.jsx)(xo, {
 					page: i.drafts,
 					noun: "연결 초안",
 					onMore: () => {
@@ -20037,7 +20108,7 @@ function uo({ controller: e, jobId: t }) {
 					" · 이전 ",
 					e.generation_link?.predecessor_draft_id ?? "없음"
 				] }, e.draft_id)),
-				/* @__PURE__ */ (0, $.jsx)(Ii, {
+				/* @__PURE__ */ (0, $.jsx)(Gi, {
 					controller: e,
 					projects: i.projects.items,
 					initialDraftId: c,
@@ -20057,7 +20128,7 @@ function uo({ controller: e, jobId: t }) {
 						children: [/* @__PURE__ */ (0, $.jsx)("option", {
 							value: "",
 							children: "모든 종류"
-						}), pa.flatMap((e) => e.kinds.map((t) => /* @__PURE__ */ (0, $.jsxs)("option", {
+						}), Sa.flatMap((e) => e.kinds.map((t) => /* @__PURE__ */ (0, $.jsxs)("option", {
 							value: t,
 							children: [
 								e.label,
@@ -20076,13 +20147,13 @@ function uo({ controller: e, jobId: t }) {
 						children: [/* @__PURE__ */ (0, $.jsx)("option", {
 							value: "",
 							children: "모든 상태"
-						}), ma.map((e) => /* @__PURE__ */ (0, $.jsx)("option", {
+						}), Ca.map((e) => /* @__PURE__ */ (0, $.jsx)("option", {
 							value: e,
-							children: ha(e)
+							children: wa(e)
 						}, e))]
 					})] })]
 				}),
-				/* @__PURE__ */ (0, $.jsx)(fo, {
+				/* @__PURE__ */ (0, $.jsx)(xo, {
 					page: i.findings,
 					noun: "발견 항목",
 					onMore: () => {
@@ -20103,7 +20174,7 @@ function uo({ controller: e, jobId: t }) {
 							className: "muted",
 							children: ["현재 불러온 페이지에는 이 종류의 항목이 없습니다.", !i.findings.complete && " 아직 전체 열거가 끝나지 않았습니다."]
 						}),
-						t.rows.map((t) => /* @__PURE__ */ (0, $.jsx)(vo, {
+						t.rows.map((t) => /* @__PURE__ */ (0, $.jsx)(Do, {
 							finding: t,
 							job: i.job,
 							controller: e,
@@ -20123,7 +20194,7 @@ function uo({ controller: e, jobId: t }) {
 				}, t.id)),
 				v.length > 0 && /* @__PURE__ */ (0, $.jsxs)("section", {
 					"aria-label": "해석할 수 없는 발견 항목",
-					children: [/* @__PURE__ */ (0, $.jsx)("h2", { children: "해석할 수 없는 종류" }), v.map((t) => /* @__PURE__ */ (0, $.jsx)(vo, {
+					children: [/* @__PURE__ */ (0, $.jsx)("h2", { children: "해석할 수 없는 종류" }), v.map((t) => /* @__PURE__ */ (0, $.jsx)(Do, {
 						finding: t,
 						job: i.job,
 						controller: e,
@@ -20141,7 +20212,7 @@ function uo({ controller: e, jobId: t }) {
 					}, t.finding_id))]
 				})
 			] }),
-			o && g && /* @__PURE__ */ (0, $.jsx)(Bi, {
+			o && g && /* @__PURE__ */ (0, $.jsx)(Yi, {
 				controller: e,
 				projects: i.projects.items,
 				initialProjectId: o.finding.project_id,
@@ -20154,7 +20225,7 @@ function uo({ controller: e, jobId: t }) {
 				o.finding.revision,
 				e.captureDispatchAuthority()
 			])),
-			d && h && !i.accessLost && /* @__PURE__ */ (0, $.jsx)(bo, {
+			d && h && !i.accessLost && /* @__PURE__ */ (0, $.jsx)(ko, {
 				controller: e,
 				model: r,
 				onClose: () => f(!1)
@@ -20162,7 +20233,7 @@ function uo({ controller: e, jobId: t }) {
 		]
 	});
 }
-function fo({ page: e, noun: t, onMore: n }) {
+function xo({ page: e, noun: t, onMore: n }) {
 	return /* @__PURE__ */ (0, $.jsxs)("div", { children: [
 		/* @__PURE__ */ (0, $.jsxs)("p", {
 			role: "status",
@@ -20194,19 +20265,19 @@ function fo({ page: e, noun: t, onMore: n }) {
 		})
 	] });
 }
-function po({ value: e, fields: t }) {
+function So({ value: e, fields: t }) {
 	return /* @__PURE__ */ (0, $.jsx)("dl", {
 		className: "maintenance-facts",
-		children: t.map((t) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: t }), /* @__PURE__ */ (0, $.jsx)("dd", { children: Ui(e[t]) })] }, t))
+		children: t.map((t) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: t }), /* @__PURE__ */ (0, $.jsx)("dd", { children: Qi(e[t]) })] }, t))
 	});
 }
-function mo({ trigger: e, coalescedTriggers: t }) {
-	let n = ga(e), r = Array.isArray(t) ? t.map(ga).filter((e) => e !== null) : [];
+function Co({ trigger: e, coalescedTriggers: t }) {
+	let n = Ta(e), r = Array.isArray(t) ? t.map(Ta).filter((e) => e !== null) : [];
 	if (!n && r.length === 0) return /* @__PURE__ */ (0, $.jsx)("div", {
 		"data-testid": "scan-schedule-trigger",
 		children: "수동 스캔 (정기 일정 트리거 없음)"
 	});
-	let i = n ? ga(n.unchecked_window) : null, a = r.find((e) => ga(e.unchecked_window) !== null) ?? null, o = a ? ga(a.unchecked_window) : null, s = i ?? o, c = i ? n : a;
+	let i = n ? Ta(n.unchecked_window) : null, a = r.find((e) => Ta(e.unchecked_window) !== null) ?? null, o = a ? Ta(a.unchecked_window) : null, s = i ?? o, c = i ? n : a;
 	return /* @__PURE__ */ (0, $.jsxs)("div", {
 		"data-testid": "scan-schedule-trigger",
 		children: [
@@ -20234,7 +20305,7 @@ function mo({ trigger: e, coalescedTriggers: t }) {
 					"건, 진행 중/일시 정지된 동일 범위 스캔에 병합되었으며 해당 구간의 평가 완료를 뜻하지 않음):",
 					" ",
 					r.map((e) => {
-						let t = ga(e.unchecked_window);
+						let t = Ta(e.unchecked_window);
 						return `occurrence_id=${String(e.occurrence_id ?? "")}, schedule_key=${String(e.schedule_key ?? "")}, outcome=${String(e.outcome ?? "")}, scheduled_due_at=${String(e.scheduled_due_at ?? "")}, triggered_at=${String(e.triggered_at ?? "")}, coalesced_missed_count=${String(e.coalesced_missed_count ?? 0)}, missed_due_count=${String(e.missed_due_count ?? 1)}${e.target_job_state ? `, target_job_state=${String(e.target_job_state)}` : ""}${t ? `, unchecked_reason=${String(t.reason ?? "")}` : ""}`;
 					}).join(" · ")
 				]
@@ -20263,7 +20334,7 @@ function mo({ trigger: e, coalescedTriggers: t }) {
 		]
 	});
 }
-var ho = {
+var wo = {
 	run_budget_exhausted: "실행 시간 예산 소진 (run_budget_exhausted)",
 	provider_attempt_budget_exhausted: "AI 호출 횟수 예산 소진 (provider_attempt_budget_exhausted)",
 	quota_exhausted: "제공자 할당량 소진 (quota_exhausted)",
@@ -20288,11 +20359,11 @@ var ho = {
 	incomplete_semantic_coverage: "의미 평가 미완료 (incomplete_semantic_coverage)",
 	semantic_assessment_not_run: "의미 평가 미실행 (semantic_assessment_not_run)"
 };
-function go(e) {
-	return typeof e != "string" || !e ? "기록 없음" : ho[e] ?? e;
+function To(e) {
+	return typeof e != "string" || !e ? "기록 없음" : wo[e] ?? e;
 }
-function _o({ job: e, controller: t, onChanged: n }) {
-	let r = Ca(e), [i, a] = (0, l.useState)(!1), [o, s] = (0, l.useState)(null), c = r ? ga(r.report.semantic) : null, u = r ? ga(r.report.effective_policy) : null, d = r ? ga(r.report.policy_audit) : null, f = !!r?.report.budget_exhausted, p = typeof c?.reason == "string" ? c.reason : "", m = !!e.cancel_requested || p === "authority_revoked" || p === "cancelled", h = e.provider_attempts?.unknown ?? 0, g = t.state.session?.scope.kind === "owner" && !!t.client.jobResume && (e.state === "paused" || e.state === "interrupted" || h > 0), _ = async (r) => {
+function Eo({ job: e, controller: t, onChanged: n }) {
+	let r = Ma(e), [i, a] = (0, l.useState)(!1), [o, s] = (0, l.useState)(null), c = r ? Ta(r.report.semantic) : null, u = r ? Ta(r.report.effective_policy) : null, d = r ? Ta(r.report.policy_audit) : null, f = !!r?.report.budget_exhausted, p = typeof c?.reason == "string" ? c.reason : "", m = !!e.cancel_requested || p === "authority_revoked" || p === "cancelled", h = e.provider_attempts?.unknown ?? 0, g = t.state.session?.scope.kind === "owner" && !!t.client.jobResume && (e.state === "paused" || e.state === "interrupted" || h > 0), _ = async (r) => {
 		if (e.etag && typeof e.attempt_generation == "number") try {
 			t.requireVerifiedDispatch(t.captureDispatchAuthority()), a(!0), s(null), await t.client.jobResume(e.job_id, r, e.attempt_generation, e.etag, crypto.randomUUID()), await n();
 		} catch (e) {
@@ -20309,7 +20380,7 @@ function _o({ job: e, controller: t, onChanged: n }) {
 			" · 작업 revision ",
 			e.revision,
 			e.cancel_requested && " · 취소 요청됨",
-			e.error && ` · ${e.error} (${go(e.error)})`
+			e.error && ` · ${e.error} (${To(e.error)})`
 		] }), r ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [
 			/* @__PURE__ */ (0, $.jsx)("div", {
 				"data-testid": "scan-ai-budget-summary",
@@ -20318,7 +20389,7 @@ function _o({ job: e, controller: t, onChanged: n }) {
 					/* @__PURE__ */ (0, $.jsx)("code", { children: String(f) }),
 					" · ",
 					"의미 평가 사유=",
-					/* @__PURE__ */ (0, $.jsx)("span", { children: go(p) }),
+					/* @__PURE__ */ (0, $.jsx)("span", { children: To(p) }),
 					" · ",
 					"발송된 AI 호출(provider_attempts)=",
 					/* @__PURE__ */ (0, $.jsx)("code", { children: String(r.report.provider_attempts ?? 0) }),
@@ -20386,11 +20457,11 @@ function _o({ job: e, controller: t, onChanged: n }) {
 				"data-testid": "scan-job-resume-error",
 				children: o
 			}),
-			/* @__PURE__ */ (0, $.jsx)(mo, {
+			/* @__PURE__ */ (0, $.jsx)(Co, {
 				trigger: r.scheduleTrigger,
 				coalescedTriggers: r.coalescedTriggers
 			}),
-			/* @__PURE__ */ (0, $.jsx)(po, {
+			/* @__PURE__ */ (0, $.jsx)(So, {
 				value: r.report,
 				fields: [
 					"stage",
@@ -20415,7 +20486,7 @@ function _o({ job: e, controller: t, onChanged: n }) {
 				className: "muted",
 				children: "구조 검사·후보 검사·의미 평가·게시된 평가는 별도입니다. 작업의 assessed/eligible 및 complete는 현재 적용된 버전 전체 정렬 판정이 아닙니다."
 			}),
-			/* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsx)("summary", { children: "요청 범위와 캡처된 유효 정책" }), /* @__PURE__ */ (0, $.jsx)(po, {
+			/* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsx)("summary", { children: "요청 범위와 캡처된 유효 정책" }), /* @__PURE__ */ (0, $.jsx)(So, {
 				value: r.report,
 				fields: [
 					"requested_scope",
@@ -20429,13 +20500,13 @@ function _o({ job: e, controller: t, onChanged: n }) {
 					className: "muted",
 					children: "요청 모드와 소스 의도, 원래 입력 관측, 이후 인용 소스 검증은 별도 기록입니다. 작업의 source_targets를 개별 평가의 대상과 임의로 결합하지 않습니다."
 				}),
-				Ui(r.targets)
+				Qi(r.targets)
 			] })
 		] }) : /* @__PURE__ */ (0, $.jsx)("p", { children: "스캔 보고서의 상세 형식을 확인할 수 없습니다. 작업 상태를 완전한 의미 평가로 추정하지 않습니다." })]
 	});
 }
-function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCreate: a, onDraft: o }) {
-	let { navigate: s } = re(), [c, u] = (0, l.useState)(!1), d = ga(e.proposal), f = ba(e), p = f ? f.scope : null, m = Sa(e.document_id, f?.version_id ?? e.version_id, f ? p.page_path : e.page_path ?? null, f ? p.region_id : e.region_id ?? null), h = d ? Sa(d.target_document_id, d.target_version_id, d.target_page_path ?? null, d.target_region_id ?? null) : null, g = e.kind === "new_document_proposal" || e.kind === "new_version_proposal", _ = Ca(t, e);
+function Do({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCreate: a, onDraft: o }) {
+	let { navigate: s } = re(), [c, u] = (0, l.useState)(!1), d = Ta(e.proposal), f = ka(e), p = f ? f.scope : null, m = ja(e.document_id, f?.version_id ?? e.version_id, f ? p.page_path : e.page_path ?? null, f ? p.region_id : e.region_id ?? null), h = d ? ja(d.target_document_id, d.target_version_id, d.target_page_path ?? null, d.target_region_id ?? null) : null, g = e.kind === "new_document_proposal" || e.kind === "new_version_proposal", _ = Ma(t, e);
 	return /* @__PURE__ */ (0, $.jsxs)("article", {
 		className: "maintenance-finding",
 		"aria-label": `발견 항목 ${e.finding_id}`,
@@ -20443,7 +20514,7 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 			/* @__PURE__ */ (0, $.jsxs)("h3", { children: [
 				e.kind,
 				" · ",
-				ha(e.status)
+				wa(e.status)
 			] }),
 			/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 				/* @__PURE__ */ (0, $.jsx)("strong", { children: e.origin === "ai" ? "AI가 추가한 관리 정보" : "결정적 구조 검사" }),
@@ -20454,17 +20525,17 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 			] }),
 			/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 				"결정 주체 ",
-				Ui(e.decided_by),
+				Qi(e.decided_by),
 				" · 결정 시각 ",
-				Ui(e.decided_at),
+				Qi(e.decided_at),
 				" · 승인 필요 ",
 				e.approval_required ? "예" : "아니오"
 			] }),
 			g && /* @__PURE__ */ (0, $.jsxs)("p", { children: [/* @__PURE__ */ (0, $.jsx)("strong", { children: "미게시 콘텐츠 제안" }), " · 이 항목은 새 문서·버전 또는 준비된 초안이 아닙니다. 게시된 결과 링크를 만들지 않습니다."] }),
 			e.kind === "topic_assignment" && /* @__PURE__ */ (0, $.jsx)("p", { children: "나중에 제안/적용한 관리 주제입니다. 작성된 본문의 주제·내용 커버리지로 간주하지 않습니다." }),
-			e.kind === "topic_assignment" && /* @__PURE__ */ (0, $.jsxs)("p", { children: ["근거 ", co(d?.evidence_basis)] }),
+			e.kind === "topic_assignment" && /* @__PURE__ */ (0, $.jsxs)("p", { children: ["근거 ", vo(d?.evidence_basis)] }),
 			e.kind === "related_explanation" && /* @__PURE__ */ (0, $.jsx)("p", { children: "AI 관계/제안입니다. 작성된 참조·역링크와 별개이며, 주제적 유사성은 사용 관계나 의존성을 뜻하지 않습니다." }),
-			/* @__PURE__ */ (0, $.jsx)(po, {
+			/* @__PURE__ */ (0, $.jsx)(So, {
 				value: e,
 				fields: [
 					"project_id",
@@ -20498,11 +20569,11 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 					/* @__PURE__ */ (0, $.jsx)("h4", { children: e.status === "proposed" ? "최신성 평가 후보 · 적용된 최신성 아님" : "발견 항목에 보관된 평가 · 현재 적용 상태는 별도 조회" }),
 					/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 						"실제 평가 범위: ",
-						xa(p),
+						Aa(p),
 						" · ",
 						f.state
 					] }),
-					/* @__PURE__ */ (0, $.jsx)(po, {
+					/* @__PURE__ */ (0, $.jsx)(So, {
 						value: f,
 						fields: [
 							"assessment_id",
@@ -20518,7 +20589,7 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 						]
 					}),
 					/* @__PURE__ */ (0, $.jsx)("p", { children: "이 제안에는 적용 뷰의 캡처 시각·재평가 필요·전체 버전 커버리지 집계를 임의로 붙이지 않습니다. 실제 단위와 제한은 보관된 평가 근거에서 확인합니다." }),
-					Ui(f.evidence),
+					Qi(f.evidence),
 					m && /* @__PURE__ */ (0, $.jsxs)("button", {
 						type: "button",
 						"aria-expanded": c,
@@ -20527,7 +20598,7 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 						},
 						children: ["동일 대상/범위의 적용된 평가와 이력 ", c ? "닫기" : "보기"]
 					}),
-					c && /* @__PURE__ */ (0, $.jsx)(yo, {
+					c && /* @__PURE__ */ (0, $.jsx)(Oo, {
 						controller: n,
 						versionId: f.version_id,
 						targetSetId: f.target_set_id,
@@ -20547,14 +20618,14 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 				/* @__PURE__ */ (0, $.jsx)("summary", { children: "이 작업의 요청 소스 모드와 캡처 기록" }),
 				/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 					"요청 소스 모드: ",
-					Ui(_.requested?.source_mode),
+					Qi(_.requested?.source_mode),
 					" · 소스 의도 명시 기록: ",
-					Ui(_.requested?.source_intent)
+					Qi(_.requested?.source_intent)
 				] }),
 				/* @__PURE__ */ (0, $.jsx)("p", { children: "아래는 작업에 기록된 선택입니다. 원래 입력 관측이나 개별 평가 대상의 캡처/최신성으로 승격하지 않습니다." }),
-				Ui(_.targets)
+				Qi(_.targets)
 			] }),
-			/* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsx)("summary", { children: "완전한 근거·제안·적용 참조" }), /* @__PURE__ */ (0, $.jsx)(po, {
+			/* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsx)("summary", { children: "완전한 근거·제안·적용 참조" }), /* @__PURE__ */ (0, $.jsx)(So, {
 				value: e,
 				fields: [
 					"evidence",
@@ -20584,12 +20655,12 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 				onClick: () => a(e),
 				children: "초안 만들기"
 			}),
-			g && typeof ga(e.applied_ref)?.draft_id == "string" && /* @__PURE__ */ (0, $.jsx)("button", {
+			g && typeof Ta(e.applied_ref)?.draft_id == "string" && /* @__PURE__ */ (0, $.jsx)("button", {
 				type: "button",
-				onClick: () => o(String(ga(e.applied_ref).draft_id)),
+				onClick: () => o(String(Ta(e.applied_ref).draft_id)),
 				children: "연결된 초안 열기"
 			}),
-			/* @__PURE__ */ (0, $.jsx)(za, {
+			/* @__PURE__ */ (0, $.jsx)(Ja, {
 				controller: n,
 				finding: e,
 				onChanged: r,
@@ -20598,8 +20669,8 @@ function vo({ finding: e, job: t, controller: n, onChanged: r, onDenied: i, onCr
 		]
 	});
 }
-function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
-	let [i] = (0, l.useState)(() => new Oa(e, t, r, n)), [a, o] = (0, l.useState)(() => i.snapshot()), [s, c] = (0, l.useState)(!1);
+function Oo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
+	let [i] = (0, l.useState)(() => new La(e, t, r, n)), [a, o] = (0, l.useState)(() => i.snapshot()), [s, c] = (0, l.useState)(!1);
 	(0, l.useEffect)(() => {
 		let e = i.subscribe(() => o(i.snapshot()));
 		return i.connect(), i.refresh(), () => {
@@ -20608,7 +20679,7 @@ function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
 	}, [i]), ie(e, !0, (0, l.useCallback)(async (e) => {
 		await i.refresh(!0, !!e?.resync);
 	}, [i]));
-	let u = a.coverage.complete ? $i(a.coverage.items, {
+	let u = a.coverage.complete ? ca(a.coverage.items, {
 		targetSetId: n,
 		scope: {
 			kind: r.kind,
@@ -20616,7 +20687,7 @@ function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
 			regionId: r.region_id ?? void 0
 		},
 		unitKind: a.applicable?.coverage.unit_kind
-	}) : null, d = u === null ? null : na(u, a.applicable, n, {
+	}) : null, d = u === null ? null : da(u, a.applicable, n, {
 		kind: r.kind,
 		pagePath: r.page_path ?? void 0,
 		regionId: r.region_id ?? void 0
@@ -20644,7 +20715,7 @@ function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
 		children: [
 			/* @__PURE__ */ (0, $.jsx)("h4", { children: "별도 조회한 적용된 최신성 · 저장 이력" }),
 			a.applicable?.coverage.units_url && a.coverage.loadedPages === 0 && !a.coverage.loading && !a.coverage.error && /* @__PURE__ */ (0, $.jsx)("p", { children: "고정 커버리지 단위는 아직 불러오지 않았습니다. 아래에서 확인할 수 있습니다." }),
-			a.history.loadedPages > 0 ? /* @__PURE__ */ (0, $.jsx)(so, {
+			a.history.loadedPages > 0 ? /* @__PURE__ */ (0, $.jsx)(_o, {
 				applicable: a.applicable,
 				sourceIntent: null,
 				coverage: f,
@@ -20655,9 +20726,9 @@ function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
 				onRetryCoverage: () => {
 					i.coverage.more();
 				},
-				scopeTextValue: xa(r)
+				scopeTextValue: Aa(r)
 			}) : /* @__PURE__ */ (0, $.jsx)("p", { children: "이 대상/범위의 적용 뷰는 아직 확인되지 않았습니다. 조회 전·실패 상태를 미평가 또는 실제 캡처 없음으로 단정하지 않습니다." }),
-			/* @__PURE__ */ (0, $.jsx)(fo, {
+			/* @__PURE__ */ (0, $.jsx)(xo, {
 				page: a.history,
 				noun: "평가 이력",
 				onMore: () => {
@@ -20672,10 +20743,10 @@ function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
 					" · ",
 					e.assessed_at ?? "평가 시각 기록 없음"
 				] }),
-				Ui(e),
-				Wi(e, t) === null && /* @__PURE__ */ (0, $.jsx)("p", { children: "세부 단위를 해석할 수 없는 과거 기록입니다. 없는 커버리지를 만들지 않습니다." })
+				Qi(e),
+				$i(e, t) === null && /* @__PURE__ */ (0, $.jsx)("p", { children: "세부 단위를 해석할 수 없는 과거 기록입니다. 없는 커버리지를 만들지 않습니다." })
 			] }, e.assessment_id)),
-			a.applicable?.coverage.units_url && /* @__PURE__ */ (0, $.jsx)(fo, {
+			a.applicable?.coverage.units_url && /* @__PURE__ */ (0, $.jsx)(xo, {
 				page: a.coverage,
 				noun: "고정 평가 단위",
 				onMore: () => {
@@ -20689,7 +20760,7 @@ function yo({ controller: e, versionId: t, targetSetId: n, scope: r }) {
 		]
 	});
 }
-function bo({ controller: e, model: t, onClose: n }) {
+function ko({ controller: e, model: t, onClose: n }) {
 	let { navigate: r } = re(), i = (0, l.useRef)(null), [a, o] = (0, l.useState)(() => t.snapshot()), [s, c] = (0, l.useState)([]), [u, d] = (0, l.useState)(!1), [f, p] = (0, l.useState)("change_focused"), [m, h] = (0, l.useState)(""), [g, _] = (0, l.useState)(""), [v, y] = (0, l.useState)(""), [b, x] = (0, l.useState)(""), [S, C] = (0, l.useState)(""), [w, T] = (0, l.useState)(null);
 	(0, l.useEffect)(() => (i.current?.showModal(), t.subscribe(() => o(t.snapshot()))), [t]);
 	let E = e.state.phase === "verified" && e.state.capabilities?.features.scans === !0 && !a.accessLost, D = a.scanBusy || a.unconfirmedOperation !== null, O = a.configuration?.configuration;
@@ -20761,7 +20832,7 @@ function bo({ controller: e, model: t, onClose: n }) {
 								e.name,
 								" · ",
 								e.project_id
-							] }, e.project_id)), /* @__PURE__ */ (0, $.jsx)(fo, {
+							] }, e.project_id)), /* @__PURE__ */ (0, $.jsx)(xo, {
 								page: a.projects,
 								noun: "허용 프로젝트",
 								onMore: () => {
@@ -20828,8 +20899,8 @@ function bo({ controller: e, model: t, onClose: n }) {
 						a.configuration?.config_revision ?? "확인되지 않음",
 						". 프로젝트 정책은 라이브러리 범위를 좁힐 수 있습니다. 수락된 작업의 캡처된 유효 정책이 실제 적용 기준입니다."
 					] }),
-					Ui(O?.maintenance),
-					(u ? a.projects.items.map((e) => e.project_id) : s).map((e) => /* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsxs)("summary", { children: ["프로젝트 정책 · ", e] }), Ui(ga(O?.projects[e])?.maintenance)] }, e)),
+					Qi(O?.maintenance),
+					(u ? a.projects.items.map((e) => e.project_id) : s).map((e) => /* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsxs)("summary", { children: ["프로젝트 정책 · ", e] }), Qi(Ta(O?.projects[e])?.maintenance)] }, e)),
 					w && /* @__PURE__ */ (0, $.jsx)("p", {
 						role: "alert",
 						children: w
@@ -20885,15 +20956,15 @@ function bo({ controller: e, model: t, onClose: n }) {
 }
 //#endregion
 //#region src/app/screens/ai-settings-state.ts
-var xo = "ai";
-function So(e) {
+var Ao = "ai";
+function jo(e) {
 	let t = e?.configuration?.ai;
 	return typeof t == "object" && !!t && t.enabled === !0;
 }
-function Co(e) {
+function Mo(e) {
 	return !e.verified || !le(e.features) || !G(e.features, "provider") ? !1 : e.explicitRefresh ? !0 : !e.sawDegraded && e.authorityChanged;
 }
-var wo = class {
+var No = class {
 	#e;
 	#t = !1;
 	#n;
@@ -20946,7 +21017,7 @@ var wo = class {
 			staleAfterResync: !1
 		}), Promise.resolve();
 		let t = e.explicitRefresh === !0, n = this.#r !== e.authority;
-		return Co({
+		return Mo({
 			verified: e.verified,
 			features: {
 				ai: e.aiEnabled,
@@ -20964,7 +21035,7 @@ var wo = class {
 		});
 	}
 	handleResync(e, t) {
-		let n = _i({
+		let n = Ei({
 			verified: e,
 			busy: this.#t,
 			status: this.#e.status,
@@ -21005,35 +21076,35 @@ var wo = class {
 		}
 	}
 };
-function To(e, t) {
+function Po(e, t) {
 	if (!e) return null;
-	let n = So(e), r = le(t);
+	let n = jo(e), r = le(t);
 	return {
 		configuredEnabled: n,
 		liveEnabled: r,
 		pendingRestart: n !== r
 	};
 }
-function Eo(e) {
+function Fo(e) {
 	return `${e.capabilities?.library_id ?? ""}:${e.session?.principal_id ?? ""}`;
 }
-function Do(e) {
+function Io(e) {
 	return e instanceof _ || e instanceof m || e instanceof f || e instanceof h ? !0 : e instanceof d ? e.status >= 500 || e.retryable || e.code === "SERVICE_RECOVERING" || e.code === "OPERATION_RECONCILIATION_REQUIRED" : !1;
 }
-function Oo(e) {
+function Lo(e) {
 	return e instanceof d && (e.status === 412 || e.code === "STALE_PLAN" || e.code === "PRECONDITION_FAILED" || e.code === "INVALID_TRANSITION" || e.code === "OPERATION_CONFLICT");
 }
-function ko(e) {
+function Ro(e) {
 	return e instanceof Error ? e.message : String(e);
 }
-function Ao(e, t) {
+function zo(e, t) {
 	if (typeof e.impact?.ai?.enabled == "boolean") return e.impact.ai.enabled;
 	let n = e.normalized_changes?.ai;
 	return n && typeof n == "object" && typeof n.enabled == "boolean" ? n.enabled : t;
 }
-function jo(e, t, n) {
+function Bo(e, t, n) {
 	if (!e) return null;
-	let r = typeof t?.config_revision == "number" ? t.config_revision : e.config_revision, i = n ?? So(e);
+	let r = typeof t?.config_revision == "number" ? t.config_revision : e.config_revision, i = n ?? jo(e);
 	return {
 		...e,
 		config_revision: r,
@@ -21043,7 +21114,7 @@ function jo(e, t, n) {
 		}
 	};
 }
-var Mo = class {
+var Vo = class {
 	#e = {
 		phase: "idle",
 		configuration: null,
@@ -21084,7 +21155,7 @@ var Mo = class {
 		}
 	}
 	#s(e, t) {
-		this.#n === t && (this.#n = null), e && e.configurations.get(xo) === t && e.configurations.delete(xo);
+		this.#n === t && (this.#n = null), e && e.configurations.get(Ao) === t && e.configurations.delete(Ao);
 	}
 	#c(e) {
 		if (e === null) return !1;
@@ -21124,7 +21195,7 @@ var Mo = class {
 		this.#a({
 			phase: "preview",
 			plan: e,
-			targetEnabled: Ao(e, t),
+			targetEnabled: zo(e, t),
 			pending: null,
 			reason: null
 		});
@@ -21132,16 +21203,16 @@ var Mo = class {
 	#f(e, t, n, r, i) {
 		if (r !== this.#t) return;
 		let a = this.#c(i);
-		Do(e) ? this.#a({
+		Io(e) ? this.#a({
 			phase: "pending",
-			reason: a ? ko(e) : null,
+			reason: a ? Ro(e) : null,
 			pending: {
 				kind: n.kind,
 				operationId: n.operationId
 			}
 		}) : (n.outcome.state === "failed" && this.#s(t, n), a ? this.#a({
-			phase: Oo(e) ? "stale" : "error",
-			reason: ko(e),
+			phase: Lo(e) ? "stale" : "error",
+			reason: Ro(e),
 			pending: null
 		}) : this.#a({
 			phase: "idle",
@@ -21184,9 +21255,9 @@ var Mo = class {
 		try {
 			let a = await this.client.configurationView();
 			if (i !== this.#t || !this.#c(t.captured)) return;
-			let o = this.#o()?.configurations.get(xo) ?? null;
+			let o = this.#o()?.configurations.get(Ao) ?? null;
 			this.#n = o?.kind === "preview" ? o : null;
-			let s = So(a), c = this.#u(), l = this.#r, u = !o && (e?.afterRestart === !0 || n && r !== null && s === r || l !== null && s === l) && (c === null || c === s);
+			let s = jo(a), c = this.#u(), l = this.#r, u = !o && (e?.afterRestart === !0 || n && r !== null && s === r || l !== null && s === l) && (c === null || c === s);
 			(u || o) && (this.#r = null), this.#a({
 				phase: o ? "pending" : u ? "done" : "ready",
 				configuration: a,
@@ -21223,13 +21294,13 @@ var Mo = class {
 			}
 			this.#a({
 				phase: "error",
-				reason: ko(e),
+				reason: Ro(e),
 				pending: null
 			});
 		}
 	}
 	cancel() {
-		let e = this.#o(), t = e?.configurations.get(xo) ?? null;
+		let e = this.#o(), t = e?.configurations.get(Ao) ?? null;
 		this.#e.phase !== "committing" && this.#e.phase !== "restarting" && this.#e.pending?.kind !== "commit" && t?.kind !== "commit" && (this.#n && this.#s(e, this.#n), this.#t += 1, this.#a({
 			phase: this.#e.configuration ? "ready" : "idle",
 			plan: null,
@@ -21240,7 +21311,7 @@ var Mo = class {
 	}
 	async preview(e) {
 		let t = this.#e.configuration, n = this.#o();
-		if (!t || !n || n.configurations.has(xo) || [
+		if (!t || !n || n.configurations.has(Ao) || [
 			"previewing",
 			"committing",
 			"pending",
@@ -21255,7 +21326,7 @@ var Mo = class {
 			draft: e,
 			outcome: { state: "pending" }
 		};
-		this.#n = o, this.#r = null, n.configurations.set(xo, o), this.#a({
+		this.#n = o, this.#r = null, n.configurations.set(Ao, o), this.#a({
 			phase: "previewing",
 			targetEnabled: e,
 			plan: null,
@@ -21266,7 +21337,7 @@ var Mo = class {
 				scope: { kind: "library" },
 				expected_config_revision: t.config_revision,
 				changes: { ai: { enabled: e } }
-			}, a)), Do);
+			}, a)), Io);
 			i === this.#t && this.#c(r.captured) && (this.#d(s, e), i === this.#t && this.#s(n, o));
 		} catch (e) {
 			this.#f(e, n, o, i, r.captured);
@@ -21293,7 +21364,7 @@ var Mo = class {
 			plan: t,
 			outcome: { state: "pending" }
 		};
-		r.configurations.set(xo, o), this.#a({
+		r.configurations.set(Ao, o), this.#a({
 			phase: "committing",
 			reason: null
 		});
@@ -21301,9 +21372,9 @@ var Mo = class {
 			let e = await b(o, () => (this.authority.requireVerifiedDispatch(n.captured), this.client.configurationPlanCommit(t.plan_id, {
 				expected_config_revision: t.base_config_revision,
 				confirmed: !0
-			}, a)), Do);
+			}, a)), Io);
 			if (i === this.#t && this.#c(n.captured)) {
-				let n = t.impact.controlled_restart_required === !0, a = Ao(t, this.#e.targetEnabled), s = this.#u(), c = n && (a === null || s === null || s !== a), l = jo(this.#e.configuration, e, a);
+				let n = t.impact.controlled_restart_required === !0, a = zo(t, this.#e.targetEnabled), s = this.#u(), c = n && (a === null || s === null || s !== a), l = Bo(this.#e.configuration, e, a);
 				this.#r = c ? a : null, i === this.#t && this.#s(r, o), this.#a({
 					phase: c ? "restarting" : "done",
 					configuration: l,
@@ -21319,7 +21390,7 @@ var Mo = class {
 		}
 	}
 	async recover() {
-		let e = this.#o(), t = e?.configurations.get(xo) ?? null;
+		let e = this.#o(), t = e?.configurations.get(Ao) ?? null;
 		if (!t || this.#e.phase !== "pending") return;
 		let n = this.#l();
 		if (!n.ok) return;
@@ -21330,11 +21401,11 @@ var Mo = class {
 			reason: null
 		});
 		try {
-			let i = await b(t, () => v(t.operationId, (e) => this.client.operation(e)), Do);
+			let i = await b(t, () => v(t.operationId, (e) => this.client.operation(e)), Io);
 			if (r === this.#t && this.#c(n.captured)) {
 				if (t.kind === "preview") this.#d(i, typeof t.draft == "boolean" ? t.draft : null);
 				else {
-					let e = i, n = e?.impact ?? t.plan?.impact, r = n?.controlled_restart_required === !0, a = typeof n?.ai?.enabled == "boolean" ? n.ai.enabled : typeof t.draft == "boolean" ? t.draft : this.#e.configuredEnabled, o = this.#u(), s = r && (a === null || o === null || o !== a), c = jo(this.#e.configuration, e, a);
+					let e = i, n = e?.impact ?? t.plan?.impact, r = n?.controlled_restart_required === !0, a = typeof n?.ai?.enabled == "boolean" ? n.ai.enabled : typeof t.draft == "boolean" ? t.draft : this.#e.configuredEnabled, o = this.#u(), s = r && (a === null || o === null || o !== a), c = Bo(this.#e.configuration, e, a);
 					this.#r = s ? a : null, this.#a({
 						phase: s ? "restarting" : "done",
 						configuration: c,
@@ -21351,7 +21422,7 @@ var Mo = class {
 			this.#f(i, e, t, r, n.captured);
 		}
 	}
-}, No = {
+}, Ho = {
 	ready: "연결 확인됨",
 	auth_required: "호스트에서 지원되는 Codex 구독 로그인을 확인하세요",
 	quota_unavailable: "연결은 확인했으나 사용량 정보가 없습니다",
@@ -21360,7 +21431,7 @@ var Mo = class {
 	source_unavailable: "요청한 소스를 사용할 수 없습니다",
 	paused: "제공자 실행이 일시 중지되었습니다",
 	provider_error: "제공자 연결을 확인할 수 없습니다"
-}, Po = {
+}, Uo = {
 	unsupported_provider: "현재 호스트의 제공자 또는 연결 주소는 지원되지 않습니다",
 	mode_unavailable: "읽기 전용 실행 모드를 확인할 수 없습니다",
 	usage_not_allowed: "일반 구독 사용이 현재 허용되지 않습니다. 소진 여부는 확인되지 않았습니다",
@@ -21374,9 +21445,9 @@ var Mo = class {
 	cleanup_unknown: "로컬 제공자 연결의 종료를 확인할 수 없습니다",
 	initialize_failed: "로컬 제공자 연결을 시작할 수 없습니다",
 	transport_unavailable: "로컬 제공자 연결을 사용할 수 없습니다"
-}, Fo = 500, Io = 1e3, Lo = 60, Ro = 6e4, zo = "데몬 재시작이 아직 확인되지 않았습니다. '연결 상태 다시 확인'을 누르거나 데몬 상태를 확인하세요.";
-function Bo({ controller: e, initialProbeAllowed: t }) {
-	let { href: n, navigate: r } = re(), i = e.state.phase === "verified", a = e.state.session?.scope.kind === "owner", o = e.state.capabilities?.features, s = le(o), c = o?.provider === !0, u = s && c, d = Eo(e.state), f = `${e.state.capabilities?.library_id}:${e.state.capabilities?.runtime_generation}:${e.state.session?.principal_id}`, p = (0, l.useMemo)(() => new Mo(e.client, e), [e, d]), [m, h] = (0, l.useState)(() => p.snapshot()), [g, _] = (0, l.useState)(!1), [v, y] = (0, l.useState)(!1), b = (0, l.useRef)(null), x = (0, l.useRef)(null), S = (0, l.useRef)(null), C = (0, l.useRef)(null), w = (0, l.useRef)(null), T = (0, l.useRef)(null), E = (0, l.useRef)(null), D = (0, l.useRef)(m.phase), O = (0, l.useRef)(null);
+}, Wo = 500, Go = 1e3, Ko = 60, qo = 6e4, Jo = "데몬 재시작이 아직 확인되지 않았습니다. '연결 상태 다시 확인'을 누르거나 데몬 상태를 확인하세요.";
+function Yo({ controller: e, initialProbeAllowed: t }) {
+	let { href: n, navigate: r } = re(), i = e.state.phase === "verified", a = e.state.session?.scope.kind === "owner", o = e.state.capabilities?.features, s = le(o), c = o?.provider === !0, u = s && c, d = Fo(e.state), f = `${e.state.capabilities?.library_id}:${e.state.capabilities?.runtime_generation}:${e.state.session?.principal_id}`, p = (0, l.useMemo)(() => new Vo(e.client, e), [e, d]), [m, h] = (0, l.useState)(() => p.snapshot()), [g, _] = (0, l.useState)(!1), [v, y] = (0, l.useState)(!1), b = (0, l.useRef)(null), x = (0, l.useRef)(null), S = (0, l.useRef)(null), C = (0, l.useRef)(null), w = (0, l.useRef)(null), T = (0, l.useRef)(null), E = (0, l.useRef)(null), D = (0, l.useRef)(m.phase), O = (0, l.useRef)(null);
 	(0, l.useEffect)(() => {
 		O.current = null, h(p.snapshot()), _(!1), y(!1);
 		let e = p.subscribe(() => h(p.snapshot()));
@@ -21420,9 +21491,9 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 			let n = p.snapshot();
 			if (n.phase !== "restarting") return;
 			let o = le(e.state.capabilities?.features);
-			e.state.phase === "verified" && n.targetEnabled !== null && o === n.targetEnabled ? await p.load({ afterRestart: !0 }) : i >= Lo || Date.now() - r >= Ro ? y(!0) : a(Io);
+			e.state.phase === "verified" && n.targetEnabled !== null && o === n.targetEnabled ? await p.load({ afterRestart: !0 }) : i >= Ko || Date.now() - r >= qo ? y(!0) : a(Go);
 		};
-		return a(Fo), () => {
+		return a(Wo), () => {
 			t = !0, n !== null && clearTimeout(n);
 		};
 	}, [
@@ -21433,7 +21504,7 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 		let e = D.current, t = m.phase;
 		D.current = t, e !== t && (t === "preview" ? (S.current ?? C.current)?.focus({ preventScroll: !0 }) : t === "restarting" ? (w.current ?? b.current)?.focus({ preventScroll: !0 }) : t === "done" || t === "ready" && e === "preview" ? (x.current ?? b.current)?.focus({ preventScroll: !0 }) : t === "pending" ? (T.current ?? b.current)?.focus({ preventScroll: !0 }) : t === "stale" && (E.current ?? b.current)?.focus({ preventScroll: !0 }));
 	}, [m.phase]);
-	let A = (0, l.useMemo)(() => new wo(e.client, {
+	let A = (0, l.useMemo)(() => new No(e.client, {
 		initialProbeAllowed: t,
 		verified: e.state.phase === "verified",
 		phase: e.state.phase,
@@ -21465,7 +21536,7 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 		e?.resync && A.handleResync(i, e.resyncReason);
 	}, [A, i]);
 	ie(e, i && u, N, () => A.busy);
-	let P = !!o?.generation, F = !!o?.questions, { status: I, error: L, loading: R, staleAfterResync: z } = j, B = To(m.configuration, o), V = m.configuredEnabled ?? s, H = !V, ee = m.plan?.impact.requires_confirmation === !0 || m.plan?.impact.controlled_restart_required === !0, te = fe(o, "/settings/ai", e.hostMode), ne = m.phase === "loading" ? "AI 설정을 불러오는 중입니다." : m.phase === "previewing" ? "AI 설정 변경 계획을 확인하는 중입니다." : m.phase === "committing" ? "AI 설정 변경을 적용하는 중입니다." : m.phase === "restarting" ? v ? zo : "설정이 적용되었습니다. 데몬 제어 재시작 후 자동으로 다시 연결됩니다…" : m.phase === "done" ? "AI 설정 변경이 반영되었습니다." : m.phase === "stale" ? "설정 리비전이 변경되었거나 계획이 만료되었습니다. 현재 설정을 다시 불러온 뒤 진행하세요." : m.phase === "error" && m.reason ? m.reason : "";
+	let P = !!o?.generation, F = !!o?.questions, { status: I, error: L, loading: R, staleAfterResync: z } = j, B = Po(m.configuration, o), V = m.configuredEnabled ?? s, H = !V, ee = m.plan?.impact.requires_confirmation === !0 || m.plan?.impact.controlled_restart_required === !0, te = fe(o, "/settings/ai", e.hostMode), ne = m.phase === "loading" ? "AI 설정을 불러오는 중입니다." : m.phase === "previewing" ? "AI 설정 변경 계획을 확인하는 중입니다." : m.phase === "committing" ? "AI 설정 변경을 적용하는 중입니다." : m.phase === "restarting" ? v ? Jo : "설정이 적용되었습니다. 데몬 제어 재시작 후 자동으로 다시 연결됩니다…" : m.phase === "done" ? "AI 설정 변경이 반영되었습니다." : m.phase === "stale" ? "설정 리비전이 변경되었거나 계획이 만료되었습니다. 현재 설정을 다시 불러온 뒤 진행하세요." : m.phase === "error" && m.reason ? m.reason : "";
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "panel screen",
 		"data-provider-screen": !0,
@@ -21638,7 +21709,7 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 					}),
 					m.phase === "restarting" && /* @__PURE__ */ (0, $.jsxs)("div", {
 						"data-testid": "ai-toggle-restarting",
-						children: [/* @__PURE__ */ (0, $.jsx)("p", { children: v ? zo : "설정이 적용되었습니다. 데몬 제어 재시작 후 자동으로 다시 연결됩니다…" }), /* @__PURE__ */ (0, $.jsx)("button", {
+						children: [/* @__PURE__ */ (0, $.jsx)("p", { children: v ? Jo : "설정이 적용되었습니다. 데몬 제어 재시작 후 자동으로 다시 연결됩니다…" }), /* @__PURE__ */ (0, $.jsx)("button", {
 							ref: w,
 							type: "button",
 							"data-testid": "ai-toggle-recheck",
@@ -21684,7 +21755,7 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 					role: "status",
 					"aria-live": "polite",
 					"aria-atomic": "true",
-					children: i ? c ? R ? "제공자 상태 확인 중…" : L ? "제공자 상태 확인 실패" : I ? No[I.state] : z ? "연결 복구 또는 상태 동기화 후 제공자 준비 상태를 다시 확인해야 합니다. 새로 고침하세요." : "연결 상태를 확인할 수 없습니다" : "현재 이 서비스에서는 AI 제공자 연결 확인이 제공되지 않습니다." : "서비스 연결이 확인되지 않아 현재 제공자 준비 상태를 확인할 수 없습니다. 연결 복구 후 새로 고침하세요."
+					children: i ? c ? R ? "제공자 상태 확인 중…" : L ? "제공자 상태 확인 실패" : I ? Ho[I.state] : z ? "연결 복구 또는 상태 동기화 후 제공자 준비 상태를 다시 확인해야 합니다. 새로 고침하세요." : "연결 상태를 확인할 수 없습니다" : "현재 이 서비스에서는 AI 제공자 연결 확인이 제공되지 않습니다." : "서비스 연결이 확인되지 않아 현재 제공자 준비 상태를 확인할 수 없습니다. 연결 복구 후 새로 고침하세요."
 				}),
 				L && /* @__PURE__ */ (0, $.jsx)("p", {
 					role: "alert",
@@ -21696,11 +21767,11 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 						/* @__PURE__ */ (0, $.jsx)("h2", { children: "Codex" }),
 						/* @__PURE__ */ (0, $.jsx)("p", {
 							"data-provider-state": !0,
-							children: No[I.state]
+							children: Ho[I.state]
 						}),
 						I.reason && /* @__PURE__ */ (0, $.jsx)("p", {
 							"data-provider-reason": !0,
-							children: Po[I.reason] ?? "호스트에서 제공자 상태를 확인하세요"
+							children: Uo[I.reason] ?? "호스트에서 제공자 상태를 확인하세요"
 						}),
 						/* @__PURE__ */ (0, $.jsxs)("dl", { children: [
 							/* @__PURE__ */ (0, $.jsx)("dt", { children: "로그인 방식" }),
@@ -21740,19 +21811,19 @@ function Bo({ controller: e, initialProbeAllowed: t }) {
 }
 //#endregion
 //#region src/app/screens/backup-state.ts
-function Vo(e) {
+function Xo(e) {
 	return !e || e.state === "unavailable" ? "마지막 완전한 검증 백업: 상태를 제공할 수 없습니다." : e.state === "not_created" ? "마지막 완전한 검증 백업: 아직 생성되지 않았습니다." : `마지막 완전한 검증 백업: ${e.last_complete_at ? new Date(e.last_complete_at).toLocaleString() : "시간을 확인할 수 없습니다"}`;
 }
-function Ho(e) {
+function Zo(e) {
 	return e.available ? e.last_complete_verified ? `마지막 완전한 검증 백업: ${new Date(e.last_complete_verified.completed_at).toLocaleString()}` : "아직 생성된 완전한 검증 백업이 없습니다." : "백업 위치를 사용할 수 없습니다. 마지막 검증 기록은 아래에 표시됩니다.";
 }
-function Uo(e) {
+function Qo(e) {
 	if (!e || typeof e != "object" || !("backup" in e)) throw Error("백업 상태를 제공할 수 없습니다.");
 	let t = e.backup;
 	if (!t || t.mode !== "manual" || typeof t.available != "boolean" || !("last_complete_verified" in t) || !t.last_trial_restore) throw Error("백업 상태 응답을 확인할 수 없습니다.");
 	return t;
 }
-function Wo(e) {
+function $o(e) {
 	return {
 		queued: "대기",
 		running: "진행 중",
@@ -21772,7 +21843,7 @@ function Wo(e) {
 }
 //#endregion
 //#region src/app/screens/backup.tsx
-function Go({ controller: e }) {
+function es({ controller: e }) {
 	let [t, n] = (0, l.useState)(null), [r, i] = (0, l.useState)(null), [a, o] = (0, l.useState)(0), [s, c] = (0, l.useState)(!0), u = (0, l.useRef)(!0), d = (0, l.useRef)(0);
 	(0, l.useEffect)(() => (u.current = !0, () => {
 		u.current = !1;
@@ -21783,7 +21854,7 @@ function Go({ controller: e }) {
 	}, [f]), (0, l.useEffect)(() => {
 		let t = !0, r = ++d.current, a = e.captureDispatchAuthority(), o = e.readGeneration, s = () => t && r === d.current && e.isCurrentReadAuthority(a, o);
 		return c(!0), e.client.serviceStatus().then((e) => {
-			let t = Uo(e);
+			let t = Qo(e);
 			s() && (n(t), i(null));
 		}).catch((e) => {
 			s() && i(e instanceof Error ? e.message : String(e));
@@ -21805,7 +21876,7 @@ function Go({ controller: e }) {
 				if (t?.resync) throw new m();
 				return;
 			}
-			n(Uo(r)), i(null);
+			n(Qo(r)), i(null);
 		} catch (e) {
 			if (s() && o === d.current && i(e instanceof Error ? e.message : String(e)), t?.resync) throw e;
 		} finally {
@@ -21834,7 +21905,7 @@ function Go({ controller: e }) {
 			t && /* @__PURE__ */ (0, $.jsxs)("div", {
 				"data-backup-status": !0,
 				children: [
-					/* @__PURE__ */ (0, $.jsx)("p", { children: Ho(t) }),
+					/* @__PURE__ */ (0, $.jsx)("p", { children: Zo(t) }),
 					/* @__PURE__ */ (0, $.jsx)("p", { children: "생성 방식: 수동. 자동 백업 일정은 설정되지 않았습니다." }),
 					t.last_complete_verified && /* @__PURE__ */ (0, $.jsxs)("dl", { children: [
 						/* @__PURE__ */ (0, $.jsx)("dt", { children: "백업 세트" }),
@@ -21846,9 +21917,9 @@ function Go({ controller: e }) {
 					] }),
 					t.last_attempt && /* @__PURE__ */ (0, $.jsxs)("p", { children: [
 						"마지막 시도: ",
-						Wo(t.last_attempt.state),
+						$o(t.last_attempt.state),
 						" · ",
-						Wo(t.last_attempt.stage),
+						$o(t.last_attempt.stage),
 						t.last_attempt.error ? ` · ${t.last_attempt.error}` : "",
 						". 실패하거나 중단된 시도는 이전 완전한 백업을 대체하지 않습니다."
 					] }),
@@ -21877,7 +21948,7 @@ function Go({ controller: e }) {
 }
 //#endregion
 //#region src/client/controller.ts
-var Ko = {
+var ts = {
 	stale: "연결 시도가 무효화되었습니다. 다시 연결하세요.",
 	alreadyAdopted: "연결이 이미 완료되었습니다.",
 	adoptFailed: "연결 채택이 실패하여 중단으로 처리하지 못했습니다. 화면 상태를 확인하세요.",
@@ -21888,22 +21959,22 @@ var Ko = {
 	credentialMismatched: "저장된 연결 자격이 현재 서비스 결속과 일치하지 않습니다. 다시 연결하세요.",
 	daemonUnavailable: "로컬 서비스에 연결할 수 없습니다. 데몬 상태를 확인한 뒤 다시 시도하세요."
 };
-function qo(e) {
+function ns(e) {
 	if (!(e instanceof d)) return null;
 	switch (e.code) {
-		case "NATIVE_PAIRING_ATTEMPT_STALE": return Ko.stale;
-		case "NATIVE_PAIRING_ALREADY_ADOPTED": return Ko.alreadyAdopted;
-		case "NATIVE_PAIRING_ADOPT_FAILED": return Ko.adoptFailed;
-		case "NATIVE_CREDENTIAL_STORE_FAILED": return Ko.storeFailed;
-		case "NATIVE_CREDENTIAL_STORE_UNCERTAIN": return Ko.storeUncertain;
-		case "NATIVE_LIBRARY_MISMATCH": return Ko.libraryMismatch;
-		case "NATIVE_API_INCOMPATIBLE": return Ko.apiIncompatible;
-		case "NATIVE_CREDENTIAL_MISMATCHED": return Ko.credentialMismatched;
-		case "NATIVE_DAEMON_UNAVAILABLE": return Ko.daemonUnavailable;
+		case "NATIVE_PAIRING_ATTEMPT_STALE": return ts.stale;
+		case "NATIVE_PAIRING_ALREADY_ADOPTED": return ts.alreadyAdopted;
+		case "NATIVE_PAIRING_ADOPT_FAILED": return ts.adoptFailed;
+		case "NATIVE_CREDENTIAL_STORE_FAILED": return ts.storeFailed;
+		case "NATIVE_CREDENTIAL_STORE_UNCERTAIN": return ts.storeUncertain;
+		case "NATIVE_LIBRARY_MISMATCH": return ts.libraryMismatch;
+		case "NATIVE_API_INCOMPATIBLE": return ts.apiIncompatible;
+		case "NATIVE_CREDENTIAL_MISMATCHED": return ts.credentialMismatched;
+		case "NATIVE_DAEMON_UNAVAILABLE": return ts.daemonUnavailable;
 		default: return null;
 	}
 }
-var Jo = {
+var rs = {
 	unauthenticated: "이 브라우저는 아직 연결되지 않았습니다.",
 	checking: "연결 상태를 확인하는 중입니다.",
 	verifiedRemembered: "기억된 연결로 접속했습니다.",
@@ -21926,7 +21997,7 @@ var Jo = {
 	policyCommitUnknownRevoked: "보안 정책 변경 적용 여부를 확인하지 못한 채 이 장치의 연결이 해제되었습니다. 다른 소유자 장치 또는 호스트 로컬 CLI로 다시 연결해 작업 결과를 확인하세요.",
 	policyAppliedSessionExpired: "보안 정책 적용은 확인되었으나 새 정책에 의해 이 세션이 만료되었습니다. 다시 연결해 현재 정책을 확인하세요."
 };
-function Yo(e) {
+function is(e) {
 	let { library_id: t, principal_id: n, scope: r } = e;
 	return JSON.stringify([
 		t,
@@ -21937,7 +22008,7 @@ function Yo(e) {
 		[...new Set(r.project_ids)].sort()
 	]);
 }
-function Xo() {
+function as() {
 	let e = /* @__PURE__ */ new Map();
 	return {
 		get length() {
@@ -21954,7 +22025,7 @@ function Xo() {
 		}
 	};
 }
-var Zo = class {
+var os = class {
 	#e = /* @__PURE__ */ new Map();
 	#t = /* @__PURE__ */ new Map();
 	#n = /* @__PURE__ */ new Map();
@@ -21967,7 +22038,7 @@ var Zo = class {
 	#l = /* @__PURE__ */ new Set();
 	#u;
 	#d = "";
-	#f = Xo();
+	#f = as();
 	#p = null;
 	#m = 0;
 	#h = "";
@@ -22007,7 +22078,7 @@ var Zo = class {
 			capabilities: null,
 			memoryOnly: !1,
 			storageAvailable: t.storageAvailable,
-			notice: r ? Jo.checking : Jo.unauthenticated,
+			notice: r ? rs.checking : rs.unauthenticated,
 			cleanupAlerts: [],
 			pendingDecision: null,
 			pendingRevokes: [],
@@ -22117,7 +22188,7 @@ var Zo = class {
 			break;
 		}
 		if (i !== "" && this.#r === i && (this.#r = ""), !e) return;
-		let a = r ? Jo.policyAppliedSessionExpired : n === "SESSION_REVOKED" ? Jo.policyCommitUnknownRevoked : Jo.policyCommitUnknownExpired;
+		let a = r ? rs.policyAppliedSessionExpired : n === "SESSION_REVOKED" ? rs.policyCommitUnknownRevoked : rs.policyCommitUnknownExpired;
 		e.nonce === this.#y ? (this.#i = a, this.#U(a), this.#a = e.nonce) : this.#u.phase === "unauthenticated" && !this.hasCredential() && this.#a === e.nonce && (this.#i = a, this.#u.notice !== a && this.#V({ notice: a }));
 	}
 	hasCredential() {
@@ -22192,7 +22263,7 @@ var Zo = class {
 		for (let e of this.#l) e(this.#u);
 	}
 	#H() {
-		this.#f.clear(), this.#f = Xo(), this.#e.clear(), this.#t.clear(), this.#n.clear(), this.#r = "", this.#i = null;
+		this.#f.clear(), this.#f = as(), this.#e.clear(), this.#t.clear(), this.#n.clear(), this.#r = "", this.#i = null;
 	}
 	#U(e, t = !1) {
 		let n = this.#p !== null;
@@ -22203,7 +22274,7 @@ var Zo = class {
 		r?.catch(() => {
 			i === this.#y && this.#V({
 				localCleanupPending: !0,
-				notice: Jo.logoutLocalFailure
+				notice: rs.logoutLocalFailure
 			});
 		}), this.#m += 1, this.#J(), this.#V({
 			phase: "unauthenticated",
@@ -22223,14 +22294,14 @@ var Zo = class {
 		if (!(t !== this.#m || e instanceof m)) {
 			if (e instanceof f) this.#V({
 				phase: "degraded",
-				notice: Jo.disconnected
+				notice: rs.disconnected
 			});
 			else if (e instanceof d) {
 				if (e.status === 401 || this.hostMode && e.status === 403) {
 					let t = this.#y;
 					if (this.#r !== "") {
 						let n = this.#n.get(this.#r);
-						n && n.authorityNonce === t && (n.state = "unknown", (e.code === "SESSION_REVOKED" || e.code === "SESSION_EXPIRED") && (this.#i = e.code === "SESSION_REVOKED" ? Jo.policyCommitUnknownRevoked : Jo.policyCommitUnknownExpired)), this.#r = "";
+						n && n.authorityNonce === t && (n.state = "unknown", (e.code === "SESSION_REVOKED" || e.code === "SESSION_EXPIRED") && (this.#i = e.code === "SESSION_REVOKED" ? rs.policyCommitUnknownRevoked : rs.policyCommitUnknownExpired)), this.#r = "";
 					}
 					let n = e.code === "SESSION_REVOKED" || e.code === "SESSION_EXPIRED" ? this.#i : null;
 					if (this.#W(e.code)) {
@@ -22238,23 +22309,23 @@ var Zo = class {
 							phase: "unauthenticated",
 							session: null,
 							capabilities: null,
-							notice: this.#u.localCleanupPending ? Jo.logoutLocalFailure : n || (e.code === "SESSION_REVOKED" ? Jo.revoked : e.code === "SESSION_EXPIRED" ? Jo.expired : Jo.unauthenticated)
+							notice: this.#u.localCleanupPending ? rs.logoutLocalFailure : n || (e.code === "SESSION_REVOKED" ? rs.revoked : e.code === "SESSION_EXPIRED" ? rs.expired : rs.unauthenticated)
 						});
 						return;
 					}
 					if (e.code === "SESSION_REVOKED") {
-						this.#U(n ?? Jo.revoked), this.#a = t;
+						this.#U(n ?? rs.revoked), this.#a = t;
 						return;
 					}
 					if (e.code === "SESSION_EXPIRED") {
-						this.#U(n ?? Jo.expired), this.#a = t;
+						this.#U(n ?? rs.expired), this.#a = t;
 						return;
 					}
 					if (this.#i = null, e.code === "NATIVE_NO_CREDENTIAL") {
-						this.#U(Jo.unauthenticated);
+						this.#U(rs.unauthenticated);
 						return;
 					}
-					this.#U(Jo.invalidCredential);
+					this.#U(rs.invalidCredential);
 					return;
 				}
 				if (e.status === 409 && (e.code === "NATIVE_API_INCOMPATIBLE" || e.code === "NATIVE_LIBRARY_MISMATCH" || e.code === "NATIVE_CREDENTIAL_MISMATCHED")) {
@@ -22262,17 +22333,17 @@ var Zo = class {
 						phase: "incompatible",
 						session: null,
 						capabilities: null,
-						notice: qo(e) ?? Jo.incompatible
+						notice: ns(e) ?? rs.incompatible
 					});
 					return;
 				}
 				this.#V({
 					phase: "degraded",
-					notice: Jo.serviceRecovering
+					notice: rs.serviceRecovering
 				});
 			} else this.#V({
 				phase: "degraded",
-				notice: Jo.disconnected
+				notice: rs.disconnected
 			});
 		}
 	}
@@ -22290,7 +22361,7 @@ var Zo = class {
 					if (e !== this.#m) return;
 					this.#p !== t.attachment_id && (this.#p = t.attachment_id, this.#d = "", this.#v = "", this.#a = null, this.#i = null, this.#y++, this.#R(), this.#o.invalidate(), this.#J(), this.#V({
 						phase: "checking",
-						notice: Jo.checking,
+						notice: rs.checking,
 						localCleanupPending: !1,
 						cleanupAlerts: []
 					})), await this.verify();
@@ -22310,7 +22381,7 @@ var Zo = class {
 			this.verify();
 			return;
 		}
-		let t = e === "SESSION_REVOKED" ? Jo.revoked : e === "SESSION_EXPIRED" ? Jo.expired : Jo.invalidCredential;
+		let t = e === "SESSION_REVOKED" ? rs.revoked : e === "SESSION_EXPIRED" ? rs.expired : rs.invalidCredential;
 		this.#U(t);
 	}
 	async verify(e = !1) {
@@ -22326,7 +22397,7 @@ var Zo = class {
 				session: null,
 				capabilities: null,
 				memoryOnly: !1,
-				notice: this.#u.localCleanupPending ? Jo.logoutLocalFailure : this.#i ?? Jo.unauthenticated
+				notice: this.#u.localCleanupPending ? rs.logoutLocalFailure : this.#i ?? rs.unauthenticated
 			});
 			return;
 		}
@@ -22337,7 +22408,7 @@ var Zo = class {
 		let o = ++this.#m;
 		(this.#u.phase === "unauthenticated" || a) && this.#V({
 			phase: "checking",
-			notice: Jo.checking
+			notice: rs.checking
 		});
 		let s = e ? this.passiveClient : this.#o, c;
 		try {
@@ -22348,11 +22419,11 @@ var Zo = class {
 		}
 		if (o !== this.#m) return;
 		let l = this.#u.session;
-		n && l !== null && Yo(l) !== Yo(c) && (this.#o.invalidate(), this.#H(), this.#K(), this.#y += 1, this.#b += 1, this.#V({
+		n && l !== null && is(l) !== is(c) && (this.#o.invalidate(), this.#H(), this.#K(), this.#y += 1, this.#b += 1, this.#V({
 			phase: "checking",
 			session: null,
 			capabilities: null,
-			notice: Jo.checking,
+			notice: rs.checking,
 			cleanupAlerts: []
 		}));
 		let u;
@@ -22368,7 +22439,7 @@ var Zo = class {
 				phase: "incompatible",
 				session: null,
 				capabilities: u,
-				notice: Jo.incompatible
+				notice: rs.incompatible
 			});
 			return;
 		}
@@ -22380,7 +22451,7 @@ var Zo = class {
 			session: c,
 			capabilities: u,
 			memoryOnly: !i,
-			notice: d ? Jo.generationChanged : n ? "호스트 연결을 확인했습니다." : i ? Jo.verifiedRemembered : Jo.verifiedMemory,
+			notice: d ? rs.generationChanged : n ? "호스트 연결을 확인했습니다." : i ? rs.verifiedRemembered : rs.verifiedMemory,
 			...d ? { cleanupAlerts: [] } : {},
 			pendingDecision: m,
 			pendingRevokes: h
@@ -22448,32 +22519,32 @@ var Zo = class {
 		this.#d || (this.#d = e, await this.verify());
 	}
 	externalRemoval() {
-		this.#s.read() || this.#U(Jo.externalRemoval);
+		this.#s.read() || this.#U(rs.externalRemoval);
 	}
 	async logout() {
 		let e = this.#d, t = this.#p !== null;
-		this.#U(t ? Jo.logoutNativeLocal : Jo.logoutLocal, t);
+		this.#U(t ? rs.logoutNativeLocal : rs.logoutLocal, t);
 		let n = this.#y;
 		if (t || e) {
 			t || this.#o.setCredential(e);
 			try {
-				await this.#o.revokeOwnSession(), n === this.#y && this.#V({ notice: Jo.logoutConfirmed });
+				await this.#o.revokeOwnSession(), n === this.#y && this.#V({ notice: rs.logoutConfirmed });
 			} catch (e) {
 				n === this.#y && (t && e instanceof d && e.code === "NATIVE_LOCAL_FORGET_FAILED" ? this.#V({
-					notice: Jo.logoutLocalFailure,
+					notice: rs.logoutLocalFailure,
 					localCleanupPending: !0
-				}) : e instanceof d && e.status === 401 && e.code === "SESSION_REVOKED" ? this.#V({ notice: Jo.logoutAlreadyRevoked }) : this.#V({ notice: Jo.logoutAckUnknown }));
+				}) : e instanceof d && e.status === 401 && e.code === "SESSION_REVOKED" ? this.#V({ notice: rs.logoutAlreadyRevoked }) : this.#V({ notice: rs.logoutAckUnknown }));
 			} finally {
 				if (n === this.#y) {
 					if (t) try {
 						await this.#o.disposeSession?.(), n === this.#y && this.#u.localCleanupPending && this.#V({
 							localCleanupPending: !1,
-							notice: Jo.logoutAckUnknown
+							notice: rs.logoutAckUnknown
 						});
 					} catch {
 						n === this.#y && this.#V({
 							localCleanupPending: !0,
-							notice: Jo.logoutLocalFailure
+							notice: rs.logoutLocalFailure
 						});
 					}
 					if (n !== this.#y) return;
@@ -22488,10 +22559,10 @@ var Zo = class {
 		try {
 			await this.#o.disposeSession?.(), e === this.#y && this.#V({
 				localCleanupPending: !1,
-				notice: Jo.logoutAckUnknown
+				notice: rs.logoutAckUnknown
 			});
 		} catch {
-			e === this.#y && this.#V({ notice: Jo.logoutLocalFailure });
+			e === this.#y && this.#V({ notice: rs.logoutLocalFailure });
 		}
 	}
 	async decidePairing(e) {
@@ -22603,7 +22674,7 @@ var Zo = class {
 	stop() {
 		this.#N !== null && (clearInterval(this.#N), this.#N = null), this.#m += 1, this.#R(), this.#J();
 	}
-}, Qo = {
+}, ss = {
 	estimateNote: "미리보기 시점 기준 추정치이며, 실제 적용 전 다른 장치의 활동이나 경과 시간에 따라 즉시 만료 대상이 달라질 수 있습니다.",
 	recoveryNote: "이 장치가 즉시 만료되더라도 다른 유효한 소유자 장치 또는 호스트 로컬 CLI 승인을 통해 다시 연결하고 정책을 복구할 수 있습니다.",
 	confirmLabel: "세션 만료 영향 및 복구 경로를 확인했습니다",
@@ -22611,12 +22682,12 @@ var Zo = class {
 	reconciledSavedNotice: "이전 세션이 만료되기 전에 보안 정책 변경이 적용된 것을 확인했습니다.",
 	appliedUnreadableNotice: "정책 적용은 확인되었으나 현재 구성을 다시 읽지 못했습니다. 다시 불러오기로 최신 정책을 확인하세요.",
 	staleNotice: "구성 리비전이 변경되었거나 계획이 만료되었습니다. 입력한 정책 변경안은 유지되므로 최신 리비전을 기준으로 다시 미리보기 후 확인·적용하세요."
-}, $o = {
+}, cs = {
 	remember_device_default: !0,
 	session_idle_seconds: null,
 	session_absolute_seconds: null
 };
-function es(e) {
+function ls(e) {
 	let t = e.trim();
 	if (t === "") return {
 		ok: !0,
@@ -22635,13 +22706,13 @@ function es(e) {
 		value: n
 	};
 }
-function ts(e, t, n) {
-	let r = es(t);
+function us(e, t, n) {
+	let r = ls(t);
 	if (!r.ok) return {
 		ok: !1,
 		reason: `유휴 만료 시간: ${r.reason}`
 	};
-	let i = es(n);
+	let i = ls(n);
 	return i.ok ? {
 		ok: !0,
 		draft: {
@@ -22654,7 +22725,7 @@ function ts(e, t, n) {
 		reason: `절대 만료 시간: ${i.reason}`
 	};
 }
-function ns(e) {
+function ds(e) {
 	let t = e?.configuration?.security;
 	return {
 		remember_device_default: typeof t?.remember_device_default != "boolean" || t.remember_device_default,
@@ -22662,10 +22733,10 @@ function ns(e) {
 		session_absolute_seconds: typeof t?.session_absolute_seconds == "number" ? t.session_absolute_seconds : null
 	};
 }
-function rs(e) {
+function fs(e) {
 	return `${e.capabilities?.library_id ?? ""}:${e.session?.principal_id ?? ""}`;
 }
-function is(e, t, n, r = Date.now()) {
+function ps(e, t, n, r = Date.now()) {
 	let i = e.filter((e) => e.state === "active"), a = [];
 	for (let e of i) {
 		let i = [];
@@ -22690,11 +22761,11 @@ function is(e, t, n, r = Date.now()) {
 		currentDeviceAffected: o,
 		activeCount: i.length,
 		summary: s,
-		estimateNote: Qo.estimateNote,
-		recoveryNote: Qo.recoveryNote
+		estimateNote: ss.estimateNote,
+		recoveryNote: ss.recoveryNote
 	};
 }
-function as(e) {
+function ms(e) {
 	let { origin: t, nativeVariant: n, storageAvailable: r, remember: i, memoryOnly: a, verified: o } = e;
 	if (n) return {
 		transportNote: "네이티브 데스크톱 연결입니다. 로컬 데몬과 서명된 발견 정보를 통해 통신합니다.",
@@ -22713,24 +22784,24 @@ function as(e) {
 		storageNote: c
 	};
 }
-function os(e) {
+function hs(e) {
 	return e instanceof d && e.status === 401 && (e.code === "SESSION_EXPIRED" || e.code === "SESSION_REVOKED");
 }
-function ss(e) {
+function gs(e) {
 	return e instanceof _ || e instanceof m || e instanceof f || e instanceof h ? !0 : e instanceof d ? e.status >= 500 || e.retryable || e.code === "SERVICE_RECOVERING" || e.code === "OPERATION_RECONCILIATION_REQUIRED" : !1;
 }
-function cs(e) {
-	return os(e) || ss(e);
+function _s(e) {
+	return hs(e) || gs(e);
 }
-function ls(e) {
+function vs(e) {
 	return e instanceof d && (e.status === 412 || e.code === "PRECONDITION_FAILED" || e.code === "STALE_PLAN" || e.code === "INVALID_TRANSITION" || e.code === "OPERATION_CONFLICT");
 }
-var us = class {
+var ys = class {
 	#e = {
 		phase: "loading",
 		configuration: null,
 		devices: [],
-		draft: { ...$o },
+		draft: { ...cs },
 		plan: null,
 		normalizedDraft: null,
 		expiryPreview: null,
@@ -22764,7 +22835,7 @@ var us = class {
 			...this.#e,
 			configuration: null,
 			devices: [],
-			draft: { ...$o },
+			draft: { ...cs },
 			plan: null,
 			normalizedDraft: null,
 			expiryPreview: null,
@@ -22811,7 +22882,7 @@ var us = class {
 		try {
 			let [n, r] = await Promise.all([this.client.configurationView(), this.client.listSessions()]);
 			if (t !== this.#t) return;
-			let i = ns(n), a = this.#l(), o = this.authority.pendingPolicyRecovery(), s = a?.securityPolicy ?? null;
+			let i = ds(n), a = this.#l(), o = this.authority.pendingPolicyRecovery(), s = a?.securityPolicy ?? null;
 			!s && o && a && (s = {
 				kind: "commit",
 				operationId: o.operationId,
@@ -22819,7 +22890,7 @@ var us = class {
 				baseRevision: o.baseRevision,
 				outcome: { state: "pending" }
 			}, a.securityPolicy = s), this.#n = s?.kind === "preview" ? s : null, this.#a({
-				phase: s ? "pending" : e === Qo.savedNotice || e === Qo.reconciledSavedNotice ? "saved" : "editing",
+				phase: s ? "pending" : e === ss.savedNotice || e === ss.reconciledSavedNotice ? "saved" : "editing",
 				configuration: n,
 				devices: r,
 				draft: i,
@@ -22856,7 +22927,7 @@ var us = class {
 			remember_device_default: typeof n.remember_device_default == "boolean" ? n.remember_device_default : r.remember_device_default,
 			session_idle_seconds: "session_idle_seconds" in n ? typeof n.session_idle_seconds == "number" ? n.session_idle_seconds : null : r.session_idle_seconds,
 			session_absolute_seconds: "session_absolute_seconds" in n ? typeof n.session_absolute_seconds == "number" ? n.session_absolute_seconds : null : r.session_absolute_seconds
-		}, a = is(t, this.#s(), i, this.now());
+		}, a = ps(t, this.#s(), i, this.now());
 		this.#a({
 			phase: "preview",
 			plan: e,
@@ -22897,7 +22968,7 @@ var us = class {
 			let n = t ? {} : {
 				configuration: null,
 				devices: [],
-				draft: { ...$o },
+				draft: { ...cs },
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null
@@ -22933,7 +23004,7 @@ var us = class {
 					session_idle_seconds: e.session_idle_seconds,
 					session_absolute_seconds: e.session_absolute_seconds
 				} }
-			}, s)), ss);
+			}, s)), gs);
 			if (i !== this.#t || !this.#c(r)) return;
 			this.#d(a, o), i === this.#t && this.#u(n, c);
 		} catch (e) {
@@ -22941,12 +23012,12 @@ var us = class {
 			let t = this.#c(r), a = t ? {} : {
 				configuration: null,
 				devices: [],
-				draft: { ...$o },
+				draft: { ...cs },
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null
 			};
-			if (ss(e)) {
+			if (gs(e)) {
 				this.#a({
 					...a,
 					phase: "pending",
@@ -22958,7 +23029,7 @@ var us = class {
 				});
 				return;
 			}
-			if (this.#u(n, c), t && ls(e)) {
+			if (this.#u(n, c), t && vs(e)) {
 				await this.#f();
 				return;
 			}
@@ -22983,7 +23054,7 @@ var us = class {
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null,
-				reason: Qo.staleNotice,
+				reason: ss.staleNotice,
 				pending: null
 			});
 		} catch {
@@ -22993,7 +23064,7 @@ var us = class {
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null,
-				reason: Qo.staleNotice,
+				reason: ss.staleNotice,
 				pending: null
 			});
 		}
@@ -23025,15 +23096,15 @@ var us = class {
 			await b(o, () => (this.authority.requireVerifiedDispatch(n), this.client.configurationPlanCommit(t.plan_id, {
 				expected_config_revision: t.base_config_revision,
 				confirmed: !0
-			}, a)), cs);
+			}, a)), _s);
 		} catch (e) {
-			if (os(e)) {
+			if (hs(e)) {
 				if (this.authority.recordPolicyCommitAuthLoss(n, a, e.code, !1), i !== this.#t) return;
 				this.#a({
 					phase: "pending",
 					configuration: null,
 					devices: [],
-					draft: { ...$o },
+					draft: { ...cs },
 					plan: null,
 					normalizedDraft: null,
 					expiryPreview: null,
@@ -23050,12 +23121,12 @@ var us = class {
 			let t = this.#c(n), s = t ? {} : {
 				configuration: null,
 				devices: [],
-				draft: { ...$o },
+				draft: { ...cs },
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null
 			};
-			if (ss(e)) {
+			if (gs(e)) {
 				this.#a({
 					...s,
 					phase: "pending",
@@ -23067,7 +23138,7 @@ var us = class {
 				});
 				return;
 			}
-			if (this.#u(r, o), t && ls(e)) {
+			if (this.#u(r, o), t && vs(e)) {
 				await this.#f();
 				return;
 			}
@@ -23079,7 +23150,7 @@ var us = class {
 			});
 			return;
 		}
-		this.#u(r, o), i === this.#t && this.#c(n) && await this.#p(i, n, a, Qo.savedNotice);
+		this.#u(r, o), i === this.#t && this.#c(n) && await this.#p(i, n, a, ss.savedNotice);
 	}
 	async #p(e, t, n, r) {
 		try {
@@ -23090,7 +23161,7 @@ var us = class {
 				phase: "saved",
 				configuration: n,
 				devices: i,
-				draft: ns(n),
+				draft: ds(n),
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null,
@@ -23099,13 +23170,13 @@ var us = class {
 				notice: r
 			});
 		} catch (r) {
-			if (os(r)) {
+			if (hs(r)) {
 				if (this.authority.recordPolicyCommitAuthLoss(t, n, r.code, !0), e !== this.#t) return;
 				this.#a({
 					phase: "applied_unreadable",
 					configuration: null,
 					devices: [],
-					draft: { ...$o },
+					draft: { ...cs },
 					plan: null,
 					normalizedDraft: null,
 					expiryPreview: null,
@@ -23121,7 +23192,7 @@ var us = class {
 				...i ? {} : {
 					configuration: null,
 					devices: [],
-					draft: { ...$o }
+					draft: { ...cs }
 				},
 				phase: "applied_unreadable",
 				plan: null,
@@ -23129,7 +23200,7 @@ var us = class {
 				expiryPreview: null,
 				pending: null,
 				reason: i ? r instanceof Error ? r.message : String(r) : null,
-				notice: i ? Qo.appliedUnreadableNotice : null
+				notice: i ? ss.appliedUnreadableNotice : null
 			});
 		}
 	}
@@ -23164,7 +23235,7 @@ var us = class {
 				let i = r ? {} : {
 					configuration: null,
 					devices: [],
-					draft: { ...$o },
+					draft: { ...cs },
 					plan: null,
 					normalizedDraft: null,
 					expiryPreview: null
@@ -23191,7 +23262,7 @@ var us = class {
 			notice: null
 		});
 		try {
-			let t = await b(n, () => (this.authority.requireVerifiedDispatch(r), v(n.operationId, (e) => this.client.operation(e))), cs);
+			let t = await b(n, () => (this.authority.requireVerifiedDispatch(r), v(n.operationId, (e) => this.client.operation(e))), _s);
 			if (i !== this.#t || !this.#c(r)) return;
 			if (n.kind === "preview") {
 				let a = t;
@@ -23210,7 +23281,7 @@ var us = class {
 					let o = a ? {} : {
 						configuration: null,
 						devices: [],
-						draft: { ...$o },
+						draft: { ...cs },
 						plan: null,
 						normalizedDraft: null,
 						expiryPreview: null
@@ -23230,16 +23301,16 @@ var us = class {
 				this.#d(a, o), i === this.#t && this.#u(e, n);
 				return;
 			}
-			this.#u(e, n), await this.#p(i, r, n.operationId, Qo.reconciledSavedNotice);
+			this.#u(e, n), await this.#p(i, r, n.operationId, ss.reconciledSavedNotice);
 		} catch (t) {
 			let a = t instanceof _ ? t.cause : t;
-			if (n.kind === "commit" && os(a)) {
+			if (n.kind === "commit" && hs(a)) {
 				if (this.authority.recordPolicyCommitAuthLoss(r, n.operationId, a.code, !1), i !== this.#t) return;
 				this.#a({
 					phase: "pending",
 					configuration: null,
 					devices: [],
-					draft: { ...$o },
+					draft: { ...cs },
 					plan: null,
 					normalizedDraft: null,
 					expiryPreview: null,
@@ -23256,12 +23327,12 @@ var us = class {
 			let o = this.#c(r), s = o ? {} : {
 				configuration: null,
 				devices: [],
-				draft: { ...$o },
+				draft: { ...cs },
 				plan: null,
 				normalizedDraft: null,
 				expiryPreview: null
 			};
-			if (ss(t)) {
+			if (gs(t)) {
 				this.#a({
 					...s,
 					phase: "pending",
@@ -23273,7 +23344,7 @@ var us = class {
 				});
 				return;
 			}
-			if (this.#u(e, n), o && ls(t)) {
+			if (this.#u(e, n), o && vs(t)) {
 				await this.#f();
 				return;
 			}
@@ -23285,7 +23356,7 @@ var us = class {
 			});
 		}
 	}
-}, ds = {
+}, bs = {
 	heading: "Haeryong 연결",
 	intro: "이 신뢰 브라우저를 개인 서재에 연결합니다.",
 	endpointLabel: "연결 대상",
@@ -23328,13 +23399,13 @@ var us = class {
 };
 //#endregion
 //#region src/app/screens/sessions.tsx
-function fs(e) {
+function xs(e) {
 	return e == null ? "제한 없음" : `${e}초`;
 }
-function ps({ controller: e }) {
+function Ss({ controller: e }) {
 	let [t, n] = (0, l.useState)(e.state);
 	(0, l.useEffect)(() => e.subscribe(n), [e]);
-	let r = rs(t), i = (0, l.useMemo)(() => new us(e.client, {
+	let r = fs(t), i = (0, l.useMemo)(() => new ys(e.client, {
 		captureDispatchAuthority: () => e.captureDispatchAuthority(),
 		requireVerifiedDispatch: (t) => e.requireVerifiedDispatch(t),
 		isCurrentDispatchAuthority: (t) => e.isCurrentDispatchAuthority(t),
@@ -23360,7 +23431,7 @@ function ps({ controller: e }) {
 		y(""), _(null), await i.load();
 	}, [i]), w = async (e) => {
 		e.preventDefault(), _(null), h(!1);
-		let t = ts(s, u, f);
+		let t = us(s, u, f);
 		t.ok ? await i.preview(t.draft) : _(t.reason);
 	}, T = async () => {
 		_(null), await i.commit(m);
@@ -23369,10 +23440,10 @@ function ps({ controller: e }) {
 			y(""), x(t.session_id);
 			try {
 				if (await e.revokeSession(t.session_id, t.device_label) === "unknown") {
-					y(`${t.device_label}: ${ds.revokeUnknown}`);
+					y(`${t.device_label}: ${bs.revokeUnknown}`);
 					return;
 				}
-				await i.load(a.phase === "saved" ? a.notice : null), y(`${t.device_label}: ${ds.revokedResolved}`);
+				await i.load(a.phase === "saved" ? a.notice : null), y(`${t.device_label}: ${bs.revokedResolved}`);
 			} catch (e) {
 				y(e instanceof Error ? e.message : String(e));
 			} finally {
@@ -23383,14 +23454,14 @@ function ps({ controller: e }) {
 		try {
 			let n = await e.confirmRevokeResolved(t);
 			if (n === null) {
-				y(ds.revokeUnknown);
+				y(bs.revokeUnknown);
 				return;
 			}
-			n ? (y(ds.revokedResolved), await i.load(a.phase === "saved" ? a.notice : null)) : y(ds.revokedStillPresent);
+			n ? (y(bs.revokedResolved), await i.load(a.phase === "saved" ? a.notice : null)) : y(bs.revokedStillPresent);
 		} catch (e) {
 			y(e instanceof Error ? e.message : String(e));
 		}
-	}, O = e.nativeSessionAvailable, k = as({
+	}, O = e.nativeSessionAvailable, k = ms({
 		origin: O ? e.client.publicOrigin ?? location.origin : location.origin,
 		nativeVariant: O,
 		storageAvailable: t.storageAvailable,
@@ -23506,9 +23577,9 @@ function ps({ controller: e }) {
 							" · 기본 기억: ",
 							/* @__PURE__ */ (0, $.jsx)("strong", { children: a.configuration.configuration.security?.remember_device_default === !1 ? "아니오" : "예" }),
 							" · 유휴 만료: ",
-							/* @__PURE__ */ (0, $.jsx)("strong", { children: fs(a.configuration.configuration.security?.session_idle_seconds) }),
+							/* @__PURE__ */ (0, $.jsx)("strong", { children: xs(a.configuration.configuration.security?.session_idle_seconds) }),
 							" · 절대 만료: ",
-							/* @__PURE__ */ (0, $.jsx)("strong", { children: fs(a.configuration.configuration.security?.session_absolute_seconds) })
+							/* @__PURE__ */ (0, $.jsx)("strong", { children: xs(a.configuration.configuration.security?.session_absolute_seconds) })
 						]
 					}),
 					a.phase === "saved" && a.notice && /* @__PURE__ */ (0, $.jsx)("p", {
@@ -23523,7 +23594,7 @@ function ps({ controller: e }) {
 						children: [
 							/* @__PURE__ */ (0, $.jsx)("p", {
 								className: "status",
-								children: a.notice ?? Qo.appliedUnreadableNotice
+								children: a.notice ?? ss.appliedUnreadableNotice
 							}),
 							a.reason && /* @__PURE__ */ (0, $.jsx)("p", {
 								className: "hint",
@@ -23669,10 +23740,10 @@ function ps({ controller: e }) {
 									/* @__PURE__ */ (0, $.jsx)("strong", { children: a.normalizedDraft.remember_device_default ? "예" : "아니오" }),
 									" · 유휴 만료:",
 									" ",
-									/* @__PURE__ */ (0, $.jsx)("strong", { children: fs(a.normalizedDraft.session_idle_seconds) }),
+									/* @__PURE__ */ (0, $.jsx)("strong", { children: xs(a.normalizedDraft.session_idle_seconds) }),
 									" · 절대 만료:",
 									" ",
-									/* @__PURE__ */ (0, $.jsx)("strong", { children: fs(a.normalizedDraft.session_absolute_seconds) })
+									/* @__PURE__ */ (0, $.jsx)("strong", { children: xs(a.normalizedDraft.session_absolute_seconds) })
 								]
 							}),
 							/* @__PURE__ */ (0, $.jsxs)("div", {
@@ -23718,10 +23789,10 @@ function ps({ controller: e }) {
 								children: [/* @__PURE__ */ (0, $.jsx)("input", {
 									type: "checkbox",
 									checked: m,
-									"aria-label": Qo.confirmLabel,
+									"aria-label": ss.confirmLabel,
 									"data-testid": "policy-confirm-checkbox",
 									onChange: (e) => h(e.target.checked)
-								}), /* @__PURE__ */ (0, $.jsx)("span", { children: Qo.confirmLabel })]
+								}), /* @__PURE__ */ (0, $.jsx)("span", { children: ss.confirmLabel })]
 							}),
 							/* @__PURE__ */ (0, $.jsxs)("div", {
 								className: "form-row",
@@ -23811,7 +23882,7 @@ function ps({ controller: e }) {
 												className: "muted-code",
 												children: n.expires_at ?? "제한 없음"
 											}),
-											i ? ` — ${ds.revokeUnknown}` : ""
+											i ? ` — ${bs.revokeUnknown}` : ""
 										]
 									})
 								] }), /* @__PURE__ */ (0, $.jsxs)("div", {
@@ -23820,7 +23891,7 @@ function ps({ controller: e }) {
 										type: "button",
 										disabled: !A || b !== null,
 										onClick: () => void D(n.session_id),
-										children: ds.resolveButton
+										children: bs.resolveButton
 									}), r ? /* @__PURE__ */ (0, $.jsx)("button", {
 										type: "button",
 										disabled: !A,
@@ -23831,7 +23902,7 @@ function ps({ controller: e }) {
 										"data-testid": `revoke-device-${n.session_id}`,
 										disabled: !A || b !== null || n.state === "revoked",
 										onClick: () => void E(n),
-										children: [ds.revokePrefix, n.device_label]
+										children: [bs.revokePrefix, n.device_label]
 									})]
 								})]
 							}, n.session_id);
@@ -23863,12 +23934,12 @@ function ps({ controller: e }) {
 }
 //#endregion
 //#region src/app/screens/lifecycle-operations.ts
-var ms = (e, t, n) => "haeryong.lifecycle.v1:" + JSON.stringify([
+var Cs = (e, t, n) => "haeryong.lifecycle.v1:" + JSON.stringify([
 	e,
 	t,
 	n
 ]);
-function hs(e, t, n) {
+function ws(e, t, n) {
 	let r = [];
 	for (let i = 0; i < e.length; i++) {
 		let a = e.key(i);
@@ -23895,27 +23966,27 @@ function hs(e, t, n) {
 	}
 	return r;
 }
-function gs(e, t, n, r, i) {
+function Ts(e, t, n, r, i) {
 	if (e.getItem(t) !== JSON.stringify(n)) throw Error("다른 창의 수명주기 요청을 먼저 확인하세요.");
 	if (r.plan_id !== n.body.plan_id) throw Error("계획 결과가 일치하지 않습니다.");
 	if (n.operation === "purge") {
 		if (r.lifecycle !== "purged" || !r.job_id) throw Error("원래 삭제 작업의 식별자를 확인할 수 없습니다.");
 		i(r.job_id);
 	}
-	bs(e, t, n, null);
+	ks(e, t, n, null);
 }
-async function _s(e, t) {
-	let n = vs(t, await e.operation(t.body.plan_id));
+async function Es(e, t) {
+	let n = Ds(t, await e.operation(t.body.plan_id));
 	if (!n) throw Error("원래 요청 결과가 아직 확인되지 않았습니다.");
 	return n;
 }
-function vs(e, t) {
+function Ds(e, t) {
 	if (t.state !== "completed") return null;
 	let n = t.result_metadata;
 	if (n?.plan_id !== e.body.plan_id) throw Error("계획 결과가 일치하지 않습니다.");
 	return n;
 }
-function ys(e) {
+function Os(e) {
 	return e instanceof d && [
 		400,
 		409,
@@ -23923,22 +23994,22 @@ function ys(e) {
 		428
 	].includes(e.status) && e.code !== "OPERATION_RECONCILIATION_REQUIRED";
 }
-function bs(e, t, n, r) {
+function ks(e, t, n, r) {
 	if (e.getItem(t) !== (n ? JSON.stringify(n) : null)) throw Error("다른 창의 수명주기 요청을 먼저 확인하세요.");
 	r ? e.setItem(t, JSON.stringify(r)) : e.removeItem(t);
 }
 //#endregion
 //#region src/app/screens/purge-jobs.ts
-var xs = (e, t) => "haeryong.purge-jobs.v1:" + JSON.stringify([e, t]);
-function Ss(e, t) {
+var As = (e, t) => "haeryong.purge-jobs.v1:" + JSON.stringify([e, t]);
+function js(e, t) {
 	let n = JSON.parse(e.getItem(t) ?? "[]");
 	if (!Array.isArray(n) || !n.every((e) => typeof e == "string")) throw Error("삭제 작업 기록을 확인하세요.");
 	return [...new Set(n)];
 }
-function Cs(e, t, n) {
-	e.setItem(t, JSON.stringify([.../* @__PURE__ */ new Set([...Ss(e, t), n])]));
+function Ms(e, t, n) {
+	e.setItem(t, JSON.stringify([.../* @__PURE__ */ new Set([...js(e, t), n])]));
 }
-async function ws(e, t) {
+async function Ns(e, t) {
 	return Promise.all(t.map(async (t) => {
 		try {
 			return {
@@ -23954,45 +24025,45 @@ async function ws(e, t) {
 		}
 	}));
 }
-function Ts(e) {
+function Ps(e) {
 	return e.kind === "unavailable" || e.kind === "job" && [
 		"completed",
 		"failed",
 		"cancelled"
 	].includes(e.job.state);
 }
-function Es(e) {
-	return e.some((e) => e.kind === "retry" || e.kind === "job" && !Ts(e));
+function Fs(e) {
+	return e.some((e) => e.kind === "retry" || e.kind === "job" && !Ps(e));
 }
-function Ds(e, t, n) {
-	if (!Ts(n)) throw Error("진행 중인 삭제 작업 기록은 닫을 수 없습니다.");
-	e.setItem(t, JSON.stringify(Ss(e, t).filter((e) => e !== n.id)));
+function Is(e, t, n) {
+	if (!Ps(n)) throw Error("진행 중인 삭제 작업 기록은 닫을 수 없습니다.");
+	e.setItem(t, JSON.stringify(js(e, t).filter((e) => e !== n.id)));
 }
 //#endregion
 //#region src/app/screens/purge-progress.tsx
-var Os = (e) => xs(e.state.capabilities?.library_id, e.state.session?.principal_id);
-function ks(e, t) {
-	Cs(e.journalStorage, Os(e), t);
+var Ls = (e) => As(e.state.capabilities?.library_id, e.state.session?.principal_id);
+function Rs(e, t) {
+	Ms(e.journalStorage, Ls(e), t);
 }
-async function As(e, t, n, r, i) {
+async function zs(e, t, n, r, i) {
 	if (!navigator.locks) throw Error("수명주기 요청 저장 잠금을 사용할 수 없습니다.");
-	await navigator.locks.request(Os(e), () => navigator.locks.request(t, () => {
-		i(), gs(e.journalStorage, t, n, r, (t) => ks(e, t));
+	await navigator.locks.request(Ls(e), () => navigator.locks.request(t, () => {
+		i(), Ts(e.journalStorage, t, n, r, (t) => Rs(e, t));
 	}));
 }
-function js({ controller: e, refresh: t }) {
+function Bs({ controller: e, refresh: t }) {
 	let [n, r] = (0, l.useState)(null), [i, a] = (0, l.useState)(""), [o, s] = (0, l.useState)([]), [c, u] = (0, l.useState)(0), d = (0, l.useRef)(!0), f = (0, l.useRef)(void 0), p = (0, l.useRef)(0);
 	(0, l.useEffect)(() => (d.current = !0, () => {
 		d.current = !1, f.current && clearTimeout(f.current);
 	}), []);
 	let h = async (t) => {
 		if (!n) return;
-		let r = n.authority, i = Os(e);
+		let r = n.authority, i = Ls(e);
 		try {
 			if (e.requireVerifiedDispatch(r), !navigator.locks) throw Error("삭제 작업 저장 잠금을 사용할 수 없습니다.");
 			await navigator.locks.request(i, () => {
 				if (e.requireVerifiedDispatch(r), !d.current) throw Error("이전 삭제 작업 화면입니다.");
-				Ds(e.journalStorage, i, t);
+				Is(e.journalStorage, i, t);
 			}), d.current && u((e) => e + 1);
 		} catch (e) {
 			d.current && a(String(e));
@@ -24011,16 +24082,16 @@ function js({ controller: e, refresh: t }) {
 			let t = e.state.capabilities?.library_id, i = e.state.session?.principal_id;
 			if (!t || !i) return;
 			let o = [], l = !1;
-			for (let n of hs(e.journalStorage, t, i)) try {
+			for (let n of ws(e.journalStorage, t, i)) try {
 				let t = await u.operation(n.intent.body.plan_id);
 				if (!_()) return;
-				let r = vs(n.intent, t);
+				let r = Ds(n.intent, t);
 				if (!r) {
 					o.push(`${n.intent.body.plan_id}: ${t.state}`);
 					continue;
 				}
 				if (r.document_id !== n.documentId) throw Error("원래 요청의 문서가 일치하지 않습니다.");
-				await As(e, n.key, n.intent, r, () => {
+				await zs(e, n.key, n.intent, r, () => {
 					if (!_()) throw new m();
 				});
 			} catch (e) {
@@ -24029,14 +24100,14 @@ function js({ controller: e, refresh: t }) {
 			}
 			if (!_()) return;
 			s(o);
-			let d = await ws(u, Ss(e.journalStorage, Os(e)));
+			let d = await Ns(u, js(e.journalStorage, Ls(e)));
 			if (!_()) return;
-			let p = Ss(e.journalStorage, Os(e)), h = d.filter((e) => p.includes(e.id));
+			let p = js(e.journalStorage, Ls(e)), h = d.filter((e) => p.includes(e.id));
 			if (r({
 				rows: h,
 				authority: c
 			}), a(""), n && (l || h.some((e) => e.kind === "retry"))) throw Error("영구 삭제 또는 수명주기 작업 상태를 아직 확인하지 못했습니다.");
-			(Es(h) || p.some((e) => !h.some((t) => t.id === e))) && (f.current = setTimeout(() => void g(!0), 2e3));
+			(Fs(h) || p.some((e) => !h.some((t) => t.id === e))) && (f.current = setTimeout(() => void g(!0), 2e3));
 		} catch (e) {
 			if (h() && (r(null), a(String(e))), n) throw e;
 		}
@@ -24070,7 +24141,7 @@ function js({ controller: e, refresh: t }) {
 					children: [/* @__PURE__ */ (0, $.jsx)("p", {
 						role: "status",
 						children: e.kind === "unavailable" ? "영구 삭제 작업: 이 계정 또는 서비스에서 더 이상 조회할 수 없습니다." : "영구 삭제 작업: 조회하지 못했습니다. 자동으로 다시 확인합니다."
-					}), Ts(e) && /* @__PURE__ */ (0, $.jsx)("button", {
+					}), Ps(e) && /* @__PURE__ */ (0, $.jsx)("button", {
 						"data-purge-dismiss": !0,
 						onClick: () => void h(e),
 						children: "작업 기록 닫기"
@@ -24088,7 +24159,7 @@ function js({ controller: e, refresh: t }) {
 							typeof n?.remaining == "number" ? ` 남은 객체: ${n.remaining}.` : "",
 							n?.next_retry_at ? ` 다음 확인: ${new Date(n.next_retry_at).toLocaleString()}` : ""
 						]
-					}), Ts(e) && /* @__PURE__ */ (0, $.jsx)("button", {
+					}), Ps(e) && /* @__PURE__ */ (0, $.jsx)("button", {
 						"data-purge-dismiss": !0,
 						onClick: () => void h(e),
 						children: "작업 기록 닫기"
@@ -24100,7 +24171,7 @@ function js({ controller: e, refresh: t }) {
 }
 //#endregion
 //#region src/app/screens/lifecycle-control.tsx
-var Ms = {
+var Vs = {
 	annotation_value: "노트 내용 식별",
 	annotation_revision: "노트 이력 식별",
 	context_object: "저장한 상황 객체",
@@ -24119,28 +24190,28 @@ var Ms = {
 	incoming: "들어오는 참조",
 	incoming_edges: "확인된 참조",
 	referring_documents: "참조하는 문서"
-}, Ns = {
+}, Hs = {
 	active: "활성",
 	archived: "보관",
 	trash: "휴지통",
 	purged: "영구 삭제"
-}, Ps = {
+}, Us = {
 	purge: "승인 즉시 복원과 취소가 불가능합니다. 버전과 노트·내 검토·개인 이력 및 저장한 상황을 영구 삭제합니다. 들어오는 참조는 최소 식별자만 남깁니다. 원본 저장소와 다른 버전·초안·소스·업로드·작업·백업·읽기에서 사용하는 공유 파일은 보존됩니다.",
 	archive: "문서와 버전, 개인 기록은 보관 필터에서 계속 읽을 수 있습니다. 원본과 개인 기록은 보존되며 파일과 링크도 계속 사용할 수 있습니다. 다른 문서에서 들어오는 참조의 접근 상태는 유지됩니다.",
 	trash: "복원 전까지 문서와 버전, 노트·내 검토·다시 볼 문서·이력은 일반 화면과 검색에서 숨겨지고 파일과 링크로도 열 수 없습니다. 다른 문서에서 이 문서를 가리키는 참조는 복원 전까지 사용할 수 없음으로 표시됩니다. 원본과 개인 기록은 보존됩니다.",
 	restore: "문서와 버전, 노트·내 검토·다시 볼 문서·이력이 원래 위치에서 같은 버전과 기록으로 복원됩니다. 파일과 링크, 다른 문서에서 들어오는 참조도 이전 접근 상태로 돌아옵니다. 미해결 참조는 자동으로 연결되지 않으며 원본과 개인 기록은 그대로 유지됩니다."
-}, Fs = {
+}, Ws = {
 	purge: "영구 삭제 · 보호 중인 공유 바이트 제외",
 	archive: "보관 필터에서 읽기 · 보존",
 	trash: "복원 전까지 숨김 · 보존",
 	restore: "같은 버전·기록으로 복원"
-}, Is = {
+}, Gs = {
 	purge: "영구 삭제",
 	archive: "보관",
 	trash: "휴지통으로 이동",
 	restore: "복원"
 };
-function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
+function Ks({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 	let [i, a] = (0, l.useState)(!1), [o, s] = (0, l.useState)(null), [c, u] = (0, l.useState)(null), [f, p] = (0, l.useState)(!1), [m, h] = (0, l.useState)(""), [g, _] = (0, l.useState)("trash"), [v, y] = (0, l.useState)(!1);
 	(0, l.useEffect)(() => {
 		i && !f && document.getElementById("lifecycle-dialog-" + t)?.querySelector("button")?.focus();
@@ -24153,10 +24224,10 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 	(0, l.useEffect)(() => () => {
 		b.current = !1;
 	}, []);
-	let x = e.state.capabilities?.features.purge === !0, S = e.state.capabilities?.features.lifecycle === !0 && e.state.session?.scope.kind === "owner", C = ms(e.state.capabilities?.library_id, e.state.session?.principal_id, t), w = e.state.capabilities?.runtime_generation ?? "", T = async (t, n) => {
+	let x = e.state.capabilities?.features.purge === !0, S = e.state.capabilities?.features.lifecycle === !0 && e.state.session?.scope.kind === "owner", C = Cs(e.state.capabilities?.library_id, e.state.session?.principal_id, t), w = e.state.capabilities?.runtime_generation ?? "", T = async (t, n) => {
 		if (!navigator.locks) throw Error("수명주기 요청 저장 잠금을 사용할 수 없습니다.");
 		let r = e.journalStorage;
-		await navigator.locks.request(C, () => bs(r, C, t, n)), u(n);
+		await navigator.locks.request(C, () => ks(r, C, t, n)), u(n);
 	};
 	(0, l.useEffect)(() => {
 		try {
@@ -24209,7 +24280,7 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 			b.current && p(!1);
 		}
 	}, O = async (t, n, i) => {
-		await As(e, C, n, t, i), i(), u(null), s(null), a(!1), r(t);
+		await zs(e, C, n, t, i), i(), u(null), s(null), a(!1), r(t);
 	}, k = async (t = !1) => {
 		if (f || !o && !c || !t && o?.state !== "open") return;
 		let n = E(), r = t ? c : {
@@ -24229,7 +24300,7 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 			n(), await O(i, r, n);
 		} catch (e) {
 			try {
-				n(), h(String(e)), ys(e) && y(!0);
+				n(), h(String(e)), Os(e) && y(!0);
 			} catch {}
 		} finally {
 			b.current && p(!1);
@@ -24238,7 +24309,7 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 		let t = E();
 		p(!0), h("");
 		try {
-			let n = await _s(e.client, c);
+			let n = await Es(e.client, c);
 			t(), await O(n, c, t);
 		} catch (e) {
 			try {
@@ -24307,7 +24378,7 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 						onClick: () => a(!1),
 						children: "닫기"
 					}),
-					/* @__PURE__ */ (0, $.jsxs)("h2", { children: [o ? Is[o.operation] : Is[g], " 영향 확인"] }),
+					/* @__PURE__ */ (0, $.jsxs)("h2", { children: [o ? Gs[o.operation] : Gs[g], " 영향 확인"] }),
 					f && /* @__PURE__ */ (0, $.jsx)("p", {
 						role: "status",
 						children: "확인 중…"
@@ -24318,27 +24389,27 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 					}),
 					o && /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [
 						/* @__PURE__ */ (0, $.jsxs)("p", { children: [
-							Ns[o.from_lifecycle],
+							Hs[o.from_lifecycle],
 							" → ",
-							Ns[o.to_lifecycle],
+							Hs[o.to_lifecycle],
 							" · 만료 ",
 							new Date(o.expires_at).toLocaleString()
 						] }),
 						/* @__PURE__ */ (0, $.jsx)("p", {
 							"data-lifecycle-effects": !0,
-							children: Ps[o.operation]
+							children: Us[o.operation]
 						}),
 						o.operation === "restore" && o.to_lifecycle === "archived" && /* @__PURE__ */ (0, $.jsx)("p", { children: "복원 후에도 보관 필터에서 읽을 수 있습니다." }),
 						o.operation === "purge" ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [/* @__PURE__ */ (0, $.jsxs)("p", {
 							"data-purge-backup": !0,
-							children: [Vo(o.backup), " 새 백업 생성은 삭제의 필수 조건이 아닙니다."]
+							children: [Xo(o.backup), " 새 백업 생성은 삭제의 필수 조건이 아닙니다."]
 						}), /* @__PURE__ */ (0, $.jsx)("p", { children: "과거 인용·백업·내보내기·제공자 기록·디스크 기록에는 사본이 남을 수 있습니다. 질문·답변은 아직 제공되지 않습니다. 읽기 위치와 개인 이력도 삭제 대상입니다." })] }) : /* @__PURE__ */ (0, $.jsx)("p", { children: "읽기 위치는 계획 생성 시점 정보이며 이후 저장도 보존됩니다. 질문·답변은 아직 제공되지 않습니다." }),
-						/* @__PURE__ */ (0, $.jsx)("dl", { children: Object.entries(o.impact).map(([e, t]) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: Ms[e] ?? e }), /* @__PURE__ */ (0, $.jsx)("dd", { children: t })] }, e)) }),
+						/* @__PURE__ */ (0, $.jsx)("dl", { children: Object.entries(o.impact).map(([e, t]) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [/* @__PURE__ */ (0, $.jsx)("dt", { children: Vs[e] ?? e }), /* @__PURE__ */ (0, $.jsx)("dd", { children: t })] }, e)) }),
 						/* @__PURE__ */ (0, $.jsx)("ul", { children: o.items.map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: /* @__PURE__ */ (0, $.jsxs)("details", { children: [/* @__PURE__ */ (0, $.jsxs)("summary", { children: [
-							Ms[e.kind] ?? e.kind,
+							Vs[e.kind] ?? e.kind,
 							e.page_path ? " · " + e.page_path : "",
 							" · ",
-							e.kind === "incoming" ? `${e.resolution === "unresolved" ? "미해결 참조 · " : ""}${M}` : Fs[o.operation]
+							e.kind === "incoming" ? `${e.resolution === "unresolved" ? "미해결 참조 · " : ""}${M}` : Ws[o.operation]
 						] }), /* @__PURE__ */ (0, $.jsx)("p", {
 							className: "muted-code",
 							children: e.id
@@ -24360,7 +24431,7 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 							onClick: () => void k(),
 							children: [
 								"이 계획으로 ",
-								Is[o.operation],
+								Gs[o.operation],
 								" 확인"
 							]
 						})
@@ -24396,7 +24467,7 @@ function Ls({ controller: e, documentId: t, lifecycle: n, onChanged: r }) {
 }
 //#endregion
 //#region src/app/screens/trash.tsx
-function Rs({ controller: e }) {
+function qs({ controller: e }) {
 	let { navigate: t } = re(), [n, r] = (0, l.useState)([]), [i, a] = (0, l.useState)(null), [o, s] = (0, l.useState)(!1), [c, u] = (0, l.useState)(""), [d, f] = (0, l.useState)(0), p = (0, l.useRef)(0), h = (0, l.useRef)(!0);
 	(0, l.useEffect)(() => (h.current = !0, () => {
 		h.current = !1, p.current++;
@@ -24439,7 +24510,7 @@ function Rs({ controller: e }) {
 		}
 	}, () => o), g ? /* @__PURE__ */ (0, $.jsxs)("section", { children: [
 		/* @__PURE__ */ (0, $.jsx)("h1", { children: "휴지통" }),
-		/* @__PURE__ */ (0, $.jsx)(js, {
+		/* @__PURE__ */ (0, $.jsx)(Bs, {
 			controller: e,
 			refresh: d
 		}),
@@ -24463,14 +24534,14 @@ function Rs({ controller: e }) {
 				"삭제: ",
 				n.trashed_at ? new Date(n.trashed_at).toLocaleString() : "기록 없음",
 				" · 복원 위치: ",
-				n.previous_lifecycle ? Ns[n.previous_lifecycle] : "확인 필요"
+				n.previous_lifecycle ? Hs[n.previous_lifecycle] : "확인 필요"
 			] }),
 			/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 				"영구 삭제 가능 시점: ",
 				n.purge_eligible_at ? new Date(n.purge_eligible_at).toLocaleString() : "보관 기간 제한 없음",
 				". 표시한 시점과 무관하게 수동 영구 삭제는 영향 확인 후 선택할 수 있습니다."
 			] }),
-			/* @__PURE__ */ (0, $.jsx)(Ls, {
+			/* @__PURE__ */ (0, $.jsx)(Ks, {
 				controller: e,
 				documentId: n.document_id,
 				lifecycle: "trash",
@@ -24488,16 +24559,16 @@ function Rs({ controller: e }) {
 }
 //#endregion
 //#region src/app/screens/review-summary.ts
-function zs(e, t) {
+function Js(e, t) {
 	return t === "reviewing" ? e.continue_review_version_id ?? null : e.updated_since_review === !0 ? e.latest_version_id : null;
 }
-function Bs(e, t) {
+function Ys(e, t) {
 	let n = e[t];
 	return n?.version_id === t ? n : null;
 }
 //#endregion
 //#region src/app/screens/review-operations.ts
-var Vs = (e) => ({
+var Xs = (e) => ({
 	action: e,
 	state: {
 		start: "reviewing",
@@ -24505,12 +24576,12 @@ var Vs = (e) => ({
 		reopen: "reviewing",
 		clear: "unreviewed"
 	}[e]
-}), Hs = (e) => ({
+}), Zs = (e) => ({
 	unreviewed: "미검토",
 	reviewing: "검토 중",
 	reviewed: "검토 완료"
 })[e.value.state];
-function Us(e, t) {
+function Qs(e, t) {
 	let n = "haeryong.review.v1:" + t, r = () => {
 		let t = e.getItem(n);
 		if (t === null) return null;
@@ -24520,7 +24591,7 @@ function Us(e, t) {
 			"complete",
 			"reopen",
 			"clear"
-		].includes(r.body.action) || r.body.state !== Vs(r.body.action).state) throw Error("Review 요청 기록을 확인할 수 없습니다.");
+		].includes(r.body.action) || r.body.state !== Xs(r.body.action).state) throw Error("Review 요청 기록을 확인할 수 없습니다.");
 		return r;
 	};
 	return {
@@ -24534,7 +24605,7 @@ function Us(e, t) {
 		}
 	};
 }
-var Ws = class {
+var $s = class {
 	client;
 	version;
 	generation;
@@ -24552,7 +24623,7 @@ var Ws = class {
 			generation: this.generation,
 			version: this.version,
 			key: crypto.randomUUID(),
-			body: Vs(e),
+			body: Xs(e),
 			condition: t.exists ? { ifMatch: t.etag } : { create: !0 }
 		};
 		this.busy = !0;
@@ -24632,7 +24703,7 @@ var Ws = class {
 			generation: this.generation,
 			version: this.version,
 			key: crypto.randomUUID(),
-			body: Vs(i),
+			body: Xs(i),
 			condition: e.exists ? { ifMatch: e.etag } : { create: !0 }
 		};
 		this.busy = !0;
@@ -24680,12 +24751,12 @@ var Ws = class {
 };
 //#endregion
 //#region src/app/screens/pipeline.ts
-function Gs(e) {
+function ec(e) {
 	return new Promise((t) => setTimeout(t, e));
 }
-var Ks = "브라우저 복구 기록에 접근할 수 없어 이 흐름을 계속할 수 없습니다. 브라우저 저장소를 허용한 뒤 다시 시도하거나 호스트의 CLI를 사용하세요. 보관된 업로드는 저장소 화면에서 확인할 수 있습니다.";
-async function qs(e, t, n, r, i) {
-	let a = i.waitMs ?? Gs, o = n;
+var tc = "브라우저 복구 기록에 접근할 수 없어 이 흐름을 계속할 수 없습니다. 브라우저 저장소를 허용한 뒤 다시 시도하거나 호스트의 CLI를 사용하세요. 보관된 업로드는 저장소 화면에서 확인할 수 있습니다.";
+async function nc(e, t, n, r, i) {
+	let a = i.waitMs ?? ec, o = n;
 	if (i.guard?.(), o.phase === "prepared" && o.uploadId === null && (o = await t.attachUpload(o, { guard: i.guard })), o.uploadId && (o.phase === "prepared" || o.phase === "transferring" || o.phase === "transfer-cancelled")) {
 		let n = await e.uploadDetail(o.uploadId);
 		if (i.guard?.(), n.state === "sealed" || n.state === "sealing") o.phase = n.state, t.journal.save(o);
@@ -24727,10 +24798,10 @@ async function qs(e, t, n, r, i) {
 }
 //#endregion
 //#region src/app/screens/import-control.tsx
-function Js(e) {
+function rc(e) {
 	return e === null ? "크기 집계 중" : e < 1024 ? `${e} B` : e < 1048576 ? `${(e / 1024).toFixed(1)} KiB` : `${(e / 1048576).toFixed(1)} MiB`;
 }
-function Ys(e) {
+function ic(e) {
 	switch (e) {
 		case "configure": return "준비";
 		case "transferring": return "전송 중";
@@ -24744,7 +24815,7 @@ function Ys(e) {
 		case "error": return "오류";
 	}
 }
-function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinished: i, onClose: a }) {
+function ac({ controller: e, projects: t, documents: n, preselected: r, onFinished: i, onClose: a }) {
 	let o = e.client, s = typeof o.chooseImportSource == "function" ? o : null, [c, u] = (0, l.useState)({ kind: "configure" }), [f, p] = (0, l.useState)(null), [m, h] = (0, l.useState)(null), [_, v] = (0, l.useState)(r ? "existing" : "new"), [y, b] = (0, l.useState)(r ? r.projectId : t[0]?.project_id ?? ""), [x, S] = (0, l.useState)(r?.documentId ?? ""), [C, w] = (0, l.useState)(""), T = e.state.capabilities?.features.document_purpose === !0, [E, D] = (0, l.useState)(r ? { kind: "resolving" } : { kind: "unselected" }), [O, k] = (0, l.useState)(null), [A, j] = (0, l.useState)(null), [M, N] = (0, l.useState)(""), [P, F] = (0, l.useState)(n), [I, L] = (0, l.useState)(null), [R, z] = (0, l.useState)(null), B = (0, l.useRef)(!1), V = (0, l.useRef)(null), H = (0, l.useRef)(null), ee = (0, l.useRef)(!1), te = (0, l.useRef)(0);
 	(0, l.useEffect)(() => (B.current = !1, () => {
 		B.current = !0;
@@ -24788,7 +24859,7 @@ function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinish
 			z(null), u({
 				kind: "error",
 				journal: null,
-				message: Ks
+				message: tc
 			});
 		}
 	}, [
@@ -24857,7 +24928,7 @@ function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinish
 		let n = ++le.current;
 		se(!0);
 		try {
-			let t = await Ci(s, e);
+			let t = await Mi(s, e);
 			if (!ce.current || n !== le.current) {
 				if (!("canceled" in t)) try {
 					await s.releaseSource(t.handle);
@@ -24880,11 +24951,11 @@ function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinish
 		}
 	}, [s, K]), me = (0, l.useCallback)(() => {
 		let e = G.current;
-		if (e && s) return () => wi(s, e);
+		if (e && s) return () => Ni(s, e);
 	}, [s]), he = (0, l.useCallback)(async (t, n, r) => {
 		let a = V.current;
 		if (!a) return;
-		let s = await qs(o, a, t, n, {
+		let s = await nc(o, a, t, n, {
 			guard: r ?? (() => e.requireVerifiedDispatch()),
 			onProgress: p,
 			shouldContinue: () => !B.current,
@@ -24911,7 +24982,7 @@ function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinish
 			u({
 				kind: "error",
 				journal: t,
-				message: Ks
+				message: tc
 			});
 			return;
 		}
@@ -25399,8 +25470,8 @@ function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinish
 					"data-testid": "import-stage",
 					children: [
 						"단계: ",
-						Ys(c.kind),
-						f ? ` — 확인된 바이트 ${Js(f.ackedBytes)}${f.knownTotalBytes === null ? "" : ` / ${Js(f.knownTotalBytes)}`}, 항목 ${f.entriesDone}/${f.entriesTotal ?? "?"}` : ""
+						ic(c.kind),
+						f ? ` — 확인된 바이트 ${rc(f.ackedBytes)}${f.knownTotalBytes === null ? "" : ` / ${rc(f.knownTotalBytes)}`}, 항목 ${f.entriesDone}/${f.entriesTotal ?? "?"}` : ""
 					]
 				}),
 				f?.note ? /* @__PURE__ */ (0, $.jsx)("p", {
@@ -25544,11 +25615,11 @@ function Xs({ controller: e, projects: t, documents: n, preselected: r, onFinish
 }
 //#endregion
 //#region src/app/screens/download-panel.tsx
-function Zs(e) {
+function oc(e) {
 	return e < 1024 ? `${e} B` : e < 1048576 ? `${(e / 1024).toFixed(1)} KiB` : `${(e / 1048576).toFixed(1)} MiB`;
 }
-function Qs({ controller: e, versionId: t, filePath: n }) {
-	let r = e.client, i = di(), a = typeof r.chooseDownloadDestination == "function" ? r : null, o = n?.split("/").at(-1) ?? mi(t), [s, c] = (0, l.useState)({ kind: "idle" }), [u, d] = (0, l.useState)(o), [f, p] = (0, l.useState)(!1), [m, h] = (0, l.useState)(null), [g, _] = (0, l.useState)(!1), v = (0, l.useRef)(!1), y = (0, l.useRef)(null), b = (0, l.useRef)(!1), x = (0, l.useRef)(!0), S = (0, l.useRef)(0), C = (0, l.useRef)(null), w = (0, l.useRef)(null), T = () => {
+function sc({ controller: e, versionId: t, filePath: n }) {
+	let r = e.client, i = bi(), a = typeof r.chooseDownloadDestination == "function" ? r : null, o = n?.split("/").at(-1) ?? Ci(t), [s, c] = (0, l.useState)({ kind: "idle" }), [u, d] = (0, l.useState)(o), [f, p] = (0, l.useState)(!1), [m, h] = (0, l.useState)(null), [g, _] = (0, l.useState)(!1), v = (0, l.useRef)(!1), y = (0, l.useRef)(null), b = (0, l.useRef)(!1), x = (0, l.useRef)(!0), S = (0, l.useRef)(0), C = (0, l.useRef)(null), w = (0, l.useRef)(null), T = () => {
 		if (w.current !== null) return null;
 		let e = Symbol("download-flight");
 		return w.current = e, e;
@@ -25587,7 +25658,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 				bytes: 0
 			});
 			try {
-				let s = await ui(n === void 0 ? r : { packageStream: (e) => (r.fileStream ? r.fileStream(e, n) : Promise.reject(/* @__PURE__ */ Error("현재 연결은 첨부 파일 스트리밍을 지원하지 않습니다."))).then((e) => {
+				let s = await yi(n === void 0 ? r : { packageStream: (e) => (r.fileStream ? r.fileStream(e, n) : Promise.reject(/* @__PURE__ */ Error("현재 연결은 첨부 파일 스트리밍을 지원하지 않습니다."))).then((e) => {
 					if (a && !e.validator) {
 						e.cancel();
 						let t = /* @__PURE__ */ Error("이 파일의 검증 정보(Repr-Digest)가 없어 검증된 저장을 진행할 수 없습니다.");
@@ -25614,7 +25685,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 				});
 			} catch (e) {
 				if (b.current || !x.current) return;
-				if (e instanceof ci) {
+				if (e instanceof _i) {
 					let t = e.cause?.code;
 					if (t === "NATIVE_CLOSE_UNCERTAIN") {
 						c({
@@ -25705,7 +25776,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 				handle: i.handle,
 				authority: r
 			};
-			let s = Di(a, i);
+			let s = Ii(a, i);
 			if (i.exists) {
 				c({
 					kind: "conflict",
@@ -25742,7 +25813,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 					accept: { "application/zip": [".zip"] }
 				}] } : {}
 			});
-			await N(fi(r));
+			await N(xi(r));
 		} catch (e) {
 			if (e instanceof DOMException && e.name === "AbortError") {
 				c({ kind: "acquire" });
@@ -25781,7 +25852,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 			e.requireVerifiedDispatch(y.current);
 			let n = await t.queryPermission?.({ mode: "readwrite" }) ?? "granted";
 			if (n === "prompt" && (n = await t.requestPermission?.({ mode: "readwrite" }) ?? "denied"), h(n), n !== "granted") return;
-			let r = u || o, i = pi(s.directory, r);
+			let r = u || o, i = Si(s.directory, r);
 			if (await i.exists()) {
 				c({
 					kind: "conflict",
@@ -25977,7 +26048,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 				className: "status",
 				role: "status",
 				"data-testid": "download-progress",
-				children: ["스트리밍 중… 수신 ", Zs(s.bytes)]
+				children: ["스트리밍 중… 수신 ", oc(s.bytes)]
 			}), /* @__PURE__ */ (0, $.jsx)("div", {
 				className: "form-row",
 				children: /* @__PURE__ */ (0, $.jsx)("button", {
@@ -25994,7 +26065,7 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 				"data-testid": "download-done",
 				children: [
 					"완료: ",
-					Zs(s.bytes),
+					oc(s.bytes),
 					"를 지정한 대상에 기록했습니다.",
 					s.warning ? ` ${s.warning}` : ""
 				]
@@ -26039,19 +26110,19 @@ function Qs({ controller: e, versionId: t, filePath: n }) {
 }
 //#endregion
 //#region src/app/screens/reader-navigation.ts
-function $s(e) {
+function cc(e) {
 	let t = R(e);
 	return t === null ? null : { regionId: t };
 }
-function ec(e) {
+function lc(e) {
 	return {
 		page: e.searchParams.get("page"),
 		pageQuery: e.searchParams.get("page_query") ?? "",
 		pageFragment: e.searchParams.get("page_fragment") ?? "",
-		regionIntent: $s(e.hash)
+		regionIntent: cc(e.hash)
 	};
 }
-async function tc(e, t, n, r, i) {
+async function uc(e, t, n, r, i) {
 	if (n === null) {
 		let n = await r();
 		if (i(), n !== null) try {
@@ -26064,13 +26135,13 @@ async function tc(e, t, n, r, i) {
 	let a = await e.renderBootstrap(t, n ?? void 0);
 	return i(), a;
 }
-function nc(e, t) {
+function dc(e, t) {
 	return e.versionId === t.versionId && e.context === t.context && e.reload === t.reload;
 }
-function rc(e, t) {
+function fc(e, t) {
 	return t !== null && Object.keys(e).every((n) => e[n] === t[n]);
 }
-var ic = class {
+var pc = class {
 	#e = null;
 	#t = null;
 	bind(e, t) {
@@ -26090,10 +26161,10 @@ var ic = class {
 		return r !== this.#t && (this.#t = r, t(n.regionId), !0);
 	}
 };
-function ac(e, t, n) {
-	return e.regionId === n && rc(uc(e), t);
+function mc(e, t, n) {
+	return e.regionId === n && fc(yc(e), t);
 }
-function oc(e, t, n = H) {
+function hc(e, t, n = H) {
 	if (!e || typeof e != "object") return null;
 	let r = e;
 	return r.owner === t && typeof r.url == "string" && n.isReader(r.url) && typeof r.context == "string" && r.context !== "" && r.position && Number.isFinite(r.position.scroll_x) && Number.isFinite(r.position.scroll_y) ? {
@@ -26106,9 +26177,9 @@ function oc(e, t, n = H) {
 		}
 	} : null;
 }
-function sc(e, t, n, r = H) {
+function gc(e, t, n, r = H) {
 	if (e = r.href(e), !r.isReader(e)) throw Error("참조가 올바른 Reader 경로를 제공하지 않았습니다.");
-	let i = oc({
+	let i = hc({
 		owner: t,
 		url: location.pathname + location.search + location.hash,
 		context: history.state?.haeryongReaderContext,
@@ -26123,14 +26194,14 @@ function sc(e, t, n, r = H) {
 		haeryongReferenceReturn: i
 	});
 }
-function cc(e, t = H) {
-	let n = oc(history.state?.haeryongReferenceReturn, e, t);
+function _c(e, t = H) {
+	let n = hc(history.state?.haeryongReferenceReturn, e, t);
 	return n ? (t.push(n.url, {
 		haeryongReaderContext: n.context,
 		haeryongReaderPosition: n
 	}), !0) : !1;
 }
-var lc = class {
+var vc = class {
 	#e = null;
 	bind(e) {
 		e !== this.#e && this.#n++, this.#e = e;
@@ -26147,7 +26218,7 @@ var lc = class {
 	async request(e) {
 		if (!this.#t) return;
 		let t = ++this.#n, n = () => {
-			if (this.options.guard(), e.guard(), !this.#t || t !== this.#n || !rc(uc(e), this.options.current())) throw Error("이전 참조 요청입니다.");
+			if (this.options.guard(), e.guard(), !this.#t || t !== this.#n || !fc(yc(e), this.options.current())) throw Error("이전 참조 요청입니다.");
 		};
 		try {
 			n();
@@ -26187,7 +26258,7 @@ var lc = class {
 		}
 	}
 };
-function uc(e) {
+function yc(e) {
 	let { versionId: t, pagePath: n, context: r, reload: i, renderGeneration: a } = e;
 	return {
 		versionId: t,
@@ -26199,7 +26270,7 @@ function uc(e) {
 }
 //#endregion
 //#region src/app/screens/deep-links.ts
-function dc(e, t, n) {
+function bc(e, t, n) {
 	let r = e.configuration.network, i = r?.remote_enabled === !0, a = i ? r.external_base_url : t;
 	if (!a) throw Error("승인된 연결 주소를 확인할 수 없습니다.");
 	let o = new URL(a);
@@ -26210,8 +26281,8 @@ function dc(e, t, n) {
 		localOnly: !i
 	};
 }
-function fc(e, t, n, r, i = location.pathname + location.search + location.hash, a = H) {
-	let o = oc({
+function xc(e, t, n, r, i = location.pathname + location.search + location.hash, a = H) {
+	let o = hc({
 		owner: n,
 		url: i,
 		context: history.state?.haeryongReaderContext,
@@ -26231,16 +26302,16 @@ function fc(e, t, n, r, i = location.pathname + location.search + location.hash,
 		}
 	});
 }
-function pc(e, t = H) {
-	let n = history.state?.haeryongVersionsReturn, r = oc(n?.source, e, t);
+function Sc(e, t = H) {
+	let n = history.state?.haeryongVersionsReturn, r = hc(n?.source, e, t);
 	return r ? (t.push(r.url, {
 		haeryongReaderContext: r.context,
 		haeryongReaderPosition: r,
-		haeryongReferenceReturn: oc(n.referenceReturn, e, t),
+		haeryongReferenceReturn: hc(n.referenceReturn, e, t),
 		haeryongVersionsFocus: !0
 	}), !0) : !1;
 }
-function mc() {
+function Cc() {
 	if (!history.state?.haeryongVersionsFocus) return;
 	let e = document.getElementById("reader-versions");
 	e && (e.focus(), history.replaceState({
@@ -26250,18 +26321,18 @@ function mc() {
 }
 //#endregion
 //#region src/app/screens/versions-data.ts
-function hc(e, t) {
+function wc(e, t) {
 	let n = new TextEncoder(), r = n.encode(e), i = n.encode(t);
 	for (let e = 0; e < Math.min(r.length, i.length); e++) if (r[e] !== i[e]) return r[e] - i[e];
 	return r.length - i.length;
 }
-var gc = () => ({
+var Tc = () => ({
 	items: [],
 	index: 0,
 	cursor: void 0,
 	loaded: !1
-}), _c = (e) => e.loaded && e.cursor === void 0 && e.index === e.items.length, vc = (e) => !_c(e) && e.index === e.items.length, yc = class {
-	sides = [gc(), gc()];
+}), Ec = (e) => e.loaded && e.cursor === void 0 && e.index === e.items.length, Dc = (e) => !Ec(e) && e.index === e.items.length, Oc = class {
+	sides = [Tc(), Tc()];
 	#e = !0;
 	#t = !1;
 	load;
@@ -26272,7 +26343,7 @@ var gc = () => ({
 		this.#e = !1;
 	}
 	get complete() {
-		return this.sides.every(_c);
+		return this.sides.every(Ec);
 	}
 	async next() {
 		if (!this.#e || this.#t) return [];
@@ -26280,14 +26351,14 @@ var gc = () => ({
 		let e = [];
 		try {
 			let t = await Promise.allSettled(this.sides.map(async (e, t) => {
-				if (!vc(e)) return;
+				if (!Dc(e)) return;
 				let n = await this.load(t, e.cursor);
 				this.#e && (e.items = n.items, e.index = 0, e.cursor = n.next_cursor ?? void 0, e.loaded = !0);
 			}));
 			if (!this.#e) return [];
 			for (let e of t) if (e.status === "rejected") throw e.reason;
-			for (; e.length < 50 && !this.complete && !this.sides.some(vc);) {
-				let t = this.sides[0], n = this.sides[1], r = t.items[t.index] ?? null, i = n.items[n.index] ?? null, a = r === null ? 1 : i === null ? -1 : hc(r.path, i.path);
+			for (; e.length < 50 && !this.complete && !this.sides.some(Dc);) {
+				let t = this.sides[0], n = this.sides[1], r = t.items[t.index] ?? null, i = n.items[n.index] ?? null, a = r === null ? 1 : i === null ? -1 : wc(r.path, i.path);
 				if (a < 0) e.push({
 					path: r.path,
 					change: "removed",
@@ -26315,7 +26386,7 @@ var gc = () => ({
 			this.#t = !1;
 		}
 	}
-}, bc = class {
+}, kc = class {
 	#e = !0;
 	#t = /* @__PURE__ */ new Set();
 	get live() {
@@ -26359,17 +26430,17 @@ var gc = () => ({
 		this.#t.clear();
 	}
 };
-async function xc(e, t, n) {
+async function Ac(e, t, n) {
 	try {
 		let r = await e.versionSuppliedMetadata(t.version_id);
 		n.own(r.stream);
-		let i = await qi(r.stream.body, () => !n.live), a = await Yi(i, {
+		let i = await na(r.stream.body, () => !n.live), a = await ia(i, {
 			etag: r.etag,
 			expectedSha256: t.supplied_metadata_sha256
 		});
 		if (!n.live) throw Error("이전 비교입니다.");
 		if (!a.ok) throw Error("메타데이터 무결성 확인 실패");
-		let o = JSON.parse(new TextDecoder().decode(i)), s = Gi(o);
+		let o = JSON.parse(new TextDecoder().decode(i)), s = ea(o);
 		if (!s) throw Error("메타데이터 형식 오류");
 		return {
 			state: {
@@ -26380,7 +26451,7 @@ async function xc(e, t, n) {
 		};
 	} catch (e) {
 		return {
-			state: Vi(e) ? { kind: "absent" } : {
+			state: Xi(e) ? { kind: "absent" } : {
 				kind: "error",
 				problem: e instanceof Error ? e.message : String(e)
 			},
@@ -26388,7 +26459,7 @@ async function xc(e, t, n) {
 		};
 	}
 }
-function Sc(e, t, n, r, i = null) {
+function jc(e, t, n, r, i = null) {
 	if (!r) return null;
 	let a = n ?? r, o = e.find((e) => e.version_id === a);
 	if (!o) throw Error("대상 버전을 사용할 수 없습니다.");
@@ -26396,9 +26467,9 @@ function Sc(e, t, n, r, i = null) {
 	if (!e.some((e) => e.version_id === c)) throw Error("비교 버전을 사용할 수 없습니다.");
 	return [c, a];
 }
-function Cc(e, t) {
-	let n = (e) => Array.isArray(e) ? e.map(n) : e && typeof e == "object" ? Object.fromEntries(Object.entries(e).sort(([e], [t]) => hc(e, t)).map(([e, t]) => [e, n(t)])) : e;
-	return [.../* @__PURE__ */ new Set([...Object.keys(e), ...Object.keys(t)])].sort(hc).flatMap((r) => {
+function Mc(e, t) {
+	let n = (e) => Array.isArray(e) ? e.map(n) : e && typeof e == "object" ? Object.fromEntries(Object.entries(e).sort(([e], [t]) => wc(e, t)).map(([e, t]) => [e, n(t)])) : e;
+	return [.../* @__PURE__ */ new Set([...Object.keys(e), ...Object.keys(t)])].sort(wc).flatMap((r) => {
 		let i = JSON.stringify(n(e[r])) ?? "없음", a = JSON.stringify(n(t[r])) ?? "없음";
 		return i === a ? [] : [{
 			field: r,
@@ -26409,15 +26480,15 @@ function Cc(e, t) {
 }
 //#endregion
 //#region src/app/screens/versions.tsx
-var wc = (e) => e instanceof Error ? e.message : String(e);
-function Tc({ controller: e, documentId: t }) {
+var Nc = (e) => e instanceof Error ? e.message : String(e);
+function Pc({ controller: e, documentId: t }) {
 	let n = re(), { href: r, navigate: i } = n, [a, o] = (0, l.useState)({}), s = e.state.capabilities?.features.review === !0, [c, u] = (0, l.useState)(null), [d, f] = (0, l.useState)([]), [p, h] = (0, l.useState)(!1), [g, _] = (0, l.useState)(null), [v, y] = (0, l.useState)(0), [b, x] = (0, l.useState)(!1), [S, C] = (0, l.useState)(null), [w, T] = (0, l.useState)(null), [E, D] = (0, l.useState)("관측 기록 확인 중…"), O = e.client, k = (0, l.useRef)(0), A = (0, l.useRef)(0), j = (0, l.useRef)(0);
 	(0, l.useEffect)(() => (k.current++, () => {
 		k.current++;
 	}), []);
 	let M = (e, i) => {
 		u(e), f([...i]);
-		let a = new URLSearchParams(location.search), o = Sc(i, a.get("from_version"), a.get("to_version"), e.latest_version_id, s ? e.last_reviewed_version_id ?? null : null);
+		let a = new URLSearchParams(location.search), o = jc(i, a.get("from_version"), a.get("to_version"), e.latest_version_id, s ? e.last_reviewed_version_id ?? null : null);
 		o && (!a.has("from_version") || !a.has("to_version")) && (a.set("from_version", o[0]), a.set("to_version", o[1]), n.replace(r(`/documents/${t}/versions?${a}`), history.state)), T((e) => e ?? o), h(!0);
 	};
 	ie(e, !0, async (n) => {
@@ -26460,13 +26531,13 @@ function Tc({ controller: e, documentId: t }) {
 					return;
 				}
 				let t = e.source;
-				D(Wa(t));
+				D($a(t));
 			} catch (e) {
 				if (a === k.current && c === A.current && l === j.current && D("관측 기록을 사용할 수 없습니다."), n?.resync) throw e;
 			}
 			_(null);
 		} catch (t) {
-			if (a === k.current && c === A.current && e.isCurrentReadAuthority(r, i) && _(wc(t)), n?.resync) throw t;
+			if (a === k.current && c === A.current && e.isCurrentReadAuthority(r, i) && _(Nc(t)), n?.resync) throw t;
 		}
 	});
 	let N = (t) => {
@@ -26474,7 +26545,7 @@ function Tc({ controller: e, documentId: t }) {
 			if (e.requireVerifiedDispatch(n), !o()) throw Error("버전 화면이 변경되었습니다.");
 		};
 		C(null), Promise.resolve().then(() => (s(), t(s))).catch((e) => {
-			o() && C(wc(e));
+			o() && C(Nc(e));
 		});
 	}, P = JSON.stringify([
 		e.state.capabilities?.library_id,
@@ -26504,7 +26575,7 @@ function Tc({ controller: e, documentId: t }) {
 				}));
 			}
 		})().catch((e) => {
-			r() && _(wc(e));
+			r() && _(Nc(e));
 		}), () => {
 			e = !1;
 		};
@@ -26517,7 +26588,7 @@ function Tc({ controller: e, documentId: t }) {
 		let e = !0, t = ++j.current;
 		return O.serviceStatus().then((n) => {
 			let r = n.source;
-			e && t === j.current && D(Wa(r));
+			e && t === j.current && D($a(r));
 		}).catch(() => {
 			e && t === j.current && D("관측 기록을 사용할 수 없습니다.");
 		}), () => {
@@ -26544,10 +26615,10 @@ function Tc({ controller: e, documentId: t }) {
 			/* @__PURE__ */ (0, $.jsxs)("div", {
 				className: "form-row",
 				children: [
-					oc(history.state?.haeryongVersionsReturn?.source, P, n) && /* @__PURE__ */ (0, $.jsx)("button", {
+					hc(history.state?.haeryongVersionsReturn?.source, P, n) && /* @__PURE__ */ (0, $.jsx)("button", {
 						id: "versions-return",
 						onClick: () => N(() => {
-							pc(P, n);
+							Sc(P, n);
 						}),
 						children: "읽던 페이지로 돌아가기"
 					}),
@@ -26615,8 +26686,8 @@ function Tc({ controller: e, documentId: t }) {
 					"data-review-version": e.version_id,
 					children: [
 						" · 내 검토: ",
-						Bs(a, e.version_id) ? Hs(Bs(a, e.version_id)) : "확인 중",
-						Bs(a, e.version_id)?.value.reviewed_at ? ` · ${Bs(a, e.version_id).value.reviewed_at}` : ""
+						Ys(a, e.version_id) ? Zs(Ys(a, e.version_id)) : "확인 중",
+						Ys(a, e.version_id)?.value.reviewed_at ? ` · ${Ys(a, e.version_id).value.reviewed_at}` : ""
 					]
 				}) : null,
 				e.version_id === c?.latest_version_id ? " · 최신 버전" : ""
@@ -26645,13 +26716,13 @@ function Tc({ controller: e, documentId: t }) {
 						}, e.version_id))
 					})]
 				}, e))
-			}), /* @__PURE__ */ (0, $.jsx)(Dc, {
+			}), /* @__PURE__ */ (0, $.jsx)(Ic, {
 				controller: e,
 				documentId: t,
 				before: d.find((e) => e.version_id === w[0]),
 				after: d.find((e) => e.version_id === w[1])
 			}, JSON.stringify(w))] }),
-			b && c && /* @__PURE__ */ (0, $.jsx)(Xs, {
+			b && c && /* @__PURE__ */ (0, $.jsx)(ac, {
 				controller: e,
 				projects: [],
 				documents: [c],
@@ -26667,20 +26738,20 @@ function Tc({ controller: e, documentId: t }) {
 		]
 	});
 }
-function Ec(e, t) {
+function Fc(e, t) {
 	let [n, r] = (0, l.useState)({
 		state: { kind: "loading" },
 		raw: null
 	});
 	return (0, l.useEffect)(() => {
-		let n = new bc();
-		return xc(e.client, t, n).then((e) => {
+		let n = new kc();
+		return Ac(e.client, t, n).then((e) => {
 			n.live && r(e);
 		}), () => n.dispose();
 	}, [e, t]), n;
 }
-function Dc({ controller: e, documentId: t, before: n, after: r }) {
-	let { href: i } = re(), a = (0, l.useRef)(null), [o, s] = (0, l.useState)([]), [c, u] = (0, l.useState)(0), [d, f] = (0, l.useState)(!1), [p, m] = (0, l.useState)(!1), [h, g] = (0, l.useState)(null), [_, v] = (0, l.useState)(null), [y, b] = (0, l.useState)([null, null]), [x, S] = (0, l.useState)(""), [C, w] = (0, l.useState)(""), [T, E] = (0, l.useState)(0), D = Ec(e, n), O = Ec(e, r), k = async () => {
+function Ic({ controller: e, documentId: t, before: n, after: r }) {
+	let { href: i } = re(), a = (0, l.useRef)(null), [o, s] = (0, l.useState)([]), [c, u] = (0, l.useState)(0), [d, f] = (0, l.useState)(!1), [p, m] = (0, l.useState)(!1), [h, g] = (0, l.useState)(null), [_, v] = (0, l.useState)(null), [y, b] = (0, l.useState)([null, null]), [x, S] = (0, l.useState)(""), [C, w] = (0, l.useState)(""), [T, E] = (0, l.useState)(0), D = Fc(e, n), O = Fc(e, r), k = async () => {
 		let e = a.current;
 		if (e) {
 			f(!0), g(null);
@@ -26689,14 +26760,14 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 				if (a.current !== e) return;
 				s(t), u((e) => e + t.length), m(e.complete);
 			} catch (t) {
-				a.current === e && g(wc(t));
+				a.current === e && g(Nc(t));
 			} finally {
 				a.current === e && f(!1);
 			}
 		}
 	};
 	(0, l.useEffect)(() => {
-		let t = new yc((t, i) => e.client.versionFiles(t === 0 ? n.version_id : r.version_id, i));
+		let t = new Oc((t, i) => e.client.versionFiles(t === 0 ? n.version_id : r.version_id, i));
 		return a.current = t, k(), () => {
 			t.dispose(), a.current === t && (a.current = null);
 		};
@@ -26709,7 +26780,7 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 		title: e.title_snapshot,
 		default_page: e.default_page,
 		source_basis: e.source_basis
-	}), j = (e) => Object.fromEntries((e.state.kind === "ready" ? e.state.metadata.regions : []).map((e) => [JSON.stringify([e.page_path, e.id]), e])), M = [D, O].every((e) => e.state.kind === "ready" || e.state.kind === "absent"), N = M ? Cc({
+	}), j = (e) => Object.fromEntries((e.state.kind === "ready" ? e.state.metadata.regions : []).map((e) => [JSON.stringify([e.page_path, e.id]), e])), M = [D, O].every((e) => e.state.kind === "ready" || e.state.kind === "absent"), N = M ? Mc({
 		...A(n),
 		...D.raw ?? {},
 		regions: j(D)
@@ -26717,7 +26788,7 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 		...A(r),
 		...O.raw ?? {},
 		regions: j(O)
-	}) : Cc(A(n), A(r));
+	}) : Mc(A(n), A(r));
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		"aria-label": "정확한 버전 비교",
 		children: [
@@ -26787,7 +26858,7 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 			}),
 			/* @__PURE__ */ (0, $.jsx)("div", {
 				className: "versions-texts",
-				children: y.map((t, n) => t && /* @__PURE__ */ (0, $.jsx)(Oc, {
+				children: y.map((t, n) => t && /* @__PURE__ */ (0, $.jsx)(Lc, {
 					controller: e,
 					version: t.version,
 					entry: t.entry
@@ -26798,7 +26869,7 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 					t.generation
 				])))
 			}),
-			_ && /* @__PURE__ */ (0, $.jsx)(Qs, {
+			_ && /* @__PURE__ */ (0, $.jsx)(sc, {
 				controller: e,
 				versionId: _.version,
 				filePath: _.path
@@ -26844,7 +26915,7 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 					onClick: () => E((e) => e + 1),
 					children: "선택한 대상 평가 새로고침"
 				}),
-				/* @__PURE__ */ (0, $.jsx)(to, {
+				/* @__PURE__ */ (0, $.jsx)(uo, {
 					controller: e,
 					version: r,
 					versionId: r.version_id,
@@ -26861,16 +26932,16 @@ function Dc({ controller: e, documentId: t, before: n, after: r }) {
 		]
 	});
 }
-function Oc({ controller: e, version: t, entry: n }) {
+function Lc({ controller: e, version: t, entry: n }) {
 	let [r, i] = (0, l.useState)(""), [a, o] = (0, l.useState)(!1), [s, c] = (0, l.useState)(null), [u, d] = (0, l.useState)(0), [f, p] = (0, l.useState)(!1), m = (0, l.useRef)(null);
 	return (0, l.useEffect)(() => {
-		let r = new bc();
+		let r = new kc();
 		return r.text(e.client, t, n, (e, t) => {
 			(!t || e) && i(e), t || d((e) => e + 1), o(t);
 		}, () => new Promise((e) => {
 			m.current = e, p(!0);
 		})).catch((e) => {
-			r.live && (i(""), c(wc(e)));
+			r.live && (i(""), c(Nc(e)));
 		}), () => {
 			m.current?.(), r.dispose();
 		};
@@ -26911,12 +26982,12 @@ function Oc({ controller: e, version: t, entry: n }) {
 }
 //#endregion
 //#region src/app/screens/home.tsx
-var kc = {
+var Rc = {
 	unreviewed: "미검토",
 	reviewing: "검토 중",
 	reviewed: "검토 완료"
 };
-function Ac({ controller: e, kind: t, title: n }) {
+function zc({ controller: e, kind: t, title: n }) {
 	let { href: r } = re(), [i, a] = (0, l.useState)([]), [o, s] = (0, l.useState)(null), [c, u] = (0, l.useState)(!1), [d, f] = (0, l.useState)(""), [p, h] = (0, l.useState)(0), [g, _] = (0, l.useState)(0), v = (0, l.useRef)(0), y = (0, l.useRef)(!1), b = e.state.capabilities?.features[t === "revisit" ? "revisit" : "review"] === !0, x = () => t === "revisit" ? { revisit: "true" } : { review: t };
 	(0, l.useEffect)(() => {
 		let t = ++v.current;
@@ -27023,7 +27094,7 @@ function Ac({ controller: e, kind: t, title: n }) {
 			}),
 			!c && !d && i.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", { children: "해당하는 문서가 없습니다." }),
 			/* @__PURE__ */ (0, $.jsx)("ul", { children: i.map((n) => {
-				let i = t === "revisit" ? n.latest_version_id : zs(n, t);
+				let i = t === "revisit" ? n.latest_version_id : Js(n, t);
 				return /* @__PURE__ */ (0, $.jsxs)("li", { children: [
 					i ? /* @__PURE__ */ (0, $.jsx)("a", {
 						href: r(z(n.document_id, i)),
@@ -27032,7 +27103,7 @@ function Ac({ controller: e, kind: t, title: n }) {
 					/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 						t === "reviewing" ? "검토 중인 버전" : t === "revisit" ? "다시 볼 문서 · 최신 버전" : "검토한 이후 업데이트됨 · 최신 버전",
 						" · 최신 버전의 내 검토: ",
-						n.review_state ? kc[n.review_state] : "확인 불가"
+						n.review_state ? Rc[n.review_state] : "확인 불가"
 					] }),
 					/* @__PURE__ */ (0, $.jsx)("p", {
 						className: "hint",
@@ -27053,7 +27124,7 @@ function Ac({ controller: e, kind: t, title: n }) {
 		] }) : /* @__PURE__ */ (0, $.jsx)("p", { children: W().reason })]
 	});
 }
-function jc({ controller: e }) {
+function Bc({ controller: e }) {
 	let { navigate: t } = re(), n = e.state;
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "panel",
@@ -27064,17 +27135,17 @@ function jc({ controller: e }) {
 				"data-testid": "home-session",
 				children: e.hostMode ? "호스트에서 연결됨" : n.session ? `${n.session.device_label}로 연결됨 · 라이브러리 ${n.capabilities?.library_id ?? ""}` : "연결 정보를 확인하는 중입니다."
 			}),
-			/* @__PURE__ */ (0, $.jsx)(Ac, {
+			/* @__PURE__ */ (0, $.jsx)(zc, {
 				controller: e,
 				kind: "reviewing",
 				title: "검토 이어가기"
 			}),
-			/* @__PURE__ */ (0, $.jsx)(Ac, {
+			/* @__PURE__ */ (0, $.jsx)(zc, {
 				controller: e,
 				kind: "updated_since_review",
 				title: "검토한 이후 업데이트됨"
 			}),
-			/* @__PURE__ */ (0, $.jsx)(Ac, {
+			/* @__PURE__ */ (0, $.jsx)(zc, {
 				controller: e,
 				kind: "revisit",
 				title: "다시 볼 문서"
@@ -27102,7 +27173,7 @@ function jc({ controller: e }) {
 }
 //#endregion
 //#region src/app/screens/search-state.ts
-var Mc = {
+var Vc = {
 	not_indexed: "미색인 콘텐츠 포함",
 	interrupted: "색인 작업 중단",
 	cancelled: "색인 작업 취소됨",
@@ -27114,10 +27185,10 @@ var Mc = {
 	unsupported_body: "일부 파일 본문 색인 미지원",
 	failed_unknown: "색인 실패 · 원인 분류 불가"
 };
-function Nc(e) {
-	return `${Mc[e.code]} · ${e.version_count}개 버전`;
+function Hc(e) {
+	return `${Vc[e.code]} · ${e.version_count}개 버전`;
 }
-function Pc(e) {
+function Uc(e) {
 	let t = new URL(e, "http://library.invalid").searchParams;
 	if (!t.has("q")) return null;
 	let n = t.get("kind");
@@ -27136,7 +27207,7 @@ function Pc(e) {
 		].includes(n) ? n : void 0
 	};
 }
-function Fc(e) {
+function Wc(e) {
 	let t = new URLSearchParams({
 		q: e.q,
 		lifecycle: e.lifecycle ?? "active",
@@ -27144,14 +27215,14 @@ function Fc(e) {
 	});
 	return e.project_id && t.set("project_id", e.project_id), e.kind && t.set("kind", e.kind), e.document_purpose !== void 0 && t.set("document_purpose", e.document_purpose), "/library?" + t.toString();
 }
-function Ic(e) {
+function Gc(e) {
 	let t = `/documents/${e.document_id}/versions/${e.version_id}`;
 	return e.kind === "attachment" || e.page_path === null ? t : t + "?" + new URLSearchParams({ page: e.page_path });
 }
-function Lc(e) {
+function Kc(e) {
 	return e.query.normalized ? e.index.versions_total === "0" ? "선택한 필터에 읽을 수 있는 콘텐츠가 없습니다." : e.index.state === "complete" ? e.total_matches === "0" ? "색인된 텍스트에서 일치하는 결과가 없습니다." : `검색 결과 ${e.total_matches}개` : "색인이 진행 중이거나 일부 콘텐츠를 색인하지 못했습니다. 완료된 콘텐츠의 결과입니다." : "검색어를 입력하세요.";
 }
-var Rc = class {
+var qc = class {
 	state = {
 		loading: !1,
 		page: null,
@@ -27237,7 +27308,7 @@ var Rc = class {
 };
 //#endregion
 //#region src/app/screens/library-search.tsx
-function zc({ request: e, projectId: t, lifecycle: n, documentPurpose: r, onSearch: i }) {
+function Jc({ request: e, projectId: t, lifecycle: n, documentPurpose: r, onSearch: i }) {
 	let { navigate: a } = re(), [o, s] = (0, l.useState)(e?.q ?? ""), [c, u] = (0, l.useState)(e?.versions ?? "latest"), [d, f] = (0, l.useState)(e?.kind);
 	(0, l.useEffect)(() => {
 		s(e?.q ?? ""), u(e?.versions ?? "latest"), f(e?.kind);
@@ -27246,7 +27317,7 @@ function zc({ request: e, projectId: t, lifecycle: n, documentPurpose: r, onSear
 		e?.versions,
 		e?.kind
 	]);
-	let p = () => a(Fc({
+	let p = () => a(Wc({
 		q: o,
 		document_purpose: r,
 		project_id: t || void 0,
@@ -27272,7 +27343,7 @@ function zc({ request: e, projectId: t, lifecycle: n, documentPurpose: r, onSear
 				value: c,
 				onChange: (t) => {
 					let n = t.target.value;
-					u(n), e && a(Fc({
+					u(n), e && a(Wc({
 						...e,
 						versions: n
 					}));
@@ -27290,7 +27361,7 @@ function zc({ request: e, projectId: t, lifecycle: n, documentPurpose: r, onSear
 				value: d ?? "",
 				onChange: (t) => {
 					let n = t.target.value || void 0;
-					f(n), e && a(Fc({
+					f(n), e && a(Wc({
 						...e,
 						kind: n
 					}));
@@ -27338,7 +27409,7 @@ function zc({ request: e, projectId: t, lifecycle: n, documentPurpose: r, onSear
 		]
 	});
 }
-function Bc({ client: e, request: t, controller: n, projects: r = [] }) {
+function Yc({ client: e, request: t, controller: n, projects: r = [] }) {
 	let { href: i, navigate: a } = re(), [o, s] = (0, l.useState)({
 		loading: !0,
 		page: null,
@@ -27347,7 +27418,7 @@ function Bc({ client: e, request: t, controller: n, projects: r = [] }) {
 		accessLost: !1
 	}), c = (0, l.useRef)(null);
 	(0, l.useEffect)(() => {
-		let n = new Rc(e, s);
+		let n = new qc(e, s);
 		return c.current = n, n.start(t), () => {
 			n.dispose(), c.current = null;
 		};
@@ -27435,7 +27506,7 @@ function Bc({ client: e, request: t, controller: n, projects: r = [] }) {
 				/* @__PURE__ */ (0, $.jsx)("p", {
 					role: "status",
 					"data-testid": "search-status",
-					children: Lc(u)
+					children: Kc(u)
 				}),
 				/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 					"HTML ",
@@ -27449,7 +27520,7 @@ function Bc({ client: e, request: t, controller: n, projects: r = [] }) {
 				] }),
 				/* @__PURE__ */ (0, $.jsx)("ul", {
 					"aria-label": "색인 상태 사유",
-					children: u.index.reasons.map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: Nc(e) }, e.code))
+					children: u.index.reasons.map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: Hc(e) }, e.code))
 				}),
 				u.index.reasons.some((e) => !["not_indexed", "unsupported_body"].includes(e.code)) ? /* @__PURE__ */ (0, $.jsx)("p", { children: "완료된 원본은 계속 읽을 수 있습니다. 색인 복구 기능은 아직 제공되지 않습니다." }) : null,
 				/* @__PURE__ */ (0, $.jsx)("p", {
@@ -27496,9 +27567,9 @@ function Bc({ client: e, request: t, controller: n, projects: r = [] }) {
 							e.kind === "attachment" ? /* @__PURE__ */ (0, $.jsx)("p", { children: "첨부 파일: 정확한 버전의 페이지·파일 목록에서 내려받으세요." }) : null,
 							/* @__PURE__ */ (0, $.jsx)("a", {
 								className: "action-link",
-								href: i(Ic(e)),
+								href: i(Gc(e)),
 								onClick: (t) => {
-									t.button !== 0 || t.metaKey || t.ctrlKey || t.shiftKey || t.altKey || (t.preventDefault(), a(Ic(e)));
+									t.button !== 0 || t.metaKey || t.ctrlKey || t.shiftKey || t.altKey || (t.preventDefault(), a(Gc(e)));
 								},
 								children: e.kind === "attachment" ? "파일이 포함된 버전 열기" : e.page_path === null ? "일치하는 버전 열기" : "일치하는 페이지 열기"
 							})
@@ -27528,14 +27599,14 @@ function Bc({ client: e, request: t, controller: n, projects: r = [] }) {
 }
 //#endregion
 //#region src/app/screens/library.tsx
-var Vc = (e, t) => t ? e.purpose_version_id ?? null : e.latest_version_id, Hc = {
+var Xc = (e, t) => t ? e.purpose_version_id ?? null : e.latest_version_id, Zc = {
 	not_assessed: "미평가",
 	reassessment_needed: "재평가 필요",
 	aligned_within_scope: "확인 범위 내 일치",
 	outdated_against_target: "선택 대상과 불일치",
 	unable_to_verify: "확인 불가"
 };
-function Uc({ controller: e, url: t }) {
+function Qc({ controller: e, url: t }) {
 	let { href: n, navigate: r } = re(), i = e.client, a = e.state.capabilities?.features.purpose_discovery === !0, [o, s] = (0, l.useState)(0), [c, u] = (0, l.useState)([]), [f, p] = (0, l.useState)({
 		documents: [],
 		exhausted: !1
@@ -27557,7 +27628,7 @@ function Uc({ controller: e, url: t }) {
 	(0, l.useEffect)(() => () => {
 		L.current += 1;
 	}, []);
-	let R = (0, l.useMemo)(() => oe(t.slice(t.indexOf("?"))), [t]), z = (0, l.useMemo)(() => Pc(t), [t]), B = `${e.state.capabilities?.library_id ?? ""}|${e.state.session?.principal_id ?? ""}|${e.state.capabilities?.runtime_generation ?? ""}`, V = (0, l.useRef)(B), H = (0, l.useCallback)(async (e, t) => {
+	let R = (0, l.useMemo)(() => oe(t.slice(t.indexOf("?"))), [t]), z = (0, l.useMemo)(() => Uc(t), [t]), B = `${e.state.capabilities?.library_id ?? ""}|${e.state.session?.principal_id ?? ""}|${e.state.capabilities?.runtime_generation ?? ""}`, V = (0, l.useRef)(B), H = (0, l.useCallback)(async (e, t) => {
 		let n = N.current + 1;
 		N.current = n, I.current = !0, g(!0), v(null), t === null && (F.current = 1, L.current += 1, S(null), p({
 			documents: [],
@@ -27648,7 +27719,7 @@ function Uc({ controller: e, url: t }) {
 		}), b(null), S(null), w(null), E(!1), O(!1), A(!1), g(!1), H(oe(t.slice(t.indexOf("?"))), null));
 	}, [B]);
 	let ee = (0, l.useCallback)((e) => {
-		r(z ? Fc({
+		r(z ? Wc({
 			...z,
 			document_purpose: e.documentPurpose,
 			project_id: e.projectId || void 0,
@@ -27663,7 +27734,7 @@ function Uc({ controller: e, url: t }) {
 	]), ne = (0, l.useCallback)(() => {
 		H(oe(t.slice(t.indexOf("?"))), null);
 	}, [H]), W = (0, l.useCallback)(async (e) => {
-		let t = Vc(e, a);
+		let t = Xc(e, a);
 		if (!t) return;
 		let n = ++L.current;
 		S({
@@ -27694,7 +27765,7 @@ function Uc({ controller: e, url: t }) {
 		}
 	}, [i]), le = (0, l.useCallback)(async () => {
 		if (!x || x.entries.kind !== "loaded" || x.entries.cursor === null || x.entries.loadingMore) return;
-		let e = Vc(x.document, a);
+		let e = Xc(x.document, a);
 		if (!e) return;
 		let t = ++L.current, n = x.entries.cursor, r = x.entries;
 		S({
@@ -27828,7 +27899,7 @@ function Uc({ controller: e, url: t }) {
 						]
 					})]
 				}) : null,
-				G(K, "search") ? /* @__PURE__ */ (0, $.jsx)(zc, {
+				G(K, "search") ? /* @__PURE__ */ (0, $.jsx)(Jc, {
 					onSearch: () => s((e) => e + 1),
 					request: z,
 					documentPurpose: R.documentPurpose,
@@ -27840,7 +27911,7 @@ function Uc({ controller: e, url: t }) {
 					role: "alert",
 					children: _
 				}) : null,
-				de ? z && G(K, "search") ? /* @__PURE__ */ (0, $.jsx)(Bc, {
+				de ? z && G(K, "search") ? /* @__PURE__ */ (0, $.jsx)(Yc, {
 					client: i,
 					request: z,
 					controller: e,
@@ -27887,19 +27958,19 @@ function Uc({ controller: e, url: t }) {
 									"data-testid": "library-freshness",
 									children: [
 										" · 소스 상태: ",
-										e.freshness ? Hc[e.freshness.status] ?? e.freshness.status : "미평가",
+										e.freshness ? Zc[e.freshness.status] ?? e.freshness.status : "미평가",
 										e.freshness && ` · ${e.freshness.coverage.assessed}/${e.freshness.coverage.eligible}`
 									]
 								}) : null
 							] }), /* @__PURE__ */ (0, $.jsxs)("div", {
 								className: "form-row",
 								children: [
-									Vc(e, a) ? /* @__PURE__ */ (0, $.jsx)("a", {
+									Xc(e, a) ? /* @__PURE__ */ (0, $.jsx)("a", {
 										className: "action-link",
 										"data-testid": "library-read",
-										href: n(`/documents/${e.document_id}/versions/${Vc(e, a)}`),
+										href: n(`/documents/${e.document_id}/versions/${Xc(e, a)}`),
 										onClick: (t) => {
-											t.button !== 0 || t.metaKey || t.ctrlKey || t.shiftKey || t.altKey || (t.preventDefault(), r(`/documents/${e.document_id}/versions/${Vc(e, a)}`));
+											t.button !== 0 || t.metaKey || t.ctrlKey || t.shiftKey || t.altKey || (t.preventDefault(), r(`/documents/${e.document_id}/versions/${Xc(e, a)}`));
 										},
 										children: "결과 읽기"
 									}) : /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [/* @__PURE__ */ (0, $.jsx)("button", {
@@ -27919,13 +27990,13 @@ function Uc({ controller: e, url: t }) {
 									}),
 									/* @__PURE__ */ (0, $.jsx)("button", {
 										type: "button",
-										disabled: !Vc(e, a),
+										disabled: !Xc(e, a),
 										onClick: () => void W(e),
 										children: "페이지·파일 목록"
 									}),
 									/* @__PURE__ */ (0, $.jsx)("button", {
 										type: "button",
-										disabled: !Vc(e, a),
+										disabled: !Xc(e, a),
 										onClick: () => w({ document: e }),
 										children: "원본 디렉터리 내려받기"
 									})
@@ -27971,7 +28042,7 @@ function Uc({ controller: e, url: t }) {
 				})
 			]
 		}),
-		de && D ? /* @__PURE__ */ (0, $.jsx)(Bi, {
+		de && D ? /* @__PURE__ */ (0, $.jsx)(Yi, {
 			controller: e,
 			projects: c,
 			initialProjectId: R.projectId,
@@ -27988,37 +28059,37 @@ function Uc({ controller: e, url: t }) {
 				type: "button",
 				onClick: M,
 				children: "닫기"
-			})] }), /* @__PURE__ */ (0, $.jsx)(Ii, {
+			})] }), /* @__PURE__ */ (0, $.jsx)(Gi, {
 				controller: e,
 				projects: c
 			}, B)]
 		}) : null,
-		de && T ? /* @__PURE__ */ (0, $.jsx)(Xs, {
+		de && T ? /* @__PURE__ */ (0, $.jsx)(ac, {
 			controller: e,
 			projects: c,
 			documents: f.documents,
 			onFinished: ne,
 			onClose: () => E(!1)
 		}) : null,
-		de && C && Vc(C.document, a) ? /* @__PURE__ */ (0, $.jsx)(Qs, {
+		de && C && Xc(C.document, a) ? /* @__PURE__ */ (0, $.jsx)(sc, {
 			controller: e,
-			versionId: Vc(C.document, a)
-		}, Vc(C.document, a)) : null
+			versionId: Xc(C.document, a)
+		}, Xc(C.document, a)) : null
 	] });
 }
 //#endregion
 //#region src/app/screens/source-configuration.ts
-function Wc(e, t) {
+function $c(e, t) {
 	return t.some((t) => {
 		let n = e.find((e) => e.source_id === t.source_id);
 		return !n || n.kind !== t.kind || n.root_path !== t.root_path || n.repo_id !== t.repo_id || t.retention_mode === "selected_snapshot" && n.retention_mode !== t.retention_mode || t.provider_ids.some((e) => !n.provider_ids.includes(e));
 	});
 }
-function Gc(e) {
+function el(e) {
 	let t = e.providerChange !== null && e.providerChange.after !== null;
 	return e.expandsScope && t ? "출처/공개 범위 확대와 기본 Provider 변경 영향을 확인했습니다" : e.expandsScope ? "출처/공개 범위 확대 영향을 확인했습니다" : t ? "기본 Provider 변경 영향을 확인했습니다" : null;
 }
-var Kc = class {
+var tl = class {
 	#e = {
 		phase: "loading",
 		configuration: null,
@@ -28124,7 +28195,7 @@ var Kc = class {
 			plan: e,
 			previewSources: n,
 			previewDefaults: o,
-			expandsScope: Wc(r, n),
+			expandsScope: $c(r, n),
 			providerChange: c,
 			pending: null
 		});
@@ -28174,7 +28245,7 @@ var Kc = class {
 	async commit(e) {
 		let t = this.#e.plan;
 		if (!t || this.#e.phase !== "preview") return;
-		if (Gc(this.#e) && !e) {
+		if (el(this.#e) && !e) {
 			this.#a({ reason: "설정 변경 영향을 확인해 주세요." });
 			return;
 		}
@@ -28220,13 +28291,13 @@ var Kc = class {
 		}
 	}
 };
-function qc(e, t) {
+function nl(e, t) {
 	return e.map((e) => ({
 		...e,
 		provider_ids: (t[e.source_id] ?? e.provider_ids.join(", ")).split(",").map((e) => e.trim()).filter(Boolean)
 	}));
 }
-var Jc = class {
+var rl = class {
 	#e = 0;
 	dispose() {
 		this.#e++;
@@ -28258,7 +28329,7 @@ var Jc = class {
 };
 //#endregion
 //#region src/app/screens/sources.tsx
-async function Yc(e) {
+async function il(e) {
 	let t = [], n;
 	do {
 		let r = await e(n);
@@ -28266,17 +28337,17 @@ async function Yc(e) {
 	} while (n !== void 0);
 	return t;
 }
-function Xc({ controller: e }) {
+function al({ controller: e }) {
 	let { navigate: t } = re(), n = (0, l.useRef)(0), r = (0, l.useRef)(!0);
 	(0, l.useEffect)(() => (r.current = !0, () => {
 		r.current = !1, n.current++;
 	}), []);
-	let [i, a] = (0, l.useState)([]), [o] = (0, l.useState)(() => new Jc(e.client, e));
+	let [i, a] = (0, l.useState)([]), [o] = (0, l.useState)(() => new rl(e.client, e));
 	(0, l.useEffect)(() => () => o.dispose(), [o]);
 	let [s, c] = (0, l.useState)(() => o.pending?.name ?? ""), [u, d] = (0, l.useState)(null), [f, p] = (0, l.useState)(!1), h = o.pending, [g, _] = (0, l.useState)(0);
 	(0, l.useEffect)(() => {
 		let t = !0, r = ++n.current, i = e.captureDispatchAuthority(), o = e.readGeneration, s = () => t && r === n.current && e.isCurrentReadAuthority(i, o);
-		return Yc((t) => e.client.listProjects(t)).then((e) => {
+		return il((t) => e.client.listProjects(t)).then((e) => {
 			s() && a(e);
 		}).catch((e) => {
 			s() && d(String(e));
@@ -28286,7 +28357,7 @@ function Xc({ controller: e }) {
 	}, [e, g]), ie(e, !0, async (t) => {
 		let i = e.captureDispatchAuthority(), o = ++n.current, s = t?.readGeneration ?? e.readGeneration;
 		try {
-			let c = await Yc((t) => e.passiveClient.listProjects(t));
+			let c = await il((t) => e.passiveClient.listProjects(t));
 			if (!r.current || !e.isCurrentReadAuthority(i, s)) return;
 			if (o !== n.current) {
 				if (t?.resync) throw new m();
@@ -28348,7 +28419,7 @@ function Xc({ controller: e }) {
 		]
 	});
 }
-function Zc({ controller: e, projectId: t }) {
+function ol({ controller: e, projectId: t }) {
 	let { navigate: n } = re(), r = (0, l.useRef)(0), i = (0, l.useRef)(!0);
 	(0, l.useEffect)(() => (i.current = !0, () => {
 		i.current = !1, r.current++;
@@ -28356,7 +28427,7 @@ function Zc({ controller: e, projectId: t }) {
 	let [a, o] = (0, l.useState)([]), [s, c] = (0, l.useState)("loading"), [u, d] = (0, l.useState)(null);
 	(0, l.useEffect)(() => {
 		let n = !0, i = ++r.current, a = e.captureDispatchAuthority(), s = e.readGeneration, l = () => n && i === r.current && e.isCurrentReadAuthority(a, s);
-		return o([]), c("loading"), d(null), Yc((n) => e.client.projectSources(t, n)).then((e) => {
+		return o([]), c("loading"), d(null), il((n) => e.client.projectSources(t, n)).then((e) => {
 			l() && (o(e), c("ready"));
 		}).catch((e) => {
 			l() && (d(String(e)), c("error"));
@@ -28366,7 +28437,7 @@ function Zc({ controller: e, projectId: t }) {
 	}, [e, t]), ie(e, !0, async (n) => {
 		let a = e.captureDispatchAuthority(), s = ++r.current, l = n?.readGeneration ?? e.readGeneration;
 		try {
-			let u = await Yc((n) => e.passiveClient.projectSources(t, n));
+			let u = await il((n) => e.passiveClient.projectSources(t, n));
 			if (!i.current || !e.isCurrentReadAuthority(a, l)) return;
 			if (s !== r.current) {
 				if (n?.resync) throw new m();
@@ -28420,7 +28491,7 @@ function Zc({ controller: e, projectId: t }) {
 					e.last_observed_revision ?? "캡처 없음",
 					" · 가용성 ",
 					e.last_availability,
-					e.last_observation_reason ? ` · ${Ha(e.last_observation_reason)}` : ""
+					e.last_observation_reason ? ` · ${Za(e.last_observation_reason)}` : ""
 				] })
 			] }, e.source_id)) }),
 			/* @__PURE__ */ (0, $.jsx)("button", {
@@ -28430,7 +28501,7 @@ function Zc({ controller: e, projectId: t }) {
 		]
 	});
 }
-var Qc = () => ({
+var sl = () => ({
 	source_id: crypto.randomUUID(),
 	kind: "git",
 	root_path: "",
@@ -28438,8 +28509,8 @@ var Qc = () => ({
 	retention_mode: "reference_only",
 	provider_ids: []
 });
-function $c({ controller: e, projectId: t }) {
-	let { navigate: n } = re(), [r] = (0, l.useState)(() => new Kc(e.client, t, e)), [i, a] = (0, l.useState)(r.snapshot), [o, s] = (0, l.useState)([]), [c, u] = (0, l.useState)({}), [d, f] = (0, l.useState)("pinned"), [p, m] = (0, l.useState)(""), [h, g] = (0, l.useState)(!1), [_, v] = (0, l.useState)(null);
+function cl({ controller: e, projectId: t }) {
+	let { navigate: n } = re(), [r] = (0, l.useState)(() => new tl(e.client, t, e)), [i, a] = (0, l.useState)(r.snapshot), [o, s] = (0, l.useState)([]), [c, u] = (0, l.useState)({}), [d, f] = (0, l.useState)("pinned"), [p, m] = (0, l.useState)(""), [h, g] = (0, l.useState)(!1), [_, v] = (0, l.useState)(null);
 	(0, l.useEffect)(() => {
 		let e = r.subscribe(() => a(r.snapshot()));
 		return r.load(), () => {
@@ -28457,7 +28528,7 @@ function $c({ controller: e, projectId: t }) {
 		...t
 	} : n)), b = (e) => {
 		v(null), e().catch((e) => v(String(e)));
-	}, x = i.configuration !== null && ["editing", "error"].includes(i.phase) && !i.plan, S = Gc(i), C = e.state.capabilities?.features, w = _e(C), T = G(C, "scans");
+	}, x = i.configuration !== null && ["editing", "error"].includes(i.phase) && !i.plan, S = el(i), C = e.state.capabilities?.features, w = _e(C), T = G(C, "scans");
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "panel source-settings-panel",
 		"aria-label": "출처 설정",
@@ -28482,7 +28553,7 @@ function $c({ controller: e, projectId: t }) {
 			x && /* @__PURE__ */ (0, $.jsxs)("form", {
 				className: "source-settings",
 				onSubmit: (e) => {
-					e.preventDefault(), g(!1), b(() => r.preview(qc(o, c), {
+					e.preventDefault(), g(!1), b(() => r.preview(nl(o, c), {
 						source_mode_default: d,
 						provider_id: p.trim() || null
 					}));
@@ -28571,7 +28642,7 @@ function $c({ controller: e, projectId: t }) {
 						className: "form-row",
 						children: [/* @__PURE__ */ (0, $.jsx)("button", {
 							type: "button",
-							onClick: () => s((e) => [...e, Qc()]),
+							onClick: () => s((e) => [...e, sl()]),
 							children: "출처 추가"
 						}), /* @__PURE__ */ (0, $.jsx)("button", {
 							type: "submit",
@@ -28680,11 +28751,11 @@ function $c({ controller: e, projectId: t }) {
 }
 //#endregion
 //#region src/app/screens/storage.tsx
-function el(e) {
+function ll(e) {
 	let t = typeof e == "number" ? e : Number(e) || 0;
 	return t < 1024 ? `${t} B` : t < 1048576 ? `${(t / 1024).toFixed(1)} KiB` : `${(t / 1048576).toFixed(1)} MiB`;
 }
-async function tl(e) {
+async function ul(e) {
 	let t = [], n;
 	do {
 		let r = await e(n);
@@ -28695,7 +28766,7 @@ async function tl(e) {
 		exhausted: !0
 	};
 }
-function nl({ controller: e }) {
+function dl({ controller: e }) {
 	let t = e.client, [n, r] = (0, l.useState)([]), [i, a] = (0, l.useState)(!0), o = (0, l.useRef)(0), s = (0, l.useRef)(0), [c, u] = (0, l.useState)(null), [f, p] = (0, l.useState)({}), [h, _] = (0, l.useState)({}), [v, y] = (0, l.useState)(null), [b, x] = (0, l.useState)(null), [S, C] = (0, l.useState)(null), [w, T] = (0, l.useState)([]), [E, D] = (0, l.useState)({ kind: "idle" }), [O, k] = (0, l.useState)({ kind: "idle" }), [A, j] = (0, l.useState)(null), M = (0, l.useRef)(!1), N = (0, l.useRef)(null), P = `${e.state.capabilities?.library_id ?? ""}|${e.state.session?.principal_id ?? ""}|${e.state.capabilities?.runtime_generation ?? ""}`, F = (0, l.useRef)(P), I = (0, l.useCallback)(() => (N.current = N.current ?? new Zt(t, new Vt(void 0, e.hostMode ? e.journalStorage : void 0)), N.current), [t, e]), L = (0, l.useCallback)(async (n) => {
 		let i = ++o.current;
 		a(!0), y(null);
@@ -28709,7 +28780,7 @@ function nl({ controller: e }) {
 				T(s.load(t).records);
 			}
 		} catch (e) {
-			i === o.current && y(e instanceof kt || e instanceof Ot ? Ks : e instanceof d ? `오류 ${e.status} ${e.code}` : e instanceof Error ? e.message : String(e));
+			i === o.current && y(e instanceof kt || e instanceof Ot ? tc : e instanceof d ? `오류 ${e.status} ${e.code}` : e instanceof Error ? e.message : String(e));
 		} finally {
 			i === o.current && a(!1);
 		}
@@ -28720,7 +28791,7 @@ function nl({ controller: e }) {
 		return t.serviceStatus().then((t) => {
 			if (!e || n !== s.current) return;
 			let r = t.storage;
-			r && C(`스테이징 ${el(r.staging_bytes ?? "0")} · 대기 업로드 ${r.pending_upload_count ?? 0}개`);
+			r && C(`스테이징 ${ll(r.staging_bytes ?? "0")} · 대기 업로드 ${r.pending_upload_count ?? 0}개`);
 		}).catch(() => {
 			e && n === s.current && C(null);
 		}), () => {
@@ -28742,9 +28813,9 @@ function nl({ controller: e }) {
 				T(p.load(t).records);
 			}
 			let g = f ? f.storage : void 0;
-			C(g ? `스테이징 ${el(g.staging_bytes ?? "0")} · 대기 업로드 ${g.pending_upload_count ?? 0}개` : null);
+			C(g ? `스테이징 ${ll(g.staging_bytes ?? "0")} · 대기 업로드 ${g.pending_upload_count ?? 0}개` : null);
 		} catch (r) {
-			if (c === o.current && e.isCurrentReadAuthority(n, i) && y(r instanceof kt || r instanceof Ot ? Ks : r instanceof d ? `오류 ${r.status} ${r.code}` : r instanceof Error ? r.message : String(r)), t?.resync) throw r;
+			if (c === o.current && e.isCurrentReadAuthority(n, i) && y(r instanceof kt || r instanceof Ot ? tc : r instanceof d ? `오류 ${r.status} ${r.code}` : r instanceof Error ? r.message : String(r)), t?.resync) throw r;
 		} finally {
 			c === o.current && a(!1);
 		}
@@ -28765,7 +28836,7 @@ function nl({ controller: e }) {
 				...t,
 				[e.upload_id]: n
 			}));
-			let r = await tl((n) => t.uploadEntries(e.upload_id, n)), i = await tl((n) => t.uploadRanges(e.upload_id, void 0, n)), a = await tl((n) => t.uploadPins(e.upload_id, n));
+			let r = await ul((n) => t.uploadEntries(e.upload_id, n)), i = await ul((n) => t.uploadRanges(e.upload_id, void 0, n)), a = await ul((n) => t.uploadPins(e.upload_id, n));
 			_((t) => ({
 				...t,
 				[e.upload_id]: {
@@ -28850,7 +28921,7 @@ function nl({ controller: e }) {
 				}, I().journal.save(i);
 			}
 			r();
-			let a = await qs(t, I(), i, A, {
+			let a = await nc(t, I(), i, A, {
 				guard: r,
 				shouldContinue: () => !M.current,
 				stopAtSealed: i.stagingOnly,
@@ -28894,7 +28965,7 @@ function nl({ controller: e }) {
 				kind: "resuming",
 				upload: n
 			});
-			let e = await qs(t, I(), r, null, {
+			let e = await nc(t, I(), r, null, {
 				guard: a,
 				onStage: () => void 0,
 				onNotice: x
@@ -29117,9 +29188,9 @@ function nl({ controller: e }) {
 									" · 입력 ",
 									e.input_mode,
 									" · 확인됨 ",
-									el(e.byte_size),
+									ll(e.byte_size),
 									" / 스테이징 ",
-									el(e.staging_bytes),
+									ll(e.staging_bytes),
 									" · 갱신 ",
 									e.updated_at,
 									e.reusable ? " · 재사용 가능" : e.unavailable_reason ? ` · 재사용 불가(${e.unavailable_reason})` : ""
@@ -29207,7 +29278,7 @@ function nl({ controller: e }) {
 									"체크포인트 세대 ",
 									t.checkpoint.generation,
 									" · 확인 바이트 ",
-									el(t.checkpoint.accepted_bytes),
+									ll(t.checkpoint.accepted_bytes),
 									" · 완전 입력 ",
 									String(t.checkpoint.complete_input),
 									t.error ? ` · 오류 ${t.error}` : "",
@@ -29365,7 +29436,7 @@ function nl({ controller: e }) {
 }
 //#endregion
 //#region src/client/questions.ts
-var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowledged === !0 && e.admissionRefusal.status === 403 && e.admissionRefusal.code === "FORBIDDEN" && e.runtimeGeneration && e.admissionRefusal.runtimeGeneration === e.runtimeGeneration), il = class {
+var fl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowledged === !0 && e.admissionRefusal.status === 403 && e.admissionRefusal.code === "FORBIDDEN" && e.runtimeGeneration && e.admissionRefusal.runtimeGeneration === e.runtimeGeneration), pl = class {
 	authority;
 	storage;
 	constructor(e, t = localStorage) {
@@ -29399,10 +29470,10 @@ var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowle
 			throw new Ot(e);
 		}
 	}
-}, al = (e, t) => {
+}, ml = (e, t) => {
 	if (!navigator.locks?.request) throw Error("안전한 질문 복구 잠금을 사용할 수 없습니다. CLI에서 원래 작업을 확인하세요.");
 	return navigator.locks.request(e, t);
-}, ol = (e) => Array.from(Dt(e), (e) => e.toString(16).padStart(2, "0")).join(""), sl = class {
+}, hl = (e) => Array.from(Dt(e), (e) => e.toString(16).padStart(2, "0")).join(""), gl = class {
 	transfers;
 	client;
 	journal;
@@ -29410,7 +29481,7 @@ var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowle
 	principalId;
 	lock;
 	runtime;
-	constructor(e, t, n, r, i = new Vt("haeryong.question-uploads.v1"), a = al, o = () => "") {
+	constructor(e, t, n, r, i = new Vt("haeryong.question-uploads.v1"), a = ml, o = () => "") {
 		this.client = e, this.journal = t, this.libraryId = n, this.principalId = r, this.lock = a, this.runtime = o, this.transfers = new Zt(e, i);
 	}
 	capture(e, t, n, r) {
@@ -29424,7 +29495,7 @@ var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowle
 			operationId: crypto.randomUUID(),
 			versionId: e,
 			request: a,
-			textSHA: ol(o),
+			textSHA: hl(o),
 			textSize: o.byteLength,
 			runtimeGeneration: i,
 			dispatchReady: !1,
@@ -29447,7 +29518,7 @@ var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowle
 			}
 			if (dn(e.runtimeGeneration, this.runtime()), !e.request.body_ref) {
 				let r = new TextEncoder().encode(t);
-				if (r.byteLength !== e.textSize || ol(r) !== e.textSHA) throw Error("원래 질문 본문을 다시 선택하세요. 원래 작업 ID는 유지됩니다.");
+				if (r.byteLength !== e.textSize || hl(r) !== e.textSHA) throw Error("원래 질문 본문을 다시 선택하세요. 원래 작업 ID는 유지됩니다.");
 				let i = ln(t);
 				i.selectionName = "question text", e.upload || (e.upload = await this.transfers.beginOwnedUpload(this.libraryId, this.principalId, {
 					purpose: "body",
@@ -29489,7 +29560,7 @@ var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowle
 					render_instance_id: null
 				}, e.contextUpload.uploadId, r), (e) => this.client.operation(e)));
 				let a = new TextEncoder().encode(e.contextJSON);
-				if (i.bytes_sha256 !== ol(a) || i.media_type !== "application/json") throw Error("저장된 문맥의 정확한 바이트를 확인할 수 없습니다.");
+				if (i.bytes_sha256 !== hl(a) || i.media_type !== "application/json") throw Error("저장된 문맥의 정확한 바이트를 확인할 수 없습니다.");
 				n.guard?.(), e.request.context_ref = i.context_ref, this.journal.save(e);
 			}
 			n.guard?.(), dn(e.runtimeGeneration, this.runtime()), e.dispatchReady = !0, this.journal.save(e);
@@ -29541,7 +29612,7 @@ var rl = (e) => !e.accepted && e.dispatchReady && !(e.admissionRefusal?.acknowle
 		}
 	}
 };
-async function cl(e, t) {
+async function _l(e, t) {
 	let n = e.body.getReader(), r = new TextDecoder("utf-8", { fatal: !0 }), i = Dt.create(), a = "", o = 0n;
 	try {
 		for (;;) {
@@ -29558,7 +29629,7 @@ async function cl(e, t) {
 }
 //#endregion
 //#region src/app/screens/safe-markdown.ts
-function ll(e) {
+function vl(e) {
 	let t = e.trim(), n = "";
 	for (; t !== n;) {
 		n = t;
@@ -29573,7 +29644,7 @@ function ll(e) {
 	let i = /^([^/?#]*):/.exec(r);
 	return i && !/^(https?|mailto)$/i.test(i[1]) ? null : e;
 }
-function ul(e) {
+function yl(e) {
 	let t = [], n = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*]+)\*|\[([^\]]+)\]\(([^\s)]+)\)/g, r = 0;
 	for (let i of e.matchAll(n)) {
 		if (i.index > r && t.push({
@@ -29592,7 +29663,7 @@ function ul(e) {
 			text: i[3]
 		});
 		else {
-			let e = ll(i[5]);
+			let e = vl(i[5]);
 			t.push(e ? {
 				kind: "link",
 				text: i[4],
@@ -29609,7 +29680,7 @@ function ul(e) {
 		text: e.slice(r)
 	}), t;
 }
-function dl(e) {
+function bl(e) {
 	let t = [], n = e.split(/\r?\n/), r = [], i = null, a = () => {
 		r.length && (t.push({
 			kind: "paragraph",
@@ -29654,29 +29725,29 @@ function dl(e) {
 }
 //#endregion
 //#region src/app/screens/safe-markdown.tsx
-function fl(e) {
-	return ul(e).map((e, t) => e.kind === "link" ? /* @__PURE__ */ (0, $.jsx)("a", {
+function xl(e) {
+	return yl(e).map((e, t) => e.kind === "link" ? /* @__PURE__ */ (0, $.jsx)("a", {
 		href: e.href,
 		target: "_blank",
 		rel: "noopener noreferrer",
 		children: e.text
 	}, t) : e.kind === "code" ? /* @__PURE__ */ (0, $.jsx)("code", { children: e.text }, t) : e.kind === "strong" ? /* @__PURE__ */ (0, $.jsx)("strong", { children: e.text }, t) : e.kind === "em" ? /* @__PURE__ */ (0, $.jsx)("em", { children: e.text }, t) : e.text);
 }
-function pl({ text: e }) {
+function Sl({ text: e }) {
 	return /* @__PURE__ */ (0, $.jsx)("div", {
 		className: "note-markdown",
-		children: dl(e).map((e, t) => e.kind === "code" ? /* @__PURE__ */ (0, $.jsx)("pre", { children: /* @__PURE__ */ (0, $.jsx)("code", { children: e.text }) }, t) : e.kind === "list" ? /* @__PURE__ */ (0, $.jsx)("ul", { children: e.items.map((e, t) => /* @__PURE__ */ (0, $.jsx)("li", { children: fl(e) }, t)) }, t) : e.kind === "heading" ? /* @__PURE__ */ (0, $.jsx)("h3", { children: fl(e.text) }, t) : /* @__PURE__ */ (0, $.jsx)("p", {
+		children: bl(e).map((e, t) => e.kind === "code" ? /* @__PURE__ */ (0, $.jsx)("pre", { children: /* @__PURE__ */ (0, $.jsx)("code", { children: e.text }) }, t) : e.kind === "list" ? /* @__PURE__ */ (0, $.jsx)("ul", { children: e.items.map((e, t) => /* @__PURE__ */ (0, $.jsx)("li", { children: xl(e) }, t)) }, t) : e.kind === "heading" ? /* @__PURE__ */ (0, $.jsx)("h3", { children: xl(e.text) }, t) : /* @__PURE__ */ (0, $.jsx)("p", {
 			style: {
 				whiteSpace: "pre-wrap",
 				overflowWrap: "anywhere"
 			},
-			children: fl(e.text)
+			children: xl(e.text)
 		}, t))
 	});
 }
 //#endregion
 //#region src/app/screens/question-history.ts
-var ml = class {
+var Cl = class {
 	client;
 	state = {
 		version: "",
@@ -29765,7 +29836,7 @@ var ml = class {
 		}
 	}
 };
-async function hl(e, t, n, r, i, a, o = !1) {
+async function wl(e, t, n, r, i, a, o = !1) {
 	if (t) try {
 		let i = await e.questionGet(t);
 		if (!n()) return;
@@ -29785,8 +29856,8 @@ async function hl(e, t, n, r, i, a, o = !1) {
 }
 //#endregion
 //#region src/app/screens/notes-context.ts
-var gl = () => new Promise((e) => setTimeout(e, 0));
-async function _l(e, t, n = gl) {
+var Tl = () => new Promise((e) => setTimeout(e, 0));
+async function El(e, t, n = Tl) {
 	if (t(), typeof Intl.Segmenter != "function") throw Error("이 환경에서 문맥 텍스트를 준비할 수 없습니다.");
 	let r = new Intl.Segmenter(void 0, { granularity: "grapheme" }), i = [], a = 0, o = 0, s = 0, c = 0, l = 0, u = async () => {
 		t(), await n(), t();
@@ -29803,7 +29874,7 @@ async function _l(e, t, n = gl) {
 		length: e.length
 	};
 }
-function vl(e, t, n) {
+function Dl(e, t, n) {
 	let r = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), i = document.createRange(), a = 0, o = !1, s;
 	for (; s = r.nextNode();) {
 		let e = s, r = a + e.length;
@@ -29813,14 +29884,14 @@ function vl(e, t, n) {
 	if (t === 0 && n === 0 && !e.textContent) return i.selectNodeContents(e), i.collapse(!0), i;
 	throw Error("문맥의 저장된 위치를 확인할 수 없습니다.");
 }
-function yl(e, t, n) {
+function Ol(e, t, n) {
 	if (!t.length) {
 		e.focus({ preventScroll: !0 });
 		return;
 	}
-	let r = n ? t.length : 0, i = [...vl(e, r, r).getClientRects()].find((e) => e.height > 0);
+	let r = n ? t.length : 0, i = [...Dl(e, r, r).getClientRects()].find((e) => e.height > 0);
 	if (!i) {
-		let r = [...vl(e, n ? t.lastStart : 0, n ? t.length : t.firstEnd).getClientRects()];
+		let r = [...Dl(e, n ? t.lastStart : 0, n ? t.length : t.firstEnd).getClientRects()];
 		r.length === 1 && r[0].height > 0 && (i = r[0]);
 	}
 	if (!i) throw Error("문맥의 처음 또는 끝 위치를 표시할 수 없습니다.");
@@ -29829,9 +29900,9 @@ function yl(e, t, n) {
 }
 //#endregion
 //#region src/app/screens/ask-panel.tsx
-var bl = (e) => e instanceof d ? `${e.code}${e.details.reason ? ` · ${String(e.details.reason)}` : ""}` : e instanceof Error ? e.message : String(e), xl = (e) => `${e.version_id} · ${e.page_path ?? "전체 디렉터리"}${e.region_id ? ` · 영역 ${e.region_id}` : ""}${e.page_query ? ` ?${e.page_query}` : ""}${e.page_fragment ? ` #${e.page_fragment}` : ""}`;
-function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourceReady: i, anchor: a, selection: o, active: s }) {
-	let { href: c } = re(), u = e.client, f = e.state.capabilities?.library_id ?? "", p = e.state.session?.principal_id ?? "", h = e.state.capabilities?.features, _ = h?.questions === !0 && e.state.session?.scope.kind === "owner", v = h !== void 0 && !le(h), y = _ && e.state.phase === "verified", [b] = (0, l.useState)(() => new il(`${f}:${p}`, e.journalStorage)), [x] = (0, l.useState)(() => new sl(u, b, f, p, new Vt("haeryong.question-uploads.v1", e.journalStorage), void 0, () => e.state.capabilities?.runtime_generation ?? "")), [S, C] = (0, l.useState)(null), [w, T] = (0, l.useState)(""), [E, D] = (0, l.useState)("page"), [O, k] = (0, l.useState)(""), [A, j] = (0, l.useState)(null), [M, N] = (0, l.useState)(!1), [P, F] = (0, l.useState)(!0), [I, L] = (0, l.useState)([]), [R, B] = (0, l.useState)({}), [V, H] = (0, l.useState)({}), [ee, te] = (0, l.useState)({}), [ne, ae] = (0, l.useState)({}), [oe, se] = (0, l.useState)({}), [U, W] = (0, l.useState)([]), [G, ce] = (0, l.useState)(null), [ue, K] = (0, l.useState)(null), q = G?.accepted && ue?.job_id === G.accepted.job_id ? ue : null, [de, fe] = (0, l.useState)(a.version_id), [pe, me] = (0, l.useState)([]), [he, J] = (0, l.useState)(null), [Y] = (0, l.useState)(() => new ml(u)), [ge, _e] = (0, l.useState)(Y.state), [ve, ye] = (0, l.useState)(null), be = ge.items, xe = ge.nextCursor, [Se, X] = (0, l.useState)({}), [Ce, we] = (0, l.useState)({}), [Te, Ee] = (0, l.useState)(""), [De, Oe] = (0, l.useState)(null), [Z, ke] = (0, l.useState)(!1), [Ae, je] = (0, l.useState)(""), [Me, Q] = (0, l.useState)(""), [Ne, Pe] = (0, l.useState)(0), Fe = (0, l.useRef)({
+var kl = (e) => e instanceof d ? `${e.code}${e.details.reason ? ` · ${String(e.details.reason)}` : ""}` : e instanceof Error ? e.message : String(e), Al = (e) => `${e.version_id} · ${e.page_path ?? "전체 디렉터리"}${e.region_id ? ` · 영역 ${e.region_id}` : ""}${e.page_query ? ` ?${e.page_query}` : ""}${e.page_fragment ? ` #${e.page_fragment}` : ""}`;
+function jl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourceReady: i, anchor: a, selection: o, active: s }) {
+	let { href: c } = re(), u = e.client, f = e.state.capabilities?.library_id ?? "", p = e.state.session?.principal_id ?? "", h = e.state.capabilities?.features, _ = h?.questions === !0 && e.state.session?.scope.kind === "owner", v = h !== void 0 && !le(h), y = _ && e.state.phase === "verified", [b] = (0, l.useState)(() => new pl(`${f}:${p}`, e.journalStorage)), [x] = (0, l.useState)(() => new gl(u, b, f, p, new Vt("haeryong.question-uploads.v1", e.journalStorage), void 0, () => e.state.capabilities?.runtime_generation ?? "")), [S, C] = (0, l.useState)(null), [w, T] = (0, l.useState)(""), [E, D] = (0, l.useState)("page"), [O, k] = (0, l.useState)(""), [A, j] = (0, l.useState)(null), [M, N] = (0, l.useState)(!1), [P, F] = (0, l.useState)(!0), [I, L] = (0, l.useState)([]), [R, B] = (0, l.useState)({}), [V, H] = (0, l.useState)({}), [ee, te] = (0, l.useState)({}), [ne, ae] = (0, l.useState)({}), [oe, se] = (0, l.useState)({}), [U, W] = (0, l.useState)([]), [G, ce] = (0, l.useState)(null), [ue, K] = (0, l.useState)(null), q = G?.accepted && ue?.job_id === G.accepted.job_id ? ue : null, [de, fe] = (0, l.useState)(a.version_id), [pe, me] = (0, l.useState)([]), [he, J] = (0, l.useState)(null), [Y] = (0, l.useState)(() => new Cl(u)), [ge, _e] = (0, l.useState)(Y.state), [ve, ye] = (0, l.useState)(null), be = ge.items, xe = ge.nextCursor, [Se, X] = (0, l.useState)({}), [Ce, we] = (0, l.useState)({}), [Te, Ee] = (0, l.useState)(""), [De, Oe] = (0, l.useState)(null), [Z, ke] = (0, l.useState)(!1), [Ae, je] = (0, l.useState)(""), [Me, Q] = (0, l.useState)(""), [Ne, Pe] = (0, l.useState)(0), Fe = (0, l.useRef)({
 		configuration: 0,
 		versions: 0,
 		job: 0
@@ -29843,7 +29914,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		try {
 			W(b.read());
 		} catch (e) {
-			je(bl(e));
+			je(kl(e));
 		}
 		return () => {
 			Ie.current = !1, Le.current && (Le.current.stopped = !0), ze.current++;
@@ -29870,8 +29941,8 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				if (s.status === "fulfilled") {
 					let e = s.value.configuration.projects[n];
 					k(e?.provider_id ?? ""), j(r === "historical" ? "pinned" : e?.source_mode_default ?? "pinned"), N(!0);
-				} else je(bl(s.reason));
-				c.status === "fulfilled" ? L(c.value) : je(bl(c.reason));
+				} else je(kl(s.reason));
+				c.status === "fulfilled" ? L(c.value) : je(kl(c.reason));
 			}
 		}), () => {
 			t = !1;
@@ -29888,7 +29959,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		return _ && u.documentVersions(t).then((t) => {
 			n && i === Fe.current.versions && e.isCurrentReadAuthority(r, a) && (e.requireVerifiedDispatch(r), me(t.items), J(t.next_cursor));
 		}).catch((t) => {
-			n && i === Fe.current.versions && e.isCurrentReadAuthority(r, a) && je(bl(t));
+			n && i === Fe.current.versions && e.isCurrentReadAuthority(r, a) && je(kl(t));
 		}), () => {
 			n = !1;
 		};
@@ -29934,12 +30005,12 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		}, !1, s, c)], p = Be.current;
 		if (p) {
 			let e = ze.current;
-			f.push(hl(s, p, () => {
+			f.push(wl(s, p, () => {
 				if (!u()) return !1;
 				let t = Be.current === p && ze.current === e;
 				if (!t && c && Be.current !== null) throw new m();
 				return t;
-			}, (e) => ye(e), He, (e) => je(bl(e)), c));
+			}, (e) => ye(e), He, (e) => je(kl(e)), c));
 		}
 		n && f.push(Promise.allSettled([s.configurationView(), (async () => {
 			let e = [], t;
@@ -29953,8 +30024,8 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				if (e.status === "fulfilled") {
 					let t = e.value.configuration.projects[n];
 					k(t?.provider_id ?? ""), j(r === "historical" ? "pinned" : t?.source_mode_default ?? "pinned"), N(!0);
-				} else je(bl(e.reason));
-				if (t.status === "fulfilled" ? L(t.value) : je(bl(t.reason)), c) {
+				} else je(kl(e.reason));
+				if (t.status === "fulfilled" ? L(t.value) : je(kl(t.reason)), c) {
 					if (e.status === "rejected") throw e.reason;
 					if (t.status === "rejected") throw t.reason;
 				}
@@ -29962,7 +30033,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		})), t && f.push(s.documentVersions(t).then((e) => {
 			u("versions") && (me(e.items), J(e.next_cursor));
 		}).catch((e) => {
-			if (u() && (je(bl(e)), c)) throw e;
+			if (u() && (je(kl(e)), c)) throw e;
 		}));
 		let h = G?.accepted?.job_id;
 		h && f.push(s.jobGet(h).then((e) => {
@@ -29974,7 +30045,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 					403,
 					404
 				].includes(e.status)) K(null), He();
-				else if (je(bl(e)), c) throw e;
+				else if (je(kl(e)), c) throw e;
 			}
 		})), c ? await Promise.all(f) : await Promise.allSettled(f);
 	}, () => Re.current), (0, l.useEffect)(() => {
@@ -29997,7 +30068,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				401,
 				403,
 				404
-			].includes(t.status) && (K(null), He()), je(bl(t)));
+			].includes(t.status) && (K(null), He()), je(kl(t)));
 		}), () => {
 			n = !1;
 		};
@@ -30022,21 +30093,21 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				401,
 				403,
 				404
-			].includes(e.status) && (He(), Y.invalidate(), K(null)), je(bl(e)));
+			].includes(e.status) && (He(), Y.invalidate(), K(null)), je(kl(e)));
 		} finally {
 			if (Le.current === n && (Re.current = !1, Ie.current)) {
 				ke(!1);
 				try {
 					W(b.read());
 				} catch (e) {
-					je(bl(e));
+					je(kl(e));
 				}
 			}
 		}
 	}, Ge = () => {
 		try {
 			if (e.requireVerifiedDispatch(), !_ || !M || !i || !A || !n) throw Error("프로젝트 기본값을 먼저 확인하세요.");
-			if (b.read().some(rl)) throw Error("결과가 확인되지 않은 원래 질문을 먼저 확인하세요.");
+			if (b.read().some(fl)) throw Error("결과가 확인되지 않은 원래 질문을 먼저 확인하세요.");
 			let r = structuredClone(a);
 			if (E === "version" ? (r.page_path = null, r.region_id = null, r.page_query = "", r.page_fragment = "") : E === "page" && (r.region_id = null), E !== "version" && !r.page_path || E === "region" && !r.region_id) throw Error("현재 페이지와 영역을 확인하세요.");
 			C({
@@ -30050,7 +30121,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				sources: structuredClone(I)
 			}), T(""), B({}), H({}), se({}), F(!0), Q("질문 위치와 선택 문맥을 캡처했습니다. 전송은 질문 제출 버튼에서만 시작합니다.");
 		} catch (e) {
-			je(bl(e));
+			je(kl(e));
 		}
 	}, Ke = () => {
 		if (!P) {
@@ -30086,7 +30157,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		Ue(t, n), ce(structuredClone(e)), K(i), Q("질문이 접수되었습니다. 저장된 답변과 한계는 작업 상태로 확인하세요."), Pe((e) => e + 1);
 	})), Je = () => We(async (e, t) => {
 		if (!S || !w.trim() || !S.provider) throw Error("질문과 provider 선택을 확인하세요.");
-		if (b.read().some(rl)) throw Error("원래 질문 결과를 먼저 확인하세요.");
+		if (b.read().some(fl)) throw Error("원래 질문 결과를 먼저 확인하세요.");
 		let { version_id: n, ...r } = S.anchor, i = {
 			...r,
 			provider_id: S.provider,
@@ -30139,7 +30210,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		ye(null), we({}), X({}), Oe(null), Ee("");
 		let i = await u.questionGet(e);
 		if (Ue(t, n), r !== ze.current) return;
-		let a = await cl(await u.questionTextStream(e), () => {
+		let a = await _l(await u.questionTextStream(e), () => {
 			if (Ue(t, n), r !== ze.current) throw Error("이전 질문 읽기입니다.");
 		});
 		Ue(t, n), r === ze.current && (ye(i), Ee(a));
@@ -30162,7 +30233,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 		});
 		let c = await u.answerCitationStream(e.answer_id, t);
 		if (c.bytes_sha256 !== o.bytes_sha256) throw c.cancel(), Error("인용 원본의 정확한 digest가 다릅니다.");
-		let l = await cl(c, () => {
+		let l = await _l(c, () => {
 			if (Ue(n, r), Be.current !== i || a !== ze.current) throw Error("이전 질문 원본입니다.");
 		});
 		Ue(n, r), Be.current === i && a === ze.current && X((e) => ({
@@ -30172,7 +30243,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 	}), tt = (e) => We(async (t, n) => {
 		let r = ve?.question_id, i = ze.current;
 		if (!r || e.question_id !== r) throw Error("저장된 답변을 확인하세요.");
-		let a = await cl(await u.answerBodyStream(e.answer_id), () => {
+		let a = await _l(await u.answerBodyStream(e.answer_id), () => {
 			if (Ue(t, n), Be.current !== r || i !== ze.current) throw Error("이전 답변 읽기입니다.");
 		});
 		Ue(t, n), Be.current === r && i === ze.current && we((t) => ({
@@ -30226,7 +30297,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				children: [
 					/* @__PURE__ */ (0, $.jsx)("p", {
 						"aria-label": "캡처한 질문 대상",
-						children: xl(S.anchor)
+						children: Al(S.anchor)
 					}),
 					/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 						"프로젝트 ",
@@ -30405,7 +30476,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 			/* @__PURE__ */ (0, $.jsxs)("div", {
 				"aria-label": "질문 복구 기록",
 				children: [/* @__PURE__ */ (0, $.jsx)("h3", { children: "원래 질문 작업" }), U.map((e) => /* @__PURE__ */ (0, $.jsxs)("article", { children: [
-					/* @__PURE__ */ (0, $.jsx)("p", { children: xl({
+					/* @__PURE__ */ (0, $.jsx)("p", { children: Al({
 						...e.request,
 						version_id: e.versionId,
 						page_query: e.request.page_query ?? "",
@@ -30435,7 +30506,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				"aria-label": "선택한 원래 질문 작업",
 				children: [
 					/* @__PURE__ */ (0, $.jsxs)("p", { children: [
-						xl({
+						Al({
 							...G.request,
 							version_id: G.versionId,
 							page_query: G.request.page_query ?? "",
@@ -30556,13 +30627,13 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				role: "alert",
 				children: [
 					"질문 이력을 읽지 못했습니다. ",
-					bl(ge.error),
+					kl(ge.error),
 					" 새로고침으로 다시 확인하세요."
 				]
 			}),
 			ge.phase === "ready" && be.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", { children: "이 버전에 저장된 질문이 없습니다." }),
 			be.map((e) => /* @__PURE__ */ (0, $.jsxs)("article", { children: [/* @__PURE__ */ (0, $.jsxs)("p", { children: [
-				xl(e),
+				Al(e),
 				" · ",
 				e.created_at,
 				" · ",
@@ -30583,12 +30654,12 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 				"aria-label": "저장된 질문 상세",
 				children: [
 					/* @__PURE__ */ (0, $.jsx)("h3", { children: "저장된 질문" }),
-					/* @__PURE__ */ (0, $.jsx)("p", { children: xl(ve) }),
+					/* @__PURE__ */ (0, $.jsx)("p", { children: Al(ve) }),
 					/* @__PURE__ */ (0, $.jsx)("a", {
 						href: c(z(ve.document_id, ve.version_id, ve.page_path, ve.page_query, ve.page_fragment, ve.region_id)),
 						children: "질문의 정확한 위치 열기"
 					}),
-					/* @__PURE__ */ (0, $.jsx)(pl, { text: Te }),
+					/* @__PURE__ */ (0, $.jsx)(Sl, { text: Te }),
 					/* @__PURE__ */ (0, $.jsxs)("p", { children: [
 						"원본 기준 ",
 						ve.source_mode,
@@ -30612,7 +30683,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 						onClick: () => void We(async (e, t) => {
 							let n = ve.question_id, r = ze.current, i = () => {
 								if (Ue(e, t), Be.current !== n || r !== ze.current) throw Error("이전 질문 문맥입니다.");
-							}, a = await _l(await cl(await u.questionContextStream(n), i), i);
+							}, a = await El(await _l(await u.questionContextStream(n), i), i);
 							i(), Oe(a);
 						}),
 						children: "질문에 저장된 문맥 전체 읽기"
@@ -30637,7 +30708,7 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 								onClick: () => void tt(e),
 								children: "답변 전체 읽기"
 							}),
-							Ce[e.answer_id] !== void 0 && /* @__PURE__ */ (0, $.jsx)(pl, { text: Ce[e.answer_id] }),
+							Ce[e.answer_id] !== void 0 && /* @__PURE__ */ (0, $.jsx)(Sl, { text: Ce[e.answer_id] }),
 							/* @__PURE__ */ (0, $.jsx)("p", { children: "근거 획득 기록과 주장에 대한 의미적 지지는 별개입니다." }),
 							e.citations.map((t, n) => /* @__PURE__ */ (0, $.jsxs)("div", { children: [
 								/* @__PURE__ */ (0, $.jsxs)("p", { children: [
@@ -30717,27 +30788,27 @@ function Sl({ controller: e, documentId: t, projectId: n, sourceIntent: r, sourc
 }
 //#endregion
 //#region src/app/screens/notes-operations.ts
-function Cl(e) {
+function Ml(e) {
 	return JSON.stringify([
 		e.draft?.id ?? null,
 		e.draft?.revision ?? null,
 		e.pending
 	]);
 }
-function wl(e, t) {
-	if (Cl(e) !== t) throw Error("초안이나 저장 요청이 바뀌었습니다. 현재 내용을 확인하세요.");
+function Nl(e, t) {
+	if (Ml(e) !== t) throw Error("초안이나 저장 요청이 바뀌었습니다. 현재 내용을 확인하세요.");
 }
-function Tl(e, t, n) {
+function Pl(e, t, n) {
 	let r = e.pending;
 	if (r && r.key !== t && !(r.rejected && r.key === n)) throw Error("다른 저장 요청을 먼저 확인하세요.");
 }
-function El(e, t) {
+function Fl(e, t) {
 	return e.version_id !== t.version_id || e.page_path !== t.page_path;
 }
-function Dl(e, t) {
-	return El(e, t) || e.region_id !== t.region_id || e.page_query !== t.page_query || e.page_fragment !== t.page_fragment;
+function Il(e, t) {
+	return Fl(e, t) || e.region_id !== t.region_id || e.page_query !== t.page_query || e.page_fragment !== t.page_fragment;
 }
-function Ol(e) {
+function Ll(e) {
 	return {
 		...e,
 		revision: e.revision + 1,
@@ -30746,11 +30817,11 @@ function Ol(e) {
 		context: null
 	};
 }
-function kl(e, t, n) {
+function Rl(e, t, n) {
 	if (e.base?.annotation_id !== t.annotation_id || t.deleted_at) throw Error("병합할 노트가 일치하지 않습니다.");
-	if (Dl(e.anchor, t.anchor) && n !== "drop") throw Error("서버 위치가 바뀌었습니다. 이전 문맥을 제외하고 병합하세요.");
+	if (Il(e.anchor, t.anchor) && n !== "drop") throw Error("서버 위치가 바뀌었습니다. 이전 문맥을 제외하고 병합하세요.");
 	return {
-		...n === "drop" ? Ol(e) : {
+		...n === "drop" ? Ll(e) : {
 			...e,
 			revision: e.revision + 1
 		},
@@ -30758,9 +30829,9 @@ function kl(e, t, n) {
 		base: t
 	};
 }
-function Al(e, t, n) {
+function zl(e, t, n) {
 	let r = e.base;
-	if (r && El(e.anchor, r.anchor)) throw Error("기준 개정의 위치와 이전 초안 문맥을 먼저 조정하세요.");
+	if (r && Fl(e.anchor, r.anchor)) throw Error("기준 개정의 위치와 이전 초안 문맥을 먼저 조정하세요.");
 	return {
 		draftSave: {
 			id: e.id,
@@ -30791,13 +30862,13 @@ function Al(e, t, n) {
 		}
 	};
 }
-function jl(e, t) {
+function Bl(e, t) {
 	return !!t && e.draftSave?.id === t.id && (e.kind === "create" && !t.base && e.target === t.anchor.version_id || e.kind === "patch" && e.body !== null && "action" in e.body && e.body.action === "edit" && e.target === t.base?.annotation_id);
 }
-function Ml(e, t, n) {
+function Vl(e, t, n) {
 	if (e.pending?.key !== t.key) return e;
 	let r = e.draft;
-	if (jl(t, r)) {
+	if (Bl(t, r)) {
 		if (t.kind === "patch" && n.annotation_id !== t.target || t.kind === "create" && n.anchor.version_id !== t.target) throw Error("노트 저장 대상이 일치하지 않습니다.");
 		r = r.revision === t.draftSave.revision ? null : {
 			...r,
@@ -30809,26 +30880,26 @@ function Ml(e, t, n) {
 		pending: null
 	};
 }
-async function Nl(e, t) {
+async function Hl(e, t) {
 	try {
-		let n = await qi(e.body, () => {
+		let n = await na(e.body, () => {
 			try {
 				return t(), !1;
 			} catch {
 				return !0;
 			}
 		});
-		if (t(), String(n.length) !== e.byte_size || await Ki(n) !== e.bytes_sha256) throw Error("저장된 노트 바이트가 일치하지 않습니다.");
+		if (t(), String(n.length) !== e.byte_size || await ta(n) !== e.bytes_sha256) throw Error("저장된 노트 바이트가 일치하지 않습니다.");
 		return t(), new TextDecoder("utf-8", { fatal: !0 }).decode(n);
 	} finally {
 		e.cancel();
 	}
 }
-async function Pl(e, t, n) {
-	let r = t.body ?? (t.body_ref ? await Nl(await e.annotationBodyStream(t.annotation_id, t.revision), n) : "");
+async function Ul(e, t, n) {
+	let r = t.body ?? (t.body_ref ? await Hl(await e.annotationBodyStream(t.annotation_id, t.revision), n) : "");
 	return n(), r;
 }
-var Fl = class {
+var Wl = class {
 	storage;
 	key;
 	snapshot;
@@ -30876,7 +30947,7 @@ var Fl = class {
 		return i.value;
 	}
 };
-function Il(e) {
+function Gl(e) {
 	return e instanceof d && [
 		400,
 		403,
@@ -30887,7 +30958,7 @@ function Il(e) {
 		428
 	].includes(e.status) && e.code !== "OPERATION_RECONCILIATION_REQUIRED";
 }
-async function Ll(e, t, n, r, i, a, o, s = () => crypto.randomUUID()) {
+async function Kl(e, t, n, r, i, a, o, s = () => crypto.randomUUID()) {
 	if (!n || !n.rejected || e.current) return !1;
 	e.current = !0, t(!0);
 	try {
@@ -30904,10 +30975,10 @@ async function Ll(e, t, n, r, i, a, o, s = () => crypto.randomUUID()) {
 		e.current = !1, t(!1);
 	}
 }
-async function Rl(e, t) {
+async function ql(e, t) {
 	return t.kind === "create" ? e.annotationCreate(t.target, t.body, t.key) : t.kind === "delete" ? e.annotationDelete(t.target, t.etag, t.key) : e.annotationPatch(t.target, t.body, t.etag, t.key);
 }
-async function zl(e, t, n, r) {
+async function Jl(e, t, n, r) {
 	if (t.kind === "delete" || !t.body || !("body" in t.body) || t.body.body === null || new TextEncoder().encode(t.body.body).length < 65536) return t;
 	let i = t.body.body, a = new TextEncoder().encode(i), o = structuredClone(t);
 	o.preparation || (o.preparation = {
@@ -30979,12 +31050,12 @@ async function zl(e, t, n, r) {
 }
 //#endregion
 //#region src/app/screens/notes-panel.tsx
-var Bl = {
+var Yl = {
 	selectedText: null,
 	contextRef: null,
 	context: null
-}, Vl = (e) => e instanceof d && e.details.reason === "unresolved_destination" ? "재연결 위치를 확인할 수 없습니다. 페이지나 전체 버전으로 범위를 선택하세요." : e instanceof Error ? e.message : String(e);
-function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner: i, active: a, modal: o, navigationContext: s }) {
+}, Xl = (e) => e instanceof d && e.details.reason === "unresolved_destination" ? "재연결 위치를 확인할 수 없습니다. 페이지나 전체 버전으로 범위를 선택하세요." : e instanceof Error ? e.message : String(e);
+function Zl({ controller: e, documentId: t, anchor: n, selection: r = Yl, owner: i, active: a, modal: o, navigationContext: s }) {
 	let { href: c, portal: u } = re(), f = e.state.capabilities?.features.annotations === !0, p = e.state.phase === "verified" && e.state.session?.scope.kind === "owner", h = JSON.stringify([
 		e.state.capabilities?.library_id,
 		e.state.session?.principal_id,
@@ -31033,11 +31104,11 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 	let pe = (e) => {
 		let t = q.current, n = G;
 		if (t && n?.text && K.current === n.read) try {
-			n.read.guard(), yl(t, n.text, e);
+			n.read.guard(), Ol(t, n.text, e);
 		} catch (e) {
 			ce((t) => t?.read === n.read ? {
 				...t,
-				error: Vl(e)
+				error: Xl(e)
 			} : t);
 		}
 	}, me = () => {
@@ -31092,11 +31163,11 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		let r = ge.current.then(() => n.write(e, t));
 		return ge.current = r.catch(() => {}), r;
 	}, Ae = (e, t, n, r = !0) => {
-		n(), wl(J.current, t);
+		n(), Nl(J.current, t);
 		let i = he.current;
 		if (!i) return Promise.reject(Error("노트 복구 저장소를 사용할 수 없습니다."));
 		let a = () => {
-			n(), Z(), wl(J.current, t);
+			n(), Z(), Nl(J.current, t);
 		}, o = ge.current.then(async () => {
 			a(), await i.write(e, a), a(), J.current = e, D(e.draft), k(e.pending), r && Oe(null);
 		});
@@ -31138,10 +31209,10 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 	let Me = (e, t, n, r) => {
 		try {
 			if (be.current || _e.current) return;
-			let i = Ce(!0), o = Cl(J.current), s = () => {
+			let i = Ce(!0), o = Ml(J.current), s = () => {
 				if (i(), Z(), !a) throw Error("현재 노트 패널을 열어 주세요.");
 			}, c = () => {
-				if (s(), wl(J.current, o), J.current.pending && !J.current.pending.rejected) throw Error("확인되지 않은 저장 요청을 먼저 확인하세요.");
+				if (s(), Nl(J.current, o), J.current.pending && !J.current.pending.rejected) throw Error("확인되지 않은 저장 요청을 먼저 확인하세요.");
 			};
 			c();
 			let l = {
@@ -31154,7 +31225,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 			};
 			r ? (be.current = l, ye(l)) : Q(l);
 		} catch (e) {
-			L(Vl(e));
+			L(Xl(e));
 		}
 	}, Q = async (e) => {
 		if (_e.current) return;
@@ -31163,7 +31234,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 			e.guard(), _e.current = !0, B(!0), await e.run(e.scopeGuard);
 		} catch (t) {
 			try {
-				e.scopeGuard(), L(Vl(t));
+				e.scopeGuard(), L(Xl(t));
 			} catch {}
 		} finally {
 			_e.current = !1;
@@ -31178,11 +31249,11 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 	(0, l.useEffect)(() => {
 		++Y.current, _([]), Oe(null), ae([]), L("");
 		try {
-			he.current = new Fl(e.journalStorage, h);
+			he.current = new Wl(e.journalStorage, h);
 			let t = he.current.read();
 			J.current = t, D(t.draft), k(t.pending);
 		} catch (e) {
-			he.current = null, L(Vl(e));
+			he.current = null, L(Xl(e));
 		}
 		return () => {
 			Y.current++;
@@ -31193,7 +31264,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		return e.client.annotationList(b).then((e) => {
 			n(), t && (_(e.items), y(e.next_cursor));
 		}).catch((e) => {
-			t && !(e instanceof m) && L(Vl(e));
+			t && !(e instanceof m) && L(Xl(e));
 		}), () => {
 			t = !1;
 		};
@@ -31208,7 +31279,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		return f && e.client.documentVersions(t).then((e) => {
 			r(), n && (C(e.items), T(e.next_cursor));
 		}).catch((e) => {
-			n && !(e instanceof m) && L(Vl(e));
+			n && !(e instanceof m) && L(Xl(e));
 		}), () => {
 			n = !1;
 		};
@@ -31219,10 +31290,10 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		h
 	]), (0, l.useEffect)(() => {
 		let t = !0, n = Ce();
-		return N(null), F(""), A && Pl(e.client, A, n).then((e) => {
+		return N(null), F(""), A && Ul(e.client, A, n).then((e) => {
 			t && N(e);
 		}).catch((e) => {
-			t && F(Vl(e));
+			t && F(Xl(e));
 		}), () => {
 			t = !1;
 		};
@@ -31250,7 +31321,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 					}
 				} catch (t) {
 					if (a !== Y.current || !e.isCurrentReadAuthority(r, i)) return;
-					if (t instanceof m || F(Vl(t)), n?.resync) throw t;
+					if (t instanceof m || F(Xl(t)), n?.resync) throw t;
 				}
 			}
 			if (U) {
@@ -31260,7 +31331,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 					a === Y.current && e.isCurrentReadAuthority(r, i) && (t(), ae(n.items), se(n.next_cursor));
 				} catch (t) {
 					if (a !== Y.current || !e.isCurrentReadAuthority(r, i)) return;
-					if (t instanceof m || L(Vl(t)), t instanceof d && [
+					if (t instanceof m || L(Xl(t)), t instanceof d && [
 						401,
 						403,
 						404,
@@ -31269,7 +31340,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 				}
 			}
 		} catch (t) {
-			if (!(t instanceof m) && a === Y.current && e.isCurrentReadAuthority(r, i) && L(Vl(t)), n?.resync) throw t;
+			if (!(t instanceof m) && a === Y.current && e.isCurrentReadAuthority(r, i) && L(Xl(t)), n?.resync) throw t;
 		}
 	}, () => R || _e.current);
 	let Pe = () => ee === "version" || !n.page_path ? {
@@ -31282,7 +31353,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		...n,
 		region_id: ee === "region" ? n.region_id : null
 	}, Fe = () => {
-		let e = Cl(J.current), t = structuredClone({
+		let e = Ml(J.current), t = structuredClone({
 			draft: {
 				id: crypto.randomUUID(),
 				revision: 0,
@@ -31297,9 +31368,9 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		});
 		Me("초안 버리고 새 노트", "저장하지 않은 초안을 버리고 새 노트를 작성할까요?", (n) => Ae(t, e, n), !!J.current.draft);
 	}, Ie = (t) => {
-		let n = structuredClone(t), r = Cl(J.current), i = crypto.randomUUID();
+		let n = structuredClone(t), r = Ml(J.current), i = crypto.randomUUID();
 		Me("초안 버리고 노트 불러오기", "현재 초안을 버리고 이 노트를 편집할까요?", async (t) => {
-			let a = n.body ?? (n.body_ref ? await Nl(await e.client.annotationBodyStream(n.annotation_id, n.revision), t) : "");
+			let a = n.body ?? (n.body_ref ? await Hl(await e.client.annotationBodyStream(n.annotation_id, n.revision), t) : "");
 			t(), await Ae({
 				draft: {
 					id: i,
@@ -31319,7 +31390,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		let i = J.current.pending?.rejected ? J.current.pending.key : null, a = !r;
 		a && (_e.current = !0);
 		let o = r ?? Ce(!0), s = Ce(), c = () => {
-			o(), Z(), Tl(J.current, t.key, i);
+			o(), Z(), Pl(J.current, t.key, i);
 		};
 		try {
 			o(), Z(), B(!0), L("");
@@ -31366,11 +31437,11 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 						} catch (e) {
 							if (c(), e instanceof d && (e.status === 404 || e.status === 410)) i = n;
 							else {
-								let e = jl(t, J.current.draft) && J.current.draft?.revision === t.draftSave?.revision ? null : J.current.draft;
+								let e = Bl(t, J.current.draft) && J.current.draft?.revision === t.draftSave?.revision ? null : J.current.draft;
 								throw await Ae({
 									draft: e,
 									pending: null
-								}, Cl(J.current), c, !0), Error("원래 노트 저장 요청은 완료되었으나 현재 서버 상태를 불러오지 못했습니다. 목록을 다시 확인해 주세요.");
+								}, Ml(J.current), c, !0), Error("원래 노트 저장 요청은 완료되었으나 현재 서버 상태를 불러오지 못했습니다. 목록을 다시 확인해 주세요.");
 							}
 						}
 						else i = n;
@@ -31382,30 +31453,30 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 				...J.current,
 				pending: t
 			}, c), !i) {
-				t = await zl(e.client, t, c, (e) => ke({
+				t = await Jl(e.client, t, c, (e) => ke({
 					...J.current,
 					pending: e
 				}, c)), c();
 				let n = he.current;
 				if (!n) throw Error("노트 복구 저장소를 사용할 수 없습니다.");
-				if (i = await n.dispatch(t, c, () => Rl(e.client, t)), c(), i?.annotation_id) try {
+				if (i = await n.dispatch(t, c, () => ql(e.client, t)), c(), i?.annotation_id) try {
 					i = await e.client.annotationGet(i.annotation_id);
 				} catch (e) {
 					if (c(), !(e instanceof d && (e.status === 404 || e.status === 410))) {
-						let e = jl(t, J.current.draft) && J.current.draft?.revision === t.draftSave?.revision ? null : J.current.draft;
+						let e = Bl(t, J.current.draft) && J.current.draft?.revision === t.draftSave?.revision ? null : J.current.draft;
 						throw await Ae({
 							draft: e,
 							pending: null
-						}, Cl(J.current), c, !0), Error("원래 노트 저장 요청은 완료되었으나 현재 서버 상태를 불러오지 못했습니다. 목록을 다시 확인해 주세요.");
+						}, Ml(J.current), c, !0), Error("원래 노트 저장 요청은 완료되었으나 현재 서버 상태를 불러오지 못했습니다. 목록을 다시 확인해 주세요.");
 					}
 				}
 			}
 			if (c(), !i?.annotation_id) throw Error("노트 저장 응답을 확인할 수 없습니다.");
-			let s = J.current.pending?.key === t.key && jl(t, J.current.draft);
-			await Ae(Ml(J.current, t, i), Cl(J.current), c, s), c(), e.bumpReadGeneration(), H((e) => e + 1), window.dispatchEvent(new Event("haeryong-notes-changed"));
+			let s = J.current.pending?.key === t.key && Bl(t, J.current.draft);
+			await Ae(Vl(J.current, t, i), Ml(J.current), c, s), c(), e.bumpReadGeneration(), H((e) => e + 1), window.dispatchEvent(new Event("haeryong-notes-changed"));
 		} catch (n) {
 			try {
-				if (c(), L(Vl(n)), Il(n) && (await ke({
+				if (c(), L(Xl(n)), Gl(n) && (await ke({
 					...J.current,
 					pending: {
 						...t,
@@ -31424,10 +31495,10 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		}
 	}, Re = () => {
 		if (!(!E || R || O && !O.rejected)) try {
-			let t = Al(E, e.state.capabilities?.runtime_generation ?? "", crypto.randomUUID());
+			let t = zl(E, e.state.capabilities?.runtime_generation ?? "", crypto.randomUUID());
 			Le(t);
 		} catch (e) {
-			L(Vl(e));
+			L(Xl(e));
 		}
 	}, ze = (t) => {
 		let n = structuredClone(Pe()), i = structuredClone({
@@ -31456,7 +31527,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 		};
 		Me("이 노트 삭제", "이 노트를 삭제할까요? 허용된 이력은 보존됩니다.", (e) => Le(n, !1, e), !0);
 	}, Ve = () => {
-		let e = Cl(J.current);
+		let e = Ml(J.current);
 		Me("초안 버리기", "저장하지 않은 초안을 버릴까요?", (t) => Ae({
 			draft: null,
 			pending: null
@@ -31468,13 +31539,13 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 			pending: null
 		}, e).then(() => {
 			Oe(null), L(""), H((e) => e + 1);
-		}).catch((e) => L(Vl(e)));
+		}).catch((e) => L(Xl(e)));
 	}, Ue = async () => {
 		if (!O || !O.rejected || R || _e.current) return;
 		let t = Ce(!0), n = Ce();
 		L("");
 		try {
-			await Ll(_e, (e) => {
+			await Kl(_e, (e) => {
 				try {
 					e ? t() : n(), B(e);
 				} catch {}
@@ -31491,7 +31562,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 			});
 		} catch (e) {
 			try {
-				t(), L(Vl(e));
+				t(), L(Xl(e));
 			} catch {}
 		}
 	}, We = async (t, n = !1) => {
@@ -31501,7 +31572,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 			let i = await e.client.annotationHistory(t, n ? oe ?? void 0 : void 0);
 			r(), ae(n ? [...ne, ...i.items] : i.items), se(i.next_cursor);
 		} catch (e) {
-			e instanceof m || L(Vl(e));
+			e instanceof m || L(Xl(e));
 		}
 	}, Ge = async (t, n) => {
 		de();
@@ -31536,9 +31607,9 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 			} catch (e) {
 				throw c.cancel(), e;
 			}
-			let t = await Nl(c, d);
+			let t = await Hl(c, d);
 			d();
-			let n = await _l(t, d);
+			let n = await El(t, d);
 			d(), ce({
 				read: u,
 				text: n,
@@ -31549,7 +31620,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 				d(), ce({
 					read: u,
 					text: null,
-					error: Vl(e)
+					error: Xl(e)
 				});
 			} catch {}
 		}
@@ -31558,7 +31629,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 	let Ke = (e) => {
 		let t = S.find((t) => t.version_id === e);
 		return t ? `v${t.sequence}` : "선택한 버전";
-	}, qe = !!(E && A && Dl(E.anchor, A.anchor)), Je = !!(O?.rejected && O.kind === "patch" && O.body && "action" in O.body && O.body.action === "reattach"), Ye = !!(O?.rejected && O.kind === "delete"), Xe = (e) => /* @__PURE__ */ (0, $.jsxs)("article", {
+	}, qe = !!(E && A && Il(E.anchor, A.anchor)), Je = !!(O?.rejected && O.kind === "patch" && O.body && "action" in O.body && O.body.action === "reattach"), Ye = !!(O?.rejected && O.kind === "delete"), Xe = (e) => /* @__PURE__ */ (0, $.jsxs)("article", {
 		className: "note-entry",
 		children: [
 			/* @__PURE__ */ (0, $.jsxs)("p", { children: [
@@ -31585,7 +31656,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 				href: c(z(t, e.anchor.version_id, e.anchor.page_path, e.anchor.page_query, e.anchor.page_fragment, e.anchor.region_id)),
 				children: "저장된 위치 열기"
 			}),
-			e.body !== null && /* @__PURE__ */ (0, $.jsx)(pl, { text: e.body }),
+			e.body !== null && /* @__PURE__ */ (0, $.jsx)(Sl, { text: e.body }),
 			" ",
 			e.body_ref && /* @__PURE__ */ (0, $.jsx)("button", {
 				onClick: () => void Ie(e),
@@ -31675,7 +31746,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 					e.client.documentVersions(t, w).then((e) => {
 						n(), C((t) => [...t, ...e.items]), T(e.next_cursor);
 					}).catch((e) => {
-						e instanceof m || L(Vl(e));
+						e instanceof m || L(Xl(e));
 					});
 				},
 				children: "이전 버전 더 보기"
@@ -31729,7 +31800,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 							ke({
 								...J.current,
 								draft: t
-							}).catch((e) => L(`초안을 로컬에 보관하지 못했습니다. 본문은 화면에 남아 있습니다: ${Vl(e)}`));
+							}).catch((e) => L(`초안을 로컬에 보관하지 못했습니다. 본문은 화면에 남아 있습니다: ${Xl(e)}`));
 						}
 					})] }),
 					/* @__PURE__ */ (0, $.jsxs)("label", { children: ["선택한 텍스트·앵커 대체 문맥", /* @__PURE__ */ (0, $.jsx)("textarea", {
@@ -31742,15 +31813,15 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 								revision: E.revision + 1,
 								selectedText: e.target.value || null
 							}
-						}).catch((e) => L(Vl(e)))
+						}).catch((e) => L(Xl(e)))
 					})] }),
-					/* @__PURE__ */ (0, $.jsx)(pl, { text: E.text }),
-					(E.contextRef || E.context !== null || E.base && Dl(E.anchor, E.base.anchor)) && /* @__PURE__ */ (0, $.jsx)("button", {
+					/* @__PURE__ */ (0, $.jsx)(Sl, { text: E.text }),
+					(E.contextRef || E.context !== null || E.base && Il(E.anchor, E.base.anchor)) && /* @__PURE__ */ (0, $.jsx)("button", {
 						onClick: () => void ke({
 							...J.current,
-							draft: E.base ? kl(E, E.base, "drop") : Ol(E)
-						}).catch((e) => L(Vl(e))),
-						children: E.base && Dl(E.anchor, E.base.anchor) ? "기준 개정 위치로 정렬하고 이전 문맥 제외" : "초안 문맥 제외"
+							draft: E.base ? Rl(E, E.base, "drop") : Ll(E)
+						}).catch((e) => L(Xl(e))),
+						children: E.base && Il(E.anchor, E.base.anchor) ? "기준 개정 위치로 정렬하고 이전 문맥 제외" : "초안 문맥 제외"
 					}),
 					/* @__PURE__ */ (0, $.jsx)("button", {
 						id: "note-save",
@@ -31772,7 +31843,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 					M === null ? /* @__PURE__ */ (0, $.jsx)("p", {
 						role: "status",
 						children: "서버 비교 본문을 읽는 중입니다."
-					}) : /* @__PURE__ */ (0, $.jsx)(pl, { text: M }),
+					}) : /* @__PURE__ */ (0, $.jsx)(Sl, { text: M }),
 					P && /* @__PURE__ */ (0, $.jsx)("p", {
 						role: "alert",
 						children: P
@@ -31817,13 +31888,13 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 								onClick: () => void Ie(A),
 								children: "서버 내용으로 다시 불러오기"
 							}),
-							E && O && jl(O, E) && !A.deleted_at && /* @__PURE__ */ (0, $.jsx)("button", {
+							E && O && Bl(O, E) && !A.deleted_at && /* @__PURE__ */ (0, $.jsx)("button", {
 								disabled: M === null,
 								onClick: () => {
 									ke({
-										draft: kl(E, A, qe ? "drop" : "keep"),
+										draft: Rl(E, A, qe ? "drop" : "keep"),
 										pending: null
-									}).catch((e) => L(Vl(e))), Oe(null);
+									}).catch((e) => L(Xl(e))), Oe(null);
 								},
 								children: qe ? "서버 위치로 병합 준비 · 이전 문맥 제외" : "현재 개정과 합친 초안으로 저장 준비"
 							}),
@@ -31849,7 +31920,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 					e.client.annotationList(b, v).then((e) => {
 						t(), _((t) => [...t, ...e.items]), y(e.next_cursor);
 					}).catch((e) => {
-						e instanceof m || L(Vl(e));
+						e instanceof m || L(Xl(e));
 					});
 				},
 				children: "노트 더 보기"
@@ -31913,7 +31984,7 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 					})
 				]
 			}),
-			(0, vi.createPortal)(/* @__PURE__ */ (0, $.jsxs)(yn, {
+			(0, Di.createPortal)(/* @__PURE__ */ (0, $.jsxs)(yn, {
 				id: "note-confirmation",
 				openerId: "",
 				open: ve !== null,
@@ -31945,8 +32016,8 @@ function Hl({ controller: e, documentId: t, anchor: n, selection: r = Bl, owner:
 }
 //#endregion
 //#region src/app/screens/revisit-control.tsx
-var Ul = (e) => e ? "다시 볼 문서로 표시" : "다시 볼 문서에서 해제";
-function Wl({ controller: e, documentId: t }) {
+var Ql = (e) => e ? "다시 볼 문서로 표시" : "다시 볼 문서에서 해제";
+function $l({ controller: e, documentId: t }) {
 	let n = e.state.capabilities?.features.revisit === !0, [r, i] = (0, l.useState)(null), [a, o] = (0, l.useState)(null), [s, c] = (0, l.useState)(""), [u, f] = (0, l.useState)(!1), [p, h] = (0, l.useState)(0), g = (0, l.useRef)(0), _ = (0, l.useRef)(0), v = "haeryong.revisit.v1:" + JSON.stringify([
 		e.state.capabilities?.library_id,
 		e.state.session?.principal_id,
@@ -32085,7 +32156,7 @@ function Wl({ controller: e, documentId: t }) {
 			await b(l, null), o(), await x(o), window.dispatchEvent(new Event("haeryong-revisit-changed"));
 		} catch (n) {
 			try {
-				if (o(), c(String(n)), Il(n)) {
+				if (o(), c(String(n)), Gl(n)) {
 					await b(l, {
 						...l,
 						rejected: !0
@@ -32126,7 +32197,7 @@ function Wl({ controller: e, documentId: t }) {
 			try {
 				n(), c(String(r));
 				let a = e.journalStorage.getItem(v), o = a ? JSON.parse(a) : null;
-				if (o && Il(r)) {
+				if (o && Gl(r)) {
 					await b(o, {
 						...o,
 						rejected: !0
@@ -32171,9 +32242,9 @@ function Wl({ controller: e, documentId: t }) {
 				"data-revisit-conflict": "true",
 				children: [
 					"내 요청: ",
-					Ul(a.flag),
+					Ql(a.flag),
 					" · 서버 상태: ",
-					r ? Ul(r.value.flag) : "확인 중"
+					r ? Ql(r.value.flag) : "확인 중"
 				]
 			}), /* @__PURE__ */ (0, $.jsxs)("div", {
 				className: "form-row",
@@ -32194,17 +32265,17 @@ function Wl({ controller: e, documentId: t }) {
 }
 //#endregion
 //#region src/app/screens/review-control.tsx
-var Gl = {
+var eu = {
 	unreviewed: "미검토",
 	reviewing: "검토 중",
 	reviewed: "검토 완료"
-}, Kl = (e) => new Date(e).toLocaleString("ko-KR"), ql = {
+}, tu = (e) => new Date(e).toLocaleString("ko-KR"), nu = {
 	start: "검토 시작",
 	complete: "검토 완료로 표시",
 	reopen: "검토 다시 열기",
 	clear: "검토 초기화"
-}, Jl = (e) => e instanceof Error ? e.message : String(e);
-function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
+}, ru = (e) => e instanceof Error ? e.message : String(e);
+function iu({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 	let [i, a] = (0, l.useState)(null), [o, s] = (0, l.useState)(""), [c, u] = (0, l.useState)(!1), [d, f] = (0, l.useState)(0), [p, h] = (0, l.useState)([]), [g, _] = (0, l.useState)(!1), [v, y] = (0, l.useState)(null), [b, x] = (0, l.useState)(!1), S = (0, l.useRef)(null), C = (0, l.useRef)(0), w = (0, l.useRef)(0), T = (0, l.useRef)(0), E = e.state.capabilities?.features.review === !0;
 	ie(e, E, async (n) => {
 		let r = e.captureDispatchAuthority(), i = n?.readGeneration ?? e.readGeneration, o = C.current, c = ++w.current, l = (t) => {
@@ -32222,7 +32293,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 				h(r.items), y(r.next_cursor);
 			}
 		} catch (t) {
-			if (!(t instanceof m) && w.current === c && C.current === o && e.isCurrentReadAuthority(r, i) && s(Jl(t)), n?.resync) throw t;
+			if (!(t instanceof m) && w.current === c && C.current === o && e.isCurrentReadAuthority(r, i) && s(ru(t)), n?.resync) throw t;
 		}
 	}, () => S.current?.busy === !0);
 	let D = () => {
@@ -32239,9 +32310,9 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 				e.state.session?.principal_id,
 				t
 			]);
-			S.current = new Ws(e.client, t, Us(e.journalStorage, n), e.state.capabilities?.runtime_generation ?? "");
+			S.current = new $s(e.client, t, Qs(e.journalStorage, n), e.state.capabilities?.runtime_generation ?? "");
 		} catch (e) {
-			s(Jl(e));
+			s(ru(e));
 		}
 		return () => {
 			C.current === n && C.current++, S.current && (S.current.disposed = !0), S.current = null;
@@ -32259,7 +32330,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 				a(s);
 			}
 		}).catch((t) => {
-			n && w.current === c && C.current === o && e.isCurrentReadAuthority(r, i) && s(Jl(t));
+			n && w.current === c && C.current === o && e.isCurrentReadAuthority(r, i) && s(ru(t));
 		}), () => {
 			n = !1;
 		};
@@ -32279,7 +32350,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 					a(s);
 				}
 			}).catch((t) => {
-				w.current === o && C.current === i && e.isCurrentReadAuthority(n, r) && s(Jl(t));
+				w.current === o && C.current === i && e.isCurrentReadAuthority(n, r) && s(ru(t));
 			});
 		};
 		return window.addEventListener("focus", n), () => window.removeEventListener("focus", n);
@@ -32298,7 +32369,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 			o(), e.bumpReadGeneration(), a(t), h([]), _(!1), window.dispatchEvent(new Event("haeryong-review-changed"));
 		} catch (n) {
 			if (C.current === c) {
-				s(Jl(n));
+				s(ru(n));
 				try {
 					let n = await e.client.reviewGet(t);
 					o(), e.bumpReadGeneration(), a(n);
@@ -32323,7 +32394,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 			r(), e.bumpReadGeneration(), a(o), h([]), _(!1), window.dispatchEvent(new Event("haeryong-review-changed"));
 		} catch (o) {
 			if (C.current === i) {
-				s(Jl(o));
+				s(ru(o));
 				try {
 					let n = await e.client.reviewGet(t);
 					r(), e.bumpReadGeneration(), a(n);
@@ -32346,7 +32417,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 			h((e) => n ? [...e, ...o.items] : o.items), y(o.next_cursor), _(!0);
 		} catch (t) {
 			try {
-				r(), e.readGeneration === i && T.current === a && s(Jl(t));
+				r(), e.readGeneration === i && T.current === a && s(ru(t));
 			} catch {}
 		} finally {
 			try {
@@ -32365,9 +32436,9 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 			/* @__PURE__ */ (0, $.jsxs)("p", {
 				id: "review-state",
 				children: [
-					j ? Hs(j) : "검토 상태 확인 중…",
+					j ? Zs(j) : "검토 상태 확인 중…",
 					r ? ` · ${r}` : "",
-					j?.value.reviewed_at ? ` · ${Kl(j.value.reviewed_at)}` : ""
+					j?.value.reviewed_at ? ` · ${tu(j.value.reviewed_at)}` : ""
 				]
 			}),
 			/* @__PURE__ */ (0, $.jsx)("p", {
@@ -32385,7 +32456,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 						},
 						disabled: c || !!M || !S.current,
 						onClick: () => void O(e),
-						children: ql[e]
+						children: nu[e]
 					}, e)),
 					/* @__PURE__ */ (0, $.jsx)("button", {
 						disabled: c,
@@ -32408,9 +32479,9 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 				"data-review-conflict": "true",
 				children: [
 					"내 요청: ",
-					Gl[M.body.state],
+					eu[M.body.state],
 					" · 서버 상태: ",
-					j ? Hs(j) : "확인 중"
+					j ? Zs(j) : "확인 중"
 				]
 			}),
 			M && !M.rejected && /* @__PURE__ */ (0, $.jsx)("button", {
@@ -32426,7 +32497,7 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 						let e = D();
 						S.current?.discard(e).then(() => {
 							e(), s(""), f((e) => e + 1);
-						}).catch((e) => s(Jl(e)));
+						}).catch((e) => s(ru(e)));
 					},
 					children: N ? "현재 상태 확인 후 이전 요청 종료" : "서버 상태 유지"
 				}), /* @__PURE__ */ (0, $.jsx)("button", {
@@ -32441,13 +32512,13 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 			}),
 			g && /* @__PURE__ */ (0, $.jsxs)("div", { children: [
 				/* @__PURE__ */ (0, $.jsx)("ul", { children: p.map((e) => /* @__PURE__ */ (0, $.jsxs)("li", { children: [
-					Kl(e.created_at),
+					tu(e.created_at),
 					" · ",
-					Gl[e.old_state],
+					eu[e.old_state],
 					" → ",
-					Gl[e.new_state],
+					eu[e.new_state],
 					" · ",
-					ql[e.action]
+					nu[e.action]
 				] }, e.event_id)) }),
 				p.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", { children: "검토 이력이 없습니다." }),
 				v && /* @__PURE__ */ (0, $.jsx)("button", {
@@ -32461,41 +32532,41 @@ function Yl({ controller: e, versionId: t, owner: n, versionLabel: r }) {
 }
 //#endregion
 //#region src/app/screens/personal-cas.ts
-function Xl(e, t) {
+function au(e, t) {
 	if (e === t) return !0;
-	if (Array.isArray(e) || Array.isArray(t)) return !Array.isArray(e) || !Array.isArray(t) || e.length !== t.length ? !1 : e.every((e, n) => Xl(e, t[n]));
+	if (Array.isArray(e) || Array.isArray(t)) return !Array.isArray(e) || !Array.isArray(t) || e.length !== t.length ? !1 : e.every((e, n) => au(e, t[n]));
 	if (typeof e != "object" || typeof t != "object" || e === null || t === null) return !1;
 	let n = Object.keys(e), r = Object.keys(t);
-	return n.length === r.length && n.every((n) => Object.hasOwn(t, n) && Xl(e[n], t[n]));
+	return n.length === r.length && n.every((n) => Object.hasOwn(t, n) && au(e[n], t[n]));
 }
-function Zl(e, t) {
+function ou(e, t) {
 	if (e !== "reading-position" || typeof t != "object" || !t || Array.isArray(t)) return t;
 	let n = {};
 	for (let [e, r] of Object.entries(t)) e !== "first_opened_at" && e !== "last_opened_at" && (n[e] = r);
 	return n;
 }
-function Ql(e) {
+function su(e) {
 	let { family: t, base: n, intent: r, fresh: i } = e;
-	return Xl(Zl(t, i.value), Zl(t, r)) ? "converged" : i.exists === n.exists && Xl(i.value, n.value) && i.etag === n.etag ? "retry" : "conflict";
+	return au(ou(t, i.value), ou(t, r)) ? "converged" : i.exists === n.exists && au(i.value, n.value) && i.etag === n.etag ? "retry" : "conflict";
 }
 //#endregion
 //#region src/app/screens/personal-operations.ts
-var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
+var cu = (e) => structuredClone(e), lu = (e) => JSON.stringify([
 	e.version,
 	e.kind,
 	e.page
-]), tu = class extends Error {
+]), uu = class extends Error {
 	constructor() {
 		super("다른 창에서 읽기 상태 기록을 변경했습니다."), this.name = "ConcurrentJournalError";
 	}
-}, nu = class extends Error {
+}, du = class extends Error {
 	constructor() {
 		super("읽기 상태 동시 저장 잠금을 사용할 수 없습니다."), this.name = "JournalLockUnavailableError";
 	}
-}, ru = () => {
+}, fu = () => {
 	let e = globalThis.navigator?.locks;
 	return typeof e?.request == "function" ? e.request.bind(e) : null;
-}, iu = class {
+}, pu = class {
 	#e;
 	#t;
 	#n;
@@ -32513,8 +32584,8 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 				"reader-preference",
 				"reading-position",
 				"page-position"
-			].includes(e.target.kind) || e.target.page !== null && typeof e.target.page != "string" || e.pending && (eu(e.pending.target) !== eu(e.target) || typeof e.pending.key != "string" || !["write", "reconcile"].includes(e.pending.phase))) throw Error("읽기 상태 요청 기록의 대상이 올바르지 않습니다.");
-			n.set(eu(e.target), {
+			].includes(e.target.kind) || e.target.page !== null && typeof e.target.page != "string" || e.pending && (lu(e.pending.target) !== lu(e.target) || typeof e.pending.key != "string" || !["write", "reconcile"].includes(e.pending.phase))) throw Error("읽기 상태 요청 기록의 대상이 올바르지 않습니다.");
+			n.set(lu(e.target), {
 				entry: e,
 				serialized: JSON.stringify(e)
 			});
@@ -32530,14 +32601,14 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		for (let [r, i] of e) {
 			if (this.#r.get(r) === i) continue;
 			let e = t.get(r), a = this.#r.get(r);
-			if (a === void 0 ? e !== void 0 : e?.serialized !== a) throw new tu();
+			if (a === void 0 ? e !== void 0 : e?.serialized !== a) throw new uu();
 			t.set(r, {
 				entry: JSON.parse(i),
 				serialized: i
 			}), n.set(r, i);
 		}
 		for (let n of this.#r.keys()) if (!e.has(n)) {
-			if (t.get(n)?.serialized !== this.#r.get(n)) throw new tu();
+			if (t.get(n)?.serialized !== this.#r.get(n)) throw new uu();
 			t.delete(n), r.add(n);
 		}
 		let i = JSON.stringify({
@@ -32549,11 +32620,11 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		for (let e of r) this.#r.delete(e);
 	}
 	async write(e) {
-		let t = new Map(e.map((e) => [eu(e.target), JSON.stringify($l(e))])), n = this.#n === void 0 ? ru() : this.#n;
-		if (n === null) throw new nu();
+		let t = new Map(e.map((e) => [lu(e.target), JSON.stringify(cu(e))])), n = this.#n === void 0 ? fu() : this.#n;
+		if (n === null) throw new du();
 		await n(this.#t, () => this.#a(t));
 	}
-}, au = (e) => e instanceof nu ? "동시 저장 잠금을 사용할 수 없어 저장하지 못했습니다. 이 화면을 새로고침한 뒤 다시 시도하세요." : e instanceof tu ? "다른 창에서 읽기 상태 기록을 변경했습니다. 이 화면을 새로고침한 뒤 원래 요청으로 다시 확인하세요." : "읽기 상태 요청을 기기에 기록하지 못했습니다. 저장소를 확인한 후 다시 시도하세요.", ou = class {
+}, mu = (e) => e instanceof du ? "동시 저장 잠금을 사용할 수 없어 저장하지 못했습니다. 이 화면을 새로고침한 뒤 다시 시도하세요." : e instanceof uu ? "다른 창에서 읽기 상태 기록을 변경했습니다. 이 화면을 새로고침한 뒤 원래 요청으로 다시 확인하세요." : "읽기 상태 요청을 기기에 기록하지 못했습니다. 저장소를 확인한 후 다시 시도하세요.", hu = class {
 	#e = /* @__PURE__ */ new Map();
 	#t = /* @__PURE__ */ new Map();
 	#n = /* @__PURE__ */ new Set();
@@ -32571,7 +32642,7 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 	constructor(e, t, n, r) {
 		this.#s = e, this.#c = t, this.#l = n, this.#u = r?.generation, this.#d = r?.readGeneration, this.#f = r?.passiveClient ?? e;
 		for (let e of t.read()) {
-			let t = eu(e.target);
+			let t = lu(e.target);
 			e.pending &&= {
 				...e.pending,
 				dispatched: !0
@@ -32581,18 +32652,18 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 	subscribe = (e) => (this.#n.add(e), () => this.#n.delete(e));
 	revision = () => this.#o;
 	busy(e) {
-		let t = eu(e);
+		let t = lu(e);
 		return this.#t.has(t) || this.#r.has(t);
 	}
 	recoverable(e) {
-		return this.#i.has(eu(e));
+		return this.#i.has(lu(e));
 	}
 	entries() {
-		return [...this.#e.values()].map($l);
+		return [...this.#e.values()].map(cu);
 	}
 	entry(e) {
-		let t = this.#e.get(eu(e));
-		return t && $l(t);
+		let t = this.#e.get(lu(e));
+		return t && cu(t);
 	}
 	#m() {
 		this.#o++;
@@ -32606,7 +32677,7 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		try {
 			return await this.#h(), !0;
 		} catch (t) {
-			return this.#a && (e.issue = au(t), this.#m()), !1;
+			return this.#a && (e.issue = mu(t), this.#m()), !1;
 		}
 	}
 	#_() {
@@ -32614,11 +32685,11 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		this.#l();
 	}
 	#v(e) {
-		let t = eu(e), n = this.#e.get(t);
-		return n || (n = { target: $l(e) }, this.#e.set(t, n)), n;
+		let t = lu(e), n = this.#e.get(t);
+		return n || (n = { target: cu(e) }, this.#e.set(t, n)), n;
 	}
 	async read(e) {
-		let t = eu(e), n = this.#s;
+		let t = lu(e), n = this.#s;
 		for (;;) {
 			this.#_();
 			let r = this.#d?.(), i = this.#p.get(t) ?? 0, a = () => this.#d?.() !== r || (this.#p.get(t) ?? 0) !== i, o;
@@ -32635,7 +32706,7 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 			}
 			this.#p.set(t, i + 1);
 			let s = this.#v(e);
-			return s.acknowledged = $l(o), this.#m(), o;
+			return s.acknowledged = cu(o), this.#m(), o;
 		}
 	}
 	async refreshFromServer(e, t, n = !1) {
@@ -32643,7 +32714,7 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		let r = () => {
 			if (n) throw new m();
 			return null;
-		}, i = eu(e);
+		}, i = lu(e);
 		if (this.busy(e) || this.#e.get(i)?.pending) return r();
 		let a = this.#d?.(), o = this.#p.get(i) ?? 0, s = t ?? this.#s, c;
 		try {
@@ -32655,15 +32726,15 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		}
 		if (this.#_(), this.#d && a !== void 0 && this.#d() !== a || (this.#p.get(i) ?? 0) !== o || this.busy(e)) return r();
 		let l = this.#v(e);
-		return l.pending ? r() : (delete l.issue, this.#p.set(i, o + 1), l.acknowledged = $l(c), l.conflict ? (l.conflict = {
-			operation: $l(l.conflict.operation),
-			server: $l(c)
+		return l.pending ? r() : (delete l.issue, this.#p.set(i, o + 1), l.acknowledged = cu(c), l.conflict ? (l.conflict = {
+			operation: cu(l.conflict.operation),
+			server: cu(c)
 		}, await this.#g(l), c) : (this.#m(), c));
 	}
 	async save(e, t) {
 		this.#_();
 		let n = this.#v(e);
-		n.queued = { intent: $l(t) }, await this.#g(n) && (this.#_(), !(n.conflict || n.issue) && await this.#b(n));
+		n.queued = { intent: cu(t) }, await this.#g(n) && (this.#_(), !(n.conflict || n.issue) && await this.#b(n));
 	}
 	async retry(e) {
 		this.#_();
@@ -32672,13 +32743,13 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 	}
 	async resolve(e, t) {
 		this.#_();
-		let n = this.#v(e), r = eu(e);
+		let n = this.#v(e), r = lu(e);
 		if (!n.conflict || n.pending || this.busy(e)) return;
 		this.#r.add(r), this.#m();
-		let i = n.queued, a = $l(i ? i.intent : n.conflict.operation.intent);
+		let i = n.queued, a = cu(i ? i.intent : n.conflict.operation.intent);
 		try {
 			let o = await this.#s.personalGet(e.kind, e.version, e.page ?? void 0);
-			if (this.#_(), this.#p.set(r, (this.#p.get(r) ?? 0) + 1), n.acknowledged = $l(o), t === "server") {
+			if (this.#_(), this.#p.set(r, (this.#p.get(r) ?? 0) + 1), n.acknowledged = cu(o), t === "server") {
 				if (delete n.conflict, delete n.issue, n.queued === i && delete n.queued, !await this.#g(n)) return;
 				this.#_(), n.queued && await this.#b(n);
 				return;
@@ -32694,17 +32765,17 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 	#y(e, t, n) {
 		let r = this.#u?.();
 		return {
-			target: $l(e),
+			target: cu(e),
 			key: crypto.randomUUID(),
-			intent: $l(t),
-			base: $l(n),
+			intent: cu(t),
+			base: cu(n),
 			conditions: n.exists ? { ifMatch: n.etag } : { create: !0 },
 			phase: "write",
 			...r ? { generation: r } : {}
 		};
 	}
 	#b(e) {
-		let t = eu(e.target), n = this.#t.get(t);
+		let t = lu(e.target), n = this.#t.get(t);
 		if (n) return n;
 		let r = this.#x(e).finally(() => {
 			this.#t.delete(t), this.#m();
@@ -32721,11 +32792,11 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 				}
 				if (!await this.#g(e)) return;
 				this.#_();
-				let t = e.pending, n = eu(t.target);
+				let t = e.pending, n = lu(t.target);
 				if (t.phase === "reconcile") {
 					let r = await this.#s.personalGet(t.target.kind, t.target.version, t.target.page ?? void 0);
 					this.#_();
-					let i = Ql({
+					let i = su({
 						family: t.target.kind,
 						base: t.base,
 						intent: t.intent,
@@ -32733,13 +32804,13 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 					});
 					if (i === "conflict") {
 						e.conflict = {
-							operation: $l(t),
-							server: $l(r)
+							operation: cu(t),
+							server: cu(r)
 						}, delete e.pending, await this.#g(e);
 						return;
 					}
 					if (i === "converged") {
-						if (this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = $l(r), delete e.pending, delete e.conflict, delete e.issue, !await this.#g(e)) return;
+						if (this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = cu(r), delete e.pending, delete e.conflict, delete e.issue, !await this.#g(e)) return;
 						this.#_();
 						continue;
 					}
@@ -32764,9 +32835,9 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 						if (this.#u && (!i || r !== "" && i !== r)) {
 							try {
 								let r = await this.#s.personalGet(t.target.kind, t.target.version, t.target.page ?? void 0);
-								this.#_(), this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = $l(r), e.conflict = {
-									operation: $l(t),
-									server: $l(r)
+								this.#_(), this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = cu(r), e.conflict = {
+									operation: cu(t),
+									server: cu(r)
 								}, delete e.pending, e.issue = "서버 실행 세대가 변경되어(복원 또는 초기화) 이전 요청 기록을 자동 재전송하지 않았습니다. 현재 서버 값과 비교해 선택하세요.", await this.#g(e);
 							} catch {
 								e.issue = "서버 실행 세대가 변경되었으나 현재 서버 상태를 확인하지 못했습니다. 다시 시도해 주세요.", this.#m();
@@ -32793,9 +32864,9 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 							}
 							try {
 								let i = await this.#s.personalGet(t.target.kind, t.target.version, t.target.page ?? void 0);
-								this.#_(), this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = $l(i), e.conflict = {
-									operation: $l(t),
-									server: $l(i)
+								this.#_(), this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = cu(i), e.conflict = {
+									operation: cu(t),
+									server: cu(i)
 								}, delete e.pending, e.issue = (r.error?.message || r.result_metadata?.error?.message || "이전 저장 요청이 서버에서 거부되었습니다.") + " 서버 값 유지 또는 현재 상태 다시 저장을 선택하세요.", await this.#g(e);
 							} catch {
 								e.issue = "거부된 저장 요청의 현재 서버 상태를 불러오지 못했습니다. 다시 확인해 주세요.", this.#m();
@@ -32821,9 +32892,9 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 					return;
 				}
 				if (this.#_(), delete e.pending, delete e.conflict, delete e.issue, r) {
-					if (!await this.#g(e) || (this.#_(), await this.#C(e, t, $l(i), n, !0) === "stop")) return;
+					if (!await this.#g(e) || (this.#_(), await this.#C(e, t, cu(i), n, !0) === "stop")) return;
 				} else {
-					if (this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = $l(i), !await this.#g(e)) return;
+					if (this.#p.set(n, (this.#p.get(n) ?? 0) + 1), e.acknowledged = cu(i), !await this.#g(e)) return;
 					this.#_();
 				}
 			}
@@ -32835,7 +32906,7 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		let n = t.result_metadata && typeof t.result_metadata == "object" ? t.result_metadata : void 0, r = typeof n?.etag == "string" && n.etag ? n.etag : typeof t.result_etag == "string" && t.result_etag ? t.result_etag : null, i = n !== void 0 && "value" in n && n.value !== void 0;
 		return {
 			exists: n?.exists ?? !0,
-			value: $l(i ? n.value : e.intent),
+			value: cu(i ? n.value : e.intent),
 			revision: typeof n?.revision == "number" ? n.revision : null,
 			etag: r,
 			page_position_url: typeof n?.page_position_url == "string" ? n.page_position_url : null
@@ -32848,8 +32919,8 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		} catch {
 			return delete e.acknowledged, e.issue = "원래 저장 요청은 완료되었으나 현재 서버 상태를 불러오지 못했습니다. 다시 확인해 주세요.", this.#m(), "stop";
 		}
-		if (i && a.exists === t.base.exists && a.etag === t.base.etag && a.etag !== n.etag && Xl(a.value, t.base.value) && (a = $l(n)), this.#p.set(r, (this.#p.get(r) ?? 0) + 1), e.acknowledged = $l(a), !e.queued) return this.#m(), "continue";
-		let o = n.etag !== null && a.etag === n.etag && Xl(Zl(t.target.kind, a.value), Zl(t.target.kind, n.value)) ? $l(a) : n, s = o.etag === null ? Xl(Zl(t.target.kind, a.value), Zl(t.target.kind, e.queued.intent)) ? "converged" : "conflict" : Ql({
+		if (i && a.exists === t.base.exists && a.etag === t.base.etag && a.etag !== n.etag && au(a.value, t.base.value) && (a = cu(n)), this.#p.set(r, (this.#p.get(r) ?? 0) + 1), e.acknowledged = cu(a), !e.queued) return this.#m(), "continue";
+		let o = n.etag !== null && a.etag === n.etag && au(ou(t.target.kind, a.value), ou(t.target.kind, n.value)) ? cu(a) : n, s = o.etag === null ? au(ou(t.target.kind, a.value), ou(t.target.kind, e.queued.intent)) ? "converged" : "conflict" : su({
 			family: t.target.kind,
 			base: o,
 			intent: e.queued.intent,
@@ -32859,8 +32930,8 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 		if (s === "conflict") {
 			let n = this.#y(t.target, e.queued.intent, o);
 			return delete e.queued, e.conflict = {
-				operation: $l(n),
-				server: $l(a)
+				operation: cu(n),
+				server: cu(a)
 			}, await this.#g(e), "stop";
 		}
 		return this.#m(), "continue";
@@ -32868,14 +32939,14 @@ var $l = (e) => structuredClone(e), eu = (e) => JSON.stringify([
 	dispose() {
 		this.#a = !1, this.#n.clear();
 	}
-}, su = (e) => {
+}, gu = (e) => {
 	switch (e) {
 		case "evidence_recorded": return "증거 기록됨(정확성 보증 아님)";
 		case "unverified": return "알 수 없음/검증되지 않음";
 		default: return e ?? "알 수 없음/검증되지 않음";
 	}
 };
-function cu({ source: e }) {
+function _u({ source: e }) {
 	let [t, n] = (0, l.useState)(!1), r = e.kind === "git" ? [
 		e.repo_id,
 		e.object_format,
@@ -32904,7 +32975,7 @@ function cu({ source: e }) {
 		})
 	] });
 }
-function lu(e) {
+function vu(e) {
 	let t = e.version, n = e.metadata.kind === "ready" ? e.metadata.metadata.sources : [];
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "version-header",
@@ -32923,7 +32994,7 @@ function lu(e) {
 					t ? `#${t.sequence}` : "…(현재 버전 정보 확인 중)",
 					t?.base_version_id ? ` · 기반 ${t.base_version_id.slice(0, 12)}…` : "",
 					e.pagePath === null ? " · 페이지 없음" : ` · 현재 페이지 ${e.pagePath}`,
-					` · 출처 기준 ${t ? su(t.source_basis) : "…"}`
+					` · 출처 기준 ${t ? gu(t.source_basis) : "…"}`
 				]
 			}),
 			/* @__PURE__ */ (0, $.jsxs)("p", {
@@ -32940,7 +33011,7 @@ function lu(e) {
 			n.length > 0 && /* @__PURE__ */ (0, $.jsxs)("ul", {
 				className: "version-sources",
 				"aria-label": "공급된 소스 정체성",
-				children: [/* @__PURE__ */ (0, $.jsx)(cu, { source: n[0] }), n.slice(1).map((e) => /* @__PURE__ */ (0, $.jsx)(cu, { source: e }, e.id))]
+				children: [/* @__PURE__ */ (0, $.jsx)(_u, { source: n[0] }), n.slice(1).map((e) => /* @__PURE__ */ (0, $.jsx)(_u, { source: e }, e.id))]
 			}),
 			e.metadata.kind === "absent" && /* @__PURE__ */ (0, $.jsx)("p", { children: "공급된 소스/출처 메타데이터 없음 — 알 수 없음/검증되지 않음." }),
 			e.metadata.kind === "ready" && n.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", { children: "공급된 소스 선언 없음 — 알 수 없음/검증되지 않음." })
@@ -32949,19 +33020,19 @@ function lu(e) {
 }
 //#endregion
 //#region src/app/screens/management-links-row.ts
-function uu({ effect: e, onOpen: t, actions: n }) {
+function yu({ effect: e, onOpen: t, actions: n }) {
 	if (e.availability !== "available") return (0, l.createElement)("li", null, (0, l.createElement)("strong", null, "AI 추가"), " · ", e.decision, " · 대상을 사용할 수 없습니다.");
-	if (e.kind === "topic_assignment") return (0, l.createElement)("li", null, (0, l.createElement)("strong", null, "AI 추가"), " · ", e.topic, " · ", e.decision, " · 승인 주체 ", e.decision_actor, (0, l.createElement)("p", null, e.rationale, " · ", e.uncertainty), (0, l.createElement)("p", null, "근거 ", co(e.evidence_basis)), (0, l.createElement)("details", null, (0, l.createElement)("summary", null, "토픽 근거·정확한 범위"), (0, l.createElement)("pre", { className: "management-detail" }, JSON.stringify(e, null, 2))), n);
+	if (e.kind === "topic_assignment") return (0, l.createElement)("li", null, (0, l.createElement)("strong", null, "AI 추가"), " · ", e.topic, " · ", e.decision, " · 승인 주체 ", e.decision_actor, (0, l.createElement)("p", null, e.rationale, " · ", e.uncertainty), (0, l.createElement)("p", null, "근거 ", vo(e.evidence_basis)), (0, l.createElement)("details", null, (0, l.createElement)("summary", null, "토픽 근거·정확한 범위"), (0, l.createElement)("pre", { className: "management-detail" }, JSON.stringify(e, null, 2))), n);
 	let r = e.target;
 	return (0, l.createElement)("li", { "data-overlay-id": e.overlay_id }, (0, l.createElement)("strong", null, "AI 추가"), " · ", e.relation_type, " · ", e.decision, " · 승인 주체 ", e.decision_actor, (0, l.createElement)("p", null, e.rationale), (0, l.createElement)("p", null, "근거 ", e.evidence_basis, " · 한계 ", e.uncertainty), r && (0, l.createElement)("button", { onClick: () => t(r) }, "정확한 대상 열기 · ", r.version_id, " · ", r.page_path ?? "버전 전체", r.region_id ? " · " + r.region_id : ""), (0, l.createElement)("details", null, (0, l.createElement)("summary", null, "근거·리비전"), (0, l.createElement)("pre", { className: "management-detail" }, JSON.stringify(e, null, 2))), n);
 }
 //#endregion
 //#region src/app/screens/management-links.tsx
-function du(e) {
+function bu(e) {
 	let t = new URLSearchParams();
 	return e.page_path !== null && t.set("page", e.page_path), "/documents/" + e.document_id + "/versions/" + e.version_id + (t.size ? "?" + t.toString() : "") + (e.region_id === null ? "" : "#region=" + encodeURIComponent(e.region_id));
 }
-function fu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate: i }) {
+function xu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate: i }) {
 	let [a, o] = (0, l.useState)(null), [s, c] = (0, l.useState)(null), [u, f] = (0, l.useState)(null), [p, m] = (0, l.useState)(!1), h = (0, l.useRef)(0), g = (0, l.useRef)(0), _ = (0, l.useRef)(e.captureDispatchAuthority()), v = e.state.capabilities?.features.management_overlays === !0, y = (0, l.useCallback)(async (i, a, s = !1) => {
 		if (!v) return;
 		let l = ++h.current, u = e.captureDispatchAuthority(), p = e.readGeneration;
@@ -33009,7 +33080,7 @@ function fu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 	async function b(t) {
 		let n = ++g.current, r = e.captureDispatchAuthority();
 		try {
-			e.requireVerifiedDispatch(r), await i(du(t), () => n === g.current);
+			e.requireVerifiedDispatch(r), await i(bu(t), () => n === g.current);
 		} catch (e) {
 			n === g.current && f(String(e));
 		}
@@ -33021,7 +33092,7 @@ function fu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 			/* @__PURE__ */ (0, $.jsx)("h3", { children: "AI 관련 연결 · 토픽" }),
 			/* @__PURE__ */ (0, $.jsx)("p", { children: "작성자 참조와 별도로 저장한 관리 정보입니다. 제안 후보는 정비의 원래 작업에서 확인할 수 있습니다." }),
 			v ? /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [
-				/* @__PURE__ */ (0, $.jsx)(Ia, {
+				/* @__PURE__ */ (0, $.jsx)(Ga, {
 					controller: e,
 					onChanged: () => y()
 				}),
@@ -33039,10 +33110,10 @@ function fu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 					children: [u, " · 기존 결과는 유지됩니다."]
 				}),
 				a?.items.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", { children: "현재 범위에 적용된 AI 연결 없음" }),
-				/* @__PURE__ */ (0, $.jsx)("ul", { children: a?.items.map((i) => /* @__PURE__ */ (0, $.jsx)(uu, {
+				/* @__PURE__ */ (0, $.jsx)("ul", { children: a?.items.map((i) => /* @__PURE__ */ (0, $.jsx)(yu, {
 					effect: i,
 					onOpen: (e) => void b(e),
-					actions: /* @__PURE__ */ (0, $.jsx)(Ra, {
+					actions: /* @__PURE__ */ (0, $.jsx)(qa, {
 						controller: e,
 						effect: i,
 						onChanged: () => y(),
@@ -33063,10 +33134,10 @@ function fu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 				}),
 				/* @__PURE__ */ (0, $.jsx)("h4", { children: "후속 토픽과 근거" }),
 				s?.items.length === 0 && /* @__PURE__ */ (0, $.jsx)("p", { children: "현재 범위의 관리 토픽 없음" }),
-				/* @__PURE__ */ (0, $.jsx)("ul", { children: s?.items.map((i) => /* @__PURE__ */ (0, $.jsx)(uu, {
+				/* @__PURE__ */ (0, $.jsx)("ul", { children: s?.items.map((i) => /* @__PURE__ */ (0, $.jsx)(yu, {
 					effect: i,
 					onOpen: (e) => void b(e),
-					actions: /* @__PURE__ */ (0, $.jsx)(Ra, {
+					actions: /* @__PURE__ */ (0, $.jsx)(qa, {
 						controller: e,
 						effect: i,
 						onChanged: () => y(),
@@ -33091,13 +33162,13 @@ function fu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 }
 //#endregion
 //#region src/app/screens/links-state.ts
-function pu(e, t, n) {
+function Su(e, t, n) {
 	return e === "version" || !t ? {} : e === "region" && n ? {
 		pagePath: t,
 		regionId: n
 	} : { pagePath: t };
 }
-function mu(e) {
+function Cu(e) {
 	switch (e.resolution) {
 		case "tombstoned": return "삭제된 대상";
 		case "unavailable": return "대상을 사용할 수 없습니다.";
@@ -33107,7 +33178,7 @@ function mu(e) {
 }
 //#endregion
 //#region src/app/screens/links-panel.tsx
-function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate: i }) {
+function wu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate: i }) {
 	let a = e.client, o = G(e.state.capabilities?.features, "references"), s = G(e.state.capabilities?.features, "backlinks"), [c, u] = (0, l.useState)(r ? "region" : n ? "page" : "version"), [f, p] = (0, l.useState)(null), [h, g] = (0, l.useState)(null), [_, v] = (0, l.useState)(null), [y, b] = (0, l.useState)(null), [x, S] = (0, l.useState)(null), [C, w] = (0, l.useState)(!1), [T, E] = (0, l.useState)(!1), D = (0, l.useRef)(0), O = (0, l.useRef)(0), k = (0, l.useRef)(0);
 	async function A(n) {
 		if (!o) return;
@@ -33138,7 +33209,7 @@ function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 			e.requireVerifiedDispatch(l);
 			let s = await a.versionBacklinks({
 				versionId: t,
-				...pu(c, n, r),
+				...Su(c, n, r),
 				cursor: i,
 				limit: 50
 			});
@@ -33196,7 +33267,7 @@ function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 			let o = ++O.current;
 			d.push(u.versionBacklinks({
 				versionId: t,
-				...pu(c, n, r),
+				...Su(c, n, r),
 				limit: 50
 			}).then((t) => {
 				if (e.readGeneration === a) {
@@ -33239,7 +33310,7 @@ function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 			});
 			if (e.requireVerifiedDispatch(o), r !== k.current) return;
 			if (s.resolution !== "resolved" || !s.reader_url) {
-				S(mu(s));
+				S(Cu(s));
 				return;
 			}
 			await i(s.reader_url, () => r === k.current);
@@ -33308,7 +33379,7 @@ function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 								N(e);
 							},
 							children: e.label ?? e.id
-						}) : /* @__PURE__ */ (0, $.jsx)("span", { children: mu(e) }), /* @__PURE__ */ (0, $.jsxs)("p", { children: [
+						}) : /* @__PURE__ */ (0, $.jsx)("span", { children: Cu(e) }), /* @__PURE__ */ (0, $.jsxs)("p", { children: [
 							e.from.page_path ?? "버전 전체",
 							e.from.region_id ? ` · ${e.from.region_id}` : "",
 							e.relation ? ` · 작성자 관계: ${e.relation}` : ""
@@ -33395,7 +33466,7 @@ function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 					] }) : /* @__PURE__ */ (0, $.jsx)("p", { children: "이 서버에서 백링크를 사용할 수 없습니다." })
 				]
 			}),
-			J(e.state.capabilities?.features) && /* @__PURE__ */ (0, $.jsx)(fu, {
+			J(e.state.capabilities?.features) && /* @__PURE__ */ (0, $.jsx)(xu, {
 				controller: e,
 				versionId: t,
 				pagePath: c === "version" ? null : n,
@@ -33407,7 +33478,7 @@ function hu({ controller: e, versionId: t, pagePath: n, regionId: r, onNavigate:
 }
 //#endregion
 //#region src/app/screens/links-navigation.ts
-var gu = class {
+var Tu = class {
 	#e = null;
 	#t = 0;
 	bind(e) {
@@ -33423,7 +33494,7 @@ var gu = class {
 };
 //#endregion
 //#region src/app/screens/reader-version-actions.tsx
-function _u(e) {
+function Eu(e) {
 	let { controller: t } = e, n = re(), r = () => z(e.documentId, e.versionId, e.page, e.query, e.fragment, e.region), i = (0, l.useRef)(0);
 	(0, l.useEffect)(() => (i.current++, () => {
 		i.current++;
@@ -33446,7 +33517,7 @@ function _u(e) {
 				let i = t.hostMode ? {
 					url: new URL(n.href(r()), t.client.publicOrigin ?? void 0).href,
 					localOnly: !1
-				} : dc(await t.client.configurationView(), t.client.publicOrigin, r());
+				} : bc(await t.client.configurationView(), t.client.publicOrigin, r());
 				e(), o(i);
 				try {
 					await navigator.clipboard.writeText(i.url), e(), c("링크를 복사했습니다.");
@@ -33461,7 +33532,7 @@ function _u(e) {
 			onClick: () => u(async (t) => {
 				t();
 				let i = await e.readPosition();
-				t(), fc(e.documentId, e.versionId, e.owner, i, n.href(r()), n);
+				t(), xc(e.documentId, e.versionId, e.owner, i, n.href(r()), n);
 			}),
 			children: "버전 및 변경"
 		}),
@@ -33492,29 +33563,29 @@ function _u(e) {
 }
 //#endregion
 //#region src/app/screens/reader.tsx
-var vu = (e) => e instanceof Error ? e.message : String(e), yu = (e) => /\.html?$/i.test(e), bu = (e, t) => {
+var Du = (e) => e instanceof Error ? e.message : String(e), Ou = (e) => /\.html?$/i.test(e), ku = (e, t) => {
 	let n = t.trim().toLowerCase();
 	return n === "" || e.path.toLowerCase().includes(n);
-}, xu = () => typeof history.state?.haeryongReaderContext == "string" ? history.state.haeryongReaderContext : null, Su = () => globalThis.location.hash;
-function Cu(e) {
+}, Au = () => typeof history.state?.haeryongReaderContext == "string" ? history.state.haeryongReaderContext : null, ju = () => globalThis.location.hash;
+function Mu(e) {
 	let [t, n] = (0, l.useState)(() => matchMedia(e).matches);
 	return (0, l.useEffect)(() => {
 		let t = matchMedia(e), r = () => n(t.matches);
 		return t.addEventListener("change", r), () => t.removeEventListener("change", r);
 	}, [e]), t;
 }
-function wu(e, t, n) {
+function Nu(e, t, n) {
 	let r = new URLSearchParams({ page: n.page });
 	return n.query && r.set("page_query", n.query), n.fragment && r.set("page_fragment", n.fragment), `/documents/${e}/versions/${t}?${r}`;
 }
-var Tu = (e, t) => {
+var Pu = (e, t) => {
 	if (!t || typeof t != "object") return "없음";
 	if (e === "reader-preference") return t.default_page ?? "지정 안 함";
 	if (e === "reading-position") return t.page_path ?? "전체 디렉터리";
 	let n = t.position;
 	return `scroll (${Number(n?.scroll_x) || 0}, ${Number(n?.scroll_y) || 0})`;
 };
-function Eu(e) {
+function Fu(e) {
 	let t = e.controller.state, n = e.controller.captureDispatchAuthority(), r = (0, l.useRef)(n?.nonce);
 	n !== null && (r.current = n.nonce);
 	let i = JSON.stringify([
@@ -33526,35 +33597,35 @@ function Eu(e) {
 		r.current,
 		t.capabilities?.runtime_generation
 	]);
-	return /* @__PURE__ */ (0, $.jsx)(Ou, {
+	return /* @__PURE__ */ (0, $.jsx)(Lu, {
 		...e,
 		owner: i,
 		epoch: a
 	}, a + ":" + e.documentId);
 }
-function Du(e, t) {
+function Iu(e, t) {
 	let n = e.captureDispatchAuthority();
-	return new ou(e.client, new iu(e.journalStorage, t), () => e.requireVerifiedDispatch(n), {
+	return new hu(e.client, new pu(e.journalStorage, t), () => e.requireVerifiedDispatch(n), {
 		generation: () => e.state.capabilities?.runtime_generation ?? "",
 		readGeneration: () => e.readGeneration,
 		passiveClient: e.passiveClient
 	});
 }
-function Ou(e) {
+function Lu(e) {
 	let { controller: t, owner: n } = e, [r] = (0, l.useState)(() => {
 		try {
 			return {
-				personal: Du(t, n),
+				personal: Iu(t, n),
 				error: null
 			};
 		} catch (e) {
 			return {
 				personal: null,
-				error: vu(e)
+				error: Du(e)
 			};
 		}
 	});
-	return r.personal ? /* @__PURE__ */ (0, $.jsx)(ku, {
+	return r.personal ? /* @__PURE__ */ (0, $.jsx)(Ru, {
 		...e,
 		personal: r.personal
 	}) : /* @__PURE__ */ (0, $.jsxs)("section", {
@@ -33570,7 +33641,7 @@ function Ou(e) {
 		]
 	});
 }
-function ku(e) {
+function Ru(e) {
 	let { controller: t, documentId: n, versionId: r, owner: i, epoch: a, personal: o } = e, s = re(), { href: c, navigate: u } = s, d = t.client, [f, p] = (0, l.useState)(null), h = f !== null, g = (0, l.useRef)(0);
 	(0, l.useSyncExternalStore)(o.subscribe, o.revision);
 	let [_, v] = (0, l.useState)(null), [y, b] = (0, l.useState)(null), [x, S] = (0, l.useState)(null), [C, w] = (0, l.useState)(0), [T, E] = (0, l.useState)({
@@ -33592,7 +33663,7 @@ function ku(e) {
 	let [z, B] = (0, l.useState)(0), [V, H] = (0, l.useState)(() => ({
 		versionId: r,
 		state: { kind: "loading" }
-	})), [ee, te] = (0, l.useState)(0), [ne, ae] = (0, l.useState)(null), [oe, se] = (0, l.useState)("evidence"), [U, W] = (0, l.useState)(null), [ce, le] = (0, l.useState)(!1), [ue, K] = (0, l.useState)(!1), [q, de] = (0, l.useState)(""), fe = Cu("(min-width: 1280px)"), pe = Cu("(max-width: 767px)"), me = !pe || ue, J = pe && ue, Y = ce, ge = !fe && ce;
+	})), [ee, te] = (0, l.useState)(0), [ne, ae] = (0, l.useState)(null), [oe, se] = (0, l.useState)("evidence"), [U, W] = (0, l.useState)(null), [ce, le] = (0, l.useState)(!1), [ue, K] = (0, l.useState)(!1), [q, de] = (0, l.useState)(""), fe = Mu("(min-width: 1280px)"), pe = Mu("(max-width: 767px)"), me = !pe || ue, J = pe && ue, Y = ce, ge = !fe && ce;
 	(0, l.useEffect)(() => {
 		pe && ue && ce && K(!1);
 	}, [
@@ -33606,7 +33677,7 @@ function ku(e) {
 			Se.current || o.dispose();
 		});
 	}), [o]);
-	let X = xu(), Ce = e.regionIntent?.regionId ?? null, [we] = (0, l.useState)(() => new ic()), [Te, Ee] = (0, l.useState)(null), [De] = (0, l.useState)(() => new gu()), Oe = (0, l.useRef)(null), Z = (0, l.useRef)({
+	let X = Au(), Ce = e.regionIntent?.regionId ?? null, [we] = (0, l.useState)(() => new pc()), [Te, Ee] = (0, l.useState)(null), [De] = (0, l.useState)(() => new Tu()), Oe = (0, l.useRef)(null), Z = (0, l.useRef)({
 		versionId: r,
 		context: X,
 		page: e.page,
@@ -33617,14 +33688,14 @@ function ku(e) {
 		t.state.capabilities?.runtime_generation
 	]), Ae = (0, l.useMemo)(() => {
 		let e = t.captureDispatchAuthority();
-		return new lc({
+		return new vc({
 			client: d,
 			guard: () => t.requireVerifiedDispatch(e),
 			current: () => {
 				let e = Oe.current, t = Z.current;
 				return e && Se.current && e.versionId === t.versionId && e.pagePath === t.page && e.context === t.context && e.reload === t.reload ? e : null;
 			},
-			navigate: (e, t) => sc(e, ke, t, s),
+			navigate: (e, t) => gc(e, ke, t, s),
 			notice: M
 		});
 	}, [
@@ -33671,7 +33742,7 @@ function ku(e) {
 			});
 		})().catch((e) => {
 			if (!o() || e instanceof m) return;
-			let n = Rr(e, {
+			let n = Kr(e, {
 				operation: "document_load",
 				hosted: t.hostMode,
 				lifecycle: Fe?.document.lifecycle ?? null
@@ -33701,7 +33772,7 @@ function ku(e) {
 				e = await d.versionSuppliedMetadata(r);
 			} catch (e) {
 				if (!i()) return;
-				Vi(e) ? Ie({ kind: "absent" }) : Ie({
+				Xi(e) ? Ie({ kind: "absent" }) : Ie({
 					kind: "error",
 					problem: "공급 메타데이터를 확인하지 못했습니다."
 				});
@@ -33711,7 +33782,7 @@ function ku(e) {
 			else {
 				t = e;
 				try {
-					let t = await qi(e.stream.body, () => !i()), n = await Yi(t, {
+					let t = await na(e.stream.body, () => !i()), n = await ia(t, {
 						etag: e.etag,
 						expectedSha256: a
 					});
@@ -33723,7 +33794,7 @@ function ku(e) {
 						});
 						return;
 					}
-					let r = Gi(JSON.parse(new TextDecoder().decode(t)));
+					let r = ea(JSON.parse(new TextDecoder().decode(t)));
 					if (!i()) return;
 					if (r === null) {
 						Ie({
@@ -33771,7 +33842,7 @@ function ku(e) {
 			u();
 			let t = await d.versionDetail(r);
 			if (u(), t.document_id !== n) throw Error("문서와 버전이 일치하지 않습니다.");
-			let a = await tc(d, r, e.page, async () => {
+			let a = await uc(d, r, e.page, async () => {
 				let e = await o.read(Q("reader-preference"));
 				return e.exists ? e.value.default_page : null;
 			}, u);
@@ -33780,7 +33851,7 @@ function ku(e) {
 				page: a.selected_page,
 				query: e.pageQuery,
 				fragment: e.pageFragment
-			}, f = oc(history.state?.haeryongReaderPosition, ke, s), p = Su(), m = be.current?.context === X ? be.current.position : l !== null && f?.context === X && f.url === c(wu(n, r, l)) + p ? f.position : void 0, h = {
+			}, f = hc(history.state?.haeryongReaderPosition, ke, s), p = ju(), m = be.current?.context === X ? be.current.position : l !== null && f?.context === X && f.url === c(Nu(n, r, l)) + p ? f.position : void 0, h = {
 				context: X,
 				bootstrap: a,
 				location: l,
@@ -33792,11 +33863,11 @@ function ku(e) {
 				page_fragment: "",
 				opened: !0
 			}).catch((e) => {
-				i || M(vu(e));
+				i || M(Du(e));
 			});
 		})().catch((e) => {
 			if (i || e instanceof m) return;
-			let n = Rr(e, {
+			let n = Kr(e, {
 				operation: "reader_bootstrap",
 				hosted: t.hostMode
 			});
@@ -33830,7 +33901,7 @@ function ku(e) {
 			});
 		}).catch((n) => {
 			if (xe.current !== e || n instanceof m) return;
-			let r = Rr(n, {
+			let r = Kr(n, {
 				operation: "version_files",
 				hosted: t.hostMode
 			});
@@ -33867,7 +33938,7 @@ function ku(e) {
 			}));
 		} catch (n) {
 			if (e !== xe.current || n instanceof m) return;
-			let r = Rr(n, {
+			let r = Kr(n, {
 				operation: "version_files",
 				hosted: t.hostMode
 			});
@@ -33883,9 +33954,9 @@ function ku(e) {
 		}
 	}, ze = (e) => {
 		let t = ye.current?.page !== e.page;
-		ye.current = e, t && ae(null), s.replace(c(wu(n, r, e)) + (t ? "" : Su()), history.state);
+		ye.current = e, t && ae(null), s.replace(c(Nu(n, r, e)) + (t ? "" : ju()), history.state);
 	}, Be = (e) => {
-		e.context === X && e.reload === z && e.renderGeneration === Oe.current?.renderGeneration && ia({
+		e.context === X && e.reload === z && e.renderGeneration === Oe.current?.renderGeneration && pa({
 			versionId: e.versionId,
 			pagePath: e.pagePath,
 			regionId: e.regionId
@@ -33921,7 +33992,7 @@ function ku(e) {
 			page: Ke,
 			reload: z,
 			handle: _e.current
-		}, n = () => Je.current !== e.id || sa(t, {
+		}, n = () => Je.current !== e.id || ga(t, {
 			live: Se.current,
 			versionId: Me.current.versionId,
 			context: Me.current.context,
@@ -33963,9 +34034,9 @@ function ku(e) {
 			be.current = {
 				context: p,
 				position: d.exists ? d.value.position : void 0
-			}, s.push(c(wu(n, r, f)), { haeryongReaderContext: p });
+			}, s.push(c(Nu(n, r, f)), { haeryongReaderContext: p });
 		} catch (e) {
-			M(vu(e));
+			M(Du(e));
 		}
 	}, We = async (e = !1) => {
 		let t = ye.current;
@@ -33985,7 +34056,7 @@ function ku(e) {
 		context: X,
 		reload: z
 	} : null, Ce);
-	let qe = ne !== null && ne.intentKey === Ce && aa(ne, {
+	let qe = ne !== null && ne.intentKey === Ce && ma(ne, {
 		versionId: r,
 		pagePath: Ke,
 		context: X,
@@ -34001,7 +34072,7 @@ function ku(e) {
 		z,
 		Te
 	]);
-	let Ye = oc(history.state?.haeryongReferenceReturn, ke, s), Xe = JSON.stringify([
+	let Ye = hc(history.state?.haeryongReferenceReturn, ke, s), Xe = JSON.stringify([
 		a,
 		n,
 		r,
@@ -34015,7 +34086,7 @@ function ku(e) {
 	(0, l.useEffect)(() => (Ae.bind(Xe), () => Ae.bind(null)), [Ae, Xe]);
 	let Ze = Y && oe === "links" ? Xe : null;
 	(0, l.useEffect)(() => (De.bind(Ze), () => De.bind(null)), [De, Ze]), (0, l.useEffect)(() => {
-		X !== null && (k !== null || D?.context === X && D.bootstrap.version_id === r && (!D.bootstrap.renderer_available || D.location === null)) && mc();
+		X !== null && (k !== null || D?.context === X && D.bootstrap.version_id === r && (!D.bootstrap.renderer_available || D.location === null)) && Cc();
 	}, [
 		D,
 		k,
@@ -34034,7 +34105,7 @@ function ku(e) {
 		}), M(null), A(null), S(null), L(null), P(!1), K(!1), le(!1), p({
 			error: e,
 			contextPrefix: t
-		}), mc();
+		}), Cc();
 	}, $e = (e) => {
 		if (t.prepareReconnect(e), !t.hostMode) {
 			let e = I(location.pathname + location.search + location.hash);
@@ -34076,12 +34147,12 @@ function ku(e) {
 				projects: p
 			}), S(null);
 			let _ = (t) => e?.resync ? t : t.catch(() => null), y = [_(o.refreshFromServer(Q("reader-preference"), t.passiveClient, !!e?.resync)), _(o.refreshFromServer(Q("reading-position"), t.passiveClient, !!e?.resync))], x = ve.current, C = Oe.current, w = C?.context === c.context && C.versionId === r && C.reload === c.reload && C.pagePath === c.page ? C.pagePath : x?.context === c.context && x.bootstrap.version_id === r && x.location?.page === c.page ? x.location.page : null;
-			w && yu(w) && y.push(_(o.refreshFromServer(Q("page-position", w), t.passiveClient, !!e?.resync))), await Promise.all(y);
+			w && Ou(w) && y.push(_(o.refreshFromServer(Q("page-position", w), t.passiveClient, !!e?.resync))), await Promise.all(y);
 		} catch (n) {
 			let r = Z.current;
 			if (s !== g.current || c.versionId !== r.versionId || c.context !== r.context || c.reload !== r.reload) return;
 			if (!(n instanceof m)) {
-				let e = Rr(n, {
+				let e = Kr(n, {
 					operation: "document_load",
 					hosted: t.hostMode,
 					lifecycle: Fe?.document.lifecycle ?? null
@@ -34094,7 +34165,7 @@ function ku(e) {
 			}
 			if (e?.resync) throw n;
 		}
-	}), f !== null) return /* @__PURE__ */ (0, $.jsx)(ti, {
+	}), f !== null) return /* @__PURE__ */ (0, $.jsx)(ui, {
 		error: f.error,
 		contextPrefix: f.contextPrefix,
 		headingLevel: 1,
@@ -34116,7 +34187,7 @@ function ku(e) {
 						className: "muted-code",
 						children: r
 					}),
-					/* @__PURE__ */ (0, $.jsx)(lu, {
+					/* @__PURE__ */ (0, $.jsx)(vu, {
 						purposeMetadataEnabled: t.state.capabilities?.features.document_purpose === !0,
 						currentProject: Fe?.projects.find((e) => e.project_id === Fe.document.project_id)?.name,
 						projectId: Fe?.document.project_id,
@@ -34159,7 +34230,7 @@ function ku(e) {
 			/* @__PURE__ */ (0, $.jsxs)("div", {
 				className: "form-row reader-secondary-actions",
 				children: [
-					/* @__PURE__ */ (0, $.jsx)(_u, {
+					/* @__PURE__ */ (0, $.jsx)(Eu, {
 						controller: t,
 						documentId: n,
 						versionId: r,
@@ -34186,7 +34257,7 @@ function ku(e) {
 					])),
 					Ye && /* @__PURE__ */ (0, $.jsx)("button", {
 						onClick: () => {
-							t.requireVerifiedDispatch(t.captureDispatchAuthority()), cc(ke, s);
+							t.requireVerifiedDispatch(t.captureDispatchAuthority()), _c(ke, s);
 						},
 						children: "참조한 페이지로 돌아가기"
 					}),
@@ -34196,11 +34267,11 @@ function ku(e) {
 					}),
 					/* @__PURE__ */ (0, $.jsx)("button", {
 						disabled: !D?.location,
-						onClick: () => void We().catch((e) => M(vu(e))),
+						onClick: () => void We().catch((e) => M(Du(e))),
 						children: "기본 페이지로 지정"
 					}),
 					/* @__PURE__ */ (0, $.jsx)("button", {
-						onClick: () => void We(!0).catch((e) => M(vu(e))),
+						onClick: () => void We(!0).catch((e) => M(Du(e))),
 						children: "기본 페이지 설정 해제"
 					}),
 					/* @__PURE__ */ (0, $.jsx)("button", {
@@ -34210,21 +34281,21 @@ function ku(e) {
 					})
 				]
 			}),
-			/* @__PURE__ */ (0, $.jsx)(Yl, {
+			/* @__PURE__ */ (0, $.jsx)(iu, {
 				controller: t,
 				versionId: r,
 				owner: ke,
 				versionLabel: Pe ? `v${Pe.sequence}` : void 0
 			}, JSON.stringify([ke, r])),
-			/* @__PURE__ */ (0, $.jsx)(Ls, {
+			/* @__PURE__ */ (0, $.jsx)(Ks, {
 				controller: t,
 				documentId: n,
 				lifecycle: Fe?.document.lifecycle ?? "active",
 				onChanged: (e) => {
-					e.lifecycle === "trash" ? Qe(Lr("trash", t.hostMode)) : w((e) => e + 1);
+					e.lifecycle === "trash" ? Qe(Gr("trash", t.hostMode)) : w((e) => e + 1);
 				}
 			}),
-			/* @__PURE__ */ (0, $.jsx)(Wl, {
+			/* @__PURE__ */ (0, $.jsx)($l, {
 				controller: t,
 				documentId: n
 			}, JSON.stringify([ke, n])),
@@ -34253,30 +34324,30 @@ function ku(e) {
 						"data-personal-conflict": "true",
 						children: [
 							"내 값: ",
-							Tu(e.target.kind, e.conflict.operation.intent),
+							Pu(e.target.kind, e.conflict.operation.intent),
 							" · 서버 값: ",
-							e.conflict.server.exists ? Tu(e.target.kind, e.conflict.server.value) : "없음"
+							e.conflict.server.exists ? Pu(e.target.kind, e.conflict.server.value) : "없음"
 						]
 					}),
 					e.conflict && !e.pending ? /* @__PURE__ */ (0, $.jsxs)("div", {
 						className: "form-row",
 						children: [/* @__PURE__ */ (0, $.jsx)("button", {
 							disabled: o.busy(e.target),
-							onClick: () => void o.resolve(e.target, "server").catch((e) => M(vu(e))),
+							onClick: () => void o.resolve(e.target, "server").catch((e) => M(Du(e))),
 							children: "서버 값 유지"
 						}), /* @__PURE__ */ (0, $.jsx)("button", {
 							disabled: o.busy(e.target),
-							onClick: () => void o.resolve(e.target, "local").catch((e) => M(vu(e))),
+							onClick: () => void o.resolve(e.target, "local").catch((e) => M(Du(e))),
 							children: "현재 상태 다시 저장"
 						})]
 					}) : e.issue || o.recoverable(e.target) ? /* @__PURE__ */ (0, $.jsx)("button", {
 						disabled: o.busy(e.target),
-						onClick: () => void o.retry(e.target).catch((e) => M(vu(e))),
+						onClick: () => void o.retry(e.target).catch((e) => M(Du(e))),
 						children: "원래 요청으로 다시 확인"
 					}) : null
 				]
-			}, eu(e.target))),
-			x && /* @__PURE__ */ (0, $.jsx)(ti, {
+			}, lu(e.target))),
+			x && /* @__PURE__ */ (0, $.jsx)(ui, {
 				error: x,
 				contextPrefix: "문서 정보를 불러오지 못했습니다",
 				headingLevel: 3,
@@ -34288,7 +34359,7 @@ function ku(e) {
 				onReconnect: () => $e(x.diagnostics.code),
 				onReload: () => location.reload()
 			}),
-			k && /* @__PURE__ */ (0, $.jsx)(ti, {
+			k && /* @__PURE__ */ (0, $.jsx)(ui, {
 				error: k,
 				contextPrefix: "페이지를 열지 못했습니다",
 				headingLevel: 3,
@@ -34344,15 +34415,15 @@ function ku(e) {
 								children: "파일 목록 닫기"
 							}),
 							/* @__PURE__ */ (0, $.jsx)("h3", { children: "페이지" }),
-							/* @__PURE__ */ (0, $.jsx)("ul", { children: T.items.filter((e) => e.kind === "file" && yu(e.path) && bu(e, q)).map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: /* @__PURE__ */ (0, $.jsx)("a", {
+							/* @__PURE__ */ (0, $.jsx)("ul", { children: T.items.filter((e) => e.kind === "file" && Ou(e.path) && ku(e, q)).map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: /* @__PURE__ */ (0, $.jsx)("a", {
 								"aria-current": e.path === Ke ? "page" : void 0,
-								href: c(wu(n, r, {
+								href: c(Nu(n, r, {
 									page: e.path,
 									query: "",
 									fragment: ""
 								})),
 								onClick: (t) => {
-									t.button !== 0 || t.metaKey || t.ctrlKey || t.shiftKey || t.altKey || (t.preventDefault(), u(wu(n, r, {
+									t.button !== 0 || t.metaKey || t.ctrlKey || t.shiftKey || t.altKey || (t.preventDefault(), u(Nu(n, r, {
 										page: e.path,
 										query: "",
 										fragment: ""
@@ -34361,7 +34432,7 @@ function ku(e) {
 								children: e.path
 							}) }, e.path)) }),
 							/* @__PURE__ */ (0, $.jsx)("h3", { children: "파일" }),
-							/* @__PURE__ */ (0, $.jsx)("ul", { children: T.items.filter((e) => !(e.kind === "file" && yu(e.path)) && bu(e, q)).map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: e.kind === "file" ? /* @__PURE__ */ (0, $.jsx)("button", {
+							/* @__PURE__ */ (0, $.jsx)("ul", { children: T.items.filter((e) => !(e.kind === "file" && Ou(e.path)) && ku(e, q)).map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: e.kind === "file" ? /* @__PURE__ */ (0, $.jsx)("button", {
 								className: "link",
 								onClick: () => {
 									L({
@@ -34376,7 +34447,7 @@ function ku(e) {
 								e.kind,
 								")"
 							] }) }, e.path)) }),
-							T.issue && /* @__PURE__ */ (0, $.jsx)(ti, {
+							T.issue && /* @__PURE__ */ (0, $.jsx)(ui, {
 								error: T.issue,
 								contextPrefix: "파일 목록 오류",
 								headingLevel: 3,
@@ -34400,7 +34471,7 @@ function ku(e) {
 											});
 										}).catch((n) => {
 											if (e !== xe.current || n instanceof m) return;
-											let r = Rr(n, {
+											let r = Kr(n, {
 												operation: "version_files",
 												hosted: t.hostMode
 											});
@@ -34429,7 +34500,7 @@ function ku(e) {
 											});
 										}).catch((n) => {
 											if (e !== xe.current || n instanceof m) return;
-											let r = Rr(n, {
+											let r = Kr(n, {
 												operation: "version_files",
 												hosted: t.hostMode
 											});
@@ -34455,7 +34526,7 @@ function ku(e) {
 							})
 						]
 					}),
-					nt && D?.location && X !== null && D.context === X ? /* @__PURE__ */ (0, $.jsx)(oi, {
+					nt && D?.location && X !== null && D.context === X ? /* @__PURE__ */ (0, $.jsx)(hi, {
 						controller: t,
 						logicalRoute: s.logicalRoute(n, r),
 						owner: i,
@@ -34469,22 +34540,22 @@ function ku(e) {
 						personal: o,
 						onChannelReady: (e) => {
 							let t = Z.current;
-							nc(e, {
+							dc(e, {
 								versionId: t.versionId,
 								context: t.context ?? "",
 								reload: t.reload
-							}) && (Oe.current = e, Ee(e), Ce === null && mc());
+							}) && (Oe.current = e, Ee(e), Ce === null && Cc());
 						},
 						onChannelClosed: () => {
 							Oe.current = null, Ee(null);
 						},
 						onDeliveryRevoked: (e) => {
 							let t = Z.current;
-							Se.current && e.versionId === t.versionId && e.context === t.context && e.reload === t.reload && xu() === e.context && Qe(e.error);
+							Se.current && e.versionId === t.versionId && e.context === t.context && e.reload === t.reload && Au() === e.context && Qe(e.error);
 						},
 						onConnectionFailure: (e) => {
 							let t = Z.current;
-							e.versionId === t.versionId && e.context === t.context && e.reload === t.reload && xu() === e.context && mc();
+							e.versionId === t.versionId && e.context === t.context && e.reload === t.reload && Au() === e.context && Cc();
 						},
 						onNoteContext: (e) => {
 							e.versionId === r && e.pagePath === Ke && e.context === X && e.reload === z && e.renderGeneration === Oe.current?.renderGeneration && W(e);
@@ -34497,10 +34568,10 @@ function ku(e) {
 						onNotice: M,
 						onRegion: Be,
 						onRegionFocus: (e) => {
-							e.context === X && e.reload === z && ac(e, Oe.current, Je.current) && oa(e, {
+							e.context === X && e.reload === z && mc(e, Oe.current, Je.current) && ha(e, {
 								versionId: r,
 								pagePath: Ke
-							}) && (mc(), e.found ? e.focused ? M(`영역 ${e.regionId}에 초점을 맞췄습니다.`) : M(`영역 ${e.regionId}에 초점을 맞추지 못했습니다(오버레이가 열려 있거나 페이지가 초점을 받을 수 없습니다). 본문에서 방향키로 읽은 뒤 영역을 다시 선택하면 초점이 이동하는 경우가 있습니다.`) : M(`선언된 영역 ${e.regionId}에 대응하는 문서 요소를 찾지 못했습니다. 영역 ID는 메타데이터의 논리 식별자이며 읽기에는 영향이 없습니다.`));
+							}) && (Cc(), e.found ? e.focused ? M(`영역 ${e.regionId}에 초점을 맞췄습니다.`) : M(`영역 ${e.regionId}에 초점을 맞추지 못했습니다(오버레이가 열려 있거나 페이지가 초점을 받을 수 없습니다). 본문에서 방향키로 읽은 뒤 영역을 다시 선택하면 초점이 이동하는 경우가 있습니다.`) : M(`선언된 영역 ${e.regionId}에 대응하는 문서 요소를 찾지 못했습니다. 영역 ID는 메타데이터의 논리 식별자이며 읽기에는 영향이 없습니다.`));
 						}
 					}, JSON.stringify([
 						r,
@@ -34523,11 +34594,11 @@ function ku(e) {
 								onClick: () => le(!1),
 								children: "문맥 닫기"
 							}),
-							Le.kind === "ready" && Ke !== null && Xi(Le.metadata, Ke).length > 0 && /* @__PURE__ */ (0, $.jsxs)("div", {
+							Le.kind === "ready" && Ke !== null && aa(Le.metadata, Ke).length > 0 && /* @__PURE__ */ (0, $.jsxs)("div", {
 								className: "region-outline",
 								children: [
 									/* @__PURE__ */ (0, $.jsx)("h3", { children: "영역 개요(현재 페이지)" }),
-									/* @__PURE__ */ (0, $.jsx)("ul", { children: Xi(Le.metadata, Ke).map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: /* @__PURE__ */ (0, $.jsx)("button", {
+									/* @__PURE__ */ (0, $.jsx)("ul", { children: aa(Le.metadata, Ke).map((e) => /* @__PURE__ */ (0, $.jsx)("li", { children: /* @__PURE__ */ (0, $.jsx)("button", {
 										className: "link",
 										"data-selected": qe === e.id ? "true" : void 0,
 										"aria-current": qe === e.id ? "true" : void 0,
@@ -34569,7 +34640,7 @@ function ku(e) {
 								"aria-labelledby": "reader-evidence-tab",
 								hidden: oe !== "evidence",
 								className: "reader-evidence",
-								children: /* @__PURE__ */ (0, $.jsx)(to, {
+								children: /* @__PURE__ */ (0, $.jsx)(uo, {
 									controller: t,
 									version: Pe,
 									versionId: r,
@@ -34584,7 +34655,7 @@ function ku(e) {
 								id: "reader-notes-content",
 								"aria-labelledby": "reader-notes-tab",
 								hidden: oe !== "notes",
-								children: /* @__PURE__ */ (0, $.jsx)(Hl, {
+								children: /* @__PURE__ */ (0, $.jsx)(Zl, {
 									controller: t,
 									documentId: n,
 									owner: ke,
@@ -34610,7 +34681,7 @@ function ku(e) {
 								id: "reader-ask-content",
 								"aria-labelledby": "reader-ask-tab",
 								hidden: oe !== "ask",
-								children: Fe && /* @__PURE__ */ (0, $.jsx)(Sl, {
+								children: Fe && /* @__PURE__ */ (0, $.jsx)(jl, {
 									controller: t,
 									documentId: n,
 									projectId: Fe.document.project_id,
@@ -34637,7 +34708,7 @@ function ku(e) {
 								role: "tabpanel",
 								id: "reader-links-content",
 								"aria-labelledby": "reader-links-tab",
-								children: /* @__PURE__ */ (0, $.jsx)(hu, {
+								children: /* @__PURE__ */ (0, $.jsx)(wu, {
 									controller: t,
 									versionId: r,
 									pagePath: Ke,
@@ -34655,7 +34726,7 @@ function ku(e) {
 													scroll_y: Number(t?.scroll_y) || 0
 												};
 											},
-											navigate: (t) => sc(e, ke, t, s)
+											navigate: (t) => gc(e, ke, t, s)
 										});
 									}
 								}, `${ke}:${r}:${Ke}:${qe}:${X}:${z}`)
@@ -34672,7 +34743,7 @@ function ku(e) {
 				children: [/* @__PURE__ */ (0, $.jsx)("button", {
 					onClick: () => L(null),
 					children: "파일 내려받기 닫기"
-				}), /* @__PURE__ */ (0, $.jsx)(Qs, {
+				}), /* @__PURE__ */ (0, $.jsx)(sc, {
 					controller: t,
 					versionId: F.versionId,
 					filePath: F.path
@@ -34681,7 +34752,7 @@ function ku(e) {
 			N && Fe && /* @__PURE__ */ (0, $.jsxs)("section", { children: [/* @__PURE__ */ (0, $.jsx)("button", {
 				onClick: () => P(!1),
 				children: "가져오기 패널 닫기"
-			}), /* @__PURE__ */ (0, $.jsx)(Xs, {
+			}), /* @__PURE__ */ (0, $.jsx)(ac, {
 				controller: t,
 				projects: Fe.projects,
 				documents: [Fe.document],
@@ -34697,7 +34768,7 @@ function ku(e) {
 }
 //#endregion
 //#region src/app/shell-screens.tsx
-var Au = [{
+var zu = [{
 	screen: "trash",
 	path: "/trash",
 	label: "휴지통"
@@ -34706,7 +34777,7 @@ var Au = [{
 	path: "/settings",
 	label: "설정"
 }];
-function ju({ screen: e, path: t, label: n, current: r }) {
+function Bu({ screen: e, path: t, label: n, current: r }) {
 	let { href: i, navigate: a } = re();
 	return /* @__PURE__ */ (0, $.jsx)("a", {
 		className: "nav-link",
@@ -34719,7 +34790,7 @@ function ju({ screen: e, path: t, label: n, current: r }) {
 		children: n
 	});
 }
-function Mu({ state: e, controller: t }) {
+function Vu({ state: e, controller: t }) {
 	let n = e.cleanupAlerts.length > 0 && /* @__PURE__ */ (0, $.jsx)("div", {
 		className: "banner",
 		"data-tone": "warning",
@@ -34743,7 +34814,7 @@ function Mu({ state: e, controller: t }) {
 		className: "banner",
 		"data-tone": "warning",
 		role: "alert",
-		children: [/* @__PURE__ */ (0, $.jsx)("p", { children: Jo.disconnected }), /* @__PURE__ */ (0, $.jsx)("button", {
+		children: [/* @__PURE__ */ (0, $.jsx)("p", { children: rs.disconnected }), /* @__PURE__ */ (0, $.jsx)("button", {
 			type: "button",
 			onClick: () => void t.verify(),
 			children: "다시 연결"
@@ -34755,7 +34826,7 @@ function Mu({ state: e, controller: t }) {
 		children: /* @__PURE__ */ (0, $.jsx)("p", { children: e.notice })
 	})), n && r ? /* @__PURE__ */ (0, $.jsxs)("div", { children: [n, r] }) : n || r;
 }
-function Nu({ controller: e }) {
+function Hu({ controller: e }) {
 	let { href: t, navigate: n } = re(), r = q(e.state.capabilities?.features, e.hostMode);
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "panel",
@@ -34800,7 +34871,7 @@ function Nu({ controller: e }) {
 		]
 	});
 }
-function Pu({ aiEnabled: e }) {
+function Uu({ aiEnabled: e }) {
 	let { href: t, navigate: n } = re();
 	return /* @__PURE__ */ (0, $.jsxs)("section", {
 		className: "panel",
@@ -34827,16 +34898,16 @@ function Pu({ aiEnabled: e }) {
 		]
 	});
 }
-function Fu({ controller: e, path: t, url: n }) {
+function Wu({ controller: e, path: t, url: n }) {
 	let r = t.split("/"), i = r[2] ?? "", a = r[4] ?? "";
-	return /* @__PURE__ */ (0, $.jsx)(Eu, {
+	return /* @__PURE__ */ (0, $.jsx)(Fu, {
 		controller: e,
 		documentId: i,
 		versionId: a,
-		...ec(new URL(n, location.origin))
+		...lc(new URL(n, location.origin))
 	});
 }
-function Iu(e) {
+function Gu(e) {
 	let [t, n] = (0, l.useState)(e.state);
 	return (0, l.useEffect)(() => e.subscribe(n), [e]), (0, l.useEffect)(() => (e.start(), () => e.stop()), [e]), (0, l.useEffect)(() => {
 		let t = () => {
@@ -34845,7 +34916,7 @@ function Iu(e) {
 		return document.addEventListener("visibilitychange", t), () => document.removeEventListener("visibilitychange", t);
 	}, [e]), t;
 }
-function Lu({ controller: e, state: t, routeState: n, connect: r }) {
+function Ku({ controller: e, state: t, routeState: n, connect: r }) {
 	let { navigate: i } = re(), a = (0, l.useRef)(!1);
 	(0, l.useEffect)(() => {
 		t.phase === "degraded" && (a.current = !0);
@@ -34859,7 +34930,7 @@ function Lu({ controller: e, state: t, routeState: n, connect: r }) {
 		className: "shell-content",
 		children: [/* @__PURE__ */ (0, $.jsx)("p", {
 			role: "status",
-			children: t.phase === "checking" ? Jo.checking : t.notice
+			children: t.phase === "checking" ? rs.checking : t.notice
 		}), t.phase !== "checking" && /* @__PURE__ */ (0, $.jsx)("button", {
 			type: "button",
 			onClick: () => void e.verify(),
@@ -34873,7 +34944,7 @@ function Lu({ controller: e, state: t, routeState: n, connect: r }) {
 			className: "shell-sidebar",
 			"aria-label": "주요 탐색",
 			children: [
-				p.map((e) => /* @__PURE__ */ (0, $.jsx)(ju, {
+				p.map((e) => /* @__PURE__ */ (0, $.jsx)(Bu, {
 					...e,
 					current: d === e.screen
 				}, e.path)),
@@ -34881,7 +34952,7 @@ function Lu({ controller: e, state: t, routeState: n, connect: r }) {
 					className: "nav-group-label",
 					children: "보조"
 				}),
-				Au.map((e) => /* @__PURE__ */ (0, $.jsx)(ju, {
+				zu.map((e) => /* @__PURE__ */ (0, $.jsx)(Bu, {
 					...e,
 					current: d === e.screen
 				}, e.path))
@@ -34913,7 +34984,7 @@ function Lu({ controller: e, state: t, routeState: n, connect: r }) {
 						]
 					})]
 				}),
-				/* @__PURE__ */ (0, $.jsx)(Mu, {
+				/* @__PURE__ */ (0, $.jsx)(Vu, {
 					state: t,
 					controller: e
 				}),
@@ -34940,32 +35011,32 @@ function Lu({ controller: e, state: t, routeState: n, connect: r }) {
 								})
 							})
 						]
-					}) : d === "home" ? /* @__PURE__ */ (0, $.jsx)(jc, { controller: e }) : d === "library" ? /* @__PURE__ */ (0, $.jsx)(Uc, {
+					}) : d === "home" ? /* @__PURE__ */ (0, $.jsx)(Bc, { controller: e }) : d === "library" ? /* @__PURE__ */ (0, $.jsx)(Qc, {
 						controller: e,
 						url: s
-					}) : d === "trash" ? /* @__PURE__ */ (0, $.jsx)(Rs, { controller: e }) : d === "versions" ? /* @__PURE__ */ (0, $.jsx)(Tc, {
+					}) : d === "trash" ? /* @__PURE__ */ (0, $.jsx)(qs, { controller: e }) : d === "versions" ? /* @__PURE__ */ (0, $.jsx)(Pc, {
 						controller: e,
 						documentId: o.path.split("/")[2]
-					}, o.path + ":" + history.state?.haeryongReaderContext) : d === "reader" && o.path ? /* @__PURE__ */ (0, $.jsx)(Fu, {
+					}, o.path + ":" + history.state?.haeryongReaderContext) : d === "reader" && o.path ? /* @__PURE__ */ (0, $.jsx)(Wu, {
 						controller: e,
 						path: o.path,
 						url: s
-					}) : d === "maintenance" || d === "job" ? m ? /* @__PURE__ */ (0, $.jsx)(lo, {
+					}) : d === "maintenance" || d === "job" ? m ? /* @__PURE__ */ (0, $.jsx)(yo, {
 						controller: e,
 						jobId: d === "job" ? o.path.split("/")[3] : void 0
-					}) : /* @__PURE__ */ (0, $.jsx)(Pu, { aiEnabled: h }) : d === "projects" || d === "project" || d === "settings" && o.section === "projects" && !f.has("project") ? /* @__PURE__ */ (0, $.jsx)(Xc, { controller: e }) : d === "sources" ? /* @__PURE__ */ (0, $.jsx)(Zc, {
+					}) : /* @__PURE__ */ (0, $.jsx)(Uu, { aiEnabled: h }) : d === "projects" || d === "project" || d === "settings" && o.section === "projects" && !f.has("project") ? /* @__PURE__ */ (0, $.jsx)(al, { controller: e }) : d === "sources" ? /* @__PURE__ */ (0, $.jsx)(ol, {
 						controller: e,
 						projectId: o.path.split("/")[2]
-					}, o.path.split("/")[2]) : d === "settings" && (!o.section || o.section === "general" || o.section === "connection" || o.section === "about") ? /* @__PURE__ */ (0, $.jsx)(Nu, { controller: e }) : d === "settings" && o.section === "projects" ? /* @__PURE__ */ (0, $.jsx)($c, {
+					}, o.path.split("/")[2]) : d === "settings" && (!o.section || o.section === "general" || o.section === "connection" || o.section === "about") ? /* @__PURE__ */ (0, $.jsx)(Hu, { controller: e }) : d === "settings" && o.section === "projects" ? /* @__PURE__ */ (0, $.jsx)(cl, {
 						controller: e,
 						projectId: f.get("project")
 					}, f.get("project")) : d === "settings" && o.section === "maintenance" ? /* @__PURE__ */ (0, $.jsx)(Ve, {
 						controller: e,
 						projectId: f.get("project") ?? void 0
-					}, f.get("project") ?? "library") : d === "settings" && o.section === "retention" ? /* @__PURE__ */ (0, $.jsx)(tt, { controller: e }) : d === "settings" && o.section === "ai" ? /* @__PURE__ */ (0, $.jsx)(Bo, {
+					}, f.get("project") ?? "library") : d === "settings" && o.section === "retention" ? /* @__PURE__ */ (0, $.jsx)(tt, { controller: e }) : d === "settings" && o.section === "ai" ? /* @__PURE__ */ (0, $.jsx)(Yo, {
 						controller: e,
 						initialProbeAllowed: !a.current
-					}) : d === "settings" && o.section === "sessions" ? /* @__PURE__ */ (0, $.jsx)(ps, { controller: e }) : d === "settings" && o.section === "backup" ? /* @__PURE__ */ (0, $.jsx)(Go, { controller: e }) : d === "settings" && o.section === "storage" ? /* @__PURE__ */ (0, $.jsx)(nl, { controller: e }) : /* @__PURE__ */ (0, $.jsx)(Nu, { controller: e })
+					}) : d === "settings" && o.section === "sessions" ? /* @__PURE__ */ (0, $.jsx)(Ss, { controller: e }) : d === "settings" && o.section === "backup" ? /* @__PURE__ */ (0, $.jsx)(es, { controller: e }) : d === "settings" && o.section === "storage" ? /* @__PURE__ */ (0, $.jsx)(dl, { controller: e }) : /* @__PURE__ */ (0, $.jsx)(Hu, { controller: e })
 				}, `${t.capabilities?.library_id ?? ""}:${t.session?.principal_id ?? ""}:${t.capabilities?.runtime_generation ?? ""}${e.hostMode ? ":" + e.authorityGeneration : ""}`)
 			]
 		})]
@@ -34973,10 +35044,10 @@ function Lu({ controller: e, state: t, routeState: n, connect: r }) {
 }
 //#endregion
 //#region src/client/search-events.ts
-function Ru(e) {
+function qu(e) {
 	return e.trim().length > 0;
 }
-function zu(e, t) {
+function Ju(e, t) {
 	let n = "", r = null, i = "", a = [], o = null, s = (n, r, i) => {
 		if (r === "resync.required") {
 			let r = n && n.includes(":") ? n.split(":")[0] : "", a = n && n.includes(":") ? n.split(":")[1] : "", o = {
@@ -35013,7 +35084,7 @@ function zu(e, t) {
 		for (let e of t) {
 			if (e === "") {
 				let e = r, t = i, n = a.join("\n");
-				if (r = null, i = "", a = [], !Ru(t)) continue;
+				if (r = null, i = "", a = [], !qu(t)) continue;
 				if (o !== null) {
 					let r = o.then(() => s(e, t, n)).finally(() => {
 						o === r && (o = null);
@@ -35039,7 +35110,7 @@ function zu(e, t) {
 }
 //#endregion
 //#region src/client/api-client.ts
-function Bu(e) {
+function Yu(e) {
 	let t = JSON.stringify({
 		version_id: e.version_id,
 		page_path: e.page_path,
@@ -35048,11 +35119,11 @@ function Bu(e) {
 	for (let e = 0; e < n.length; e += 32768) r += String.fromCharCode(...n.subarray(e, e + 32768));
 	return btoa(r).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
-function Vu(e, t) {
+function Xu(e, t) {
 	let n = t.split("?", 1)[0] ?? t, r = e.toUpperCase();
 	return r === "POST" && /^\/api\/v1\/versions\/[^/]+\/render-sessions$/.test(n) ? "reader_open" : r === "POST" && /^\/api\/v1\/versions\/[^/]+\/render-sessions\/[^/]+\/renew$/.test(n) ? "reader_renew" : r === "POST" && /^\/api\/v1\/versions\/[^/]+\/render-sessions\/[^/]+\/close$/.test(n) ? "reader_close" : (r === "GET" || r === "HEAD") && /^\/api\/v1\/versions\/[^/]+\/render-bootstrap$/.test(n) ? "reader_bootstrap" : (r === "GET" || r === "HEAD") && /^\/api\/v1\/versions\/[^/]+$/.test(n) || (r === "GET" || r === "HEAD") && /^\/api\/v1\/documents\/[^/]+$/.test(n) ? "document_load" : (r === "GET" || r === "HEAD") && /^\/api\/v1\/versions\/[^/]+\/files$/.test(n) ? "version_files" : r === "POST" && /^\/api\/v1\/drafts\/[^/]+\/render-sessions$/.test(n) ? "draft_open" : r === "POST" && /^\/api\/v1\/drafts\/[^/]+\/render-sessions\/[^/]+\/renew$/.test(n) ? "draft_renew" : r === "DELETE" && /^\/api\/v1\/drafts\/[^/]+\/render-sessions\/[^/]+$/.test(n) ? "draft_close" : (r === "GET" || r === "HEAD") && /^\/api\/v1\/drafts\/[^/]+$/.test(n) ? "draft_load" : (r === "GET" || r === "HEAD") && /^\/api\/v1\/drafts\/[^/]+\/files$/.test(n) ? "draft_files" : (r === "GET" || r === "HEAD") && /^\/api\/v1\/operations\/[^/]+$/.test(n) ? "operation_lookup" : null;
 }
-var Hu = class {
+var Zu = class {
 	#e;
 	isPassive;
 	constructor(e, t) {
@@ -35087,7 +35158,7 @@ var Hu = class {
 	async #o(e, t, n, r) {
 		let i = this.#t, a = await this.#s(e, t, n, new AbortController().signal, r);
 		if (i !== this.#t) throw a.body?.cancel().catch(() => void 0), new m();
-		if (!a.ok) throw await this.#n(a, i, !(r instanceof Uint8Array) || a.status === 503, Vu(e, t));
+		if (!a.ok) throw await this.#n(a, i, !(r instanceof Uint8Array) || a.status === 503, Xu(e, t));
 		if (a.status === 204) return {
 			status: a.status,
 			data: null
@@ -35392,7 +35463,7 @@ var Hu = class {
 		return {
 			etag: r.headers.get("ETag"),
 			stream: {
-				body: yi(r.body, () => n !== this.#t),
+				body: Oi(r.body, () => n !== this.#t),
 				cancel: () => t.abort()
 			}
 		};
@@ -35505,11 +35576,11 @@ var Hu = class {
 	async #p(e) {
 		let t = new AbortController(), n = this.#t, r = await this.#s("GET", e, new Headers(), t.signal, void 0, !0);
 		if (n !== this.#t) throw r.body?.cancel(), new m();
-		if (!r.ok || !r.body) throw await this.#n(r, n, !1, Vu("GET", e));
+		if (!r.ok || !r.body) throw await this.#n(r, n, !1, Xu("GET", e));
 		let i = r.headers.get("ETag") ?? "", a = r.headers.get("Content-Length") ?? "", o = r.headers.get("Content-Type") ?? "";
 		if (!/^"sha256-[0-9a-f]{64}"$/.test(i) || !/^\d+$/.test(a) || !o) throw t.abort(), Error("Invalid saved-text stream metadata");
 		return {
-			body: yi(r.body, () => n !== this.#t),
+			body: Oi(r.body, () => n !== this.#t),
 			cancel: () => t.abort(),
 			etag: i,
 			bytes_sha256: i.slice(8, -1),
@@ -35595,7 +35666,7 @@ var Hu = class {
 	}
 	async verifyContextFresh(e, t, n) {
 		let r = `/api/v1/contexts/${encodeURIComponent(e)}`, i = `"sha256-${n}"`, a = this.#t, o = new Headers({
-			"Haeryong-Context-Binding": Bu(t),
+			"Haeryong-Context-Binding": Yu(t),
 			"If-None-Match": i
 		}), s = await this.#s("GET", r, o, new AbortController().signal);
 		if (a !== this.#t) throw new m();
@@ -35669,9 +35740,9 @@ var Hu = class {
 	async #m(e) {
 		let t = new AbortController(), n = this.#t, r = await this.#s("GET", e, new Headers(), t.signal, void 0, !0);
 		if (n !== this.#t) throw r.body?.cancel().catch(() => void 0), new m();
-		if (!r.ok || !r.body) throw await this.#n(r, n, r.status === 503, Vu("GET", e));
+		if (!r.ok || !r.body) throw await this.#n(r, n, r.status === 503, Xu("GET", e));
 		return {
-			body: yi(r.body, () => n !== this.#t),
+			body: Oi(r.body, () => n !== this.#t),
 			cancel: () => t.abort()
 		};
 	}
@@ -35702,7 +35773,7 @@ var Hu = class {
 		return this.#i("GET", "/api/v1/session");
 	}
 	providerStatus() {
-		return this.#i("GET", "/api/v1/providers").then(gi);
+		return this.#i("GET", "/api/v1/providers").then(Ti);
 	}
 	capabilities() {
 		return this.#i("GET", "/api/v1/capabilities");
@@ -35726,7 +35797,7 @@ var Hu = class {
 		return this.#i("GET", "/api/v1/status");
 	}
 	subscribeEvents() {
-		let e = /* @__PURE__ */ new Set(), t = /* @__PURE__ */ new Set(), n = new TextDecoder(), r = new AbortController(), i = this.#t, a = zu(async () => {
+		let e = /* @__PURE__ */ new Set(), t = /* @__PURE__ */ new Set(), n = new TextDecoder(), r = new AbortController(), i = this.#t, a = Ju(async () => {
 			if (i === this.#t && !r.signal.aborted) {
 				let t = [...e];
 				await Promise.all(t.map((e) => {
@@ -35796,7 +35867,7 @@ var Hu = class {
 			}
 		};
 	}
-}, Uu = class e extends Hu {
+}, Qu = class e extends Zu {
 	#e = null;
 	transport;
 	publicOrigin;
@@ -35864,7 +35935,7 @@ var Hu = class {
 			signal: AbortSignal.any([t, this.#t.abort.signal])
 		});
 	}
-}, Wu = class {
+}, $u = class {
 	#e = null;
 	get storageAvailable() {
 		return !1;
@@ -35881,9 +35952,9 @@ var Hu = class {
 };
 //#endregion
 //#region src/consumable.tsx
-function Gu(e, t) {
+function ed(e, t) {
 	if (t.shellOrigin !== e.ownerDocument.location?.origin) throw Error("shellOrigin must match the mounted document");
-	let n = k(t), r = new Uu(t.transport, t.shellOrigin), i = new Zo(r, new Wu()), a = e.ownerDocument, o = a.createElement("div");
+	let n = k(t), r = new Qu(t.transport, t.shellOrigin), i = new os(r, new $u()), a = e.ownerDocument, o = a.createElement("div");
 	o.dataset.haeryongMount = "", e.appendChild(o);
 	let s = (0, u.createRoot)(o), c = a.title;
 	t.pageTitle !== void 0 && (a.title = t.pageTitle);
@@ -35898,20 +35969,20 @@ function Gu(e, t) {
 		}
 	};
 }
-function Ku({ mount: e, router: t }) {
-	let n = (0, l.useSyncExternalStore)(t.subscribe, t.snapshot), r = Iu(e.controller);
+function td({ mount: e, router: t }) {
+	let n = (0, l.useSyncExternalStore)(t.subscribe, t.snapshot), r = Gu(e.controller);
 	return /* @__PURE__ */ (0, $.jsx)(ne.Provider, {
 		value: t.navigation,
-		children: /* @__PURE__ */ (0, $.jsx)(Lu, {
+		children: /* @__PURE__ */ (0, $.jsx)(Ku, {
 			controller: e.controller,
 			state: r,
 			routeState: n
 		})
 	});
 }
-function qu(e, t) {
-	let n = Gu(e, t), r = te(t, n.container);
-	return n.root.render(/* @__PURE__ */ (0, $.jsx)(Ku, {
+function nd(e, t) {
+	let n = ed(e, t), r = te(t, n.container);
+	return n.root.render(/* @__PURE__ */ (0, $.jsx)(td, {
 		mount: n,
 		router: r
 	})), {
@@ -35921,12 +35992,12 @@ function qu(e, t) {
 		}
 	};
 }
-function Ju({ controller: e, options: t, logicalRoute: n }) {
+function rd({ controller: e, options: t, logicalRoute: n }) {
 	let r = re(), { documentId: i, versionId: a, page: o, pageQuery: s = "", pageFragment: c = "" } = t, [u] = (0, l.useState)(() => crypto.randomUUID()), [d] = (0, l.useState)(() => JSON.stringify([
 		e.state.capabilities?.library_id,
 		e.state.session?.principal_id,
 		e.journalScopeId
-	])), [f] = (0, l.useState)(() => Du(e, d)), [p, m] = (0, l.useState)(null), [h, g] = (0, l.useState)(null), [_, v] = (0, l.useState)(0), [y, b] = (0, l.useState)(""), [x, S] = (0, l.useState)(!1);
+	])), [f] = (0, l.useState)(() => Iu(e, d)), [p, m] = (0, l.useState)(null), [h, g] = (0, l.useState)(null), [_, v] = (0, l.useState)(0), [y, b] = (0, l.useState)(""), [x, S] = (0, l.useState)(!1);
 	if ((0, l.useEffect)(() => () => f.dispose(), [f]), (0, l.useEffect)(() => {
 		let t = !0, n = e.captureDispatchAuthority();
 		return g(null), (async () => {
@@ -35936,7 +36007,7 @@ function Ju({ controller: e, options: t, logicalRoute: n }) {
 			let s = await e.client.renderBootstrap(a, o);
 			t && (e.requireVerifiedDispatch(n), m(s));
 		})().catch((e) => {
-			t && g(Rr(e, {
+			t && g(Kr(e, {
 				operation: "reader_bootstrap",
 				hosted: !0
 			}));
@@ -35949,7 +36020,7 @@ function Ju({ controller: e, options: t, logicalRoute: n }) {
 		a,
 		o,
 		_
-	]), !p) return h ? /* @__PURE__ */ (0, $.jsx)(ti, {
+	]), !p) return h ? /* @__PURE__ */ (0, $.jsx)(ui, {
 		error: h,
 		contextPrefix: "페이지를 열지 못했습니다",
 		headingLevel: 2,
@@ -35966,7 +36037,7 @@ function Ju({ controller: e, options: t, logicalRoute: n }) {
 	});
 	let C = e.state.capabilities?.renderer_unavailable_reason ?? p.renderer_unavailable_reason, w = p.selected_page ?? o;
 	return /* @__PURE__ */ (0, $.jsxs)($.Fragment, { children: [
-		p.renderer_available && !C && p.selected_page !== null ? /* @__PURE__ */ (0, $.jsx)(oi, {
+		p.renderer_available && !C && p.selected_page !== null ? /* @__PURE__ */ (0, $.jsx)(hi, {
 			controller: e,
 			owner: d,
 			context: u,
@@ -35995,21 +36066,21 @@ function Ju({ controller: e, options: t, logicalRoute: n }) {
 			onClick: () => S(!0),
 			children: "원본 내려받기"
 		}),
-		w && x && /* @__PURE__ */ (0, $.jsx)(Qs, {
+		w && x && /* @__PURE__ */ (0, $.jsx)(sc, {
 			controller: e,
 			versionId: a,
 			filePath: w
 		})
 	] });
 }
-function Yu({ mount: e, options: t }) {
-	let { controller: n, routes: r } = e, i = Iu(n);
+function id({ mount: e, options: t }) {
+	let { controller: n, routes: r } = e, i = Gu(n);
 	if (i.phase !== "verified" || !i.session) return /* @__PURE__ */ (0, $.jsx)("p", {
 		role: "status",
 		children: i.notice
 	});
 	let { documentId: a, versionId: o } = t;
-	return /* @__PURE__ */ (0, $.jsx)(Ju, {
+	return /* @__PURE__ */ (0, $.jsx)(rd, {
 		controller: n,
 		options: t,
 		logicalRoute: r.logicalRoute(a, o)
@@ -36019,17 +36090,17 @@ function Yu({ mount: e, options: t }) {
 		n.authorityGeneration
 	]));
 }
-function Xu(e, t) {
+function ad(e, t) {
 	let n = RegExp("^" + C + "$");
 	if (!n.test(t.documentId) || !n.test(t.versionId)) throw Error("Expected document and version IDs");
-	let r = Gu(e, t), i = ee(t, r.container);
+	let r = ed(e, t), i = ee(t, r.container);
 	return r.root.render(/* @__PURE__ */ (0, $.jsx)(ne.Provider, {
 		value: i,
-		children: /* @__PURE__ */ (0, $.jsx)(Yu, {
+		children: /* @__PURE__ */ (0, $.jsx)(id, {
 			mount: r,
 			options: t
 		})
 	})), { unmount: () => r.unmount(!0) };
 }
 //#endregion
-export { qu as mountHaeryongScreens, Xu as mountHaeryongViewer };
+export { nd as mountHaeryongScreens, ad as mountHaeryongViewer };

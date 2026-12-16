@@ -80,6 +80,56 @@ const receipt = (value: unknown): ContextReceipt => {
   return value;
 };
 
+const CAPABILITY_CONTEXT_PATH_RE = /(?:^|[/?&#=\s"'])\/?rd?\/[0-9a-f]{32,}(?:[/?&#=\s"']|$)/i;
+const EXCESSIVE_NESTED_ESCAPE_RE = /%(?:25){4,}/i;
+const MAX_CONTEXT_DECODE_PASSES = 64;
+const CONTEXT_SCAN_OVERLAP_CHARS = 8192;
+const MAX_UPLOAD_TAIL_ENTRIES = 256;
+
+// Retained across ACK-loss retries and new ContextTransferHost instances within the
+// same runtime so a chunk-boundary split token is still caught when a lost ACK resumes.
+const uploadOffsetTails = new Map<string, string>();
+
+function rememberUploadTail(uploadId: string, endOffset: number, text: string): void {
+  const key = `${uploadId}:${endOffset}`;
+  if (uploadOffsetTails.size >= MAX_UPLOAD_TAIL_ENTRIES && !uploadOffsetTails.has(key)) {
+    const oldest = uploadOffsetTails.keys().next().value;
+    if (oldest !== undefined) uploadOffsetTails.delete(oldest);
+  }
+  uploadOffsetTails.set(key, text.slice(-CONTEXT_SCAN_OVERLAP_CHARS));
+}
+
+function clearUploadTails(uploadId: string | null): void {
+  if (!uploadId) return;
+  const prefix = `${uploadId}:`;
+  for (const key of Array.from(uploadOffsetTails.keys())) {
+    if (key.startsWith(prefix)) uploadOffsetTails.delete(key);
+  }
+}
+
+function containsCapabilityTokenInContext(text: string, activeToken?: string | null): boolean {
+  if (!text) return false;
+  if (EXCESSIVE_NESTED_ESCAPE_RE.test(text)) return true;
+  const needle = activeToken ? activeToken.toLowerCase() : "";
+  let current = text;
+  for (let pass = 0; pass < MAX_CONTEXT_DECODE_PASSES; pass++) {
+    if (needle && current.toLowerCase().includes(needle)) return true;
+    if (CAPABILITY_CONTEXT_PATH_RE.test(current)) return true;
+    if (!current.includes("%")) return false;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      decoded = current.replace(/%[0-9a-f]{2}/gi, (seq) => {
+        try { return decodeURIComponent(seq); } catch { return seq; }
+      });
+    }
+    if (decoded === current) return false;
+    current = decoded;
+  }
+  return true;
+}
+
 // One instance belongs to an active page channel. The journal survives channel
 // loss; this object's disposal never abandons uploads or deletes context pins.
 export class ContextTransferHost {
@@ -90,16 +140,19 @@ export class ContextTransferHost {
   readonly #guard: () => void;
   readonly #verify: (binding: ContextBinding, receipt: ContextReceipt) => Promise<void>;
   readonly #wait: (ms: number) => Promise<void>;
+  readonly #activeCapabilityToken: string | null;
+  readonly #decoder = new TextDecoder();
   #records = new Map<string, ContextJournal>();
   #queues = new Map<string, Promise<unknown>>();
 
-  constructor(client: ContextClient, journal: ContextJournalStore, authority: ContextAuthority, binding: ContextBinding, guard: () => void, verify: (binding: ContextBinding, receipt: ContextReceipt) => Promise<void>, wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
+  constructor(client: ContextClient, journal: ContextJournalStore, authority: ContextAuthority, binding: ContextBinding, guard: () => void, verify: (binding: ContextBinding, receipt: ContextReceipt) => Promise<void>, wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)), activeCapabilityToken: string | null = null) {
     this.#client = client; this.#journal = journal;
     this.#authority = { ...authority };
     // A page-channel binding also carries document_id. The context target
     // has its own closed three-member wire schema; never spread that DTO.
     this.#binding = { version_id: binding.version_id, page_path: binding.page_path, render_instance_id: binding.render_instance_id };
     this.#guard = guard; this.#verify = verify; this.#wait = wait;
+    this.#activeCapabilityToken = activeCapabilityToken;
   }
 
   handle(type: string, payload: Record<string, unknown>): Promise<ContextReply> {
@@ -160,20 +213,38 @@ export class ContextTransferHost {
       if (!(payload.bytes instanceof ArrayBuffer) || !Number.isSafeInteger(payload.offset) || (payload.offset as number) < 0 || (payload.offset as number) > record.offset || typeof payload.bytes_sha256 !== "string") throw new ContextTransferError("CONTEXT_CHUNK_SEQUENCE", false);
       const bytes = new Uint8Array(payload.bytes);
       if (!bytes.length || bytes.length > 65536 || hex(sha256(bytes)) !== payload.bytes_sha256) throw new ContextTransferError("CONTEXT_CHUNK_DIGEST", false);
-      this.#save(record);
       const start = payload.offset as number;
+      const chunkText = this.#decoder.decode(bytes);
+      let overlap = "";
+      if (start > 0) {
+        const cachedTail = uploadOffsetTails.get(`${record.uploadId}:${start}`);
+        if (cachedTail === undefined) {
+          throw new ContextTransferError("CONTEXT_SCAN_OVERLAP_UNAVAILABLE", false);
+        }
+        overlap = cachedTail;
+      }
+      const scanWindow = overlap + chunkText;
+      if (containsCapabilityTokenInContext(scanWindow, this.#activeCapabilityToken)) {
+        throw new ContextTransferError("CONTEXT_CAPABILITY_TOKEN_FORBIDDEN", false);
+      }
+      // Record overlap BEFORE putUploadEntry so a lost ACK after server commit still retains
+      // the exact tail for the resumed chunk at start + bytes.length.
+      rememberUploadTail(record.uploadId, start + bytes.length, scanWindow);
+      this.#save(record);
       const ack = await this.#client.putUploadEntry(record.uploadId, { path: "_input", kind: "file", offset: start, bytes, chunkSha256: payload.bytes_sha256, final: false });
       this.#guard();
       if (Number(ack.accepted_offset) !== start + bytes.length) throw new ContextTransferError("CONTEXT_ACK_MISMATCH", false);
       record.offset = Math.max(record.offset, start + bytes.length); this.#save(record); return this.#ack(record);
     }
     if (type === "context.transfer.end") {
+      clearUploadTails(record.uploadId);
       if (typeof payload.bytes_sha256 !== "string" || !/^[a-f0-9]{64}$/.test(payload.bytes_sha256)) throw new ContextTransferError("CONTEXT_FINAL_DIGEST", false);
       if (record.digest && record.digest !== payload.bytes_sha256) throw new ContextTransferError("CONTEXT_INTENT_CHANGED", false);
       record.digest = payload.bytes_sha256; this.#save(record);
       return this.#finish(record);
     }
     if (type === "context.transfer.abort") {
+      clearUploadTails(record.uploadId);
       // Stop the channel transfer only. Explicit staging abandonment is a
       // separate owner action; channel loss proves no authority to delete it.
       record.aborted = true; this.#save(record);

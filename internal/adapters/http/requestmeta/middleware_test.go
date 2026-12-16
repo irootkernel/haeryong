@@ -278,4 +278,38 @@ var _ = Describe("Outermost request_id and scrubbed HTTP rejection logs", Label(
 		Expect(entry.ReasonCode).To(Equal("unspecified"))
 		Expect(entry.ReplayedRequestID).To(BeEmpty())
 	})
+
+	It("preserves canonical renderer reason codes (render_session_not_found, render_session_closed, owner_check_retryable) in RejectionLog", func() {
+		cases := []struct {
+			status int
+			code   string
+			reason string
+		}{
+			{http.StatusNotFound, "NOT_FOUND", "render_session_not_found"},
+			{http.StatusConflict, "INVALID_TRANSITION", "render_session_closed"},
+			{http.StatusServiceUnavailable, "SERVICE_RECOVERING", "owner_check_retryable"},
+			{http.StatusForbidden, "FORBIDDEN", "shell_origin_unregistered"},
+			{http.StatusForbidden, "FORBIDDEN", "shell_origin_scope_mismatch"},
+			{http.StatusForbidden, "FORBIDDEN", "render_principal_ended"},
+			{http.StatusForbidden, "FORBIDDEN", "handoff_origin_denied"},
+			{http.StatusConflict, "CONFLICT", "external_cookie_slot_occupied"},
+		}
+		for _, tc := range cases {
+			var captured []requestmeta.RejectionLog
+			h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				reqID, _ := requestmeta.ExistingID(r)
+				_, _ = w.Write([]byte(`{"error":{"code":"` + tc.code + `","message":"renderer","retryable":false,"details":{"reason":"` + tc.reason + `"}},"request_id":"` + reqID + `"}`))
+			})
+			mw := requestmeta.Middleware(requestmeta.MiddlewareOptions{
+				OnLog: func(entry requestmeta.RejectionLog) { captured = append(captured, entry) },
+			}, h)
+			rec := httptest.NewRecorder()
+			mw.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9270/api/v1/versions/11111111-1111-4111-8111-111111111111/render-sessions/22222222-2222-4222-8222-222222222222/renew", nil))
+			Expect(rec.Code).To(Equal(tc.status))
+			Expect(captured).To(HaveLen(1))
+			Expect(captured[0].ReasonCode).To(Equal(tc.reason))
+		}
+	})
 })

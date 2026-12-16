@@ -12,6 +12,7 @@ import {
   classifyDeliveryError,
   classifyDocumentLifecycleClosed,
   classifyHostedDraftPreviewBlocked,
+  createFrameLoadTracker,
   isFatalDraftChannelError,
   scrubDiagnosticText,
   ViewerConnectionError,
@@ -718,4 +719,58 @@ test("F10: DraftPreview keeps draft iframe open on post-ready AUTHORED_SCRIPT_ER
   assert.equal(isFatalDraftChannelError("PAGE_CHANNEL_ERROR", false), true);
   assert.equal(isFatalDraftChannelError("UNKNOWN_HANDSHAKE_ERR", false), true);
   assert.equal(isFatalDraftChannelError("UNKNOWN_RUNTIME_ERR", true), false);
+});
+
+test("EPIC-017 cross-task #2: createFrameLoadTracker detects page-2+ silent loader failure across all load/announcement orders", () => {
+  // Order A: Normal page 1 (viewer.loaded -> load) -> broken page 2 (load without viewer.loaded).
+  const trackerA = createFrameLoadTracker();
+  trackerA.onAnnouncement(1, false);
+  assert.equal(trackerA.onFrameLoad(1), false, "page 1 load completes normal announcement");
+  assert.equal(trackerA.onFrameLoad(1), true, "page 2 load without new viewer.loaded triggers re-arm");
+  // After re-arming with generation 2 (documentLoaded=true), a 3rd broken load also triggers.
+  trackerA.onAnnouncement(2, true);
+  assert.equal(trackerA.onFrameLoad(2), true, "page 3 broken load also triggers");
+
+  // Order B: Delayed page 1 announcement arriving after document load (both documentLoaded=true and documentLoaded=false) -> broken page 2.
+  for (const docLoaded of [true, false]) {
+    const trackerB = createFrameLoadTracker();
+    assert.equal(trackerB.onFrameLoad(0), false, `initial load before delayed viewer.loaded (documentLoaded=${docLoaded})`);
+    trackerB.onAnnouncement(1, docLoaded);
+    assert.equal(trackerB.onFrameLoad(1), true, `page 2 load without viewer.loaded triggers even after delayed page 1 (documentLoaded=${docLoaded})`);
+  }
+
+  // Order C: Healthy page 1 -> healthy page 2 -> broken page 3.
+  const trackerC = createFrameLoadTracker();
+  trackerC.onAnnouncement(1, false);
+  assert.equal(trackerC.onFrameLoad(1), false);
+  trackerC.onAnnouncement(2, false);
+  assert.equal(trackerC.onFrameLoad(2), false, "healthy page 2 load does not false-trigger");
+  assert.equal(trackerC.onFrameLoad(2), true, "broken page 3 load triggers");
+
+  // Order D: Healthy page 1 -> page 2 load before delayed announcement -> re-arm -> delayed page 2 announcement(false) -> broken page 3 load.
+  for (const docLoaded of [true, false]) {
+    const trackerD = createFrameLoadTracker();
+    trackerD.onAnnouncement(1, false);
+    assert.equal(trackerD.onFrameLoad(1), false, "page 1 normal load");
+    assert.equal(trackerD.onFrameLoad(1), true, "page 2 load ahead of announcement triggers re-arm");
+    trackerD.onReArm(2);
+    trackerD.onAnnouncement(3, docLoaded);
+    assert.equal(trackerD.onFrameLoad(3), true, `broken page 3 load triggers after delayed page 2 announcement (documentLoaded=${docLoaded})`);
+  }
+
+  // Order E: After Order D re-arm + delayed announcement, a healthy page 3 still completes without false trigger.
+  const trackerE = createFrameLoadTracker();
+  trackerE.onAnnouncement(1, false);
+  assert.equal(trackerE.onFrameLoad(1), false);
+  assert.equal(trackerE.onFrameLoad(1), true);
+  trackerE.onReArm(2);
+  trackerE.onAnnouncement(3, false);
+  trackerE.onAnnouncement(4, false);
+  assert.equal(trackerE.onFrameLoad(4), false, "healthy page 3 load after delayed page 2 does not false-trigger");
+  assert.equal(trackerE.onFrameLoad(4), true, "broken page 4 load still triggers");
+
+  // Reset clears state cleanly on reopen/new session.
+  trackerC.reset();
+  trackerC.onAnnouncement(1, false);
+  assert.equal(trackerC.onFrameLoad(1), false);
 });

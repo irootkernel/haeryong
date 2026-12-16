@@ -666,19 +666,23 @@ func evaluateTailscaleServeState(
 
 	normProxy, _, proxyOK := normalizeLoopbackProxy(observedProxy)
 	if !proxyOK || normProxy != expectedUpstream {
+		safeObserved := "an invalid or non-IPv4-loopback upstream target"
+		if proxyOK {
+			safeObserved = normProxy
+		}
 		*anomalies = append(*anomalies, doctorAnomaly{
 			Code:     "wrong_upstream_target",
 			Severity: "error",
 			Field:    "/network/listener/port",
 			Reason:   "wrong_upstream_target",
-			Guidance: fmt.Sprintf("Tailscale Serve points to %q instead of %s. Re-point persistently with `%s` (avoid foreground `tailscale serve`).", observedProxy, expectedUpstream, persistentCmd),
+			Guidance: fmt.Sprintf("Tailscale Serve points to %s instead of %s. Re-point persistently with `%s` (avoid foreground `tailscale serve`).", safeObserved, expectedUpstream, persistentCmd),
 		})
 		return doctorRemoteState{
 			Status:       "fail",
 			OK:           boolPtr(false),
 			ServeChecked: true,
 			Reason:       "wrong_upstream_target",
-			Detail:       fmt.Sprintf("Tailscale Serve upstream %q does not match expected %s", observedProxy, expectedUpstream),
+			Detail:       fmt.Sprintf("Tailscale Serve upstream (%s) does not match expected %s", safeObserved, expectedUpstream),
 		}
 	}
 

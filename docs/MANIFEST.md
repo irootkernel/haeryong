@@ -186,7 +186,7 @@ This inventory covers 300 other files: all Markdown documents and Python documen
 | `tasks/EPIC-017/TASK-017-02.md` | 11291 | `48c61fc69188c4c0f56de77af83f2783ca5e54bf93e18f24243622feedc3d296` |
 | `tasks/EPIC-017/TASK-017-03.md` | 8592 | `02b47b77ddd7921bfb7ffcae7d847551476ddf8a469a02a73dd36241b5d9eb69` |
 | `tasks/EPIC-017/TASK-017-04.md` | 6853 | `34fbb1dda29af59b5cc0e23ac8567a44c8b1b73d0d03be612b30a2a126f1be9f` |
-| `tasks/EPIC-017/TASK-017-05.md` | 10246 | `734ee22a22fb6d2319d72b38b4446f3a10abf32ba2eda1d0a6f912dfd3a33354` |
+| `tasks/EPIC-017/TASK-017-05.md` | 10253 | `8babd5d164409f8bb551af158ce587dd17c408f4a77bc48ec009a6c844226720` |
 | `tasks/EPIC-018/TASK-018-01.md` | 6699 | `2920835abe5f9499fefac7237bd27337b295557302c49a407466266044da63cf` |
 | `tasks/EPIC-018/TASK-018-02.md` | 5871 | `3934c7bcdf0ea44dc881780dc0a5113755ce04e44a023df0a70d914b1193cc4b` |
 | `tasks/EPIC-018/TASK-018-03.md` | 8263 | `f49d46ee59bf8e9968e58d3c2ddadd5f84b9a089fdfdbc7df78b02aba0e1d01e` |
@@ -231,7 +231,7 @@ This inventory covers 300 other files: all Markdown documents and Python documen
 | `testing/epic-014-cockpit-gate.md` | 10436 | `08c8c9a3304a1687ae710fa553ae545b4cee77249e95d360901886843a62ad34` |
 | `testing/epic-016-test-pyramid-gate.md` | 27451 | `c88162a02bda62c78e9dde99a1cfce3ac3e9f7b40a3c10dcc9e83581888ced8b` |
 | `testing/epic-016-verification-profile.md` | 9901 | `607c794980e11fdc810c1d3b2af3fad37a349c043c02361fc24ed3280b4d35f5` |
-| `testing/epic-017-single-port-tailscale-gate.md` | 47317 | `00a65f4f506832a6a84ab88d22ffcdb49cf103ba62a535edd97de2e85a68af33` |
+| `testing/epic-017-single-port-tailscale-gate.md` | 47753 | `a01d67e5a4019015cffc36a7a08c717891dc2b1c1baac950e9d3220b87203c7b` |
 | `testing/epic-harmony-verification-profile.md` | 9698 | `03e984c60e4a341bac1183f9269220f0bbc78c5a50eb4da4b1c10f94544e609a` |
 | `testing/evidence-presentation.md` | 18554 | `83d514c7fba43c1a1a48291eea12ec9558d896cd9442d78ff3ec0bf729b48aec` |
 | `testing/finding-decisions.md` | 20294 | `74f37a325be246e0aae020fb1f86c0ada2a35dd1598335233367a18491a38d4f` |

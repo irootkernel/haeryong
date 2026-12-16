@@ -9,7 +9,7 @@ import { draftPreviewPolicy } from "../app/screens/viewer-visibility.ts";
 import type { ReaderPageContext, ReferenceActivation } from "../app/screens/reader-navigation.ts";
 import { ViewerChannel, computeSessionProof, containsCapabilityToken, extractCapabilityToken, sanitizeLogicalParam } from "./channel.ts";
 import { RenderSessionLease, draftSessionClient, draftCandidateIdentity } from "./render-session.ts";
-import { classifyDeliveryError, classifyHostedDraftPreviewBlocked, isFatalDraftChannelError, scrubDiagnosticText, ViewerConnectionError, type ClassifiedDeliveryError, type DeliveryOperation } from "./delivery-errors.ts";
+import { classifyDeliveryError, classifyHostedDraftPreviewBlocked, createFrameLoadTracker, isFatalDraftChannelError, scrubDiagnosticText, ViewerConnectionError, type ClassifiedDeliveryError, type DeliveryOperation } from "./delivery-errors.ts";
 import { DeliveryErrorCard } from "./delivery-error-card.tsx";
 import { useReviewInvalidation } from "../app/screens/review-refresh.ts";
 import { ReaderLocationTracker, type ReaderLocation } from "./reader-location.ts";
@@ -85,6 +85,7 @@ export function IsolatedViewer(props: ViewerProps) {
   const [failure, setFailure] = useState<ViewerFailureState | null>(null);
   const retireDelivery = useRef<((error: unknown) => void) | null>(null);
   const onFrameError = useRef<(() => void) | null>(null);
+  const onFrameLoad = useRef<(() => void) | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [retry, setRetry] = useState(0);
   const reopening = useRef(false);
@@ -144,6 +145,7 @@ export function IsolatedViewer(props: ViewerProps) {
     const captured = controller.captureDispatchAuthority();
     let active = true, activeSessionId: string | null = null, activeContentBaseUrl: string | null = null, activeCapabilityToken: string | null = null, activeSessionProof: string | null = null, channel: ViewerChannel | null = null;
     let generation = 0;
+    const frameLoadTracker = createFrameLoadTracker();
     const claimedAnnouncements = new Set<string>();
     const seenAnnouncements = new Set<string>();
     let poll: ReturnType<typeof setInterval> | null = null;
@@ -200,6 +202,7 @@ export function IsolatedViewer(props: ViewerProps) {
       if (claimedAnnouncements.has(loaded.announcement_id) || seenAnnouncements.has(loaded.announcement_id)) return;
       claimedAnnouncements.add(loaded.announcement_id);
       const own = ++generation;
+      frameLoadTracker.onAnnouncement(own, loaded.document_loaded === true);
       channel?.dispose(); channel = null; referenceConfig.current = null;
       referenceGeneration++; pendingReference = null;
       if (props.focusHandle) props.focusHandle.current = null;
@@ -253,7 +256,7 @@ export function IsolatedViewer(props: ViewerProps) {
           seenAnnouncements,
           page: { document_id: props.documentId, version_id: props.versionId, page_path: page },
           guard: pageGuard,
-          contexts: (binding, boundGuard) => new ContextTransferHost(contextClient, new BrowserContextJournal(controller.journalStorage), identity, binding, boundGuard, freshContextVerifier(contextClient)),
+          contexts: (binding, boundGuard) => new ContextTransferHost(contextClient, new BrowserContextJournal(controller.journalStorage), identity, binding, boundGuard, freshContextVerifier(contextClient), undefined, activeCapabilityToken),
           openTab(tabTarget) {
             pageGuard();
             if (containsCapabilityToken(tabTarget.page_path, activeCapabilityToken)) return;
@@ -412,11 +415,27 @@ export function IsolatedViewer(props: ViewerProps) {
     };
     retireDelivery.current = error => fail(error, "reader_renew");
     onFrameError.current = () => {
-      if (!active || activeSessionId === null || handshakeDone) return;
+      if (!active || activeSessionId === null) return;
       fail(
         new ViewerConnectionError("iframe_load", "IFRAME_LOAD_FAILED", "뷰어 프레임을 불러오지 못했습니다.", "iframe_load_error"),
         "viewer_load",
       );
+    };
+    onFrameLoad.current = () => {
+      if (!active || activeSessionId === null) return;
+      if (frameLoadTracker.onFrameLoad(generation)) {
+        // Subsequent in-iframe navigation completed without a new viewer.loaded announcement.
+        generation++;
+        frameLoadTracker.onReArm(generation);
+        channel?.dispose(); channel = null; referenceConfig.current = null;
+        referenceGeneration++; pendingReference = null;
+        if (props.focusHandle) props.focusHandle.current = null;
+        callbacks.current.onChannelClosed?.();
+        if (poll) { clearInterval(poll); poll = null; }
+        positionRequest = null; applyRequest = null; lastPosition = null;
+        setLoaded(false);
+        armHandshakeTimer();
+      }
     };
     window.addEventListener("message", onMessage);
     setFailure(null); setLoaded(false); setWaiting(null);
@@ -439,10 +458,11 @@ export function IsolatedViewer(props: ViewerProps) {
       if (!frame.current) throw new ViewerConnectionError("iframe_load", "VIEWER_FRAME_UNAVAILABLE", "페이지 열기 준비를 완료하지 못했습니다.", "frame_unavailable");
       frame.current.dataset.renderDelivery = session.delivery;
       frame.current.dataset.renderSession = session.session_id;
+      frameLoadTracker.reset();
       armHandshakeTimer();
       frame.current.src = frameUrl.href;
     }).catch((error) => fail(error, "reader_open"));
-    return () => { dispose(); retireDelivery.current = null; onFrameError.current = null; };
+    return () => { dispose(); retireDelivery.current = null; onFrameError.current = null; onFrameLoad.current = null; };
   }, [props.controller, props.owner, props.context, props.documentId, props.versionId, props.reload, props.personal, props.logicalRoute, props.handshakeTimeoutMs, initial, retry, lease]);
 
   return <section className="reader-content" aria-label="결과 뷰어">
@@ -464,7 +484,7 @@ export function IsolatedViewer(props: ViewerProps) {
     )}
     {!failure && !loaded && <p role="status">{waiting ?? "페이지를 여는 중…"}</p>}
     {!failure && (!loaded || closing) && <button type="button" onClick={() => location.reload()}>화면 전체 새로고침</button>}
-    {failure === null && <iframe key={retry} ref={frame} name={frameName} title="결과 뷰어" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups" onError={() => onFrameError.current?.()} />}
+    {failure === null && <iframe key={retry} ref={frame} name={frameName} title="결과 뷰어" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups" onLoad={() => onFrameLoad.current?.()} onError={() => onFrameError.current?.()} />}
   </section>;
 }
 
@@ -475,7 +495,7 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
  const [name]=useState(()=>"haeryong-draft-"+crypto.randomUUID()),[failure,setFailure]=useState<ViewerFailureState|null>(null),[loaded,setLoaded]=useState(false),[closing,setClosing]=useState(false),[retired,setRetired]=useState(false),[retry,setRetry]=useState(0);
  const reopening = useRef(false);
  const callbacks=useRef({onClose,onNotice});callbacks.current={onClose,onNotice};
- const retire=useRef<()=>void>(()=>{}),onFrameError=useRef<(() => void) | null>(null),activeTokenRef=useRef<string|null>(null),identity=draftCandidateIdentity(draft);
+ const retire=useRef<()=>void>(()=>{}),onFrameError=useRef<(() => void) | null>(null),onFrameLoad=useRef<(() => void) | null>(null),activeTokenRef=useRef<string|null>(null),identity=draftCandidateIdentity(draft);
  const lease=useMemo(()=>{
   const authority=controller.captureDispatchAuthority();
   return new RenderSessionLease({client:draftSessionClient(controller.client,draft,pagePath),version:identity,owner:JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,controller.journalScopeId]),context:"draft:"+pagePath,storage:controller.journalStorage,scope:"draft",guard:()=>controller.requireVerifiedDispatch(authority),failure:error=>{const tokenForScrub=activeTokenRef.current;retire.current();setFailure({classified:classifyDeliveryError(error,{operation:"draft_renew",hosted:controller.hostMode,draft:true,activeCapabilityToken:tokenForScrub}),contextPrefix:"미리보기 연결을 확인하지 못했습니다"});void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));},closed:status=>callbacks.current.onNotice(status==="confirmed-closed"?"미리보기 종료 응답 204 확인 · capability 종료 완료":"미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),notice:notice=>callbacks.current.onNotice(notice.message)});
@@ -502,7 +522,7 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
   } finally { reopening.current = false; setClosing(false); }
  };
  useEffect(()=>{
-  let active=true,activeSessionId:string|null=null,activeContentBaseUrl:string|null=null,activeCapabilityToken:string|null=null,activeSessionProof:string|null=null,channel:string|null=null,display:ViewerChannel|null=null,generation=0;const claimedAnnouncements=new Set<string>(),seenAnnouncements=new Set<string>();const authority=controller.captureDispatchAuthority();
+  let active=true,activeSessionId:string|null=null,activeContentBaseUrl:string|null=null,activeCapabilityToken:string|null=null,activeSessionProof:string|null=null,channel:string|null=null,display:ViewerChannel|null=null,generation=0;const frameLoadTracker=createFrameLoadTracker(),claimedAnnouncements=new Set<string>(),seenAnnouncements=new Set<string>();const authority=controller.captureDispatchAuthority();
   let handshakeTimer: ReturnType<typeof setTimeout> | null = null;
   let handshakeDone = false;
   const timeoutMs = handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS;
@@ -528,8 +548,18 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
   };
   retire.current=clear;
   onFrameError.current=()=>{
-   if(!active||activeSessionId===null||handshakeDone)return;
+   if(!active||activeSessionId===null)return;
    failDraft(new ViewerConnectionError("iframe_load","IFRAME_LOAD_FAILED","미리보기 프레임을 불러오지 못했습니다.","iframe_load_error"),"viewer_load");
+  };
+  onFrameLoad.current=()=>{
+   if(!active||activeSessionId===null)return;
+   if(frameLoadTracker.onFrameLoad(generation)){
+    generation++;
+    frameLoadTracker.onReArm(generation);
+    display?.dispose();display=null;
+    setLoaded(false);
+    armHandshakeTimer();
+   }
   };
   const stop=()=>{clear();return lease.stop();};if(closeHandle)closeHandle.current=stop;
   const receive=(event:MessageEvent)=>{
@@ -540,7 +570,7 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
    if(activeSessionProof===null||data.session_proof!==activeSessionProof)return;
    if(claimedAnnouncements.has(data.announcement_id)||seenAnnouncements.has(data.announcement_id))return;
    claimedAnnouncements.add(data.announcement_id);
-   const own=++generation;display?.dispose();setLoaded(false);armHandshakeTimer();
+   const own=++generation;frameLoadTracker.onAnnouncement(own,data.document_loaded===true);display?.dispose();setLoaded(false);armHandshakeTimer();
    const guard=()=>{if(!active||own!==generation)throw new Error("이전 미리보기 연결입니다.");controller.requireVerifiedDispatch(authority);};
    const next=new ViewerChannel({frame:frame.current!.contentWindow!,origin:"null",targetOrigin:"*",parentOrigin:location.origin,sessionId:activeSessionId!,contentBaseUrl:activeContentBaseUrl??undefined,capabilityToken:activeCapabilityToken,requireSessionProof:true,seenAnnouncements,page:{document_id:draft.draft_id,version_id:channel!,page_path:data.page_path},guard,
     ready(){guard();handshakeDone=true;clearHandshakeTimer();next.referenceNavigation();setLoaded(true);},display(){},
@@ -579,11 +609,12 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
    if(!frame.current)throw new ViewerConnectionError("iframe_load","VIEWER_FRAME_UNAVAILABLE","미리보기 준비를 완료하지 못했습니다.","frame_unavailable");
    frame.current.dataset.renderDelivery=session.delivery;
    frame.current.dataset.renderSession=session.session_id;
+   frameLoadTracker.reset();
    armHandshakeTimer();
    frame.current.src=frameUrl.href;
   }).catch(error=>{failDraft(error,"draft_open");});
-  return()=>{clear();off();onFrameError.current=null;if(closeHandle?.current===stop)closeHandle.current=null;void lease.stop().catch(error=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(error)));};
+  return()=>{clear();off();onFrameError.current=null;onFrameLoad.current=null;if(closeHandle?.current===stop)closeHandle.current=null;void lease.stop().catch(error=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(error)));};
  },[controller,identity,pagePath,lease,handshakeTimeoutMs,retry]);
  const close=async()=>{retire.current();setClosing(true);try{await lease.stop();callbacks.current.onClose();}catch(error){setFailure({classified:classifyDeliveryError(error,{operation:"draft_close",hosted:controller.hostMode,draft:true}),contextPrefix:"종료 미확인"});}finally{setClosing(false);}};
- return <section className="draft-preview" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();void close();}}} aria-label="미게시 초안 격리 미리보기"><h4>{pagePath} · revision {draft.revision}</h4><p>후보 페이지의 스크립트·상대 자산을 격리된 sandbox에서 표시합니다. 발행·개인 Review는 별도입니다.</p>{failure?<DeliveryErrorCard error={failure.classified} contextPrefix={failure.contextPrefix} headingLevel={3} hosted={controller.hostMode} href={navigation.href} onNavigate={navigation.navigate} busy={closing} busyLabel="종료 확인 중…" onReopen={()=>void reopen()} onRetry={()=>void reopen()} onReconnect={reconnect} onReload={()=>location.reload()} onClosePreview={()=>void close()}/>:!loaded&&!retired?<p role="status">미리보기 연결 중…</p>:null}{!failure&&<button type="button" disabled={closing} onClick={()=>void close()}>{closing?"종료 확인 중…":"미리보기 닫기"}</button>}{!retired&&!failure?<iframe key={retry} ref={frame} name={name} title="미게시 초안" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups" onError={()=>onFrameError.current?.()}/>:null}</section>;
+ return <section className="draft-preview" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();void close();}}} aria-label="미게시 초안 격리 미리보기"><h4>{pagePath} · revision {draft.revision}</h4><p>후보 페이지의 스크립트·상대 자산을 격리된 sandbox에서 표시합니다. 발행·개인 Review는 별도입니다.</p>{failure?<DeliveryErrorCard error={failure.classified} contextPrefix={failure.contextPrefix} headingLevel={3} hosted={controller.hostMode} href={navigation.href} onNavigate={navigation.navigate} busy={closing} busyLabel="종료 확인 중…" onReopen={()=>void reopen()} onRetry={()=>void reopen()} onReconnect={reconnect} onReload={()=>location.reload()} onClosePreview={()=>void close()}/>:!loaded&&!retired?<p role="status">미리보기 연결 중…</p>:null}{!failure&&<button type="button" disabled={closing} onClick={()=>void close()}>{closing?"종료 확인 중…":"미리보기 닫기"}</button>}{!retired&&!failure?<iframe key={retry} ref={frame} name={name} title="미게시 초안" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups" onLoad={()=>onFrameLoad.current?.()} onError={()=>onFrameError.current?.()}/>:null}</section>;
 }

@@ -70,14 +70,14 @@ function parseCapabilityPrefix(pathname: string): { prefix: string; token: strin
   return match ? { prefix: match[1]!, token: match[2]!, rest: match[3]! } : null;
 }
 
-function stripCapabilityFromParam(value: string): string {
-  if (!value) return "";
+function stringContainsCapabilityToken(value: string): boolean {
+  if (!value) return false;
   const cap = parseCapabilityPrefix(location.pathname);
   const needle = cap ? cap.token.toLowerCase() : "";
   let current = value;
   for (let pass = 0; pass < MAX_PARAM_DECODE_PASSES; pass++) {
-    if (needle && current.toLowerCase().includes(needle)) return "";
-    if (CAPABILITY_PATH_RE.test(current)) return "";
+    if (needle && current.toLowerCase().includes(needle)) return true;
+    if (CAPABILITY_PATH_RE.test(current)) return true;
     let decoded: string;
     try {
       decoded = decodeURIComponent(current);
@@ -86,11 +86,45 @@ function stripCapabilityFromParam(value: string): string {
         try { return decodeURIComponent(seq); } catch { return seq; }
       });
     }
-    if (decoded === current) return value;
+    if (decoded === current) return false;
     current = decoded;
   }
-  // Fail closed when nested percent-encoding does not converge within the safety bound.
-  return "";
+  return true;
+}
+
+function scrubContextValue(value: unknown, seen = new Set<object>()): unknown {
+  if (typeof value === "string") {
+    return stringContainsCapabilityToken(value) ? "[redacted]" : value;
+  }
+  if (!value || typeof value !== "object") return value;
+  if (seen.has(value)) return value;
+  if (Array.isArray(value)) {
+    seen.add(value);
+    const out = value.map((item) => scrubContextValue(item, seen));
+    seen.delete(value);
+    return out;
+  }
+  if (Object.getPrototypeOf(value) === Object.prototype) {
+    seen.add(value);
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      const safeKey = stringContainsCapabilityToken(k) ? "[redacted]" : k;
+      Object.defineProperty(out, safeKey, {
+        value: scrubContextValue(v, seen),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    seen.delete(value);
+    return out;
+  }
+  return value;
+}
+
+function stripCapabilityFromParam(value: string): string {
+  if (!value) return "";
+  return stringContainsCapabilityToken(value) ? "" : value;
 }
 
 function logicalPathFromPathname(pathname: string): string {
@@ -121,6 +155,7 @@ function announce(): void {
     ...binding(),
     ...(ownSessionId !== null ? { session_id: ownSessionId } : {}),
     ...(sessionProof !== null ? { session_proof: sessionProof } : {}),
+    document_loaded: typeof document !== "undefined" && document.readyState === "complete",
     location: locationState(),
   }, "*");
 }
@@ -304,7 +339,7 @@ const integration = {
   sendContext(value: unknown): Promise<Payload> {
     if (!port) return Promise.reject(new Error("Page channel is not ready"));
     let cursor: SnapshotCursor;
-    try { cursor = new SnapshotCursor(value); } catch (error) { return Promise.reject(error); }
+    try { cursor = new SnapshotCursor(scrubContextValue(value)); } catch (error) { return Promise.reject(error); }
     return new Promise((resolve, reject) => {
       const transfer: Transfer = { id: crypto.randomUUID(), cursor, maxSent: 0, resolve, reject, completed: false, retries: 0, retryTimer: null };
       transfers.set(transfer.id, transfer); begin(transfer);
@@ -327,7 +362,10 @@ const integration = {
     const active = generation;
     const ready = await integration.sendContext(value);
     if (active !== generation) throw new Error("Previous page context interrupted");
-    send("region.selected", { context_ref: ready.context_ref, region_id: regionId, ...(typeof value.selected_text === "string" ? { selected_text: value.selected_text } : {}), ...locationState() });
+    const safeSelectedText = typeof value.selected_text === "string"
+      ? (stringContainsCapabilityToken(value.selected_text) ? "[redacted]" : value.selected_text)
+      : undefined;
+    send("region.selected", { context_ref: ready.context_ref, region_id: regionId, ...(safeSelectedText !== undefined ? { selected_text: safeSelectedText } : {}), ...locationState() });
   },
 };
 Object.defineProperty(window, "__haeryong", { value: integration, configurable: true });

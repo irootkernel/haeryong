@@ -952,3 +952,47 @@ export function classifyDeliveryError(error: unknown, context: DeliveryErrorCont
     hosted,
   );
 }
+
+/**
+ * Tracks iframe load events against viewer.loaded generations so page-2+ in-iframe
+ * navigations that fail to run loader.js (no new viewer.loaded announcement) are
+ * detected immediately on the iframe's native load event and re-arm the handshake timer.
+ */
+export interface FrameLoadTracker {
+  reset(): void;
+  onAnnouncement(generation: number, documentLoaded?: boolean): void;
+  /** Marks a re-armed generation after an unannounced frame load so a delayed announcement consumes that load. */
+  onReArm(generation: number): void;
+  /** Returns true when a subsequent iframe load occurred without a new viewer.loaded announcement. */
+  onFrameLoad(currentGeneration: number): boolean;
+}
+
+export function createFrameLoadTracker(): FrameLoadTracker {
+  let loadedGeneration = -1;
+  let pendingLoad = false;
+  return {
+    reset() {
+      loadedGeneration = -1;
+      pendingLoad = false;
+    },
+    onAnnouncement(generation: number, documentLoaded = false) {
+      if (documentLoaded || pendingLoad) {
+        loadedGeneration = generation;
+        pendingLoad = false;
+      }
+    },
+    onReArm(generation: number) {
+      loadedGeneration = generation;
+      pendingLoad = true;
+    },
+    onFrameLoad(currentGeneration: number): boolean {
+      if (loadedGeneration === currentGeneration) {
+        pendingLoad = true;
+        return true;
+      }
+      loadedGeneration = currentGeneration;
+      pendingLoad = currentGeneration === 0;
+      return false;
+    },
+  };
+}

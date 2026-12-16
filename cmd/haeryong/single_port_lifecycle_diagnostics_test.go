@@ -353,7 +353,7 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		Expect(onMissing.TailscaleGuidance.PersistentCommand).To(Equal("tailscale serve --bg --https=9270 http://127.0.0.1:9270"))
 		Expect(onMissing.TailscaleGuidance.ForegroundWarning).To(ContainSubstring("foreground `tailscale serve`"))
 
-		// Case 4: Tailscale ON + wrong upstream target (wrong port, IPv6 ::1, extra path/query, empty trailing ?/#) -> wrong_upstream_target fail.
+		// Case 4: Tailscale ON + wrong upstream target (wrong port, IPv6 ::1, extra path/query, empty trailing ?/#, sensitive userinfo/query) -> wrong_upstream_target fail without echoing raw unvalidated upstream.
 		for _, badProxy := range []string{
 			"http://127.0.0.1:9999",
 			"http://[::1]:9270",
@@ -361,11 +361,16 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			"http://127.0.0.1:9270?foo=bar",
 			"http://127.0.0.1:9270?",
 			"http://127.0.0.1:9270#",
+			"http://user:secretpass@127.0.0.1:9270/?token=secret123",
 		} {
 			wrongUpstream := []byte(`{"TCP":{"9270":{"HTTPS":true}},"Web":{"node.private.ts.net:9270":{"Handlers":{"/":{"Proxy":"` + badProxy + `"}}}}}`)
 			onWrong := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", false, wrongUpstream, nil)
 			Expect(onWrong.States.RemoteVerified.Status).To(Equal("fail"), "proxy=%s", badProxy)
 			Expect(hasAnomaly(onWrong, "wrong_upstream_target")).To(BeTrue(), "proxy=%s", badProxy)
+			rawDoctor, _ := json.Marshal(onWrong)
+			Expect(string(rawDoctor)).NotTo(ContainSubstring("secretpass"))
+			Expect(string(rawDoctor)).NotTo(ContainSubstring("secret123"))
+			Expect(string(rawDoctor)).NotTo(ContainSubstring("foo=bar"))
 		}
 
 		// Case 4b (F3): Tailscale ON + missing/false TCP.<port>.HTTPS -> serve_https_listener_disabled fail.
