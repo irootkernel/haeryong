@@ -4,7 +4,7 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 298 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 299 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -185,7 +185,7 @@ This inventory covers 298 other files: all Markdown documents and Python documen
 | `tasks/EPIC-017/TASK-017-01.md` | 12280 | `9b886ead1c2f0f1beeffbd90e056582f04a07212483b3dd5c3c0533caa12d90e` |
 | `tasks/EPIC-017/TASK-017-02.md` | 11291 | `48c61fc69188c4c0f56de77af83f2783ca5e54bf93e18f24243622feedc3d296` |
 | `tasks/EPIC-017/TASK-017-03.md` | 8592 | `02b47b77ddd7921bfb7ffcae7d847551476ddf8a469a02a73dd36241b5d9eb69` |
-| `tasks/EPIC-017/TASK-017-04.md` | 6856 | `8d9c183b36a82ba979eab08e07eff533d887d444a8c943a3b8e34ed3c5aa94f6` |
+| `tasks/EPIC-017/TASK-017-04.md` | 6853 | `34fbb1dda29af59b5cc0e23ac8567a44c8b1b73d0d03be612b30a2a126f1be9f` |
 | `tasks/EPIC-017/TASK-017-05.md` | 10026 | `5d10c7113b63c65db14cc22d31e209edfe557ca7dba8a7fb72910123ce1c509d` |
 | `tasks/EPIC-018/TASK-018-01.md` | 6699 | `2920835abe5f9499fefac7237bd27337b295557302c49a407466266044da63cf` |
 | `tasks/EPIC-018/TASK-018-02.md` | 5871 | `3934c7bcdf0ea44dc881780dc0a5113755ce04e44a023df0a70d914b1193cc4b` |
@@ -263,6 +263,7 @@ This inventory covers 298 other files: all Markdown documents and Python documen
 | `testing/purpose-discovery.md` | 24345 | `4c1673cc9ffbf9be679effd65b14130e6f58c19a053e7524209c531c72da83a1` |
 | `testing/purpose-guidance.md` | 26302 | `895402d26848a7b1a1de83dcc135e09ac26bb4851578ba76a5d981e5f6298c7a` |
 | `testing/query-cli-configuration.md` | 20978 | `09a13636c3a51570b02814fac2eab7b24f16f9f4647ee3348e7128e77454a925` |
+| `testing/reader-error-diagnostics.md` | 14432 | `02b0649291159b7bd694775fc20aeac54a970441abdba75fb11a1d93b124ee1f` |
 | `testing/reader-viewer.md` | 26781 | `6bd43d9e43d770c6ffedc74857073cd069604b9ae4822bcbe951197fc72746c4` |
 | `testing/region-freshness.md` | 34725 | `50bf81c34a6ec914dd03c1b50b48a093e486bb0d94d7a0edaaa3b3b1274f7d95` |
 | `testing/release-owner-walkthrough.md` | 22346 | `931a69068bb1ca2fef84ffd08bdc42d108080af138ba2e3f86f0bd0ebc0afee9` |

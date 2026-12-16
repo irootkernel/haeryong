@@ -853,6 +853,26 @@ export class ShellController {
     await this.verify(passive);
   }
 
+  /**
+   * Explicitly retire a stale standalone verified session when the owner clicks
+   * the reconnect CTA after observing HTTP 401. Never called automatically on
+   * 401 so the error card's diagnostic readout stays visible until the owner
+   * initiates reconnect; once called, transitioning to `unauthenticated` keeps
+   * `/connect?return=...` mounted instead of bouncing back to the Reader.
+   */
+  prepareReconnect(code?: string | null): void {
+    if (this.hostMode) {
+      void this.verify();
+      return;
+    }
+    const notice = code === "SESSION_REVOKED"
+      ? NOTICE.revoked
+      : code === "SESSION_EXPIRED"
+        ? NOTICE.expired
+        : NOTICE.invalidCredential;
+    this.#clearCredential(notice);
+  }
+
   async verify(passive = false): Promise<void> {
     // A native transport with no live attachment reattaches first: an
     // explicit retry, the periodic recheck and post-recovery reconnects must

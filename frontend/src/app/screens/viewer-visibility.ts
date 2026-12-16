@@ -1,7 +1,7 @@
 // Pure visibility and navigation predicates for the shared Plan/Report web
 // viewer shell and screens. Zero React or DOM dependencies so Node tests can
 // verify every AI-OFF and AI-ON gating contract directly.
-import type { CapabilitiesFeatures } from "../../client/types.ts";
+import type { Capabilities, CapabilitiesFeatures } from "../../client/types.ts";
 import type { ScreenId } from "../routes.ts";
 import { featureEnabled } from "./library-data.ts";
 
@@ -179,4 +179,43 @@ export function homeSectionGuidance(features?: CapabilitiesFeatures): string {
   return featureEnabled(features, "scans")
     ? "원본 변경과 의미 평가 상태는 근거 화면에서 별도로 확인하세요."
     : "원본 변경 여부는 근거 화면에서 별도로 확인하세요.";
+}
+
+export function isLoopbackOrigin(origin: string | null | undefined): boolean {
+  if (!origin) return false;
+  try {
+    const url = new URL(origin);
+    const host = url.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Pre-call guard enforcing the 4-environment Gul policy matrix:
+ * - Haeryong local & Haeryong Tailscale allow Draft /rd/ preview.
+ * - Gul local (loopback shellOrigin) allows Draft /rd/ preview.
+ * - Gul remote (non-loopback hosted shellOrigin) disallows Draft /rd/ preview
+ *   (`remote: false` in operation-manifest.json) and must NOT dispatch a doomed
+ *   POST /api/v1/drafts/{id}/render-sessions call.
+ */
+export function draftPreviewPolicy(
+  hostMode: boolean,
+  publicOrigin: string | null | undefined,
+  capabilities?: Pick<Capabilities, "features" | "renderer_unavailable_reason"> | null,
+): { allowed: boolean; reason: string | null } {
+  if (capabilities?.features?.drafts === false || capabilities?.features?.draft_preview === false) {
+    return { allowed: false, reason: "feature_not_ready" };
+  }
+  if (hostMode) {
+    if (capabilities?.renderer_unavailable_reason) {
+      return { allowed: false, reason: capabilities.renderer_unavailable_reason };
+    }
+    const effectiveOrigin = publicOrigin ?? (typeof location !== "undefined" ? location.origin : null);
+    if (effectiveOrigin && !isLoopbackOrigin(effectiveOrigin)) {
+      return { allowed: false, reason: "remote_draft_preview_disallowed" };
+    }
+  }
+  return { allowed: true, reason: null };
 }

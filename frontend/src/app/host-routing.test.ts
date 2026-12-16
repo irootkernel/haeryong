@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hostRoutes, pinnedReaderURL } from "./routes.ts";
-import { createHostNavigation } from "./navigation.ts";
+import { createHostNavigation, createViewerNavigation } from "./navigation.ts";
 import { initialReaderBootstrap, readerRouteSelection } from "./screens/reader-navigation.ts";
 import { HostHaeryongClient } from "../client/host.ts";
 
@@ -130,5 +130,21 @@ test("a route base named /library cannot shadow canonical Library navigation", (
       assert.equal(readLocation().pathname, "/library");
       assert.equal(router.snapshot().route?.screen, "home");
     } finally { router.dispose(); }
+  });
+});
+
+test("F11: createViewerNavigation translates /trash and /library under routeBase without mutating host history", () => {
+  withBrowserHistory("/gul/wiki/reader", (_window, readLocation, _visit, readEntry) => {
+    const nav = createViewerNavigation(
+      { shellOrigin, routeBase: "/gul/wiki" },
+      {} as HTMLElement,
+    );
+    assert.equal(nav.href("/trash"), "/gul/wiki/trash");
+    assert.equal(nav.href("/library"), "/gul/wiki/library");
+    assert.equal(nav.logicalRoute(documentId, versionId), `${shellOrigin}/gul/wiki/documents/${documentId}/versions/${versionId}`);
+    assert.equal(readLocation().pathname, "/gul/wiki/reader");
+    assert.equal((readEntry() as { host?: boolean })?.host, true);
+    nav.navigate("/trash");
+    assert.equal(readLocation().pathname, "/gul/wiki/trash");
   });
 });

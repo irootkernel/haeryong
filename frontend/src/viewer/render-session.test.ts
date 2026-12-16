@@ -18,12 +18,29 @@ const view = (id = "delivery"): RenderSessionView => ({
   renew_url: `/api/v1/versions/version/render-sessions/${id}/renew`,
   close_url: `/api/v1/versions/version/render-sessions/${id}/close`,
 });
-test("temporary delivery failures preserve host edits while confirmed refusal closes the Reader", () => {
-  for (const error of [new NetworkError(), new DispatchBlockedError(), new Error("local handoff failed"), new ApiError(503, "UNAVAILABLE", true)]) {
+test("temporary delivery failures and recoverable session/operation errors preserve host edits while confirmed refusal revokes the Reader", () => {
+  for (const error of [
+    new NetworkError(),
+    new DispatchBlockedError(),
+    new Error("local handoff failed"),
+    new ApiError(503, "UNAVAILABLE", true),
+    new ApiError(503, "FEATURE_NOT_READY", false),
+    new ApiError(404, "NOT_FOUND", false, 0, { reason: "render_session_not_found" }, { operation: "reader_renew" }),
+    new ApiError(409, "OPERATION_CONFLICT", false, 0, {}, { operation: "reader_open" }),
+    new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false, 0, {}, { operation: "reader_open" }),
+    new ApiError(409, "INVALID_TRANSITION", false, 0, { reason: "render_session_closed" }, { operation: "reader_renew" }),
+    new ApiError(409, "INVALID_TRANSITION", false, 0, { reason: "render_session_stale" }, { operation: "reader_renew" }),
+  ]) {
     assert.equal(renderDeliveryRefused(error), false);
   }
-  for (const status of [401, 403, 404, 409, 410]) {
-    assert.equal(renderDeliveryRefused(new ApiError(status, "REFUSED", false)), true);
+  for (const error of [
+    new ApiError(401, "SESSION_EXPIRED", false, 0, {}, { operation: "reader_open" }),
+    new ApiError(403, "ORIGIN_REJECTED", false, 0, {}, { operation: "reader_open" }),
+    new ApiError(404, "NOT_FOUND", false, 0, {}, { operation: "reader_open" }),
+    new ApiError(409, "INVALID_TRANSITION", false, 0, { reason: "delivery_denied" }, { operation: "reader_renew" }),
+    new ApiError(410, "TARGET_GONE", false, 0, {}, { operation: "reader_open" }),
+  ]) {
+    assert.equal(renderDeliveryRefused(error), true);
   }
 });
 test("an unknown open retries the exact journalled K and stores no handoff secret", async () => {
@@ -590,4 +607,362 @@ test("F-05: failed Close (including 409 render_session_stale) on token-less F1 r
   assert.equal(fresh.session_id, "fresh-after-close");
   assert.notEqual(keys[1], retainedKey);
   await successor.stop();
+});
+
+test("F3: initial Renew 410 TARGET_GONE / deleted-document 404 closes once and stops without Open->Renew->Close loop", async () => {
+  for (const terminalError of [
+    new ApiError(410, "TARGET_GONE", false, 0, { reason: "document_purged" }, { requestId: "req-f3-410" }),
+    new ApiError(404, "NOT_FOUND", false, 0, { reason: "document_trashed" }, { requestId: "req-f3-404" }),
+  ]) {
+    const journal = storage();
+    let opens = 0, renews = 0, closes = 0;
+    const client = {
+      async renderSessionOpen() { opens++; return view("sess-f3"); },
+      async renderSessionRenew() { renews++; throw terminalError; },
+      async renderSessionClose() { closes++; },
+    };
+    const lease = new RenderSessionLease({
+      client,
+      version: "version",
+      owner: crypto.randomUUID(),
+      context: "f3-" + terminalError.status,
+      storage: journal,
+      guard() {},
+      failure() {},
+    });
+    await assert.rejects(
+      lease.start(),
+      (err: unknown) => err instanceof ApiError
+        && err.status === terminalError.status
+        && err.code === terminalError.code
+        && err.requestId === terminalError.requestId,
+    );
+    assert.equal(opens, 1, "must NOT loop Open after terminal document revocation");
+    assert.equal(renews, 1);
+    assert.equal(closes, 1, "must run Close cleanup once");
+    assert.equal(journal.values.size, 0, "must clear stored key after terminal revocation");
+  }
+});
+
+test("F8: 409 OPERATION_RECONCILIATION_REQUIRED surfaces confirmed Lookup 401/403 and resumes Lookup(K) first on retry without redundant POST Open(K)", async () => {
+  // Part A: Open(K) -> 409 -> Lookup(K) -> 401 SESSION_EXPIRED surfaces 401 instead of masking behind 409.
+  {
+    const journal = storage();
+    const client = {
+      async renderSessionOpen() {
+        throw new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false, 0, {}, { requestId: "req-f8-409" });
+      },
+      async renderSessionRenew() {},
+      async renderSessionClose() {},
+      async operation() {
+        throw new ApiError(401, "SESSION_EXPIRED", false, 0, {}, { requestId: "req-f8-401" });
+      },
+    };
+    const lease = new RenderSessionLease({
+      client, version: "version", owner: crypto.randomUUID(), context: "f8-401", storage: journal, guard() {}, failure() {},
+    });
+    await assert.rejects(
+      lease.start(),
+      (err: unknown) => err instanceof ApiError && err.status === 401 && err.code === "SESSION_EXPIRED" && err.requestId === "req-f8-401",
+    );
+  }
+
+  // Part B: Open(K) -> 409 -> Lookup(K, reconciling) -> retry calls Lookup(K) FIRST with zero redundant POST Open(K).
+  {
+    const journal = storage();
+    const owner = crypto.randomUUID();
+    const openKeys: string[] = [];
+    const lookupKeys: string[] = [];
+    const closedSessions: string[] = [];
+    let lookupAttempt = 0;
+    const client = {
+      async renderSessionOpen(_v: string, key: string) {
+        openKeys.push(key);
+        if (openKeys.length === 1) {
+          throw new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false, 0, {}, { requestId: "req-f8-reconcile" });
+        }
+        return view("fresh-after-reconcile");
+      },
+      async renderSessionRenew() {},
+      async renderSessionClose(_v: string, id: string) { closedSessions.push(id); },
+      async operation(id: string) {
+        lookupKeys.push(id);
+        lookupAttempt++;
+        if (lookupAttempt === 1) {
+          return { operation_id: id, state: "reconciling" } as unknown as import("../client/types.ts").OperationView;
+        }
+        return {
+          operation_id: id,
+          state: "completed",
+          result_metadata: { version_id: "version", session_id: "committed-before-disconnect" },
+        } as unknown as import("../client/types.ts").OperationView;
+      },
+    };
+    const lease1 = new RenderSessionLease({
+      client, version: "version", owner, context: "f8-resume", storage: journal, guard() {}, failure() {},
+    });
+    await assert.rejects(
+      lease1.start(),
+      (err: unknown) => err instanceof ApiError && err.status === 409 && err.code === "OPERATION_RECONCILIATION_REQUIRED" && err.requestId === "req-f8-reconcile",
+    );
+    assert.equal(openKeys.length, 1);
+    assert.equal(lookupKeys.length, 1);
+    assert.equal(lookupKeys[0], openKeys[0]);
+
+    // Retry creates a new lease for the same context: must call Lookup(K) FIRST without sending POST Open(K) again.
+    const lease2 = new RenderSessionLease({
+      client, version: "version", owner, context: "f8-resume", storage: journal, guard() {}, failure() {},
+    });
+    try {
+      const session = await lease2.start();
+      assert.equal(session.session_id, "fresh-after-reconcile");
+      assert.equal(lookupKeys.length, 2);
+      assert.equal(lookupKeys[1], openKeys[0], "retry must query Lookup(K) with the original key");
+      assert.equal(openKeys.length, 2, "must NOT send a redundant POST Open(K) before Lookup(K)");
+      assert.notEqual(openKeys[1], openKeys[0], "after closing unreachable session, fresh Open must use a new key");
+      assert.deepEqual(closedSessions, ["committed-before-disconnect"]);
+    } finally {
+      await lease2.stop().catch(() => undefined);
+    }
+  }
+});
+
+test("F3 residual: concurrent stop() during initial Renew 410 Close shares one Retirement (closes === 1)", async () => {
+  const journal = storage();
+  const closeEntered = deferred<void>();
+  const closeRelease = deferred<void>();
+  let opens = 0, renews = 0, closes = 0;
+  const client = {
+    async renderSessionOpen() { opens++; return view("sess-f3-shared"); },
+    async renderSessionRenew() {
+      renews++;
+      throw new ApiError(410, "TARGET_GONE", false, 0, { reason: "document_purged" }, { requestId: "req-0000f310" });
+    },
+    async renderSessionClose() {
+      closes++;
+      closeEntered.resolve();
+      await closeRelease.promise;
+    },
+  };
+  const lease = new RenderSessionLease({
+    client,
+    version: "version",
+    owner: crypto.randomUUID(),
+    context: "f3-concurrent-stop",
+    storage: journal,
+    guard() {},
+    failure() {},
+  });
+  const starting = assert.rejects(
+    lease.start(),
+    (err: unknown) => err instanceof ApiError && err.status === 410 && err.code === "TARGET_GONE",
+  );
+  await closeEntered.promise;
+  // Concurrent stop() while Close is in-flight must await the exact same Close (NO second Close!).
+  const stopping = lease.stop();
+  await turn();
+  assert.equal(closes, 1);
+  closeRelease.resolve();
+  await Promise.all([starting, stopping]);
+  assert.equal(opens, 1);
+  assert.equal(renews, 1);
+  assert.equal(closes, 1);
+  assert.equal(journal.values.size, 0);
+});
+
+test("F8 residual #1: stopped lease must NOT dispatch Open when in-flight Lookup(K) resolves 404", async () => {
+  const journal = storage();
+  const owner = crypto.randomUUID();
+  const lookupEntered = deferred<void>();
+  const lookupRelease = deferred<void>();
+  let opens = 0, lookups = 0;
+  const client = {
+    async renderSessionOpen() {
+      opens++;
+      throw new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false, 0, {}, { requestId: "req-0000f801" });
+    },
+    async renderSessionRenew() {},
+    async renderSessionClose() {},
+    async operation(id: string) {
+      lookups++;
+      if (lookups === 1) {
+        return { operation_id: id, state: "reconciling" } as unknown as import("../client/types.ts").OperationView;
+      }
+      lookupEntered.resolve();
+      await lookupRelease.promise;
+      throw new ApiError(404, "NOT_FOUND", false, 0, {});
+    },
+  };
+  const lease1 = new RenderSessionLease({ client, version: "version", owner, context: "f8-stop-404", storage: journal, guard() {}, failure() {} });
+  await assert.rejects(lease1.start(), (e: unknown) => e instanceof ApiError && e.status === 409);
+  assert.equal(opens, 1);
+
+  const lease2 = new RenderSessionLease({ client, version: "version", owner, context: "f8-stop-404", storage: journal, guard() {}, failure() {} });
+  const retrying = assert.rejects(lease2.start(), /이전 읽기/);
+  await lookupEntered.promise;
+  const stopping = lease2.stop();
+  lookupRelease.resolve();
+  await Promise.all([retrying, stopping]);
+  assert.equal(opens, 1, "stopped lease must NOT dispatch Open after Lookup(K) resolves 404");
+});
+
+test("F8 residual #4: completed receipt Close 503 resumes Close without POST Open(K), and Lookup 409 render_session_closed clears pending reconciliation", async () => {
+  // Part A: completed receipt Close fails with 503 -> next retry resumes Close directly without restarting POST Open(K).
+  {
+    const journal = storage();
+    const owner = crypto.randomUUID();
+    const openKeys: string[] = [];
+    let lookups = 0, closes = 0;
+    const client = {
+      async renderSessionOpen(_v: string, key: string) {
+        openKeys.push(key);
+        if (openKeys.length === 1) {
+          throw new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false, 0, {}, { requestId: "req-0000f802" });
+        }
+        return view("fresh-after-503-close");
+      },
+      async renderSessionRenew() {},
+      async renderSessionClose(_v: string, id: string) {
+        assert.equal(id, "unreachable-sess-503");
+        closes++;
+        if (closes === 1) throw new ApiError(503, "SERVICE_RECOVERING", true, 1, {});
+      },
+      async operation(id: string) {
+        lookups++;
+        return {
+          operation_id: id,
+          state: "completed",
+          result_metadata: { version_id: "version", session_id: "unreachable-sess-503" },
+        } as unknown as import("../client/types.ts").OperationView;
+      },
+    };
+    const lease1 = new RenderSessionLease({ client, version: "version", owner, context: "f8-close-503", storage: journal, guard() {}, failure() {} });
+    await assert.rejects(lease1.start(), (e: unknown) => e instanceof ApiError && e.status === 503);
+    assert.equal(openKeys.length, 1);
+    assert.equal(lookups, 1);
+    assert.equal(closes, 1);
+
+    const lease2 = new RenderSessionLease({ client, version: "version", owner, context: "f8-close-503", storage: journal, guard() {}, failure() {} });
+    try {
+      const s = await lease2.start();
+      assert.equal(s.session_id, "fresh-after-503-close");
+      assert.equal(closes, 2, "must resume Close for unreachable session");
+      assert.equal(openKeys.length, 2, "must NOT send redundant POST Open(K) before Close succeeds");
+      assert.notEqual(openKeys[1], openKeys[0]);
+    } finally {
+      await lease2.stop().catch(() => undefined);
+    }
+  }
+
+  // Part B: Lookup(K) returns 409 render_session_closed -> clears pendingReconciliations and retires K so next retry opens fresh K2 without looping Lookup(K).
+  {
+    const journal = storage();
+    const owner = crypto.randomUUID();
+    const openKeys: string[] = [];
+    let lookups = 0;
+    const client = {
+      async renderSessionOpen(_v: string, key: string) {
+        openKeys.push(key);
+        if (openKeys.length === 1) {
+          throw new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false, 0, {}, { requestId: "req-0000f803" });
+        }
+        return view("fresh-after-closed-lookup");
+      },
+      async renderSessionRenew() {},
+      async renderSessionClose() {},
+      async operation() {
+        lookups++;
+        throw new ApiError(409, "INVALID_TRANSITION", false, 0, { reason: "render_session_closed" }, { requestId: "req-0000f804" });
+      },
+    };
+    const lease1 = new RenderSessionLease({ client, version: "version", owner, context: "f8-lookup-409", storage: journal, guard() {}, failure() {} });
+    await assert.rejects(
+      lease1.start(),
+      (e: unknown) => e instanceof ApiError && e.status === 409 && e.details.reason === "render_session_closed",
+    );
+    assert.equal(lookups, 1);
+    assert.equal(journal.values.size, 0, "must retire K when Lookup confirms render_session_closed");
+
+    const lease2 = new RenderSessionLease({ client, version: "version", owner, context: "f8-lookup-409", storage: journal, guard() {}, failure() {} });
+    try {
+      const s = await lease2.start();
+      assert.equal(s.session_id, "fresh-after-closed-lookup");
+      assert.equal(lookups, 1, "must NOT loop Lookup(K) on next retry");
+      assert.equal(openKeys.length, 2);
+      assert.notEqual(openKeys[1], openKeys[0]);
+    } finally {
+      await lease2.stop().catch(() => undefined);
+    }
+  }
+});
+
+test("F3 local-verified-fix: initial Renew 410 followed by Close 503 preserves work.view so subsequent stop() retries Close(S1) before any successor Open(S2)", async () => {
+  const journal = storage();
+  const owner = crypto.randomUUID();
+  const opened: string[] = [];
+  const closed: string[] = [];
+  let closeAttempt = 0;
+  let releaseFirstClose!: () => void;
+  const firstCloseEntered = new Promise<void>((resolve) => {
+    const gate = new Promise<void>((r) => { releaseFirstClose = r; });
+    void gate;
+    resolve();
+  });
+  let closeStarted!: () => void;
+  const closeEntered = new Promise<void>((r) => { closeStarted = r; });
+  const closeHold = new Promise<void>((r) => { releaseFirstClose = r; });
+
+  const client = {
+    async renderSessionOpen() {
+      const id = opened.length === 0 ? "sess-s1" : "sess-s2";
+      opened.push(id);
+      return view(id);
+    },
+    async renderSessionRenew(_v: string, id: string) {
+      if (id === "sess-s1") {
+        throw new ApiError(410, "TARGET_GONE", false, 0, { reason: "document_purged" }, { requestId: "req-0000f310" });
+      }
+    },
+    async renderSessionClose(_v: string, id: string) {
+      closed.push(id);
+      closeAttempt++;
+      if (closeAttempt === 1) {
+        closeStarted();
+        await closeHold;
+        throw new ApiError(503, "SERVICE_RECOVERING", true, 1, {}, { requestId: "req-0000f353" });
+      }
+    },
+  };
+
+  await firstCloseEntered;
+  const lease1 = new RenderSessionLease({
+    client, version: "version", owner, context: "f3-close-503-retry", storage: journal, guard() {}, failure() {},
+  });
+  const startPromise = lease1.start();
+  await closeEntered;
+
+  // Concurrent stop() shares the exact same Close(S1) attempt.
+  const firstStop = lease1.stop();
+  releaseFirstClose();
+
+  await assert.rejects(firstStop, (e: unknown) => e instanceof ApiError && e.status === 503);
+  await assert.rejects(startPromise, (e: unknown) => e instanceof ApiError && e.status === 410 && e.code === "TARGET_GONE");
+  assert.deepEqual(opened, ["sess-s1"]);
+  assert.deepEqual(closed, ["sess-s1"], "concurrent stop() must NOT issue duplicate Close");
+
+  // Retry stop() MUST retry Close(S1) and confirm 204 instead of silently resolving without Close.
+  await lease1.stop();
+  assert.deepEqual(closed, ["sess-s1", "sess-s1"], "subsequent stop() must retry Close(S1) until confirmed");
+
+  // Only after Close(S1) is confirmed can a successor Open(S2) proceed.
+  const lease2 = new RenderSessionLease({
+    client, version: "version", owner, context: "f3-close-503-retry", storage: journal, guard() {}, failure() {},
+  });
+  try {
+    const s2 = await lease2.start();
+    assert.equal(s2.session_id, "sess-s2");
+    assert.deepEqual(opened, ["sess-s1", "sess-s2"]);
+  } finally {
+    await lease2.stop().catch(() => undefined);
+  }
 });

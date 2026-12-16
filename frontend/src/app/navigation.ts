@@ -32,6 +32,23 @@ export const browserNavigation: Navigation = {
   logicalRoute: () => undefined,
   portal: null,
 };
+/** Non-mutating host navigation for standalone mountHaeryongViewer honoring routeBase. */
+export function createViewerNavigation(options: Parameters<typeof hostRoutes>[0], portal: HTMLElement | null = null): Navigation {
+  const routes = hostRoutes(options);
+  return {
+    href: routes.href,
+    navigate(to) {
+      const target = routes.href(to);
+      if (typeof location !== "undefined" && typeof location.assign === "function") location.assign(target);
+      else if (typeof history !== "undefined") history.pushState({ haeryongReaderContext: crypto.randomUUID() }, "", target);
+    },
+    push: () => undefined,
+    replace: () => undefined,
+    isReader: url => routes.read(url)?.route?.screen === "reader",
+    logicalRoute: routes.logicalRoute,
+    portal,
+  };
+}
 export function createHostNavigation(options: Parameters<typeof hostRoutes>[0], portal: HTMLElement) {
   const routes = hostRoutes(options);
   const listeners = new Set<() => void>();

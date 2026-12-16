@@ -11,6 +11,21 @@ export interface NativeWire {
 }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const invalid = () => new UncertainResponseError(new Error("Invalid native transport response"));
+const NATIVE_LOGICAL_OPERATIONS: Partial<Record<NativeWireOperation, string>> = {
+  renderSessionOpen: "reader_open",
+  renderSessionRenew: "reader_renew",
+  renderSessionClose: "reader_close",
+  renderBootstrap: "reader_bootstrap",
+  versionDetail: "document_load",
+  documentDetail: "document_load",
+  versionFiles: "version_files",
+  draftRenderSessionCreate: "draft_open",
+  draftRenderSessionRenew: "draft_renew",
+  draftRenderSessionClose: "draft_close",
+  draftGet: "draft_load",
+  draftFiles: "draft_files",
+  operation: "operation_lookup",
+};
 
 export function encodeBytes(bytes: Uint8Array): string {
   let binary = "";
@@ -37,7 +52,22 @@ export function createNativePort(wire: NativeWire): NativePort {
     // original K identity recoverable, exactly like the browser transport.
     if (error.code === "UNCERTAIN_RESPONSE") throw new UncertainResponseError(new Error("unreadable native success body"));
     if (!Number.isInteger(error.status) || typeof error.code !== "string" || typeof error.retryable !== "boolean") throw invalid();
-    throw new ApiError(error.status as number, error.code, error.retryable, typeof error.retry_after === "number" ? error.retry_after : 0, record(error.details) ? error.details : {});
+    const requestId = typeof error.request_id === "string" && error.request_id.trim() !== "" ? error.request_id.trim() : null;
+    // Local Companion facade errors (NATIVE_* or local RENDER_SESSION_NOT_FOUND
+    // synthesized without an HTTP daemon round-trip) must never display a fabricated HTTP status.
+    const localSynthesized = error.code.startsWith("NATIVE_") || (error.code === "RENDER_SESSION_NOT_FOUND" && requestId === null);
+    throw new ApiError(
+      error.status as number,
+      error.code,
+      error.retryable,
+      typeof error.retry_after === "number" ? error.retry_after : 0,
+      record(error.details) ? error.details : {},
+      {
+        requestId,
+        operation: NATIVE_LOGICAL_OPERATIONS[operation] ?? operation,
+        statusObserved: !localSynthesized,
+      },
+    );
   };
   const stream = (value: unknown): PackageStream => {
     if (!record(value) || typeof value.stream_id !== "string" || !value.stream_id) throw invalid();

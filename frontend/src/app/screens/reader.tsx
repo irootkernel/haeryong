@@ -8,10 +8,12 @@ import { ReviewControl } from "./review-control.tsx";
 // personal state, import controls and file destinations belong to this host.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ShellController } from "../../client/controller.ts";
-import { StaleResponseError, ApiError } from "../../client/types.ts";
+import { StaleResponseError } from "../../client/types.ts";
 import type { DocumentView, FileEntryView, PagePositionValue, ProjectView, ReadingPositionValue, RenderBootstrapView, VersionView } from "../../client/types.ts";
 import { IsolatedViewer } from "../../viewer/isolated-viewer.tsx";
 import type { ReaderLocation } from "../../viewer/isolated-viewer.tsx";
+import { classifyDeliveryError, classifyDocumentLifecycleClosed, type ClassifiedDeliveryError } from "../../viewer/delivery-errors.ts";
+import { DeliveryErrorCard } from "../../viewer/delivery-error-card.tsx";
 import { Sheet } from "../sheet.tsx";
 import { BrowserPersonalJournal, PersonalOperations, personalKey } from "./personal-operations.ts";
 import type { PersonalTarget } from "./personal-operations.ts";
@@ -27,7 +29,7 @@ import { readerContextTabs } from "./viewer-visibility.ts";
 import { initialReaderBootstrap, ReaderReferences, readerChannelReady, HostRegionFocus, regionFocusMatches, pushReference, referringPage, returnToReferringPage, type ReaderPageContext, type RegionIntent } from "./reader-navigation.ts";
 import { restoreVersionsFocus } from "./deep-links.ts";
 import { ReaderVersionActions } from "./reader-version-actions.tsx";
-import { useNavigation } from "../router.tsx";
+import { safeReturn, useNavigation } from "../router.tsx";
 
 interface ReaderProps {
   controller: ShellController;
@@ -38,7 +40,7 @@ interface ReaderProps {
   pageFragment: string;
   regionIntent?: RegionIntent | null;
 }
-type FileList = { items: FileEntryView[]; cursor: string | null; busy: boolean; issue: string | null };
+type FileList = { items: FileEntryView[]; cursor: string | null; busy: boolean; issue: ClassifiedDeliveryError | null };
 type Selection = { context: string; bootstrap: RenderBootstrapView; location: ReaderLocation | null; restore?: { scroll_x?: unknown; scroll_y?: unknown } };
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 const html = (path: string) => /\.html?$/i.test(path);
@@ -123,15 +125,17 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
   const navigation = useNavigation();
   const { href, navigate } = navigation;
   const client = controller.client;
- const [lifecycleBlocked,setLifecycleBlocked]=useState(false);const visibilityEra=useRef(0);
+  const [blockedDelivery, setBlockedDelivery] = useState<{ error: ClassifiedDeliveryError; contextPrefix?: string } | null>(null);
+  const isBlocked = blockedDelivery !== null;
+  const visibilityEra = useRef(0);
   useSyncExternalStore(personal.subscribe, personal.revision);
   const [versionDetailState, setVersionDetailState] = useState<{ versionId: string; version: VersionView } | null>(null);
   const [docInfo, setDocInfo] = useState<{ documentId: string; document: DocumentView; projects: ProjectView[] } | null>(null);
-  const [detailIssue, setDetailIssue] = useState<string | null>(null);
+  const [detailIssue, setDetailIssue] = useState<ClassifiedDeliveryError | null>(null);
   const [detailGeneration, setDetailGeneration] = useState(0);
   const [files, setFiles] = useState<FileList>({ items: [], cursor: null, busy: true, issue: null });
   const [selection, setSelection] = useState<Selection | null>(null);
-  const [issue, setIssue] = useState<string | null>(null);
+  const [issue, setIssue] = useState<ClassifiedDeliveryError | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [download, setDownload] = useState<{ versionId: string; path: string } | null>(null);
@@ -212,7 +216,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
 
   const detailReads=useRef(0);
   useEffect(() => {
-    if (lifecycleBlocked) return;
+    if (isBlocked) return;
     let cancelled = false;
     const era = visibilityEra.current,run=++detailReads.current,valid = () => !cancelled && era === visibilityEra.current&&run===detailReads.current;
     setDetailIssue(null);
@@ -237,11 +241,23 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
         cursor = page.next_cursor ?? undefined;
       } while (cursor);
       if (valid()) setDocInfo({ documentId, document, projects });
-    })().catch((error) => { if (valid()) setDetailIssue(errorText(error)); });
+    })().catch((error) => {
+      if (!valid() || error instanceof StaleResponseError) return;
+      const classified = classifyDeliveryError(error, {
+        operation: "document_load",
+        hosted: controller.hostMode,
+        lifecycle: currentDocInfo?.document.lifecycle ?? null,
+      });
+      if (classified.revokeProtectedReader) {
+        closeProtectedReader(classified, "문서 정보를 불러오지 못했습니다");
+        return;
+      }
+      setDetailIssue(classified);
+    });
     return () => { cancelled = true; };
     // A detail retry re-runs exactly this effect; it never touches the
     // viewer, its logical context or the import mount.
-  }, [client, documentId, versionId, detailGeneration, lifecycleBlocked]);
+  }, [client, controller.hostMode, documentId, versionId, detailGeneration, isBlocked]);
   // Render/use-time guards: only the CURRENT version's detail may feed the
   // header or the metadata expected digest; a stale document info object
   // never re-enables the exact-document import mount.
@@ -259,7 +275,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
   // metadata, header, error or panel content on its FIRST commit.
   const setMetaState = (state: MetadataState) => setSuppliedMetaBox({ versionId, state });
   useEffect(() => {
-    if (lifecycleBlocked) return;
+    if (isBlocked) return;
     let cancelled = false;
     let active: Awaited<ReturnType<typeof client.versionSuppliedMetadata>> | null = null;
     const era = visibilityEra.current;
@@ -298,7 +314,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     // A read may be parked before the next chunk/EOF. Release this effect's
     // own handle immediately rather than waiting for a chunk to detect staleness.
     return () => { cancelled = true; active?.stream.cancel(); };
-  }, [client, versionId, currentVersion?.supplied_metadata_sha256, suppliedMetaReload, lifecycleBlocked]);
+  }, [client, versionId, currentVersion?.supplied_metadata_sha256, suppliedMetaReload, isBlocked]);
   // Render-time identity guard: header, error banner and panel all derive
   // from this guarded state, so a stale box renders as honest loading.
   const suppliedMeta: MetadataState = suppliedMetaBox.versionId === versionId ? suppliedMetaBox.state : { kind: "loading" };
@@ -308,7 +324,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     // stamped context before any selection bootstrap runs. This checks the
     // actual current context value (and the viewer mount gate below checks it
     // again), never an effect-order assumption.
-    if (lifecycleBlocked || context === null) return;
+    if (isBlocked || context === null) return;
     // A mirrored child URL keeps its existing browsing context and session.
     if (frameSelection.current?.context === context && frameSelection.current.bootstrap.version_id === versionId && reload === 0) return;
     let cancelled = false;
@@ -333,21 +349,37 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       frameSelection.current = next; locationRef.current = location;
       setSelection(next);
       if (location === null) void personal.save(target("reading-position"), { page_path: null, page_query: "", page_fragment: "", opened: true }).catch((error) => { if (!cancelled) setNotice(errorText(error)); });
-    })().catch((error) => { if (!cancelled) setIssue(errorText(error)); });
+    })().catch((error) => {
+      if (cancelled || error instanceof StaleResponseError) return;
+      const classified = classifyDeliveryError(error, { operation: "reader_bootstrap", hosted: controller.hostMode });
+      if (classified.revokeProtectedReader) {
+        closeProtectedReader(classified, "페이지를 열지 못했습니다");
+        return;
+      }
+      setIssue(classified);
+    });
     return () => { cancelled = true; };
     // Page/query/hash are intentionally read only at a new HOST context.
     // Child observations update the URL without reopening the delivery.
-  }, [client, controller, documentId, versionId, context, personal, reload, lifecycleBlocked]);
+  }, [client, controller, documentId, versionId, context, personal, reload, isBlocked]);
 
   useEffect(() => {
-    if (lifecycleBlocked) return;
+    if (isBlocked) return;
     const own = ++filesGeneration.current;
     setFiles({ items: [], cursor: null, busy: true, issue: null });
     void client.versionFiles(versionId).then((page) => {
       if (filesGeneration.current === own) setFiles({ items: page.items, cursor: page.next_cursor, busy: false, issue: null });
-    }).catch((error) => { if (filesGeneration.current === own) setFiles({ items: [], cursor: null, busy: false, issue: errorText(error) }); });
+    }).catch((error) => {
+      if (filesGeneration.current !== own || error instanceof StaleResponseError) return;
+      const classified = classifyDeliveryError(error, { operation: "version_files", hosted: controller.hostMode });
+      if (classified.revokeProtectedReader) {
+        closeProtectedReader(classified, "파일 목록을 불러오지 못했습니다");
+        return;
+      }
+      setFiles({ items: [], cursor: null, busy: false, issue: classified });
+    });
     return () => { filesGeneration.current++; };
-  }, [client, versionId, lifecycleBlocked]);
+  }, [client, controller.hostMode, versionId, isBlocked]);
 
   const more = async () => {
     if (!files.cursor || files.busy) return;
@@ -356,7 +388,15 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     try {
       const page = await client.versionFiles(versionId, cursor);
       if (own === filesGeneration.current) setFiles((old) => ({ items: [...old.items, ...page.items], cursor: page.next_cursor, busy: false, issue: null }));
-    } catch (error) { if (own === filesGeneration.current) setFiles((old) => ({ ...old, busy: false, issue: errorText(error) })); }
+    } catch (error) {
+      if (own !== filesGeneration.current || error instanceof StaleResponseError) return;
+      const classified = classifyDeliveryError(error, { operation: "version_files", hosted: controller.hostMode });
+      if (classified.revokeProtectedReader) {
+        closeProtectedReader(classified, "파일 목록을 불러오지 못했습니다");
+        return;
+      }
+      setFiles((old) => ({ ...old, busy: false, issue: classified }));
+    }
   };
   const mirror = (location: ReaderLocation) => {
     const changedPage = locationRef.current?.page !== location.page;
@@ -470,7 +510,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     if (context !== null && (issue !== null || (selection?.context === context && selection.bootstrap.version_id === versionId
       && (!selection.bootstrap.renderer_available || selection.location === null)))) restoreVersionsFocus();
   }, [selection, issue, context, versionId]);
-  const closeProtectedReader = () => {
+  const closeProtectedReader = (classified: ClassifiedDeliveryError, contextPrefix?: string) => {
     visibilityEra.current++; filesGeneration.current++;
     frameSelection.current = null; locationRef.current = null; restoreRef.current = null;
     channelRef.current = null; regionFocus.current = null;
@@ -479,11 +519,18 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     setFiles({items:[],cursor:null,busy:false,issue:null});
     setDocInfo(null); setVersionDetailState(null); setSuppliedMetaBox({versionId,state:{kind:"absent"}});
     setNotice(null); setIssue(null); setDetailIssue(null); setDownload(null); setImportOpen(false);
-    setFilesOpen(false); setContextOpen(false); setLifecycleBlocked(true);
+    setFilesOpen(false); setContextOpen(false); setBlockedDelivery({ error: classified, contextPrefix });
     restoreVersionsFocus();
   };
+  const reconnect = (code?: string | null) => {
+    controller.prepareReconnect(code);
+    if (!controller.hostMode) {
+      const returnTo = safeReturn(location.pathname + location.search + location.hash);
+      navigate("/connect?" + new URLSearchParams({ return: returnTo }));
+    }
+  };
   // A fresh host navigation, never a notification/restore, can open a new delivery.
-  useEffect(() => { setLifecycleBlocked(false); }, [versionId, context]);
+  useEffect(() => { setBlockedDelivery(null); }, [versionId, context]);
   useReviewInvalidation(controller,true,async (ev)=>{
     const auth=controller.captureDispatchAuthority(), readGen=ev?.readGeneration??controller.readGeneration, era=visibilityEra.current, route={...referenceRoute.current};
     const run=++detailReads.current;
@@ -532,17 +579,37 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
     } catch (e) {
       const current=referenceRoute.current;
       if(era!==visibilityEra.current||route.versionId!==current.versionId||route.context!==current.context||route.reload!==current.reload)return;
-      if(e instanceof ApiError&&[401,403,404,410].includes(e.status)){
-        closeProtectedReader();
-        return;
-      }
-      if(!(e instanceof StaleResponseError)&&run===detailReads.current&&controller.isCurrentReadAuthority(auth,readGen)){
-        setDetailIssue(errorText(e));
+      if (!(e instanceof StaleResponseError)) {
+        const classified = classifyDeliveryError(e, {
+          operation: "document_load",
+          hosted: controller.hostMode,
+          lifecycle: currentDocInfo?.document.lifecycle ?? null,
+        });
+        if (classified.revokeProtectedReader) {
+          closeProtectedReader(classified);
+          return;
+        }
+        if (run === detailReads.current && controller.isCurrentReadAuthority(auth, readGen)) {
+          setDetailIssue(classified);
+        }
       }
       if(ev?.resync)throw e;
     }
   });
-  if(lifecycleBlocked)return <section role="alert"><h1>이 문서를 더 이상 표시할 수 없습니다.</h1><p>문서 상태 또는 접근 권한이 바뀌어 페이지를 닫았습니다.</p><a href={href("/trash")}>휴지통 열기</a><a href={href("/library")}>서재 열기</a></section>;
+  if (blockedDelivery !== null) {
+    return (
+      <DeliveryErrorCard
+        error={blockedDelivery.error}
+        contextPrefix={blockedDelivery.contextPrefix}
+        headingLevel={1}
+        hosted={controller.hostMode}
+        href={href}
+        onNavigate={navigate}
+        onReconnect={() => reconnect(blockedDelivery.error.diagnostics.code)}
+        onReload={() => location.reload()}
+      />
+    );
+  }
   const visibleContextTabs = readerContextTabs(controller.state.capabilities?.features, contextTab);
   const rendererReason = controller.hostMode ? controller.state.capabilities?.renderer_unavailable_reason ?? selection?.bootstrap.renderer_unavailable_reason : selection?.bootstrap.renderer_unavailable_reason;
   const rendererAvailable = selection?.bootstrap.renderer_available === true && (!controller.hostMode || !rendererReason);
@@ -558,7 +625,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       return { scroll_x: Number(position?.scroll_x) || 0, scroll_y: Number(position?.scroll_y) || 0 };
     }} />{returnContext && <button onClick={() => { controller.requireVerifiedDispatch(controller.captureDispatchAuthority()); returnToReferringPage(referenceOwner, navigation); }}>참조한 페이지로 돌아가기</button>}<button onClick={() => void continueReading()}>이어서 읽기</button><button disabled={!selection?.location} onClick={() => void setDefault().catch((error) => setNotice(errorText(error)))}>기본 페이지로 지정</button><button onClick={() => void setDefault(true).catch((error) => setNotice(errorText(error)))}>기본 페이지 설정 해제</button><button disabled={!currentDocInfo} onClick={() => setImportOpen(true)}>새 버전 가져오기</button></div>
     <ReviewControl key={JSON.stringify([referenceOwner,versionId])} controller={controller} versionId={versionId} owner={referenceOwner} versionLabel={currentVersion?`v${currentVersion.sequence}`:undefined} />
-    <LifecycleControl controller={controller} documentId={documentId} lifecycle={currentDocInfo?.document.lifecycle??"active"} onChanged={result=>{if(result.lifecycle==="trash"){closeProtectedReader();}else{setDetailGeneration(n=>n+1);}}}/>
+    <LifecycleControl controller={controller} documentId={documentId} lifecycle={currentDocInfo?.document.lifecycle??"active"} onChanged={result=>{if(result.lifecycle==="trash"){closeProtectedReader(classifyDocumentLifecycleClosed("trash", controller.hostMode));}else{setDetailGeneration(n=>n+1);}}}/>
     <RevisitControl key={JSON.stringify([referenceOwner,documentId])} controller={controller} documentId={documentId} />
     {notice && <p role="status">{notice}</p>}
     {entries.map((entry) => <div className="banner" data-tone="warning" key={personalKey(entry.target)}>
@@ -566,8 +633,34 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       {entry.conflict && <p className="hint" data-personal-conflict="true">내 값: {formatPersonalValue(entry.target.kind, entry.conflict.operation.intent)} · 서버 값: {entry.conflict.server.exists ? formatPersonalValue(entry.target.kind, entry.conflict.server.value) : "없음"}</p>}
       {entry.conflict && !entry.pending ? <div className="form-row"><button disabled={personal.busy(entry.target)} onClick={() => void personal.resolve(entry.target, "server").catch((error) => setNotice(errorText(error)))}>서버 값 유지</button><button disabled={personal.busy(entry.target)} onClick={() => void personal.resolve(entry.target, "local").catch((error) => setNotice(errorText(error)))}>현재 상태 다시 저장</button></div> : entry.issue || personal.recoverable(entry.target) ? <button disabled={personal.busy(entry.target)} onClick={() => void personal.retry(entry.target).catch((error) => setNotice(errorText(error)))}>원래 요청으로 다시 확인</button> : null}
     </div>)}
-    {detailIssue && <div className="banner" data-tone="warning" role="alert"><p>문서 정보를 불러오지 못했습니다: {detailIssue}</p><button onClick={() => setDetailGeneration((value) => value + 1)}>문서 정보 다시 불러오기</button></div>}
-    {issue && <div className="banner" role="alert"><p>페이지를 열지 못했습니다: {issue}</p><button onClick={() => { frameSelection.current = null; setReload((value) => value + 1); }}>다시 불러오기</button></div>}
+    {detailIssue && (
+      <DeliveryErrorCard
+        error={detailIssue}
+        contextPrefix="문서 정보를 불러오지 못했습니다"
+        headingLevel={3}
+        hosted={controller.hostMode}
+        href={href}
+        onNavigate={navigate}
+        onRetry={() => setDetailGeneration((value) => value + 1)}
+        onReopen={() => setDetailGeneration((value) => value + 1)}
+        onReconnect={() => reconnect(detailIssue.diagnostics.code)}
+        onReload={() => location.reload()}
+      />
+    )}
+    {issue && (
+      <DeliveryErrorCard
+        error={issue}
+        contextPrefix="페이지를 열지 못했습니다"
+        headingLevel={3}
+        hosted={controller.hostMode}
+        href={href}
+        onNavigate={navigate}
+        onRetry={() => { frameSelection.current = null; setReload((value) => value + 1); }}
+        onReopen={() => { frameSelection.current = null; setReload((value) => value + 1); }}
+        onReconnect={() => reconnect(issue.diagnostics.code)}
+        onReload={() => location.reload()}
+      />
+    )}
     {selection && !rendererAvailable && <div className="banner" role="alert"><p>렌더러를 사용할 수 없습니다: {rendererReason}</p><p>페이지와 원본 파일은 아래 목록에서 확인할 수 있습니다.</p></div>}
     <div className="reader-body"><Sheet id="reader-files-panel" openerId="reader-files-toggle" className="reader-side" closeOnEscape={phoneLayout} open={filesVisible} modal={filesModal} label="페이지 및 파일 목록" onClose={() => setFilesOpen(false)}><h2>페이지 및 파일</h2>
       <label className="field" htmlFor="reader-files-filter"><span>불러온 항목 필터</span><input id="reader-files-filter" type="text" value={filesFilter} onChange={(event) => setFilesFilter(event.target.value)} placeholder="페이지·파일 이름으로 좁히기" /></label>
@@ -575,7 +668,54 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       {phoneLayout && <button onClick={() => setFilesOpen(false)}>파일 목록 닫기</button>}
       <h3>페이지</h3><ul>{files.items.filter((item) => item.kind === "file" && html(item.path) && filterMatches(item, filesFilter)).map((item) => <li key={item.path}><a aria-current={item.path === currentPage ? "page" : undefined} href={href(readerURL(documentId, versionId, { page: item.path, query: "", fragment: "" }))} onClick={(event) => { if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return; event.preventDefault(); navigate(readerURL(documentId, versionId, { page: item.path, query: "", fragment: "" })); if (filesModal) setFilesOpen(false); }}>{item.path}</a></li>)}</ul>
       <h3>파일</h3><ul>{files.items.filter((item) => !(item.kind === "file" && html(item.path)) && filterMatches(item, filesFilter)).map((item) => <li key={item.path}>{item.kind === "file" ? <button className="link" onClick={() => { setDownload({ versionId, path: item.path }); setFilesOpen(false); }}>{item.path}</button> : <span>{item.path} ({item.kind})</span>}</li>)}</ul>
-      {files.issue && <div role="alert"><p>파일 목록 오류: {files.issue}</p><button onClick={() => { if (files.cursor) void more(); else { const own = ++filesGeneration.current; setFiles((old) => ({ ...old, busy: true })); void client.versionFiles(versionId).then((page) => { if (own === filesGeneration.current) setFiles({ items: page.items, cursor: page.next_cursor, busy: false, issue: null }); }).catch((error) => { if (own === filesGeneration.current) setFiles((old) => ({ ...old, busy: false, issue: errorText(error) })); }); } }}>목록 다시 불러오기</button></div>}{files.busy && <p role="status">목록을 불러오는 중…</p>}{files.cursor && <button disabled={files.busy} onClick={() => void more()}>더 불러오기</button>}
+      {files.issue && (
+        <DeliveryErrorCard
+          error={files.issue}
+          contextPrefix="파일 목록 오류"
+          headingLevel={3}
+          hosted={controller.hostMode}
+          href={href}
+          onNavigate={navigate}
+          onRetry={() => {
+            if (files.cursor) void more();
+            else {
+              const own = ++filesGeneration.current;
+              setFiles((old) => ({ ...old, busy: true, issue: null }));
+              void client.versionFiles(versionId).then((page) => {
+                if (own === filesGeneration.current) setFiles({ items: page.items, cursor: page.next_cursor, busy: false, issue: null });
+              }).catch((error) => {
+                if (own !== filesGeneration.current || error instanceof StaleResponseError) return;
+                const classified = classifyDeliveryError(error, { operation: "version_files", hosted: controller.hostMode });
+                if (classified.revokeProtectedReader) {
+                  closeProtectedReader(classified, "파일 목록을 불러오지 못했습니다");
+                  return;
+                }
+                setFiles((old) => ({ ...old, busy: false, issue: classified }));
+              });
+            }
+          }}
+          onReopen={() => {
+            if (files.cursor) void more();
+            else {
+              const own = ++filesGeneration.current;
+              setFiles((old) => ({ ...old, busy: true, issue: null }));
+              void client.versionFiles(versionId).then((page) => {
+                if (own === filesGeneration.current) setFiles({ items: page.items, cursor: page.next_cursor, busy: false, issue: null });
+              }).catch((error) => {
+                if (own !== filesGeneration.current || error instanceof StaleResponseError) return;
+                const classified = classifyDeliveryError(error, { operation: "version_files", hosted: controller.hostMode });
+                if (classified.revokeProtectedReader) {
+                  closeProtectedReader(classified, "파일 목록을 불러오지 못했습니다");
+                  return;
+                }
+                setFiles((old) => ({ ...old, busy: false, issue: classified }));
+              });
+            }
+          }}
+          onReconnect={() => reconnect(files.issue?.diagnostics.code)}
+          onReload={() => location.reload()}
+        />
+      )}{files.busy && <p role="status">목록을 불러오는 중…</p>}{files.cursor && <button disabled={files.busy} onClick={() => void more()}>더 불러오기</button>}
     </Sheet>
     {rendererAvailable && selection?.location && context !== null && selection.context === context ? <IsolatedViewer key={JSON.stringify([versionId, selection.context, reload])} controller={controller} logicalRoute={navigation.logicalRoute(documentId, versionId)} owner={owner} context={selection.context} documentId={documentId} versionId={versionId} initial={selection.location} restore={selection.restore} initialRegion={routeRegion ?? undefined} reload={reload} personal={personal}
       onChannelReady={(page) => {
@@ -586,7 +726,7 @@ function ReaderContent(props: ReaderProps & { owner: string; epoch: string; pers
       onChannelClosed={() => { channelRef.current = null; setChannelReady(null); }}
       onDeliveryRevoked={(failed) => {
         const route = referenceRoute.current;
-        if (live.current && failed.versionId === route.versionId && failed.context === route.context && failed.reload === route.reload && contextOf() === failed.context) closeProtectedReader();
+        if (live.current && failed.versionId === route.versionId && failed.context === route.context && failed.reload === route.reload && contextOf() === failed.context) closeProtectedReader(failed.error);
       }}
       onConnectionFailure={(failed) => {
         const route = referenceRoute.current;

@@ -1,12 +1,31 @@
 import type { HaeryongClient, OperationView, RenderSessionView, DraftView } from "../client/types.ts";
 import { ApiError, HostMountClosedError } from "../client/types.ts";
+import { classifyDeliveryError, type DeliveryErrorContext, type DeliveryOperation } from "./delivery-errors.ts";
 
-/** A refused delivery closes the host Reader; a transport failure only retires its frame. */
-export const renderDeliveryRefused = (error: unknown): boolean => error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status);
+/**
+ * Composite refusal check backed by classifyDeliveryError: returns true ONLY when
+ * the error requires closing the live iframe and revoking the protected Reader
+ * (e.g., 401 auth loss, 403 access/origin denial, 404/410 deleted/trashed document,
+ * or 409 lifecycle conflict) — NOT for recoverable 404 unknown render sessions,
+ * 409 operation/reconciliation/stale-session errors, 503s, or transport/handshake failures.
+ */
+export const renderDeliveryRefused = (error: unknown, context: DeliveryErrorContext = {}): boolean =>
+  classifyDeliveryError(error, context).revokeProtectedReader;
+
+function tagOperation(error: unknown, operation: DeliveryOperation): unknown {
+  if (error instanceof ApiError && error.operation === null) {
+    return new ApiError(error.status, error.code, error.retryable, error.retryAfter, error.details, {
+      requestId: error.requestId,
+      operation,
+      statusObserved: error.statusObserved,
+    });
+  }
+  return error;
+}
 
 type SessionClient = Pick<HaeryongClient, "renderSessionOpen" | "renderSessionRenew" | "renderSessionClose"> & Partial<Pick<HaeryongClient, "operation">>;
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-interface Actor { client: SessionClient; guard(): void; closed?(status:RetirementCloseStatus):void }
+interface Actor { client: SessionClient; guard(): void; closed?(status:RetirementCloseStatus):void; scope: "reader" | "draft" }
 export interface RetirementNotice { message: string }
 export type RetirementCloseStatus = "not-dispatched" | "in-flight" | "unconfirmed-failure" | "confirmed-closed" | "observed-unavailable";
 interface Opening {
@@ -24,8 +43,41 @@ interface Opening {
 }
 function unavailable(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
+  if (error.code === "TRANSPORT_ERROR" || error.code === "UNCERTAIN_RESPONSE") return false;
   if (error.status === 404 || error.status === 410) return true;
   return error.status === 409 && ["render_session_closed", "render_session_stale"].includes(String(error.details?.reason));
+}
+const TERMINAL_DOC_REASONS = new Set([
+  "document_not_found",
+  "version_not_found",
+  "document_trashed",
+  "document_purged",
+  "target_no_longer_visible",
+  "target_gone",
+]);
+function isTerminalDocumentRevocation(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.code === "TRANSPORT_ERROR" || error.code === "UNCERTAIN_RESPONSE") return false;
+  const reason = typeof error.details?.reason === "string" ? error.details.reason : "";
+  const lifecycle = typeof error.details?.lifecycle === "string" ? error.details.lifecycle : "";
+  if (error.status === 410) return true;
+  if (error.status === 404 && (TERMINAL_DOC_REASONS.has(reason) || lifecycle === "trash" || lifecycle === "purged")) return true;
+  if (error.status === 409 && (reason === "delivery_denied" || reason === "target_no_longer_visible" || lifecycle === "trash" || lifecycle === "purged")) return true;
+  return false;
+}
+function isRecoverableStaleSession(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.code === "TRANSPORT_ERROR" || error.code === "UNCERTAIN_RESPONSE") return false;
+  if (isTerminalDocumentRevocation(error)) return false;
+  if (error.status === 404) return true;
+  return error.status === 409 && ["render_session_closed", "render_session_stale"].includes(String(error.details?.reason));
+}
+function isConfirmedLookupFailure(error: unknown): boolean {
+  return error instanceof ApiError
+    && error.status !== 404
+    && error.status !== 503
+    && error.code !== "TRANSPORT_ERROR"
+    && error.code !== "UNCERTAIN_RESPONSE";
 }
 function confirmedSessionAbsent(error: unknown): boolean {
   return error instanceof ApiError
@@ -54,11 +106,21 @@ function extractReceiptSession(op: OperationView): { version_id?: string; sessio
 // A record owns captured work, including an Open reply that has not arrived
 // yet. A waiting lease owns no work and never replaces this barrier.
 const retirements = new Map<string, Retirement>();
+// Tracks an unresolved Idempotency-Key awaiting GET /api/v1/operations/{K}
+// reconciliation (or a discovered token-less session awaiting Close after a
+// transient Close failure) so retry resumes without a redundant POST Open(K).
+interface PendingReconciliation {
+  key: string;
+  error: unknown;
+  recoveredSession?: { versionId: string; sessionId: string };
+}
+const pendingReconciliations = new Map<string, PendingReconciliation>();
 class Retirement {
   readonly work: Opening;
   readonly predecessor: Retirement | null;
   readonly key: string;
   readonly storage: SessionStorage;
+  readonly #waitForWork: boolean;
   actor: Actor;
   kRetired = false;
   closeStatus: RetirementCloseStatus = "not-dispatched";
@@ -66,8 +128,9 @@ class Retirement {
   released = false;
   #attempt: Promise<void> | null = null;
 
-  constructor(work: Opening, key: string, storage: SessionStorage, actor: Actor) {
+  constructor(work: Opening, key: string, storage: SessionStorage, actor: Actor, waitForWork = true) {
     this.work = work; this.key = key; this.storage = storage; this.actor = actor;
+    this.#waitForWork = waitForWork;
     this.predecessor = retirements.get(key) ?? null;
     retirements.set(key, this);
   }
@@ -108,7 +171,9 @@ class Retirement {
   }
   async #run(): Promise<void> {
     if (this.predecessor && !this.predecessor.released) await this.predecessor.wait(this.actor);
-    try { await this.work.promise; } catch { /* A failed first Renew can still leave known S. */ }
+    if (this.#waitForWork) {
+      try { await this.work.promise; } catch { /* A failed first Renew can still leave known S. */ }
+    }
     if (this.cancelled) return;
     const view = this.work.view;
     if (!view) { this.#release(); return; } // Unknown Open: retain K, send no Close.
@@ -135,7 +200,7 @@ class Retirement {
       // expires independently, so release the captured local retirement.
       if (error instanceof HostMountClosedError) this.#release();
       const treatUnavailable = tokenlessReplay ? confirmedSessionAbsent(error) : unavailable(error);
-      if (!treatUnavailable) { this.closeStatus = "unconfirmed-failure"; throw error; }
+      if (!treatUnavailable) { this.closeStatus = "unconfirmed-failure"; throw tagOperation(error, this.actor.scope === "draft" ? "draft_close" : "reader_close"); }
       this.closeStatus = "observed-unavailable";
     }
     if (tokenlessReplay && !this.kRetired) {
@@ -165,8 +230,9 @@ export class RenderSessionLease {
     storage: SessionStorage; guard(): void; failure(error: unknown): void;
     notice?(notice: RetirementNotice): void;
     closed?(status:RetirementCloseStatus):void;
+    scope?: "reader" | "draft";
   }) {
-    this.#actor = { client: options.client, guard: options.guard,closed:options.closed };
+    this.#actor = { client: options.client, guard: options.guard, closed: options.closed, scope: options.scope ?? "reader" };
     this.#version = options.version; this.#storage = options.storage;
     this.#key = "haeryong.reader.open.v1:" + JSON.stringify([options.owner, options.version, options.context]);
     this.#failure = options.failure; this.#notice = options.notice ?? (() => undefined);
@@ -211,14 +277,45 @@ export class RenderSessionLease {
       key ??= crypto.randomUUID();
       this.#storage.setItem(this.#key, key);
       work.key = key; work.dispatched = true;
+
+      // F8: When this exact key previously hit 409 OPERATION_RECONCILIATION_REQUIRED
+      // (or a completed receipt's Close failed transiently), resume Close or
+      // GET /api/v1/operations/{K} FIRST without sending a redundant POST Open(K).
+      const pending = pendingReconciliations.get(this.#key);
+      if (pending?.key === key) {
+        if (pending.recoveredSession) {
+          const { versionId: targetVersion, sessionId } = pending.recoveredSession;
+          try {
+            await this.#actor.client.renderSessionClose(targetVersion, sessionId);
+          } catch (closeErr) {
+            if (!confirmedSessionAbsent(closeErr)) throw tagOperation(closeErr, this.#actor.scope === "draft" ? "draft_close" : "reader_close");
+          }
+          pendingReconciliations.delete(this.#key);
+          if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+          work.view = null;
+          this.#guard(work);
+          continue;
+        }
+        if (this.#actor.client.operation) {
+          const outcome = await this.#reconcilePendingKey(work, key, pending.error, true);
+          // Re-verify active & dispatch authority BEFORE dispatching Open or looping:
+          // a lease stopped while awaiting Lookup(K) must NEVER send POST Open.
+          this.#guard(work);
+          if (outcome === "retry_fresh") continue;
+          // outcome === "open_same_key" (404 confirmed no receipt exists): fall through to Open(key).
+        }
+      }
+
       let view: RenderSessionView;
       try {
         view = await this.#actor.client.renderSessionOpen(this.#version, key);
-      } catch (error) {
+      } catch (rawError) {
+        const error = tagOperation(rawError, this.#actor.scope === "draft" ? "draft_open" : "reader_open");
         if (!work.active) throw error;
         // Case 1: Confirmed server Open non-acceptance -> discard stored key
         // ONLY if it still matches this failed attempt.
         if (isConfirmedOpenNonAcceptance(error)) {
+          pendingReconciliations.delete(this.#key);
           if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
           throw error;
         }
@@ -227,43 +324,16 @@ export class RenderSessionLease {
         // query operation outcome when available; if an unreachable session
         // was committed without a raw token (F1), retire via Close -> discard
         // key -> fresh Open.
+        if (isReconciliationRequired(error)) {
+          pendingReconciliations.set(this.#key, { key, error });
+        }
         if (this.#actor.client.operation) {
-          let op: OperationView | null = null;
-          try {
-            this.#guard(work);
-            op = await this.#actor.client.operation(key);
-          } catch (lookupError) {
-            // 404 NOT_FOUND confirms no receipt exists; retain key for next retry.
-            // Any transport error also retains key for next retry.
-            if (isReconciliationRequired(error) || !(lookupError instanceof ApiError && lookupError.status === 404)) {
-              throw error;
-            }
-            throw error;
-          }
-          if (!work.active) throw error;
-          this.#guard(work);
-          if (op.state === "completed") {
-            const recovered = extractReceiptSession(op);
-            if (recovered?.session_id && !recovered.content_base_url) {
-              const targetVersion = recovered.version_id || this.#version;
-              try {
-                await this.#actor.client.renderSessionClose(targetVersion, recovered.session_id);
-              } catch (closeErr) {
-                if (!confirmedSessionAbsent(closeErr)) throw closeErr;
-              }
-              this.#guard(work);
-              if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
-              work.view = null;
-              continue;
-            }
-          } else if (op.state === "failed") {
-            if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
-            if (isReconciliationRequired(error)) continue;
-            throw error;
-          }
+          const outcome = await this.#reconcilePendingKey(work, key, error, false);
+          if (outcome === "retry_fresh") continue;
         }
         throw error;
       }
+      pendingReconciliations.delete(this.#key);
       // Late replies update only captured work: retirement still needs its S.
       work.view = view;
       if (!work.active) return view;
@@ -273,17 +343,43 @@ export class RenderSessionLease {
       const hasCapability = typeof view.content_base_url === "string" && view.content_base_url.length > 0;
       const expiresAt = Date.parse(view.expires_at);
       let stale = !hasCapability || !Number.isFinite(expiresAt) || expiresAt <= Date.now();
+      let terminalRevocation: unknown = null;
       if (!stale) {
         try { await this.#actor.client.renderSessionRenew(view.version_id, view.session_id); }
-        catch (error) { if (unavailable(error)) stale = true; else throw error; }
+        catch (rawError) {
+          const error = tagOperation(rawError, this.#actor.scope === "draft" ? "draft_renew" : "reader_renew");
+          if (isTerminalDocumentRevocation(error)) terminalRevocation = error;
+          else if (isRecoverableStaleSession(error)) stale = true;
+          else throw error;
+        }
       }
       if (!work.active) return view;
       this.#guard(work);
+      if (terminalRevocation !== null) {
+        // F3: Terminal document/version revocation (410 / deleted-doc 404 / lifecycle 409)
+        // routes Close through the shared Retirement so a concurrent stop() awaits
+        // the exact same single Close instead of sending a duplicate Close.
+        // Preserve work.view whenever Close fails (e.g., 503) so a subsequent stop()
+        // or successor lease still retries Close(S1) before any new Open(S2).
+        work.retirement ??= new Retirement(work, this.#key, this.#storage, this.#actor, false);
+        let closeSettled = false;
+        try {
+          await work.retirement.settle();
+          closeSettled = true;
+        } catch {
+          /* Keep the original terminal revocation error primary; preserve work.view for stop() retry. */
+        }
+        if (closeSettled) {
+          if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+          work.view = null;
+        }
+        throw terminalRevocation;
+      }
       if (stale) {
         try { await this.#actor.client.renderSessionClose(view.version_id, view.session_id); }
         catch (error) {
           const treatUnavailable = !hasCapability ? confirmedSessionAbsent(error) : unavailable(error);
-          if (!treatUnavailable) throw error;
+          if (!treatUnavailable) throw tagOperation(error, this.#actor.scope === "draft" ? "draft_close" : "reader_close");
         }
         this.#guard(work);
         if (this.#storage.getItem(this.#key) !== key) throw new Error("페이지 열기 요청 기록이 변경되었습니다.");
@@ -299,6 +395,79 @@ export class RenderSessionLease {
       this.#schedule(work, view);
       return view;
     }
+  }
+  async #reconcilePendingKey(
+    work: Opening,
+    key: string,
+    originalError: unknown,
+    resuming: boolean,
+  ): Promise<"retry_fresh" | "open_same_key"> {
+    let op: OperationView;
+    try {
+      this.#guard(work);
+      op = await this.#actor.client.operation!(key);
+    } catch (rawLookupError) {
+      const lookupError = tagOperation(rawLookupError, "operation_lookup");
+      // F8: If Lookup confirms the session is already closed/stale (409 render_session_closed/stale),
+      // clear pendingReconciliations and retire K so the next retry never loops Lookup(K) forever.
+      if (
+        lookupError instanceof ApiError &&
+        lookupError.status === 409 &&
+        (lookupError.details?.reason === "render_session_closed" || lookupError.details?.reason === "render_session_stale")
+      ) {
+        pendingReconciliations.delete(this.#key);
+        if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+        throw lookupError;
+      }
+      // F8: Never mask a confirmed Lookup error (e.g. 401/403) behind an old 409.
+      if (isConfirmedLookupFailure(lookupError)) {
+        throw lookupError;
+      }
+      if (lookupError instanceof ApiError && lookupError.status === 404 && lookupError.code !== "TRANSPORT_ERROR" && lookupError.code !== "UNCERTAIN_RESPONSE") {
+        if (resuming) {
+          pendingReconciliations.delete(this.#key);
+          this.#guard(work);
+          return "open_same_key";
+        }
+      }
+      throw resuming ? lookupError : originalError;
+    }
+    if (!work.active) throw originalError;
+    this.#guard(work);
+    if (op.state === "completed") {
+      const recovered = extractReceiptSession(op);
+      if (recovered?.session_id && !recovered.content_base_url) {
+        const targetVersion = recovered.version_id || this.#version;
+        // Retain discovered session_id across transient Close failures (e.g. 503) so
+        // the next retry resumes Close without restarting POST Open(K).
+        pendingReconciliations.set(this.#key, {
+          key,
+          error: originalError,
+          recoveredSession: { versionId: targetVersion, sessionId: recovered.session_id },
+        });
+        try {
+          await this.#actor.client.renderSessionClose(targetVersion, recovered.session_id);
+        } catch (closeErr) {
+          if (!confirmedSessionAbsent(closeErr)) throw tagOperation(closeErr, this.#actor.scope === "draft" ? "draft_close" : "reader_close");
+        }
+        pendingReconciliations.delete(this.#key);
+        if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+        work.view = null;
+        this.#guard(work);
+        return "retry_fresh";
+      }
+      pendingReconciliations.delete(this.#key);
+      if (resuming) {
+        if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+        work.view = null;
+        return "retry_fresh";
+      }
+    } else if (op.state === "failed") {
+      pendingReconciliations.delete(this.#key);
+      if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+      if (resuming || isReconciliationRequired(originalError)) return "retry_fresh";
+    }
+    throw originalError;
   }
   #schedule(work: Opening, view: RenderSessionView): void {
     if (work.timer !== null) clearTimeout(work.timer);
@@ -319,7 +488,8 @@ export class RenderSessionLease {
       await this.#actor.client.renderSessionRenew(view.version_id, view.session_id);
       this.#guard(work);
       this.#schedule(work, view);
-    })().catch((error) => {
+    })().catch((rawError) => {
+      const error = tagOperation(rawError, this.#actor.scope === "draft" ? "draft_renew" : "reader_renew");
       if (work.active && this.#work === work) {
         work.ready = false; work.failed = true;
         if (work.timer !== null) { clearTimeout(work.timer); work.timer = null; }

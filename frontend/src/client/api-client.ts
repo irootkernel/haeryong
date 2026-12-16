@@ -72,6 +72,25 @@ function encodeContextBinding(binding: ContextBinding): string {
 
 import type { HostRequest } from "./host-contract.d.ts";
 
+function inferLogicalOperation(method: string, path: string): string | null {
+  const cleanPath = path.split("?", 1)[0] ?? path;
+  const m = method.toUpperCase();
+  if (m === "POST" && /^\/api\/v1\/versions\/[^/]+\/render-sessions$/.test(cleanPath)) return "reader_open";
+  if (m === "POST" && /^\/api\/v1\/versions\/[^/]+\/render-sessions\/[^/]+\/renew$/.test(cleanPath)) return "reader_renew";
+  if (m === "POST" && /^\/api\/v1\/versions\/[^/]+\/render-sessions\/[^/]+\/close$/.test(cleanPath)) return "reader_close";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/versions\/[^/]+\/render-bootstrap$/.test(cleanPath)) return "reader_bootstrap";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/versions\/[^/]+$/.test(cleanPath)) return "document_load";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/documents\/[^/]+$/.test(cleanPath)) return "document_load";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/versions\/[^/]+\/files$/.test(cleanPath)) return "version_files";
+  if (m === "POST" && /^\/api\/v1\/drafts\/[^/]+\/render-sessions$/.test(cleanPath)) return "draft_open";
+  if (m === "POST" && /^\/api\/v1\/drafts\/[^/]+\/render-sessions\/[^/]+\/renew$/.test(cleanPath)) return "draft_renew";
+  if (m === "DELETE" && /^\/api\/v1\/drafts\/[^/]+\/render-sessions\/[^/]+$/.test(cleanPath)) return "draft_close";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/drafts\/[^/]+$/.test(cleanPath)) return "draft_load";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/drafts\/[^/]+\/files$/.test(cleanPath)) return "draft_files";
+  if ((m === "GET" || m === "HEAD") && /^\/api\/v1\/operations\/[^/]+$/.test(cleanPath)) return "operation_lookup";
+  return null;
+}
+
 export interface ApiClientState {
   era: number;
   eventCursor: string | null;
@@ -92,19 +111,40 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
   protected abstract requestWire(request: HostRequest, implicitGet?: boolean): Promise<Response>;
   protected abstract eventsWire(cursor: string | null, signal: AbortSignal): Promise<Response>;
 
-  async #apiError(response: Response, era: number, fallbackRetryable: boolean): Promise<ApiError> {
+  async #apiError(response: Response, era: number, fallbackRetryable: boolean, operation: string | null = null): Promise<ApiError> {
     let code = "TRANSPORT_ERROR", retryable = fallbackRetryable;
     let details: Record<string, unknown> = {};
+    let bodyRequestId: string | null = null;
     try {
-      const parsed = (await response.json()) as { error?: { code?: unknown; retryable?: unknown; details?: unknown } };
+      const parsed = (await response.json()) as {
+        request_id?: unknown;
+        error?: { code?: unknown; retryable?: unknown; details?: unknown; request_id?: unknown };
+      };
       if (typeof parsed.error?.code === "string") code = parsed.error.code;
       if (typeof parsed.error?.retryable === "boolean") retryable = parsed.error.retryable;
-      if (parsed.error?.details && typeof parsed.error.details === "object" && !Array.isArray(parsed.error.details)) details = parsed.error.details as Record<string, unknown>;
+      if (parsed.error?.details && typeof parsed.error.details === "object" && !Array.isArray(parsed.error.details)) {
+        details = parsed.error.details as Record<string, unknown>;
+      }
+      if (typeof parsed.error?.request_id === "string" && parsed.error.request_id.trim() !== "") {
+        bodyRequestId = parsed.error.request_id.trim();
+      } else if (typeof parsed.request_id === "string" && parsed.request_id.trim() !== "") {
+        bodyRequestId = parsed.request_id.trim();
+      }
     } catch {
       // A non-JSON response retains the transport fallback classification.
     }
+    const rawHeaderId = response.headers.get("Haeryong-Request-Id");
+    const headerRequestId = typeof rawHeaderId === "string" && rawHeaderId.trim() !== "" ? rawHeaderId.trim() : null;
+    const requestId = headerRequestId ?? bodyRequestId;
     if (era !== this.#era) throw new StaleResponseError();
-    return new ApiError(response.status, code, retryable, Number(response.headers.get("Retry-After")) || 0, details);
+    return new ApiError(
+      response.status,
+      code,
+      retryable,
+      Number(response.headers.get("Retry-After")) || 0,
+      details,
+      { requestId, operation },
+    );
   }
 
   async #exchange<T>(method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<{ status: number; data: T }> {
@@ -129,7 +169,7 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
       throw new StaleResponseError();
     }
     if (!response.ok) {
-      throw await this.#apiError(response, era, !(body instanceof Uint8Array) || response.status === 503);
+      throw await this.#apiError(response, era, !(body instanceof Uint8Array) || response.status === 503, inferLogicalOperation(method, path));
     }
     if (response.status === 204) return { status: response.status, data: null as T };
     let parsed: { data?: T };
@@ -333,7 +373,7 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
       throw new StaleResponseError();
     }
     if (!response.ok || !response.body) {
-      throw await this.#apiError(response, era, response.status === 503);
+      throw await this.#apiError(response, era, response.status === 503, "version_metadata");
     }
     return {
       etag: response.headers.get("ETag"),
@@ -409,7 +449,7 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
     const controller=new AbortController(),era=this.#era;
     const r=await this.#requestResponse("GET",path,new Headers(),controller.signal,undefined,true);
     if(era!==this.#era){void r.body?.cancel();throw new StaleResponseError();}
-    if(!r.ok||!r.body)throw await this.#apiError(r,era,false);
+    if(!r.ok||!r.body)throw await this.#apiError(r,era,false,inferLogicalOperation("GET",path));
     const etag=r.headers.get("ETag")??"",size=r.headers.get("Content-Length")??"",media=r.headers.get("Content-Type")??"";
     if(!/^"sha256-[0-9a-f]{64}"$/.test(etag)||!/^\d+$/.test(size)||!media){controller.abort();throw new Error("Invalid saved-text stream metadata");}
     return {body:eraGuardedStream(r.body,()=>era!==this.#era),cancel:()=>controller.abort(),etag,bytes_sha256:etag.slice(8,-1),byte_size:size,media_type:media};
@@ -494,7 +534,7 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
       return;
     }
     if (!response.ok) {
-      throw await this.#apiError(response, era, response.status === 503);
+      throw await this.#apiError(response, era, response.status === 503, "context_verify");
     }
     // A body-carrying response is never a fresh proof; the server keeps
     // ordinary byte recovery on the binding-absent path only.
@@ -571,7 +611,7 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
       throw new StaleResponseError();
     }
     if (!response.ok || !response.body) {
-      throw await this.#apiError(response, era, response.status === 503);
+      throw await this.#apiError(response, era, response.status === 503, inferLogicalOperation("GET", path));
     }
     return {
       // The stream stays era-guarded throughout consumption: a chunk read

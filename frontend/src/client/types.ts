@@ -989,20 +989,42 @@ export interface AssessmentsView extends ListPage<AssessmentRecord> {
 
 export type UploadStateFilter = "open" | "sealing" | "sealed" | "abandoned";
 
+export interface ApiErrorMeta {
+  requestId?: string | null;
+  operation?: string | null;
+  /** False when status was synthesized locally (e.g. Companion native facade) rather than observed in an HTTP response. */
+  statusObserved?: boolean;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
   readonly retryable: boolean;
   readonly retryAfter: number;
   readonly details: Record<string, unknown>;
-  constructor(status: number, code: string, retryable: boolean, retryAfter = 0, details: Record<string, unknown> = {}) {
-    super(`HTTP ${status} ${code}`);
+  readonly requestId: string | null;
+  readonly operation: string | null;
+  readonly statusObserved: boolean;
+  constructor(
+    status: number,
+    code: string,
+    retryable: boolean,
+    retryAfter = 0,
+    details: Record<string, unknown> = {},
+    meta: ApiErrorMeta = {},
+  ) {
+    const validHttp = Number.isInteger(status) && status >= 100 && status <= 599;
+    const statusObserved = meta.statusObserved ?? validHttp;
+    super(statusObserved && validHttp ? `HTTP ${status} ${code}` : code);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.retryable = retryable;
     this.retryAfter = retryAfter;
     this.details = details;
+    this.requestId = typeof meta.requestId === "string" && meta.requestId.trim() !== "" ? meta.requestId.trim() : null;
+    this.operation = typeof meta.operation === "string" && meta.operation.trim() !== "" ? meta.operation.trim() : null;
+    this.statusObserved = statusObserved && validHttp;
   }
 }
 

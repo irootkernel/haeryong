@@ -1,8 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { ShellScreens, useShellController } from "./app/shell-screens.tsx";
-import { createHostNavigation } from "./app/navigation.ts";
-import { NavigationContext } from "./app/router.tsx";
+import { createHostNavigation, createViewerNavigation } from "./app/navigation.ts";
+import { NavigationContext, useNavigation } from "./app/router.tsx";
 import { hostRoutes, UUID } from "./app/routes.ts";
 import { DownloadPanel } from "./app/screens/download-panel.tsx";
 import { readerPersonal } from "./app/screens/reader.tsx";
@@ -10,6 +10,8 @@ import { ShellController } from "./client/controller.ts";
 import { HostHaeryongClient } from "./client/host.ts";
 import { MemoryCredentialStore } from "./client/store.ts";
 import { IsolatedViewer } from "./viewer/isolated-viewer.tsx";
+import { classifyDeliveryError, type ClassifiedDeliveryError } from "./viewer/delivery-errors.ts";
+import { DeliveryErrorCard } from "./viewer/delivery-error-card.tsx";
 import type { ScreensMount, ScreensOptions, ViewerMount, ViewerOptions } from "./client/host-contract.d.ts";
 import type { RenderBootstrapView } from "./client/types.ts";
 
@@ -67,12 +69,14 @@ export function mountHaeryongScreens(element: HTMLElement, options: ScreensOptio
 function ViewerSelection({ controller, options, logicalRoute }: {
   controller: ShellController; options: ViewerOptions; logicalRoute: string;
 }) {
+  const navigation = useNavigation();
   const { documentId, versionId, page, pageQuery = "", pageFragment = "" } = options;
   const [context] = useState(() => crypto.randomUUID());
   const [owner] = useState(() => JSON.stringify([controller.state.capabilities?.library_id, controller.state.session?.principal_id, controller.journalScopeId]));
   const [personal] = useState(() => readerPersonal(controller, owner));
   const [bootstrap, setBootstrap] = useState<RenderBootstrapView | null>(null);
-  const [issue, setIssue] = useState("");
+  const [issue, setIssue] = useState<ClassifiedDeliveryError | null>(null);
+  const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
   const [download, setDownload] = useState(false);
 
@@ -81,6 +85,7 @@ function ViewerSelection({ controller, options, logicalRoute }: {
   useEffect(() => {
     let live = true;
     const authority = controller.captureDispatchAuthority();
+    setIssue(null);
     const read = async () => {
       const detail = await controller.client.versionDetail(versionId);
       if (!live) return;
@@ -91,11 +96,28 @@ function ViewerSelection({ controller, options, logicalRoute }: {
       controller.requireVerifiedDispatch(authority);
       setBootstrap(result);
     };
-    void read().catch(error => { if (live) setIssue(String(error instanceof Error ? error.message : error)); });
+    void read().catch(error => {
+      if (live) setIssue(classifyDeliveryError(error, { operation: "reader_bootstrap", hosted: true }));
+    });
     return () => { live = false; };
-  }, [controller, documentId, versionId, page]);
+  }, [controller, documentId, versionId, page, reload]);
 
-  if (!bootstrap) return issue ? <p role="alert">{issue}</p> : <p role="status">결과를 확인하는 중…</p>;
+  if (!bootstrap) {
+    return issue ? (
+      <DeliveryErrorCard
+        error={issue}
+        contextPrefix="페이지를 열지 못했습니다"
+        headingLevel={2}
+        hosted={true}
+        href={navigation.href}
+        onNavigate={navigation.navigate}
+        onRetry={() => setReload((n) => n + 1)}
+        onReopen={() => setReload((n) => n + 1)}
+        onReconnect={() => controller.prepareReconnect(issue.diagnostics.code)}
+        onReload={() => location.reload()}
+      />
+    ) : <p role="status">결과를 확인하는 중…</p>;
+  }
   const reason = controller.state.capabilities?.renderer_unavailable_reason ?? bootstrap.renderer_unavailable_reason;
   const file = bootstrap.selected_page ?? page;
   return <>
@@ -126,6 +148,11 @@ export function mountHaeryongViewer(element: HTMLElement, options: ViewerOptions
   const id = new RegExp("^" + UUID + "$");
   if (!id.test(options.documentId) || !id.test(options.versionId)) throw new Error("Expected document and version IDs");
   const mount = createMount(element, options);
-  mount.root.render(<MountedViewer mount={mount} options={options} />);
+  const navigation = createViewerNavigation(options, mount.container);
+  mount.root.render(
+    <NavigationContext.Provider value={navigation}>
+      <MountedViewer mount={mount} options={options} />
+    </NavigationContext.Provider>,
+  );
   return { unmount: () => mount.unmount(true) };
 }
