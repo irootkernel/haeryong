@@ -48,6 +48,11 @@ func (e *wireError) Error() string {
 
 func networkError() *wireError { return &wireError{Status: 0, Code: "NETWORK_ERROR", Retryable: true} }
 
+const (
+	companionOriginHeader = "Haeryong-Companion-Origin"
+	companionUIOrigin     = "http://127.0.0.1:9271"
+)
+
 func remoteNativeEndpoint(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "http" {
@@ -160,9 +165,10 @@ type ReaderService struct {
 	subs            map[string]*readerSubscription
 	lastEventGen    uint64
 	lastEventCursor string
-	renders         []renderRef
-	draftRenders    []*draftRenderRef
-	diagnostics     ReceiptObserver
+	renders           []renderRef
+	draftRenders      []*draftRenderRef
+	pendingDraftOpens []pendingDraftOpen
+	diagnostics       ReceiptObserver
 	client          *http.Client
 	// M3 owner-selected filesystem handles (TASK-003-05): opaque,
 	// purpose/attachment/generation-bound; never a path/URL proxy.
@@ -793,7 +799,11 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 		if werr := decodePayload(payload, &in); werr != nil {
 			return nil, werr
 		}
-		return plain(s.request("GET", "/api/v1/operations/"+url.PathEscape(in.OperationID), nil, nil, nil, auth))
+		result := s.request("GET", "/api/v1/operations/"+url.PathEscape(in.OperationID), nil, nil, nil, auth)
+		if result.werr == nil && result.status == http.StatusOK {
+			s.bindRecoveredDraftFromOperation(in.OperationID, "", nil, result.value, auth)
+		}
+		return plain(result)
 	case "revokeSession":
 		var in struct {
 			SessionID string `json:"session_id"`
@@ -1258,7 +1268,7 @@ func (s *ReaderService) invoke(operation string, payload json.RawMessage) (any, 
 			return nil, remoteNativeRendererRefusal(auth.endpoint)
 		}
 		result := s.request("POST", "/api/v1/versions/"+url.PathEscape(in.VersionID)+"/render-sessions", nil,
-			map[string]string{"Idempotency-Key": in.OperationID}, jsonBody(map[string]any{}), auth)
+			map[string]string{"Idempotency-Key": in.OperationID, companionOriginHeader: companionUIOrigin}, jsonBody(map[string]any{}), auth)
 		if result.werr == nil {
 			if view, ok := result.value.(map[string]any); ok {
 				if session, ok := view["session_id"].(string); ok {
@@ -1780,6 +1790,7 @@ func (s *ReaderService) attach() (any, *wireError) {
 	previousAttachment := s.attachmentID
 	draftRenders := s.draftRenders
 	s.draftRenders = nil
+	s.pendingDraftOpens = nil
 	s.generation++
 	s.cancelReferenceReadsLocked()
 	s.attachmentID = attachment
@@ -1959,6 +1970,7 @@ func (s *ReaderService) activateAdoptedCredential(credential client.Credential, 
 	s.renders = nil
 	draftRenders := s.draftRenders
 	s.draftRenders = nil
+	s.pendingDraftOpens = nil
 	s.mu.Unlock()
 	s.releaseOwnedHandles(previousAttachment)
 	for _, stream := range streams {
@@ -2020,6 +2032,7 @@ func (s *ReaderService) dispose(captured string) *wireError {
 		s.renders = nil
 		draftRenders = s.draftRenders
 		s.draftRenders = nil
+		s.pendingDraftOpens = nil
 	}
 	cleanupBearer := s.token
 	cleanupEndpoint := s.base
@@ -2651,6 +2664,7 @@ func (s *ReaderService) CloseOwned() {
 	s.renders = nil
 	draftRenders := s.draftRenders
 	s.draftRenders = nil
+	s.pendingDraftOpens = nil
 	streams := make([]*readerStream, 0, len(s.streams))
 	for _, stream := range s.streams {
 		streams = append(streams, stream)

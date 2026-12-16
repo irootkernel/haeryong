@@ -10,6 +10,8 @@ import (
 	"net/url"
 
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
+	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
+	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
@@ -108,7 +110,51 @@ func productHandler(core *appauth.Service, local string, configuration []byte, p
 	if len(protected) > 0 {
 		next = protected[0]
 	}
-	return httpauth.New(core, policy, next)
+	authHandler, err := httpauth.New(core, policy, next)
+	if err != nil {
+		return nil, err
+	}
+	if facade := extractRenderFacade(next); facade != nil {
+		localHosts := []string{u.Host}
+		hosts := append([]string(nil), policy.Hosts...)
+		if localOK && localCanonicalHost != "" {
+			localHosts = append(localHosts, localCanonicalHost)
+			hosts = append(hosts, localCanonicalHost)
+		}
+		if c.Network.RemoteEnabled && c.Network.External != nil {
+			if _, remoteCanonicalHost, _, ok := appconfig.CanonicalOrigin(*c.Network.External); ok && remoteCanonicalHost != "" {
+				hosts = append(hosts, remoteCanonicalHost)
+			}
+		}
+		content := &httprenderer.Handler{
+			Render:           facade,
+			AllowedHosts:     func() []string { return hosts },
+			LocalHosts:       func() []string { return localHosts },
+			PublicReaderBase: func() string { return local },
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !appauth.IsCockpit(r.Context()) && content.Handles(r) {
+				content.ServeHTTP(w, r)
+				return
+			}
+			authHandler.ServeHTTP(w, r)
+		}), nil
+	}
+	return authHandler, nil
+}
+
+func extractRenderFacade(next http.Handler) *render.Lazy {
+	switch h := next.(type) {
+	case *httpv1.Handler:
+		return h.Render
+	case productRoutes:
+		for _, item := range h {
+			if facade := extractRenderFacade(item); facade != nil {
+				return facade
+			}
+		}
+	}
+	return nil
 }
 
 // configuredExternalOrigin extracts the trusted external HTTPS origin from a

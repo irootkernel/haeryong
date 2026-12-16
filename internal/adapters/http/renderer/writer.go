@@ -91,13 +91,13 @@ func (w *protectedWriter) Write(value []byte) (int, error) {
 }
 
 func clearContentHeaders(w http.ResponseWriter) {
-	for _, name := range []string{"Content-Length", "Content-Type", "Content-Encoding", "ETag", "Haeryong-Derivative", "Haeryong-Content-Digest", "Haeryong-Payload-Digest", "Haeryong-Page-Path", "Haeryong-Resolved-Path", "Content-Security-Policy"} {
+	for _, name := range []string{"Content-Length", "Content-Type", "Content-Encoding", "ETag", "Haeryong-Derivative", "Haeryong-Content-Digest", "Haeryong-Payload-Digest", "Haeryong-Page-Path", "Haeryong-Resolved-Path", "Content-Security-Policy", "Access-Control-Allow-Origin"} {
 		w.Header().Del(name)
 	}
 }
 
-func (h *Handler) writeDeliveryResponse(w http.ResponseWriter, r *http.Request, delivery *render.DeliveryView, status int, body []byte) error {
-	writer, _, stop := h.streamWriter(w, r, delivery)
+func (h *Handler) writeDeliveryResponse(w http.ResponseWriter, r *http.Request, core *render.Service, delivery *render.DeliveryView, status int, body []byte) error {
+	writer, _, stop := h.streamWriter(w, r, core, delivery)
 	defer stop()
 	return writeProtectedResponse(writer, r.Method, status, body)
 }
@@ -123,20 +123,20 @@ func writeProtectedResponse(w *protectedWriter, method string, status int, body 
 	return w.err
 }
 
-// streamWriter links an external session's lifetime to this request. The
-// same mutex orders deadline shortenings and normal writes' deadline setup.
-func (h *Handler) streamWriter(w http.ResponseWriter, r *http.Request, delivery *render.DeliveryView) (*protectedWriter, *http.Request, func()) {
+// streamWriter links a session's lifetime context to this request. The same
+// mutex orders deadline shortenings and normal writes' deadline setup.
+func (h *Handler) streamWriter(w http.ResponseWriter, r *http.Request, core *render.Service, delivery *render.DeliveryView) (*protectedWriter, *http.Request, func()) {
 	ctx := r.Context()
 	writer := &protectedWriter{ResponseWriter: w}
 	writer.check = func() error {
-		return h.Core.GuardDelivery(ctx, h.Binding.VersionID, delivery.ID)
+		return core.GuardDelivery(ctx, delivery.VersionID, delivery.ID)
 	}
 	if delivery.Lifetime == nil {
 		return writer, r, func() {}
 	}
 	var stop func()
 	ctx, writer.deadline, stop = fenceDeliveryWrite(ctx, w, delivery.Lifetime, func() (time.Time, error) {
-		return h.Core.DeliveryWriteDeadline(h.Binding.VersionID, delivery.ID)
+		return core.DeliveryWriteDeadline(delivery.VersionID, delivery.ID)
 	})
 	return writer, r.WithContext(ctx), stop
 }
@@ -164,7 +164,7 @@ func fenceDeliveryWrite(ctx context.Context, w http.ResponseWriter, lifetime con
 		if err != nil {
 			return err
 		}
-		if lease.Before(deadline) {
+		if !lease.IsZero() && lease.Before(deadline) {
 			deadline = lease
 		}
 		return controller.SetWriteDeadline(deadline)

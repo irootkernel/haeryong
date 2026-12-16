@@ -43,8 +43,9 @@ parser.add_argument('--task03-only', action='store_true', help='Run only TASK-00
 parser.add_argument('--task03-stages', help='Comma-separated affected Task03 stages; omitted runs all')
 parser.add_argument('--task04-only', action='store_true', help='Run only TASK-007-04 multi-device reconciliation, conflict UI, durable job, resync and passive-idle workflows')
 parser.add_argument('--task04-stages', help='Comma-separated affected Task04 stages; omitted runs all')
+parser.add_argument('--single-port-local', action='store_true', help='Run local single-port opaque-sandbox Reader, N1 nested iframe, W1 Blob Worker, SVG/HTML CSP, Companion 9271 exclusivity, and Origin: null rejection checks')
 args = parser.parse_args()
-assert not (args.task03_only and args.task04_only), 'Select at most one task-scoped mode'
+assert sum(bool(x) for x in (args.task03_only, args.task04_only, args.single_port_local)) <= 1, 'Select at most one task-scoped mode'
 task03_stages = args.task03_stages.split(',') if args.task03_stages else None
 if task03_stages:
     assert args.task03_only and set(task03_stages) <= {'responsive', 'library-search', 'reader-note-review-links', 'outline', 'controlled-ask', 'provider-maintenance', 'transfer', 'faults', 'transfer-faults', 'import-faults', 'download-faults', 'captures', 'library-cursor'}
@@ -54,10 +55,8 @@ if task04_stages:
 task03_or_04 = args.task03_only or args.task04_only
 live = bool(args.external_base_url)
 if live:
-    assert all((args.renderer_origin_1, args.renderer_origin_2, args.ready_file,
-                args.serve_ready_file, args.web_complete_file, args.serve_removed_file))
-    assert all(urllib.parse.urlsplit(x).scheme == 'https' for x in
-               (args.external_base_url, args.renderer_origin_1, args.renderer_origin_2))
+    assert all((args.ready_file, args.serve_ready_file, args.web_complete_file, args.serve_removed_file))
+    assert urllib.parse.urlsplit(args.external_base_url).scheme == 'https'
 else:
     assert not any((args.renderer_origin_1, args.renderer_origin_2, args.ready_file,
                     args.serve_ready_file, args.web_complete_file, args.serve_removed_file))
@@ -227,11 +226,14 @@ def drain_fixture_indexes():
             product.job(owner, job['job_id'], timeout=60)
 
 
-def open_render(version):
+def open_render(version, extra_headers=None):
     key = h.operation()
+    headers = {'Idempotency-Key': key} | dict(extra_headers or {})
     value = local('POST', '/api/v1/versions/' + version + '/render-sessions', client=owner,
-                  body={}, headers={'Idempotency-Key': key}, expected=(201,))
-    secrets.add(value['handoff']['secret'])
+                  body={}, headers=headers, expected=(201,))
+    assert value['delivery'] == 'single_port_opaque_sandbox'
+    assert value['content_base_url'].startswith('/r/')
+    secrets.add(value['content_base_url'])
     return key, value
 
 
@@ -240,66 +242,179 @@ def close_render(version, opened):
           client=owner, body={}, expected=(204,))
 
 
-def free_pool():
-    if args.renderer_pool_base:
-        return args.renderer_pool_base
-    while True:
-        base = h.port()
-        if base < 10000 or base > 65000:
-            continue
-        held = []
-        try:
-            for port in range(base, base + 10):
-                listener = socket.socket()
-                listener.bind(('127.0.0.1', port))
-                held.append(listener)
-            return base
-        except OSError:
-            pass
-        finally:
-            for listener in held:
-                listener.close()
-
-
-def form_check(bind_port, opened):
-    secret = opened['handoff']['secret']
-    target = opened['handoff']['url'] + '?page=first.html'
-    document = ('<!doctype html><meta charset=utf-8><form method=POST action="' + target + '">'
-                '<input type=hidden name=secret value="' + secret + '"></form>'
-                '<script>document.forms[0].submit()</script>').encode()
-
-    class Form(http.server.BaseHTTPRequestHandler):
-        def log_message(self, *unused):
-            pass
-
-        def do_GET(self):
-            self.send_response(200)
-            self.send_header('Content-Type', 'text/html; charset=utf-8')
-            self.send_header('Content-Length', str(len(document)))
-            self.end_headers()
-            self.wfile.write(document)
-
-    server = http.server.ThreadingHTTPServer(('127.0.0.1', bind_port), Form)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    origin = 'http://127.0.0.1:' + str(server.server_port)
+def single_port_boundary_checks(version):
+    # 1. Ordinary local session omits Companion 9271 and enforces response-level CSP on HTML & SVG.
+    key, ordinary = open_render(version)
     try:
-        result = js('''async page => {
-            const child = await page.context().newPage();
-            try {
-                const completed = child.waitForResponse(r => r.request().method() === 'POST' && r.url().startsWith(TARGET));
-                await child.goto(FORM);
-                const response = await completed;
-                return {status: response.status(), origin: response.request().headers().origin,
-                        url: response.url()};
-            } finally { await child.close(); }
-        }'''.replace('TARGET', json.dumps(opened['handoff']['url'])).replace('FORM', json.dumps(origin + '/fixture')))
-        assert result['origin'] == origin
-        return result
+        # F1: operation receipt omits raw capability token.
+        op = local('GET', '/api/v1/operations/' + key, client=owner)
+        assert 'content_base_url' not in op['result_metadata']
+        html_status, html_headers, _ = request_url(
+            product.endpoint + ordinary['content_base_url'] + 'first.html',
+            headers={'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate'},
+        )
+        assert html_status == 200
+        html_csp = {k.lower(): v for k, v in html_headers.items()}.get('content-security-policy', '')
+        assert 'sandbox allow-scripts allow-forms allow-popups' in html_csp
+        assert 'allow-same-origin' not in html_csp and 'allow-popups-to-escape-sandbox' not in html_csp
+        assert '127.0.0.1:9271' not in html_csp
+        for exec_name in ('sample.svg', 'sample.xhtml', 'sample.xml'):
+            exec_status, exec_headers, _ = request_url(
+                product.endpoint + ordinary['content_base_url'] + exec_name,
+                headers={'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors'},
+            )
+            assert exec_status == 200, (exec_name, exec_status)
+            exec_csp = {k.lower(): v for k, v in exec_headers.items()}.get('content-security-policy', '')
+            assert 'sandbox allow-scripts allow-forms allow-popups' in exec_csp, (exec_name, exec_csp)
+            assert 'allow-same-origin' not in exec_csp and 'allow-popups-to-escape-sandbox' not in exec_csp, (exec_name, exec_csp)
+            assert '127.0.0.1:9271' not in exec_csp, (exec_name, exec_csp)
+            if exec_name == 'sample.svg':
+                svg_csp = exec_csp
+            elif exec_name == 'sample.xhtml':
+                xhtml_csp = exec_csp
+            else:
+                xml_csp = exec_csp
+        # Real-Chrome SVG, XHTML, and XML isolation checks inside sandboxed iframes over /r/{token}/.
+        exec_browser = js(Path(__file__).with_suffix('.js').read_text().replace('INPUT', json.dumps({
+            'base': product.endpoint,
+            'phase': 'executable-formats',
+            'svgUrl': product.endpoint + ordinary['content_base_url'] + 'sample.svg',
+            'xhtmlUrl': product.endpoint + ordinary['content_base_url'] + 'sample.xhtml',
+            'xmlUrl': product.endpoint + ordinary['content_base_url'] + 'sample.xml',
+        })))
+        for fmt in ('svg', 'xhtml', 'xml'):
+            obs = exec_browser[fmt]
+            assert obs['status'] == 200 and obs['origin'] == 'null', (fmt, obs)
+            assert obs['domDenied'] and obs['cookieDenied'] and obs['apiRejected'], (fmt, obs)
+            assert 'sandbox allow-scripts allow-forms allow-popups' in obs['csp'], (fmt, obs)
+            assert 'allow-same-origin' not in obs['csp'] and '127.0.0.1:9271' not in obs['csp'], (fmt, obs)
+        # Direct top-level navigation to SVG/XML is refused (inert 403), and HTML top-level deflects without derivative header.
+        for blocked_top in ('sample.svg', 'sample.xml'):
+            top_status, _, _ = request_url(
+                product.endpoint + ordinary['content_base_url'] + blocked_top,
+                headers={'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate'},
+            )
+            assert top_status == 403, (blocked_top, top_status)
+        html_top_status, html_top_headers, html_top_body = request_url(
+            product.endpoint + ordinary['content_base_url'] + 'first.html',
+            headers={'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate'},
+        )
+        assert html_top_status == 200
+        assert 'haeryong-derivative' not in {k.lower() for k in html_top_headers}
+        assert b'/documents/' in html_top_body
     finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        close_render(version, ordinary)
+
+    # 2. Companion-bound local session (non-browser backend, no Origin/Sec-Fetch)
+    # includes http://127.0.0.1:9271 exclusively; browser spoof with Origin is 403.
+    comp_open_status, _, comp_open_raw = request_url(
+        product.endpoint + '/api/v1/versions/' + version + '/render-sessions',
+        method='POST',
+        headers={'Authorization': 'Bearer ' + owner['token'],
+                 'Idempotency-Key': h.operation(),
+                 'Haeryong-Companion-Origin': 'http://127.0.0.1:9271'},
+        body={},
+    )
+    assert comp_open_status == 201, comp_open_status
+    companion = json.loads(comp_open_raw)['data']
+    secrets.add(companion['content_base_url'])
+    try:
+        comp_status, comp_headers, _ = request_url(
+            product.endpoint + companion['content_base_url'] + 'first.html',
+            headers={'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate'},
+        )
+        assert comp_status == 200
+        comp_csp = {k.lower(): v for k, v in comp_headers.items()}.get('content-security-policy', '')
+        assert "frame-ancestors 'self' http://127.0.0.1:9271" in comp_csp
+    finally:
+        close_render(version, companion)
+
+    spoof_status, _, _ = product.request(
+        'POST', '/api/v1/versions/' + version + '/render-sessions', client=owner, body={},
+        headers={'Idempotency-Key': h.operation(), 'Origin': product.endpoint,
+                 'Haeryong-Companion-Origin': 'http://127.0.0.1:9271'},
+    )
+    assert spoof_status == 403
+
+    # 3. /api/v1/* rejects Origin: null with 403 ORIGIN_REJECTED.
+    null_status, _, null_body = request_url(
+        product.endpoint + '/api/v1/session',
+        headers={'Origin': 'null', 'Authorization': 'Bearer ' + owner['token']},
+    )
+    assert null_status == 403 and b'ORIGIN_REJECTED' in null_body
+
+    # 4. Unpublished local draft renders over /rd/{token}/ in real Chrome with strict opaque-sandbox CSP,
+    # deflects direct top-level navigation with inert 403, and revokes on DELETE 204.
+    project_id = local('GET', '/api/v1/projects', client=owner)['items'][0]['project_id']
+    opened_work = product.cli(
+        ['authoring', 'open', '--data-dir', str(product.data_dir), '--operation-id', h.operation(), '--project', project_id],
+        client=owner,
+    )['data']
+    draft_root = Path(opened_work['absolute_path'])
+    (draft_root / 'draft.html').write_text(
+        '<!doctype html><meta charset=utf-8><title>Draft Preview</title>'
+        '<h1 id=draft-heading>Unpublished draft rendered</h1>'
+        '<script>window.draftScriptRan=true;</script>'
+    )
+    lease_file = work / 'single-port-draft-lease.json'
+    lease_file.write_text(json.dumps(opened_work))
+    submitted = product.cli(
+        ['authoring', 'submit', '--data-dir', str(product.data_dir), '--operation-id', h.operation(), '--input', str(lease_file)],
+        client=owner,
+    )['data']
+    draft = local('GET', '/api/v1/drafts/' + submitted['draft']['draft_id'], client=owner)
+    draft_key = h.operation()
+    draft_open = local(
+        'POST', '/api/v1/drafts/' + draft['draft_id'] + '/render-sessions',
+        client=owner,
+        body={'page_path': 'draft.html'},
+        headers={'Idempotency-Key': draft_key, 'If-Match': draft['etag']},
+        expected=(201,),
+    )
+    assert draft_open['delivery'] == 'single_port_opaque_sandbox'
+    assert draft_open['content_base_url'].startswith('/rd/')
+    secrets.add(draft_open['content_base_url'])
+    draft_op = local('GET', '/api/v1/operations/' + draft_key, client=owner)
+    assert 'content_base_url' not in draft_op['result_metadata']
+    draft_url = product.endpoint + draft_open['content_base_url'] + 'draft.html'
+    try:
+        draft_top_status, _, _ = request_url(
+            draft_url,
+            headers={'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate'},
+        )
+        assert draft_top_status == 403
+        draft_frame_status, draft_frame_headers, _ = request_url(
+            draft_url,
+            headers={'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate'},
+        )
+        assert draft_frame_status == 200
+        draft_csp = {k.lower(): v for k, v in draft_frame_headers.items()}.get('content-security-policy', '')
+        assert 'sandbox allow-scripts allow-forms allow-popups' in draft_csp
+        assert 'allow-same-origin' not in draft_csp and 'allow-popups-to-escape-sandbox' not in draft_csp
+        assert '127.0.0.1:9271' not in draft_csp
+        draft_browser = js(Path(__file__).with_suffix('.js').read_text().replace('INPUT', json.dumps({
+            'base': product.endpoint,
+            'phase': 'draft-render',
+            'draftUrl': draft_url,
+        })))
+        assert draft_browser['origin'] == 'null' and draft_browser['heading'] == 'Unpublished draft rendered'
+        assert draft_browser['hostDOMDenied'] and draft_browser['hostStorageDenied'] and draft_browser['apiRejected']
+    finally:
+        local('DELETE', '/api/v1/drafts/' + draft['draft_id'] + '/render-sessions/' + draft_open['session_id'],
+              client=owner, expected=(204,))
+    draft_after_close_status, _, _ = request_url(
+        draft_url,
+        headers={'Sec-Fetch-Dest': 'iframe', 'Sec-Fetch-Mode': 'navigate'},
+    )
+    assert draft_after_close_status == 403
+    return {
+        'html_csp': html_csp, 'svg_csp': svg_csp, 'xhtml_csp': xhtml_csp, 'xml_csp': xml_csp,
+        'executable_formats_browser': exec_browser,
+        'companion_csp': comp_csp, 'draft_csp': draft_csp,
+        'draft_browser': draft_browser, 'draft_after_close_status': draft_after_close_status,
+        'browser_companion_spoof_status': spoof_status, 'origin_null_api_status': null_status,
+        'f1_receipt_token_omitted': True,
+    }
 
 
 def occupied_port():
@@ -361,25 +476,16 @@ try:
     owner = product.owner('Private ingress local owner')
     owner_created_at = time.monotonic()
     secrets.add(owner['token'])
-    pool = free_pool()
-    for port in range(pool, pool + 10):
-        assert port not in (9272, 9273, product.address)
-        with socket.socket() as probe:
-            # Match Go's ordinary reuse after an owned listener/connection ended.
-            # An active listener still refuses this bind (no SO_REUSEPORT).
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(('127.0.0.1', port))
-    initial_config = {'network': {'listener': {'port': product.address}, 'allowed_origins': [product.endpoint],
-                                  'renderer_pool': {'base_port': pool, 'count': 2}}}
+    initial_config = {'network': {'listener': {'port': product.address}, 'allowed_origins': [product.endpoint]}}
     if task03_or_04:
         initial_config['ai'] = {'enabled': True}
-    configure(initial_config, 'persist-listener-and-initial-renderer-pool')
+    configure(initial_config, 'persist-listener-single-port')
     product.stop()
     product.start(configured=True, provider_binary=nonexistent_provider if task03_or_04 else None)
     if task03_or_04:
         assert not nonexistent_provider.exists()
     assert product.cli(['doctor'], client=owner)['data']['endpoint_checks']['ephemeral_override'] is False
-    if not task03_or_04:
+    if not task03_or_04 and not args.single_port_local:
         occupied_port()
     task02_source = work / 'task02-source-root'
     task02_source.mkdir(exist_ok=True)
@@ -395,13 +501,21 @@ try:
             (source / 'empty-dir').mkdir()
             (source / 'assets').mkdir()
         (source / 'first.html').write_text('''<!doctype html><meta charset=utf-8><title>Private Reader</title>
-<link rel=stylesheet href=style.css><h1 id=heading>VERSION first</h1><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button>
-<a id=next href="nested/second.html?scenario=2#part">next</a>
-<a id=newtab target=_blank href="nested/second.html?popup=1#part">new tab</a>
+<link rel=stylesheet href="./style.css"><h1 id=heading>VERSION first</h1><button id=increment onclick="this.textContent=String(Number(this.textContent)+1)">0</button>
+<a id=next href="./nested/second.html?scenario=2#part">next</a>
+<a id=newtab target=_blank href="./nested/second.html?popup=1#part">new tab</a>
+<button id=raw-popup onclick="window.open('about:blank','authored_named')">raw popup</button>
+<iframe id=nested-diagram src="./nested/diagram.html"></iframe>
 <script type=module>import {value} from './module.js'; window.moduleValue=value;
-new Worker('./worker.js').onmessage=e=>window.workerValue=e.data;
-fetch('/root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>'''.replace('VERSION', 'Version ' + str(index)))
+const blob=new Blob(['postMessage("worker-running")'],{type:'text/javascript'});
+new Worker(URL.createObjectURL(blob)).onmessage=e=>window.workerValue=e.data;
+fetch('./root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>'''.replace('VERSION', 'Version ' + str(index)))
         (source / 'nested/second.html').write_text('<h1 id=second>Second page</h1><h2 id=part>Exact fragment</h2><a href="../first.html">first</a>')
+        (source / 'nested/diagram.html').write_text('<!doctype html><meta charset=utf-8><svg id=diag-svg></svg><p id=diag-ok>nested-ok</p>')
+        (source / 'sample.svg').write_text('<svg xmlns="http://www.w3.org/2000/svg"><text id="svg-label">svg-loaded</text><script><![CDATA[window.__svgProbe=(function(){var d=false,c=false;try{void parent.document.body;d=true;}catch(e){}try{void document.cookie;c=true;}catch(e){}return {origin:window.origin,domDenied:!d,cookieDenied:!c};})();]]></script></svg>')
+        (source / 'sample.xhtml').write_text('<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><p id="xhtml-label">xhtml-loaded</p><script><![CDATA[window.__xhtmlProbe=(function(){var d=false,c=false;try{void parent.document.body;d=true;}catch(e){}try{void document.cookie;c=true;}catch(e){}return {origin:window.origin,domDenied:!d,cookieDenied:!c};})();]]></script></body></html>')
+        (source / 'sample.xml').write_text('<?xml version="1.0" encoding="UTF-8"?><root><item id="xml-item">xml-loaded</item></root>')
+        (source / 'sw.js').write_text("self.addEventListener('install', function() {});\n")
         if task03_or_04:
             (source / 'first.html').write_text((source / 'first.html').read_text() +
                 '<section id=retry data-haeryong-region=retry>Retry region keyword alpha-search-token</section>' +
@@ -414,7 +528,6 @@ fetch('/root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>
             (source / 'note.md').write_bytes(note_bytes)
         (source / 'style.css').write_text('#heading{color:rgb(1,2,3)}')
         (source / 'module.js').write_text('export const value="module-running";')
-        (source / 'worker.js').write_text('postMessage("worker-running")')
         (source / 'root-asset.txt').write_text('asset-' + str(index))
         _, _, published = product.import_tree(owner, source, extra=('--new-document',))
         fixture.append({'version': published['version_id'], 'document': published['document_id'],
@@ -501,11 +614,6 @@ fetch('/root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>
             zf.writestr('first.html', '<!doctype html><meta charset=utf-8><title>Durable Job</title><h1 id=heading>Durable import completed</h1>')
             for idx in range(1, 250):
                 zf.writestr(f'pages/p{idx:03d}.html', f'<!doctype html><title>Page {idx}</title><p id="r{idx}">Durable content {idx} ' + ('word ' * 80) + '</p>')
-    _, discovered = open_render(fixture[0]['version'])
-    upstream1 = discovered['render_origin']
-    assert urllib.parse.urlsplit(upstream1).port == pool
-    close_render(fixture[0]['version'], discovered)
-    upstream2 = 'http://127.0.0.1:' + str(pool + 1)
     browser_attempted = True
     if task03_or_04:
         preferences = work / 'browser/Default/Preferences'
@@ -517,19 +625,13 @@ fetch('/root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>
     call(['open', product.endpoint + '/health/live', '--browser', 'chrome', '--profile', str(work / 'browser')])
     proof['browser_version'] = js('async page => page.context().browser().version()')
     if not task03_or_04:
-        _, native_offer = open_render(fixture[0]['version'])
-        foreign = form_check(0, native_offer)
-        assert foreign['status'] == 403
-        companion = form_check(9271, native_offer)
-        assert companion['status'] == 200
-        close_render(fixture[0]['version'], native_offer)
-        proof['cases'].append({'kind': 'actual browser companion-origin handoff boundary',
-                               'actual': {'foreign': foreign, 'companion': companion}})
+        proof['cases'].append({'kind': 'single-port response CSP, SVG/HTML, Companion 9271 exclusivity, and Origin: null boundary',
+                               'actual': single_port_boundary_checks(fixture[0]['version'])})
     inputs = {'base': product.endpoint, 'fixture': fixture, 'token': owner['token'], 'phase': 'local',
-              'expectedOrigins': [upstream1], 'screenshot': None}
+              'expectedOrigins': [product.endpoint], 'screenshot': None}
     script = Path(__file__).with_suffix('.js').read_text()
     if not task03_or_04:
-        proof['cases'].append({'kind': 'actual local Reader before private configuration',
+        proof['cases'].append({'kind': 'actual local single-port opaque-sandbox Reader before private configuration',
                                'actual': js(script.replace('INPUT', json.dumps(inputs)))})
 
     def run_task03_cli_fallback(target_base, version_id):
@@ -772,44 +874,41 @@ fetch('/root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>
         assert not nonexistent_provider.exists()
 
     if not live:
-        if args.task03_only:
-            run_task03_cohort(product.endpoint, upstream1, upstream2, 'local-deterministic')
+        if args.single_port_local:
+            pass
+        elif args.task03_only:
+            run_task03_cohort(product.endpoint, product.endpoint, product.endpoint, 'local-deterministic')
         elif args.task04_only:
-            run_task04_cohort(product.endpoint, upstream1, upstream2, 'local-deterministic')
+            run_task04_cohort(product.endpoint, product.endpoint, product.endpoint, 'local-deterministic')
         else:
-            run_task02_cohort(product.endpoint, upstream1, 'local-deterministic')
-    external = args.external_base_url or 'https://node.tailnet.ts.net:9271'
-    renderer1 = args.renderer_origin_1 or 'https://node.tailnet.ts.net:9291'
-    renderer2 = args.renderer_origin_2 or 'https://node.tailnet.ts.net:9292'
-    shifted = pool + 2 if not live else 9281
-    mappings = [{'version_id': fixture[0]['version'], 'origin': renderer1, 'upstream': upstream1, 'reassignable': False},
-                {'version_id': fixture[1]['version'], 'origin': renderer2, 'upstream': upstream2, 'reassignable': False}]
+            run_task02_cohort(product.endpoint, product.endpoint, 'local-deterministic')
+    external = args.external_base_url or 'https://node.tailnet.ts.net'
     configure({'network': {'remote_enabled': True, 'external_base_url': external,
                           'allowed_origins': [product.endpoint, external],
-                          'renderer_pool': {'base_port': shifted, 'count': 8}, 'renderer_mappings': mappings}},
+                          'renderer_mappings': []}},
               'private-exposure-preview-confirm-and-restart', exposure=True, confirm_refusal=True)
     if task03_or_04:
         assert not nonexistent_provider.exists()
     doctor = product.cli(['doctor'], client=owner)['data']['endpoint_checks']
-    assert doctor['remote_enabled'] and all(m['supported'] for m in doctor['renderer_mappings'])
+    assert doctor['remote_enabled']
     assert doctor['runtime_local_endpoint'] == product.endpoint
     proof['cases'].append({'kind': 'authenticated endpoint doctor configured intent only', 'actual': doctor})
     if live:
         publish(args.ready_file, {'session': session, 'pid': product.process.pid,
                                  'management': product.endpoint, 'external': external,
-                                 'renderers': [{'origin': renderer1, 'upstream': upstream1}, {'origin': renderer2, 'upstream': upstream2}],
+                                 'renderers': [],
                                  'fixture': fixture, 'runtime': str(work)})
         wait_signal(args.serve_ready_file)
         denied = []
         for fields in ({'Origin': external}, {'Origin': external, 'Tailscale-User-Login': 'owner@example.com'},
-                       {'Origin': 'https://foreign.invalid'}):
+                       {'Origin': 'https://foreign.invalid'}, {'Origin': 'null'}):
             denied.append(request_url(external + '/api/v1/session', headers=fields)[0])
-        assert denied == [401, 401, 403]
+        assert denied == [401, 401, 403, 403]
         proof['cases'].append({'kind': 'private reachability and forged network identity do not authenticate', 'actual': denied})
         if args.task03_only:
-            run_task03_cohort(external, renderer1, renderer2, 'private-https')
+            run_task03_cohort(external, external, external, 'private-https')
         elif args.task04_only:
-            run_task04_cohort(external, renderer1, renderer2, 'private-https')
+            run_task04_cohort(external, external, external, 'private-https')
         else:
             # Real trusted login UI; the separate local owner approves its exact remote-origin request.
             call(['goto', external + '/documents/' + fixture[0]['document'] + '/versions/' + fixture[0]['version'] + '?page=first.html'])
@@ -835,22 +934,22 @@ fetch('/root-asset.txt').then(r=>r.text()).then(t=>window.rootAsset=t);</script>
             }''')
             assert browser_session['origin'] == external
             live_inputs = inputs | {'base': external, 'token': None, 'phase': 'live',
-                                    'expectedOrigins': [renderer1, renderer2],
+                                    'expectedOrigins': [external, external],
                                     'screenshot': str(args.screenshot.resolve()) if args.screenshot else None}
             observed = js(script.replace('INPUT', json.dumps(live_inputs)))
             proof['cases'].append({'kind': 'actual private dual Reader, scripts, isolation, links and renew', 'actual': observed})
             boundary = js(script.replace('INPUT', json.dumps(live_inputs | {'phase': 'browser-boundaries'})))
             proof['cases'].append({'kind': 'actual private unconfigured CSP and raw top-level return', 'actual': boundary})
-            proof['optional_private_companion_origin_browser'] = 'Unverified: attempted additional owned-form acquisition failed; deterministic Go remote Origin refusal coverage remains separate. No failed cohort is passed.'
-            # The original completed Open is replayed, never revived, after an ordinary controlled restart.
-            configure({'network': {'renderer_pool': {'base_port': shifted, 'count': 9}}}, 'private-renderer-restart', exposure=False)
+            # The original completed Open is replayed (F1 non-secret), never revived, after a controlled restart.
+            product.stop()
+            product.start(configured=True)
             proof['cases'].append({'kind': 'private restart and remembered Reader recovery',
                                    'actual': js(script.replace('INPUT', json.dumps(live_inputs | {'phase': 'restart'})))})
             local('DELETE', '/api/v1/sessions/' + browser_session['session_id'], client=owner, expected=(204,))
             revoked = js(script.replace('INPUT', json.dumps(live_inputs | {'phase': 'revoked'})))
-            proof['cases'].append({'kind': 'private bearer and narrow delivery lose current authority after local-owner revoke', 'actual': revoked})
+            proof['cases'].append({'kind': 'private bearer and capability delivery lose current authority after local-owner revoke', 'actual': revoked})
             assert local('GET', '/api/v1/session', client=owner)['session_id'] == owner['session']['session_id']
-            run_task02_cohort(external, renderer1, 'private-https')
+            run_task02_cohort(external, external, 'private-https')
         publish(args.web_complete_file, {'session': session})
         wait_signal(args.serve_removed_file)
         try:

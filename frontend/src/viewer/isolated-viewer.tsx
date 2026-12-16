@@ -6,7 +6,7 @@ import type { PersonalTarget, PersonalOperations } from "../app/screens/personal
 import { BrowserContextJournal, ContextTransferHost, freshContextVerifier } from "./context-transfer.ts";
 import { featureEnabled } from "../app/screens/library-data.ts";
 import type { ReaderPageContext, ReferenceActivation } from "../app/screens/reader-navigation.ts";
-import { ViewerChannel } from "./channel.ts";
+import { ViewerChannel, computeSessionProof, containsCapabilityToken, extractCapabilityToken, sanitizeLogicalParam } from "./channel.ts";
 import { RenderSessionLease, renderDeliveryRefused, draftSessionClient, draftCandidateIdentity } from "./render-session.ts";
 import { useReviewInvalidation } from "../app/screens/review-refresh.ts";
 import { ReaderLocationTracker, type ReaderLocation } from "./reader-location.ts";
@@ -64,7 +64,6 @@ const message = (cause: unknown) => cause instanceof Error ? cause.message : Str
 export function IsolatedViewer(props: ViewerProps) {
   const [initial] = useState(props.initial);
   const frame = useRef<HTMLIFrameElement>(null);
-  const form = useRef<HTMLFormElement>(null);
   const callbacks = useRef(props);
   callbacks.current = props;
   const referenceConfig = useRef<(() => void) | null>(null);
@@ -114,8 +113,10 @@ export function IsolatedViewer(props: ViewerProps) {
   useEffect(() => {
     const controller = props.controller, client = controller.client;
     const captured = controller.captureDispatchAuthority();
-    let active = true, origin: string | null = null, channel: ViewerChannel | null = null;
-    let generation = 0, announcement: string | null = null;
+    let active = true, activeSessionId: string | null = null, activeContentBaseUrl: string | null = null, activeCapabilityToken: string | null = null, activeSessionProof: string | null = null, channel: ViewerChannel | null = null;
+    let generation = 0;
+    const claimedAnnouncements = new Set<string>();
+    const seenAnnouncements = new Set<string>();
     let poll: ReturnType<typeof setInterval> | null = null;
     let positionRequest: string | null = null, applyRequest: string | null = null;
     let referenceGeneration = 0;
@@ -128,7 +129,10 @@ export function IsolatedViewer(props: ViewerProps) {
     const target = (kind: PersonalTarget["kind"], page: string | null = null): PersonalTarget => ({ version: props.versionId, kind, page });
     const observe = (report: Record<string, unknown>) => {
       if (typeof report.page_path !== "string" || typeof report.page_query !== "string" || typeof report.page_fragment !== "string") return;
-      current = locationTracker.observe({ page: report.page_path, query: report.page_query, fragment: report.page_fragment });
+      if (containsCapabilityToken(report.page_path, activeCapabilityToken)) return;
+      const safeQuery = sanitizeLogicalParam(report.page_query, activeCapabilityToken);
+      const safeFragment = sanitizeLogicalParam(report.page_fragment, activeCapabilityToken);
+      current = locationTracker.observe({ page: report.page_path, query: safeQuery, fragment: safeFragment });
       callbacks.current.onLocation(current);
       const next = JSON.stringify(current);
       if (next === observed) return;
@@ -137,11 +141,13 @@ export function IsolatedViewer(props: ViewerProps) {
     };
     const onMessage = (event: MessageEvent) => {
       const data: unknown = event.data;
-      if (!active || event.source !== frame.current?.contentWindow || event.origin !== origin || !data || typeof data !== "object") return;
+      if (!active || activeSessionId === null || event.source !== frame.current?.contentWindow || event.origin !== "null" || !data || typeof data !== "object") return;
       const loaded = data as Record<string, unknown>;
       if (loaded.type !== "viewer.loaded" || loaded.document_id !== props.documentId || loaded.version_id !== props.versionId || typeof loaded.page_path !== "string" || !uuid(loaded.render_instance_id) || !uuid(loaded.announcement_id)) return;
-      if (announcement === loaded.announcement_id) return;
-      announcement = loaded.announcement_id;
+      if (loaded.session_id !== activeSessionId) return;
+      if (activeSessionProof === null || loaded.session_proof !== activeSessionProof) return;
+      if (claimedAnnouncements.has(loaded.announcement_id) || seenAnnouncements.has(loaded.announcement_id)) return;
+      claimedAnnouncements.add(loaded.announcement_id);
       const own = ++generation;
       channel?.dispose(); channel = null; referenceConfig.current = null;
       referenceGeneration++; pendingReference = null;
@@ -172,10 +178,35 @@ export function IsolatedViewer(props: ViewerProps) {
           next.applyPosition({ correlation_id: applyRequest, position: props.restore! });
         };
         const next = new ViewerChannel({
-          frame: frame.current!.contentWindow!, origin: origin!,
+          frame: frame.current!.contentWindow!,
+          origin: "null",
+          targetOrigin: "*",
+          parentOrigin: location.origin,
+          sessionId: activeSessionId!,
+          contentBaseUrl: activeContentBaseUrl ?? undefined,
+          capabilityToken: activeCapabilityToken,
+          requireSessionProof: true,
+          seenAnnouncements,
           page: { document_id: props.documentId, version_id: props.versionId, page_path: page },
           guard: pageGuard,
           contexts: (binding, boundGuard) => new ContextTransferHost(contextClient, new BrowserContextJournal(controller.journalStorage), identity, binding, boundGuard, freshContextVerifier(contextClient)),
+          openTab(tabTarget) {
+            pageGuard();
+            if (containsCapabilityToken(tabTarget.page_path, activeCapabilityToken)) return;
+            const safeQuery = sanitizeLogicalParam(tabTarget.page_query, activeCapabilityToken);
+            const safeFragment = sanitizeLogicalParam(tabTarget.page_fragment, activeCapabilityToken);
+            const base = props.logicalRoute
+              ?? (client.publicOrigin
+                ? new URL(`/documents/${props.documentId}/versions/${props.versionId}`, client.publicOrigin).href
+                : new URL(`/documents/${props.documentId}/versions/${props.versionId}`, location.origin).href);
+            const url = new URL(base, location.origin);
+            url.searchParams.set("page", tabTarget.page_path);
+            if (safeQuery) url.searchParams.set("page_query", safeQuery);
+            else url.searchParams.delete("page_query");
+            if (safeFragment) url.searchParams.set("page_fragment", safeFragment);
+            else url.searchParams.delete("page_fragment");
+            window.open(url.href, "_blank", "noopener");
+          },
           ready(payload) {
             pageGuard(); setLoaded(true); observe({ ...payload, page_path: page });
             if (Number.isFinite(payload.scroll_x) && Number.isFinite(payload.scroll_y)) lastPosition = JSON.stringify([payload.scroll_x, payload.scroll_y, current.query, current.fragment]);
@@ -304,14 +335,23 @@ export function IsolatedViewer(props: ViewerProps) {
     void lease.start().then((session) => {
       if (!active) return;
       setWaiting(null);
-      guard(); origin = new URL(session.render_origin).origin;
-      if (frame.current) frame.current.dataset.renderOrigin = origin;
-      const artifact = "/" + initial.page.split("/").map(encodeURIComponent).join("/") + (initial.query ? "?" + initial.query : "") + (initial.fragment ? "#" + initial.fragment : "");
-      const handoff = form.current;
-      if (!handoff) throw new Error("페이지 열기 준비를 완료하지 못했습니다.");
-      handoff.action = session.handoff.url + "?page=" + encodeURIComponent(artifact);
-      (handoff.elements.namedItem("secret") as HTMLInputElement).value = session.handoff.secret;
-      handoff.submit();
+      guard();
+      if (!session.content_base_url) throw new Error("페이지 연결 주소를 확인하지 못했습니다.");
+      const extractedToken = extractCapabilityToken(session.content_base_url);
+      if (!extractedToken) throw new Error("페이지 연결 토큰 형식을 확인하지 못했습니다.");
+      activeSessionId = session.session_id;
+      activeContentBaseUrl = session.content_base_url;
+      activeCapabilityToken = extractedToken;
+      activeSessionProof = computeSessionProof(extractedToken);
+      const baseOrigin = session.render_origin || client.publicOrigin || location.origin;
+      const encodedPage = initial.page.split("/").map(encodeURIComponent).join("/");
+      const frameUrl = new URL(encodedPage, new URL(session.content_base_url, baseOrigin));
+      if (initial.query) frameUrl.search = "?" + initial.query;
+      if (initial.fragment) frameUrl.hash = "#" + initial.fragment;
+      if (!frame.current) throw new Error("페이지 열기 준비를 완료하지 못했습니다.");
+      frame.current.dataset.renderDelivery = session.delivery;
+      frame.current.dataset.renderSession = session.session_id;
+      frame.current.src = frameUrl.href;
     }).catch((error) => fail(error, renderDeliveryRefused(error)));
     return () => { dispose(); retireDelivery.current = null; };
   }, [props.controller, props.owner, props.context, props.documentId, props.versionId, props.reload, props.personal, props.logicalRoute, initial, retry, lease]);
@@ -320,35 +360,37 @@ export function IsolatedViewer(props: ViewerProps) {
     {failure && <div className="banner" role="alert"><p>페이지 연결을 확인하지 못했습니다: {failure}</p><button disabled={closing} onClick={() => void reopen()}>{closing ? "이전 연결을 닫는 중…" : "다시 열기"}</button></div>}
     {!failure && !loaded && <p role="status">{waiting ?? "페이지를 여는 중…"}</p>}
     {(failure || !loaded || closing) && <button type="button" onClick={() => location.reload()}>화면 전체 새로고침</button>}
-    {failure === null && <><form ref={form} method="POST" target={frameName} hidden><input type="hidden" name="secret" /></form>
-    <iframe key={retry} ref={frame} name={frameName} title="결과 뷰어" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-top-navigation-by-user-activation" /></>}
+    {failure === null && <iframe key={retry} ref={frame} name={frameName} title="결과 뷰어" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups" />}
   </section>;
 }
 
 /** Unpublished preview reuses only the display handshake, without personal/context/native operations. */
 export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHandle}:{controller:ShellController;draft:import("../client/types.ts").DraftView;pagePath:string;onClose():void;onNotice(message:string):void;closeHandle?:{current:(()=>Promise<void>)|null}}) {
- const frame=useRef<HTMLIFrameElement>(null),form=useRef<HTMLFormElement>(null);
+ const frame=useRef<HTMLIFrameElement>(null);
  const [name]=useState(()=>"haeryong-draft-"+crypto.randomUUID()),[failure,setFailure]=useState<string|null>(null),[loaded,setLoaded]=useState(false),[closing,setClosing]=useState(false),[retired,setRetired]=useState(false);
  const callbacks=useRef({onClose,onNotice});callbacks.current={onClose,onNotice};
  const retire=useRef<()=>void>(()=>{}),identity=draftCandidateIdentity(draft);
  const lease=useMemo(()=>{
   const authority=controller.captureDispatchAuthority();
-  return new RenderSessionLease({client:draftSessionClient(controller.client,draft,pagePath),version:identity,owner:JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,controller.journalScopeId]),context:"draft:"+pagePath,storage:controller.journalStorage,guard:()=>controller.requireVerifiedDispatch(authority),failure:error=>{retire.current();setFailure(message(error));void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));},closed:status=>callbacks.current.onNotice(status==="confirmed-closed"?"미리보기 종료 응답 204 확인 · origin 소유는 영구 보존":"미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),notice:notice=>callbacks.current.onNotice(notice.message)});
+  return new RenderSessionLease({client:draftSessionClient(controller.client,draft,pagePath),version:identity,owner:JSON.stringify([controller.state.capabilities?.library_id,controller.state.session?.principal_id,controller.journalScopeId]),context:"draft:"+pagePath,storage:controller.journalStorage,guard:()=>controller.requireVerifiedDispatch(authority),failure:error=>{retire.current();setFailure(message(error));void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));},closed:status=>callbacks.current.onNotice(status==="confirmed-closed"?"미리보기 종료 응답 204 확인 · capability 종료 완료":"미리보기 종료 시 사용 불가 응답 확인 · 실제 frame/process 부재와 별도"),notice:notice=>callbacks.current.onNotice(notice.message)});
  },[controller,identity,pagePath]);
  useReviewInvalidation(controller,true,()=>lease.revalidate());
  useEffect(()=>{
-  let active=true,origin:string|null=null,channel:string|null=null,display:ViewerChannel|null=null,generation=0,announcement:string|null=null;const authority=controller.captureDispatchAuthority();
+  let active=true,activeSessionId:string|null=null,activeContentBaseUrl:string|null=null,activeCapabilityToken:string|null=null,activeSessionProof:string|null=null,channel:string|null=null,display:ViewerChannel|null=null,generation=0;const claimedAnnouncements=new Set<string>(),seenAnnouncements=new Set<string>();const authority=controller.captureDispatchAuthority();
   const clear=()=>{if(!active)return;active=false;generation++;display?.dispose();display=null;window.removeEventListener("message",receive);setLoaded(false);setRetired(true);if(frame.current)frame.current.src="about:blank";};
   retire.current=clear;
   const stop=()=>{clear();return lease.stop();};if(closeHandle)closeHandle.current=stop;
   const receive=(event:MessageEvent)=>{
-   if(!active||!controller.isCurrentDispatchAuthority(authority)||event.source!==frame.current?.contentWindow||event.origin!==origin)return;
+   if(!active||activeSessionId===null||!controller.isCurrentDispatchAuthority(authority)||event.source!==frame.current?.contentWindow||event.origin!=="null")return;
    const data=event.data as Record<string,unknown>|null;
    if(data?.type!=="viewer.loaded"||data.document_id!==draft.draft_id||data.version_id!==channel||typeof data.page_path!=="string"||!uuid(data.render_instance_id)||!uuid(data.announcement_id))return;
-   if(announcement===data.announcement_id)return;announcement=data.announcement_id;
+   if(data.session_id!==activeSessionId)return;
+   if(activeSessionProof===null||data.session_proof!==activeSessionProof)return;
+   if(claimedAnnouncements.has(data.announcement_id)||seenAnnouncements.has(data.announcement_id))return;
+   claimedAnnouncements.add(data.announcement_id);
    const own=++generation;display?.dispose();setLoaded(false);
    const guard=()=>{if(!active||own!==generation)throw new Error("이전 미리보기 연결입니다.");controller.requireVerifiedDispatch(authority);};
-   const next=new ViewerChannel({frame:frame.current!.contentWindow!,origin:origin!,page:{document_id:draft.draft_id,version_id:channel!,page_path:data.page_path},guard,
+   const next=new ViewerChannel({frame:frame.current!.contentWindow!,origin:"null",targetOrigin:"*",parentOrigin:location.origin,sessionId:activeSessionId!,contentBaseUrl:activeContentBaseUrl??undefined,capabilityToken:activeCapabilityToken,requireSessionProof:true,seenAnnouncements,page:{document_id:draft.draft_id,version_id:channel!,page_path:data.page_path},guard,
     ready(){guard();next.referenceNavigation();setLoaded(true);},display(){},
     error(_code,text){guard();setFailure(text);}
    });
@@ -357,14 +399,21 @@ export function DraftPreview({controller,draft,pagePath,onClose,onNotice,closeHa
   window.addEventListener("message",receive);
   const off=controller.subscribe(()=>{if(!controller.isCurrentDispatchAuthority(authority)){clear();void lease.stop().catch(error=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(error)));}});
   void lease.start().then(session=>{
-   if(!active)return;controller.requireVerifiedDispatch(authority);origin=new URL(session.render_origin).origin;channel=session.version_id;
-   if(frame.current)frame.current.dataset.renderOrigin=origin;
-   const target=form.current;if(!target)throw new Error("미리보기 준비를 완료하지 못했습니다.");
-   target.action=session.handoff.url+"?page="+encodeURIComponent("/"+pagePath.split("/").map(encodeURIComponent).join("/"));
-   (target.elements.namedItem("secret") as HTMLInputElement).value=session.handoff.secret;target.submit();
+   if(!active)return;controller.requireVerifiedDispatch(authority);
+   if(!session.content_base_url)throw new Error("미리보기 연결 주소를 확인하지 못했습니다.");
+   const extractedToken=extractCapabilityToken(session.content_base_url);
+   if(!extractedToken)throw new Error("미리보기 연결 토큰 형식을 확인하지 못했습니다.");
+   activeSessionId=session.session_id;activeContentBaseUrl=session.content_base_url;activeCapabilityToken=extractedToken;activeSessionProof=computeSessionProof(extractedToken);channel=session.version_id;
+   const baseOrigin=session.render_origin||controller.client.publicOrigin||location.origin;
+   const encodedPage=pagePath.split("/").map(encodeURIComponent).join("/");
+   const frameUrl=new URL(encodedPage,new URL(session.content_base_url,baseOrigin));
+   if(!frame.current)throw new Error("미리보기 준비를 완료하지 못했습니다.");
+   frame.current.dataset.renderDelivery=session.delivery;
+   frame.current.dataset.renderSession=session.session_id;
+   frame.current.src=frameUrl.href;
   }).catch(error=>{if(active){clear();setFailure(message(error));}void lease.stop().catch(close=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(close)));});
   return()=>{clear();off();if(closeHandle?.current===stop)closeHandle.current=null;void lease.stop().catch(error=>callbacks.current.onNotice("미리보기 종료 미확인: "+message(error)));};
  },[controller,identity,pagePath,lease]);
  const close=async()=>{retire.current();setClosing(true);try{await lease.stop();callbacks.current.onClose();}catch(error){setFailure("종료 미확인: "+message(error));}finally{setClosing(false);}};
- return <section className="draft-preview" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();void close();}}} aria-label="미게시 초안 격리 미리보기"><h4>{pagePath} · revision {draft.revision}</h4><p>후보 페이지의 스크립트·상대 자산을 격리된 origin에서 표시합니다. 발행·개인 Review는 별도입니다.</p>{failure?<p role="alert">{failure}</p>:!loaded&&!retired?<p role="status">미리보기 연결 중…</p>:null}<button type="button" disabled={closing} onClick={()=>void close()}>{closing?"종료 확인 중…":"미리보기 닫기"}</button>{!retired&&!failure?<><form ref={form} method="POST" target={name} hidden><input type="hidden" name="secret"/></form><iframe ref={frame} name={name} title="미게시 초안" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-top-navigation-by-user-activation"/></>:null}</section>;
+ return <section className="draft-preview" onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();void close();}}} aria-label="미게시 초안 격리 미리보기"><h4>{pagePath} · revision {draft.revision}</h4><p>후보 페이지의 스크립트·상대 자산을 격리된 sandbox에서 표시합니다. 발행·개인 Review는 별도입니다.</p>{failure?<p role="alert">{failure}</p>:!loaded&&!retired?<p role="status">미리보기 연결 중…</p>:null}<button type="button" disabled={closing} onClick={()=>void close()}>{closing?"종료 확인 중…":"미리보기 닫기"}</button>{!retired&&!failure?<iframe ref={frame} name={name} title="미게시 초안" className="reader-frame" src="about:blank" sandbox="allow-scripts allow-forms allow-popups"/>:null}</section>;
 }

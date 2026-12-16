@@ -1,13 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, DispatchBlockedError, NetworkError } from "../client/types.ts";
-import type { RenderSessionView } from "../client/types.ts";
+import { ApiError, DispatchBlockedError, NetworkError, UncertainResponseError } from "../client/types.ts";
+import type { OperationView, RenderSessionView } from "../client/types.ts";
 import { RenderSessionLease, renderDeliveryRefused, draftSessionClient, draftCandidateIdentity } from "./render-session.ts";
 const storage = () => {
   const values = new Map<string, string>();
   return { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value); }, removeItem: (key: string) => { values.delete(key); }, values };
 };
-const view = (id = "delivery"): RenderSessionView => ({ version_id: "version", session_id: id, render_origin: "http://renderer.invalid", handoff: { url: "http://renderer.invalid/handoff", secret: "memory-only", expires_at: new Date(Date.now() + 60_000).toISOString() }, lease_expires_at: new Date(Date.now() + 600_000).toISOString() });
+const view = (id = "delivery"): RenderSessionView => ({
+  version_id: "version",
+  session_id: id,
+  delivery: "single_port_opaque_sandbox",
+  state: "active",
+  content_base_url: `/r/cap-${id}/`,
+  entry_url: `/r/cap-${id}/`,
+  expires_at: new Date(Date.now() + 600_000).toISOString(),
+  renew_url: `/api/v1/versions/version/render-sessions/${id}/renew`,
+  close_url: `/api/v1/versions/version/render-sessions/${id}/close`,
+});
 test("temporary delivery failures preserve host edits while confirmed refusal closes the Reader", () => {
   for (const error of [new NetworkError(), new DispatchBlockedError(), new Error("local handoff failed"), new ApiError(503, "UNAVAILABLE", true)]) {
     assert.equal(renderDeliveryRefused(error), false);
@@ -353,7 +363,7 @@ test("lifecycle: scheduled renewal refusal is terminal until explicit navigation
   let opens=0,renews=0,failed!:()=>void;
   const failure=new Promise<void>(resolve=>{failed=resolve;});
   const client={
-    async renderSessionOpen(){opens++;return {...view("lease-refused"),lease_expires_at:new Date(Date.now()+90).toISOString()};},
+    async renderSessionOpen(){opens++;return {...view("lease-refused"),expires_at:new Date(Date.now()+90).toISOString()};},
     async renderSessionRenew(){if(++renews>1)throw new ApiError(403,"FORBIDDEN",false);},async renderSessionClose(){},
   };
   const lease=new RenderSessionLease({client,version:"version",owner:crypto.randomUUID(),context:"lease",storage:storage(),guard(){},failure:failed});
@@ -377,4 +387,207 @@ test("T00806 late candidate Open closes only its learned session; old404 remains
 test("T00806 mismatched candidate reply cannot attach and closes its own scoped session",async()=>{
  const closed:unknown[]=[];const client={draftRenderSessionCreate:async()=>({...view(),draft_id:"other",revision:2,page_path:"other.html"}),draftRenderSessionRenew:async()=>{throw new Error("must not renew");},draftRenderSessionClose:async(...args:unknown[])=>{closed.push(args);}};
  await assert.rejects(draftSessionClient(client,candidate(),"pages/first.html").renderSessionOpen("ignored","K"),/다른 초안/);assert.deepEqual(closed,[["draft","delivery"]]);
+});
+
+test("TASK-017-02 Case 1: confirmed server Open non-acceptance discards matching key only", async () => {
+  const journal = storage();
+  const keys: string[] = [];
+  const client = {
+    async renderSessionOpen(_version: string, key: string) {
+      keys.push(key);
+      if (keys.length === 1) throw new ApiError(403, "FORBIDDEN", false);
+      return view("fresh");
+    },
+    async renderSessionRenew() {},
+    async renderSessionClose() {},
+  };
+  const lease = new RenderSessionLease({ client, version: "version", owner: crypto.randomUUID(), context: "case1", storage: journal, guard() {}, failure() {} });
+  await assert.rejects(lease.start(), (e: unknown) => e instanceof ApiError && e.status === 403);
+  assert.equal(journal.values.size, 0, "confirmed server rejection must discard matching Idempotency-Key");
+  const next = await lease.start();
+  assert.equal(next.session_id, "fresh");
+  assert.notEqual(keys[0], keys[1], "retry after confirmed rejection must use a fresh Idempotency-Key");
+  await lease.stop();
+
+  // Does not discard a key if storage was updated to a different key concurrently.
+  const otherKey = crypto.randomUUID();
+  const journal2 = storage();
+  const keySlot = "haeryong.reader.open.v1:" + JSON.stringify(["owner-other", "version", "case1b"]);
+  const lease2 = new RenderSessionLease({
+    client: {
+      async renderSessionOpen() {
+        journal2.values.set(keySlot, otherKey);
+        throw new ApiError(404, "NOT_FOUND", false);
+      },
+      async renderSessionRenew() {},
+      async renderSessionClose() {},
+    },
+    version: "version", owner: "owner-other", context: "case1b", storage: journal2, guard() {}, failure() {},
+  });
+  await assert.rejects(lease2.start(), (e: unknown) => e instanceof ApiError && e.status === 404);
+  assert.equal(journal2.getItem(keySlot), otherKey, "must not discard a non-matching stored key");
+});
+
+test("TASK-017-02 Case 2: lost 201 / non-JSON proxy error queries operation, retires unreachable F1 session, and opens fresh", async () => {
+  for (const transportErr of [new UncertainResponseError(), new ApiError(502, "TRANSPORT_ERROR", true), new NetworkError()]) {
+    const journal = storage();
+    const keys: string[] = [], closed: string[] = [], lookedUp: string[] = [];
+    const client = {
+      async renderSessionOpen(_version: string, key: string) {
+        keys.push(key);
+        if (keys.length === 1) throw transportErr;
+        return view("recovered-fresh");
+      },
+      async operation(id: string): Promise<OperationView> {
+        lookedUp.push(id);
+        return {
+          operation_id: id,
+          state: "completed",
+          original_status: 201,
+          result_ref: null,
+          job_id: null,
+          // F1 durable receipt omits raw content_base_url / session_token.
+          result_metadata: { version_id: "version", session_id: "unreachable-s", delivery: "single_port_opaque_sandbox", state: "active", expires_at: new Date(Date.now() + 600_000).toISOString() },
+        };
+      },
+      async renderSessionRenew() {},
+      async renderSessionClose(_version: string, id: string) { closed.push(id); },
+    };
+    const lease = new RenderSessionLease({ client, version: "version", owner: crypto.randomUUID(), context: "case2", storage: journal, guard() {}, failure() {} });
+    const result = await lease.start();
+    assert.equal(result.session_id, "recovered-fresh");
+    assert.deepEqual(lookedUp, [keys[0]]);
+    assert.deepEqual(closed, ["unreachable-s"]);
+    assert.notEqual(keys[0], keys[1]);
+    assert.equal(journal.values.size, 0);
+    await lease.stop();
+  }
+});
+
+test("TASK-017-02 Case 3: 409 OPERATION_RECONCILIATION_REQUIRED queries operation first and retires unreachable session", async () => {
+  const journal = storage();
+  const keys: string[] = [], closed: string[] = [], lookedUp: string[] = [];
+  const client = {
+    async renderSessionOpen(_version: string, key: string) {
+      keys.push(key);
+      if (keys.length === 1) throw new ApiError(409, "OPERATION_RECONCILIATION_REQUIRED", false);
+      return view("reconciled-fresh");
+    },
+    async operation(id: string): Promise<OperationView> {
+      lookedUp.push(id);
+      return {
+        operation_id: id,
+        state: "completed",
+        original_status: 201,
+        result_ref: null,
+        job_id: null,
+        result_metadata: { version_id: "version", session_id: "reconciled-old", delivery: "single_port_opaque_sandbox", state: "active", expires_at: new Date(Date.now() + 600_000).toISOString() },
+      };
+    },
+    async renderSessionRenew() {},
+    async renderSessionClose(_version: string, id: string) { closed.push(id); },
+  };
+  const lease = new RenderSessionLease({ client, version: "version", owner: crypto.randomUUID(), context: "case3", storage: journal, guard() {}, failure() {} });
+  const result = await lease.start();
+  assert.equal(result.session_id, "reconciled-fresh");
+  assert.deepEqual(lookedUp, [keys[0]]);
+  assert.deepEqual(closed, ["reconciled-old"]);
+  assert.notEqual(keys[0], keys[1]);
+  await lease.stop();
+});
+
+test("TASK-017-02 Case 5 / F1 replay: same-key replay missing content_base_url or expired session never activates and retires before fresh Open", async () => {
+  const journal = storage();
+  const keys: string[] = [], closed: string[] = [];
+  const client = {
+    async renderSessionOpen(_version: string, key: string): Promise<RenderSessionView> {
+      keys.push(key);
+      if (keys.length === 1) {
+        // F1 same-key replay: non-secret metadata only, no content_base_url.
+        return { version_id: "version", session_id: "replayed-no-token", delivery: "single_port_opaque_sandbox", state: "active", expires_at: new Date(Date.now() + 600_000).toISOString() };
+      }
+      if (keys.length === 2) {
+        // Already expired capability token: never reactivated.
+        return { ...view("expired-s"), expires_at: new Date(Date.now() - 1000).toISOString() };
+      }
+      return view("active-fresh");
+    },
+    async renderSessionRenew() {},
+    async renderSessionClose(_version: string, id: string) { closed.push(id); },
+  };
+  const lease = new RenderSessionLease({ client, version: "version", owner: crypto.randomUUID(), context: "case5", storage: journal, guard() {}, failure() {} });
+  const result = await lease.start();
+  assert.equal(result.session_id, "active-fresh");
+  assert.deepEqual(closed, ["replayed-no-token", "expired-s"]);
+  assert.equal(new Set(keys).size, 3);
+  await lease.stop();
+});
+
+test("F-05: failed Close (including 409 render_session_stale) on token-less F1 replayed session retains stored Idempotency-Key until 2xx or 404/410", async () => {
+  const journal = storage();
+  const keys: string[] = [];
+  let closeCalls = 0;
+  const client = {
+    async renderSessionOpen(_version: string, key: string): Promise<RenderSessionView> {
+      keys.push(key);
+      if (keys.length === 1) {
+        // Token-less F1 replay (content_base_url omitted).
+        return { version_id: "version", session_id: "replayed-s", delivery: "single_port_opaque_sandbox", state: "active", expires_at: new Date(Date.now() + 600_000).toISOString() };
+      }
+      return view("fresh-after-close");
+    },
+    async renderSessionRenew() {},
+    async renderSessionClose(_version: string, id: string) {
+      assert.equal(id, "replayed-s");
+      closeCalls++;
+      if (closeCalls === 1) throw new NetworkError("close transport lost");
+      if (closeCalls === 2) throw new ApiError(409, "INVALID_TRANSITION", false, 0, { reason: "render_session_stale" });
+      if (closeCalls === 3) throw new ApiError(409, "INVALID_TRANSITION", false, 0, { reason: "render_session_closed" });
+      if (closeCalls === 4) throw new ApiError(404, "TRANSPORT_ERROR", true);
+      if (closeCalls === 5) throw new ApiError(410, "TRANSPORT_ERROR", true);
+      // Sixth attempt confirms structured server unavailability (410 GONE).
+      throw new ApiError(410, "GONE", false);
+    },
+  };
+  const owner = crypto.randomUUID();
+  const lease = new RenderSessionLease({ client, version: "version", owner, context: "f05", storage: journal, guard() {}, failure() {} });
+  // Initial start hits token-less replay; Close attempt #1 fails with network error -> key must remain stored.
+  await assert.rejects(lease.start(), /close transport lost/);
+  assert.equal(journal.values.size, 1);
+  const retainedKey = [...journal.values.values()][0];
+  assert.equal(retainedKey, keys[0]);
+
+  // stop() Close attempt #2 receives 409 render_session_stale -> key MUST STILL be retained!
+  await assert.rejects(lease.stop(), (e: unknown) => e instanceof ApiError && e.status === 409);
+  assert.equal(journal.values.size, 1);
+  assert.equal([...journal.values.values()][0], retainedKey);
+
+  // stop() Close attempt #3 receives 409 render_session_closed -> key MUST STILL be retained!
+  await assert.rejects(lease.stop(), (e: unknown) => e instanceof ApiError && e.status === 409);
+  assert.equal(journal.values.size, 1);
+  assert.equal([...journal.values.values()][0], retainedKey);
+
+  // stop() Close attempts #4/#5 receive non-JSON proxy 404/410 (TRANSPORT_ERROR) -> key MUST STILL be retained!
+  await assert.rejects(lease.stop(), (e: unknown) => e instanceof ApiError && e.status === 404 && e.code === "TRANSPORT_ERROR");
+  assert.equal(journal.values.size, 1);
+  assert.equal([...journal.values.values()][0], retainedKey);
+
+  await assert.rejects(lease.stop(), (e: unknown) => e instanceof ApiError && e.status === 410 && e.code === "TRANSPORT_ERROR");
+  assert.equal(journal.values.size, 1);
+  assert.equal([...journal.values.values()][0], retainedKey);
+
+  // Next stop() observes structured daemon 410 GONE -> clears stored key cleanly.
+  await lease.stop();
+  assert.equal(closeCalls, 6);
+  assert.equal(journal.values.size, 0);
+
+  // Fresh successor now opens with a brand-new Idempotency-Key.
+  const successor = new RenderSessionLease({
+    client: { ...client, async renderSessionClose() {} },
+    version: "version", owner, context: "f05", storage: journal, guard() {}, failure() {},
+  });
+  const fresh = await successor.start();
+  assert.equal(fresh.session_id, "fresh-after-close");
+  assert.notEqual(keys[1], retainedKey);
+  await successor.stop();
 });

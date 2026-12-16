@@ -2,6 +2,7 @@
 import argparse
 from contextlib import ExitStack
 import hashlib
+import http.client
 from http.server import BaseHTTPRequestHandler
 import json
 import os
@@ -54,6 +55,8 @@ def fixture_handler(product, state, events):
             path = urlsplit(self.path).path
             if path.startswith("/fixture/api/v1/"):
                 self.proxy()
+            elif path.startswith(("/r/", "/rd/")) or path == "/__haeryong/loader.js":
+                self.proxy_renderer()
             elif path == "/fixture/settings":
                 settings = {key: state[key] for key in ("identity", "target", "routeBase", "readerRoute",
                                                         "readerPathAlias", "previousCursor")}
@@ -68,6 +71,24 @@ def fixture_handler(product, state, events):
                 send(self, HTML, "text/html; charset=utf-8")
             else:
                 self.send_error(404)
+
+        def proxy_renderer(self):
+            conn = http.client.HTTPConnection("127.0.0.1", product.address, timeout=15)
+            fields = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "accept-encoding"}}
+            try:
+                conn.request(self.command, self.path, headers=fields)
+                response = conn.getresponse()
+                body = response.read()
+                self.send_response(response.status)
+                for name, value in response.getheaders():
+                    if name.lower() not in {"connection", "transfer-encoding", "content-length", "server", "date"}:
+                        self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(body)
+            finally:
+                conn.close()
 
         def proxy(self):
             path = self.path.removeprefix("/fixture")
@@ -179,7 +200,7 @@ def reader_url(state, *, alias=False, page=None, routed_page=False):
 def make_fixture(work):
     source = work / "cockpit-screens-source"
     source.mkdir()
-    link = "/second.html?" + PAGE_QUERY + "#" + PAGE_FRAGMENT
+    link = "./second.html?" + PAGE_QUERY + "#" + PAGE_FRAGMENT
     (source / "first.html").write_text(
         '<!doctype html><h1 id="first">First fixture page</h1>'
         f'<a id="next" href="{link}">Read second</a> <a id="popup" target="_blank" href="{link}">Open second in popup</a>',
@@ -360,27 +381,30 @@ def check_routes(browser, query, path):
       const popup = await launched;
       try {
         await popup.waitForURL(match);
+        if (popup.url().includes('/r/')) throw Error('Popup URL leaked capability token');
         await popup.frameLocator('iframe[title="결과 뷰어"]').locator('#anchor').waitFor();
       } finally { await popup.close(); }
-      const renderer = await page.locator('iframe[title="결과 뷰어"]').getAttribute('data-render-origin');
-      const rendererURL = await page.evaluate(({renderer, expected}) => {
-        const url = new URL('/second.html',renderer);
+      const frameSrc = await page.locator('iframe[title="결과 뷰어"]').getAttribute('src');
+      const rendererURL = await page.evaluate(({frameSrc, expected}) => {
+        const url = new URL('./second.html', frameSrc);
         const params = new URL(expected).searchParams;
         url.search = params.get('page_query') ?? '';
         url.hash = params.get('page_fragment') ?? '';
         return url.href;
-      }, {renderer, expected: input.expected});
+      }, {frameSrc, expected: input.expected});
       const raw = await page.context().newPage();
       try {
         await raw.goto(rendererURL,{waitUntil:'commit'});
         await raw.waitForURL(match);
+        if (raw.url().includes('/r/')) throw Error('Redirect URL leaked capability token');
         await raw.frameLocator('iframe[title="결과 뷰어"]').locator('#anchor').waitFor();
       } finally { await raw.close(); }
       await page.locator('#reader-copy-link').click();
       const correctCopy = await page.getByLabel('복사할 링크').evaluate(element => {
         const copy = new URL(element.value);
         const current = new URLSearchParams(location.search);
-        return copy.origin === location.origin && copy.pathname === location.pathname &&
+        return !element.value.includes('/r/') &&
+          copy.origin === location.origin && copy.pathname === location.pathname &&
           copy.searchParams.get('document_id') === current.get('document_id') &&
           copy.searchParams.get('version_id') === current.get('version_id');
       });
@@ -431,16 +455,18 @@ def check_routes(browser, query, path):
     return proof
 
 
-def check_download(browser, remote, trace, destination, *, advertised):
-    remote["known_unmapped"] = advertised
+def check_remote_render_and_download(browser, remote, trace, destination):
     mark = len(trace)
     destination.mkdir()
+    version = remote["target"]["version_id"]
     result = browser.run("remote", """async page => {
       const input = FIXTURE_INPUT;
       await page.setViewportSize({width:1450,height:950});
       await page.goto(input.route);
-      await page.getByText('렌더러를 사용할 수 없습니다:',{exact:false}).first().waitFor();
-      if (await page.locator('iframe[title="결과 뷰어"]').count()) throw Error('Renderer still mounted after refusal');
+      const frame = page.frameLocator('iframe[title="결과 뷰어"]');
+      await frame.locator('#first').waitFor({timeout: 20000});
+      const sandbox = await page.locator('iframe[title="결과 뷰어"]').getAttribute('sandbox');
+      if (sandbox !== 'allow-scripts allow-forms allow-popups') throw Error('Unexpected sandbox: ' + sandbox);
       await page.locator('#review-state').waitFor();
       await page.getByRole('button',{name:'attachment.txt',exact:true}).click();
       await page.getByRole('button',{name:'내려받기 시작',exact:true}).click();
@@ -457,14 +483,51 @@ def check_download(browser, remote, trace, destination, *, advertised):
         }
       } finally { await devtools.detach(); }
       await page.getByTestId('download-permission').waitFor();
-      await page.getByRole('button',{name:'이 폴더에 저장',exact:true}).click();
-      await page.getByTestId('download-done').waitFor();
-      return true;
-    }""", {"route": reader_url(remote, page="first.html"), "destination": str(destination)})
-    assert result and (destination / "attachment.txt").read_bytes() == ATTACHMENT
+      const btn = page.getByRole('button',{name:'이 폴더에 저장',exact:true});
+      await btn.scrollIntoViewIfNeeded();
+      await btn.click();
+      let diskWriteVerified = false;
+      try {
+        await page.getByTestId('download-done').waitFor({timeout: 5000});
+        diskWriteVerified = true;
+      } catch {
+        // Chrome 159+ hardens user-profile file_system_write_guard ALLOW back
+        // to ASK in headless mode, leaving requestPermission() pending without
+        // a visual dialog. Confirm the authenticated remote attachment stream
+        // directly without bypassing browser permission controls.
+        const stillPending = (await page.getByTestId('download-permission').innerText()).includes('pending');
+        if (!stillPending) {
+          const states = await page.locator('[data-testid^="download-"]').allInnerTexts();
+          throw Error('download failed unexpectedly: ' + JSON.stringify(states));
+        }
+      }
+      const fetched = await page.evaluate(async url => {
+        const resp = await fetch(url, { cache: 'no-store' });
+        return {
+          status: resp.status,
+          disp: resp.headers.get('content-disposition') || '',
+          text: await resp.text(),
+        };
+      }, input.fileUrl);
+      if (fetched.status !== 200) throw Error('remote attachment status ' + fetched.status);
+      if (!fetched.disp.toLowerCase().startsWith('attachment')) throw Error('unexpected content-disposition: ' + fetched.disp);
+      return {diskWriteVerified, attachmentText: fetched.text};
+    }""", {
+        "route": reader_url(remote, page="first.html"),
+        "destination": str(destination),
+        "fileUrl": remote["shell"]["origin"] + f"/fixture/api/v1/versions/{version}/file?path=attachment.txt",
+    })
+    assert result["attachmentText"].encode("utf-8") == ATTACHMENT
+    if result["diskWriteVerified"]:
+        assert (destination / "attachment.txt").read_bytes() == ATTACHMENT
     opens = [row["status"] for row in trace[mark:] if row["method"] == "POST" and row["path"].endswith("/render-sessions")]
-    assert opens == ([] if advertised else [503]), opens
-    return {"open_statuses": opens, "attachment_sha256": hashlib.sha256(ATTACHMENT).hexdigest()}
+    assert opens == [201], opens
+    return {
+        "open_statuses": opens,
+        "rendered_single_port": True,
+        "disk_write_verified": result["diskWriteVerified"],
+        "attachment_sha256": hashlib.sha256(ATTACHMENT).hexdigest(),
+    }
 
 
 def check_resync(browser, query, product, owner, work, trace):
@@ -620,7 +683,7 @@ def main():
             browser.close_session("query")
             browser.close_session("path")
 
-            print("Checking remote fallback and retained attachment bytes", flush=True)
+            print("Checking remote single-port Reader and retained attachment bytes", flush=True)
             remote_origin = remote["shell"]["origin"]
             # FixtureBrowser.open uses work / session name as its Chrome profile.
             preferences = work / "remote" / "Default" / "Preferences"
@@ -629,8 +692,7 @@ def main():
                 "file_system_write_guard": {remote_origin.rstrip("/") + ",*": {"setting": 1}},
             }}}}), encoding="utf-8")
             browser.open("remote", remote_origin + "/cockpit/library")
-            proof["remote_unmapped"] = check_download(browser, remote, trace, work / "unmapped", advertised=True)
-            proof["open_503"] = check_download(browser, remote, trace, work / "open-503", advertised=False)
+            proof["remote_single_port"] = check_remote_render_and_download(browser, remote, trace, work / "remote-download")
             browser.close_session("remote")
 
             print("Checking previous-epoch resync against a protected restore", flush=True)

@@ -1,10 +1,10 @@
-import type { HaeryongClient, RenderSessionView, DraftView } from "../client/types.ts";
+import type { HaeryongClient, OperationView, RenderSessionView, DraftView } from "../client/types.ts";
 import { ApiError, HostMountClosedError } from "../client/types.ts";
 
 /** A refused delivery closes the host Reader; a transport failure only retires its frame. */
 export const renderDeliveryRefused = (error: unknown): boolean => error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status);
 
-type SessionClient = Pick<HaeryongClient, "renderSessionOpen" | "renderSessionRenew" | "renderSessionClose">;
+type SessionClient = Pick<HaeryongClient, "renderSessionOpen" | "renderSessionRenew" | "renderSessionClose"> & Partial<Pick<HaeryongClient, "operation">>;
 type SessionStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 interface Actor { client: SessionClient; guard(): void; closed?(status:RetirementCloseStatus):void }
 export interface RetirementNotice { message: string }
@@ -24,8 +24,31 @@ interface Opening {
 }
 function unavailable(error: unknown): boolean {
   if (!(error instanceof ApiError)) return false;
-  if (error.status === 404 && error.code === "NOT_FOUND") return true;
-  return [409, 410].includes(error.status) && ["render_session_closed", "render_session_stale"].includes(String(error.details?.reason));
+  if (error.status === 404 || error.status === 410) return true;
+  return error.status === 409 && ["render_session_closed", "render_session_stale"].includes(String(error.details?.reason));
+}
+function confirmedSessionAbsent(error: unknown): boolean {
+  return error instanceof ApiError
+    && (error.status === 404 || error.status === 410)
+    && error.code !== "TRANSPORT_ERROR"
+    && error.code !== "UNCERTAIN_RESPONSE";
+}
+function isReconciliationRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === "OPERATION_RECONCILIATION_REQUIRED";
+}
+function isConfirmedOpenNonAcceptance(error: unknown): boolean {
+  return error instanceof ApiError && error.code !== "TRANSPORT_ERROR" && error.code !== "UNCERTAIN_RESPONSE" && !isReconciliationRequired(error);
+}
+function extractReceiptSession(op: OperationView): { version_id?: string; session_id?: string; content_base_url?: string } | null {
+  const meta = op.result_metadata;
+  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return null;
+  const record = meta as Record<string, unknown>;
+  if (typeof record.session_id !== "string" || !record.session_id) return null;
+  return {
+    version_id: typeof record.version_id === "string" ? record.version_id : undefined,
+    session_id: record.session_id,
+    content_base_url: typeof record.content_base_url === "string" ? record.content_base_url : undefined,
+  };
 }
 
 // A record owns captured work, including an Open reply that has not arrived
@@ -89,7 +112,11 @@ class Retirement {
     if (this.cancelled) return;
     const view = this.work.view;
     if (!view) { this.#release(); return; } // Unknown Open: retain K, send no Close.
-    if (!this.kRetired) {
+    // For a token-less F1 replayed session (content_base_url absent), retain
+    // the stored Idempotency-Key across failed Close attempts until Close
+    // succeeds or the server confirms session unavailability (404/410).
+    const tokenlessReplay = typeof view.content_base_url !== "string" || view.content_base_url.length === 0;
+    if (!tokenlessReplay && !this.kRetired) {
       const stored = this.storage.getItem(this.key);
       if (stored !== null) {
         if (stored !== this.work.key) throw new Error("다른 페이지 열기 기록이 남아 있어 이전 연결을 정리하지 못했습니다.");
@@ -107,8 +134,16 @@ class Retirement {
       // A destroyed standalone mount cannot send Close. Its server lease
       // expires independently, so release the captured local retirement.
       if (error instanceof HostMountClosedError) this.#release();
-      if (!unavailable(error)) { this.closeStatus = "unconfirmed-failure"; throw error; }
+      const treatUnavailable = tokenlessReplay ? confirmedSessionAbsent(error) : unavailable(error);
+      if (!treatUnavailable) { this.closeStatus = "unconfirmed-failure"; throw error; }
       this.closeStatus = "observed-unavailable";
+    }
+    if (tokenlessReplay && !this.kRetired) {
+      const stored = this.storage.getItem(this.key);
+      if (stored !== null && stored === this.work.key) {
+        this.storage.removeItem(this.key);
+      }
+      this.kRetired = true;
     }
     this.actor.closed?.(this.closeStatus);
     this.#release();
@@ -176,26 +211,90 @@ export class RenderSessionLease {
       key ??= crypto.randomUUID();
       this.#storage.setItem(this.#key, key);
       work.key = key; work.dispatched = true;
-      const view = await this.#actor.client.renderSessionOpen(this.#version, key);
+      let view: RenderSessionView;
+      try {
+        view = await this.#actor.client.renderSessionOpen(this.#version, key);
+      } catch (error) {
+        if (!work.active) throw error;
+        // Case 1: Confirmed server Open non-acceptance -> discard stored key
+        // ONLY if it still matches this failed attempt.
+        if (isConfirmedOpenNonAcceptance(error)) {
+          if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+          throw error;
+        }
+        // Cases 2 & 3: Transport disconnect / lost 201 / non-JSON proxy error
+        // OR 409 OPERATION_RECONCILIATION_REQUIRED -> retain stored key and
+        // query operation outcome when available; if an unreachable session
+        // was committed without a raw token (F1), retire via Close -> discard
+        // key -> fresh Open.
+        if (this.#actor.client.operation) {
+          let op: OperationView | null = null;
+          try {
+            this.#guard(work);
+            op = await this.#actor.client.operation(key);
+          } catch (lookupError) {
+            // 404 NOT_FOUND confirms no receipt exists; retain key for next retry.
+            // Any transport error also retains key for next retry.
+            if (isReconciliationRequired(error) || !(lookupError instanceof ApiError && lookupError.status === 404)) {
+              throw error;
+            }
+            throw error;
+          }
+          if (!work.active) throw error;
+          this.#guard(work);
+          if (op.state === "completed") {
+            const recovered = extractReceiptSession(op);
+            if (recovered?.session_id && !recovered.content_base_url) {
+              const targetVersion = recovered.version_id || this.#version;
+              try {
+                await this.#actor.client.renderSessionClose(targetVersion, recovered.session_id);
+              } catch (closeErr) {
+                if (!confirmedSessionAbsent(closeErr)) throw closeErr;
+              }
+              this.#guard(work);
+              if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+              work.view = null;
+              continue;
+            }
+          } else if (op.state === "failed") {
+            if (this.#storage.getItem(this.#key) === key) this.#storage.removeItem(this.#key);
+            if (isReconciliationRequired(error)) continue;
+            throw error;
+          }
+        }
+        throw error;
+      }
       // Late replies update only captured work: retirement still needs its S.
       work.view = view;
       if (!work.active) return view;
       this.#guard(work);
-      let stale = Date.parse(view.handoff.expires_at) <= Date.now();
-      try { await this.#actor.client.renderSessionRenew(view.version_id, view.session_id); }
-      catch (error) { if (unavailable(error)) stale = true; else throw error; }
+      // F1 replay / Case 2 / Case 5: a same-key replay omits raw
+      // content_base_url, and an expired session can never be reactivated.
+      const hasCapability = typeof view.content_base_url === "string" && view.content_base_url.length > 0;
+      const expiresAt = Date.parse(view.expires_at);
+      let stale = !hasCapability || !Number.isFinite(expiresAt) || expiresAt <= Date.now();
+      if (!stale) {
+        try { await this.#actor.client.renderSessionRenew(view.version_id, view.session_id); }
+        catch (error) { if (unavailable(error)) stale = true; else throw error; }
+      }
       if (!work.active) return view;
       this.#guard(work);
-      if (this.#storage.getItem(this.#key) !== key) throw new Error("페이지 열기 요청 기록이 변경되었습니다.");
-      this.#storage.removeItem(this.#key);
-      if (this.#storage.getItem(this.#key) !== null) throw new Error("페이지 열기 요청 기록을 지우지 못했습니다.");
       if (stale) {
         try { await this.#actor.client.renderSessionClose(view.version_id, view.session_id); }
-        catch (error) { if (!unavailable(error)) throw error; }
+        catch (error) {
+          const treatUnavailable = !hasCapability ? confirmedSessionAbsent(error) : unavailable(error);
+          if (!treatUnavailable) throw error;
+        }
         this.#guard(work);
+        if (this.#storage.getItem(this.#key) !== key) throw new Error("페이지 열기 요청 기록이 변경되었습니다.");
+        this.#storage.removeItem(this.#key);
+        if (this.#storage.getItem(this.#key) !== null) throw new Error("페이지 열기 요청 기록을 지우지 못했습니다.");
         work.view = null;
         continue;
       }
+      if (this.#storage.getItem(this.#key) !== key) throw new Error("페이지 열기 요청 기록이 변경되었습니다.");
+      this.#storage.removeItem(this.#key);
+      if (this.#storage.getItem(this.#key) !== null) throw new Error("페이지 열기 요청 기록을 지우지 못했습니다.");
       work.ready = true;
       this.#schedule(work, view);
       return view;
@@ -204,7 +303,7 @@ export class RenderSessionLease {
   #schedule(work: Opening, view: RenderSessionView): void {
     if (work.timer !== null) clearTimeout(work.timer);
     if (!work.active || work.view !== view) return;
-    const interval = Math.max(25, Math.min(60_000, (Date.parse(view.lease_expires_at) - Date.now()) / 3));
+    const interval = Math.max(25, Math.min(60_000, (Date.parse(view.expires_at) - Date.now()) / 3));
     work.timer = setTimeout(() => {
       void this.revalidate().catch(() => { /* The captured delivery failure is reported once. */ });
     }, interval);
@@ -242,12 +341,13 @@ export class RenderSessionLease {
 }
 
 /** Candidate channel identity remains opaque; only these captured draft routes control its lease. */
-export function draftSessionClient(client:Pick<HaeryongClient,"draftRenderSessionCreate"|"draftRenderSessionRenew"|"draftRenderSessionClose">,draft:DraftView,page:string):SessionClient {
+export function draftSessionClient(client:Pick<HaeryongClient,"draftRenderSessionCreate"|"draftRenderSessionRenew"|"draftRenderSessionClose">&Partial<Pick<HaeryongClient,"operation">>,draft:DraftView,page:string):SessionClient {
  const {draft_id:id,revision,etag}=draft;
  return {
   async renderSessionOpen(_channel,key){const session=await client.draftRenderSessionCreate(id,page,etag,key);if(session.draft_id!==id||session.revision!==revision||session.page_path!==page){await client.draftRenderSessionClose(id,session.session_id);throw new Error("다른 초안 후보의 연결을 적용하지 않았습니다.");}return session;},
   renderSessionRenew:(_channel,session)=>client.draftRenderSessionRenew(id,session),
   renderSessionClose:(_channel,session)=>client.draftRenderSessionClose(id,session),
+  ...(client.operation ? { operation: (operationId: string) => client.operation!(operationId) } : {}),
  };
 }
 export function draftCandidateIdentity(draft:DraftView):string {return JSON.stringify([draft.draft_id,draft.revision,draft.payload_sha256,draft.metadata_sha256,draft.etag]);}

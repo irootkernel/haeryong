@@ -1360,7 +1360,7 @@ var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit4
 			h.ServeHTTP(w, r)
 			Expect(w.Code).To(Equal(http.StatusOK), fmt.Sprintf("%+v", valid))
 			Expect(w.Header().Get("Content-Security-Policy")).To(ContainSubstring("form-action 'self' http://127.0.0.1:* https://127.0.0.1:* " + ext.canonicalRenderer))
-			Expect(w.Header().Get("Content-Security-Policy")).To(ContainSubstring("frame-src http://127.0.0.1:* https://127.0.0.1:* " + ext.canonicalRenderer))
+			Expect(w.Header().Get("Content-Security-Policy")).To(ContainSubstring("frame-src 'self' http://127.0.0.1:* https://127.0.0.1:* " + ext.canonicalRenderer))
 		}
 
 		for _, mismatched := range []struct{ host, origin string }{
@@ -1368,6 +1368,9 @@ var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit4
 			{"127.0.0.1:9270", ext.canonicalOrigin},
 			{ext.host, "http://127.0.0.1:9270"},
 			{ext.canonicalHost, "http://127.0.0.1:9270"},
+			{"127.0.0.1:9270", "null"},
+			{ext.host, "null"},
+			{ext.canonicalHost, "null"},
 		} {
 			r := httptest.NewRequest(http.MethodGet, "http://"+mismatched.host+"/api/v1/session", nil)
 			r.Host = mismatched.host

@@ -3,6 +3,7 @@ package render
 import (
 	"context"
 
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
@@ -50,6 +51,9 @@ func renderTarget(tx app.WriteTx, channel string, candidate *draftSelection) (do
 }
 
 func (s *Service) OpenDraftWithIngress(ctx context.Context, token, key, id, page, etag string, ingress Ingress) (domain.Response, error) {
+	if appauth.IsCockpit(ctx) && ingress.Remote {
+		return domain.Response{}, domain.ErrDenied
+	}
 	if etag == "" {
 		return domain.Response{}, sec.ErrMissing
 	}
@@ -124,6 +128,9 @@ func (s *Service) CloseDraft(ctx context.Context, token, id, sessionID string) (
 }
 
 func (s *Service) CloseDraftWithIngress(ctx context.Context, token, id, sessionID string, ingress Ingress) (domain.Response, error) {
+	if appauth.IsCockpit(ctx) && ingress.Remote {
+		return domain.Response{}, domain.ErrDenied
+	}
 	channel, err := s.draftControlChannel(ctx, token, id, sessionID, ingress)
 	if err != nil {
 		return domain.Response{}, err

@@ -111,7 +111,7 @@ func New(core *appauth.Service, policy Policy, protected http.Handler) (http.Han
 		}
 	}
 	formAction := "form-action 'self' http://127.0.0.1:* https://127.0.0.1:*"
-	frameSrc := "frame-src http://127.0.0.1:* https://127.0.0.1:*"
+	frameSrc := "frame-src 'self' http://127.0.0.1:* https://127.0.0.1:*"
 	seenRenderer := map[string]bool{}
 	for _, origin := range policy.RendererOrigins {
 		u, err := url.Parse(origin)
@@ -152,6 +152,12 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("Content-Security-Policy", h.csp)
+	for _, rawOrigin := range r.Header.Values("Origin") {
+		if strings.EqualFold(strings.TrimSpace(rawOrigin), "null") {
+			fail(w, r, session.ErrOrigin)
+			return
+		}
+	}
 	if appauth.IsCockpit(r.Context()) {
 		h.serveAPI(w, r, "")
 		return

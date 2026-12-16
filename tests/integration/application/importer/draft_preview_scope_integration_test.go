@@ -5,13 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -21,81 +17,25 @@ import (
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	auth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
-	"haeryong.local/haeryong/internal/testutil/memfs"
-	"haeryong.local/haeryong/internal/testutil/memnet"
 )
 
-type impMemOriginFS struct {
-	fs    *memfs.MemFS
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
-}
-
-func newImpMemOriginFS() *impMemOriginFS {
-	return &impMemOriginFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
-}
-
-func (m *impMemOriginFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
-func (m *impMemOriginFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
-func (m *impMemOriginFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
-func (m *impMemOriginFS) Remove(name string) error                   { return m.fs.Remove(name) }
-func (m *impMemOriginFS) Rename(oldpath, newpath string) error       { return m.fs.Rename(oldpath, newpath) }
-func (m *impMemOriginFS) Mkdir(name string, perm fs.FileMode) error  { return m.fs.Mkdir(name, perm) }
-func (m *impMemOriginFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
-	f, err := m.fs.OpenFile(name, flag, perm)
-	if err != nil {
-		return nil, err
-	}
-	return f, nil
-}
-func (m *impMemOriginFS) SyncDir(dir string) error {
-	f, err := m.fs.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-func (m *impMemOriginFS) Lock(file origins.File) (func(), error) {
-	named, ok := file.(interface{ Name() string })
-	if !ok {
-		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
-	}
-	key := named.Name()
-	m.mu.Lock()
-	l, ok := m.locks[key]
-	if !ok {
-		l = &sync.Mutex{}
-		m.locks[key] = l
-	}
-	m.mu.Unlock()
-	l.Lock()
-	return l.Unlock, nil
-}
-
 type draftReadDelivery struct {
-	Channel string                       `json:"version_id"`
-	Session string                       `json:"session_id"`
-	Origin  string                       `json:"render_origin"`
-	Handoff struct{ URL, Secret string } `json:"handoff"`
+	Channel        string `json:"version_id"`
+	Session        string `json:"session_id"`
+	Delivery       string `json:"delivery"`
+	ContentBaseURL string `json:"content_base_url"`
+	EntryURL       string `json:"entry_url"`
+	ExpiresAt      string `json:"expires_at"`
 }
 
 func draftReadHTTP(f *fixture) (*render.Service, http.Handler) {
 	GinkgoHelper()
-	originFS := newImpMemOriginFS()
-	Expect(originFS.fs.MkdirAll("/mem/origins", 0o700)).To(Succeed())
-	renderer, err := render.New(f.store, f.auth, f.store, render.Options{
-		Ledger: origins.NewManagerWithFS("/mem/origins", origins.Faults{}, originFS),
-		Listen: func(network, address string) (net.Listener, error) {
-			return memnet.NewPipeListenerWithAddr(network, address), nil
-		},
-	})
+	renderer, err := render.New(f.store, f.auth, f.store, render.Options{})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(renderer.Shutdown()).To(Succeed()) })
 	lazy := render.NewLazy(func() (*render.Service, error) { return renderer, nil })
@@ -117,24 +57,16 @@ func draftReadOpen(h http.Handler, token string, draft importer.DraftView, key s
 	return response.Data
 }
 
-func draftReadFrame(renderer *render.Service, d draftReadDelivery) (*httprenderer.Handler, *http.Cookie) {
+func draftReadFrame(renderer *render.Service, d draftReadDelivery) *httprenderer.Handler {
 	GinkgoHelper()
-	binding, found := renderer.BindingFor(d.Channel)
-	Expect(found).To(BeTrue())
-	h := &httprenderer.Handler{Core: renderer, Origin: d.Origin, Binding: binding}
-	r := httptest.NewRequest("POST", d.Handoff.URL+"?page="+url.QueryEscape("/read.html"), strings.NewReader(url.Values{"secret": {d.Handoff.Secret}}.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	Expect(w.Code).To(Equal(200))
-	Expect(w.Result().Cookies()).To(HaveLen(1))
-	return h, w.Result().Cookies()[0]
+	Expect(d.ContentBaseURL).NotTo(BeEmpty())
+	return &httprenderer.Handler{Core: renderer}
 }
 
-func draftReadAsset(h http.Handler, d draftReadDelivery, cookie *http.Cookie) *httptest.ResponseRecorder {
-	r := httptest.NewRequest("GET", d.Origin+"/assets/app.js", nil)
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.AddCookie(cookie)
+func draftReadAsset(h http.Handler, d draftReadDelivery) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("GET", "http://127.0.0.1:9270"+d.ContentBaseURL+"assets/app.js", nil)
+	r.Header.Set("Sec-Fetch-Dest", "script")
+	r.Header.Set("Sec-Fetch-Mode", "cors")
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 	return w
@@ -168,12 +100,16 @@ var _ = It("T806SCOPE01 owner and existing exact draft-write/publish grants read
 		_, err = f.store.Version(ctx, g.VersionID)
 		Expect(errors.Is(err, domain.ErrNotFound)).To(BeTrue())
 		replay := draftReadOpen(h, token, draft, key)
-		Expect(replay).To(Equal(d))
+		Expect(replay.Session).To(Equal(d.Session))
+		Expect(replay.Channel).To(Equal(d.Channel))
+		Expect(replay.Delivery).To(Equal(render.DeliverySinglePortOpaqueSandbox))
+		Expect(replay.ContentBaseURL).To(BeEmpty(), "F1 replay must not re-emit raw capability token")
 		receipt := draftReadRequest(h, token, "GET", "/api/v1/operations/"+key, "", "", nil)
 		Expect(receipt.Code).To(Equal(200), receipt.Body.String())
 		Expect(receipt.Body.String()).To(ContainSubstring(d.Session))
-		frame, cookie := draftReadFrame(renderer, d)
-		Expect(draftReadAsset(frame, d, cookie).Code).To(Equal(200))
+		Expect(receipt.Body.String()).NotTo(ContainSubstring(d.ContentBaseURL))
+		frame := draftReadFrame(renderer, d)
+		Expect(draftReadAsset(frame, d).Code).To(Equal(200))
 		control := "/api/v1/drafts/" + draft.ID + "/render-sessions/" + d.Session
 		Expect(draftReadRequest(h, token, "POST", control+"/renew", "", "", []byte(`{}`)).Code).To(Equal(200))
 		Expect(draftReadRequest(h, token, "DELETE", control, "", "", nil).Code).To(Equal(204))
@@ -250,8 +186,8 @@ var _ = It("T806SCOPE03 revocation expiry and current binding restriction fence 
 		grant := draftReadCredential(f, "draft_publish", draft.ID, &expires)
 		key := keyUUID()
 		d := draftReadOpen(h, grant.token, draft, key)
-		frame, cookie := draftReadFrame(renderer, d)
-		Expect(draftReadAsset(frame, d, cookie).Code).To(Equal(200))
+		frame := draftReadFrame(renderer, d)
+		Expect(draftReadAsset(frame, d).Code).To(Equal(200))
 		Expect(f.core.ReadDraftFile(ctx, grant.token, draft.ID, draft.Revision, "assets/app.js", func(_ importer.ResolvedDraftFile, reader io.ReadSeeker) error {
 			one := make([]byte, 1)
 			n, err := reader.Read(one)
@@ -282,7 +218,7 @@ var _ = It("T806SCOPE03 revocation expiry and current binding restriction fence 
 			Expect(err).To(HaveOccurred())
 			return err
 		})).To(HaveOccurred())
-		Expect(draftReadAsset(frame, d, cookie).Code).NotTo(Equal(200))
+		Expect(draftReadAsset(frame, d).Code).NotTo(Equal(200))
 		Expect(renderer.GuardDelivery(ctx, d.Channel, d.Session)).To(HaveOccurred())
 		control := "/api/v1/drafts/" + draft.ID + "/render-sessions/" + d.Session
 		Expect(draftReadRequest(h, grant.token, "POST", control+"/renew", "", "", []byte(`{}`)).Code).NotTo(Equal(200))
@@ -306,11 +242,11 @@ var _ = It("T806SCOPE04/PREVIEW01 current candidate lifecycle and reject fence e
 	grant := draftReadCredential(f, "draft_write", draft.ID, nil)
 	key := keyUUID()
 	d := draftReadOpen(h, grant.token, draft, key)
-	frame, cookie := draftReadFrame(renderer, d)
-	Expect(draftReadAsset(frame, d, cookie).Code).To(Equal(200))
+	frame := draftReadFrame(renderer, d)
+	Expect(draftReadAsset(frame, d).Code).To(Equal(200))
 
 	lifecycleRaceChange(f, document, "trash")
-	Expect(draftReadAsset(frame, d, cookie).Code).NotTo(Equal(200))
+	Expect(draftReadAsset(frame, d).Code).NotTo(Equal(200))
 	control := "/api/v1/drafts/" + draft.ID + "/render-sessions/" + d.Session
 	Expect(draftReadRequest(h, grant.token, "POST", control+"/renew", "", "", []byte(`{}`)).Code).NotTo(Equal(200))
 	Expect(draftReadRequest(h, grant.token, "GET", "/api/v1/operations/"+key, "", "", nil).Code).NotTo(Equal(200))
@@ -350,10 +286,9 @@ var _ = It("T806SCOPE05 shared current-credential checks preserve published owne
 		var d draftReadDelivery
 		Expect(json.Unmarshal(opened.Body, &d)).To(Succeed())
 		Expect(d.Channel).To(Equal(version))
-		frame, cookie := draftReadFrame(renderer, d)
-		r := httptest.NewRequest("GET", d.Origin+"/hello.html", nil)
-		r.Header.Set("Sec-Fetch-Site", "same-origin")
-		r.AddCookie(cookie)
+		frame := draftReadFrame(renderer, d)
+		r := httptest.NewRequest("GET", "http://127.0.0.1:9270"+d.ContentBaseURL+"hello.html", nil)
+		r.Header.Set("Sec-Fetch-Dest", "iframe")
 		w := httptest.NewRecorder()
 		frame.ServeHTTP(w, r)
 		Expect(w.Code).To(Equal(200))

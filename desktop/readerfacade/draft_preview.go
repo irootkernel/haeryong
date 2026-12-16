@@ -24,6 +24,12 @@ type draftRenderRef struct {
 	closed                                  bool
 }
 
+type pendingDraftOpen struct {
+	draftID, pagePath, etag, key string
+	auth                         authority
+	epoch                        uint64
+}
+
 type draftFileRef struct {
 	draftID, path, etag string
 	revision            int64
@@ -114,7 +120,9 @@ func (s *ReaderService) draftPreviewOperation(operation string, payload json.Raw
 			return nil, eraReplaced()
 		}
 		target := "/api/v1/drafts/" + url.PathEscape(in.ID) + "/render-sessions"
-		result := s.request("POST", target, nil, map[string]string{"If-Match": in.ETag, "Idempotency-Key": in.Key},
+		pendingEntry := pendingDraftOpen{draftID: in.ID, pagePath: in.Page, etag: in.ETag, key: in.Key, auth: auth, epoch: epoch}
+		s.recordPendingDraftOpen(pendingEntry)
+		result := s.request("POST", target, nil, map[string]string{"If-Match": in.ETag, "Idempotency-Key": in.Key, companionOriginHeader: companionUIOrigin},
 			jsonBody(map[string]string{"page_path": in.Page}), auth)
 		view, _ := result.value.(map[string]any)
 		ref := &draftRenderRef{draftID: in.ID, pagePath: in.Page, auth: auth, epoch: epoch}
@@ -129,15 +137,24 @@ func (s *ReaderService) draftPreviewOperation(operation string, payload json.Raw
 		receipt := ref.receipt("POST", target, result.status)
 		s.receipt("draftRenderSessionCreate", receipt)
 		if result.werr != nil {
+			// Confirmed HTTP non-2xx responses (other than 409 reconciliation)
+			// did not create a hidden session; transport loss (status 0) and
+			// 409 reconciliation retain the pending open key so an operation-
+			// discovered session can be retired via Close.
+			if result.status >= 400 && result.status < 500 && result.status != http.StatusConflict {
+				s.clearPendingDraftOpen(pendingEntry)
+			}
 			return nil, result.werr
 		}
 		if result.status != http.StatusCreated || view["draft_id"] != in.ID || view["page_path"] != in.Page ||
 			!generationID.MatchString(ref.sessionID) || ref.channelID == "" || ref.revision < 1 {
 			if generationID.MatchString(ref.sessionID) {
+				s.clearPendingDraftOpen(pendingEntry)
 				s.closeDraftRender(ref, "invalid_response")
 			}
 			return nil, uncertain(result.status)
 		}
+		s.clearPendingDraftOpen(pendingEntry)
 		s.mu.Lock()
 		current := s.contextCurrentLocked(auth) && s.attachmentID == auth.attachmentID && s.fsEpoch == epoch
 		if current {
@@ -181,6 +198,13 @@ func (s *ReaderService) draftPreviewOperation(operation string, payload json.Raw
 			}
 		}
 		s.mu.Unlock()
+		if ref == nil && operation == "draftRenderSessionClose" {
+			var recErr *wireError
+			ref, recErr = s.recoverPendingDraftRender(in.ID, in.Session, auth)
+			if recErr != nil {
+				return nil, recErr
+			}
+		}
 		if ref == nil {
 			return nil, draftSessionMissing()
 		}
@@ -208,6 +232,184 @@ func (s *ReaderService) draftPreviewOperation(operation string, payload json.Raw
 		return result.value, result.werr
 	}
 	return nil, generationInvalid()
+}
+
+func samePendingDraftOpen(a, b pendingDraftOpen) bool {
+	return a.draftID == b.draftID && a.pagePath == b.pagePath &&
+		a.etag == b.etag && a.key == b.key &&
+		a.auth.gen == b.auth.gen && a.auth.attachmentID == b.auth.attachmentID &&
+		a.auth.endpoint == b.auth.endpoint && a.epoch == b.epoch
+}
+
+func (s *ReaderService) recordPendingDraftOpen(entry pendingDraftOpen) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, existing := range s.pendingDraftOpens {
+		if samePendingDraftOpen(existing, entry) {
+			return
+		}
+	}
+	s.pendingDraftOpens = append(s.pendingDraftOpens, entry)
+}
+
+func (s *ReaderService) clearPendingDraftOpen(entry pendingDraftOpen) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := s.pendingDraftOpens[:0]
+	for _, existing := range s.pendingDraftOpens {
+		if samePendingDraftOpen(existing, entry) {
+			continue
+		}
+		kept = append(kept, existing)
+	}
+	s.pendingDraftOpens = kept
+}
+
+func (s *ReaderService) bindRecoveredDraftFromOperation(key, expectedSessionID string, target *pendingDraftOpen, payload any, auth authority) *draftRenderRef {
+	op, ok := payload.(map[string]any)
+	if !ok {
+		return nil
+	}
+	opID, _ := op["operation_id"].(string)
+	if opID != key {
+		return nil
+	}
+	state, _ := op["state"].(string)
+	if state != "completed" {
+		return nil
+	}
+	rawStatus, ok := op["original_status"].(float64)
+	if !ok || rawStatus != float64(int(rawStatus)) || (int(rawStatus) != http.StatusOK && int(rawStatus) != http.StatusCreated) {
+		return nil
+	}
+	meta, ok := op["result_metadata"].(map[string]any)
+	if !ok {
+		return nil
+	}
+	sessionID, _ := meta["session_id"].(string)
+	if !generationID.MatchString(sessionID) {
+		return nil
+	}
+	if expectedSessionID != "" && sessionID != expectedSessionID {
+		return nil
+	}
+	draftID, _ := meta["draft_id"].(string)
+	channelID, _ := meta["version_id"].(string)
+	pagePath, _ := meta["page_path"].(string)
+	metaETag, _ := meta["etag"].(string)
+	if draftID == "" || channelID == "" || pagePath == "" || !generationETag.MatchString(metaETag) {
+		return nil
+	}
+	var revision int64
+	if rawRev, ok := meta["revision"].(float64); ok && rawRev > 0 && rawRev <= 9007199254740991 && rawRev == float64(int64(rawRev)) {
+		revision = int64(rawRev)
+	}
+	if revision < 1 {
+		return nil
+	}
+	if target != nil {
+		if target.key != key || target.draftID != draftID || target.pagePath != pagePath || target.etag != metaETag ||
+			target.auth.gen != auth.gen || target.auth.attachmentID != auth.attachmentID || target.auth.endpoint != auth.endpoint {
+			return nil
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.contextCurrentLocked(auth) || s.attachmentID != auth.attachmentID {
+		return nil
+	}
+	if target != nil && target.epoch != s.fsEpoch {
+		return nil
+	}
+	matchIdx := -1
+	matchCount := 0
+	var matched pendingDraftOpen
+	for i, pending := range s.pendingDraftOpens {
+		if target != nil {
+			if samePendingDraftOpen(pending, *target) {
+				matchIdx = i
+				matched = pending
+				matchCount = 1
+				break
+			}
+			continue
+		}
+		if pending.key == key && pending.draftID == draftID && pending.pagePath == pagePath &&
+			pending.etag == metaETag &&
+			pending.auth.gen == auth.gen && pending.auth.attachmentID == auth.attachmentID &&
+			pending.auth.endpoint == auth.endpoint && pending.epoch == s.fsEpoch {
+			matchIdx = i
+			matched = pending
+			matchCount++
+		}
+	}
+	if matchIdx < 0 || matchCount != 1 {
+		return nil
+	}
+	for _, existing := range s.draftRenders {
+		if existing.draftID == draftID && existing.sessionID == sessionID &&
+			existing.auth.gen == auth.gen && existing.auth.attachmentID == auth.attachmentID &&
+			existing.epoch == s.fsEpoch {
+			if existing.channelID != channelID || existing.revision != revision || existing.pagePath != pagePath {
+				return nil
+			}
+			s.pendingDraftOpens = append(s.pendingDraftOpens[:matchIdx], s.pendingDraftOpens[matchIdx+1:]...)
+			return existing
+		}
+	}
+	ref := &draftRenderRef{
+		draftID:   draftID,
+		sessionID: sessionID,
+		channelID: channelID,
+		pagePath:  pagePath,
+		revision:  revision,
+		auth:      auth,
+		epoch:     matched.epoch,
+	}
+	s.draftRenders = append(s.draftRenders, ref)
+	s.pendingDraftOpens = append(s.pendingDraftOpens[:matchIdx], s.pendingDraftOpens[matchIdx+1:]...)
+	return ref
+}
+
+func (s *ReaderService) recoverPendingDraftRender(draftID, sessionID string, auth authority) (*draftRenderRef, *wireError) {
+	s.mu.Lock()
+	var candidates []pendingDraftOpen
+	for _, pending := range s.pendingDraftOpens {
+		if pending.draftID == draftID && pending.auth.gen == auth.gen &&
+			pending.auth.attachmentID == auth.attachmentID && pending.auth.endpoint == auth.endpoint &&
+			pending.epoch == s.fsEpoch {
+			candidates = append(candidates, pending)
+		}
+	}
+	s.mu.Unlock()
+	var transientErr *wireError
+	for _, pending := range candidates {
+		candidate := pending
+		res := s.request("GET", "/api/v1/operations/"+url.PathEscape(candidate.key), nil, nil, nil, auth)
+		if res.werr != nil {
+			if res.status == http.StatusNotFound {
+				continue
+			}
+			if transientErr == nil {
+				transientErr = res.werr
+			}
+			continue
+		}
+		if res.status != http.StatusOK {
+			if res.status != http.StatusNotFound && transientErr == nil {
+				transientErr = uncertain(res.status)
+			}
+			continue
+		}
+		if ref := s.bindRecoveredDraftFromOperation(candidate.key, sessionID, &candidate, res.value, auth); ref != nil {
+			return ref, nil
+		}
+	}
+	if transientErr != nil {
+		return nil, transientErr
+	}
+	return nil, nil
 }
 
 func (ref *draftRenderRef) receipt(method, target string, status int) map[string]any {

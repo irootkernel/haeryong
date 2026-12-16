@@ -4,7 +4,7 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 296 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 297 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -183,7 +183,7 @@ This inventory covers 296 other files: all Markdown documents and Python documen
 | `tasks/EPIC-016/TASK-016-11.md` | 4804 | `ba4adc6a62d4d7deea333cc9316f46094d44a648cebd9488c9fd6fe17eb18072` |
 | `tasks/EPIC-016/TASK-016-12.md` | 5053 | `c6045039282cfda4f83a19e75a0b1bdb391426a26e1f933d2a3127ed2e1f0d6e` |
 | `tasks/EPIC-017/TASK-017-01.md` | 12280 | `9b886ead1c2f0f1beeffbd90e056582f04a07212483b3dd5c3c0533caa12d90e` |
-| `tasks/EPIC-017/TASK-017-02.md` | 11294 | `039feb05b4adfe4a4dd6c744a25c7a89e4ae41d884b0643ef336e3bd5ec6988c` |
+| `tasks/EPIC-017/TASK-017-02.md` | 11291 | `48c61fc69188c4c0f56de77af83f2783ca5e54bf93e18f24243622feedc3d296` |
 | `tasks/EPIC-017/TASK-017-03.md` | 8595 | `8ef27a4ce3616fad8e7fe1e9721e68b607d142af30b597ef49ae04348108e299` |
 | `tasks/EPIC-017/TASK-017-04.md` | 6856 | `8d9c183b36a82ba979eab08e07eff533d887d444a8c943a3b8e34ed3c5aa94f6` |
 | `tasks/EPIC-017/TASK-017-05.md` | 10026 | `5d10c7113b63c65db14cc22d31e209edfe557ca7dba8a7fb72910123ce1c509d` |
@@ -278,6 +278,7 @@ This inventory covers 296 other files: all Markdown documents and Python documen
 | `testing/scheduled-configuration.md` | 90403 | `ac2323a684b40cce22d8db36aa3ce64fdaeb02849121d1635d81ac070c7bc61d` |
 | `testing/search-relevance-worksheet.md` | 18555 | `b5af52b411872a68bfd12ba345f243b3c1ff9031c355c6d72980289ec1bc1c45` |
 | `testing/single-port-contracts.md` | 9218 | `928d2e6ec329d42233f3b4788aea810a6abd9557630a157e94898777426433b5` |
+| `testing/single-port-renderer.md` | 12046 | `0716a45ab6fbfcb2ce5c7e225759f29815b2a02127446f7bc5eeaecfb2a094b0` |
 | `testing/source-observation.md` | 18351 | `e84ef215e15b9f1dd9144a494d2683479e1428b2e65095f59f2be13cd9205627` |
 | `testing/stack-spike.md` | 13832 | `a85449001f2bbc45d384be3527b41d0cac1072597dae44aba48183c1e037b51b` |
 | `testing/stage-a-gate.md` | 32891 | `914695b05917140e12099195d7d4b088c34101cb4723ca2cbcb184e9d4781d35` |

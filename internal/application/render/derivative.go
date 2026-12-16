@@ -59,6 +59,13 @@ func escapeAttr(value string) string {
 // marker omitted. Real I/O failures propagate; only malformed input falls
 // back.
 func LoaderPage(source io.ReadSeeker, size int64, digest, version, document, page string) (Derivative, error) {
+	return LoaderPageWithSession(source, size, digest, version, document, page, "")
+}
+
+// LoaderPageWithSession builds the delivered HTML derivative bound to a
+// specific non-secret render session_id so the injected loader can prove
+// independent session binding starting from its initial viewer.loaded message.
+func LoaderPageWithSession(source io.ReadSeeker, size int64, digest, version, document, page, sessionID string) (Derivative, error) {
 	if _, err := source.Seek(0, io.SeekStart); err != nil {
 		return Derivative{}, err
 	}
@@ -97,8 +104,13 @@ func LoaderPage(source io.ReadSeeker, size int64, digest, version, document, pag
 	if err != nil {
 		return Derivative{}, err
 	}
+	sessionAttr := ""
+	if sessionID != "" {
+		sessionAttr = `" data-haeryong-session="` + escapeAttr(sessionID)
+	}
 	tag := []byte(`<script src="/__haeryong/loader.js?` + LoaderQuery + `" data-haeryong-version="` + escapeAttr(version) +
 		`" data-haeryong-document="` + escapeAttr(document) + `" data-haeryong-page="` + escapeAttr(pageIdentity(page)) +
+		sessionAttr +
 		`" data-haeryong-content="` + escapeAttr(digest) + `" data-haeryong-renderer="` + RendererVersion + `"></script>`)
 	if enc.family == familyUTF16 {
 		encoded := make([]byte, 0, 2*len(tag))

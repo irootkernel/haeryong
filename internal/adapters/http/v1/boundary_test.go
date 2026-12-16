@@ -167,8 +167,8 @@ var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label
 		return failure
 	}
 
-	// Local ingress keeps the wired renderer advertisement (availability only,
-	// still no construction) with no unavailable reason.
+	// Local ingress advertises single-port opaque-sandbox delivery without
+	// constructing the lazy renderer on read-only capability/bootstrap probes.
 	w := request(handler, "GET", "/api/v1/capabilities", "127.0.0.1:9270", "", nil)
 	Expect(w.Code).To(Equal(200))
 	localCaps := decoded[capsShape](t, w.Body.Bytes())
@@ -176,13 +176,14 @@ var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label
 	Expect(localCaps.Reason).To(BeNil(), "local ingress carried an unavailable reason")
 	bootstrap := decoded[query.Bootstrap](t, request(handler, "GET", "/api/v1/versions/"+version.ID+"/render-bootstrap", "127.0.0.1:9270", "", nil).Body.Bytes())
 	Expect(bootstrap.RendererAvailable).To(BeTrue())
+	Expect(bootstrap.Delivery).To(Equal("single_port_opaque_sandbox"))
+	Expect(bootstrap.RenderSessionsURL).To(Equal("/api/v1/versions/" + version.ID + "/render-sessions"))
 	Expect(bootstrap.RendererUnavailableReason).To(BeEmpty())
 
-	// Remote Host without Origin and local Host carrying the external Origin
-	// are both remote ingress: flags stay off with the honest reason,
-	// bootstrap keeps the attachment fallback and no session URL, and
-	// open/renew deny 503 FEATURE_NOT_READY retryable false with the exact
-	// reason BEFORE any lazy construction, operation reservation or listener.
+	// Single-port opaque-sandbox delivery also advertises availability on
+	// remote ingress (both remote Host without Origin and local Host carrying
+	// the external Origin) with no renderer_remote_ingress 503 refusal, while
+	// still keeping read-only capability/bootstrap probes lazy (zero calls).
 	for name, ingress := range map[string][2]string{
 		"remote-host-no-origin":      {"haeryong.private:9443", ""},
 		"local-host-external-origin": {"127.0.0.1:9270", external},
@@ -190,31 +191,15 @@ var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label
 		w := request(handler, "GET", "/api/v1/capabilities", ingress[0], ingress[1], nil)
 		Expect(w.Code).To(Equal(200))
 		remoteCaps := decoded[capsShape](t, w.Body.Bytes())
-		Expect(remoteCaps.Features["renderer"]).To(BeFalse(), name+": remote ingress advertised the renderer")
-		Expect(remoteCaps.Reason).NotTo(BeNil(), name+": reason missing")
-		Expect(*remoteCaps.Reason).To(Equal(render.ReasonRemoteIngress))
+		Expect(remoteCaps.Features["renderer"]).To(BeTrue(), name+": remote ingress did not advertise single-port renderer")
+		Expect(remoteCaps.Reason).To(BeNil(), name+": unexpected unavailable reason")
 		remoteBootstrap := decoded[query.Bootstrap](t, request(handler, "GET", "/api/v1/versions/"+version.ID+"/render-bootstrap", ingress[0], ingress[1], nil).Body.Bytes())
-		Expect(remoteBootstrap.RendererAvailable).To(BeFalse(), name+": remote bootstrap available")
-		Expect(remoteBootstrap.Delivery).To(Equal("authenticated_attachment"))
-		Expect(remoteBootstrap.RenderSessionsURL).To(BeEmpty())
-		Expect(remoteBootstrap.RendererUnavailableReason).To(Equal(render.ReasonRemoteIngress))
-		open := request(handler, "POST", "/api/v1/versions/"+version.ID+"/render-sessions", ingress[0], ingress[1], map[string]string{"Idempotency-Key": id(t)})
-		Expect(open.Code).To(Equal(503), name+": remote open status")
-		openFailure := failureOf(open)
-		Expect(openFailure.Error.Code).To(Equal("FEATURE_NOT_READY"), name+": remote open code")
-		Expect(openFailure.Error.Retryable).To(BeFalse(), name+": remote open retryable")
-		Expect(openFailure.Error.Details.Reason).To(Equal(render.ReasonRemoteIngress), name+": remote open reason")
-		Expect(open.Header().Get("Retry-After")).To(BeEmpty(), name+": remote open suggested retry")
-		renew := request(handler, "POST", "/api/v1/versions/"+version.ID+"/render-sessions/"+id(t)+"/renew", ingress[0], ingress[1], nil)
-		Expect(renew.Code).To(Equal(503), name+": remote renew status")
-		renewFailure := failureOf(renew)
-		Expect(renewFailure.Error.Code).To(Equal("FEATURE_NOT_READY"), name+": remote renew code")
-		Expect(renewFailure.Error.Retryable).To(BeFalse(), name+": remote renew retryable")
-		// No remote surface in this matrix constructs the renderer. Close is
-		// exercised separately against a real service in the renderer
-		// persistence specs, including the known-owned remote close.
+		Expect(remoteBootstrap.RendererAvailable).To(BeTrue(), name+": remote bootstrap unavailable")
+		Expect(remoteBootstrap.Delivery).To(Equal("single_port_opaque_sandbox"))
+		Expect(remoteBootstrap.RenderSessionsURL).To(Equal("/api/v1/versions/" + version.ID + "/render-sessions"))
+		Expect(remoteBootstrap.RendererUnavailableReason).To(BeEmpty())
 	}
-	Expect(calls).To(BeZero(), "classification or a remote open/renew denial constructed the renderer")
+	Expect(calls).To(BeZero(), "read-only capability or bootstrap probes constructed the renderer")
 
 	// Defense-in-depth tie rule: when wiring presents equal local/external
 	// hosts (refused by production construction), the local endpoint wins.
@@ -232,6 +217,15 @@ var _ = It("TestRendererIngressClassificationHonestAvailabilityAndDenial", Label
 	plainCaps := decoded[capsShape](t, w.Body.Bytes())
 	Expect(plainCaps.Features["renderer"]).To(BeTrue(), "nil wiring lost the renderer advertisement")
 	Expect(plainCaps.Reason).To(BeNil())
+	Expect(calls).To(BeZero(), "tie or nil wiring constructed the renderer")
+
+	// Remote Open is not refused by renderer_remote_ingress; it reaches the
+	// lazy renderer provider (which returns our injected construction error).
+	open := request(handler, "POST", "/api/v1/versions/"+version.ID+"/render-sessions", "haeryong.private:9443", "", map[string]string{"Idempotency-Key": id(t)})
+	Expect(open.Code).To(Equal(503))
+	openFailure := failureOf(open)
+	Expect(openFailure.Error.Details.Reason).NotTo(Equal(render.ReasonRemoteIngress))
+	Expect(calls).To(Equal(1))
 })
 
 var _ = It("TestActualHTTPExactUnicodeLinksAndRangeValidators", Label("integration"), func() {

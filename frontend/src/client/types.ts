@@ -619,13 +619,19 @@ export interface RenderBootstrapView {
   renderer_unavailable_reason?: string;
 }
 
-/** Actual open wire shape (render.Service.Open): one-use handoff offer. */
+/** Single-port response-enforced opaque-sandbox delivery session (ADR-006 / TASK-017-02). */
 export interface RenderSessionView {
   version_id: string;
-  render_origin: string;
   session_id: string;
-  handoff: { url: string; secret: string; expires_at: string };
-  lease_expires_at: string;
+  delivery: "single_port_opaque_sandbox";
+  state?: string;
+  content_base_url?: string;
+  entry_url?: string;
+  expires_at: string;
+  renew_url?: string;
+  close_url?: string;
+  /** Optional local Haeryong origin used by local Gul for cross-origin framing. */
+  render_origin?: string;
 }
 
 export type PersonalKind = "reader-preference" | "reading-position" | "page-position";

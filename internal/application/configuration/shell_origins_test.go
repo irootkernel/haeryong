@@ -105,3 +105,37 @@ var _ = It("retains explicit default local port when normalizing shell registrat
 	Expect(strings.Contains(string(Canonical(cfg)), "127.0.0.1:80")).To(BeTrue())
 	Expect(ShellOrigins(cfg)[0].Origin).To(Equal("http://127.0.0.1"))
 })
+
+var _ = It("F-01 fails closed on unreadable or conflicting ledger when effective --port overrides default listener", Label("unit"), func() {
+	ledgerError := errors.New("renderer ledger unreadable")
+	old := decodeDefault() // saved network.listener.port == 9270
+
+	// Even with saved listener at 9270, a CLI --port override requires ledger verification.
+	core := &Service{
+		RuntimeEndpoint:  "http://127.0.0.1:9281",
+		ListenerOverride: true,
+		OriginRecords: func() ([]origins.Record, error) {
+			return nil, ledgerError
+		},
+	}
+	Expect(core.ValidateRuntimeOrigins(old)).To(MatchError(ledgerError))
+
+	// Even without ListenerOverride flag, a non-9270 RuntimeEndpoint fails closed when ledger is unreadable.
+	coreNoFlag := &Service{
+		RuntimeEndpoint: "http://127.0.0.1:9281",
+		OriginRecords: func() ([]origins.Record, error) {
+			return nil, ledgerError
+		},
+	}
+	Expect(coreNoFlag.ValidateRuntimeOrigins(old)).To(MatchError(ledgerError))
+
+	// And when the ledger records 9281 as a past renderer port, --port 9281 is rejected.
+	coreConflict := &Service{
+		RuntimeEndpoint:  "http://127.0.0.1:9281",
+		ListenerOverride: true,
+		OriginRecords: func() ([]origins.Record, error) {
+			return []origins.Record{{Port: 9281, State: origins.StateTombstoned}}, nil
+		},
+	}
+	Expect(coreConflict.ValidateRuntimeOrigins(old)).To(MatchError(ContainSubstring("/network")))
+})

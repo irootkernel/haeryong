@@ -579,3 +579,386 @@ func TestDraftPreviewMissingValidatorDoesNotInventProof(t *testing.T) {
 	}
 	s.CloseOwned()
 }
+
+func TestDraftPreviewLostOpenReplyRecoversCloseViaOperationLookup(t *testing.T) {
+	deleteCount := 0
+	s, daemon, _ := newReaderFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/api/v1/operations/"+previewKey:
+			dataReply(w, 200, map[string]any{
+				"operation_id":    previewKey,
+				"state":           "completed",
+				"original_status": 201,
+				"result_metadata": map[string]any{
+					"draft_id":   previewDraft,
+					"version_id": previewChannel,
+					"revision":   7,
+					"page_path":  previewPage,
+					"etag":       previewETag(),
+					"session_id": previewSession,
+				},
+			})
+			return true
+		case r.Method == "DELETE" && r.URL.Path == previewRoute()+"/"+previewSession:
+			deleteCount++
+			w.WriteHeader(204)
+			return true
+		}
+		return false
+	})
+	rows := observePreview(s)
+	origTransport := s.client.Transport
+	// Simulate daemon committing Open while reply is lost in transit.
+	s.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "POST" && r.URL.Path == previewRoute() {
+			return nil, errors.New("lost daemon reply after commit")
+		}
+		return origTransport.RoundTrip(r)
+	})
+	if e := invokeFail(t, s, "draftRenderSessionCreate", previewCreate()); e.Code != "NETWORK_ERROR" {
+		t.Fatal("expected NETWORK_ERROR on lost Open reply", e)
+	}
+	s.client.Transport = origTransport
+	// Case A: Frontend queries operation status, then closes the discovered session.
+	invokeOK(t, s, "operation", string(jsonBody(map[string]any{"operation_id": previewKey})))
+	invokeOK(t, s, "draftRenderSessionClose", previewSessionPayload())
+	if deleteCount != 1 {
+		t.Fatalf("expected 1 forwarded DELETE after operation recovery, got %d", deleteCount)
+	}
+	assertPreviewTuple(t, rows.event("draftRenderSessionClose")[0], 204, "DELETE")
+
+	// Case B: Direct close after a second lost reply without explicit prior operation call.
+	s.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Method == "POST" && r.URL.Path == previewRoute() {
+			return nil, errors.New("lost second reply after commit")
+		}
+		return origTransport.RoundTrip(r)
+	})
+	if e := invokeFail(t, s, "draftRenderSessionCreate", previewCreate()); e.Code != "NETWORK_ERROR" {
+		t.Fatal("expected NETWORK_ERROR on second lost Open reply", e)
+	}
+	s.client.Transport = origTransport
+	invokeOK(t, s, "draftRenderSessionClose", previewSessionPayload())
+	if deleteCount != 2 {
+		t.Fatalf("expected 2 forwarded DELETEs after direct close recovery, got %d", deleteCount)
+	}
+
+	// Unowned foreign session ID still fails 404 without forwarding DELETE.
+	before := len(daemon.seen())
+	if e := invokeFail(t, s, "draftRenderSessionClose", string(jsonBody(map[string]any{
+		"draft_id":   previewDraft,
+		"session_id": "99999999-9999-4999-8999-999999999999",
+	}))); e.Status != 404 {
+		t.Fatal("unowned session after recovery should fail 404", e)
+	}
+	if len(daemon.seen()) != before {
+		t.Fatal("unowned session close should not hit daemon")
+	}
+}
+
+func TestDraftPreviewOperationRecoveryValidationAndTransientErrors(t *testing.T) {
+	baseMeta := func() map[string]any {
+		return map[string]any{
+			"draft_id":   previewDraft,
+			"version_id": previewChannel,
+			"revision":   7,
+			"page_path":  previewPage,
+			"etag":       previewETag(),
+			"session_id": previewSession,
+		}
+	}
+	invalidCases := []struct {
+		name string
+		body map[string]any
+	}{
+		{
+			name: "mismatched_operation_id",
+			body: map[string]any{"operation_id": "99999999-9999-4999-8999-999999999999", "state": "completed", "original_status": 201, "result_metadata": baseMeta()},
+		},
+		{
+			name: "non_completed_state",
+			body: map[string]any{"operation_id": previewKey, "state": "accepted", "original_status": 201, "result_metadata": baseMeta()},
+		},
+		{
+			name: "failed_state",
+			body: map[string]any{"operation_id": previewKey, "state": "failed", "original_status": 500, "result_metadata": baseMeta()},
+		},
+		{
+			name: "non_2xx_original_status",
+			body: map[string]any{"operation_id": previewKey, "state": "completed", "original_status": 403, "result_metadata": baseMeta()},
+		},
+		{
+			name: "missing_original_status",
+			body: map[string]any{"operation_id": previewKey, "state": "completed", "result_metadata": baseMeta()},
+		},
+		{
+			name: "mismatched_draft_id",
+			body: map[string]any{
+				"operation_id": previewKey, "state": "completed", "original_status": 201,
+				"result_metadata": map[string]any{"draft_id": "99999999-0000-4000-8000-000000000009", "version_id": previewChannel, "revision": 7, "page_path": previewPage, "session_id": previewSession},
+			},
+		},
+		{
+			name: "missing_draft_id",
+			body: map[string]any{
+				"operation_id": previewKey, "state": "completed", "original_status": 201,
+				"result_metadata": map[string]any{"version_id": previewChannel, "revision": 7, "page_path": previewPage, "session_id": previewSession},
+			},
+		},
+		{
+			name: "mismatched_page_path",
+			body: map[string]any{
+				"operation_id": previewKey, "state": "completed", "original_status": 201,
+				"result_metadata": map[string]any{"draft_id": previewDraft, "version_id": previewChannel, "revision": 7, "page_path": "pages/other.html", "session_id": previewSession},
+			},
+		},
+		{
+			name: "missing_page_path",
+			body: map[string]any{
+				"operation_id": previewKey, "state": "completed", "original_status": 201,
+				"result_metadata": map[string]any{"draft_id": previewDraft, "version_id": previewChannel, "revision": 7, "etag": previewETag(), "session_id": previewSession},
+			},
+		},
+		{
+			name: "missing_etag",
+			body: map[string]any{
+				"operation_id": previewKey, "state": "completed", "original_status": 201,
+				"result_metadata": map[string]any{"draft_id": previewDraft, "version_id": previewChannel, "revision": 7, "page_path": previewPage, "session_id": previewSession},
+			},
+		},
+		{
+			name: "mismatched_etag",
+			body: map[string]any{
+				"operation_id": previewKey, "state": "completed", "original_status": 201,
+				"result_metadata": map[string]any{"draft_id": previewDraft, "version_id": previewChannel, "revision": 7, "page_path": previewPage, "etag": "\"draft-" + strings.Repeat("b", 64) + "\"", "session_id": previewSession},
+			},
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			deleteCalls := 0
+			s, _, _ := newReaderFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+				switch {
+				case r.Method == "GET" && r.URL.Path == "/api/v1/operations/"+previewKey:
+					dataReply(w, 200, tc.body)
+					return true
+				case r.Method == "DELETE" && r.URL.Path == previewRoute()+"/"+previewSession:
+					deleteCalls++
+					w.WriteHeader(204)
+					return true
+				}
+				return false
+			})
+			orig := s.client.Transport
+			s.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
+				if r.Method == "POST" && r.URL.Path == previewRoute() {
+					return nil, errors.New("lost open reply")
+				}
+				return orig.RoundTrip(r)
+			})
+			if e := invokeFail(t, s, "draftRenderSessionCreate", previewCreate()); e.Code != "NETWORK_ERROR" {
+				t.Fatal(e)
+			}
+			s.client.Transport = orig
+			invokeOK(t, s, "operation", string(jsonBody(map[string]any{"operation_id": previewKey})))
+			if e := invokeFail(t, s, "draftRenderSessionClose", previewSessionPayload()); e.Status != 404 {
+				t.Fatalf("%s: expected 404 for unvalidated operation receipt, got %+v", tc.name, e)
+			}
+			if deleteCalls != 0 {
+				t.Fatalf("%s: invalid operation receipt must not authorize DELETE", tc.name)
+			}
+		})
+	}
+
+	t.Run("transient_503_and_transport_errors_not_masked_as_404", func(t *testing.T) {
+		var mode atomic.Int32 // 0 = 503, 1 = transport error, 2 = 200 completed
+		deleteCalls := 0
+		s, _, _ := newReaderFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/api/v1/operations/"+previewKey:
+				if mode.Load() == 0 {
+					w.WriteHeader(503)
+					_, _ = w.Write([]byte(`{"error":{"code":"UNAVAILABLE","retryable":true}}`))
+					return true
+				}
+				dataReply(w, 200, map[string]any{
+					"operation_id":    previewKey,
+					"state":           "completed",
+					"original_status": 201,
+					"result_metadata": baseMeta(),
+				})
+				return true
+			case r.Method == "DELETE" && r.URL.Path == previewRoute()+"/"+previewSession:
+				deleteCalls++
+				w.WriteHeader(204)
+				return true
+			}
+			return false
+		})
+		orig := s.client.Transport
+		baseTransport := orig
+		if baseTransport == nil {
+			baseTransport = http.DefaultTransport
+		}
+		s.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "POST" && r.URL.Path == previewRoute() {
+				return nil, errors.New("lost open reply")
+			}
+			if r.Method == "GET" && r.URL.Path == "/api/v1/operations/"+previewKey && mode.Load() == 1 {
+				return nil, errors.New("transient operation lookup network drop")
+			}
+			return baseTransport.RoundTrip(r)
+		})
+		if e := invokeFail(t, s, "draftRenderSessionCreate", previewCreate()); e.Code != "NETWORK_ERROR" {
+			t.Fatal(e)
+		}
+		// 503 during recovery lookup MUST propagate 503 (never 404).
+		if e := invokeFail(t, s, "draftRenderSessionClose", previewSessionPayload()); e.Status != 503 {
+			t.Fatalf("expected 503 preserved on transient lookup failure, got %+v", e)
+		}
+		// Transport drop during recovery lookup MUST propagate NETWORK_ERROR (never 404).
+		mode.Store(1)
+		if e := invokeFail(t, s, "draftRenderSessionClose", previewSessionPayload()); e.Code != "NETWORK_ERROR" || e.Status == 404 {
+			t.Fatalf("expected NETWORK_ERROR preserved on transport lookup failure, got %+v", e)
+		}
+		// Once operation lookup recovers, Close succeeds and forwards DELETE.
+		mode.Store(2)
+		invokeOK(t, s, "draftRenderSessionClose", previewSessionPayload())
+		if deleteCalls != 1 {
+			t.Fatalf("expected 1 DELETE after recovery, got %d", deleteCalls)
+		}
+	})
+
+	t.Run("mismatched_session_id_and_candidate_mismatch_do_not_mutate_pending_or_renders", func(t *testing.T) {
+		deleteCalls := 0
+		s, _, _ := newReaderFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/api/v1/operations/"+previewKey:
+				dataReply(w, 200, map[string]any{
+					"operation_id":    previewKey,
+					"state":           "completed",
+					"original_status": 201,
+					"result_metadata": baseMeta(),
+				})
+				return true
+			case r.Method == "DELETE" && r.URL.Path == previewRoute()+"/"+previewSession:
+				deleteCalls++
+				w.WriteHeader(204)
+				return true
+			}
+			return false
+		})
+		orig := s.client.Transport
+		baseTransport := orig
+		if baseTransport == nil {
+			baseTransport = http.DefaultTransport
+		}
+		s.client.Transport = previewTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method == "POST" && r.URL.Path == previewRoute() {
+				return nil, errors.New("lost open reply")
+			}
+			return baseTransport.RoundTrip(r)
+		})
+		if e := invokeFail(t, s, "draftRenderSessionCreate", previewCreate()); e.Code != "NETWORK_ERROR" {
+			t.Fatal(e)
+		}
+		s.client.Transport = orig
+
+		// Calling Close with a foreign session_id must fail 404 WITHOUT mutating pendingDraftOpens or registering previewSession.
+		if e := invokeFail(t, s, "draftRenderSessionClose", string(jsonBody(map[string]any{
+			"draft_id":   previewDraft,
+			"session_id": "99999999-9999-4999-8999-999999999999",
+		}))); e.Status != 404 {
+			t.Fatalf("expected 404 for foreign session_id, got %+v", e)
+		}
+		s.mu.Lock()
+		pendingAfterForeign := len(s.pendingDraftOpens)
+		rendersAfterForeign := len(s.draftRenders)
+		s.mu.Unlock()
+		if pendingAfterForeign != 1 || rendersAfterForeign != 0 {
+			t.Fatalf("foreign session_id mutated recovery state: pending=%d renders=%d", pendingAfterForeign, rendersAfterForeign)
+		}
+
+		// Calling Close with the matching session_id now recovers cleanly and forwards DELETE.
+		invokeOK(t, s, "draftRenderSessionClose", previewSessionPayload())
+		if deleteCalls != 1 {
+			t.Fatalf("expected 1 DELETE after matching session close, got %d", deleteCalls)
+		}
+
+		// Existing tracked render with different candidate tuple (revision/channel) must NOT be reused or clear pendingDraftOpens.
+		s.mu.Lock()
+		auth := authority{gen: s.generation, attachmentID: s.attachmentID, endpoint: s.base}
+		s.draftRenders = append(s.draftRenders, &draftRenderRef{
+			draftID: previewDraft, sessionID: previewSession, channelID: "different-channel",
+			pagePath: previewPage, revision: 99, auth: auth, epoch: s.fsEpoch,
+		})
+		s.pendingDraftOpens = append(s.pendingDraftOpens, pendingDraftOpen{
+			draftID: previewDraft, pagePath: previewPage, etag: previewETag(), key: previewKey, auth: auth, epoch: s.fsEpoch,
+		})
+		s.mu.Unlock()
+		invokeOK(t, s, "operation", string(jsonBody(map[string]any{"operation_id": previewKey})))
+		s.mu.Lock()
+		pendingAfterConflict := len(s.pendingDraftOpens)
+		s.mu.Unlock()
+		if pendingAfterConflict != 1 {
+			t.Fatalf("mismatched existing candidate mutated pendingDraftOpens: %d", pendingAfterConflict)
+		}
+	})
+
+	t.Run("same_key_distinct_candidates_exact_match_and_clear", func(t *testing.T) {
+		otherETag := "\"draft-" + strings.Repeat("b", 64) + "\""
+		deleteCalls := 0
+		s, _, _ := newReaderFixture(t, func(w http.ResponseWriter, r *http.Request) bool {
+			switch {
+			case r.Method == "GET" && r.URL.Path == "/api/v1/operations/"+previewKey:
+				dataReply(w, 200, map[string]any{
+					"operation_id":    previewKey,
+					"state":           "completed",
+					"original_status": 201,
+					"result_metadata": baseMeta(),
+				})
+				return true
+			case r.Method == "DELETE" && r.URL.Path == previewRoute()+"/"+previewSession:
+				deleteCalls++
+				w.WriteHeader(204)
+				return true
+			}
+			return false
+		})
+		s.mu.Lock()
+		auth := authority{gen: s.generation, attachmentID: s.attachmentID, endpoint: s.base}
+		candOther := pendingDraftOpen{
+			draftID: previewDraft, pagePath: previewPage, etag: otherETag, key: previewKey, auth: auth, epoch: s.fsEpoch,
+		}
+		candMatch := pendingDraftOpen{
+			draftID: previewDraft, pagePath: previewPage, etag: previewETag(), key: previewKey, auth: auth, epoch: s.fsEpoch,
+		}
+		candSiblingPage := pendingDraftOpen{
+			draftID: previewDraft, pagePath: "pages/sibling.html", etag: previewETag(), key: previewKey, auth: auth, epoch: s.fsEpoch,
+		}
+		s.pendingDraftOpens = []pendingDraftOpen{candOther, candMatch, candSiblingPage}
+		s.mu.Unlock()
+
+		// Clearing candSiblingPage must NOT clear candOther or candMatch even though they share draftID and key.
+		s.clearPendingDraftOpen(candSiblingPage)
+		s.mu.Lock()
+		if len(s.pendingDraftOpens) != 2 {
+			s.mu.Unlock()
+			t.Fatalf("clearPendingDraftOpen cleared unrelated same-key candidate: %+v", s.pendingDraftOpens)
+		}
+		s.mu.Unlock()
+
+		// Recovering previewSession must bind ONLY candMatch (matching previewETag) and leave candOther intact.
+		invokeOK(t, s, "draftRenderSessionClose", previewSessionPayload())
+		if deleteCalls != 1 {
+			t.Fatalf("expected 1 DELETE for matching candidate, got %d", deleteCalls)
+		}
+		s.mu.Lock()
+		remaining := append([]pendingDraftOpen(nil), s.pendingDraftOpens...)
+		s.mu.Unlock()
+		if len(remaining) != 1 || !samePendingDraftOpen(remaining[0], candOther) {
+			t.Fatalf("expected only non-matching candidate candOther to remain, got %+v", remaining)
+		}
+	})
+}

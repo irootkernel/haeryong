@@ -1,6 +1,8 @@
-"""Offline second-origin fixture shell for TASK-014-03. Uses a disposable
-Haeryong profile, loopback Chrome and a local HTTPS relay. The shell and relay
-are test fixtures and carry no Gul implementation or deployment evidence.
+"""Offline second-origin fixture shell for single-port opaque-sandbox renderer
+delivery (TASK-017-02). Uses a disposable Haeryong profile, loopback Chrome and
+a local HTTPS relay proxying /r/* and /__haeryong/loader.js to Haeryong's single
+port. The shell and relay are test fixtures and carry no Gul implementation or
+deployment evidence.
 """
 import argparse
 from contextlib import ExitStack
@@ -22,7 +24,7 @@ REPO = Path(__file__).resolve().parents[5]
 sys.path.insert(0, str(REPO))
 from tests.e2e.harness import Product, operation, port
 from tests.e2e.test_cockpit import (
-    assert_refusal, call, configure, render_headers, set_network, shell_entry, socket_end,
+    assert_refusal, call, configure, render_headers, shell_entry, socket_end,
 )
 from tests.e2e.test_lifecycle import commit, transition
 from tests.e2e.test_purge import purge_plan, wait_metadata
@@ -34,10 +36,10 @@ FRAGMENT = "anchor=%ED%95%9C%23"
 SHELL_COOKIE = "fixture_shell=host-only-fixture"
 PAGE = """<!doctype html><meta charset=utf-8><h1 id=main>Authored first</h1>
 <a id=next href="NEXT">Second</a>
-<iframe id=nested src="/nested.html"></iframe>
-<script type=module src="/main.js"></script>"""
+<iframe id=nested src="./nested.html"></iframe>
+<script type=module src="./main.js"></script>"""
 SHELL = """<!doctype html><meta charset=utf-8><title>Offline fixture shell</title>
-<iframe id=delivery name=delivery></iframe>
+<iframe id=delivery name=delivery sandbox="allow-scripts allow-forms allow-popups"></iframe>
 <script>
 localStorage.setItem('fixture-shell-secret', 'shell-storage-fixture');
 window.ignoredActions = 0;
@@ -45,7 +47,7 @@ window.acceptedContext = [];
 window.invalidateDelivery = () => document.querySelector('#delivery')?.remove();
 window.addEventListener('message', event => {
   const frame = document.querySelector('#delivery');
-  if (event.source !== frame.contentWindow || event.origin !== window.expectedRenderer) return;
+  if (!frame || event.source !== frame.contentWindow || event.origin !== 'null') return;
   if (event.data?.type !== 'viewer.loaded' || typeof event.data.announcement_id !== 'string') {
     if (event.data?.type === 'management.delete') window.ignoredActions++;
     return;
@@ -88,9 +90,9 @@ class FixtureBrowser:
                      "--config", str(self.work / "playwright-cli.json"))
 
     def run(self, name, code, data=None):
-        handoff = data.get("handoff", data) if isinstance(data, dict) else {}
+        secret = data.get("secret") if isinstance(data, dict) else None
         return self.command(name, "run-code", code.replace("FIXTURE_INPUT", json.dumps(data)),
-                            result=True, secret=handoff.get("secret"))
+                            result=True, secret=secret)
 
     def close_session(self, name):
         self.command(name, "close")
@@ -98,7 +100,6 @@ class FixtureBrowser:
 
     def close(self):
         for name in sorted(self.sessions):
-            # Also clean up a partially opened browser after a failed startup.
             try:
                 self.close_session(name)
             except AssertionError:
@@ -134,22 +135,28 @@ class FixtureHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def relay_handler(upstream, seen_cookie_only):
-    class Relay(FixtureHandler):
-        def forward(self):
-            conn = http.client.HTTPConnection("127.0.0.1", upstream, timeout=15)
+def remote_shell_handler(upstream_port, seen_cookie_denied):
+    """Simulates a remote Gul host serving the shell HTML on / and proxying
+    /r/*, /rd/*, and /__haeryong/loader.js directly to Haeryong's single port.
+    """
+    class RemoteShell(FixtureHandler):
+        def do_GET(self):
+            path = urlsplit(self.path).path
+            if not (path.startswith(("/r/", "/rd/")) or path == "/__haeryong/loader.js"):
+                super().do_GET()
+                return
+            conn = http.client.HTTPConnection("127.0.0.1", upstream_port, timeout=15)
             fields = {k: v for k, v in self.headers.items() if k.lower() not in {"connection", "accept-encoding"}}
             cookies = self.headers.get("Cookie", "")
-            shell_cookie_only = self.command == "GET" and SHELL_COOKIE in cookies and "hyr_ext_" not in cookies
-            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            has_shell_cookie = SHELL_COOKIE in cookies
             try:
-                conn.request(self.command, self.path, body=body, headers=fields)
-                upstream_response = conn.getresponse()
-                answer = upstream_response.read()
-                if shell_cookie_only and upstream_response.status == 403:
-                    seen_cookie_only.set()
-                self.send_response(upstream_response.status)
-                for key, value in upstream_response.getheaders():
+                conn.request("GET", self.path, headers=fields)
+                upstream = conn.getresponse()
+                answer = upstream.read()
+                if has_shell_cookie and upstream.status == 403:
+                    seen_cookie_denied.set()
+                self.send_response(upstream.status)
+                for key, value in upstream.getheaders():
                     if key.lower() not in {"connection", "transfer-encoding", "content-length", "server", "date"}:
                         self.send_header(key, value)
                 self.send_header("Content-Length", str(len(answer)))
@@ -158,9 +165,7 @@ def relay_handler(upstream, seen_cookie_only):
             finally:
                 conn.close()
 
-        do_GET = do_POST = forward
-
-    return Relay
+    return RemoteShell
 
 
 def build_tls(work, env):
@@ -178,33 +183,26 @@ def open_delivery(product, target, shell, ref):
     headers = render_headers(shell, ref)
     status, response, _ = call(product, "POST", route, headers=headers | {"Idempotency-Key": operation()})
     assert status == 201, (status, response.get("error", {}).get("code"))
-    return response["data"]
+    data = response["data"]
+    assert data["delivery"] == "single_port_opaque_sandbox"
+    assert data["content_base_url"].startswith("/r/")
+    return data
 
 
-def handoff_data(delivery):
-    offer = delivery["handoff"]
-    return {"url": offer["url"] + "?page=%2Ffirst.html", "secret": offer["secret"],
-            "origin": delivery["render_origin"]}
-
-
-SUBMIT = """(data) => {
-  window.expectedRenderer = data.origin;
-  const form = document.createElement('form');
-  form.method = 'POST'; form.target = 'delivery'; form.action = data.url;
-  const input = document.createElement('input');
-  input.name = 'secret'; input.value = data.secret; input.type = 'hidden';
-  form.append(input); document.body.append(form); form.submit(); form.remove();
-}"""
-
-
-def handoff(browser, name, delivery, expected=200):
+def load_delivery(browser, name, delivery, base_origin=None, page_path="first.html", expected=200):
+    base = base_origin or delivery["render_origin"]
+    url = base + delivery["content_base_url"] + page_path
     outcome = browser.run(name, """async page => {
       const data = FIXTURE_INPUT;
-      const response = page.waitForResponse(r => r.url() === data.url && r.request().method() === 'POST');
-      await page.evaluate(""" + SUBMIT + """, data);
+      const response = page.waitForResponse(r => r.url() === data.url && r.request().method() === 'GET');
+      await page.locator('#delivery').evaluate((frame, url) => { frame.src = url; }, data.url);
       const result = await response;
-      return {status:result.status(), csp:await result.headerValue('content-security-policy')};
-    }""", handoff_data(delivery))
+      return {status: result.status(), csp: await result.headerValue('content-security-policy'),
+              nosniff: await result.headerValue('x-content-type-options'),
+              cache: await result.headerValue('cache-control'),
+              acao: await result.headerValue('access-control-allow-origin'),
+              acac: await result.headerValue('access-control-allow-credentials')};
+    }""", {"url": url, "secret": delivery["content_base_url"]})
     assert outcome["status"] == expected, outcome
     return outcome
 
@@ -214,46 +212,51 @@ def read_page(browser, name, management):
       const management = FIXTURE_INPUT;
       const frame = page.frameLocator('#delivery');
       await frame.locator('#main').waitFor();
-      await frame.frameLocator('#nested').locator('#inner').waitFor();
+      // N1 nested relative iframe hydration (fetch + <base href> + srcdoc).
+      await frame.frameLocator('#nested').locator('#inner').waitFor({timeout: 15000});
       const child = page.frames().find(f => f.url().endsWith('/first.html'));
       await child.waitForFunction(() => window.moduleReady === 'module' && window.workerReady === 'worker');
       await page.evaluate(() => { window.ignoredActions = 0; });
       const limits = await child.evaluate(async management => {
-        let dom = false, storage = false;
+        let dom = false, storage = false, shellCookie = false;
         try { dom = Boolean(parent.document.body); } catch {}
         try { storage = Boolean(parent.localStorage.getItem('fixture-shell-secret')); } catch {}
+        try { shellCookie = document.cookie.includes('fixture_shell'); } catch {}
         const managementRead = await fetch(management + '/api/v1/projects', {credentials:'include'})
           .then(response => response.ok).catch(() => false);
-        const rendererAPI = await fetch('/api/v1/projects').then(response => response.ok).catch(() => false);
+        const rendererAPI = await fetch(new URL('/api/v1/projects', location.href).href).then(response => response.ok).catch(() => false);
         parent.postMessage({type:'management.delete'}, '*');
-        return {dom,storage,managementRead,rendererAPI,
-                shellCookie:document.cookie.includes('fixture_shell'),
-                native:!!(window.runtime || window.wails || window.haeryongNative || window.fixtureSocket)};
+        return {
+          originNotNull: window.origin !== 'null',
+          dom, storage, managementRead, rendererAPI, shellCookie,
+          native: !!(window.runtime || window.wails || window.haeryongNative || window.fixtureSocket),
+        };
       }, management);
-      if (Object.values(limits).some(Boolean)) throw Error('frame boundary');
+      if (Object.values(limits).some(Boolean)) throw Error('frame boundary: ' + JSON.stringify(limits));
       await page.waitForFunction(() => window.ignoredActions === 1 && window.acceptedContext.length > 0);
       if (await page.evaluate(() => window.acceptedContext.some(type => type !== 'viewer.loaded')))
         throw Error('stray trusted message');
-      return {nested:true,module:true,worker:true,isolation:limits,forgedMessageIgnored:true};
+      return {nested:true, module:true, worker:true, opaqueOrigin:true, isolation:limits, forgedMessageIgnored:true};
     }""", management)
 
 
-def frame_fetch(browser, name, path):
+def frame_fetch(browser, name, rel_path):
     return browser.run(name, """async page => {
+      const path = FIXTURE_INPUT;
       const child = page.frames().find(f => f.url().endsWith('/first.html'));
-      return child.evaluate(async path => (await fetch(path,{cache:'no-store'})).status, FIXTURE_INPUT);
-    }""", path)
+      const inFrame = await child.evaluate(async rel => {
+        try { return { ok: true, status: (await fetch(rel, {cache:'no-store'})).status }; }
+        catch { return { ok: false, url: new URL(rel, location.href).href }; }
+      }, path);
+      if (inFrame.ok) return inFrame.status;
+      // Denied capability responses intentionally omit Access-Control-Allow-Origin: *;
+      // confirm the underlying HTTP status directly.
+      const resp = await page.request.get(inFrame.url, { headers: { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors' } });
+      return resp.status();
+    }""", rel_path)
 
 
-def external_cookie_names(browser, name, delivery):
-    return browser.run(name, """async page => {
-      const input = FIXTURE_INPUT;
-      const cookies = await page.context().cookies(input.origin);
-      return cookies.filter(cookie => cookie.name.startsWith(input.prefix)).map(cookie => cookie.name).sort();
-    }""", {"origin": delivery["render_origin"], "prefix": "hyr_ext_" + delivery["version_id"] + "_"})
-
-
-def top_level(browser, name, url, expected=None):
+def top_level(browser, name, url, expected=None, secret=None):
     return browser.run(name, """async page => {
       const input = FIXTURE_INPUT;
       const tab = await page.context().newPage();
@@ -265,7 +268,7 @@ def top_level(browser, name, url, expected=None):
         }
         return {status:nav.status(), media:await nav.headerValue('content-type'), text:await nav.text()};
       } finally { await tab.close(); }
-    }""", {"url": url, "expected": expected})
+    }""", {"url": url, "expected": expected, "secret": secret})
 
 
 def check_local(browser, proof, product, owner, target, shell_a, shell_b):
@@ -273,62 +276,47 @@ def check_local(browser, proof, product, owner, target, shell_a, shell_b):
     ref_b = "gul:offlineFixturePrincipalB"
     a = open_delivery(product, target, shell_a, ref_a)
     b = open_delivery(product, target, shell_b, ref_b)
-    assert a["render_origin"] == b["render_origin"]
-    for wrong in (shell_b["origin"], product.endpoint, a["render_origin"], "null", ""):
-        destination = urlsplit(a["handoff"]["url"])
-        conn = http.client.HTTPConnection(destination.hostname, destination.port, timeout=10)
-        fields = {"Content-Type": "application/x-www-form-urlencoded"}
-        if wrong:
-            fields["Origin"] = wrong
-        try:
-            conn.request("POST", destination.path, urlencode({"secret": a["handoff"]["secret"]}), fields)
-            response = conn.getresponse()
-            assert response.status == 403 and response.getheader("Set-Cookie") is None
-            response.read()
-        finally:
-            conn.close()
+    assert a["render_origin"] == product.endpoint and b["render_origin"] == product.endpoint
+    assert a["content_base_url"] != b["content_base_url"]
 
     browser.open("s1", shell_a["origin"])
-    assert handoff(browser, "s1", a)["csp"] == "frame-ancestors " + shell_a["origin"]
+    loaded_a = load_delivery(browser, "s1", a)
+    assert loaded_a["csp"] == "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' " + shell_a["origin"]
+    assert "allow-same-origin" not in loaded_a["csp"] and "9271" not in loaded_a["csp"]
+    assert loaded_a["nosniff"] == "nosniff" and loaded_a["cache"] == "no-store"
+    assert loaded_a["acao"] == "*" and loaded_a["acac"] is None
     proof["local_multi_page"] = read_page(browser, "s1", product.endpoint)
-    csp = browser.run("s1", """async page => {
-      const child = page.frames().find(f => f.url().endsWith('/first.html'));
-      return child.evaluate(async () => (await fetch('/first.html')).headers.get('Content-Security-Policy'));
-    }""")
-    assert csp == "frame-ancestors 'self' " + shell_a["origin"]
 
-    # Submit from A, but with B above it in the ancestor chain. The POST has
-    # the authorized Origin and succeeds on the wire; Chrome must block its
-    # response by inspecting the whole chain.
+    # Ancestor chain CSP block: shell_b embeds shell_a which embeds a delivery bound to shell_a.
     blocked = open_delivery(product, target, shell_a, "gul:offlineFixtureBlocked")
     browser.open("s2", shell_b["origin"])
     observed = browser.run("s2", """async page => {
       const input = FIXTURE_INPUT;
-      await page.locator('#delivery').evaluate((frame, origin) => frame.src = origin, input.parent);
+      await page.locator('#delivery').evaluate((frame, origin) => {
+        frame.removeAttribute('sandbox');
+        frame.src = origin;
+      }, input.parent);
       const inner = page.frameLocator('#delivery');
       await inner.locator('#delivery').waitFor();
-      const parent = page.frames().find(f => f.url().startsWith(input.parent));
-      const posted = page.waitForResponse(r => r.url() === input.handoff.url && r.request().method() === 'POST');
-      const blocked = page.waitForEvent('console', {predicate:m => m.text().includes('frame-ancestors')});
-      await parent.evaluate(""" + SUBMIT + """, input.handoff);
-      const result = await posted;
-      await blocked;
-      return {status:result.status(), csp:await result.headerValue('content-security-policy'),
-              authored:await inner.frameLocator('#delivery').locator('#main').count()};
-    }""", {"parent": shell_a["origin"], "handoff": handoff_data(blocked)})
-    assert observed == {"status": 200, "csp": "frame-ancestors " + shell_a["origin"], "authored": 0}
+      const response = page.waitForResponse(r => r.url() === input.url && r.request().method() === 'GET');
+      const violation = page.waitForEvent('console', {predicate: m => m.text().includes('frame-ancestors')});
+      await inner.locator('#delivery').evaluate((frame, url) => { frame.src = url; }, input.url);
+      const result = await response;
+      await violation;
+      return {status: result.status(), csp: await result.headerValue('content-security-policy'),
+              authored: await inner.frameLocator('#delivery').locator('#main').count()};
+    }""", {"parent": shell_a["origin"], "url": blocked["render_origin"] + blocked["content_base_url"] + "first.html",
+           "secret": blocked["content_base_url"]})
+    assert observed == {"status": 200,
+                        "csp": "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' " + shell_a["origin"],
+                        "authored": 0}
     browser.close_session("s2")
 
-    # B in the same cookie jar cannot redeem or replace A. B in a separate
-    # Chrome profile can redeem the same offer and render independently.
-    browser.run("s1", "async page => {await page.goto(FIXTURE_INPUT); return true;}", shell_b["origin"])
-    handoff(browser, "s1", b, 403)
+    # Separate profile loads b cleanly; s1 clicks relative #next link.
     browser.open("s3", shell_b["origin"])
-    handoff(browser, "s3", b)
+    load_delivery(browser, "s3", b)
     assert read_page(browser, "s3", product.endpoint)["nested"]
-    browser.run("s1", "async page => {await page.goto(FIXTURE_INPUT); return true;}", shell_a["origin"])
-    a = open_delivery(product, target, shell_a, ref_a)
-    handoff(browser, "s1", a)
+
     assert browser.run("s1", """async page => {
       const frame = page.frameLocator('#delivery');
       await frame.locator('#next').click();
@@ -336,110 +324,127 @@ def check_local(browser, proof, product, owner, target, shell_a, shell_b):
       return true;
     }""")
 
-    target_url = a["render_origin"] + "/" + quote(NESTED) + "?" + QUERY + "#" + FRAGMENT
+    target_url = a["render_origin"] + a["content_base_url"] + quote(NESTED) + "?" + QUERY + "#" + FRAGMENT
     route = shell_a["reader_route_template"].format(**target)
     expected = shell_a["origin"] + route + "?" + urlencode(
         {"page": NESTED, "page_query": QUERY, "page_fragment": FRAGMENT},
     )
-    assert top_level(browser, "s1", target_url, expected) == {"url": expected}
+    assert top_level(browser, "s1", target_url, expected, secret=a["content_base_url"]) == {"url": expected}
+
+    # Principal end revokes a immediately while leaving b alive.
     socket_end(product, ref_a)
-    denied = top_level(browser, "s1", target_url)
+    denied = top_level(browser, "s1", target_url, secret=a["content_base_url"])
     assert denied["status"] == 403 and denied["media"].startswith("text/plain")
     assert "Authored" not in denied["text"]
-    assert frame_fetch(browser, "s3", "/nested.html") == 200
+    assert frame_fetch(browser, "s3", "./nested.html") == 200
     renew_b = f"/api/v1/versions/{target['version_id']}/render-sessions/{b['session_id']}/renew"
     assert call(product, "POST", renew_b, headers=render_headers(shell_b, ref_b))[0] == 200
+
+    # New login recovers immediately on s1.
+    browser.run("s1", "async page => {await page.goto(FIXTURE_INPUT); return true;}", shell_a["origin"])
     recovered = open_delivery(product, target, shell_a, "gul:offlineFixtureNewLogin")
-    handoff(browser, "s1", recovered)
+    load_delivery(browser, "s1", recovered)
     assert read_page(browser, "s1", product.endpoint)["nested"]
-    proof["local_parent_lifecycle"] = {"redirect_url": expected, "csp_blocked": True, "wrong_handoff_denied": True,
-                                       "same_jar_refused": True, "separate_jar_survived": True,
+    proof["local_parent_lifecycle"] = {"redirect_url": expected, "csp_blocked": True,
+                                       "separate_profile_survived": True,
                                        "ended_redirect": denied["status"], "new_login_recovered": True}
 
+    # Shell route policy change revokes b (403) while keeping s1 alive (200).
     configure(product, owner, {"shell_origins": [shell_a, shell_entry(shell_b["origin"], route="/reader/{version_id}")]})
-    assert frame_fetch(browser, "s3", "/nested.html") == 401
-    assert frame_fetch(browser, "s1", "/nested.html") == 200
+    assert frame_fetch(browser, "s3", "./nested.html") == 403
+    assert frame_fetch(browser, "s1", "./nested.html") == 200
+    # Shell removal + re-registration permanently ends s1 (never revives).
     configure(product, owner, {"shell_origins": [shell_b]})
     configure(product, owner, {"shell_origins": [shell_a, shell_b]})
     invalidated = browser.run("s1", """async page => {
       const child = page.frames().find(f => f.url().endsWith('/first.html'));
-      const status = await child.evaluate(async () => (await fetch('/nested.html', {cache:'no-store'})).status);
-      if (status === 401) await page.evaluate(() => window.invalidateDelivery());
+      const inFrame = await child.evaluate(async () => {
+        try { return { ok: true, status: (await fetch('./nested.html', {cache:'no-store'})).status }; }
+        catch { return { ok: false, url: new URL('./nested.html', location.href).href }; }
+      });
+      const status = inFrame.ok ? inFrame.status : (await page.request.get(inFrame.url, { headers: { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Mode': 'cors' } })).status();
+      if (status === 403) await page.evaluate(() => window.invalidateDelivery());
       return {status, frameRemoved:(await page.locator('#delivery').count()) === 0};
     }""")
-    assert invalidated == {"status": 401, "frameRemoved": True}
+    assert invalidated == {"status": 403, "frameRemoved": True}
 
-    # Establish a valid slot, then restart with the same browser profile and
-    # renderer origin. Its stale cookie must survive until the next handoff.
+    # Restart permanently invalidates prior capability tokens (Case 5).
     browser.run("s1", "async page => {await page.goto(FIXTURE_INPUT); return true;}", shell_a["origin"])
     repeat_ref = "gul:offlineFixtureNewLogin"
     before_restart = open_delivery(product, target, shell_a, repeat_ref)
-    handoff(browser, "s1", before_restart)
+    load_delivery(browser, "s1", before_restart)
     assert read_page(browser, "s1", product.endpoint)["nested"]
-    previous_cookies = external_cookie_names(browser, "s1", before_restart)
-    assert len(previous_cookies) == 1 and previous_cookies[0].endswith(before_restart["session_id"])
     product.stop()
     product.start()
+    stale_after_restart = top_level(browser, "s1",
+                                    before_restart["render_origin"] + before_restart["content_base_url"] + "first.html",
+                                    secret=before_restart["content_base_url"])
+    assert stale_after_restart["status"] == 403
     after_restart = open_delivery(product, target, shell_a, repeat_ref)
-    assert after_restart["render_origin"] == before_restart["render_origin"]
-    assert external_cookie_names(browser, "s1", after_restart) == previous_cookies
-    assert handoff(browser, "s1", after_restart)["status"] == 200
+    assert after_restart["content_base_url"] != before_restart["content_base_url"]
+    assert load_delivery(browser, "s1", after_restart)["status"] == 200
     assert read_page(browser, "s1", product.endpoint)["nested"]
-    current_cookies = external_cookie_names(browser, "s1", after_restart)
-    assert len(current_cookies) == 1 and current_cookies[0].endswith(after_restart["session_id"])
-    assert current_cookies != previous_cookies
-    proof["restart_handoff"] = {"status": 200, "sameProfile": True, "staleCookieEvicted": True, "rendered": True}
+    proof["restart_capability"] = {"prior_token_status": 403, "fresh_status": 200, "rendered": True}
 
+    # Trash and purge revoke live capability delivery (403).
     b = open_delivery(product, target, shell_b, ref_b)
-    handoff(browser, "s3", b)
-    assert frame_fetch(browser, "s3", "/nested.html") == 200
+    load_delivery(browser, "s3", b)
+    assert frame_fetch(browser, "s3", "./nested.html") == 200
     transition(product, owner, target["document_id"], "trash")
-    assert frame_fetch(browser, "s3", "/nested.html") == 401
+    assert frame_fetch(browser, "s3", "./nested.html") == 403
     outcome = commit(product, owner, purge_plan(product, owner, target["document_id"]))
     wait_metadata(product, owner, outcome["job_id"])
-    assert frame_fetch(browser, "s3", "/nested.html") == 401
-    proof["live_invalidation"] = {"route_policy": 401, "registry_removal_and_reregistration": invalidated,
-                                  "trash": 401, "purge": 401}
+    assert frame_fetch(browser, "s3", "./nested.html") == 403
+    proof["live_invalidation"] = {"route_policy": 403, "registry_removal_and_reregistration": invalidated,
+                                  "trash": 403, "purge": 403}
     browser.close_session("s1")
     browser.close_session("s3")
 
 
-def check_remote(browser, proof, product, owner, mapped, unmapped, shell, cross_site, cookie_seen):
+def check_remote(browser, proof, product, owner, published, shell, unregistered, cookie_seen):
     ref = "gul:offlineFixturePrivate"
-    route = f"/api/v1/versions/{unmapped['version_id']}"
-    assert_refusal(call(product, "POST", route + "/render-sessions",
-                        headers=render_headers(shell, ref) | {"Idempotency-Key": operation()}),
-                   503, "FEATURE_NOT_READY", "renderer_remote_ingress")
-    wrong_site = f"/api/v1/versions/{mapped['version_id']}/render-sessions"
-    assert_refusal(call(product, "POST", wrong_site,
-                        headers=render_headers(cross_site, ref) | {"Idempotency-Key": operation()}),
-                   503, "FEATURE_NOT_READY", "renderer_remote_ingress")
-    status, data, fields = product.request("GET", route + "/file?path=first.html", client=owner, raw=True)
-    assert status == 200 and data.startswith(b"<!doctype html>")
-    assert next(v for k, v in fields.items() if k.lower() == "content-disposition").startswith("attachment")
-    delivery = open_delivery(product, mapped, shell, ref)
-    browser.open("s4", shell["origin"])
-    denied = top_level(browser, "s4", delivery["render_origin"] + "/first.html")
-    assert denied["status"] == 403 and cookie_seen.wait(timeout=5)
-    assert handoff(browser, "s4", delivery)["csp"] == "frame-ancestors " + shell["origin"]
-    assert read_page(browser, "s4", product.endpoint)["nested"]
-    proof["private_https"] = {"mapped": True, "unmapped_attachment": True, "cross_site_refused": True,
-                              "same_host_shell_cookie_without_delivery": denied["status"]}
+    # Unregistered remote shell is refused with 403.
+    route = f"/api/v1/versions/{published['version_id']}/render-sessions"
+    assert_refusal(call(product, "POST", route,
+                        headers=render_headers(unregistered, ref) | {"Idempotency-Key": operation()}),
+                   403, "FORBIDDEN", "shell_origin_unregistered")
+    # Registered remote Gul shell succeeds independently of Haeryong network.remote_enabled == False and zero renderer_mappings!
+    cfg = product.data("GET", "/api/v1/configuration", client=owner)["configuration"]
+    assert cfg["network"]["remote_enabled"] is False
+    assert cfg["network"].get("renderer_mappings", []) == []
 
+    delivery = open_delivery(product, published, shell, ref)
+    assert "render_origin" not in delivery
+    browser.open("s4", shell["origin"])
+    # Bogus capability URL carrying only the shell cookie is denied with 403.
+    denied = top_level(browser, "s4", shell["origin"] + "/r/" + ("0" * 64) + "/first.html")
+    assert denied["status"] == 403 and cookie_seen.wait(timeout=5)
+    loaded = load_delivery(browser, "s4", delivery, base_origin=shell["origin"])
+    assert loaded["csp"] == "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' " + shell["origin"]
+    assert "9271" not in loaded["csp"]
+    assert read_page(browser, "s4", product.endpoint)["nested"]
+    proof["private_https_single_port"] = {
+        "remote_enabled_false_independent": True,
+        "zero_renderer_mappings": True,
+        "unregistered_refused": True,
+        "shell_cookie_only_denied": denied["status"],
+        "rendered": True,
+    }
 
 
 def fixture_tree(work):
     source = work / "source"
     (source / "deep").mkdir(parents=True)
-    (source / "first.html").write_text(PAGE.replace("NEXT", "/" + quote(NESTED) + "?" + QUERY + "#" + FRAGMENT))
+    (source / "first.html").write_text(PAGE.replace("NEXT", "./" + quote(NESTED) + "?" + QUERY + "#" + FRAGMENT))
     (source / NESTED).write_text("<h1 id=second>Authored second</h1>")
     (source / "nested.html").write_text("<h2 id=inner>Nested same-version frame</h2>")
+    # W1: Classic Blob Worker inside opaque-sandbox iframe (origin: "null").
     (source / "main.js").write_text(
-        "import {value} from './module.js'; window.moduleReady=value;"
-        "new Worker('/worker.js').onmessage = event => window.workerReady=event.data;"
+        "import {value} from './module.js'; window.moduleReady=value;\n"
+        "const blob = new Blob(['postMessage(\"worker\");'], {type: 'text/javascript'});\n"
+        "new Worker(URL.createObjectURL(blob)).onmessage = event => window.workerReady = event.data;\n"
     )
     (source / "module.js").write_text("export const value='module';")
-    (source / "worker.js").write_text("postMessage('worker');")
     return source
 
 
@@ -456,8 +461,6 @@ def main():
         with ExitStack() as stack:
             scratch = args.scratch_root.resolve(strict=True)
             work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hr3-", dir=scratch))).resolve()
-            # Playwright appends a workspace hash and session filename to
-            # this path. Keep it short even under a deeply nested scratch root.
             sockets = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hr3-", dir="/tmp"))).resolve()
             env = os.environ | {"TMPDIR": str(work), "PLAYWRIGHT_DAEMON_SOCKETS_DIR": str(sockets),
                                 "PWTEST_SOCKETS_DIR": str(sockets), "PLAYWRIGHT_DAEMON_SESSION_DIR": str(work / "sessions"),
@@ -489,21 +492,14 @@ def main():
             configure(product, owner, {"shell_origins": [a, b]})
             check_local(browser, proof, product, owner, target, a, b)
 
-            mapped = product.import_tree(owner, source, extra=("--new-document",))[2]
-            unmapped = product.import_tree(owner, source, extra=("--new-document",))[2]
+            published = product.import_tree(owner, source, extra=("--new-document",))[2]
             tls = build_tls(work, env)
-            shell = shell_entry(f"https://{HOST}:{fixture_server(stack, FixtureHandler, tls)}", "remote")
-            other = shell_entry(f"https://different.test:{port()}", "remote")
             cookie_seen = threading.Event()
-            upstream = port()
-            remote_port = fixture_server(stack, relay_handler(upstream, cookie_seen), tls)
-            mapping = {"version_id": mapped["version_id"], "origin": f"https://{HOST}:{remote_port}",
-                       "upstream": f"http://127.0.0.1:{upstream}", "reassignable": False}
-            # Network changes use a controlled restart. Apply through the
-            # normal CLI so it can reconcile the acknowledgement if needed.
-            set_network(product, owner, work, {"shell_origins": [shell, other],
-                                               "network": {"renderer_mappings": [mapping]}})
-            check_remote(browser, proof, product, owner, mapped, unmapped, shell, other, cookie_seen)
+            remote_port = fixture_server(stack, remote_shell_handler(product.address, cookie_seen), tls)
+            shell = shell_entry(f"https://{HOST}:{remote_port}", "remote")
+            unregistered = shell_entry(f"https://different.test:{port()}", "remote")
+            configure(product, owner, {"shell_origins": [shell]})
+            check_remote(browser, proof, product, owner, published, shell, unregistered, cookie_seen)
         proof["passed"] = True
     finally:
         with args.receipt.open("x", encoding="utf-8") as stream:

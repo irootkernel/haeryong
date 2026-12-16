@@ -121,6 +121,12 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			fail(w, r, session.ErrOrigin)
 			return
 		}
+		for _, rawOrigin := range r.Header.Values("Origin") {
+			if strings.EqualFold(strings.TrimSpace(rawOrigin), "null") {
+				fail(w, r, session.ErrOrigin)
+				return
+			}
+		}
 
 		path := r.URL.EscapedPath()
 		op, allowed := manifest.match(r.Method, path)
@@ -160,6 +166,10 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			fail(w, r, domain.ErrDenied)
 			return
 		}
+		if discovery == nil && r.Header.Get("Aquarium-Origin") == "remote" && cockpitRemoteDisallowed(r.Method, path) {
+			fail(w, r, domain.ErrDenied)
+			return
+		}
 		ctx, err = appauth.ValidatePassiveRead(ctx, r.Method, r.Header.Values("Haeryong-Passive-Read"))
 		alias := r.Header.Values("Aquarium-Passive-Read")
 		if err == nil && len(alias) != 0 {
@@ -184,4 +194,30 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 		}
 		product.ServeHTTP(w, r.WithContext(ctx))
 	}), nil
+}
+
+// cockpitRemoteDisallowed enforces the 4-environment Gul policy matrix: remote
+// Gul callers may read and open published render sessions, but draft render
+// sessions, draft publication, and configuration plan/commit stay local-only.
+func cockpitRemoteDisallowed(method, escapedPath string) bool {
+	if !strings.HasPrefix(escapedPath, "/api/v1/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(escapedPath, "/api/v1/"), "/")
+	switch {
+	case len(parts) == 3 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "publish" && method == http.MethodPost:
+		return true
+	case len(parts) == 3 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "render-sessions" && method == http.MethodPost:
+		return true
+	case len(parts) == 5 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "render-sessions" && parts[3] != "" && parts[4] == "renew" && method == http.MethodPost:
+		return true
+	case len(parts) == 4 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "render-sessions" && parts[3] != "" && method == http.MethodDelete:
+		return true
+	case len(parts) == 2 && parts[0] == "configuration" && parts[1] == "plans" && method == http.MethodPost:
+		return true
+	case len(parts) == 4 && parts[0] == "configuration" && parts[1] == "plans" && parts[2] != "" && parts[3] == "commit" && method == http.MethodPost:
+		return true
+	default:
+		return false
+	}
 }

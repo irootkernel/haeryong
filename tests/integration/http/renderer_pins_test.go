@@ -7,11 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
-	"net"
 	"net/http"
-	"net/http/cookiejar"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -22,59 +18,12 @@ import (
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	"haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
-	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
-	"haeryong.local/haeryong/internal/testutil/memfs"
 	"haeryong.local/haeryong/internal/testutil/memnet"
 )
-
-type memOriginFS struct {
-	fs    *memfs.MemFS
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
-}
-
-func newMemOriginFS() *memOriginFS {
-	return &memOriginFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
-}
-
-func (m *memOriginFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
-func (m *memOriginFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
-func (m *memOriginFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
-func (m *memOriginFS) Remove(name string) error                   { return m.fs.Remove(name) }
-func (m *memOriginFS) Rename(oldpath, newpath string) error       { return m.fs.Rename(oldpath, newpath) }
-func (m *memOriginFS) Mkdir(name string, perm fs.FileMode) error  { return m.fs.Mkdir(name, perm) }
-func (m *memOriginFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
-	return m.fs.OpenFile(name, flag, perm)
-}
-func (m *memOriginFS) SyncDir(dir string) error {
-	f, err := m.fs.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-func (m *memOriginFS) Lock(file origins.File) (func(), error) {
-	named, ok := file.(interface{ Name() string })
-	if !ok {
-		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
-	}
-	key := named.Name()
-	m.mu.Lock()
-	l, ok := m.locks[key]
-	if !ok {
-		l = &sync.Mutex{}
-		m.locks[key] = l
-	}
-	m.mu.Unlock()
-	l.Lock()
-	return l.Unlock, nil
-}
 
 type observedBytes struct {
 	query.Bytes
@@ -116,9 +65,6 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	ctx := context.Background()
 	t := GinkgoT()
 	store := storagetest.New()
-	originFS := newMemOriginFS()
-	const stateDir = "/mem/app"
-	Expect(originFS.fs.MkdirAll(stateDir, 0o700)).To(Succeed())
 
 	authCore := auth.New(store)
 	p, err := authCore.CreatePairing(ctx, inMemoryHTTPOrigin, "renderer fixture", "test")
@@ -172,99 +118,55 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	}
 	Expect(json.Unmarshal(finished.Result, &published)).To(Succeed())
 
-	const port = 9281
-	Expect(store.Write(ctx, func(tx app.WriteTx) error {
-		cfg, err := tx.Configuration()
-		if err != nil {
-			return err
-		}
-		var value map[string]any
-		if err = json.Unmarshal(cfg.Value, &value); err != nil {
-			return err
-		}
-		value["network"].(map[string]any)["renderer_pool"] = map[string]any{"base_port": port, "count": 1}
-		cfg.Value, err = json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		return tx.SetConfiguration(cfg, cfg.Revision)
-	})).To(Succeed())
-
-	var mu sync.Mutex
-	listeners := map[string]*memnet.PipeListener{}
-	listen := func(network, address string) (net.Listener, error) {
-		ln := memnet.NewPipeListenerWithAddr(network, address)
-		mu.Lock()
-		listeners[address] = ln
-		mu.Unlock()
-		return ln, nil
-	}
-	dial := func(dialCtx context.Context, network, address string) (net.Conn, error) {
-		mu.Lock()
-		ln := listeners[address]
-		mu.Unlock()
-		if ln == nil {
-			return nil, errors.New("no in-memory renderer listener for " + address)
-		}
-		return ln.DialContext(dialCtx, network, address)
-	}
-
 	entered := make(chan struct{})
 	var once sync.Once
-	startCore := func(b query.Bytes) *render.Service {
-		var core *render.Service
-		core, err = render.New(store, auth.New(store), b, render.Options{
-			Ledger: origins.NewManagerWithFS(stateDir, origins.Faults{}, originFS),
-			Listen: listen,
-			Lease:  time.Minute,
-			NewServer: func(origin string, binding render.Binding) render.Server {
-				server := httprenderer.New(core, origin, binding)
-				server.SetPublicReaderBase(func() string { return inMemoryHTTPOrigin })
-				return server
-			},
+	startCore := func(b query.Bytes) (*render.Service, *http.Client) {
+		core, err := render.New(store, auth.New(store), b, render.Options{
+			Lease: time.Minute,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(core.Shutdown()).To(Succeed()) })
-		return core
+		handler := &httprenderer.Handler{
+			Core:             core,
+			PublicReaderBase: func() string { return inMemoryHTTPOrigin },
+		}
+		ln := memnet.NewPipeListenerWithAddr("tcp", "127.0.0.1:9270")
+		srv := &http.Server{Handler: handler}
+		go func() { _ = srv.Serve(ln) }()
+		DeferCleanup(func() { _ = srv.Close(); _ = ln.Close() })
+		client := &http.Client{
+			Timeout:   5 * time.Second,
+			Transport: &http.Transport{DialContext: ln.DialContext},
+		}
+		DeferCleanup(client.CloseIdleConnections)
+		return core, client
 	}
 
-	core := startCore(observedBytes{Bytes: store, wrap: func(c context.Context, r io.ReadSeeker) io.ReadSeeker {
+	core, client := startCore(observedBytes{Bytes: store, wrap: func(c context.Context, r io.ReadSeeker) io.ReadSeeker {
 		return blockedRead{ReadSeeker: r, ctx: c, entered: entered, once: &once}
 	}})
-	jar, err := cookiejar.New(nil)
-	Expect(err).NotTo(HaveOccurred())
-	client := &http.Client{
-		Jar:       jar,
-		Timeout:   5 * time.Second,
-		Transport: &http.Transport{DialContext: dial},
-	}
-	DeferCleanup(client.CloseIdleConnections)
 
 	type delivery struct {
-		Origin  string `json:"render_origin"`
-		Handoff struct {
-			URL    string `json:"url"`
-			Secret string `json:"secret"`
-		} `json:"handoff"`
+		SessionID      string `json:"session_id"`
+		Delivery       string `json:"delivery"`
+		ContentBaseURL string `json:"content_base_url"`
 	}
 	openDelivery := func(c *render.Service) delivery {
 		resp, err := c.Open(ctx, token, newID(t), published.Version)
 		Expect(err).NotTo(HaveOccurred())
 		var d delivery
 		Expect(json.Unmarshal(resp.Body, &d)).To(Succeed())
+		Expect(d.Delivery).To(Equal(render.DeliverySinglePortOpaqueSandbox))
+		Expect(d.ContentBaseURL).To(HavePrefix("/r/"))
 		return d
 	}
 	d := openDelivery(core)
-	handoffResp, err := client.PostForm(d.Handoff.URL+"?page="+url.QueryEscape("/hello.html"), url.Values{"secret": {d.Handoff.Secret}})
-	Expect(err).NotTo(HaveOccurred())
-	_, _ = io.ReadAll(handoffResp.Body)
-	handoffResp.Body.Close()
-	Expect(handoffResp.StatusCode).To(Equal(200))
 
 	finishedRead := make(chan error, 1)
 	go func() {
-		req, _ := http.NewRequest("GET", d.Origin+"/large.bin", nil)
-		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req, _ := http.NewRequest("GET", inMemoryHTTPOrigin+d.ContentBaseURL+"large.bin", nil)
+		req.Header.Set("Sec-Fetch-Dest", "empty")
+		req.Header.Set("Sec-Fetch-Mode", "cors")
 		resp, err := client.Do(req)
 		if resp != nil {
 			_, readErr := io.Copy(io.Discard, resp.Body)
@@ -280,7 +182,14 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	Expect(readPinCount(store)).To(BeZero())
 	Eventually(finishedRead, "2s").Should(Receive())
 
-	core2 := startCore(store)
+	core2, client2 := startCore(store)
+	// Old capability token is permanently invalid across restart.
+	staleResp, err := client2.Get(inMemoryHTTPOrigin + d.ContentBaseURL + "hello.html")
+	Expect(err).NotTo(HaveOccurred())
+	staleResp.Body.Close()
+	Expect(staleResp.StatusCode).To(Equal(http.StatusForbidden))
+
 	next := openDelivery(core2)
-	Expect(next.Origin).To(Equal(d.Origin))
+	Expect(next.SessionID).NotTo(Equal(d.SessionID))
+	Expect(next.ContentBaseURL).NotTo(Equal(d.ContentBaseURL))
 })

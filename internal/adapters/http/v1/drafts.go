@@ -95,6 +95,10 @@ func (h *Handler) DraftPreviewHandler(drafts *importer.Service) http.Handler {
 			failure(w, r, err)
 			return
 		}
+		if appauth.IsCockpit(r.Context()) && ingress.Remote {
+			failure(w, r, domain.ErrDenied)
+			return
+		}
 		if h.Render == nil {
 			failure(w, r, &render.Error{Reason: render.ReasonUnsupportedAccount})
 			return

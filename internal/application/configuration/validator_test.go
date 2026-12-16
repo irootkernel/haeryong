@@ -291,3 +291,18 @@ var _ = It("TestScheduleOverrideMergeResetAndRetentionActionValidation", Label("
 		Expect(Validate(patched)).To(Succeed(), fmt.Sprintf("expected valid cron %q to succeed", validCron))
 	}
 })
+
+var _ = It("TASK-017-02 permanently reserves frozen Companion port 9271 and legacy ports 9272..9273 on network.listener.port", Label("unit"), func() {
+	base, err := Decode(bytes.NewReader(app.DefaultConfiguration()), "json")
+	Expect(err).NotTo(HaveOccurred())
+	for _, reservedPort := range []string{"9271", "9272", "9273"} {
+		candidate := Merge(base, map[string]any{
+			"network": map[string]any{
+				"listener": map[string]any{
+					"port": json.Number(reservedPort),
+				},
+			},
+		})
+		Expect(Validate(candidate)).To(HaveOccurred(), "port %s must remain permanently reserved", reservedPort)
+	}
+})

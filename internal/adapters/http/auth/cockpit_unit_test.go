@@ -243,3 +243,81 @@ var _ = It("T-014-05-03 rejects a seventeenth explicit ref even when the socket 
 	Expect(rec.Body.String()).To(ContainSubstring("INVALID_REQUEST"))
 	Expect(store.tx.last.RequestID).To(Equal(rec.Header().Get("Haeryong-Request-Id")))
 })
+
+var _ = It("TASK-017-02 enforces Gul remote 4-environment matrix on cockpit socket", Label("unit"), func() {
+	store := &auditStore{}
+	core := appauth.New(store)
+	calls := 0
+	handler, err := NewCockpit(core, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusOK)
+	}), "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+
+	for _, denied := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/drafts/draft-1/publish"},
+		{http.MethodPost, "/api/v1/drafts/draft-1/render-sessions"},
+		{http.MethodPost, "/api/v1/drafts/draft-1/render-sessions/sess-1/renew"},
+		{http.MethodDelete, "/api/v1/drafts/draft-1/render-sessions/sess-1"},
+		{http.MethodPost, "/api/v1/configuration/plans"},
+		{http.MethodPost, "/api/v1/configuration/plans/plan-1/commit"},
+	} {
+		req := httptest.NewRequest(denied.method, "http://localhost"+denied.path, nil)
+		req.Header.Set("Aquarium-Origin", "remote")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "%s %s", denied.method, denied.path)
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+	}
+	Expect(calls).To(BeZero())
+
+	// Published version render sessions remain allowed from Gul remote.
+	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/versions/ver-1/render-sessions", nil)
+	req.Header.Set("Aquarium-Origin", "remote")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	Expect(rec.Code).To(Equal(http.StatusOK))
+	Expect(calls).To(Equal(1))
+})
+
+var _ = It("F-09 rejects Origin: null before cockpit branching on both NewCockpit and httpauth handler", Label("unit"), func() {
+	store := &auditStore{}
+	core := appauth.New(store)
+	productCalls := 0
+	product, err := New(core, Policy{
+		Hosts:   []string{"127.0.0.1:9270"},
+		Origins: []string{"http://127.0.0.1:9270"},
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		productCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	Expect(err).NotTo(HaveOccurred())
+
+	// Cockpit socket wrapper rejects Origin: null on both discovery and API routes.
+	cockpitHandler, err := NewCockpit(core, product, "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+	for _, target := range []string{"/aquarium/v1/describe", "/api/v1/documents"} {
+		req := httptest.NewRequest(http.MethodGet, "http://localhost"+target, nil)
+		req.Header.Set("Origin", "null")
+		rec := httptest.NewRecorder()
+		cockpitHandler.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), target)
+		Expect(rec.Body.String()).To(ContainSubstring("ORIGIN_REJECTED"))
+	}
+
+	// Direct cockpit-context request into httpauth handler with Origin: null must fail 403 ORIGIN_REJECTED.
+	audit := parseClientContext(nil)
+	audit.ContextSource = "aquarium"
+	audit.RequestID = "req-null-origin"
+	audit.OperationName = "documents"
+	audit.Method = http.MethodGet
+	cockpitCtx, err := core.AdmitCockpit(context.Background(), audit)
+	Expect(err).NotTo(HaveOccurred())
+	directReq := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/documents", nil).WithContext(cockpitCtx)
+	directReq.Header.Set("Origin", "null")
+	directRec := httptest.NewRecorder()
+	product.ServeHTTP(directRec, directReq)
+	Expect(directRec.Code).To(Equal(http.StatusForbidden))
+	Expect(directRec.Body.String()).To(ContainSubstring("ORIGIN_REJECTED"))
+	Expect(productCalls).To(BeZero())
+})

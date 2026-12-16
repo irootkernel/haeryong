@@ -1,20 +1,20 @@
-// Package render owns renderer-origin delivery sessions, the lazily bound
-// loopback listeners behind origins reserved through the per-user origins
-// ledger, and verified version-content serving for those origins. It has no
-// HTTP surface of its own: trusted-host routes live in adapters/http/v1 and
-// the per-origin server is supplied by product wiring through Options.
+// Package render owns single-port opaque-sandbox capability-token delivery
+// sessions and verified version/draft content serving. Raw capability tokens
+// are minted transiently in memory, returned only on the initial 201 Open
+// response, indexed solely by SHA-256 digest, and never persisted to SQLite,
+// operation_receipts, backups, exports, or logs.
 //
-// Locking discipline: render.mu guards only the in-memory session and
-// listener maps and is never held across a store transaction; store
-// transactions never call back into the mutex from another goroutine's
-// renewal path. All cross-boundary reads use immutable snapshots.
+// Locking discipline: render.mu guards only the in-memory session and token
+// hash maps and is never held across a store transaction. All cross-boundary
+// reads use immutable snapshots.
 //
-// Current-authority discipline: every protected delivery read and the
-// handoff recheck the remembered authority (owner session or scoped
-// credential) plus the exact version's current lifecycle/anchors through
-// auth.DeliveryAuthorityCurrent. Any definitive denial terminates the
-// session permanently: an expired lease is not an explicit close, and a
-// restored document never resurrects a delivery a lifecycle event ended.
+// Current-authority discipline: every protected delivery read and renewal
+// rechecks the remembered authority (owner session, scoped credential, or
+// verified cockpit principal) plus the exact version/draft's current
+// lifecycle/generation through auth.DeliveryAuthorityCurrent. Any definitive
+// denial terminates the session permanently: an expired lease is not an
+// explicit close, and a restored document never resurrects a delivery a
+// lifecycle event ended.
 package render
 
 import (
@@ -29,6 +29,7 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,8 +47,12 @@ import (
 // keyed by immutable content digest, exact page path and this version.
 const RendererVersion = "haeryong-loader-v3"
 
-// Fixed local native companion UI origin shared by the companion binary and
-// the local renderer handoff boundary.
+// DeliverySinglePortOpaqueSandbox is the single-port response-enforced
+// opaque-sandbox capability delivery mode (ADR-006 / TASK-017-01/02).
+const DeliverySinglePortOpaqueSandbox = "single_port_opaque_sandbox"
+
+// Fixed local native companion UI origin shared by the frozen companion binary
+// and local Companion-bound single-port render sessions exclusively.
 const (
 	CompanionUIPort   = "9271"
 	CompanionUIOrigin = "http://127.0.0.1:" + CompanionUIPort
@@ -56,12 +61,14 @@ const (
 // Ingress describes the trusted management endpoint context that initiated a
 // render control operation.
 type Ingress struct {
-	Remote       bool
-	ParentOrigin string
-	ShellScope   string
+	Remote         bool
+	ParentOrigin   string
+	ShellScope     string
+	CompanionLocal bool
 }
 
-// Binding is the immutable version identity one renderer origin serves.
+// Binding is the immutable version or draft candidate identity a capability
+// delivery session serves.
 type Binding struct {
 	LibraryID     string
 	VersionID     string
@@ -71,17 +78,18 @@ type Binding struct {
 	Origin        string
 	DraftID       string
 	DraftRevision int64
+	DraftPage     string
+	IsDraft       bool
 }
 
-// Server serves one renderer origin; product wiring supplies the HTTP
-// implementation so this package stays free of net/http.
+// Server is kept as a compatibility interface for legacy Options fields;
+// single-port delivery serves content directly on the configured listener
+// without binding additional renderer ports.
 type Server interface {
 	Serve(net.Listener) error
 }
 
-// RemoteEndpointServer is implemented by renderer HTTP servers that support
-// activating a validated private HTTPS renderer origin and its trusted
-// management parent origin.
+// RemoteEndpointServer is retained for interface compatibility.
 type RemoteEndpointServer interface {
 	SetRemoteEndpoint(origin, parent string)
 }
@@ -91,9 +99,8 @@ const (
 	defaultHandoffTTL = 2 * time.Minute
 )
 
-// Options carries the internal constructor dependencies. AppStateDir is the
-// per-user Haeryong base for the origin ledger; empty resolves the fixed
-// production account base. NewServer builds the per-origin server.
+// Options carries the internal constructor dependencies. Single-port delivery
+// does not open or write origin-state/ledger.json and binds no extra ports.
 type Options struct {
 	AppStateDir      string
 	Ledger           *origins.Manager
@@ -125,28 +132,17 @@ const (
 	ReasonTransientOwner     = "owner_check_retryable"
 )
 
-type handoff struct {
-	secretHash string
-	value      string
-	ExpiresAt  time.Time
-	used       bool
-	consuming  bool
-}
-
 type delivery struct {
 	principalRef    string
 	shell           shellRegistration
 	lifetime        context.Context
 	cancel          context.CancelFunc
 	ID              string
-	cookieName      string
-	cookieValue     string
 	secretHash      string
 	Binding         Binding
-	deliveryOrigin  string
 	parentOrigin    string
-	upstreamOrigin  string
 	remote          bool
+	companionLocal  bool
 	OwnerSession    string
 	authorityKind   string
 	authorityID     string
@@ -156,7 +152,6 @@ type delivery struct {
 	DraftLifecycle  map[string]int64
 	LeaseExpires    time.Time
 	closed          bool
-	offer           *handoff
 }
 
 // snapshot is the immutable copy every cross-boundary read uses.
@@ -165,14 +160,11 @@ type snapshot struct {
 	shell           shellRegistration
 	lifetime        context.Context
 	ID              string
-	cookieName      string
-	cookieValue     string
 	secretHash      string
 	binding         Binding
-	deliveryOrigin  string
 	parentOrigin    string
-	upstreamOrigin  string
 	remote          bool
+	companionLocal  bool
 	ownerSession    string
 	authorityKind   string
 	authorityID     string
@@ -185,23 +177,16 @@ type snapshot struct {
 }
 
 func (d *delivery) copy() snapshot {
-	deliveryOrigin := d.deliveryOrigin
-	if deliveryOrigin == "" {
-		deliveryOrigin = d.Binding.Origin
-	}
 	return snapshot{
 		principalRef:    d.principalRef,
 		shell:           d.shell,
 		lifetime:        d.lifetime,
 		ID:              d.ID,
-		cookieName:      d.cookieName,
-		cookieValue:     d.cookieValue,
 		secretHash:      d.secretHash,
 		binding:         d.Binding,
-		deliveryOrigin:  deliveryOrigin,
 		parentOrigin:    d.parentOrigin,
-		upstreamOrigin:  d.upstreamOrigin,
 		remote:          d.remote,
+		companionLocal:  d.companionLocal,
 		ownerSession:    d.OwnerSession,
 		authorityKind:   d.authorityKind,
 		authorityID:     d.authorityID,
@@ -214,8 +199,7 @@ func (d *delivery) copy() snapshot {
 	}
 }
 
-// Service is lazily constructed by product wiring on the first render use so
-// ordinary daemon operation never touches per-user origin state.
+// Service owns ephemeral single-port capability-token render sessions.
 type Service struct {
 	store app.Store
 	auth  *appauth.Service
@@ -225,9 +209,9 @@ type Service struct {
 	ledger *origins.Manager
 
 	mu           sync.Mutex
+	activeReads  sync.WaitGroup
 	sessions     map[string]*delivery
-	listeners    map[string]net.Listener
-	servers      map[string]Server
+	byTokenHash  map[string]string
 	stopped      bool
 	shutdownDone chan struct{}
 	shutdownErr  error
@@ -252,24 +236,12 @@ func hashOf(value string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// New constructs the renderer service. The ledger manager binds to the
-// injected app-state base (focused checks) or the fixed production account
-// base; nothing is created until the first render-session open.
+// New constructs the single-port renderer service without creating or opening
+// origin-state/ledger.json or binding additional TCP ports.
 func New(store app.Store, auth *appauth.Service, bytes byteReader, opts Options) (*Service, error) {
 	ledger := opts.Ledger
-	if ledger == nil {
-		base := opts.AppStateDir
-		if base == "" {
-			resolved, err := origins.ProdBase(origins.AccountHome)
-			if err != nil {
-				return nil, &Error{Reason: ReasonUnsupportedAccount}
-			}
-			base = resolved
-		}
-		ledger = origins.NewManager(base, origins.Faults{})
-	}
-	if opts.Listen == nil {
-		opts.Listen = net.Listen
+	if ledger == nil && opts.AppStateDir != "" {
+		ledger = origins.NewManager(opts.AppStateDir, origins.Faults{})
 	}
 	if opts.Now == nil {
 		opts.Now = func() time.Time { return time.Now().UTC() }
@@ -283,7 +255,15 @@ func New(store app.Store, auth *appauth.Service, bytes byteReader, opts Options)
 	if opts.PrincipalEnds == nil {
 		opts.PrincipalEnds = &PrincipalEnds{}
 	}
-	return &Service{store: store, auth: auth, bytes: bytes, opts: opts, ledger: ledger, sessions: map[string]*delivery{}, listeners: map[string]net.Listener{}, servers: map[string]Server{}}, nil
+	return &Service{
+		store:       store,
+		auth:        auth,
+		bytes:       bytes,
+		opts:        opts,
+		ledger:      ledger,
+		sessions:    map[string]*delivery{},
+		byTokenHash: map[string]string{},
+	}, nil
 }
 
 // ManagementOrigin returns the configured local management origin when known.
@@ -295,13 +275,9 @@ func (s *Service) ManagementOrigin() string {
 }
 
 type remoteOpenAuthority struct {
-	base          app.Authority
-	service       *Service
-	versionID     string
-	parentOrigin  string
-	wantOrigin    string
-	wantUpstream  string
-	externalShell bool
+	base         app.Authority
+	service      *Service
+	parentOrigin string
 }
 
 func (a remoteOpenAuthority) Authorize(ctx context.Context, request domain.Request) error {
@@ -312,8 +288,7 @@ func (a remoteOpenAuthority) AuthorizeWrite(ctx context.Context, tx app.WriteTx,
 	if err := a.base.AuthorizeWrite(ctx, tx, request); err != nil {
 		return err
 	}
-	_, err := a.service.verifyRemoteRouteTx(tx, a.versionID, a.parentOrigin, a.wantOrigin, a.wantUpstream, a.externalShell)
-	return err
+	return a.service.verifyRemoteManagementTx(tx, a.parentOrigin)
 }
 
 func (a remoteOpenAuthority) Filter(ctx context.Context, request domain.Request, response domain.Response) (domain.Response, error) {
@@ -322,8 +297,7 @@ func (a remoteOpenAuthority) Filter(ctx context.Context, request domain.Request,
 		return out, err
 	}
 	if err := a.service.store.Write(ctx, func(tx app.WriteTx) error {
-		_, err := a.service.verifyRemoteRouteTx(tx, a.versionID, a.parentOrigin, a.wantOrigin, a.wantUpstream, a.externalShell)
-		return err
+		return a.service.verifyRemoteManagementTx(tx, a.parentOrigin)
 	}); err != nil {
 		return domain.Response{}, err
 	}
@@ -336,98 +310,62 @@ func sameExternalOrigin(left, right string) bool {
 	return lErr == nil && rErr == nil && l == r
 }
 
-func sameDeliveryOrigin(left, right string) bool {
-	if left == right && left != "" {
-		return true
-	}
-	return sameExternalOrigin(left, right)
-}
-
-func (s *Service) verifyRemoteRouteTx(tx app.WriteTx, versionID, parentOrigin, wantOrigin, wantUpstream string, externalShell bool) (appconfig.RendererMapping, error) {
+// verifyRemoteManagementTx checks that Haeryong's own remote management
+// ingress is currently enabled and matches the caller's exact HTTPS parent
+// origin. Single-port delivery requires no per-version renderer_mappings.
+func (s *Service) verifyRemoteManagementTx(tx app.WriteTx, parentOrigin string) error {
 	if parentOrigin == "" {
-		return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
+		return &Error{Reason: ReasonRemoteIngress}
 	}
 	configuration, err := tx.Configuration()
 	if err != nil {
-		return appconfig.RendererMapping{}, err
+		return err
 	}
 	value, err := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
 	if err != nil {
-		return appconfig.RendererMapping{}, err
-	}
-	network, _ := value["network"].(map[string]any)
-	if !externalShell && (network == nil || network["remote_enabled"] != true) {
-		return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
-	}
-	external, _ := network["external_base_url"].(string)
-	if !externalShell && (external == "" || !sameExternalOrigin(external, parentOrigin)) {
-		return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
-	}
-	localOrigin := s.ManagementOrigin()
-	if localOrigin == "" {
-		if listener, ok := network["listener"].(map[string]any); ok {
-			localOrigin = "http://" + fmt.Sprint(listener["bind"]) + ":" + fmt.Sprint(listener["port"])
-		}
-	}
-	for _, mapping := range appconfig.RendererMappings(value) {
-		if mapping.VersionID != versionID {
-			continue
-		}
-		if appconfig.PrivateRendererMappingReason(parentOrigin, mapping, localOrigin) != "" {
-			return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
-		}
-		if wantOrigin != "" && !sameExternalOrigin(mapping.Origin, wantOrigin) {
-			return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
-		}
-		if wantUpstream != "" && mapping.Upstream != wantUpstream {
-			return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
-		}
-		return mapping, nil
-	}
-	return appconfig.RendererMapping{}, &Error{Reason: ReasonRemoteIngress}
-}
-
-// verifyMappedOwnership is read-only. Reserve repeats the same ownership
-// check under the publication lock, covering a concurrent ledger update.
-func (s *Service) verifyMappedOwnership(tx app.WriteTx, mapping appconfig.RendererMapping) error {
-	library, err := tx.Library()
-	if err != nil {
 		return err
 	}
-	rows, err := s.ledger.Records()
-	if err != nil {
-		return mapLedgerError(err)
-	}
-	alias, err := origins.CanonicalExternalOrigin(mapping.Origin)
-	if err != nil {
+	network, _ := value["network"].(map[string]any)
+	if network == nil || network["remote_enabled"] != true {
 		return &Error{Reason: ReasonRemoteIngress}
 	}
-	upstream, err := url.Parse(mapping.Upstream)
-	if err != nil {
-		return &Error{Reason: ReasonRemoteIngress}
-	}
-	port, err := strconv.Atoi(upstream.Port())
-	if err != nil || !origins.MappingAvailable(rows, library.ID, mapping.VersionID, port, alias) {
+	external, _ := network["external_base_url"].(string)
+	if external == "" || !sameExternalOrigin(external, parentOrigin) {
 		return &Error{Reason: ReasonRemoteIngress}
 	}
 	return nil
 }
 
-// Open performs the durable K render-session open: it authorizes the exact
-// version, checks the per-library ledger binding marker, reserves or reuses
-// the sticky origin of the exact immutable tuple, binds the lazy loopback
-// listener and returns the delivery session with a one-use handoff secret.
-// A completed receipt replays its original response verbatim after restart:
-// the old handoff is inactive and the host opens a new session under a new
-// key once the original outcome is known; nothing here revives old state.
+func escapeCapabilityPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	parts := strings.Split(p, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return strings.Join(parts, "/")
+}
+
+// Open performs the durable K single-port render-session open for a published
+// version. The initial 201 response carries the ephemeral raw capability URLs
+// (/r/{session_token}/); durable operation_receipts and same-key replays store
+// and return only non-secret session metadata without re-emitting the raw token.
 func (s *Service) Open(ctx context.Context, token, key, versionID string) (domain.Response, error) {
 	return s.OpenWithIngress(ctx, token, key, versionID, Ingress{})
 }
 
-// OpenWithIngress performs a render-session open under the trusted ingress
-// context supplied by product wiring.
+// OpenWithIngress performs a single-port render-session open under the trusted
+// ingress context supplied by product wiring.
 func (s *Service) OpenWithIngress(ctx context.Context, token, key, versionID string, ingress Ingress) (domain.Response, error) {
 	return s.open(ctx, token, key, versionID, ingress, nil)
+}
+
+type freshOpen struct {
+	id          string
+	rawToken    string
+	isDraft     bool
+	entrySuffix string
 }
 
 func (s *Service) open(ctx context.Context, token, key, versionID string, ingress Ingress, candidate *draftSelection) (domain.Response, error) {
@@ -440,6 +378,12 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 	if externalShell {
 		if ref == "" || ingress.ShellScope == "" {
 			return domain.Response{}, sec.ErrInvalid
+		}
+		// Four-environment matrix (ADR-010): Gul remote draft render sessions
+		// are disallowed (remote: false), while Gul remote published render
+		// sessions remain allowed independently of Haeryong remote_enabled.
+		if ingress.Remote && candidate != nil {
+			return domain.Response{}, domain.ErrDenied
 		}
 		lock := s.opts.PrincipalEnds.principalLock(ref)
 		lock.Lock()
@@ -466,8 +410,8 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 		requestBody, _ = json.Marshal(map[string]string{"page_path": candidate.Page})
 	}
 	authority := s.auth.Authority(token)
-	if ingress.Remote {
-		var preMapping appconfig.RendererMapping
+	companionLocal := !ingress.Remote && !externalShell && ingress.CompanionLocal
+	if ingress.Remote && !externalShell {
 		if err := s.store.Write(ctx, func(tx app.WriteTx) error {
 			writer, err := s.auth.AuthenticateWrite(ctx, tx, token)
 			if err != nil {
@@ -483,12 +427,7 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 			if _, _, err := renderTarget(tx, versionID, candidate); err != nil {
 				return err
 			}
-			var routeErr error
-			preMapping, routeErr = s.verifyRemoteRouteTx(tx, versionID, ingress.ParentOrigin, "", "", externalShell)
-			if routeErr != nil {
-				return routeErr
-			}
-			return s.verifyMappedOwnership(tx, preMapping)
+			return s.verifyRemoteManagementTx(tx, ingress.ParentOrigin)
 		}); err != nil {
 			return domain.Response{}, err
 		}
@@ -496,21 +435,12 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 		if err != nil {
 			return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
 		}
-		canonicalDelivery, err := origins.CanonicalExternalOrigin(preMapping.Origin)
-		if err != nil {
-			return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
-		}
 		preconditions["ingress_mode"] = "remote"
 		preconditions["parent_origin"] = canonicalParent
-		preconditions["delivery_origin"] = canonicalDelivery
 		authority = remoteOpenAuthority{
-			base:          s.auth.Authority(token),
-			service:       s,
-			versionID:     versionID,
-			parentOrigin:  canonicalParent,
-			wantOrigin:    canonicalDelivery,
-			wantUpstream:  preMapping.Upstream,
-			externalShell: externalShell,
+			base:         s.auth.Authority(token),
+			service:      s,
+			parentOrigin: canonicalParent,
 		}
 	}
 	if externalShell {
@@ -518,10 +448,23 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 		preconditions["shell_origin"] = shell.Origin
 		preconditions["shell_scope"] = shell.Scope
 		preconditions["shell_reader_route"] = shell.ReaderRouteTemplate
+		if ingress.Remote {
+			preconditions["ingress_mode"] = "remote"
+		}
 		authority = shellOpenAuthority{Authority: authority, service: s, shell: shell}
 	}
-	request := domain.Request{Key: domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key}, Method: "POST", Target: target, Body: requestBody, Preconditions: preconditions}
-	return app.Execute(ctx, s.store, authority, request, nil, func(tx app.WriteTx, receipt domain.Receipt) (domain.Response, error) {
+	if companionLocal {
+		preconditions["companion_local"] = "true"
+	}
+	request := domain.Request{
+		Key:           domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key},
+		Method:        "POST",
+		Target:        target,
+		Body:          requestBody,
+		Preconditions: preconditions,
+	}
+	var fresh *freshOpen
+	response, err := app.Execute(ctx, s.store, authority, request, nil, func(tx app.WriteTx, receipt domain.Receipt) (domain.Response, error) {
 		writer, err := s.auth.AuthenticateWrite(ctx, tx, token)
 		if err != nil {
 			return domain.Response{}, err
@@ -537,108 +480,14 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 		if err != nil {
 			return domain.Response{}, err
 		}
-		// Configuration is read through the same transaction: calling the
-		// store's read API here would take the store lock the transaction
-		// already holds.
 		configuration, err := tx.Configuration()
 		if err != nil {
 			return domain.Response{}, err
 		}
-		pool, exclude, err := currentPool(configuration.Value)
-		if err != nil {
-			return domain.Response{}, err
-		}
-		configuredExclude := exclude
-		managementPort := 0
-		if s.opts.ManagementOrigin != nil {
-			endpoint, err := url.Parse(s.opts.ManagementOrigin())
-			if err != nil || endpoint.Port() == "" {
-				return domain.Response{}, &Error{Reason: ReasonLedgerClosed}
-			}
-			managementPort, err = strconv.Atoi(endpoint.Port())
-			if err != nil {
+		if ingress.Remote && !externalShell {
+			if err := s.verifyRemoteManagementTx(tx, ingress.ParentOrigin); err != nil {
 				return domain.Response{}, err
 			}
-		}
-		exclude = func(port int) bool { return port == managementPort || configuredExclude(port) }
-		reservation := origins.Reservation{LibraryID: library.ID, VersionID: version.ID, ContentSetID: version.ContentSetID, PayloadSHA256: version.PayloadSHA}
-		remoteOrigin := ""
-		remoteParent := ""
-		canonicalRemoteOrigin := ""
-		canonicalRemoteParent := ""
-		upstreamOrigin := ""
-		if ingress.Remote {
-			mapping, err := s.verifyRemoteRouteTx(tx, versionID, ingress.ParentOrigin, "", "", externalShell)
-			if err != nil {
-				return domain.Response{}, err
-			}
-			canonicalRemoteOrigin, err = origins.CanonicalExternalOrigin(mapping.Origin)
-			if err != nil {
-				return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
-			}
-			canonicalRemoteParent, err = origins.CanonicalExternalOrigin(ingress.ParentOrigin)
-			if err != nil {
-				return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
-			}
-			upstreamURL, err := url.Parse(mapping.Upstream)
-			if err != nil || upstreamURL.Port() == "" {
-				return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
-			}
-			upstreamPort, err := strconv.Atoi(upstreamURL.Port())
-			if err != nil {
-				return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
-			}
-			otherExclude, err := otherUpstreamsExclude(configuration.Value, version.ID, managementPort)
-			if err != nil {
-				return domain.Response{}, err
-			}
-			exclude = otherExclude
-			reservation.PreferredPort = upstreamPort
-			reservation.ExternalOrigin = canonicalRemoteOrigin
-			remoteOrigin = mapping.Origin
-			remoteParent = ingress.ParentOrigin
-			if externalShell {
-				remoteParent = ""
-				cfg, err := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
-				if err != nil {
-					return domain.Response{}, err
-				}
-				network := cfg["network"].(map[string]any)
-				if network["remote_enabled"] == true {
-					remoteParent, _ = network["external_base_url"].(string)
-				}
-			}
-			upstreamOrigin = mapping.Upstream
-		}
-		bound := true
-		marker, markerErr := tx.ResourceRow("origin_ledger_binding", library.ID)
-		if markerErr != nil {
-			if !errors.Is(markerErr, domain.ErrNotFound) {
-				return domain.Response{}, markerErr
-			}
-			bound = false
-		} else if err := s.ledger.BindingMatch(marker.Value); err != nil {
-			// A remembered ledger that is no longer the opened one fails the
-			// renderer closed for this library; ordinary flows continue.
-			return domain.Response{}, &Error{Reason: ReasonBindingMismatch}
-		}
-		record, err := s.ledger.Reserve(reservation, pool, exclude)
-		if err != nil {
-			var ownership *origins.Error
-			if ingress.Remote && errors.As(err, &ownership) && ownership.Reason == origins.ReasonOriginConflict {
-				return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
-			}
-			return domain.Response{}, mapLedgerError(err)
-		}
-		origin := origins.Origin(record.Port)
-		binding := Binding{LibraryID: library.ID, VersionID: version.ID, DocumentID: version.DocumentID, ContentSetID: version.ContentSetID, PayloadSHA256: version.PayloadSHA, Origin: origin}
-		if candidate != nil {
-			binding.DraftID = candidate.ID
-			binding.DraftRevision = candidate.Revision
-		}
-		if err := s.ensureListener(binding, remoteOrigin, remoteParent); err != nil {
-			// The reservation stays recorded and sticky; only the bind failed.
-			return domain.Response{}, err
 		}
 		trashGeneration := int64(0)
 		var draftLifecycle map[string]int64
@@ -658,88 +507,138 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 			}
 			trashGeneration = lifecycle.TrashGeneration
 		}
-		deliveryOrigin := origin
-		parentOrigin := s.ManagementOrigin()
-		if parentOrigin == "" {
-			if network, ok := func() (map[string]any, bool) {
-				v, err := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
-				if err != nil {
-					return nil, false
-				}
-				n, ok := v["network"].(map[string]any)
-				return n, ok
-			}(); ok {
-				if listener, ok := network["listener"].(map[string]any); ok {
-					parentOrigin = "http://" + fmt.Sprint(listener["bind"]) + ":" + fmt.Sprint(listener["port"])
-				}
+		localOrigin := s.localOriginFromConfig(configuration.Value)
+		parentOrigin := localOrigin
+		if ingress.Remote && !externalShell {
+			canonicalParent, err := origins.CanonicalExternalOrigin(ingress.ParentOrigin)
+			if err != nil {
+				return domain.Response{}, &Error{Reason: ReasonRemoteIngress}
 			}
-		}
-		if ingress.Remote {
-			deliveryOrigin = canonicalRemoteOrigin
-			parentOrigin = canonicalRemoteParent
-		} else {
-			upstreamOrigin = origin
+			parentOrigin = canonicalParent
 		}
 		if externalShell {
 			parentOrigin = shell.Origin
 		}
-		if err := publishContentOrigin(tx, record); err != nil {
-			return domain.Response{}, err
-		}
-		view, err := s.newDelivery(writer, binding, deliveryOrigin, parentOrigin, upstreamOrigin, ingress.Remote, library.RuntimeGeneration, trashGeneration, draftLifecycle, ref, shell)
-		if err != nil {
-			return domain.Response{}, err
-		}
-		if !bound {
-			identity, err := s.ledger.Identity()
-			if err != nil {
-				return domain.Response{}, mapLedgerError(err)
-			}
-			value, err := json.Marshal(origins.Identity{LedgerID: identity.LedgerID, Path: identity.Path})
-			if err != nil {
-				return domain.Response{}, err
-			}
-			if _, err := tx.MutateResource(domain.Resource{Kind: "origin_ledger_binding", ID: library.ID, Value: value}, 0, "origin.bound"); err != nil {
-				return domain.Response{}, err
-			}
-		}
-		body, err := json.Marshal(map[string]any{
-			"version_id":       versionID,
-			"render_origin":    deliveryOrigin,
-			"session_id":       view.ID,
-			"handoff":          map[string]any{"url": deliveryOrigin + "/__haeryong/handoff", "secret": view.OfferValue, "expires_at": view.OfferExpires.Format(time.RFC3339Nano)},
-			"lease_expires_at": view.LeaseExpires.Format(time.RFC3339Nano),
-		})
-		if err != nil {
-			return domain.Response{}, err
+		binding := Binding{
+			LibraryID:     library.ID,
+			VersionID:     version.ID,
+			DocumentID:    version.DocumentID,
+			ContentSetID:  version.ContentSetID,
+			PayloadSHA256: version.PayloadSHA,
+			Origin:        localOrigin,
+			IsDraft:       candidate != nil,
 		}
 		if candidate != nil {
-			var fields map[string]any
-			if err := json.Unmarshal(body, &fields); err != nil {
-				return domain.Response{}, err
-			}
-			fields["draft_id"], fields["revision"], fields["page_path"] = candidate.ID, candidate.Revision, candidate.Page
-			body, err = json.Marshal(fields)
-			if err != nil {
-				return domain.Response{}, err
-			}
+			binding.DraftID = candidate.ID
+			binding.DraftRevision = candidate.Revision
+			binding.DraftPage = candidate.Page
 		}
-		return domain.Response{Status: 201, Body: body}, nil
+		view, rawToken, err := s.newDelivery(writer, binding, parentOrigin, ingress.Remote, companionLocal, library.RuntimeGeneration, trashGeneration, draftLifecycle, ref, shell)
+		if err != nil {
+			return domain.Response{}, err
+		}
+		renewURL := "/api/v1/versions/" + versionID + "/render-sessions/" + view.ID + "/renew"
+		closeURL := "/api/v1/versions/" + versionID + "/render-sessions/" + view.ID + "/close"
+		entrySuffix := ""
+		if candidate != nil {
+			renewURL = "/api/v1/drafts/" + candidate.ID + "/render-sessions/" + view.ID + "/renew"
+			closeURL = "/api/v1/drafts/" + candidate.ID + "/render-sessions/" + view.ID
+			entrySuffix = escapeCapabilityPath(candidate.Page)
+		} else if version.DefaultPage != nil && *version.DefaultPage != "" {
+			entrySuffix = escapeCapabilityPath(*version.DefaultPage)
+		}
+		// F1 hash-only capability token invariant: durable operation_receipts
+		// store ONLY non-secret session metadata and NEVER the raw session_token.
+		receiptFields := map[string]any{
+			"version_id": versionID,
+			"session_id": view.ID,
+			"delivery":   DeliverySinglePortOpaqueSandbox,
+			"state":      "active",
+			"expires_at": view.LeaseExpires.Format(time.RFC3339Nano),
+			"renew_url":  renewURL,
+			"close_url":  closeURL,
+		}
+		if candidate != nil {
+			receiptFields["draft_id"] = candidate.ID
+			receiptFields["revision"] = candidate.Revision
+			receiptFields["page_path"] = candidate.Page
+			receiptFields["etag"] = candidate.ETag
+		}
+		if externalShell && !ingress.Remote && localOrigin != "" {
+			receiptFields["render_origin"] = localOrigin
+		}
+		receiptBody, err := json.Marshal(receiptFields)
+		if err != nil {
+			s.terminate(view.ID)
+			return domain.Response{}, err
+		}
+		fresh = &freshOpen{
+			id:          view.ID,
+			rawToken:    rawToken,
+			isDraft:     candidate != nil,
+			entrySuffix: entrySuffix,
+		}
+		return domain.Response{Status: 201, Body: receiptBody}, nil
 	})
+	if err != nil {
+		if fresh != nil {
+			s.terminate(fresh.id)
+		}
+		return domain.Response{}, err
+	}
+	if fresh == nil {
+		// Same-key replay from operation_receipts: return non-secret session
+		// metadata only, never re-emitting any raw capability token.
+		return response, nil
+	}
+	var liveFields map[string]any
+	if err := json.Unmarshal(response.Body, &liveFields); err != nil {
+		s.terminate(fresh.id)
+		return domain.Response{}, err
+	}
+	prefix := "/r/"
+	if fresh.isDraft {
+		prefix = "/rd/"
+	}
+	contentBase := prefix + fresh.rawToken + "/"
+	liveFields["content_base_url"] = contentBase
+	liveFields["entry_url"] = contentBase + fresh.entrySuffix
+	liveBody, err := json.Marshal(liveFields)
+	if err != nil {
+		s.terminate(fresh.id)
+		return domain.Response{}, err
+	}
+	response.Body = liveBody
+	return response, nil
+}
+
+func (s *Service) localOriginFromConfig(raw []byte) string {
+	if origin := s.ManagementOrigin(); origin != "" {
+		return origin
+	}
+	v, err := appconfig.Decode(strings.NewReader(string(raw)), "json")
+	if err != nil {
+		return ""
+	}
+	network, ok := v["network"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	listener, ok := network["listener"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	return "http://" + fmt.Sprint(listener["bind"]) + ":" + fmt.Sprint(listener["port"])
 }
 
 // openView is the immutable result of creating a delivery session.
 type openView struct {
 	ID           string
 	LeaseExpires time.Time
-	OfferValue   string
-	OfferExpires time.Time
 }
 
-// Renew extends an active session's lease. It requires the caller to own the
-// exact known session, the current version to remain visible (a restore
-// after a lifecycle denial never resurrects a terminated delivery), and the
-// session's captured library generation to still be current.
+// Renew extends an active session's lease without minting or returning a new
+// capability token.
 func (s *Service) Renew(ctx context.Context, token, versionID, sessionID string) (domain.Response, error) {
 	return s.RenewWithIngress(ctx, token, versionID, sessionID, Ingress{})
 }
@@ -753,6 +652,9 @@ func (s *Service) RenewWithIngress(ctx context.Context, token, versionID, sessio
 
 func (s *Service) renew(ctx context.Context, token, versionID, draftID, sessionID string, ingress Ingress) (domain.Response, error) {
 	if appauth.IsCockpit(ctx) {
+		if ingress.Remote && draftID != "" {
+			return domain.Response{}, domain.ErrDenied
+		}
 		if _, err := s.checkShell(ctx, ingress); err != nil {
 			return domain.Response{}, err
 		}
@@ -768,13 +670,18 @@ func (s *Service) renew(ctx context.Context, token, versionID, draftID, sessionI
 	if err != nil {
 		return domain.Response{}, err
 	}
-	if current.closed || current.principalRef != "" && !current.live(s.opts.Now()) {
+	if current.closed || !current.live(s.opts.Now()) {
+		if current.closed || current.principalRef != "" {
+			return domain.Response{}, &Error{Reason: ReasonClosedSession}
+		}
+		// Expired capability tokens are never reactivated (Case 5).
+		s.terminate(sessionID)
 		return domain.Response{}, &Error{Reason: ReasonClosedSession}
 	}
 	if current.remote != ingress.Remote || (ingress.Remote && !sameExternalOrigin(current.parentOrigin, ingress.ParentOrigin)) {
 		return domain.Response{}, &Error{Reason: ReasonDeniedDelivery}
 	}
-	check, refusal := s.authorizeCurrent(ctx, current)
+	check, refusal, _ := s.authorizeCurrent(ctx, current)
 	switch check {
 	case authorityOK:
 	case authorityDefinite:
@@ -787,21 +694,31 @@ func (s *Service) renew(ctx context.Context, token, versionID, draftID, sessionI
 		return domain.Response{}, &Error{Reason: ReasonTransientOwner}
 	}
 	if err := s.checkGeneration(ctx, current.generation); err != nil {
+		s.terminate(sessionID)
 		return domain.Response{}, err
 	}
 	s.mu.Lock()
 	session := s.sessions[sessionID]
-	if session == nil || session.closed || session.Generation != current.generation || session.principalRef != "" && !s.opts.Now().Before(session.LeaseExpires) {
-		closed := session != nil && (session.closed || session.principalRef != "" && !s.opts.Now().Before(session.LeaseExpires))
+	if session == nil || session.closed || session.Generation != current.generation || !s.opts.Now().Before(session.LeaseExpires) {
+		closed := session != nil && (session.closed || !s.opts.Now().Before(session.LeaseExpires))
+		if session != nil && !s.opts.Now().Before(session.LeaseExpires) {
+			session.end()
+			delete(s.byTokenHash, session.secretHash)
+		}
 		s.mu.Unlock()
 		if closed {
 			return domain.Response{}, &Error{Reason: ReasonClosedSession}
 		}
 		return domain.Response{}, &Error{Reason: ReasonUnknownSession}
 	}
-	session.LeaseExpires = s.opts.Now().Add(s.opts.Lease)
+	nextExpiry := s.opts.Now().Add(s.opts.Lease)
+	session.LeaseExpires = nextExpiry
 	s.mu.Unlock()
-	body, err := json.Marshal(map[string]string{"session_id": sessionID, "state": "active"})
+	body, err := json.Marshal(map[string]string{
+		"session_id": sessionID,
+		"state":      "active",
+		"expires_at": nextExpiry.Format(time.RFC3339Nano),
+	})
 	if err != nil {
 		return domain.Response{}, err
 	}
@@ -819,7 +736,7 @@ func (s *Service) OwnsSession(principalID, versionID, sessionID string) bool {
 }
 
 // TerminateRemoteSession marks a known remote session for the version closed
-// when its remote route is disabled or removed.
+// when remote ingress is disabled.
 func (s *Service) TerminateRemoteSession(principalID, versionID, sessionID string) {
 	if s == nil {
 		return
@@ -828,16 +745,11 @@ func (s *Service) TerminateRemoteSession(principalID, versionID, sessionID strin
 	defer s.mu.Unlock()
 	if session := s.sessions[sessionID]; session != nil && session.principalRef == "" && session.remote && session.PrincipalID == principalID && session.Binding.VersionID == versionID {
 		session.end()
+		delete(s.byTokenHash, session.secretHash)
 	}
 }
 
-// Close terminates a delivery session. Closing a known owned session stays
-// possible after any lifecycle change (the host must be able to end delivery
-// when a document becomes trash) and is idempotent; a session id unknown to
-// this process (for example after restart, when delivery sessions are
-// ephemeral) is reported absent without disclosure. The origin reservation
-// is never released, and an explicitly closed selection is never reopened by
-// renewal or recovery.
+// Close terminates a delivery session idempotently.
 func (s *Service) Close(ctx context.Context, token, versionID, sessionID string) (domain.Response, error) {
 	return s.CloseWithIngress(ctx, token, versionID, sessionID, Ingress{})
 }
@@ -853,13 +765,12 @@ func (s *Service) CloseWithIngress(ctx context.Context, token, versionID, sessio
 		return domain.Response{}, &Error{Reason: ReasonUnknownSession}
 	}
 	session.end()
+	delete(s.byTokenHash, session.secretHash)
 	return domain.Response{Status: 204}, nil
 }
 
 // controlKnownSession authenticates the caller and verifies ownership of the
-// exact known session without any document-lifecycle masking: closing and
-// renewing a session the caller owns must not depend on the target still
-// being visible. Unknown ids are nondisclosing.
+// exact known session without any document-lifecycle masking.
 func (s *Service) controlKnownSession(ctx context.Context, token, versionID, sessionID string, ingress Ingress) (snapshot, error) {
 	var current snapshot
 	err := s.store.Write(ctx, func(tx app.WriteTx) error {
@@ -891,14 +802,13 @@ func (s *Service) snapshot(id string) snapshot {
 	return snapshot{}
 }
 
-// terminate marks a session permanently closed after a definitive authority
-// denial; a lease expiring is not an explicit close, but revocation, scope
-// loss or a lifecycle denial ends the delivery session entirely.
+// terminate marks a session permanently closed and removes its token hash index.
 func (s *Service) terminate(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if session := s.sessions[id]; session != nil {
 		session.end()
+		delete(s.byTokenHash, session.secretHash)
 	}
 }
 
@@ -917,136 +827,114 @@ func (s *Service) checkGeneration(ctx context.Context, generation string) error 
 	})
 }
 
-// currentPool derives the effective renderer pool and excluded ports (the
-// management listener and renderer_mappings upstreams) from a configuration
-// value captured inside the caller's transaction.
-func currentPool(raw []byte) (origins.Pool, func(int) bool, error) {
-	value, err := appconfig.Decode(strings.NewReader(string(raw)), "json")
-	if err != nil {
-		return origins.Pool{}, nil, err
-	}
-	if err := appconfig.Validate(value); err != nil {
-		return origins.Pool{}, nil, err
-	}
-	base, count := appconfig.RendererPool(value)
-	excluded := map[int]bool{}
-	network := value["network"].(map[string]any)
-	listener := network["listener"].(map[string]any)
-	if port, err := intValue(listener["port"]); err == nil {
-		excluded[port] = true
-	}
-	if mappings, ok := network["renderer_mappings"].([]any); ok {
-		for _, entry := range mappings {
-			upstream, ok := entry.(map[string]any)["upstream"].(string)
-			if !ok {
-				continue
-			}
-			if host, portText, err := net.SplitHostPort(strings.TrimPrefix(strings.TrimPrefix(upstream, "https://"), "http://")); err == nil && host != "" {
-				if port, err := strconv.Atoi(portText); err == nil {
-					excluded[port] = true
-				}
-			}
-		}
-	}
-	return origins.Pool{BasePort: base, Count: count}, func(port int) bool { return excluded[port] }, nil
-}
-
-// otherUpstreamsExclude excludes the configured/runtime management port and
-// every renderer_mappings upstream except the selected version's own mapping.
-func otherUpstreamsExclude(raw []byte, versionID string, managementPort int) (func(int) bool, error) {
-	value, err := appconfig.Decode(strings.NewReader(string(raw)), "json")
-	if err != nil {
-		return nil, err
-	}
-	excluded := map[int]bool{}
-	if managementPort > 0 {
-		excluded[managementPort] = true
-	}
-	network, _ := value["network"].(map[string]any)
-	if network != nil {
-		if listener, ok := network["listener"].(map[string]any); ok {
-			if port, err := intValue(listener["port"]); err == nil {
-				excluded[port] = true
-			}
-		}
-	}
-	for _, mapping := range appconfig.RendererMappings(value) {
-		if mapping.VersionID == versionID {
-			continue
-		}
-		if u, err := url.Parse(mapping.Upstream); err == nil && u.Port() != "" {
-			if port, err := strconv.Atoi(u.Port()); err == nil {
-				excluded[port] = true
-			}
-		}
-	}
-	return func(port int) bool { return excluded[port] }, nil
-}
-
-// DeliveryView is the validated delivery session used by the renderer
-// origin server for one request.
+// DeliveryView is the validated delivery session used by the single-port
+// renderer handler for one content request.
 type DeliveryView struct {
-	Shell        appconfig.ShellOrigin
-	Lifetime     context.Context
-	cookieName   string
-	ID           string
-	VersionID    string
-	Origin       string
-	OwnerSession string
-	PrincipalID  string
+	Shell            appconfig.ShellOrigin
+	RegisteredShells []string
+	Lifetime         context.Context
+	ID               string
+	VersionID        string
+	DocumentID       string
+	PayloadSHA256    string
+	DraftID          string
+	DraftRevision    int64
+	IsDraft          bool
+	ParentOrigin     string
+	Remote           bool
+	CompanionLocal   bool
+	OwnerSession     string
+	PrincipalID      string
 }
 
-// Cookie exposes the per-delivery narrow cookie of a session for the one
-// handoff consumption that establishes it.
-func (s *Service) Cookie(sessionID string) (name, value string, ok bool) {
-	current := s.snapshot(sessionID)
-	if current.ID == "" {
-		return "", "", false
-	}
-	return current.cookieName, current.cookieValue, true
-}
-
-// AuthorizeDelivery validates a renderer-origin request's narrow cookie and
-// the CURRENT delivery authority behind the session. Definitive denial ends
-// the session and clears the cookie; transient failures are retryable.
-func (s *Service) AuthorizeDelivery(ctx context.Context, versionID, origin, deliveryID, secret string) (*DeliveryView, error) {
-	return s.AuthorizeNamedDelivery(ctx, versionID, origin, deliveryID, secret, "")
-}
-
-func (s *Service) AuthorizeNamedDelivery(ctx context.Context, versionID, origin, deliveryID, secret, name string) (*DeliveryView, error) {
-	current := s.snapshot(deliveryID)
-	if current.ID == "" || !current.live(s.opts.Now()) || name != "" && name != current.cookieName ||
-		current.binding.VersionID != versionID || !sameDeliveryOrigin(current.deliveryOrigin, origin) ||
-		subtle.ConstantTimeCompare([]byte(hashOf(secret)), []byte(current.secretHash)) != 1 {
+// AuthorizeCapability validates a single-port capability path token
+// (/r/{token}/... or /rd/{token}/...) by SHA-256 hash lookup and rechecks
+// current authority, lease expiry, runtime generation, and document/draft
+// lifecycle. Definitive denials permanently terminate the session.
+func (s *Service) AuthorizeCapability(ctx context.Context, isDraft bool, rawToken string) (*DeliveryView, error) {
+	if rawToken == "" {
 		return nil, &Error{Reason: ReasonDeniedDelivery}
 	}
-	check, _ := s.authorizeCurrent(ctx, current)
+	digest := hashOf(rawToken)
+	now := s.opts.Now()
+	s.mu.Lock()
+	id, ok := s.byTokenHash[digest]
+	var current snapshot
+	if ok && !s.stopped {
+		if session := s.sessions[id]; session != nil &&
+			session.Binding.IsDraft == isDraft &&
+			!session.closed &&
+			now.Before(session.LeaseExpires) &&
+			subtle.ConstantTimeCompare([]byte(digest), []byte(session.secretHash)) == 1 {
+			current = session.copy()
+		} else if session != nil && !now.Before(session.LeaseExpires) {
+			session.end()
+			delete(s.byTokenHash, session.secretHash)
+		}
+	}
+	s.mu.Unlock()
+	if current.ID == "" {
+		return nil, &Error{Reason: ReasonDeniedDelivery}
+	}
+	check, _, shells := s.authorizeCurrent(ctx, current)
 	switch check {
 	case authorityOK:
-		if !s.snapshot(deliveryID).live(s.opts.Now()) {
+		if !s.snapshot(current.ID).live(s.opts.Now()) {
 			return nil, &Error{Reason: ReasonDeniedDelivery}
 		}
-		return current.view(), nil
+		return current.view(shells), nil
 	case authorityDefinite:
-		s.terminate(deliveryID)
+		s.terminate(current.ID)
 		return nil, &Error{Reason: ReasonDeniedDelivery}
 	default:
 		return nil, &Error{Reason: ReasonTransientOwner}
 	}
 }
 
-// GuardDelivery rechecks a delivery session's lease, its exact version and
-// the current authority for per-write use during protected streaming.
+// RegisteredShellHosts returns the normalized host[:port] values of currently
+// registered Gul shell_origins so single-port infrastructure routes such as
+// /__haeryong/loader.js can serve requests proxied by a registered Gul shell.
+func (s *Service) RegisteredShellHosts(ctx context.Context) ([]string, error) {
+	if s == nil || s.store == nil {
+		return nil, nil
+	}
+	var hosts []string
+	err := s.store.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		value, err := appconfig.Decode(strings.NewReader(string(cfg.Value)), "json")
+		if err != nil {
+			return err
+		}
+		for _, shell := range appconfig.ShellOrigins(value) {
+			if u, err := url.Parse(shell.Origin); err == nil && u.Host != "" {
+				hosts = append(hosts, u.Host)
+			}
+			if _, canonicalHost, _, ok := appconfig.CanonicalOrigin(shell.Origin); ok && canonicalHost != "" {
+				hosts = append(hosts, canonicalHost)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(hosts)
+	return slices.Compact(hosts), nil
+}
+
+// GuardDelivery rechecks a delivery session's lease, its exact version/draft
+// binding, and current authority for per-write use during protected streaming.
 func (s *Service) GuardDelivery(ctx context.Context, versionID, deliveryID string) error {
 	current := s.snapshot(deliveryID)
 	if current.ID == "" || !current.live(s.opts.Now()) || current.binding.VersionID != versionID {
 		return &Error{Reason: ReasonDeniedDelivery}
 	}
-	check, _ := s.authorizeCurrent(ctx, current)
+	check, _, _ := s.authorizeCurrent(ctx, current)
 	switch check {
 	case authorityOK:
-		// Bounded reads and writes are progress. Idle sessions still expire;
-		// an active transfer does not require a separate host renewal timer.
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		session := s.sessions[deliveryID]
@@ -1073,21 +961,28 @@ const (
 	authorityTransient
 )
 
-// authorizeCurrent applies the one shared current-delivery authorization:
-// the remembered owner session or scoped credential plus the exact
-// version's current lifecycle, anchors, and (for remote sessions) the
-// active supported private renderer route. Definitive denials (revocation,
-// expiry, scope loss, hidden lifecycle, disabled/changed remote mapping) are
-// terminal.
-func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) (authorityCheck, *Error) {
+// authorizeCurrent applies the shared current-delivery authorization:
+// remembered owner session / workflow credential / cockpit principal, runtime
+// generation, version or draft lifecycle, registered Gul shell generation, and
+// (for non-cockpit remote sessions) remote management enablement.
+func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) (authorityCheck, *Error, []string) {
 	var check authorityCheck
 	var refusal *Error
+	var registeredShells []string
 	err := s.store.Write(ctx, func(tx app.WriteTx) error {
-		var err error
-		if current.binding.DraftID != "" {
-			err = s.draftAuthorityCurrent(tx, current)
-		} else {
-			err = s.auth.DeliveryAuthorityCurrent(ctx, tx, current.authorityKind, current.authorityID, current.principalID, current.binding.VersionID)
+		library, err := tx.Library()
+		if err != nil {
+			return err
+		}
+		if library.RuntimeGeneration != current.generation {
+			err = domain.ErrNotFound
+		}
+		if err == nil {
+			if current.binding.DraftID != "" {
+				err = s.draftAuthorityCurrent(tx, current)
+			} else {
+				err = s.auth.DeliveryAuthorityCurrent(ctx, tx, current.authorityKind, current.authorityID, current.principalID, current.binding.VersionID)
+			}
 		}
 		if err == nil && current.binding.DraftID == "" {
 			d, e := tx.LifecycleDocument(current.binding.DocumentID)
@@ -1096,22 +991,35 @@ func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) (autho
 				err = domain.ErrNotFound
 			}
 		}
-		if err == nil && current.principalRef != "" {
-			shell, shellErr := registeredShell(tx, current.shell.Origin, current.shell.Scope)
-			if errors.As(shellErr, &refusal) || shellErr == nil && shell != current.shell {
-				err = domain.ErrDenied
+		if err == nil {
+			cfg, cfgErr := tx.Configuration()
+			if cfgErr != nil {
+				err = cfgErr
 			} else {
-				err = shellErr
-			}
-		}
-		if err == nil && current.remote {
-			if _, routeErr := s.verifyRemoteRouteTx(tx, current.binding.VersionID, current.parentOrigin, current.deliveryOrigin, current.upstreamOrigin, current.principalRef != ""); routeErr != nil {
-				var renderErr *Error
-				if errors.As(routeErr, &renderErr) && renderErr.Reason == ReasonRemoteIngress {
-					refusal = renderErr
-					err = domain.ErrDenied
+				value, decErr := appconfig.Decode(strings.NewReader(string(cfg.Value)), "json")
+				if decErr != nil {
+					err = decErr
 				} else {
-					err = routeErr
+					for _, sh := range appconfig.ShellOrigins(value) {
+						if sh.Origin != "" {
+							registeredShells = append(registeredShells, sh.Origin)
+						}
+					}
+					if current.principalRef != "" {
+						shell, shellErr := registeredShell(tx, current.shell.Origin, current.shell.Scope)
+						if errors.As(shellErr, &refusal) || shellErr == nil && shell != current.shell {
+							err = domain.ErrDenied
+						} else {
+							err = shellErr
+						}
+					} else if current.remote {
+						network, _ := value["network"].(map[string]any)
+						external, _ := network["external_base_url"].(string)
+						if network == nil || network["remote_enabled"] != true || external == "" || !sameExternalOrigin(external, current.parentOrigin) {
+							refusal = &Error{Reason: ReasonRemoteIngress}
+							err = domain.ErrDenied
+						}
+					}
 				}
 			}
 		}
@@ -1127,126 +1035,24 @@ func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) (autho
 		return nil
 	})
 	if err != nil {
-		return authorityTransient, nil
+		return authorityTransient, nil, nil
 	}
-	return check, refusal
+	return check, refusal, registeredShells
 }
 
-// ConsumeHandoff atomically redeems the one-use handoff secret of a session
-// and applies the full current delivery authority before any cookie is
-// issued. A second use never re-establishes delivery; an expired secret is
-// denied.
-func (s *Service) ConsumeHandoff(ctx context.Context, versionID, origin, secret string) (*DeliveryView, error) {
-	view, _, err := s.ConsumeBrowserHandoff(ctx, versionID, origin, secret, "", true, nil)
-	return view, err
-}
-
-func (s *Service) ConsumeBrowserHandoff(ctx context.Context, versionID, origin, secret, parent string, legacyAllowed bool, slots []CookieSlot) (*DeliveryView, []string, error) {
-	hash := hashOf(secret)
-	var current snapshot
-	s.mu.Lock()
-	for _, session := range s.sessions {
-		deliveryOrigin := session.deliveryOrigin
-		if deliveryOrigin == "" {
-			deliveryOrigin = session.Binding.Origin
-		}
-		if session.Binding.VersionID != versionID || !sameDeliveryOrigin(deliveryOrigin, origin) {
-			continue
-		}
-		offer := session.offer
-		if offer == nil || offer.used || subtle.ConstantTimeCompare([]byte(hash), []byte(offer.secretHash)) != 1 {
-			continue
-		}
-		if session.principalRef != "" && parent != session.shell.Origin || session.principalRef == "" && !legacyAllowed {
-			s.mu.Unlock()
-			return nil, nil, &Error{Reason: ReasonHandoffOrigin}
-		}
-		if offer.consuming {
-			s.mu.Unlock()
-			return nil, nil, &Error{Reason: ReasonTransientOwner}
-		}
-		if !s.opts.Now().Before(offer.ExpiresAt) || session.closed || session.principalRef != "" && !s.opts.Now().Before(session.LeaseExpires) {
-			s.mu.Unlock()
-			return nil, nil, &Error{Reason: ReasonDeniedDelivery}
-		}
-		// Reserve the single consumer while current authority is checked.
-		// Transient failure releases this claim without burning the secret.
-		offer.consuming = true
-		current = session.copy()
-		break
-	}
-	s.mu.Unlock()
-	if current.ID == "" {
-		return nil, nil, &Error{Reason: ReasonDeniedDelivery}
-	}
-	check, _ := s.authorizeCurrent(ctx, current)
-	if check == authorityOK && current.principalRef != "" {
-		// Recheck presented slots outside render.mu. A former parent whose
-		// registry or lifecycle authority was withdrawn no longer occupies
-		// the jar, even if its stored lease has time left.
-		for _, slot := range slots {
-			id, cookieSecret, ok := strings.Cut(slot.Value, ".")
-			if !ok {
-				continue
-			}
-			_, err := s.AuthorizeNamedDelivery(ctx, versionID, origin, id, cookieSecret, slot.Name)
-			var temporarilyUnavailable *Error
-			if errors.As(err, &temporarilyUnavailable) && temporarilyUnavailable.Reason == ReasonTransientOwner {
-				check = authorityTransient
-				break
-			}
-		}
-	}
-	s.mu.Lock()
-	session := s.sessions[current.ID]
-	if session == nil {
-		s.mu.Unlock()
-		return nil, nil, &Error{Reason: ReasonDeniedDelivery}
-	}
-	session.offer.consuming = false
-	if check == authorityTransient && !session.closed && !session.offer.used {
-		s.mu.Unlock()
-		return nil, nil, &Error{Reason: ReasonTransientOwner}
-	}
-	if check != authorityOK || session.closed || session.offer.used || s.stopped || !s.opts.Now().Before(session.offer.ExpiresAt) || session.principalRef != "" && !s.opts.Now().Before(session.LeaseExpires) {
-		session.end()
-		s.mu.Unlock()
-		return nil, nil, &Error{Reason: ReasonDeniedDelivery}
-	}
-	var evict []string
-	if current.principalRef != "" {
-		var err error
-		evict, err = s.replaceableSlots(current, slots)
-		if err != nil {
-			s.mu.Unlock()
-			return nil, nil, err
-		}
-	}
-	session.offer.used = true
-	s.mu.Unlock()
-	return current.view(), evict, nil
-}
-
-func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOrigin, parentOrigin, upstreamOrigin string, remote bool, generation string, trashGeneration int64, draftLifecycle map[string]int64, ref string, shell shellRegistration) (openView, error) {
+func (s *Service) newDelivery(writer domain.Session, binding Binding, parentOrigin string, remote, companionLocal bool, generation string, trashGeneration int64, draftLifecycle map[string]int64, ref string, shell shellRegistration) (openView, string, error) {
 	id := randomUUID()
-	// The stored hash is over the SAME cookie secret issued at handoff.
-	cookieSecret, secretHash := randomToken()
-	handoffSecret, handoffHash := randomToken()
+	rawToken, secretHash := randomToken()
 	now := s.opts.Now()
-	if deliveryOrigin == "" {
-		deliveryOrigin = binding.Origin
-	}
 	authorityKind, authorityID := appauth.DeliveryAuthority(writer)
+	lifetime, cancel := context.WithCancel(context.Background())
 	session := &delivery{
 		ID:              id,
-		cookieName:      "hyr_view_" + binding.VersionID + "_" + id,
-		cookieValue:     id + "." + cookieSecret,
 		secretHash:      secretHash,
 		Binding:         binding,
-		deliveryOrigin:  deliveryOrigin,
 		parentOrigin:    parentOrigin,
-		upstreamOrigin:  upstreamOrigin,
 		remote:          remote,
+		companionLocal:  companionLocal,
 		OwnerSession:    writer.ID,
 		authorityKind:   authorityKind,
 		authorityID:     authorityID,
@@ -1255,80 +1061,37 @@ func (s *Service) newDelivery(writer domain.Session, binding Binding, deliveryOr
 		TrashGeneration: trashGeneration,
 		DraftLifecycle:  draftLifecycle,
 		LeaseExpires:    now.Add(s.opts.Lease),
-		offer:           &handoff{secretHash: handoffHash, value: handoffSecret, ExpiresAt: now.Add(s.opts.HandoffTTL)},
+		lifetime:        lifetime,
+		cancel:          cancel,
 	}
 	if ref != "" {
 		session.principalRef, session.shell = ref, shell
-		session.cookieName = ExternalCookiePrefix(binding.VersionID, deliveryOrigin) + id
-		session.lifetime, session.cancel = context.WithCancel(context.Background())
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
 		session.end()
-		return openView{}, &Error{Reason: ReasonClosedSession}
-	}
-	if existing, ok := s.sessions[id]; ok {
-		return openView{ID: existing.ID, LeaseExpires: existing.LeaseExpires, OfferValue: existing.offer.value, OfferExpires: existing.offer.ExpiresAt}, nil
+		return openView{}, "", &Error{Reason: ReasonClosedSession}
 	}
 	s.sessions[id] = session
-	return openView{ID: session.ID, LeaseExpires: session.LeaseExpires, OfferValue: session.offer.value, OfferExpires: session.offer.ExpiresAt}, nil
+	s.byTokenHash[secretHash] = id
+	return openView{ID: session.ID, LeaseExpires: session.LeaseExpires}, rawToken, nil
 }
 
-// ensureListener lazily binds the loopback listener of a reserved origin.
-// A bind collision fails visibly; the reservation stays sticky and a
-// same-selection retry under current authority may re-attempt when the port
-// is actually free. No listener, delivery session or handoff secret exists
-// before the durable reservation. When a remote origin is activated, the
-// server's remote endpoint is configured even if a local listener already
-// exists.
-func (s *Service) ensureListener(binding Binding, remoteOrigin, remoteParent string) error {
+// beginRead registers an in-flight content read with Shutdown drain tracking.
+func (s *Service) beginRead() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.stopped {
-		return &Error{Reason: ReasonClosedSession}
+		return false
 	}
-	if _, ok := s.listeners[binding.Origin]; ok {
-		if remoteOrigin != "" {
-			server, hasServer := s.servers[binding.Origin]
-			remoteServer, supported := server.(RemoteEndpointServer)
-			if !hasServer || !supported {
-				return &Error{Reason: ReasonRemoteIngress}
-			}
-			remoteServer.SetRemoteEndpoint(remoteOrigin, remoteParent)
-		}
-		return nil
-	}
-	if remoteOrigin != "" && s.opts.NewServer == nil {
-		return &Error{Reason: ReasonRemoteIngress}
-	}
-	var server Server
-	if s.opts.NewServer != nil {
-		server = s.opts.NewServer(binding.Origin, binding)
-		if remoteOrigin != "" {
-			remoteServer, supported := server.(RemoteEndpointServer)
-			if !supported {
-				return &Error{Reason: ReasonRemoteIngress}
-			}
-			remoteServer.SetRemoteEndpoint(remoteOrigin, remoteParent)
-		}
-	}
-	listener, err := s.opts.Listen("tcp", strings.TrimPrefix(binding.Origin, "http://"))
-	if err != nil {
-		return &Error{Reason: ReasonBindConflict}
-	}
-	s.listeners[binding.Origin] = listener
-	if server != nil {
-		s.servers[binding.Origin] = server
-		go func() { _ = server.Serve(listener) }()
-	}
-	return nil
+	s.activeReads.Add(1)
+	return true
 }
 
-// Shutdown ends this daemon generation's delivery authority and listeners.
-// Origin ownership remains durable. The composition root calls it on both
-// process stop and controlled in-process restart before constructing a new
-// facade, so an old listener cannot occupy the replacement's sticky port.
+// Shutdown ends this daemon generation's delivery authority, wipes all
+// ephemeral capability tokens, and waits until in-flight content reads and
+// their read pins have drained.
 func (s *Service) Shutdown() error {
 	s.mu.Lock()
 	if s.shutdownDone != nil {
@@ -1337,37 +1100,22 @@ func (s *Service) Shutdown() error {
 		<-done
 		return s.shutdownErr
 	}
-	s.shutdownDone = make(chan struct{})
+	done := make(chan struct{})
+	s.shutdownDone = done
 	s.stopped = true
 	for _, session := range s.sessions {
 		session.end()
 	}
-	listeners, servers := s.listeners, s.servers
-	s.listeners = map[string]net.Listener{}
-	s.servers = map[string]Server{}
+	s.byTokenHash = map[string]string{}
+	s.shutdownErr = nil
 	s.mu.Unlock()
-	var result error
-	for _, server := range servers {
-		if closer, ok := server.(interface{ Close() error }); ok {
-			if err := closer.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-				result = errors.Join(result, err)
-			}
-		}
-	}
-	for _, listener := range listeners {
-		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-			result = errors.Join(result, err)
-		}
-	}
-	s.mu.Lock()
-	s.shutdownErr = result
-	close(s.shutdownDone)
-	s.mu.Unlock()
-	return result
+	s.activeReads.Wait()
+	close(done)
+	return nil
 }
 
-// BindingFor returns the binding served for a version, when a session
-// exists.
+// BindingFor returns the binding served for a version or draft channel when a
+// session exists.
 func (s *Service) BindingFor(versionID string) (Binding, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1377,25 +1125,6 @@ func (s *Service) BindingFor(versionID string) (Binding, bool) {
 		}
 	}
 	return Binding{}, false
-}
-
-func mapLedgerError(err error) error {
-	var ledgerErr *origins.Error
-	if errors.As(err, &ledgerErr) {
-		switch ledgerErr.Reason {
-		case origins.ReasonExhausted:
-			return &Error{Reason: ReasonExhausted}
-		case origins.ReasonOriginConflict:
-			return &Error{Reason: ReasonBindConflict}
-		case origins.ReasonBindingMismatch:
-			return &Error{Reason: ReasonBindingMismatch}
-		case origins.ReasonRetiredIdentity:
-			return &Error{Reason: ReasonLedgerClosed}
-		default:
-			return &Error{Reason: ReasonLedgerClosed}
-		}
-	}
-	return err
 }
 
 func validOperationKey(key string) bool {
@@ -1431,6 +1160,10 @@ func intValue(v any) (int, error) {
 	switch number := v.(type) {
 	case interface{ String() string }:
 		return strconv.Atoi(number.String())
+	case float64:
+		if number == float64(int(number)) {
+			return int(number), nil
+		}
 	}
 	return 0, errors.New("integer required")
 }

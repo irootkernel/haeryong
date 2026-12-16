@@ -377,30 +377,26 @@ var _ = It("T-016-07 GuardReceipt isolates external render session receipts by p
 	opened := decoded[map[string]any](t, openBody)
 	sessionID := opened["session_id"].(string)
 	Expect(sessionID).NotTo(BeEmpty())
+	Expect(opened["delivery"]).To(Equal(render.DeliverySinglePortOpaqueSandbox))
+	Expect(opened["content_base_url"]).To(HavePrefix("/r/"))
 
-	// M3: Verify real Service.Open emitted resource.invalidated for renderer_origin_binding.
-	health, err := f.store.Health(context.Background())
-	Expect(err).NotTo(HaveOccurred())
-	events, err := f.store.Events(context.Background(), health.Library.StreamEpoch, 0, 100)
-	Expect(err).NotTo(HaveOccurred())
-	foundOriginBindingEvent := false
-	for _, ev := range events {
-		if ev.Kind == "resource.invalidated" && ev.ResourceKind == "renderer_origin_binding" && ev.ResourceID == v.ID {
-			foundOriginBindingEvent = true
-			break
+	// F1: durable operation receipt and same-key replay contain non-secret metadata only (no raw capability token).
+	expectedNonSecret := map[string]any{}
+	for k, val := range opened {
+		if k == "content_base_url" || k == "entry_url" {
+			continue
 		}
+		expectedNonSecret[k] = val
 	}
-	Expect(foundOriginBindingEvent).To(BeTrue(), "real Service.Open must emit resource.invalidated for renderer_origin_binding")
-
-	// Same principal A reads operation receipt (200) and replays keyed POST (201) with identical result.
 	opStatus, opBody := doCockpit(cockpitH, http.MethodGet, "/api/v1/operations/"+key, nil, headersFor(principalA))
 	Expect(opStatus).To(Equal(http.StatusOK), string(opBody))
 	opData := decoded[map[string]any](t, opBody)
-	Expect(opData["result_metadata"]).To(Equal(opened))
+	Expect(opData["result_metadata"]).To(Equal(expectedNonSecret))
+	Expect(string(opBody)).NotTo(ContainSubstring(opened["content_base_url"].(string)))
 
 	replayStatus, replayBody := doCockpit(cockpitH, http.MethodPost, route, strings.NewReader("{}"), headersFor(principalA))
 	Expect(replayStatus).To(Equal(http.StatusCreated), string(replayBody))
-	Expect(decoded[map[string]any](t, replayBody)).To(Equal(opened))
+	Expect(decoded[map[string]any](t, replayBody)).To(Equal(expectedNonSecret))
 
 	// M1: Different principal B cannot renew principal A's live render session (404).
 	renewRoute := route + "/" + sessionID + "/renew"

@@ -78,6 +78,10 @@ func (s *Service) ResolveVersionContent(ctx context.Context, versionID, name str
 // handle is produced before the consumer runs, and every read rechecks the
 // session lease and current owner authority.
 func (s *Service) ReadVersionContent(ctx context.Context, deliveryID, versionID string, content ResolvedContent, consume func(io.ReadSeeker) error) error {
+	if !s.beginRead() {
+		return &Error{Reason: ReasonClosedSession}
+	}
+	defer s.activeReads.Done()
 	if content.Kind != "file" {
 		if err := s.GuardDelivery(ctx, versionID, deliveryID); err != nil {
 			return err

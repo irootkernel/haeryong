@@ -150,8 +150,38 @@ func mustPort(value any) int {
 
 func (s *Service) ValidateRuntimeOrigins(value map[string]any) error {
 	base, count := RendererPool(value)
+	network, _ := value["network"].(map[string]any)
+	listenerPort := 9270
+	remoteEnabled := false
+	if network != nil {
+		remoteEnabled = network["remote_enabled"] == true
+		if listener, ok := network["listener"].(map[string]any); ok {
+			listenerPort = mustPort(listener["port"])
+		}
+	}
+	effectivePort := listenerPort
+	overrideActive := s.ListenerOverride
+	if s.RuntimeEndpoint != "" {
+		if _, _, authority, ok := CanonicalOrigin(s.RuntimeEndpoint); ok {
+			if host, portText, err := net.SplitHostPort(authority); err == nil && host == "127.0.0.1" {
+				if n, err := strconv.Atoi(portText); err == nil {
+					effectivePort = n
+					if n == companionPort || origins.LegacyReserved(n) {
+						return invalid("/network/listener/port", "runtime listener port must not use reserved Companion or legacy renderer ports 9271-9273")
+					}
+				} else {
+					overrideActive = true
+				}
+			} else {
+				overrideActive = true
+			}
+		} else {
+			overrideActive = true
+		}
+	}
 	required := len(ShellOrigins(value)) != 0 || len(RendererMappings(value)) != 0 ||
-		base != DefaultRendererPoolBase || count != DefaultRendererPoolCount
+		base != DefaultRendererPoolBase || count != DefaultRendererPoolCount ||
+		listenerPort != 9270 || effectivePort != 9270 || overrideActive || remoteEnabled
 	return s.validateRuntimeOrigins(value, true, required)
 }
 

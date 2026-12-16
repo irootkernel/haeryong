@@ -1020,8 +1020,8 @@ var _ = Describe("managed source capture unit semantics", Label("unit"), func() 
 				choices, e := config.Decode(strings.NewReader(string(current.Value)), "json")
 				Expect(e).NotTo(HaveOccurred())
 				network := choices["network"].(map[string]any)
-				network["listener"].(map[string]any)["port"] = json.Number("9272")
-				network["allowed_origins"] = []any{"http://127.0.0.1:9272"}
+				network["listener"].(map[string]any)["port"] = json.Number("9274")
+				network["allowed_origins"] = []any{"http://127.0.0.1:9274"}
 				planned, e := cfgSvc.Plan(context.Background(), f.token, sid(), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: current.Revision, Changes: choices})
 				Expect(e).NotTo(HaveOccurred())
 				var plan struct {

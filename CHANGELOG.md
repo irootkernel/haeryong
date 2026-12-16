@@ -9,6 +9,7 @@
 
 ### Changed
 
+- Replace multi-port `renderer_pool` / per-version `renderer_mappings` delivery with single-port opaque-sandbox capability delivery (`/r/{session_token}/...` for published versions and `/rd/{session_token}/...` for unpublished drafts) enforced by both `<iframe sandbox>` and HTTP response CSP, with null-origin-safe `ViewerChannel` handshake proofs, trusted-parent logical new-tab opening, N1 nested iframe hydration, exact 5-case `RenderSessionLease` `Idempotency-Key` handling, and preserved permanent legacy renderer-origin reservations (`TASK-017-02`).
 - Upgrade the bundled `use-haeryong` skill to v1.4.0 (`metadata.companion_skills: "stack-diagram"`) with context-ref guidance and the existing self-contained architecture diagram workflow. Previously admitted jobs retain their pinned skill bytes.
 
 ## v0.1.0 - 2026-11-28

@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/json"
-	"strings"
 	"sync"
 	"time"
 
@@ -84,6 +82,7 @@ func (s *Service) endPrincipal(ref string) {
 	for _, session := range s.sessions {
 		if session.principalRef == ref {
 			session.end()
+			delete(s.byTokenHash, session.secretHash)
 		}
 	}
 }
@@ -153,7 +152,7 @@ func (a shellOpenAuthority) Filter(ctx context.Context, request domain.Request, 
 }
 
 // GuardReceipt protects retrieval through operation-outcome as well as the
-// keyed Open route. Legacy receipts retain their original replay semantics.
+// keyed Open route.
 func (l *Lazy) GuardReceipt(ctx context.Context, receipt domain.Receipt) error {
 	if receipt.Original.Preconditions["render_principal"] == "" {
 		return nil
@@ -184,9 +183,6 @@ func (s *Service) guardRenderResult(ctx context.Context, request domain.Request,
 
 func (d *delivery) end() {
 	d.closed = true
-	if d.offer != nil {
-		d.offer.used = true
-	}
 	if d.cancel != nil {
 		d.cancel()
 	}
@@ -196,8 +192,7 @@ func (d snapshot) live(now time.Time) bool {
 	return !d.closed && now.Before(d.leaseExpires)
 }
 
-// MatchesControlIngress fences the legacy remote-termination path before it
-// checks the local owner identity shared by every cockpit request.
+// MatchesControlIngress fences the control path against mismatched ingress.
 func (s *Service) MatchesControlIngress(ctx context.Context, id string, ingress Ingress) bool {
 	if s == nil {
 		return false
@@ -213,52 +208,23 @@ func (d snapshot) matchesControl(ctx context.Context, ingress Ingress) bool {
 	return ref == d.principalRef && ingress.ParentOrigin == d.shell.Origin && ingress.ShellScope == d.shell.Scope
 }
 
-// ExternalCookiePrefix separates legacy and external authority and keeps
-// other HTTPS/HTTP origins on a shared browser cookie hostname out of selection.
-func ExternalCookiePrefix(version, origin string) string {
-	return "hyr_ext_" + version + "_" + hashOf(origin)[:24] + "_"
-}
-
-type CookieSlot struct{ Name, Value string }
-
-// HasExternalDelivery fences unauthenticated top-level navigation even when
-// an expired or ended external cookie is absent.
-func (s *Service) HasExternalDelivery(version, origin string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, d := range s.sessions {
-		if d.principalRef != "" && d.Binding.VersionID == version && sameDeliveryOrigin(d.deliveryOrigin, origin) {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Service) replaceableSlots(current snapshot, slots []CookieSlot) ([]string, error) {
-	evict := make([]string, 0, len(slots))
-	now := s.opts.Now()
-	for _, slot := range slots {
-		id, secret, ok := strings.Cut(slot.Value, ".")
-		old := s.sessions[id]
-		if ok && old != nil && old.principalRef != "" && old.cookieName == slot.Name &&
-			subtle.ConstantTimeCompare([]byte(hashOf(secret)), []byte(old.secretHash)) == 1 &&
-			old.copy().live(now) {
-			retiredRegistration := old.shell.Origin == current.shell.Origin &&
-				old.shell.generation != current.shell.generation
-			if !retiredRegistration && (old.principalRef != current.principalRef || old.shell != current.shell ||
-				!sameDeliveryOrigin(old.deliveryOrigin, current.deliveryOrigin)) {
-				return nil, &Error{Reason: ReasonCookieSlot}
-			}
-		}
-		evict = append(evict, slot.Name)
-	}
-	return evict, nil
-}
-
-func (d snapshot) view() *DeliveryView {
+func (d snapshot) view(registeredShells []string) *DeliveryView {
 	return &DeliveryView{
-		ID: d.ID, VersionID: d.binding.VersionID, Origin: d.deliveryOrigin,
-		OwnerSession: d.ownerSession, PrincipalID: d.principalID, Shell: d.shell.ShellOrigin, Lifetime: d.lifetime,
+		ID:               d.ID,
+		VersionID:        d.binding.VersionID,
+		DocumentID:       d.binding.DocumentID,
+		PayloadSHA256:    d.binding.PayloadSHA256,
+		DraftID:          d.binding.DraftID,
+		DraftRevision:    d.binding.DraftRevision,
+		IsDraft:          d.binding.IsDraft,
+		ParentOrigin:     d.parentOrigin,
+		Remote:           d.remote,
+		CompanionLocal:   d.companionLocal,
+		OwnerSession:     d.ownerSession,
+		PrincipalID:      d.principalID,
+		Shell:            d.shell.ShellOrigin,
+		RegisteredShells: registeredShells,
+		Lifetime:         d.lifetime,
 	}
 }
 

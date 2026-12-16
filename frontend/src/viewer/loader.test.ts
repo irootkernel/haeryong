@@ -207,3 +207,379 @@ test("RF10 duplicate static region anchors never focus an arbitrary first elemen
     assert.deepEqual(p.messages[1]!.payload, { region_id: "duplicate", found: false, focused: false });
   } finally { p.close(); }
 });
+
+test("TASK-017-02 opaque-sandbox loader strips capability prefix, requests parent open_tab, and hydrates relative nested iframes (N1)", async () => {
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  const names = ["window", "open", "parent", "scrollX", "scrollY", "location", "history", "document", "addEventListener", "fetch", "MutationObserver", "__haeryong"];
+  for (const name of names) originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+
+  const handlers = new Map<string, ((event: unknown) => void)[]>();
+  const announcements: Record<string, unknown>[] = [];
+  const fetched: string[] = [];
+  let iframeWindowOpens = 0;
+  const parent = { postMessage(message: Record<string, unknown>) { announcements.push(message); } };
+
+  const relativeAttrs = new Map<string, string>([["src", "./diagrams/arch.html"]]);
+  const relativeIframe = {
+    tagName: "IFRAME",
+    isConnected: true,
+    srcdoc: "",
+    hasAttribute(name: string) { return name === "srcdoc" ? this.srcdoc !== "" : relativeAttrs.has(name); },
+    getAttribute(name: string) { return relativeAttrs.get(name) ?? null; },
+    setAttribute(name: string, value: string) { relativeAttrs.set(name, value); },
+    removeAttribute(name: string) { relativeAttrs.delete(name); },
+  };
+  const externalAttrs = new Map<string, string>([["src", "https://external.example/embed.html"]]);
+  const externalIframe = {
+    tagName: "IFRAME",
+    isConnected: true,
+    srcdoc: "",
+    hasAttribute(name: string) { return name === "srcdoc" ? this.srcdoc !== "" : externalAttrs.has(name); },
+    getAttribute(name: string) { return externalAttrs.get(name) ?? null; },
+    setAttribute(name: string, value: string) { externalAttrs.set(name, value); },
+    removeAttribute(name: string) { externalAttrs.delete(name); },
+  };
+
+  const token = "a".repeat(64);
+  const href = `http://127.0.0.1:9270/r/${token}/pages/${encodeURIComponent("한글.html")}?x=1#sec`;
+  const mockDocument = {
+    currentScript: { dataset: { haeryongDocument: "doc-1", haeryongVersion: "ver-1", haeryongPage: encodeURIComponent("pages/한글.html") } },
+    readyState: "complete" as const,
+    baseURI: href,
+    documentElement: null,
+    activeElement: null,
+    querySelector() { return null; },
+    getElementById() { return null; },
+    querySelectorAll(selector: string) { return selector === "iframe[src]" ? [relativeIframe, externalIframe] : []; },
+  };
+  const replacements: Record<string, unknown> = {
+    window: globalThis,
+    parent,
+    scrollX: 0,
+    scrollY: 0,
+    open: () => { iframeWindowOpens++; return null; },
+    // Opaque sandbox: location.origin is "null" while location.href carries the physical capability URL.
+    location: {
+      href,
+      origin: "null",
+      pathname: `/r/${token}/pages/${encodeURIComponent("한글.html")}`,
+      search: "?x=1",
+      hash: "#sec",
+      replace() {},
+    },
+    history: { pushState() {}, replaceState() {} },
+    document: mockDocument,
+    addEventListener(name: string, handler: (event: unknown) => void) {
+      const list = handlers.get(name) ?? [];
+      list.push(handler);
+      handlers.set(name, list);
+    },
+    fetch: async (url: string) => {
+      fetched.push(url);
+      return {
+        ok: true,
+        headers: { get(name: string) { return name.toLowerCase() === "content-type" ? "text/html; charset=utf-8" : null; } },
+        async text() {
+          return `<!doctype html><html><head><script src="/__haeryong/loader.js?__haeryong_loader=haeryong-loader-v3" data-haeryong-version="ver-1"></script><title>Arch</title></head><body><svg></svg></body></html>`;
+        },
+      };
+    },
+    MutationObserver: undefined,
+  };
+  for (const [name, value] of Object.entries(replacements)) {
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  }
+
+  const channel = new MessageChannel();
+  const messages: Message[] = [];
+  channel.port1.onmessage = ({ data }) => { messages.push(data as Message); };
+  channel.port1.start();
+  try {
+    await import("./loader.ts?singleport=" + crypto.randomUUID());
+    // Wait for N1 nested iframe hydration to complete.
+    await until(() => relativeIframe.srcdoc !== "");
+    assert.deepEqual(fetched, [`http://127.0.0.1:9270/r/${token}/pages/diagrams/arch.html`]);
+    assert.equal(relativeAttrs.has("src"), false, "hydrated iframe must remove src");
+    assert.ok(relativeIframe.srcdoc.includes(`<base href="http://127.0.0.1:9270/r/${token}/pages/diagrams/arch.html">`));
+    assert.equal(relativeIframe.srcdoc.includes("/__haeryong/loader.js"), false, "nested srcdoc must strip injected loader");
+    assert.equal(externalIframe.srcdoc, "", "cross-origin iframe must not be hydrated");
+
+    // Capability prefix must be stripped from viewer.loaded location.navigation_path.
+    const announcement = announcements[0]!;
+    const loc = announcement.location as Record<string, unknown>;
+    assert.equal(loc.navigation_path, "pages/한글.html");
+    assert.equal(String(loc.navigation_path).includes(token), false);
+
+    // Reject null parent origin and mismatched parent_origin; accept exact trusted parent once.
+    const binding = { document_id: announcement.document_id, version_id: announcement.version_id, page_path: announcement.page_path, render_instance_id: announcement.render_instance_id };
+    const messageHandler = handlers.get("message")![0]!;
+    const bogusChannel = new MessageChannel();
+    messageHandler({ source: parent, origin: "null", data: { type: "host.connect", announcement_id: announcement.announcement_id, binding }, ports: [bogusChannel.port2] });
+    messageHandler({ source: parent, origin: "http://127.0.0.1:9270", data: { type: "host.connect", announcement_id: announcement.announcement_id, binding, parent_origin: "http://other.invalid" }, ports: [bogusChannel.port2] });
+    bogusChannel.port1.close(); bogusChannel.port2.close();
+    assert.equal(messages.length, 0);
+
+    messageHandler({ source: parent, origin: "http://127.0.0.1:9270", data: { type: "host.connect", announcement_id: announcement.announcement_id, binding, parent_origin: "http://127.0.0.1:9270" }, ports: [channel.port2] });
+    await until(() => messages.some((m) => m.type === "viewer.ready"));
+    assert.equal(messages[0]!.payload.navigation_path, "pages/한글.html");
+
+    // Duplicate host.connect with same announcement_id must be ignored (one-time handshake).
+    const dupChannel = new MessageChannel();
+    messageHandler({ source: parent, origin: "http://127.0.0.1:9270", data: { type: "host.connect", announcement_id: announcement.announcement_id, binding }, ports: [dupChannel.port2] });
+    await pause();
+    assert.equal(messages.filter((m) => m.type === "viewer.ready").length, 1);
+    dupChannel.port1.close(); dupChannel.port2.close();
+
+    // Enable logical route -> target="_blank" click sends reader.open_tab without capability token or iframe window.open.
+    channel.port1.postMessage({ protocol_version: "1.0", ...binding, sequence: 1, type: "reader.logical_route", payload: { template: "http://127.0.0.1:9270/documents/doc-1/versions/ver-1" } });
+    await pause();
+    let prevented = false;
+    const anchor = { target: "_blank", getAttribute(name: string) { return name === "href" ? "./second.html?tab=1#top" : null; }, hasAttribute() { return false; } };
+    const clickEvent = {
+      button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+      target: { closest(selector: string) { return selector === "a[target='_blank']" || selector === "a" ? anchor : null; } },
+      get defaultPrevented() { return prevented; },
+      preventDefault() { prevented = true; },
+    };
+    for (const handler of handlers.get("click")!) handler(clickEvent);
+    assert.equal(prevented, true);
+    await until(() => messages.some((m) => m.type === "reader.open_tab"));
+    const openTabMsg = messages.find((m) => m.type === "reader.open_tab")!;
+    assert.deepEqual(openTabMsg.payload, { page_path: "pages/second.html", page_query: "tab=1", page_fragment: "top" });
+    assert.equal(JSON.stringify(openTabMsg).includes(token), false);
+    assert.equal(iframeWindowOpens, 0, "logical Reader new tab must be opened by trusted parent, not iframe window.open");
+  } finally {
+    for (const handler of handlers.get("pagehide") ?? []) handler({});
+    channel.port1.close();
+    channel.port2.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});
+
+test("F-03/F-04/F-07: loader proves session_id+session_proof from boot, scrubs 8x+ nested tokens, relinquishes ownership on author srcdoc replacement, and cancels stale mid-fetch hydration", async () => {
+  const token = "f07a0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab";
+  const expectedProof = createHash("sha256").update("haeryong.viewer.session.v1:" + token).digest("hex");
+  const handlers = new Map<string, ((event: unknown) => void)[]>();
+  const posted: { message: Record<string, unknown>; target: string }[] = [];
+  const fetched: string[] = [];
+  let mutationCallback: ((records: unknown[]) => void) | null = null;
+  let releaseDelayedFetch: ((body: string) => void) | null = null;
+  const makeIframe = (attrs: Record<string, string>) => {
+    const map = new Map<string, string>(Object.entries(attrs));
+    const el: Record<string, unknown> = {
+      tagName: "IFRAME",
+      isConnected: true,
+      hasAttribute(k: string) { return map.has(k); },
+      getAttribute(k: string) { return map.get(k) ?? null; },
+      setAttribute(k: string, v: string) { map.set(k, v); },
+      removeAttribute(k: string) { map.delete(k); },
+      get srcdoc() { return map.get("srcdoc") ?? ""; },
+      set srcdoc(v: string) { map.set("srcdoc", v); },
+    };
+    return el;
+  };
+  const dynamicIframe = makeIframe({ src: "./diagrams/a.html" });
+  const authorSrcdocIframe = makeIframe({ src: "./diagrams/a.html", srcdoc: "<p>author owned</p>" });
+  const raceSrcdocIframe = makeIframe({ src: "./diagrams/slow-srcdoc.html" });
+  const raceSrcChangeIframe = makeIframe({ src: "./diagrams/slow-src.html" });
+
+  let nested8 = `/r/${token}/x`;
+  for (let i = 0; i < 8; i++) nested8 = encodeURIComponent(nested8);
+
+  const parent = { postMessage(message: Record<string, unknown>, target: string) { posted.push({ message, target }); } };
+  const fakeWindow = {
+    parent,
+    open: () => null,
+    addEventListener(type: string, listener: (event: unknown) => void) {
+      handlers.set(type, [...(handlers.get(type) ?? []), listener]);
+    },
+  };
+  const fakeDoc = {
+    readyState: "complete",
+    baseURI: `http://127.0.0.1:9270/r/${token}/pages/index.html`,
+    currentScript: { dataset: { haeryongDocument: "doc-f07", haeryongVersion: "ver-f07", haeryongPage: "pages/index.html", haeryongSession: "sess-bound-42" } },
+    documentElement: { scrollHeight: 100, clientHeight: 100 },
+    addEventListener() {},
+    querySelector() { return null; },
+    querySelectorAll(selector: string) {
+      if (selector === "iframe[src]") return [dynamicIframe, authorSrcdocIframe];
+      return [];
+    },
+  };
+  const fakeLocation = {
+    origin: "null",
+    href: `http://127.0.0.1:9270/r/${token}/pages/index.html`,
+    pathname: `/r/${token}/pages/index.html`,
+    search: `?leak=${nested8}`,
+    hash: `#/r/${token}/p`,
+  };
+  const delayedResolvers = new Map<string, (body: string) => void>();
+  const fakeFetch = async (url: string) => {
+    fetched.push(url);
+    if (url.includes("slow-")) {
+      const body = await new Promise<string>((resolve) => {
+        delayedResolvers.set(url, resolve);
+        releaseDelayedFetch = resolve;
+      });
+      return { ok: true, headers: { get: () => "text/html; charset=utf-8" }, text: async () => body };
+    }
+    const body = url.endsWith("b.html") ? "<!doctype html><head></head><body>diagram-B</body>" : "<!doctype html><head></head><body>diagram-A</body>";
+    return { ok: true, headers: { get: () => "text/html; charset=utf-8" }, text: async () => body };
+  };
+  class FakeMutationObserver {
+    constructor(cb: (records: unknown[]) => void) { mutationCallback = cb; }
+    observe() {}
+    disconnect() {}
+  }
+
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  const install = (name: string, value: unknown) => {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
+  };
+  install("window", fakeWindow);
+  install("parent", parent);
+  install("document", fakeDoc);
+  install("location", fakeLocation);
+  install("fetch", fakeFetch);
+  install("MutationObserver", FakeMutationObserver);
+  install("scrollX", 0);
+  install("scrollY", 0);
+  install("addEventListener", fakeWindow.addEventListener);
+
+  const channel = new MessageChannel();
+  const messages: Record<string, unknown>[] = [];
+  channel.port1.onmessage = ({ data }) => messages.push(data);
+  channel.port1.start();
+  try {
+    await import(`./loader.ts?f03f04f07=${crypto.randomUUID()}`);
+    await until(() => String(dynamicIframe.srcdoc).includes("diagram-A"));
+    assert.equal(authorSrcdocIframe.srcdoc, "<p>author owned</p>", "author-provided srcdoc must not be overwritten");
+    assert.equal((dynamicIframe.getAttribute as (k: string) => string | null)("data-haeryong-hydrated-src"), `http://127.0.0.1:9270/r/${token}/pages/diagrams/a.html`);
+
+    // F-07a: dynamically changing src on a loader-managed iframe re-hydrates to diagram-B.
+    (dynamicIframe.setAttribute as (k: string, v: string) => void)("src", "./diagrams/b.html");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: dynamicIframe }]);
+    await until(() => String(dynamicIframe.srcdoc).includes("diagram-B"));
+    assert.equal((dynamicIframe.getAttribute as (k: string) => string | null)("data-haeryong-hydrated-src"), `http://127.0.0.1:9270/r/${token}/pages/diagrams/b.html`);
+    assert.equal(fetched.length, 2);
+
+    // F-07a2: switching loader-managed iframe src to about:blank or external URL clears loader-owned srcdoc without touching author srcdoc.
+    (dynamicIframe.setAttribute as (k: string, v: string) => void)("src", "about:blank");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: dynamicIframe }]);
+    assert.equal((dynamicIframe.hasAttribute as (k: string) => boolean)("srcdoc"), false, "switching to about:blank must clear loader-owned srcdoc");
+    assert.equal((dynamicIframe.getAttribute as (k: string) => string | null)("data-haeryong-hydrated-src"), null);
+    // Re-hydrate again, then switch to an external URL.
+    (dynamicIframe.setAttribute as (k: string, v: string) => void)("src", "./diagrams/a.html");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: dynamicIframe }]);
+    await until(() => String(dynamicIframe.srcdoc).includes("diagram-A"));
+    (dynamicIframe.setAttribute as (k: string, v: string) => void)("src", "https://example.com/");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: dynamicIframe }]);
+    assert.equal((dynamicIframe.hasAttribute as (k: string) => boolean)("srcdoc"), false, "switching to external URL must clear loader-owned srcdoc");
+    assert.equal((dynamicIframe.getAttribute as (k: string) => string | null)("data-haeryong-hydrated-src"), null);
+    // Switching src on an author-owned srcdoc iframe must leave author srcdoc untouched.
+    (authorSrcdocIframe.setAttribute as (k: string, v: string) => void)("src", "about:blank");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: authorSrcdocIframe }]);
+    assert.equal(authorSrcdocIframe.srcdoc, "<p>author owned</p>", "author-owned srcdoc must remain untouched on src=about:blank");
+    // Re-hydrate dynamicIframe once more before testing author srcdoc replacement below.
+    (dynamicIframe.setAttribute as (k: string, v: string) => void)("src", "./diagrams/b.html");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: dynamicIframe }]);
+    await until(() => String(dynamicIframe.srcdoc).includes("diagram-B"));
+    const fetchedBeforeAuthorTakeover = fetched.length;
+
+    // F-07b: once authored script replaces iframe.srcdoc, loader relinquishes ownership so a later src change preserves author srcdoc.
+    dynamicIframe.srcdoc = "<p>author replaced after hydration</p>";
+    mutationCallback!([{ type: "attributes", attributeName: "srcdoc", target: dynamicIframe }]);
+    assert.equal((dynamicIframe.getAttribute as (k: string) => string | null)("data-haeryong-hydrated-src"), null);
+    (dynamicIframe.setAttribute as (k: string, v: string) => void)("src", "./diagrams/a.html");
+    mutationCallback!([{ type: "attributes", attributeName: "src", target: dynamicIframe }]);
+    await pause();
+    assert.equal(dynamicIframe.srcdoc, "<p>author replaced after hydration</p>", "author-replaced srcdoc must not be overwritten on subsequent src mutation");
+    assert.equal(fetched.length, fetchedBeforeAuthorTakeover);
+
+    // F-07c: mid-fetch author srcdoc write aborts applying stale fetch result.
+    mutationCallback!([{ type: "childList", addedNodes: [raceSrcdocIframe] }]);
+    await until(() => delayedResolvers.has(`http://127.0.0.1:9270/r/${token}/pages/diagrams/slow-srcdoc.html`));
+    raceSrcdocIframe.srcdoc = "<p>author wrote mid-fetch</p>";
+    delayedResolvers.get(`http://127.0.0.1:9270/r/${token}/pages/diagrams/slow-srcdoc.html`)!("<!doctype html><head></head><body>stale-fetch</body>");
+    await pause();
+    assert.equal(raceSrcdocIframe.srcdoc, "<p>author wrote mid-fetch</p>");
+
+    // F-07d: mid-fetch src change to external/different URL aborts applying stale fetch result.
+    mutationCallback!([{ type: "childList", addedNodes: [raceSrcChangeIframe] }]);
+    await until(() => delayedResolvers.has(`http://127.0.0.1:9270/r/${token}/pages/diagrams/slow-src.html`));
+    (raceSrcChangeIframe.setAttribute as (k: string, v: string) => void)("src", "https://external.example/new.html");
+    delayedResolvers.get(`http://127.0.0.1:9270/r/${token}/pages/diagrams/slow-src.html`)!("<!doctype html><head></head><body>stale-src-fetch</body>");
+    await pause();
+    assert.equal(raceSrcChangeIframe.srcdoc, "");
+    void releaseDelayedFetch;
+
+    // F-04: initial viewer.loaded carries server-bound session_id + capability-derived session_proof.
+    const announcement = posted[0]!.message;
+    assert.equal(announcement.session_id, "sess-bound-42");
+    assert.equal(announcement.session_proof, expectedProof);
+    assert.equal((announcement.location as Record<string, unknown>).page_query, "");
+    assert.equal((announcement.location as Record<string, unknown>).page_fragment, "");
+    const binding = { document_id: "doc-f07", version_id: "ver-f07", page_path: "pages/index.html", render_instance_id: announcement.render_instance_id };
+    const messageHandler = handlers.get("message")![0]!;
+
+    // Loader rejects host.connect carrying a mismatched session_id (never adopts/parrots parent session_id).
+    const bogusChannel = new MessageChannel();
+    messageHandler({
+      source: parent,
+      origin: "http://127.0.0.1:9270",
+      data: { type: "host.connect", announcement_id: announcement.announcement_id, binding, parent_origin: "http://127.0.0.1:9270", session_id: "sess-attacker" },
+      ports: [bogusChannel.port2],
+    });
+    await pause();
+    assert.equal(messages.length, 0);
+    bogusChannel.port1.close();
+    bogusChannel.port2.close();
+
+    // Matching session_id succeeds.
+    messageHandler({
+      source: parent,
+      origin: "http://127.0.0.1:9270",
+      data: { type: "host.connect", announcement_id: announcement.announcement_id, binding, parent_origin: "http://127.0.0.1:9270", session_id: "sess-bound-42" },
+      ports: [channel.port2],
+    });
+    await until(() => messages.some((m) => m.type === "viewer.ready"));
+    assert.equal(messages[0]!.session_id, "sess-bound-42");
+
+    // Host message with wrong session_id is ignored; matching session_id enables logical route.
+    channel.port1.postMessage({ protocol_version: "1.0", ...binding, session_id: "sess-wrong", sequence: 1, type: "reader.logical_route", payload: { template: "http://127.0.0.1:9270/documents/doc-f07/versions/ver-f07" } });
+    await pause();
+    channel.port1.postMessage({ protocol_version: "1.0", ...binding, session_id: "sess-bound-42", sequence: 1, type: "reader.logical_route", payload: { template: "http://127.0.0.1:9270/documents/doc-f07/versions/ver-f07" } });
+    await pause();
+
+    // F-03: reader.open_tab scrubs 8x nested encoded token from query/fragment.
+    let prevented = false;
+    const anchor = {
+      target: "_blank",
+      getAttribute(name: string) { return name === "href" ? `./other.html?ret=${nested8}#${nested8}` : null; },
+      hasAttribute() { return false; },
+    };
+    const clickEvent = {
+      button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false,
+      target: { closest(selector: string) { return selector === "a[target='_blank']" || selector === "a" ? anchor : null; } },
+      get defaultPrevented() { return prevented; },
+      preventDefault() { prevented = true; },
+    };
+    for (const handler of handlers.get("click")!) handler(clickEvent);
+    await until(() => messages.some((m) => m.type === "reader.open_tab"));
+    const openTab = messages.find((m) => m.type === "reader.open_tab")!;
+    assert.equal(openTab.session_id, "sess-bound-42");
+    assert.deepEqual(openTab.payload, { page_path: "pages/other.html", page_query: "", page_fragment: "" });
+  } finally {
+    for (const handler of handlers.get("pagehide") ?? []) handler({});
+    channel.port1.close();
+    channel.port2.close();
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+  }
+});

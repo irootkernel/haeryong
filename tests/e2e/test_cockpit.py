@@ -136,9 +136,7 @@ def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
 
 def test_describe_exact_bytes_flags_and_no_ai(renderer_product):
     product = renderer_product
-    owner = product.owner()
-    pool = product.data("GET", CONFIGURATION, client=owner)["configuration"]["network"]["renderer_pool"]
-    expected_local = sorted(f"http://127.0.0.1:{p}" for p in range(pool["base_port"], pool["base_port"] + pool["count"]))
+    expected_local = [product.endpoint]
     status, raw, _ = call(product, "GET", OPERATIONS, raw=True)
     assert status == 200
     assert raw == (CONTRACTS / "operation-manifest.json").read_bytes()
@@ -310,20 +308,52 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
     assert call(product, "GET", context_url, raw=True)[1] == data
     assert product.data("POST", annotation_url, client=owner, body=note, headers=note_headers) == saved_note[1]["data"]
 
-    pool_base = port_range(8, exclude=(product.address,))
-    set_network(product, owner, tmp_path, {"network": {"renderer_pool": {"base_port": pool_base, "count": 8}}})
     old_epoch = call(product, "GET", "/api/v1/capabilities")[1]["data"]["stream_epoch"]
     render_route = f"/api/v1/versions/{version}/render-sessions"
-    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address, *range(pool_base, pool_base + 8)))}")
-    configure(product, owner, {"shell_origins": [shell]})
+    shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address,))}")
+    remote_shell = shell_entry("https://remote-gul.invalid:18443", scope="remote")
+    configure(product, owner, {"shell_origins": [shell, remote_shell]})
     headers = render_headers(shell)
     open_key = operation()
     open_status, opened, _ = call(product, "POST", render_route, body={}, headers=headers | {"Idempotency-Key": open_key})
     assert open_status == 201
-    # M2: Verify live cmd/haeryong/auth.go:218 GuardRenderReceipt isolates receipts by principal.
+    assert opened["data"]["delivery"] == "single_port_opaque_sandbox"
+    assert opened["data"]["content_base_url"].startswith("/r/")
+    assert opened["data"]["render_origin"] == product.endpoint
+    # F1: same-principal operation receipt returns non-secret metadata only (no raw capability token).
+    op_status, op_payload, _ = call(product, "GET", f"/api/v1/operations/{open_key}", headers=headers)
+    assert op_status == 200
+    assert op_payload["data"]["result_metadata"]["session_id"] == opened["data"]["session_id"]
+    assert "content_base_url" not in op_payload["data"]["result_metadata"]
+    assert opened["data"]["content_base_url"] not in json.dumps(op_payload)
+    # M2: Verify live cmd/haeryong/auth.go GuardRenderReceipt isolates receipts by principal.
     assert call(product, "GET", f"/api/v1/operations/{open_key}", headers=render_headers(shell, "gul:otherPrincipal999"))[0] == 403
     renew = render_route + "/" + opened["data"]["session_id"] + "/renew"
     assert call(product, "POST", renew, body={}, headers=headers)[0] == 200
+    # 4-environment Gul matrix: remote published render succeeds with network.remote_enabled == False,
+    # while remote configuration plan/commit and draft render/publish endpoints are refused with 403 FORBIDDEN.
+    remote_headers = render_headers(remote_shell)
+    remote_status, remote_opened, _ = call(product, "POST", render_route, body={}, headers=remote_headers | {"Idempotency-Key": operation()})
+    assert remote_status == 201
+    assert remote_opened["data"]["delivery"] == "single_port_opaque_sandbox"
+    assert "render_origin" not in remote_opened["data"]
+    sample_id = operation()
+    sample_sid = operation()
+    for method, denied_path, denied_body in (
+        ("POST", PLANS, {}),
+        ("POST", f"{PLANS}/{sample_id}/commit", {}),
+        ("POST", f"/api/v1/drafts/{sample_id}/render-sessions", {"page_path": "first.html"}),
+        ("POST", f"/api/v1/drafts/{sample_id}/render-sessions/{sample_sid}/renew", {}),
+        ("DELETE", f"/api/v1/drafts/{sample_id}/render-sessions/{sample_sid}", None),
+        ("POST", f"/api/v1/drafts/{sample_id}/publish", {}),
+    ):
+        denied_headers = {"Aquarium-Origin": "remote"}
+        if method == "POST":
+            denied_headers["Idempotency-Key"] = operation()
+        assert_refusal(call(product, method, denied_path, body=denied_body, headers=denied_headers), 403, "FORBIDDEN")
+    # F-09: Origin: null is rejected before cockpit routing on discovery and API paths.
+    for null_path in (DESCRIBE, "/api/v1/documents"):
+        assert_refusal(call(product, "GET", null_path, headers={"Origin": "null"}), 403, "ORIGIN_REJECTED")
 
     export = tmp_path / "scoped.zip"
     plan = copy_cli(product, owner, ["export", "plan", "--document", published["document_id"],

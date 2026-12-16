@@ -1,12 +1,12 @@
 {
-  "build_sha256": "sha256:c299906fed2f448ed40a9fbd5bdfc72de2d1f58e35a22b815caf55327fca5a03",
+  "build_sha256": "sha256:68e9ee25a7343984336cd0b7e84fdef61c342436d909a2e19c5786cdffa64053",
   "files": {
     "index.d.ts": "3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736",
-    "index.mjs": "3dfbddb502964bcd8f0f706fb2d073b00cda522213fa66d0502945736c931ba0",
+    "index.mjs": "31f67418f64853b0094978657dbf8e69f06e91b252d5d1f848adf3fd55d2fa50",
     "screens.css": "16caa5c1917673f81189eb8ae1c8caf7978e6f0420ad5520129985cfeaffdd8f",
     "screens.json": "35958aa974920790aedd98598262a24bd27c04527a90228083ca0fab626232bf"
   },
-  "inputs_digest": "b6ee80c0d489325b7eec8df63028f6754bda903023d4117202d8403dc35b9998",
+  "inputs_digest": "5ab352c0830d5a426d4b39d31478d57347a3f2a497592fbfa0131c99fb445905",
   "interface_sha256": "sha256:3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736",
   "kind": "haeryong-consumable/v1",
   "version": "1.0.0"

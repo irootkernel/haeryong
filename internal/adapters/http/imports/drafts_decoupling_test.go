@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,16 +14,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
-	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
@@ -38,54 +34,6 @@ type apiErrorEnvelope struct {
 		Retryable bool           `json:"retryable"`
 		Details   map[string]any `json:"details"`
 	} `json:"error"`
-}
-
-type importsMemOriginsFS struct {
-	fs    *memfs.MemFS
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
-}
-
-func newImportsMemOriginsFS() *importsMemOriginsFS {
-	return &importsMemOriginsFS{fs: memfs.New(), locks: map[string]*sync.Mutex{}}
-}
-
-func (m *importsMemOriginsFS) Lstat(name string) (fs.FileInfo, error)     { return m.fs.Lstat(name) }
-func (m *importsMemOriginsFS) ReadFile(name string) ([]byte, error)       { return m.fs.ReadFile(name) }
-func (m *importsMemOriginsFS) ReadDir(name string) ([]fs.DirEntry, error) { return m.fs.ReadDir(name) }
-func (m *importsMemOriginsFS) Remove(name string) error                   { return m.fs.Remove(name) }
-func (m *importsMemOriginsFS) Rename(oldpath, newpath string) error {
-	return m.fs.Rename(oldpath, newpath)
-}
-func (m *importsMemOriginsFS) Mkdir(name string, perm fs.FileMode) error {
-	return m.fs.Mkdir(name, perm)
-}
-func (m *importsMemOriginsFS) OpenFile(name string, flag int, perm fs.FileMode) (origins.File, error) {
-	return m.fs.OpenFile(name, flag, perm)
-}
-func (m *importsMemOriginsFS) SyncDir(dir string) error {
-	f, err := m.fs.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
-func (m *importsMemOriginsFS) Lock(file origins.File) (func(), error) {
-	named, ok := file.(interface{ Name() string })
-	if !ok {
-		return nil, &origins.Error{Reason: origins.ReasonPrivatePath}
-	}
-	key := named.Name()
-	m.mu.Lock()
-	l, exists := m.locks[key]
-	if !exists {
-		l = &sync.Mutex{}
-		m.locks[key] = l
-	}
-	m.mu.Unlock()
-	l.Lock()
-	return l.Unlock, nil
 }
 
 type importsMemAuthoringFS struct{ *memfs.MemFS }
@@ -355,19 +303,8 @@ var _ = It("TestImportsDraftsDecouplingAndFailClosedAIGuards", Label("integratio
 		return tx.SetConfiguration(cfg, cfg.Revision)
 	})).To(Succeed())
 
-	var renderCore *render.Service
-	var err error
-	originsFS := newImportsMemOriginsFS()
-	Expect(originsFS.fs.MkdirAll("/mem/drafts-appstate", 0o700)).To(Succeed())
-	renderCore, err = render.New(f.store, f.auth, f.store, render.Options{
-		Ledger: origins.NewManagerWithFS("/mem/drafts-appstate", origins.Faults{}, originsFS),
-		Listen: func(network, address string) (net.Listener, error) {
-			return memnet.NewPipeListenerWithAddr(network, address), nil
-		},
+	renderCore, err := render.New(f.store, f.auth, f.store, render.Options{
 		Lease: time.Minute,
-		NewServer: func(origin string, binding render.Binding) render.Server {
-			return httprenderer.New(renderCore, origin, binding)
-		},
 	})
 	Expect(err).NotTo(HaveOccurred())
 	DeferCleanup(func() { Expect(renderCore.Shutdown()).To(Succeed()) })

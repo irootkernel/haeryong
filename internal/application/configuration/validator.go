@@ -215,7 +215,17 @@ func Validate(value map[string]any) error {
 	}
 	network := value["network"].(map[string]any)
 	listener := network["listener"].(map[string]any)
-	local := "http://127.0.0.1:" + fmt.Sprint(listener["port"])
+	listenerPort, e := integerValue(listener["port"], "/network/listener/port")
+	if e != nil {
+		return e
+	}
+	if listenerPort == companionPort {
+		return invalid("/network/listener/port", "listener port must not use the frozen local Companion origin 9271")
+	}
+	if origins.LegacyReserved(listenerPort) {
+		return invalid("/network/listener/port", "listener port must not use the frozen legacy fixture origins 9272-9273")
+	}
+	local := "http://127.0.0.1:" + strconv.Itoa(listenerPort)
 	localEndpoint, _ := url.Parse(local)
 	localHost := originAuthority(localEndpoint)
 	trusted := map[string]bool{local: true}

@@ -39,7 +39,21 @@ func (h *Handler) renderIngress(r *http.Request) (render.Ingress, error) {
 	}
 	local, external := h.endpoints()
 	if h.ingressRemote(r) {
+		if len(r.Header.Values("Haeryong-Companion-Origin")) != 0 {
+			return render.Ingress{}, domain.ErrDenied
+		}
 		return render.Ingress{Remote: true, ParentOrigin: external}, nil
+	}
+	companion := r.Header.Values("Haeryong-Companion-Origin")
+	if len(companion) != 0 {
+		if len(companion) != 1 || companion[0] != render.CompanionUIOrigin ||
+			r.Header.Get("Origin") != "" ||
+			r.Header.Get("Sec-Fetch-Site") != "" ||
+			r.Header.Get("Sec-Fetch-Mode") != "" ||
+			r.Header.Get("Sec-Fetch-Dest") != "" {
+			return render.Ingress{}, domain.ErrDenied
+		}
+		return render.Ingress{ParentOrigin: local, CompanionLocal: true}, nil
 	}
 	return render.Ingress{ParentOrigin: local}, nil
 }

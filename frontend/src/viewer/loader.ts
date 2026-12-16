@@ -25,10 +25,12 @@ const identity = identityPage === null
       page_path: identityPage,
     };
 const PROTOCOL = "1.0";
+const ownSessionId: string | null = script?.dataset.haeryongSession ? script.dataset.haeryongSession : null;
 let announcement = crypto.randomUUID();
 let renderInstance = crypto.randomUUID();
 let port: MessagePort | null = null;
 let parentOrigin: string | null = null;
+let handshaken = false;
 let referencesEnabled = false;
 let sequence = 0, hostSequence = 0, generation = 0;
 type Payload = Record<string, unknown>;
@@ -38,21 +40,101 @@ const transfers = new Map<string, Transfer>();
 const binding = () => ({ ...identity, render_instance_id: renderInstance });
 const object = (value: unknown): value is Payload => !!value && typeof value === "object" && !Array.isArray(value);
 
+// Inside an opaque-sandbox iframe (without allow-same-origin), location.origin
+// is "null", while new URL(location.href).origin preserves the physical host
+// origin for same-document capability prefix checks and N1 iframe hydration.
+const CAPABILITY_PREFIX = /^(\/rd?\/([^/]+)\/)(.*)$/;
+const CAPABILITY_PATH_RE = /(?:^|[/?&#=\s])rd?\/[0-9a-f]{32,}(?:[/?&#=\s]|$)/i;
+const MAX_PARAM_DECODE_PASSES = 64;
+const SESSION_PROOF_DOMAIN = "haeryong.viewer.session.v1:";
+
+function currentSessionProof(): string | null {
+  const cap = parseCapabilityPrefix(location.pathname);
+  if (!cap) return null;
+  return hex(sha256(new TextEncoder().encode(SESSION_PROOF_DOMAIN + cap.token)));
+}
+
+function physicalOrigin(): string | null {
+  try {
+    const href = typeof location.href === "string" && location.href ? location.href : (location.origin && location.origin !== "null" ? location.origin + location.pathname : "");
+    if (!href) return null;
+    const parsed = new URL(href);
+    return parsed.origin && parsed.origin !== "null" ? parsed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseCapabilityPrefix(pathname: string): { prefix: string; token: string; rest: string } | null {
+  const match = CAPABILITY_PREFIX.exec(pathname);
+  return match ? { prefix: match[1]!, token: match[2]!, rest: match[3]! } : null;
+}
+
+function stripCapabilityFromParam(value: string): string {
+  if (!value) return "";
+  const cap = parseCapabilityPrefix(location.pathname);
+  const needle = cap ? cap.token.toLowerCase() : "";
+  let current = value;
+  for (let pass = 0; pass < MAX_PARAM_DECODE_PASSES; pass++) {
+    if (needle && current.toLowerCase().includes(needle)) return "";
+    if (CAPABILITY_PATH_RE.test(current)) return "";
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(current);
+    } catch {
+      decoded = current.replace(/%[0-9a-f]{2}/gi, (seq) => {
+        try { return decodeURIComponent(seq); } catch { return seq; }
+      });
+    }
+    if (decoded === current) return value;
+    current = decoded;
+  }
+  // Fail closed when nested percent-encoding does not converge within the safety bound.
+  return "";
+}
+
+function logicalPathFromPathname(pathname: string): string {
+  const cap = parseCapabilityPrefix(pathname);
+  const raw = cap ? cap.rest : pathname.slice(1);
+  try { return decodeURIComponent(raw); } catch { return raw; }
+}
+
 function send(type: string, payload: Payload): void {
   if (!port) throw new Error("Page channel interrupted; staged work is retained");
-  const message = { protocol_version: PROTOCOL, ...binding(), sequence: ++sequence, type, payload };
+  const message = {
+    protocol_version: PROTOCOL,
+    ...binding(),
+    ...(ownSessionId !== null ? { session_id: ownSessionId } : {}),
+    sequence: ++sequence,
+    type,
+    payload,
+  };
   port.postMessage(message, type === "context.transfer.chunk" && payload.bytes instanceof ArrayBuffer ? [payload.bytes] : []);
 }
 
 function announce(): void {
   if (parent === window || identity === null) return;
-  parent.postMessage({ type: "viewer.loaded", announcement_id: announcement, ...binding(), location: locationState() }, "*");
+  const sessionProof = currentSessionProof();
+  parent.postMessage({
+    type: "viewer.loaded",
+    announcement_id: announcement,
+    ...binding(),
+    ...(ownSessionId !== null ? { session_id: ownSessionId } : {}),
+    ...(sessionProof !== null ? { session_proof: sessionProof } : {}),
+    location: locationState(),
+  }, "*");
 }
 
 function locationState(): Payload {
-  let page_path: string | undefined;
-  try { page_path = decodeURIComponent(location.pathname.slice(1)); } catch { page_path = location.pathname.slice(1); }
-  return { page_query: location.search.slice(1), page_fragment: location.hash.slice(1), scroll_x: scrollX, scroll_y: scrollY, page_path: identity?.page_path ?? "", navigation_path: page_path };
+  const page_path = logicalPathFromPathname(location.pathname);
+  return {
+    page_query: stripCapabilityFromParam(location.search.slice(1)),
+    page_fragment: stripCapabilityFromParam(location.hash.slice(1)),
+    scroll_x: scrollX,
+    scroll_y: scrollY,
+    page_path: identity?.page_path ?? "",
+    navigation_path: page_path,
+  };
 }
 
 function dispose(): void {
@@ -75,7 +157,15 @@ const appliedCorrelations = new Map<string, Payload>();
 const applied = (correlation: string, result: Payload) => { appliedCorrelations.set(correlation, result); send("reader.position.applied", { correlation_id: correlation, ...result }); };
 
 function reply(data: unknown): void {
-  if (!object(data) || data.protocol_version !== PROTOCOL || !Object.entries(binding()).every(([key, value]) => data[key] === value) || !Number.isSafeInteger(data.sequence) || (data.sequence as number) <= hostSequence || !object(data.payload)) return;
+  if (
+    !object(data) ||
+    data.protocol_version !== PROTOCOL ||
+    (ownSessionId !== null && data.session_id !== ownSessionId) ||
+    !Object.entries(binding()).every(([key, value]) => data[key] === value) ||
+    !Number.isSafeInteger(data.sequence) ||
+    (data.sequence as number) <= hostSequence ||
+    !object(data.payload)
+  ) return;
   const payload = data.payload;
   if (data.type === "reference.navigation" && Object.keys(payload).length === 1 && typeof payload.enabled === "boolean") {
     hostSequence = data.sequence as number; referencesEnabled = payload.enabled; return;
@@ -180,9 +270,27 @@ function reply(data: unknown): void {
 
 addEventListener("message", (event: MessageEvent) => {
   const data: unknown = event.data;
-  if (event.source !== parent || parent === window || identity === null || !object(data) || data.type !== "host.connect" || data.announcement_id !== announcement || !object(data.binding) || !event.ports[0] || (parentOrigin !== null && event.origin !== parentOrigin)) return;
+  if (
+    event.source !== parent ||
+    parent === window ||
+    identity === null ||
+    handshaken ||
+    !event.origin ||
+    event.origin === "null" ||
+    !object(data) ||
+    data.type !== "host.connect" ||
+    data.announcement_id !== announcement ||
+    !object(data.binding) ||
+    !event.ports[0] ||
+    (parentOrigin !== null && event.origin !== parentOrigin) ||
+    (data.parent_origin !== undefined && data.parent_origin !== event.origin) ||
+    (ownSessionId !== null ? data.session_id !== ownSessionId : data.session_id !== undefined)
+  ) {
+    return;
+  }
   if (!Object.entries(binding()).every(([key, value]) => (data.binding as Payload)[key] === value)) { event.ports[0].close(); return; }
-  dispose(); parentOrigin = event.origin; port = event.ports[0];
+  dispose(); handshaken = true; parentOrigin = event.origin;
+  port = event.ports[0];
   const active = generation;
   port.onmessage = ({ data: message }) => { if (active === generation) reply(message); };
   port.start();
@@ -249,23 +357,41 @@ if (typeof history !== "undefined" && typeof history.pushState === "function") {
 // wins; duplicates are idempotent. The apply/request handlers live in the
 // host-message dispatch above.
 
-// ---- New-window interception: only NEW-WINDOW intents (target="_blank" or
-// a default/empty target from a modifier/middle activation) map the
-// TARGET-resolved URL — including authored <base> and a valid empty href,
-// which resolves to the current URL — to the credential-free public browser
-// Reader. Named in-frame targets, _self/_parent/_top and external URLs keep
-// ordinary behavior untouched; the daemon's raw-top fallback handles a new
-// named window.
-const resolveLogicalUrl = (destination: URL): string | null => {
-  if (logicalRouteTemplate === null || destination.origin !== location.origin) return null;
-  const template = new URL(logicalRouteTemplate, location.origin);
-  const query = new URLSearchParams();
+// ---- New-window interception: inside an opaque sandbox (without
+// allow-popups-to-escape-sandbox), iframe-side window.open() would create a
+// sandboxed popup. Instead, NEW-WINDOW intents targeting a logical page in the
+// same result directory send a validated reader.open_tab message (logical
+// target metadata only, zero capability tokens) so the trusted parent opens an
+// unsandboxed authenticated Reader tab. Named in-frame targets, _self/_parent/
+// _top and external URLs keep ordinary behavior untouched.
+const resolveLogicalTarget = (destination: URL): { page_path: string; page_query: string; page_fragment: string } | null => {
+  if (logicalRouteTemplate === null) return null;
+  const currentOrigin = physicalOrigin();
+  if (!currentOrigin || destination.origin !== currentOrigin) return null;
+  const currentCap = parseCapabilityPrefix(location.pathname);
+  let rawRel: string;
+  if (currentCap) {
+    if (!destination.pathname.startsWith(currentCap.prefix)) return null;
+    rawRel = destination.pathname.slice(currentCap.prefix.length);
+  } else {
+    rawRel = destination.pathname.slice(1);
+  }
   let page: string;
-  try { page = decodeURIComponent(destination.pathname.slice(1)); } catch { return null; }
-  query.set("page", page);
-  if (destination.search.length > 1) query.set("page_query", destination.search.slice(1));
-  if (destination.hash.length > 1) query.set("page_fragment", destination.hash.slice(1));
-  return template.origin + template.pathname + "?" + query.toString();
+  try { page = decodeURIComponent(rawRel); } catch { return null; }
+  if (!page) page = identity?.page_path ?? "";
+  if (!page || page.startsWith("/") || page.includes("\0") || page.split("/").includes("..")) return null;
+  return {
+    page_path: page,
+    page_query: stripCapabilityFromParam(destination.search.slice(1)),
+    page_fragment: stripCapabilityFromParam(destination.hash.slice(1)),
+  };
+};
+const requestParentTab = (destination: URL): boolean => {
+  if (!port) return false;
+  const target = resolveLogicalTarget(destination);
+  if (target === null) return false;
+  send("reader.open_tab", target);
+  return true;
 };
 const interceptNewWindow = (event: Event): void => {
   if (event.defaultPrevented) return;
@@ -279,10 +405,8 @@ const interceptNewWindow = (event: Event): void => {
   const href = anchor.getAttribute("href") ?? "";
   let resolved: URL;
   try { resolved = new URL(href, document.baseURI); } catch { return; }
-  const logical = resolveLogicalUrl(resolved);
-  if (logical === null) return;
+  if (!requestParentTab(resolved)) return;
   event.preventDefault();
-  window.open(logical, "_blank", "noopener");
 };
 addEventListener("click", (event) => {
   const mouse = event as MouseEvent;
@@ -308,13 +432,186 @@ window.open = ((url?: string | URL, target?: string, features?: string) => {
   if ((!target || target === "_blank") && (typeof url === "string" || url instanceof URL)) {
     let resolved: URL;
     try { resolved = new URL(url, document.baseURI); } catch { resolved = null as unknown as URL; }
-    if (resolved && originalOpen) {
-      const logical = resolveLogicalUrl(resolved);
-      if (logical !== null) return originalOpen(logical, target || "_blank", features ? features + ",noopener" : "noopener");
-    }
+    if (resolved && requestParentTab(resolved)) return null;
   }
   return originalOpen ? originalOpen(url, target, features) : null;
 }) as typeof window.open;
+
+// ---- N1 nested relative iframe hydration (ADR-006): because HTTP
+// frame-ancestors strictly forbids opaque-origin parents from framing
+// /r/{token}/... via src, hydrate same-document relative nested iframes (e.g.
+// stack-diagram diagrams/*.html) via fetch + <base href> + srcdoc while
+// preserving inherited opaque sandbox isolation and stripping injected loader.
+const LOADER_SCRIPT_PATTERN = /<script\b[^>]*\bsrc=(?:"\/__haeryong\/loader\.js[^"]*"|'\/__haeryong\/loader\.js[^']*')[^>]*><\/script>/gi;
+const BASE_HREF_PATTERN = /(<base\b[^>]*\bhref=)(["'])([^"']*)\2/i;
+const HEAD_OPEN_PATTERN = /<head\b[^>]*>/i;
+const DOCTYPE_OR_HTML_PATTERN = /(?:<!doctype\b[^>]*>\s*)?(?:<html\b[^>]*>)?/i;
+
+function escapeHtmlAttr(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function prepareNestedSrcdoc(html: string, resolvedHref: string): string {
+  let cleaned = html.replace(LOADER_SCRIPT_PATTERN, "");
+  if (BASE_HREF_PATTERN.test(cleaned)) {
+    cleaned = cleaned.replace(BASE_HREF_PATTERN, (_match, prefix: string, quote: string, existing: string) => {
+      let rewritten = resolvedHref;
+      try { rewritten = new URL(existing, resolvedHref).href; } catch { /* fall back to document href */ }
+      return `${prefix}${quote}${escapeHtmlAttr(rewritten)}${quote}`;
+    });
+    return cleaned;
+  }
+  const baseTag = `<base href="${escapeHtmlAttr(resolvedHref)}">`;
+  if (HEAD_OPEN_PATTERN.test(cleaned)) {
+    return cleaned.replace(HEAD_OPEN_PATTERN, (match) => match + baseTag);
+  }
+  const prefixMatch = DOCTYPE_OR_HTML_PATTERN.exec(cleaned);
+  if (prefixMatch && prefixMatch[0]) {
+    const idx = prefixMatch.index + prefixMatch[0].length;
+    return cleaned.slice(0, idx) + baseTag + cleaned.slice(idx);
+  }
+  return baseTag + cleaned;
+}
+
+function isHydratableNestedUrl(rawSrc: string): URL | null {
+  const trimmed = rawSrc.trim();
+  if (!trimmed || /^(?:javascript|data|blob|about):/i.test(trimmed)) return null;
+  const currentOrigin = physicalOrigin();
+  const base = typeof document.baseURI === "string" && document.baseURI ? document.baseURI : location.href;
+  if (!currentOrigin || !base) return null;
+  let resolved: URL;
+  try { resolved = new URL(trimmed, base); } catch { return null; }
+  if (resolved.origin !== currentOrigin) return null;
+  if (resolved.pathname === "/__haeryong/loader.js") return null;
+  const currentCap = parseCapabilityPrefix(location.pathname);
+  if (currentCap && !resolved.pathname.startsWith(currentCap.prefix)) return null;
+  return resolved;
+}
+
+const HYDRATED_SRC_ATTR = "data-haeryong-hydrated-src";
+const hydratingIframes = new WeakMap<HTMLIFrameElement, string>();
+const loaderOwnedSrcdoc = new WeakMap<HTMLIFrameElement, { src: string; srcdoc: string }>();
+
+function currentSrcdocValue(iframe: HTMLIFrameElement): string | null {
+  if (!iframe.hasAttribute("srcdoc")) return null;
+  const attr = iframe.getAttribute("srcdoc");
+  if (attr !== null) return attr;
+  return typeof iframe.srcdoc === "string" ? iframe.srcdoc : null;
+}
+
+function releaseLoaderOwnedSrcdoc(iframe: HTMLIFrameElement, clearSrcdocAttr: boolean): void {
+  const hadOwned = loaderOwnedSrcdoc.delete(iframe);
+  hydratingIframes.delete(iframe);
+  if (hadOwned) {
+    iframe.removeAttribute(HYDRATED_SRC_ATTR);
+    if (clearSrcdocAttr) {
+      iframe.removeAttribute("srcdoc");
+    }
+  }
+}
+
+function reconcileSrcdocOwnership(iframe: HTMLIFrameElement): void {
+  const owned = loaderOwnedSrcdoc.get(iframe);
+  if (!owned) return;
+  const actual = currentSrcdocValue(iframe);
+  if (actual !== owned.srcdoc) {
+    releaseLoaderOwnedSrcdoc(iframe, false);
+  }
+}
+
+function hydrateNestedIframe(iframe: HTMLIFrameElement): void {
+  if (typeof fetch !== "function") return;
+  reconcileSrcdocOwnership(iframe);
+  const rawSrc = iframe.getAttribute("src");
+  if (rawSrc === null) {
+    hydratingIframes.delete(iframe);
+    return;
+  }
+  // Preserve author-provided or author-replaced srcdoc; only hydrate or clear
+  // when srcdoc is absent or still equals the last value written by this loader.
+  if (iframe.hasAttribute("srcdoc") && !loaderOwnedSrcdoc.has(iframe)) return;
+  const resolved = isHydratableNestedUrl(rawSrc);
+  if (!resolved) {
+    // Switching src to about:blank, an external URL, or another non-hydratable
+    // target must clear loader-owned srcdoc so the browser navigates src cleanly.
+    releaseLoaderOwnedSrcdoc(iframe, true);
+    return;
+  }
+  const owned = loaderOwnedSrcdoc.get(iframe);
+  if (owned && owned.src === resolved.href && iframe.hasAttribute("srcdoc")) return;
+  if (hydratingIframes.get(iframe) === resolved.href) return;
+  hydratingIframes.set(iframe, resolved.href);
+  void fetch(resolved.href, { credentials: "omit", cache: "no-store" })
+    .then(async (response) => {
+      if (!response.ok) {
+        if (hydratingIframes.get(iframe) === resolved.href) hydratingIframes.delete(iframe);
+        return;
+      }
+      const contentType = (response.headers?.get?.("content-type") ?? "").toLowerCase();
+      if (contentType && !contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {
+        if (hydratingIframes.get(iframe) === resolved.href) hydratingIframes.delete(iframe);
+        return;
+      }
+      const html = await response.text();
+      // Re-verify all preconditions right before applying the async fetch result:
+      // author srcdoc replacement, src change/removal, or detach aborts hydration.
+      reconcileSrcdocOwnership(iframe);
+      if (hydratingIframes.get(iframe) !== resolved.href) return;
+      if ("isConnected" in iframe && !iframe.isConnected) {
+        hydratingIframes.delete(iframe);
+        return;
+      }
+      const liveSrc = iframe.getAttribute("src");
+      const liveResolved = liveSrc ? isHydratableNestedUrl(liveSrc) : null;
+      if (!liveResolved || liveResolved.href !== resolved.href) {
+        hydratingIframes.delete(iframe);
+        return;
+      }
+      if (iframe.hasAttribute("srcdoc") && !loaderOwnedSrcdoc.has(iframe)) {
+        hydratingIframes.delete(iframe);
+        return;
+      }
+      const nextSrcdoc = prepareNestedSrcdoc(html, resolved.href);
+      hydratingIframes.delete(iframe);
+      iframe.setAttribute(HYDRATED_SRC_ATTR, resolved.href);
+      iframe.removeAttribute("src");
+      iframe.srcdoc = nextSrcdoc;
+      const stored = currentSrcdocValue(iframe) ?? nextSrcdoc;
+      loaderOwnedSrcdoc.set(iframe, { src: resolved.href, srcdoc: stored });
+    })
+    .catch(() => {
+      if (hydratingIframes.get(iframe) === resolved.href) hydratingIframes.delete(iframe);
+    });
+}
+
+function hydrateNestedIframesIn(root: ParentNode | null | undefined): void {
+  if (!root || typeof root.querySelectorAll !== "function") return;
+  for (const node of Array.from(root.querySelectorAll("iframe[src]"))) {
+    hydrateNestedIframe(node as HTMLIFrameElement);
+  }
+}
+
+if (typeof MutationObserver === "function" && typeof document.documentElement === "object" && document.documentElement) {
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === "attributes" && record.target && (record.target as Element).tagName === "IFRAME") {
+        const el = record.target as HTMLIFrameElement;
+        reconcileSrcdocOwnership(el);
+        if (!record.attributeName || record.attributeName === "src") {
+          hydrateNestedIframe(el);
+        }
+      } else if (record.type === "childList") {
+        for (const node of Array.from(record.addedNodes)) {
+          if (!node || typeof node !== "object") continue;
+          const el = node as Element;
+          if (el.tagName === "IFRAME") hydrateNestedIframe(el as HTMLIFrameElement);
+          else if (typeof el.querySelectorAll === "function") hydrateNestedIframesIn(el);
+        }
+      }
+    }
+  });
+  observer.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src", "srcdoc"] });
+}
 
 addEventListener("error", (event: ErrorEvent) => {
   latestError = { code: "AUTHORED_SCRIPT_ERROR", message: event.message || "Page resource failed" };
@@ -326,5 +623,6 @@ addEventListener("unhandledrejection", () => {
 });
 for (const type of ["wheel", "touchmove", "pointerdown", "keydown"]) addEventListener(type, () => { userScrolled = true; }, { passive: true });
 addEventListener("pagehide", dispose);
-addEventListener("pageshow", (event: PageTransitionEvent) => { if (event.persisted) { dispose(); announcement = crypto.randomUUID(); renderInstance = crypto.randomUUID(); announce(); } });
-if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", announce, { once: true }); else announce();
+addEventListener("pageshow", (event: PageTransitionEvent) => { if (event.persisted) { dispose(); handshaken = false; announcement = crypto.randomUUID(); renderInstance = crypto.randomUUID(); announce(); } });
+const bootstrap = () => { hydrateNestedIframesIn(document); announce(); };
+if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bootstrap, { once: true }); else bootstrap();
