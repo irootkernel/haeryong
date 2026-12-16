@@ -3,7 +3,7 @@ id: "EPIC-012"
 type: "epic"
 title: "Provider-neutral wiki manager through Dolgorae"
 status: "planned"
-depends_on: ["EPIC-016"]
+depends_on: ["EPIC-018"]
 completion_requires: ["TASK-012-01","TASK-012-02","TASK-012-03","TASK-012-04","TASK-012-05","TASK-012-06","TASK-012-07"]
 ---
 
@@ -31,17 +31,18 @@ the external Dolgorae dependency.
 
 ## Entry gate and execution order
 
-Complete and review [EPIC-016](EPIC-016.md) (after completed [EPIC-014](EPIC-014.md),
+Complete and review [EPIC-018](EPIC-018.md) and [EPIC-017](EPIC-017.md) (after completed [EPIC-016](EPIC-016.md), [EPIC-014](EPIC-014.md),
 [EPIC-013](EPIC-013.md), and [EPIC-010](EPIC-010.md)), including their applicable exit gates,
 before implementation.
 [EPIC-010 Canonical Outcomes](EPIC-010.md#canonical-outcomes) and the closeout
-outcomes of EPIC-013, EPIC-014, and EPIC-016 are the preparation basis, and all original evidence and
+outcomes of EPIC-013, EPIC-014, EPIC-016, EPIC-017, and EPIC-018 are the preparation basis, and all original evidence and
 qualification limits remain with their records. Recheck the actual predecessor
 and source at execution entry. Apply the [execution protocol](../execution-protocol.md),
 the [2026-11-28 owner amendment](../decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae),
 the [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata),
 the [2026-11-29 cockpit amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement),
-and, for the order after EPIC-014, the [2026-12-05 test-pyramid amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate).
+the [2026-12-05 test-pyramid amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate),
+and, for the order after EPIC-016, the [2026-12-16 single-port Tailscale and UI redesign amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign).
 
 Tasks 01 through 04 need no Dolgorae and no provider. They change Haeryong
 alone and are verified offline.
@@ -76,7 +77,7 @@ startup or provider call.
 
 | Order | Task | Outcome area | Dependency |
 | --- | --- | --- | --- |
-| 1 | [TASK-012-01](../tasks/EPIC-012/TASK-012-01.md) | Make provider identity and attempt audit provider-neutral | EPIC-016 |
+| 1 | [TASK-012-01](../tasks/EPIC-012/TASK-012-01.md) | Make provider identity and attempt audit provider-neutral | EPIC-018 |
 | 2 | [TASK-012-02](../tasks/EPIC-012/TASK-012-02.md) | Add the manager tool server and proposal intake | TASK-012-01 |
 | 3 | [TASK-012-03](../tasks/EPIC-012/TASK-012-03.md) | Add owner personas, the fixed role contract and scoped notes | TASK-012-02 |
 | 4 | [TASK-012-04](../tasks/EPIC-012/TASK-012-04.md) | Add manager runs, lifecycle proposals and policy categories | TASK-012-03 |

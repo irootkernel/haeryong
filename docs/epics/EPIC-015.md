@@ -60,8 +60,10 @@ record the result:
 - It serves a shell at a fixed local origin and implements the viewer protocol
   that Haeryong's renderer requires.
 - It provides what TASK-015-05 observes: socket reads and personal-state
-  writes, event resync, remote reading through a private mapping with the
-  unmapped fallback, and the principal-ended call.
+  writes, event resync, remote published-version reading through Haeryong's
+  single-port opaque-sandbox capability delivery (under the [EPIC-017](EPIC-017.md)
+  four-environment Gul ceiling) together with remote refusal/fallback handling
+  for prohibited or unavailable delivery paths, and the principal-ended call.
 - Its version, binary path and digest are identified.
 
 Classify that preflight as **Pass** when every condition is observed, **Fail**
@@ -143,7 +145,9 @@ observable assertions; this Epic owns the assembled retirement and exit.
   skill, and the cockpit socket.
 - Owner bootstrap and recovery through local control and the CLI.
 - Workflow grants, local authoring, backup, export and restore.
-- The renderer, its origin ledger, private per-version mappings and the viewer
+- The single-port response-enforced opaque-sandbox renderer, permanent
+  reservation enforcement for historically recorded renderer origins/ports in
+  the origin ledger (amended by [EPIC-017](EPIC-017.md)), and the viewer
   module.
 
 ### Verification before removal
