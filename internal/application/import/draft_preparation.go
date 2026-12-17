@@ -12,31 +12,60 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-// validateDraftDefaultPageTx mirrors internal/application/render/drafts.go
+// validateDraftDefaultPage mirrors internal/application/render/drafts.go
 // candidate page validation: valid payload path, exact lookup then unique NFC
 // fallback, ordinary file (never directory or symlink), and HTML extension.
+// Each exact lookup or 128-entry scan page runs in its own short Store.Write
+// transaction with check(tx) re-verified before every query so SQLite write
+// serialization is never held across an entire directory inventory.
 // Invalid, missing, or ambiguous candidates return (nil, nil) so callers can
 // fall through to the next precedence tier without breaking draft preview.
-func validateDraftDefaultPageTx(tx app.WriteTx, contentSetID string, candidate *string) (*string, error) {
+func (s *Service) validateDraftDefaultPage(ctx context.Context, contentSetID string, candidate *string, check func(app.WriteTx) error) (*string, error) {
 	if candidate == nil || *candidate == "" || ValidatePath(*candidate) != nil {
 		return nil, nil
 	}
-	found, err := tx.QueryEntry(contentSetID, *candidate)
-	if err == nil {
+	var found domain.Entry
+	exactFound := false
+	if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		if check != nil {
+			if err := check(tx); err != nil {
+				return err
+			}
+		}
+		entry, err := tx.QueryEntry(contentSetID, *candidate)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return nil
+			}
+			return err
+		}
+		found = entry
+		exactFound = true
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if exactFound {
 		if found.Kind == "file" && domain.IsHTMLPath(found.Path) {
 			return strptr(found.Path), nil
 		}
 		return nil, nil
 	}
-	if !errors.Is(err, domain.ErrNotFound) {
-		return nil, err
-	}
 	canonical := norm.NFC.String(*candidate)
 	after := ""
 	matched := false
 	for {
-		entries, err := tx.Entries(contentSetID, after, 128)
-		if err != nil {
+		var entries []domain.Entry
+		if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+			if check != nil {
+				if err := check(tx); err != nil {
+					return err
+				}
+			}
+			var err error
+			entries, err = tx.Entries(contentSetID, after, 128)
+			return err
+		}); err != nil {
 			return nil, err
 		}
 		for _, entry := range entries {
@@ -69,24 +98,16 @@ func validateDraftDefaultPageTx(tx app.WriteTx, contentSetID string, candidate *
 // internal/application/query/files.go, which falls back only when a single
 // HTML file exists and leaves multi-HTML versions without index.html unselected.
 func (s *Service) selectDraftDefaultPage(ctx context.Context, contentSetID string, authored *string, check func(app.WriteTx) error) (*string, error) {
-	var page *string
 	if authored != nil {
-		if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-			if check != nil {
-				if err := check(tx); err != nil {
-					return err
-				}
-			}
-			var err error
-			page, err = validateDraftDefaultPageTx(tx, contentSetID, authored)
-			return err
-		}); err != nil {
+		page, err := s.validateDraftDefaultPage(ctx, contentSetID, authored, check)
+		if err != nil {
 			return nil, err
 		}
 		if page != nil {
 			return page, nil
 		}
 	}
+	var page *string
 	if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
 		if check != nil {
 			if err := check(tx); err != nil {

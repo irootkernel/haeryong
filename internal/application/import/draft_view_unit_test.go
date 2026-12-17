@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -80,6 +81,86 @@ func (t *pinObserverTx) FinalizeImport(i domain.ImportIntent, v domain.Version) 
 		return err
 	}
 	return t.WriteTx.FinalizeImport(i, v)
+}
+
+type writeBatchRecord struct {
+	draftChecks        int
+	queryEntryCalls    int
+	entriesCalls       int
+	entriesLimits      []int
+	draftBeforeEntries bool
+}
+
+type writeBatchObserverStore struct {
+	*storagetest.MemoryStore
+	mu      sync.Mutex
+	records []writeBatchRecord
+}
+
+func (s *writeBatchObserverStore) reset() {
+	s.mu.Lock()
+	s.records = nil
+	s.mu.Unlock()
+}
+
+func (s *writeBatchObserverStore) snapshot() []writeBatchRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]writeBatchRecord, len(s.records))
+	for i, r := range s.records {
+		r.entriesLimits = append([]int(nil), r.entriesLimits...)
+		out[i] = r
+	}
+	return out
+}
+
+func (s *writeBatchObserverStore) Write(ctx context.Context, fn func(app.WriteTx) error) error {
+	rec := &writeBatchRecord{}
+	err := s.MemoryStore.Write(ctx, func(tx app.WriteTx) error {
+		return fn(&writeBatchObserverTx{WriteTx: tx, rec: rec})
+	})
+	s.mu.Lock()
+	s.records = append(s.records, *rec)
+	s.mu.Unlock()
+	return err
+}
+
+func (s *writeBatchObserverStore) Put(ctx context.Context, r io.Reader, commit func(app.WriteTx, domain.Object) error) (domain.Object, error) {
+	return s.MemoryStore.Put(ctx, r, func(tx app.WriteTx, o domain.Object) error {
+		if commit == nil {
+			return nil
+		}
+		rec := &writeBatchRecord{}
+		err := commit(&writeBatchObserverTx{WriteTx: tx, rec: rec}, o)
+		s.mu.Lock()
+		s.records = append(s.records, *rec)
+		s.mu.Unlock()
+		return err
+	})
+}
+
+type writeBatchObserverTx struct {
+	app.WriteTx
+	rec *writeBatchRecord
+}
+
+func (t *writeBatchObserverTx) Draft(id string) (domain.Draft, error) {
+	t.rec.draftChecks++
+	return t.WriteTx.Draft(id)
+}
+
+func (t *writeBatchObserverTx) QueryEntry(contentSetID, p string) (domain.Entry, error) {
+	t.rec.queryEntryCalls++
+	return t.WriteTx.QueryEntry(contentSetID, p)
+}
+
+func (t *writeBatchObserverTx) Entries(contentSetID, after string, limit int) ([]domain.Entry, error) {
+	if t.rec.entriesCalls == 0 && t.rec.draftChecks > 0 {
+		t.rec.draftBeforeEntries = true
+	}
+	t.rec.entriesCalls++
+	t.rec.entriesLimits = append(t.rec.entriesLimits, limit)
+	return t.WriteTx.Entries(contentSetID, after, limit)
 }
 
 func zipArchiveFromEntries(entries map[string]string) []byte {
@@ -676,5 +757,166 @@ var _ = Describe("TASK-018-01 DraftView projection, default_page precedence, and
 			Expect(manifest.Content.DefaultPage).To(Equal(strTest("index.html")))
 			return nil
 		})).To(Succeed())
+	})
+
+	It("WEV-01 batches NFC default_page scan across short Store.Write transactions with per-batch check(tx), exact-match priority, and ambiguous multi-NFC refusal", func() {
+		t := GinkgoT()
+
+		// 1. >128 entries: exact lookup misses, then NFC scan spans 2 separate short Store.Write
+		// transactions (limit 128 each), calling check(tx) before tx.Entries on every batch.
+		f1 := newPureImportFixture(t)
+		g1, _ := pureReadyGeneration(f1, nil, nil)
+		b1, err := f1.core.Draft(ctx, f1.token, g1.DraftID)
+		Expect(err).NotTo(HaveOccurred())
+
+		nfcTarget := norm.NFC.String("z-café.html")
+		nfdQuery := norm.NFD.String("z-café.html")
+		Expect(nfcTarget).NotTo(Equal(nfdQuery))
+
+		entries1 := make([]stagedDraftEntry, 0, 137)
+		for i := 0; i < 135; i++ {
+			entries1 = append(entries1, stagedDraftEntry{
+				Path: fmt.Sprintf("p%03d.txt", i),
+				Kind: "file",
+				Body: fmt.Sprintf("filler-%03d", i),
+			})
+		}
+		entries1 = append(entries1,
+			stagedDraftEntry{Path: "index.html", Kind: "file", Body: "<h1>Home</h1>"},
+			stagedDraftEntry{Path: nfcTarget, Kind: "file", Body: "<h1>Cafe</h1>"},
+		)
+		up1 := pureDraftUploadEntries(f1, g1.DraftID, nil, entries1)
+		rk1 := key(t)
+		raw1, err := json.Marshal(map[string]any{
+			"schema_version": "1.0",
+			"document":       map[string]any{"title": "Batched NFC"},
+			"content":        map[string]any{"default_page": nfdQuery},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		ref1 := pureDraftMetadata(f1, g1.DraftID, rk1, string(raw1))
+
+		obs1 := &writeBatchObserverStore{MemoryStore: f1.store}
+		obsCore1 := importer.New(obs1, auth.New(obs1), obs1, staging.New())
+		obs1.reset()
+		_, err = obsCore1.ReplaceDraft(ctx, f1.token, rk1, g1.DraftID, b1.ETag, up1, ref1)
+		Expect(err).NotTo(HaveOccurred())
+
+		after1, err := f1.core.Draft(ctx, f1.token, g1.DraftID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after1.DefaultPage).To(Equal(strTest(nfcTarget)))
+
+		nfcBatches1 := 0
+		for _, rec := range obs1.snapshot() {
+			Expect(rec.entriesCalls).To(BeNumerically("<=", 1), "no single Store.Write may loop multiple tx.Entries calls")
+			for _, lim := range rec.entriesLimits {
+				if lim == 128 {
+					nfcBatches1++
+					Expect(rec.draftBeforeEntries).To(BeTrue(), "check(tx) must run before tx.Entries on every NFC batch")
+					Expect(rec.queryEntryCalls).To(Equal(0), "exact lookup must run in its own short Store.Write")
+				}
+			}
+		}
+		Expect(nfcBatches1).To(Equal(2), "137 entries must span 2 short 128-entry Store.Write batches")
+
+		// 2. Exact-match priority: when both NFC and NFD variants exist and authored matches NFD
+		// verbatim, exact lookup succeeds in one short Store.Write with zero NFC scan batches.
+		f2 := newPureImportFixture(t)
+		g2, _ := pureReadyGeneration(f2, nil, nil)
+		b2, err := f2.core.Draft(ctx, f2.token, g2.DraftID)
+		Expect(err).NotTo(HaveOccurred())
+
+		exactNFC := norm.NFC.String("café.html")
+		exactNFD := norm.NFD.String("café.html")
+		up2 := pureDraftUploadEntries(f2, g2.DraftID, nil, []stagedDraftEntry{
+			{Path: exactNFC, Kind: "file", Body: "<h1>NFC</h1>"},
+			{Path: exactNFD, Kind: "file", Body: "<h1>NFD</h1>"},
+			{Path: "index.html", Kind: "file", Body: "<h1>Home</h1>"},
+		})
+		rk2 := key(t)
+		raw2, err := json.Marshal(map[string]any{
+			"schema_version": "1.0",
+			"document":       map[string]any{"title": "Exact Match Priority"},
+			"content":        map[string]any{"default_page": exactNFD},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		ref2 := pureDraftMetadata(f2, g2.DraftID, rk2, string(raw2))
+
+		obs2 := &writeBatchObserverStore{MemoryStore: f2.store}
+		obsCore2 := importer.New(obs2, auth.New(obs2), obs2, staging.New())
+		obs2.reset()
+		_, err = obsCore2.ReplaceDraft(ctx, f2.token, rk2, g2.DraftID, b2.ETag, up2, ref2)
+		Expect(err).NotTo(HaveOccurred())
+
+		after2, err := f2.core.Draft(ctx, f2.token, g2.DraftID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after2.DefaultPage).To(Equal(strTest(exactNFD)))
+
+		for _, rec := range obs2.snapshot() {
+			for _, lim := range rec.entriesLimits {
+				Expect(lim).NotTo(Equal(128), "exact match must not trigger NFC fallback scan")
+			}
+		}
+
+		// 3. Ambiguous multi-NFC match refusal across batches: two stored entries normalize to the
+		// same NFC form as authored (which matches neither verbatim), one in batch 1 and one in batch 2;
+		// validation must refuse ambiguity and fall through to root index.html.
+		f3 := newPureImportFixture(t)
+		g3, _ := pureReadyGeneration(f3, nil, nil)
+		b3, err := f3.core.Draft(ctx, f3.token, g3.DraftID)
+		Expect(err).NotTo(HaveOccurred())
+
+		ambigV1 := norm.NFC.String("é") + norm.NFC.String("á") + ".html" // starts with 0xC3 (batch 2)
+		ambigV2 := norm.NFD.String("é") + norm.NFC.String("á") + ".html" // starts with 'e' (batch 1)
+		ambigQuery := norm.NFC.String("é") + norm.NFD.String("á") + ".html"
+		Expect(ambigV1).NotTo(Equal(ambigV2))
+		Expect(ambigQuery).NotTo(Equal(ambigV1))
+		Expect(ambigQuery).NotTo(Equal(ambigV2))
+		Expect(norm.NFC.String(ambigV1)).To(Equal(norm.NFC.String(ambigQuery)))
+		Expect(norm.NFC.String(ambigV2)).To(Equal(norm.NFC.String(ambigQuery)))
+
+		entries3 := make([]stagedDraftEntry, 0, 133)
+		for i := 0; i < 130; i++ {
+			entries3 = append(entries3, stagedDraftEntry{
+				Path: fmt.Sprintf("p%03d.txt", i),
+				Kind: "file",
+				Body: fmt.Sprintf("pad-%03d", i),
+			})
+		}
+		entries3 = append(entries3,
+			stagedDraftEntry{Path: ambigV2, Kind: "file", Body: "<h1>V2</h1>"},
+			stagedDraftEntry{Path: "index.html", Kind: "file", Body: "<h1>Home</h1>"},
+			stagedDraftEntry{Path: ambigV1, Kind: "file", Body: "<h1>V1</h1>"},
+		)
+		up3 := pureDraftUploadEntries(f3, g3.DraftID, nil, entries3)
+		rk3 := key(t)
+		raw3, err := json.Marshal(map[string]any{
+			"schema_version": "1.0",
+			"document":       map[string]any{"title": "Ambiguous NFC"},
+			"content":        map[string]any{"default_page": ambigQuery},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		ref3 := pureDraftMetadata(f3, g3.DraftID, rk3, string(raw3))
+
+		obs3 := &writeBatchObserverStore{MemoryStore: f3.store}
+		obsCore3 := importer.New(obs3, auth.New(obs3), obs3, staging.New())
+		obs3.reset()
+		_, err = obsCore3.ReplaceDraft(ctx, f3.token, rk3, g3.DraftID, b3.ETag, up3, ref3)
+		Expect(err).NotTo(HaveOccurred())
+
+		after3, err := f3.core.Draft(ctx, f3.token, g3.DraftID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after3.DefaultPage).To(Equal(strTest("index.html")))
+
+		nfcBatches3 := 0
+		for _, rec := range obs3.snapshot() {
+			Expect(rec.entriesCalls).To(BeNumerically("<=", 1))
+			for _, lim := range rec.entriesLimits {
+				if lim == 128 {
+					nfcBatches3++
+					Expect(rec.draftBeforeEntries).To(BeTrue())
+				}
+			}
+		}
+		Expect(nfcBatches3).To(Equal(2))
 	})
 })

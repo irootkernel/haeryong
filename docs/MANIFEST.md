@@ -67,7 +67,7 @@ This inventory covers 297 other files: all Markdown documents and Python documen
 | `epics/EPIC-015.md` | 13138 | `81f4aa0d7df524f6b88f04b0a53c1316228140683c180ee5fe64bb65a2d04833` |
 | `epics/EPIC-016.md` | 19864 | `50480fb37be82d825052aa43df1ef46c6568ff0c1eacd550f754acda48eea3a4` |
 | `epics/EPIC-017.md` | 17116 | `0c196a4ea964d06f21c4e1410a17b65b706ca3f6cbcd389bf30f8b4f9ce9f14b` |
-| `epics/EPIC-018.md` | 12291 | `f7f4cf338c731ae05c76c1cdfe39241ac66120ef78dcdb400160b8fae050abbe` |
+| `epics/EPIC-018.md` | 12413 | `be55e61a036a27b911f9a845a5902ca9526b79fb0ae65be9627d9438f7445da5` |
 | `epics/README.md` | 6545 | `3527e2d7e4180e0dd9b2ebff46c85128cb0c1dac4a97a528bd77cee5ef7db784` |
 | `examples/package-example.md` | 12479 | `01bcf8a022d02db4073d019407268b94d55a49e1f1687584704220f54b599e90` |
 | `examples/use-haeryong-skill.md` | 15962 | `8c9c5376fd98ed700f3fd7a56dfc8d044832273abdb9fd77b01706b70317a676` |
@@ -229,7 +229,7 @@ This inventory covers 297 other files: all Markdown documents and Python documen
 | `testing/epic-016-test-pyramid-gate.md` | 27451 | `c88162a02bda62c78e9dde99a1cfce3ac3e9f7b40a3c10dcc9e83581888ced8b` |
 | `testing/epic-016-verification-profile.md` | 9901 | `607c794980e11fdc810c1d3b2af3fad37a349c043c02361fc24ed3280b4d35f5` |
 | `testing/epic-017-single-port-tailscale-gate.md` | 47918 | `8bdaa06a98de36a6410c09998c8440946e0166f4b70422df4f9d475482087ac2` |
-| `testing/epic-018-gul-readiness-gate.md` | 18920 | `583ce3cb9c9186ea37df066f47553519c8a23a0853fcfe5b8879670dd88080b4` |
+| `testing/epic-018-gul-readiness-gate.md` | 19201 | `f6871daa641e06ec06e7ea1937a5f64866368a1fcc28bd24f267d2ff679f7bfe` |
 | `testing/epic-harmony-verification-profile.md` | 9698 | `03e984c60e4a341bac1183f9269220f0bbc78c5a50eb4da4b1c10f94544e609a` |
 | `testing/evidence-presentation.md` | 18554 | `83d514c7fba43c1a1a48291eea12ec9558d896cd9442d78ff3ec0bf729b48aec` |
 | `testing/finding-decisions.md` | 20294 | `74f37a325be246e0aae020fb1f86c0ada2a35dd1598335233367a18491a38d4f` |
