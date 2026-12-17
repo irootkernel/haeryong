@@ -77,6 +77,8 @@ def test_canonical_f12_response_loss_resume_cursor_range_download_and_restart(pr
         assert len({key, accepted["upload_create_operation_id"], accepted["upload_complete_operation_id"]}) == 3
         published = product.job(owner, accepted["result"]["job_id"], timeout=remaining())
         version = published["version_id"]
+        search_probe = F12SearchProbe(product, owner, canonical_f12, version)
+        request.addfinalizer(search_probe.close)
 
         entries = product.files(owner, version, 37)
         listed = product.cli(["files", "list", "--version", version, "--limit", "37"], client=caller, timeout=remaining(), ndjson=True)
@@ -120,10 +122,10 @@ def test_canonical_f12_response_loss_resume_cursor_range_download_and_restart(pr
         product.cli(["files", "download", "--version", version, "--output", str(before)], client=caller, timeout=remaining())
         assert_download(before, expected)
         remaining()
+        search_probe.pause()
         product.stop()
         product.start()
-        search_probe = F12SearchProbe(product, owner, canonical_f12, version)
-        request.addfinalizer(search_probe.close)
+        search_probe.resume()
         assert product.files(owner, version, 37) == entries
         listed = product.cli(["files", "list", "--version", version, "--limit", "37"], client=caller, timeout=remaining(), ndjson=True)
         assert [row["data"] for row in listed] == entries

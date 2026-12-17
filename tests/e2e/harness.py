@@ -297,6 +297,8 @@ class Product:
         try:
             row = json.loads(ready.get(timeout=15))
             identity = row["data"]
+            error_code = (row.get("error") or {}).get("code") if isinstance(row.get("error"), dict) else None
+            assert isinstance(identity, dict), f"daemon run failed to start: error_code={error_code}"
             assert identity["storage"]["ready"] is True
             assert identity["endpoint"] == self.endpoint
             if self.identities:

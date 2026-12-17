@@ -102,11 +102,12 @@ def percentiles(values):
 
 
 class F12SearchProbe:
-    """SC20 observer after the canonical transfer restart; no second F12 import."""
+    """SC20 observer from F12 publication across canonical transfer restart; no second F12 import."""
     def __init__(self, product, owner, canonical, version):
         self.product, self.owner, self.canonical, self.version = product, owner, canonical, version
         self.started = time.monotonic()
         self.stopped = threading.Event()
+        self._wake = threading.Event()
         self.reads, self.metadata, self.searches, self.rss = [], [], [], []
         self.stages, self.errors = set(), []
         self.completed = None
@@ -114,13 +115,26 @@ class F12SearchProbe:
         self.thread = threading.Thread(target=self.observe, daemon=True)
         self.thread.start()
 
+    def pause(self):
+        self._wake.set()
+        self.thread.join(31)
+        assert not self.thread.is_alive(), "SC20 observer did not pause"
+
+    def resume(self):
+        assert not self.stopped.is_set()
+        self._wake.clear()
+        self.thread = threading.Thread(target=self.observe, daemon=True)
+        self.thread.start()
+
     def observe(self):
         try:
-            while not self.stopped.is_set():
+            while not self.stopped.is_set() and not self._wake.is_set():
                 rows = derived_jobs(self.product, self.owner, self.version)
                 assert len(rows) == 1
                 job = self.product.data("GET", "/api/v1/jobs/" + rows[0]["job_id"], client=self.owner)
-                self.stages.add(job["result"]["stage"])
+                result = job.get("result") or {}
+                if stage := result.get("stage"):
+                    self.stages.add(stage)
                 before = time.monotonic()
                 status, payload, _ = self.product.request(
                     "GET", f"/api/v1/versions/{self.version}/file?path=first.html", client=self.owner, raw=True)
@@ -139,28 +153,30 @@ class F12SearchProbe:
                     self.retryable_searches += 1
                 else:
                     assert status == 200
-                    result = response["data"]
-                    assert int(result["index"]["html_complete"]) <= int(result["index"]["html_total"])
+                    search_result = response["data"]
+                    assert int(search_result["index"]["html_complete"]) <= int(search_result["index"]["html_total"])
                 usage = subprocess.check_output(["ps", "-o", "rss=", "-p", str(self.product.process.pid)], text=True)
                 self.rss.append(int(usage.strip()) * 1024)
                 assert job["state"] not in {"failed", "cancelled"}
                 if job["state"] == "completed":
-                    assert job["result"]["files_done"] == job["result"]["files_total"] == "1031"
-                    self.completed = time.monotonic()
+                    assert result.get("files_done") == result.get("files_total") == "1031"
+                    if self.completed is None:
+                        self.completed = time.monotonic()
                     return
-                self.stopped.wait(2)
+                self._wake.wait(2)
         except BaseException as error:
             self.errors.append(error)
 
     def close(self):
         self.stopped.set()
+        self._wake.set()
         self.thread.join(31)
         assert not self.thread.is_alive(), "SC20 observer did not stop"
 
     def finish(self, timeout):
         self.thread.join(timeout)
         assert not self.thread.is_alive(), "SC20 resumed index observation exceeded its separate hang guard"
-        assert not self.errors, "SC20 public read/progress observation failed"
+        assert not self.errors, f"SC20 public read/progress observation failed: {self.errors!r}"
         assert self.completed is not None and len(self.reads) > 1 and "extract" in self.stages
         for term, kind, path in [("first.html", "page", "first.html"),
                                  ("deep/nested/large.html", "page", "deep/nested/large.html"),
@@ -180,5 +196,5 @@ class F12SearchProbe:
                 "small_file_reads": percentiles(self.reads), "metadata_reads": percentiles(self.metadata),
                 "searches": percentiles(self.searches), "max_sampled_rss_bytes": max(self.rss), "sizes": sizes,
                 "transaction_timing": "separate instrumented persistence spec", "sampling_interval_seconds": 2, "retryable_searches": self.retryable_searches,
-                "observation_scope": "resumed extraction after canonical transfer restart; overlaps final download",
+                "observation_scope": "extraction from publication across canonical transfer restart; overlaps pre- and post-restart downloads",
                 "canonical_bytes_unchanged": True}
