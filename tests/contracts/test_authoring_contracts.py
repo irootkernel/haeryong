@@ -14,6 +14,11 @@ def test_local_candidate_origin_is_optional_and_closed_without_generation_reques
     c.validate("draft_view", draft)
     for origin in ("local_authoring", "owner_replacement"):
         c.validate("draft_view", {**draft, "candidate_origin": origin})
+    c.validate("draft_view", {**draft, "title": "My Plan", "default_page": "index.html"})
+    c.validate("draft_view", {**draft, "default_page": None})
+    for bad in ({"title": ""}, {"title": None}, {"title": 1}, {"default_page": ""}, {"default_page": 1}):
+        with pytest.raises(c.ContractError):
+            c.validate("draft_view", {**draft, **bad})
     for origin in ("provider_executed", "", None, 1):
         with pytest.raises(c.ContractError):
             c.validate("draft_view", {**draft, "candidate_origin": origin})

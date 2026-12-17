@@ -1301,13 +1301,15 @@ class TestContracts:
             ('POST', '/api/v1/versions/{id}/render-sessions'),
             ('POST', '/api/v1/versions/{id}/render-sessions/{session_id}/renew'),
             ('POST', '/api/v1/versions/{id}/render-sessions/{session_id}/close'),
-        ):
-            assert ops[(method, path)]['remote'] is True
-        for method, path in (
             ('POST', '/api/v1/drafts/{id}/render-sessions'),
             ('POST', '/api/v1/drafts/{id}/render-sessions/{session_id}/renew'),
             ('DELETE', '/api/v1/drafts/{id}/render-sessions/{session_id}'),
             ('POST', '/api/v1/drafts/{id}/publish'),
+            ('POST', '/api/v1/drafts/{id}/reject'),
+        ):
+            assert ops[(method, path)]['remote'] is True
+        for method, path in (
+            ('PATCH', '/api/v1/drafts/{id}'),
             ('POST', '/api/v1/configuration/plans'),
             ('POST', '/api/v1/configuration/plans/{id}/commit'),
         ):

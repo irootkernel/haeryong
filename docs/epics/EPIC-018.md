@@ -2,7 +2,7 @@
 id: "EPIC-018"
 type: "epic"
 title: "Gul-native UI and single-gateway backend readiness"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-017"]
 completion_requires: ["TASK-018-01","TASK-018-02"]
 ---
@@ -15,7 +15,7 @@ Deliver the backend metadata projections, deterministic draft entry-page precede
 
 All standalone Haeryong UI redesign, visual prototype, SPA route, and multi-tier mobile visual QA work previously scoped here is retired from Haeryong and owned natively by Gul under the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness).
 
-This is an adopted implementation plan, not a delivered capability. No member has started; AI remains off by default.
+This Epic is in progress: [TASK-018-01](../tasks/EPIC-018/TASK-018-01.md) is `done` under delegated member acceptance, [TASK-018-02](../tasks/EPIC-018/TASK-018-02.md) remains next, and AI remains off by default.
 
 ## Detailed SOT
 

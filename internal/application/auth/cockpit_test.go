@@ -92,3 +92,46 @@ var _ = It("T-014-02-07 binds delivery and context authority to the owner, libra
 	_, err = core.deliveryScopeCurrent(tx, kind, id, writer.PrincipalID)
 	Expect(err).To(MatchError(sec.ErrRevoked))
 })
+
+var _ = It("F-02 enforces CockpitAllowsRemote on GET /api/v1/operations/{id} receipts under remote cockpit context", Label("unit"), func() {
+	tx := &cockpitTx{state: domain.AuthState{OwnerID: "owner", LibraryID: "library", AuthEpoch: "epoch"}}
+	core := New(cockpitStore{tx: tx})
+	core.CockpitInstance = "instance"
+	core.CockpitAllows = func(string, string) bool { return true }
+	core.CockpitAllowsRemote = func(method, path string) bool {
+		return method == "POST" && path == "/api/v1/drafts/draft-1/reject"
+	}
+	localCtx, err := core.AdmitCockpit(context.Background(), domain.CockpitRequestAudit{RequestID: "req-1"})
+	Expect(err).NotTo(HaveOccurred())
+	remoteCtx := WithCockpitRemote(localCtx)
+	Expect(IsCockpitRemote(localCtx)).To(BeFalse())
+	Expect(IsCockpitRemote(remoteCtx)).To(BeTrue())
+
+	key := domain.OperationKey{PrincipalID: "owner", OperationID: "op-patch"}
+	resp := domain.Response{Status: 200, Body: []byte(`{"draft_id":"draft-1"}`)}
+	tx.receipt = domain.Receipt{
+		Key:      key,
+		State:    "completed",
+		Original: domain.Request{Key: key, Method: "PATCH", Target: "/api/v1/drafts/draft-1"},
+		Response: &resp,
+	}
+	// Remote cockpit cannot read receipt of a local-only PATCH /api/v1/drafts/{id}.
+	_, err = core.Operation(remoteCtx, "", key.OperationID)
+	Expect(err).To(MatchError(domain.ErrDenied))
+	// Local cockpit reads the same receipt.
+	got, err := core.Operation(localCtx, "", key.OperationID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(got.Key).To(Equal(key))
+
+	// Remote cockpit can read receipt of a remote-eligible POST /api/v1/drafts/{id}/reject.
+	keyRemote := domain.OperationKey{PrincipalID: "owner", OperationID: "op-post-reject"}
+	tx.receipt = domain.Receipt{
+		Key:      keyRemote,
+		State:    "completed",
+		Original: domain.Request{Key: keyRemote, Method: "POST", Target: "/api/v1/drafts/draft-1/reject"},
+		Response: &resp,
+	}
+	got, err = core.Operation(remoteCtx, "", keyRemote.OperationID)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(got.Key).To(Equal(keyRemote))
+})

@@ -25,8 +25,16 @@ type auditStore struct {
 
 type auditTx struct {
 	app.WriteTx
-	last domain.CockpitRequestAudit
-	err  error
+	last     domain.CockpitRequestAudit
+	err      error
+	receipts map[domain.OperationKey]domain.Receipt
+}
+
+func (t *auditTx) Receipt(key domain.OperationKey) (domain.Receipt, error) {
+	if r, ok := t.receipts[key]; ok {
+		return r, nil
+	}
+	return domain.Receipt{}, domain.ErrNotFound
 }
 
 func (s *auditStore) Write(_ context.Context, write func(app.WriteTx) error) error {
@@ -89,8 +97,9 @@ var _ = It("T-014-02-03 and -06 audit by server request ID before dispatch and i
 	Expect(request("GET", "/api/v1/versions/first%2Fsecond", i2).Code).To(Equal(200))
 	Expect(request("POST", "/local/v1/stop", nil).Code).To(Equal(403))
 	Expect(store.tx.last.ContextSource).To(Equal("local_host"))
-	Expect(request("POST", "/api/v1/projects", i2).Code).To(Equal(400))
-	Expect(request("GET", "/api/v1/providers", i2).Code).To(Equal(400))
+	localPassive := http.Header{"Aquarium-Origin": {"local"}, "Aquarium-Passive-Read": {"1"}}
+	Expect(request("POST", "/api/v1/projects", localPassive).Code).To(Equal(400))
+	Expect(request("GET", "/api/v1/providers", localPassive).Code).To(Equal(400))
 	Expect(request("GET", "/api/v1/session", nil).Code).To(Equal(403))
 	denied := request("GET", "/api/v1/session", http.Header{"Aquarium-Passive-Read": {"1"}})
 	Expect(denied.Code).To(Equal(403))
@@ -244,7 +253,7 @@ var _ = It("T-014-05-03 rejects a seventeenth explicit ref even when the socket 
 	Expect(store.tx.last.RequestID).To(Equal(rec.Header().Get("Haeryong-Request-Id")))
 })
 
-var _ = It("TASK-017-02 enforces Gul remote 4-environment matrix on cockpit socket", Label("unit"), func() {
+var _ = It("TASK-018-01 enforces single Aquarium-Origin header and generic !op.Remote denial on cockpit socket", Label("unit"), func() {
 	store := &auditStore{}
 	core := appauth.New(store)
 	calls := 0
@@ -254,15 +263,58 @@ var _ = It("TASK-017-02 enforces Gul remote 4-environment matrix on cockpit sock
 	}), "instance", "version", nil)
 	Expect(err).NotTo(HaveOccurred())
 
+	// Repeated or malformed Aquarium-Origin values on non-discovery cockpit routes
+	// (including disallowed routes like GET/DELETE /api/v1/session) fail 400 INVALID_REQUEST before !allowed or dispatch.
+	for _, target := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/projects"},
+		{http.MethodGet, "/api/v1/session"},
+		{http.MethodDelete, "/api/v1/session"},
+	} {
+		for _, badOrigin := range [][]string{
+			{"local", "remote"},
+			{"remote", "remote"},
+			{""},
+			{"remote, local"},
+			{"REMOTE"},
+			{"invalid"},
+		} {
+			req := httptest.NewRequest(target.method, "http://localhost"+target.path, nil)
+			req.Header["Aquarium-Origin"] = badOrigin
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(http.StatusBadRequest), "%s %s origin %v", target.method, target.path, badOrigin)
+			Expect(rec.Body.String()).To(ContainSubstring(`"code":"INVALID_REQUEST"`))
+			Expect(store.tx.last.RequestID).To(Equal(rec.Header().Get("Haeryong-Request-Id")))
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodDelete} {
+		for _, validOrigin := range []string{"local", "remote"} {
+			req := httptest.NewRequest(method, "http://localhost/api/v1/session", nil)
+			req.Header.Set("Aquarium-Origin", validOrigin)
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(http.StatusForbidden), "%s /api/v1/session origin=%s", method, validOrigin)
+			Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+		}
+	}
+
+	// Generic !op.Remote denial under validated Aquarium-Origin: remote (before body/precondition parsing).
 	for _, denied := range []struct{ method, path string }{
-		{http.MethodPost, "/api/v1/drafts/draft-1/publish"},
-		{http.MethodPost, "/api/v1/drafts/draft-1/render-sessions"},
-		{http.MethodPost, "/api/v1/drafts/draft-1/render-sessions/sess-1/renew"},
-		{http.MethodDelete, "/api/v1/drafts/draft-1/render-sessions/sess-1"},
+		{http.MethodPatch, "/api/v1/drafts/draft-1"},
+		{http.MethodPost, "/api/v1/contexts"},
+		{http.MethodPost, "/api/v1/uploads"},
+		{http.MethodPut, "/api/v1/uploads/up-1/entries"},
+		{http.MethodPost, "/api/v1/imports"},
+		{http.MethodDelete, "/api/v1/session"},
+		{http.MethodDelete, "/api/v1/sessions/sess-1"},
 		{http.MethodPost, "/api/v1/configuration/plans"},
 		{http.MethodPost, "/api/v1/configuration/plans/plan-1/commit"},
+		{http.MethodGet, "/api/v1/configuration"},
+		{http.MethodGet, "/api/v1/providers"},
+		{http.MethodPost, "/api/v1/projects"},
+		{http.MethodPost, "/api/v1/render-delivery/principal-end"},
 	} {
-		req := httptest.NewRequest(denied.method, "http://localhost"+denied.path, nil)
+		req := httptest.NewRequest(denied.method, "http://localhost"+denied.path, strings.NewReader(`{"changes":{"shell_origins":[]}}`))
 		req.Header.Set("Aquarium-Origin", "remote")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -271,13 +323,86 @@ var _ = It("TASK-017-02 enforces Gul remote 4-environment matrix on cockpit sock
 	}
 	Expect(calls).To(BeZero())
 
-	// Published version render sessions remain allowed from Gul remote.
-	req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/versions/ver-1/render-sessions", nil)
-	req.Header.Set("Aquarium-Origin", "remote")
+	// Published version render sessions, draft render sessions, draft publish, and POST draft reject are allowed from Gul remote.
+	for _, allowed := range []struct{ method, path string }{
+		{http.MethodPost, "/api/v1/versions/ver-1/render-sessions"},
+		{http.MethodPost, "/api/v1/drafts/draft-1/render-sessions"},
+		{http.MethodPost, "/api/v1/drafts/draft-1/render-sessions/sess-1/renew"},
+		{http.MethodDelete, "/api/v1/drafts/draft-1/render-sessions/sess-1"},
+		{http.MethodPost, "/api/v1/drafts/draft-1/publish"},
+		{http.MethodPost, "/api/v1/drafts/draft-1/reject"},
+	} {
+		req := httptest.NewRequest(allowed.method, "http://localhost"+allowed.path, nil)
+		req.Header.Set("Aquarium-Origin", "remote")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusOK), "%s %s", allowed.method, allowed.path)
+	}
+	Expect(calls).To(Equal(6))
+
+	// Local render-principal-end (absent or explicit local Aquarium-Origin) remains allowed.
+	for _, origin := range []string{"", "local"} {
+		req := httptest.NewRequest(http.MethodPost, "http://localhost/api/v1/render-delivery/principal-end", nil)
+		if origin != "" {
+			req.Header.Set("Aquarium-Origin", origin)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusOK), "origin=%q", origin)
+	}
+	Expect(calls).To(Equal(8))
+})
+
+var _ = It("F-02 denies remote cockpit GET /api/v1/operations/{id} for local-only PATCH draft receipts while allowing local cockpit and remote POST reject receipts", Label("unit"), func() {
+	patchID := "00000000-0000-4000-8000-0000000000a1"
+	postID := "00000000-0000-4000-8000-0000000000a2"
+	draftID := "00000000-0000-4000-8000-0000000000b1"
+	okBody := domain.Response{Status: 200, Body: []byte(`{"draft_id":"` + draftID + `","state":"rejected"}`)}
+	store := &auditStore{
+		tx: auditTx{
+			receipts: map[domain.OperationKey]domain.Receipt{
+				{PrincipalID: "owner", OperationID: patchID}: {
+					Key:      domain.OperationKey{PrincipalID: "owner", OperationID: patchID},
+					State:    "completed",
+					Original: domain.Request{Key: domain.OperationKey{PrincipalID: "owner", OperationID: patchID}, Method: http.MethodPatch, Target: "/api/v1/drafts/" + draftID},
+					Response: &okBody,
+				},
+				{PrincipalID: "owner", OperationID: postID}: {
+					Key:      domain.OperationKey{PrincipalID: "owner", OperationID: postID},
+					State:    "completed",
+					Original: domain.Request{Key: domain.OperationKey{PrincipalID: "owner", OperationID: postID}, Method: http.MethodPost, Target: "/api/v1/drafts/" + draftID + "/reject"},
+					Response: &okBody,
+				},
+			},
+		},
+	}
+	core := appauth.New(store)
+	product, err := New(core, Policy{Hosts: []string{"127.0.0.1:9270"}, Origins: []string{"http://127.0.0.1:9270"}}, http.NotFoundHandler())
+	Expect(err).NotTo(HaveOccurred())
+	socket, err := NewCockpit(core, product, "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+
+	// Remote cockpit cannot read receipt of local-only PATCH /api/v1/drafts/{id}.
+	remotePatch := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/operations/"+patchID, nil)
+	remotePatch.Header.Set("Aquarium-Origin", "remote")
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	Expect(rec.Code).To(Equal(http.StatusOK))
-	Expect(calls).To(Equal(1))
+	socket.ServeHTTP(rec, remotePatch)
+	Expect(rec.Code).To(Equal(http.StatusForbidden), rec.Body.String())
+	Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+
+	// Local cockpit reads the same PATCH receipt.
+	localPatch := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/operations/"+patchID, nil)
+	localPatch.Header.Set("Aquarium-Origin", "local")
+	rec = httptest.NewRecorder()
+	socket.ServeHTTP(rec, localPatch)
+	Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
+
+	// Remote cockpit reads receipt of remote-eligible POST /api/v1/drafts/{id}/reject.
+	remotePost := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/operations/"+postID, nil)
+	remotePost.Header.Set("Aquarium-Origin", "remote")
+	rec = httptest.NewRecorder()
+	socket.ServeHTTP(rec, remotePost)
+	Expect(rec.Code).To(Equal(http.StatusOK), rec.Body.String())
 })
 
 var _ = It("F-09 rejects Origin: null before cockpit branching on both NewCockpit and httpauth handler", Label("unit"), func() {

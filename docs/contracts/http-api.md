@@ -87,6 +87,7 @@ Retry identities are defined in the [retry matrix](#preconditions-receipts-and-r
 | `GET/HEAD /api/v1/drafts/{id}/files` | revision, cursor | owner or existing exact-draft read authority, exact revision | Complete paginated sealed candidate inventory | - |
 | `GET/HEAD /api/v1/drafts/{id}/history` | cursor | Owner or exact draft scope | Cursor history of candidate changes. | - |
 | `POST /api/v1/drafts/{id}/publish` | — | owner or current draft.publish scope + draft If-Match | Publish ready candidate only if base is current; 409 on stale base, draft remains available | K |
+| `POST /api/v1/drafts/{id}/reject` | — | owner or current draft.write scope + draft If-Match | Reject preparing/ready draft with closed `{}` body; return `200 OK` `DraftView` + `ETag` (allowlisted under `action_projections` in `response-sensitivity.json`); fence linked preparation job; remote-eligible under Gul single-gateway policy | K |
 | `POST /api/v1/drafts/{id}/render-sessions` | — | owner or existing exact-draft read authority + draft If-Match | Exact ready candidate/page in isolated renderer; 201 | K |
 | `DELETE /api/v1/drafts/{id}/render-sessions/{session_id}` | — | authenticated owning principal, exact draft/session | Close candidate delivery; 204 | - |
 | `POST /api/v1/drafts/{id}/render-sessions/{session_id}/renew` | — | originating owner/workflow authority, exact draft/session | Recheck candidate and current authority; renew existing lease | - |
@@ -1571,7 +1572,8 @@ active:
   - Generation and AI draft retry: `POST /api/v1/generations`,
     `POST /api/v1/drafts/{id}/retry` (while non-AI `GET`/`HEAD /api/v1/drafts`,
     `GET`/`HEAD /api/v1/drafts/{id}`, `PATCH /api/v1/drafts/{id}`,
-    `POST /api/v1/drafts/{id}/publish`, `GET`/`HEAD /api/v1/drafts/{id}/history`,
+    `POST /api/v1/drafts/{id}/publish`, `POST /api/v1/drafts/{id}/reject`,
+    `GET`/`HEAD /api/v1/drafts/{id}/history`,
     `GET`/`HEAD /api/v1/drafts/{id}/files`, `GET`/`HEAD /api/v1/drafts/{id}/file`,
     and draft render-session routes remain active under `features.drafts`)
   - Saved Q&A: `POST`/`GET`/`HEAD /api/v1/versions/{id}/questions`,
@@ -1680,10 +1682,16 @@ actionable diagnostics:
   [four-environment policy matrix](authentication.md#four-environment-policy-matrix-haeryong-gul-and-frozen-companion)
   governs `Haeryong local`, `Haeryong Tailscale`, `Gul local`, `Gul remote`, and
   frozen local-only `Companion`. `tests/contracts/operation-manifest.json` and
-  `tests/contracts/response-sensitivity.json` preserve [EPIC-014](../epics/EPIC-014.md)
-  Gul's remote permission ceiling (published render sessions `remote: true`; draft
-  render sessions, draft publish, and config plan/commit `remote: false`) and
-  remote error projection ceiling (`remote_error_fields: ["code","class","retryable"]`).
+  `tests/contracts/response-sensitivity.json` enforce Gul's single-gateway remote
+  permission ceiling (published and draft render sessions, `POST /api/v1/drafts/{id}/publish`,
+  and `POST /api/v1/drafts/{id}/reject` `remote: true`; `PATCH /api/v1/drafts/{id}`,
+  `POST /api/v1/contexts`, `uploads*`, `imports`, `DELETE /session(s)`,
+  `configuration/plans`, `/commit`, `providers`, and `render-principal-end` `remote: false`)
+  and remote error projection ceiling (`remote_error_fields: ["code","class","retryable"]`).
+  On non-discovery cockpit routes, Haeryong strictly validates single-valued
+  `Aquarium-Origin` (`400 INVALID_REQUEST` on repeated or malformed values) and
+  generically refuses any `remote: false` operation with `403 FORBIDDEN` under
+  validated `Aquarium-Origin: remote` before body or precondition parsing.
 - **Outermost middleware `request_id` allocation:** The outermost HTTP middleware
   allocates one server-generated `request_id` **before** `Host`, `Origin`, TLS, or
   authentication guards and sets `Haeryong-Request-Id` on every response.

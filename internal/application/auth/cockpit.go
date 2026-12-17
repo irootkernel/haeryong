@@ -10,6 +10,7 @@ import (
 )
 
 type cockpitKey struct{}
+type cockpitRemoteKey struct{}
 
 type cockpitBinding struct {
 	instance, principal, library, epoch, ref string
@@ -18,6 +19,15 @@ type cockpitBinding struct {
 func IsCockpit(ctx context.Context) bool {
 	_, ok := ctx.Value(cockpitKey{}).(cockpitBinding)
 	return ok
+}
+
+func WithCockpitRemote(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cockpitRemoteKey{}, true)
+}
+
+func IsCockpitRemote(ctx context.Context) bool {
+	remote, _ := ctx.Value(cockpitRemoteKey{}).(bool)
+	return remote
 }
 
 // AdmitCockpit is called by the peer-verified socket ingress after issuing a
@@ -61,7 +71,14 @@ func (s *Service) authenticateCockpit(tx app.WriteTx, b cockpitBinding) (domain.
 }
 
 func (s *Service) cockpitCeiling(ctx context.Context, r domain.Request) error {
-	if IsCockpit(ctx) && (s.CockpitAllows == nil || !s.CockpitAllows(r.Method, strings.SplitN(r.Target, "?", 2)[0])) {
+	if !IsCockpit(ctx) {
+		return nil
+	}
+	path := strings.SplitN(r.Target, "?", 2)[0]
+	if s.CockpitAllows == nil || !s.CockpitAllows(r.Method, path) {
+		return domain.ErrDenied
+	}
+	if IsCockpitRemote(ctx) && (s.CockpitAllowsRemote == nil || !s.CockpitAllowsRemote(r.Method, path)) {
 		return domain.ErrDenied
 	}
 	return nil

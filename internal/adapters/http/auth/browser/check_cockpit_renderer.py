@@ -1,8 +1,8 @@
 """Offline second-origin fixture shell for single-port opaque-sandbox renderer
-delivery (TASK-017-02). Uses a disposable Haeryong profile, loopback Chrome and
-a local HTTPS relay proxying /r/* and /__haeryong/loader.js to Haeryong's single
-port. The shell and relay are test fixtures and carry no Gul implementation or
-deployment evidence.
+delivery (TASK-017-02 / TASK-018-01). Uses a disposable Haeryong profile,
+loopback Chrome and a local HTTPS relay proxying /r/*, /rd/*, and
+/__haeryong/loader.js to Haeryong's single port. The shell and relay are test
+fixtures and carry no Gul implementation or deployment evidence.
 """
 import argparse
 from contextlib import ExitStack
@@ -107,10 +107,22 @@ class FixtureBrowser:
         assert not self.proof.get("cleanup_failures"), "Chrome fixture cleanup failed"
 
 
+class FixtureHTTPServer(ThreadingHTTPServer):
+    def __init__(self, address, handler, tls=None):
+        self._tls = tls
+        super().__init__(address, handler)
+
+    def finish_request(self, request, client_address):
+        if self._tls is not None:
+            try:
+                request = self._tls.wrap_socket(request, server_side=True)
+            except OSError:
+                return
+        super().finish_request(request, client_address)
+
+
 def fixture_server(stack, handler, tls=None):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    if tls:
-        server.socket = tls.wrap_socket(server.socket, server_side=True)
+    server = FixtureHTTPServer(("127.0.0.1", 0), handler, tls=tls)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     stack.callback(thread.join)
@@ -401,7 +413,56 @@ def check_local(browser, proof, product, owner, target, shell_a, shell_b):
     browser.close_session("s3")
 
 
-def check_remote(browser, proof, product, owner, published, shell, unregistered, cookie_seen):
+def create_non_ai_draft(product, owner, work, source):
+    project = product.data("GET", "/api/v1/projects", client=owner)["items"][0]["project_id"]
+    opened = product.cli(
+        ["authoring", "open", "--data-dir", str(product.data_dir),
+         "--operation-id", operation(), "--project", project],
+        client=owner,
+    )["data"]
+    root = Path(opened["absolute_path"])
+    for item in source.rglob("*"):
+        rel = item.relative_to(source)
+        dest = root / rel
+        if item.is_dir():
+            dest.mkdir(parents=True, exist_ok=True)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(item.read_bytes())
+    lease = work / f"lease-{operation()}.json"
+    lease.write_text(json.dumps(opened), encoding="utf-8")
+    submitted = product.cli(
+        ["authoring", "submit", "--data-dir", str(product.data_dir),
+         "--operation-id", operation(), "--input", str(lease)],
+        client=owner,
+    )["data"]
+    return submitted["draft"]
+
+
+def open_draft_delivery(product, draft, shell, ref, page_path="first.html"):
+    route = f"/api/v1/drafts/{draft['draft_id']}/render-sessions"
+    headers = render_headers(shell, ref) | {"Idempotency-Key": operation(), "If-Match": draft["etag"]}
+    status, response, _ = call(product, "POST", route, body={"page_path": page_path}, headers=headers)
+    assert status == 201, (status, response.get("error", {}).get("code"))
+    data = response["data"]
+    assert data["delivery"] == "single_port_opaque_sandbox"
+    assert data["content_base_url"].startswith("/rd/")
+    return data
+
+
+def https_probe(remote_port, path, headers):
+    ctx = ssl._create_unverified_context()
+    conn = http.client.HTTPSConnection("127.0.0.1", remote_port, context=ctx, timeout=15)
+    try:
+        conn.request("GET", path, headers={"Host": f"{HOST}:{remote_port}", **headers})
+        resp = conn.getresponse()
+        body = resp.read()
+        return resp.status, {k.lower(): v for k, v in resp.getheaders()}, body
+    finally:
+        conn.close()
+
+
+def check_remote(browser, proof, product, owner, published, shell, unregistered, cookie_seen, work, source, remote_port):
     ref = "gul:offlineFixturePrivate"
     # Unregistered remote shell is refused with 403.
     route = f"/api/v1/versions/{published['version_id']}/render-sessions"
@@ -423,12 +484,95 @@ def check_remote(browser, proof, product, owner, published, shell, unregistered,
     assert loaded["csp"] == "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' " + shell["origin"]
     assert "9271" not in loaded["csp"]
     assert read_page(browser, "s4", product.endpoint)["nested"]
+
+    # Explicit Cookie + Authorization zero-authority checks on /r/, /rd/, and /__haeryong/loader.js.
+    auth_cookie_headers = {
+        "Cookie": SHELL_COOKIE,
+        "Authorization": "Bearer " + owner["token"],
+    }
+    r_bogus_status, _, _ = https_probe(remote_port, "/r/" + ("0" * 64) + "/first.html", auth_cookie_headers)
+    rd_bogus_status, _, _ = https_probe(remote_port, "/rd/" + ("0" * 64) + "/first.html", auth_cookie_headers)
+    assert r_bogus_status == 403 and rd_bogus_status == 403
+    session_before = product.data("GET", "/api/v1/session", client=owner, headers={"Haeryong-Passive-Read": "1"})["last_seen_at"]
+    loader_plain_status, loader_plain_hdrs, loader_plain_body = https_probe(remote_port, "/__haeryong/loader.js", {})
+    loader_auth_status, loader_auth_hdrs, loader_auth_body = https_probe(remote_port, "/__haeryong/loader.js", auth_cookie_headers)
+    assert loader_plain_status == 200 and loader_auth_status == 200
+    assert loader_plain_body == loader_auth_body
+    assert loader_auth_hdrs.get("cache-control") == "no-store"
+    assert loader_auth_hdrs.get("x-content-type-options") == "nosniff"
+    assert loader_auth_hdrs.get("access-control-allow-origin") == "*"
+    assert "set-cookie" not in loader_auth_hdrs and "access-control-allow-credentials" not in loader_auth_hdrs
+    session_after = product.data("GET", "/api/v1/session", client=owner, headers={"Haeryong-Passive-Read": "1"})["last_seen_at"]
+    assert session_after == session_before
+
+    # Non-AI features.drafts remote /rd/{token}/... draft preview, top-level deflection,
+    # remote POST .../publish, remote POST .../reject, and remote PATCH /drafts/{id} 403 refusal.
+    draft_pub = create_non_ai_draft(product, owner, work, source)
+    assert draft_pub["default_page"] == "deep/둘째 +%.html"
+    draft_delivery = open_draft_delivery(product, draft_pub, shell, ref, page_path="first.html")
+    assert "render_origin" not in draft_delivery
+
+    # Direct top-level navigation to valid /rd/ capability URL is deflected with 403 inert text/plain.
+    rd_top = top_level(browser, "s4", shell["origin"] + draft_delivery["content_base_url"] + "first.html",
+                       secret=draft_delivery["content_base_url"])
+    assert rd_top["status"] == 403 and rd_top["media"].startswith("text/plain")
+    assert "Authored" not in rd_top["text"]
+
+    # Valid /rd/ capability loads inside sandboxed iframe with dual CSP: sandbox + frame-ancestors.
+    rd_loaded = load_delivery(browser, "s4", draft_delivery, base_origin=shell["origin"], page_path="first.html")
+    assert rd_loaded["csp"] == "sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' " + shell["origin"]
+    assert "allow-same-origin" not in rd_loaded["csp"] and "9271" not in rd_loaded["csp"]
+    assert rd_loaded["nosniff"] == "nosniff" and rd_loaded["cache"] == "no-store"
+    assert rd_loaded["acao"] == "*" and rd_loaded["acac"] is None
+    rd_page_obs = read_page(browser, "s4", product.endpoint)
+    assert rd_page_obs["nested"] and rd_page_obs["opaqueOrigin"]
+
+    # Remote PATCH /api/v1/drafts/{id} is refused 403 FORBIDDEN.
+    assert_refusal(
+        call(product, "PATCH", f"/api/v1/drafts/{draft_pub['draft_id']}",
+             body={"action": "reject"},
+             headers={"Aquarium-Origin": "remote", "Idempotency-Key": operation(), "If-Match": draft_pub["etag"]}),
+        403, "FORBIDDEN",
+    )
+
+    # Remote POST /api/v1/drafts/{id}/publish succeeds (200) and revokes prior /rd/ delivery (403).
+    pub_status, pub_body, _ = call(
+        product, "POST", f"/api/v1/drafts/{draft_pub['draft_id']}/publish",
+        body={},
+        headers={"Aquarium-Origin": "remote", "Idempotency-Key": operation(), "If-Match": draft_pub["etag"]},
+    )
+    assert pub_status == 200 and pub_body["data"]["state"] == "published"
+    post_pub_status, _, _ = https_probe(
+        remote_port,
+        draft_delivery["content_base_url"] + "nested.html",
+        {"Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors"},
+    )
+    assert post_pub_status == 403
+
+    # Second non-AI draft -> remote POST /api/v1/drafts/{id}/reject succeeds (200).
+    draft_rej = create_non_ai_draft(product, owner, work, source)
+    rej_status, rej_body, _ = call(
+        product, "POST", f"/api/v1/drafts/{draft_rej['draft_id']}/reject",
+        body={},
+        headers={"Aquarium-Origin": "remote", "Idempotency-Key": operation(), "If-Match": draft_rej["etag"]},
+    )
+    assert rej_status == 200 and rej_body["data"]["state"] == "rejected"
+
     proof["private_https_single_port"] = {
         "remote_enabled_false_independent": True,
         "zero_renderer_mappings": True,
         "unregistered_refused": True,
         "shell_cookie_only_denied": denied["status"],
+        "r_cookie_and_auth_denied": r_bogus_status,
+        "rd_cookie_and_auth_denied": rd_bogus_status,
+        "loader_cookie_and_auth_zero_authority": True,
         "rendered": True,
+        "remote_draft_rd_rendered": True,
+        "remote_draft_rd_top_level_deflected": rd_top["status"],
+        "remote_draft_patch_denied": 403,
+        "remote_draft_publish_status": pub_status,
+        "remote_draft_post_publish_rd_revoked": 403,
+        "remote_draft_reject_status": rej_status,
     }
 
 
@@ -499,7 +643,7 @@ def main():
             shell = shell_entry(f"https://{HOST}:{remote_port}", "remote")
             unregistered = shell_entry(f"https://different.test:{port()}", "remote")
             configure(product, owner, {"shell_origins": [shell]})
-            check_remote(browser, proof, product, owner, published, shell, unregistered, cookie_seen)
+            check_remote(browser, proof, product, owner, published, shell, unregistered, cookie_seen, work, source, remote_port)
         proof["passed"] = True
     finally:
         with args.receipt.open("x", encoding="utf-8") as stream:

@@ -4,12 +4,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 type DraftView struct {
 	CandidateOrigin     string        `json:"candidate_origin,omitempty"`
 	DocumentPurpose     string        `json:"document_purpose,omitempty"`
 	ProjectNameSnapshot string        `json:"project_name_snapshot,omitempty"`
+	Title               string        `json:"title,omitempty"`
+	DefaultPage         *string       `json:"default_page,omitempty"`
 	ID                  string        `json:"draft_id"`
 	ProjectID           string        `json:"project_id"`
 	DocumentID          *string       `json:"document_id"`
@@ -37,7 +40,27 @@ func ViewDraft(d Draft) DraftView {
 	v.Lineage = d.Lineage
 	v.DocumentPurpose = d.DocumentPurpose
 	v.ProjectNameSnapshot = d.ProjectNameSnapshot
+	// Compute ETag BEFORE projecting Title and DefaultPage from revision-bound
+	// Draft.Metadata so If-Match validators and draft-files cursors stay 100%
+	// byte-identical across upgrade with zero SQLite schema migration.
 	v.ETag = fmt.Sprintf("\"draft-%x\"", sha256.Sum256(draftJSON(v)))
+	if len(d.Metadata) > 0 {
+		var summary struct {
+			Document struct {
+				Title string `json:"title"`
+			} `json:"document"`
+			Content struct {
+				DefaultPage *string `json:"default_page"`
+			} `json:"content"`
+		}
+		if json.Unmarshal(d.Metadata, &summary) == nil {
+			v.Title = summary.Document.Title
+			if summary.Content.DefaultPage != nil && strings.TrimSpace(*summary.Content.DefaultPage) != "" {
+				page := *summary.Content.DefaultPage
+				v.DefaultPage = &page
+			}
+		}
+	}
 	return v
 }
 

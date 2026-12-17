@@ -738,7 +738,29 @@
       "method": "POST",
       "path": "/api/v1/drafts/{id}/publish",
       "class": "action",
-      "remote": false,
+      "remote": true,
+      "actor": "either",
+      "requires": "features.drafts",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
+    },
+    {
+      "id": "post-drafts-id-reject",
+      "method": "POST",
+      "path": "/api/v1/drafts/{id}/reject",
+      "class": "action",
+      "remote": true,
       "actor": "either",
       "requires": "features.drafts",
       "idempotency": "key-required",
@@ -760,7 +782,7 @@
       "method": "POST",
       "path": "/api/v1/drafts/{id}/render-sessions",
       "class": "action",
-      "remote": false,
+      "remote": true,
       "actor": "user",
       "requires": "features.drafts",
       "idempotency": "key-required",
@@ -783,7 +805,7 @@
       "method": "DELETE",
       "path": "/api/v1/drafts/{id}/render-sessions/{session_id}",
       "class": "action",
-      "remote": false,
+      "remote": true,
       "actor": "user",
       "requires": "features.drafts",
       "idempotency": "natural",
@@ -795,7 +817,7 @@
       "method": "POST",
       "path": "/api/v1/drafts/{id}/render-sessions/{session_id}/renew",
       "class": "action",
-      "remote": false,
+      "remote": true,
       "actor": "either",
       "requires": "features.drafts",
       "idempotency": "natural",

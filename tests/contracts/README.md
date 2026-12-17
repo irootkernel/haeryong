@@ -325,10 +325,10 @@ and [current renderer check scope](../../docs/testing/cockpit-renderer.md).
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
 | [`config-default.json`](config-default.json) | 1406 | `87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b` |
-| [`schema.json`](schema.json) | 288236 | `aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af` |
-| [`operation-manifest.json`](operation-manifest.json) | 72079 | `cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c` |
-| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 27493 | `8959ead5a84921946a116e7d3344de70afa3928f72bfd091d9ead35d0f9df2bd` |
-| [`response-sensitivity.json`](response-sensitivity.json) | 34382 | `6d0a1bb716a40152ec3dca816e91cd6260c1a971b7ecfd624b170b82ee1e0a6c` |
+| [`schema.json`](schema.json) | 288536 | `ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91` |
+| [`operation-manifest.json`](operation-manifest.json) | 72595 | `55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff` |
+| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 29451 | `02b65f0d8ea0ce2f32eccf187521a1b6f42150e30748a6051f29ddb74ccefd0f` |
+| [`response-sensitivity.json`](response-sensitivity.json) | 34819 | `0925edb704cc6ae680b008ddf93ba22c900173c50bfd1976194215d173abe288` |
 
 ## Single-port opaque-sandbox contract revision (TASK-017-01)
 
@@ -353,3 +353,21 @@ invalid/conflicting/reserved ports and malformed Tailscale endpoints.
 `test_contracts.py` exact bytes and SHA-256 digests. Pure fixtures remain
 distinct from runtime delivery and browser/Tailscale verification; see
 [single-port contract evidence](../../docs/testing/single-port-contracts.md).
+
+## Gul single-gateway readiness contract revision (TASK-018-01)
+
+This additive revision adds optional `title` and `default_page` to
+`$defs.draft_view` in `schema.json` (preserving pre-projection `DraftView.ETag`
+byte-identity and unchanged `internal/application/configuration/schema.json` /
+SQLite rev `31`), adds `post-drafts-id-reject` (`POST /api/v1/drafts/{id}/reject`,
+`remote: true`, `idempotency: "key-required"`, `outcome_lookup: "operation-outcome"`)
+to `operation-manifest.json`, promotes draft render sessions and
+`post-drafts-id-publish` to `remote: true` while keeping `patch-drafts-id`
+strictly `remote: false`, and allows `title` and `default_page` on
+`get-drafts`, `get-drafts-id`, and `get-drafts-id-history` in
+`response-sensitivity.json` (plus `action_projections` allowlist for
+`post-drafts-id-reject` returning `200 OK` `DraftView` + `ETag`). `manifest.json`
+refreshes the exact bytes and
+SHA-256 digests of `schema.json`, `operation-manifest.json`,
+`response-sensitivity.json`, `test_authoring_contracts.py`,
+`test_cockpit_contract.py`, and `test_contracts.py`.

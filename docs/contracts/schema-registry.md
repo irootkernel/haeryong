@@ -143,7 +143,9 @@ Lifecycle is document-level in v1. Purging a document covers its eligible versio
 
 Optional draft `candidate_origin` is `local_authoring` or `owner_replacement`; omitted historical producer values remain unchanged. A `local_authoring` job has a mandatory typed local intent and zero provider attempts, never a fabricated GenerationIntent. [The local authoring contract](local-authoring.md) owns its profile-local-only issuance/lease/precondition and pathless public receipt shapes. Managed/finding origins retain their independent guards.
 
-Drafts transition preparing -> ready/failed/rejected and ready -> published/rejected. PATCH draft action reject is allowed while preparing/ready, requires its ETag and fences any linked preparation job before a late result can replace the decision. PATCH action replace is ready-only and adopts a sealed result whose draft_id, project and document intent match that exact draft under [purpose/target authority](import-workflow.md#purpose-target-and-authority). Optional metadata_ref matches the draft_replace action, draft and consuming operation. Replacement retains draft/base identity and prior candidate history while creating a new revision; no upload is rebound. Publication remains a separate explicit operation. Published drafts refer to their immutable publication and cannot be edited. Retry of failed/rejected work creates a new linked draft/job. Publication with a stale base_version_id returns VERSION_CONFLICT and leaves the draft ready for explicit resolution.
+Drafts transition preparing -> ready/failed/rejected and ready -> published/rejected. PATCH draft action reject and dedicated remote-eligible `POST /api/v1/drafts/{id}/reject` (closed `{}` body, `owner or current draft.write scope + draft If-Match`) are allowed while preparing/ready, require the draft ETag, keep distinct route operation-receipt identities, and fence any linked preparation job before a late result can replace the decision. PATCH action replace is ready-only (and local-only `remote: false`) and adopts a sealed result whose draft_id, project and document intent match that exact draft under [purpose/target authority](import-workflow.md#purpose-target-and-authority). Optional metadata_ref matches the draft_replace action, draft and consuming operation. Replacement retains draft/base identity and prior candidate history while creating a new revision; no upload is rebound. Publication remains a separate explicit operation. Published drafts refer to their immutable publication and cannot be edited. Retry of failed/rejected work creates a new linked draft/job. Publication with a stale base_version_id returns VERSION_CONFLICT and leaves the draft ready for explicit resolution.
+
+`DraftView` projects optional `title` and `default_page` from revision-bound `Draft.Metadata` while computing `ETag` prior to projection so `If-Match` validators and `draft-files` cursors stay byte-identical across upgrade with zero SQLite schema migration beyond rev `31`. Draft preparation enforces deterministic entry-page precedence via one shared ordinary-HTML non-symlink validator: valid author `content.default_page` (on `drafts replace`) > exact lowercase root `index.html` > first alphabetical ordinary `.html`/`.htm` > omitted (`null`), intentionally differing from published `render-bootstrap`'s single-HTML-only fallback. Invalid author `content.default_page` falls through without clobbering the validated fallback on publication.
 
 ## Source and assessment views
 
@@ -414,13 +416,13 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af`.
+`sha256:ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
 SHA-256 pin over original bytes. The current manifest digest is
-`sha256:cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c`.
+`sha256:55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff`.
 The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
@@ -1812,3 +1814,29 @@ and wire contract registrations:
   - Scrubbed host HTTP rejection log `ingress` enum: `local`, `remote`, `cockpit`
     (paired with `timestamp`, `status`, `error_code`, `reason_code`, `request_id`,
     `method`, and parameterized `route_pattern`; zero raw secrets/tokens/Host/query).
+
+## Gul single-gateway readiness contract additions (TASK-018-01)
+
+Under the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness),
+runtime `schema_version: "1.0"`, API `/api/v1`, `envelope: "haeryong.v1"`,
+`internal/application/configuration/schema.json`, and SQLite schema revision `31`
+remain unchanged while updating the selected contract vectors:
+
+- **`$defs.draft_view` optional metadata fields:** Adds optional `title`
+  (`string`, `minLength: 1`) and `default_page` (`string`, `minLength: 1`, or
+  `null`) projected from `Draft.Metadata` after computing `ETag` (preserving
+  byte-identical `If-Match` validators and `draft-files` cursors).
+- **Updated machine contract pins:**
+  - `tests/contracts/schema.json`: `288536` bytes,
+    `sha256:ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91`
+  - `tests/contracts/operation-manifest.json`: `72595` bytes,
+    `sha256:55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff`
+    (adds `post-drafts-id-reject` with `remote: true`, promotes draft render
+    sessions and `post-drafts-id-publish` to `remote: true`, keeps
+    `patch-drafts-id` strictly `remote: false`)
+  - `tests/contracts/response-sensitivity.json`: `34819` bytes,
+    `sha256:0925edb704cc6ae680b008ddf93ba22c900173c50bfd1976194215d173abe288`
+    (adds `title` and `default_page` to `get-drafts`, `get-drafts-id`, and
+    `get-drafts-id-history` under `read_projections`, adds `action_projections`
+    for `post-drafts-id-reject` matching `get-drafts-id`'s `200 OK` `DraftView`
+    fields + `ETag` header, and preserves `remote_error_fields: ["code", "class", "retryable"]`).

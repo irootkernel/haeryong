@@ -56,9 +56,55 @@ const (
 
 type cockpitTx struct {
 	app.WriteTx
-	config  map[string]any
-	rows    map[string]domain.Resource
-	mutated []struct{ kind, id, event string }
+	config   map[string]any
+	rows     map[string]domain.Resource
+	drafts   map[string]domain.Draft
+	receipts map[domain.OperationKey]domain.Receipt
+	mutated  []struct{ kind, id, event string }
+}
+
+func (tx *cockpitTx) Draft(id string) (domain.Draft, error) {
+	d, ok := tx.drafts[id]
+	if !ok {
+		return domain.Draft{}, domain.ErrNotFound
+	}
+	return d, nil
+}
+func (tx *cockpitTx) Scope(projectID string) (domain.ScopeState, error) {
+	return domain.ScopeState{Project: domain.Project{ID: projectID, Lifecycle: "active"}}, nil
+}
+func (tx *cockpitTx) GenerationIntent(string) (domain.GenerationIntent, error) {
+	return domain.GenerationIntent{}, nil
+}
+func (tx *cockpitTx) QueryEntry(set, name string) (domain.Entry, error) {
+	if set == testSet && name == "index.html" {
+		return domain.Entry{ContentSetID: set, Path: name, Kind: "file", Hash: strings.Repeat("b", 64), Size: 12}, nil
+	}
+	return domain.Entry{}, domain.ErrNotFound
+}
+func (tx *cockpitTx) ReserveOperation(r domain.Request, normalize func() ([]byte, error)) (domain.Receipt, bool, error) {
+	if existing, ok := tx.receipts[r.Key]; ok {
+		return existing, true, nil
+	}
+	var normBytes []byte
+	if normalize != nil {
+		var err error
+		normBytes, err = normalize()
+		if err != nil {
+			return domain.Receipt{}, false, err
+		}
+	}
+	rec := domain.Receipt{Key: r.Key, Original: r, State: "accepted", Normalization: normBytes}
+	tx.receipts[r.Key] = rec
+	return rec, false, nil
+}
+func (tx *cockpitTx) CompleteOperation(key domain.OperationKey, resp domain.Response) error {
+	rec := tx.receipts[key]
+	rec.State = "completed"
+	cp := resp
+	rec.Response = &cp
+	tx.receipts[key] = rec
+	return nil
 }
 
 func (tx *cockpitTx) Configuration() (domain.Configuration, error) {
@@ -107,7 +153,12 @@ type cockpitStore struct {
 func (s cockpitStore) Write(_ context.Context, f func(app.WriteTx) error) error { return f(s.tx) }
 
 func cockpitUnitService(shell appconfig.ShellOrigin) (*Service, *cockpitTx, context.Context) {
-	tx := &cockpitTx{config: map[string]any{}, rows: map[string]domain.Resource{}}
+	tx := &cockpitTx{
+		config:   map[string]any{},
+		rows:     map[string]domain.Resource{},
+		drafts:   map[string]domain.Draft{},
+		receipts: map[domain.OperationKey]domain.Receipt{},
+	}
 	err := json.Unmarshal(app.DefaultConfiguration(), &tx.config)
 	Expect(err).NotTo(HaveOccurred())
 	tx.setShells(shell)
@@ -196,7 +247,7 @@ var _ = It("fences only changed shell registrations and never revives a re-regis
 	Expect(service.GuardDelivery(ctx, testVersion, after.ID)).To(Succeed())
 })
 
-var _ = It("checks socket shell scope and allows Gul remote published delivery independently of Haeryong remote_enabled while refusing remote draft render", Label("unit"), func() {
+var _ = It("checks socket shell scope and allows Gul remote published and draft delivery independently of Haeryong remote_enabled", Label("unit"), func() {
 	shell := appconfig.ShellOrigin{Origin: "https://fixture.test", Scope: "remote", ReaderRouteTemplate: "/reader/{version_id}"}
 	service, tx, ctx := cockpitUnitService(shell)
 	// Confirm network.remote_enabled is false (default) yet Gul remote published works.
@@ -227,14 +278,39 @@ var _ = It("checks socket shell scope and allows Gul remote published delivery i
 	_, err = service.RenewWithIngress(ctx, "", testVersion, opened.ID, ingress)
 	Expect(err).To(MatchError(&Error{Reason: ReasonShellUnregistered}))
 
-	// Gul remote draft render operations are strictly denied by the 4-environment matrix.
+	// Gul remote draft render open/renew/close succeed with a registered remote shell independently of remote_enabled.
 	tx.setShells(shell)
-	_, err = service.OpenDraftWithIngress(ctx, "", "00000000-0000-4000-8000-000000000099", "draft-1", "index.html", `"draft-1"`, ingress)
-	Expect(err).To(MatchError(domain.ErrDenied))
-	_, err = service.RenewDraftWithIngress(ctx, "", "draft-1", opened.ID, ingress)
-	Expect(err).To(MatchError(domain.ErrDenied))
-	_, err = service.CloseDraftWithIngress(ctx, "", "draft-1", opened.ID, ingress)
-	Expect(err).To(MatchError(domain.ErrDenied))
+	draft := domain.Draft{
+		ID:                "00000000-0000-4000-8000-000000000010",
+		ProjectID:         "00000000-0000-4000-8000-000000000020",
+		ProposedVersionID: "00000000-0000-4000-8000-000000000030",
+		ContentSetID:      testSet,
+		PayloadSHA:        strings.Repeat("a", 64),
+		State:             "ready",
+		Intent:            "draft",
+		Revision:          1,
+		CreatedAt:         "2026-12-17T00:00:00Z",
+		UpdatedAt:         "2026-12-17T00:00:00Z",
+	}
+	tx.drafts[draft.ID] = draft
+	draftETag := domain.DraftValidator(draft)
+	draftOpenResp, err := service.OpenDraftWithIngress(ctx, "", "00000000-0000-4000-8000-000000000099", draft.ID, "index.html", draftETag, ingress)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(draftOpenResp.Status).To(Equal(201))
+	var draftOpenBody map[string]any
+	Expect(json.Unmarshal(draftOpenResp.Body, &draftOpenBody)).To(Succeed())
+	Expect(draftOpenBody["content_base_url"]).To(HavePrefix("/rd/"))
+	Expect(draftOpenBody).NotTo(HaveKey("render_origin"))
+	draftSessionID, _ := draftOpenBody["session_id"].(string)
+	Expect(draftSessionID).NotTo(BeEmpty())
+
+	draftRenewResp, err := service.RenewDraftWithIngress(ctx, "", draft.ID, draftSessionID, ingress)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(draftRenewResp.Status).To(Equal(200))
+
+	draftCloseResp, err := service.CloseDraftWithIngress(ctx, "", draft.ID, draftSessionID, ingress)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(draftCloseResp.Status).To(Equal(204))
 })
 
 var _ = It("projects single-port ContentOrigins without touching renderer_pool or origin-state ledger", Label("unit"), func() {

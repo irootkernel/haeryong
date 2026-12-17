@@ -110,7 +110,7 @@ func (h *handler) generationRoutes(w http.ResponseWriter, r *http.Request, token
 		}
 		return true
 	}
-	mutation := path == "generations" && r.Method == http.MethodPost || len(parts) == 2 && parts[0] == "drafts" && r.Method == http.MethodPatch || len(parts) == 3 && parts[0] == "drafts" && (parts[2] == "publish" || parts[2] == "retry") && r.Method == http.MethodPost
+	mutation := path == "generations" && r.Method == http.MethodPost || len(parts) == 2 && parts[0] == "drafts" && r.Method == http.MethodPatch || len(parts) == 3 && parts[0] == "drafts" && (parts[2] == "publish" || parts[2] == "reject" || parts[2] == "retry") && r.Method == http.MethodPost
 	if !mutation {
 		fail(w, r, domain.ErrNotFound)
 		return true
@@ -167,7 +167,12 @@ func (h *handler) generationRoutes(w http.ResponseWriter, r *http.Request, token
 			fail(w, r, e)
 			return true
 		}
-		response, e := h.core.PublishDraft(r.Context(), token, key, parts[1], etag)
+		var response domain.Response
+		if parts[2] == "reject" {
+			response, e = h.core.RejectDraftPost(r.Context(), token, key, parts[1], etag)
+		} else {
+			response, e = h.core.PublishDraft(r.Context(), token, key, parts[1], etag)
+		}
 		durable(w, r, response, e)
 		return true
 	}

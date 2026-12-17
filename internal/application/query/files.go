@@ -297,6 +297,13 @@ func (s *Service) RenderBootstrap(ctx context.Context, token, id, requested stri
 				return out, err
 			}
 		}
+		// Published render-bootstrap intentionally falls back only when a
+		// single ordinary HTML file exists, leaving multi-HTML versions
+		// without default_page or root index.html unselected for directory
+		// listing. This intentionally differs from draft preparation
+		// (internal/application/import/draft_preparation.go), which selects
+		// valid author default_page > root index.html > first alphabetical
+		// ordinary HTML > omitted so draft preview opens deterministically.
 		if out.SelectedPage == nil {
 			after := ""
 			count := 0

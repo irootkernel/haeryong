@@ -30,6 +30,7 @@ type Service struct {
 	// manifest ceiling without introducing an adapter dependency.
 	CockpitInstance           string
 	CockpitAllows             func(method, path string) bool
+	CockpitAllowsRemote       func(method, path string) bool
 	GuardConfigurationReceipt func(app.WriteTx, domain.Receipt) error
 	GuardRenderReceipt        func(context.Context, domain.Receipt) error
 }

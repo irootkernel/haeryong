@@ -26,8 +26,8 @@ PRINCIPAL_END = "/api/v1/render-delivery/principal-end"
 CONFIGURATION = "/api/v1/configuration"
 PLANS = CONFIGURATION + "/plans"
 READER_ROUTE = "/cockpit/library/route/{document_id}/{version_id}"
-SCHEMA_PIN = "aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af"
-MANIFEST_PIN = "cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c"
+SCHEMA_PIN = "ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91"
+MANIFEST_PIN = "55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff"
 I2 = {
     "Aquarium-Client": "gul/1.4.0", "Aquarium-Actor": "user", "Aquarium-Actor-Via": "gul",
     "Aquarium-Principal-Ref": "gul:syntheticCockpit123",
@@ -106,6 +106,28 @@ def import_example(product, owner, tmp_path):
     (path / "first.html").write_text("<h1>First</h1>", encoding="utf-8")
     (path / "second.html").write_text("<h1>Second</h1>", encoding="utf-8")
     return product.import_tree(owner, path)[2]
+
+
+def create_local_draft(product, owner, tmp_path, files):
+    project = product.data("GET", "/api/v1/projects", client=owner)["items"][0]["project_id"]
+    opened = product.cli(
+        ["authoring", "open", "--data-dir", str(product.data_dir),
+         "--operation-id", operation(), "--project", project],
+        client=owner,
+    )["data"]
+    root = Path(opened["absolute_path"])
+    for rel, content in files.items():
+        dest = root / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(content, encoding="utf-8")
+    lease = tmp_path / f"lease-{operation()}.json"
+    lease.write_text(json.dumps(opened), encoding="utf-8")
+    submitted = product.cli(
+        ["authoring", "submit", "--data-dir", str(product.data_dir),
+         "--operation-id", operation(), "--input", str(lease)],
+        client=owner,
+    )["data"]
+    return submitted["draft"]
 
 
 def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
@@ -281,8 +303,15 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
 
     route = f"/api/v1/contexts?version_id={version}&input=direct"
     data = b"context survives restart"
+    assert_refusal(
+        call(product, "POST", route, body=data, headers={
+            "Idempotency-Key": operation(), "Content-Type": "text/plain", **I2,
+        }),
+        403, "FORBIDDEN",
+    )
+    local_i2 = {**I2, "Aquarium-Origin": "local"}
     _, saved, _ = call(product, "POST", route, body=data, headers={
-        "Idempotency-Key": operation(), "Content-Type": "text/plain", **I2,
+        "Idempotency-Key": operation(), "Content-Type": "text/plain", **local_i2,
     })
     context_url = "/api/v1/contexts/" + saved["data"]["context_ref"]
     binding = json.dumps(dict(version_id=version, page_path=None, render_instance_id=None)).encode()
@@ -330,26 +359,101 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
     assert call(product, "GET", f"/api/v1/operations/{open_key}", headers=render_headers(shell, "gul:otherPrincipal999"))[0] == 403
     renew = render_route + "/" + opened["data"]["session_id"] + "/renew"
     assert call(product, "POST", renew, body={}, headers=headers)[0] == 200
-    # 4-environment Gul matrix: remote published render succeeds with network.remote_enabled == False,
-    # while remote configuration plan/commit and draft render/publish endpoints are refused with 403 FORBIDDEN.
+    # 4-environment Gul single-gateway matrix (TASK-018-01): under network.remote_enabled == False,
+    # Gul remote succeeds for published /r/ and draft /rd/ render sessions, POST /drafts/{id}/publish,
+    # and POST /drafts/{id}/reject, while every remote:false operation is generically refused 403 FORBIDDEN.
     remote_headers = render_headers(remote_shell)
     remote_status, remote_opened, _ = call(product, "POST", render_route, body={}, headers=remote_headers | {"Idempotency-Key": operation()})
     assert remote_status == 201
     assert remote_opened["data"]["delivery"] == "single_port_opaque_sandbox"
     assert "render_origin" not in remote_opened["data"]
+
+    # Non-AI draft creation -> DraftView metadata projection + remote /rd/ preview + renew + close + remote POST publish.
+    draft_pub = create_local_draft(product, owner, tmp_path, {
+        "a-guide.html": "<!doctype html><h1>Guide</h1>",
+        "index.html": "<!doctype html><h1>Draft Index</h1>",
+    })
+    assert draft_pub["default_page"] == "index.html"
+    assert draft_pub["title"]
+    draft_render_route = f"/api/v1/drafts/{draft_pub['draft_id']}/render-sessions"
+    d_open_status, d_opened, _ = call(
+        product, "POST", draft_render_route,
+        body={"page_path": "index.html"},
+        headers=remote_headers | {"Idempotency-Key": operation(), "If-Match": draft_pub["etag"]},
+    )
+    assert d_open_status == 201
+    assert d_opened["data"]["delivery"] == "single_port_opaque_sandbox"
+    assert d_opened["data"]["content_base_url"].startswith("/rd/")
+    assert "render_origin" not in d_opened["data"]
+    d_sid = d_opened["data"]["session_id"]
+    assert call(product, "POST", f"{draft_render_route}/{d_sid}/renew", body={}, headers=remote_headers)[0] == 200
+    assert call(product, "DELETE", f"{draft_render_route}/{d_sid}", headers=remote_headers, raw=True)[0] == 204
+    pub_status, pub_body, _ = call(
+        product, "POST", f"/api/v1/drafts/{draft_pub['draft_id']}/publish",
+        body={},
+        headers={"Aquarium-Origin": "remote", "Idempotency-Key": operation(), "If-Match": draft_pub["etag"]},
+    )
+    assert pub_status == 200
+    assert pub_body["data"]["state"] == "published"
+
+    # Second non-AI draft -> remote POST /drafts/{id}/reject succeeds; cross-route PATCH reuse conflicts 409.
+    draft_rej = create_local_draft(product, owner, tmp_path, {"alpha.html": "<!doctype html><h1>Reject me</h1>"})
+    assert draft_rej["default_page"] == "alpha.html"
+    rej_key = operation()
+    rej_status, rej_body, _ = call(
+        product, "POST", f"/api/v1/drafts/{draft_rej['draft_id']}/reject",
+        body={},
+        headers={"Aquarium-Origin": "remote", "Idempotency-Key": rej_key, "If-Match": draft_rej["etag"]},
+    )
+    assert rej_status == 200
+    assert rej_body["data"]["state"] == "rejected"
+    assert call(product, "GET", f"/api/v1/operations/{rej_key}", headers={"Aquarium-Origin": "remote"})[0] == 200
+    assert_refusal(
+        call(
+            product, "PATCH", f"/api/v1/drafts/{draft_rej['draft_id']}",
+            body={"action": "reject"},
+            headers={"Aquarium-Origin": "local", "Idempotency-Key": rej_key, "If-Match": draft_rej["etag"]},
+        ),
+        409, "OPERATION_CONFLICT",
+    )
+
+    # Local-only PATCH /drafts/{id} receipt cannot be read over remote cockpit (F-02),
+    # while local cockpit reads it cleanly.
+    draft_local_patch = create_local_draft(product, owner, tmp_path, {"beta.html": "<!doctype html><h1>Patch me</h1>"})
+    patch_key = operation()
+    patch_status, patch_body, _ = call(
+        product, "PATCH", f"/api/v1/drafts/{draft_local_patch['draft_id']}",
+        body={"action": "reject"},
+        headers={"Aquarium-Origin": "local", "Idempotency-Key": patch_key, "If-Match": draft_local_patch["etag"]},
+    )
+    assert patch_status == 200 and patch_body["data"]["state"] == "rejected"
+    assert_refusal(
+        call(product, "GET", f"/api/v1/operations/{patch_key}", headers={"Aquarium-Origin": "remote"}),
+        403, "FORBIDDEN",
+    )
+    assert call(product, "GET", f"/api/v1/operations/{patch_key}", headers={"Aquarium-Origin": "local"})[0] == 200
+
+    # Strict single-valued Aquarium-Origin validation (400 INVALID_REQUEST on malformed values).
+    assert_refusal(call(product, "GET", "/api/v1/projects", headers={"Aquarium-Origin": "remote, local"}), 400, "INVALID_REQUEST")
+    assert_refusal(call(product, "GET", "/api/v1/projects", headers={"Aquarium-Origin": "bogus"}), 400, "INVALID_REQUEST")
+
+    # Generic !op.Remote refusal matrix under Aquarium-Origin: remote (403 FORBIDDEN before body/precondition parsing).
     sample_id = operation()
-    sample_sid = operation()
     for method, denied_path, denied_body in (
+        ("PATCH", f"/api/v1/drafts/{sample_id}", {"action": "reject"}),
+        ("POST", route, b"denied remote context"),
+        ("POST", "/api/v1/uploads", {}),
+        ("POST", "/api/v1/imports", {}),
+        ("DELETE", f"/api/v1/sessions/{sample_id}", None),
         ("POST", PLANS, {}),
         ("POST", f"{PLANS}/{sample_id}/commit", {}),
-        ("POST", f"/api/v1/drafts/{sample_id}/render-sessions", {"page_path": "first.html"}),
-        ("POST", f"/api/v1/drafts/{sample_id}/render-sessions/{sample_sid}/renew", {}),
-        ("DELETE", f"/api/v1/drafts/{sample_id}/render-sessions/{sample_sid}", None),
-        ("POST", f"/api/v1/drafts/{sample_id}/publish", {}),
+        ("POST", PRINCIPAL_END, None),
     ):
         denied_headers = {"Aquarium-Origin": "remote"}
-        if method == "POST":
+        if method in ("POST", "PATCH"):
             denied_headers["Idempotency-Key"] = operation()
+        if isinstance(denied_body, bytes):
+            denied_headers["Content-Type"] = "text/plain"
         assert_refusal(call(product, method, denied_path, body=denied_body, headers=denied_headers), 403, "FORBIDDEN")
     # F-09: Origin: null is rejected before cockpit routing on discovery and API paths.
     for null_path in (DESCRIBE, "/api/v1/documents"):

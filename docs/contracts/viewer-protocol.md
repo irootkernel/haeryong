@@ -325,6 +325,13 @@ render at `/r/{session_token}/...` and unpublished drafts render at
   is deflected safely (non-executable response or credential-free logical Reader
   route redirect) and never executes authored bytes as an interactive top-level
   management-origin document.
+- **Gul single-gateway `/r/` and `/rd/` boundary (`network.remote_enabled: false`):**
+  Both published `/r/{session_token}/...` and draft `/rd/{session_token}/...`
+  capability deliveries are remote-eligible for registered remote Gul
+  `shell_origins` while Haeryong runs local-only (`network.remote_enabled: false`,
+  omitting `render_origin`). Carried `Cookie` and `Authorization` headers grant
+  zero authority on `/r/`, `/rd/`, and `/__haeryong/loader.js` while dual
+  `CSP: sandbox`, `frame-ancestors`, and top-level deflection hold.
 - **Accepted D-08 trade-offs (W1):** Authored result directories use relative `./`
   URLs (matching `use-haeryong`) rather than root-relative `/assets/...`, in-iframe
   `localStorage`/`IndexedDB` is unavailable, and direct-URL

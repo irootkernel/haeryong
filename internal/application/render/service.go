@@ -379,12 +379,6 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 		if ref == "" || ingress.ShellScope == "" {
 			return domain.Response{}, sec.ErrInvalid
 		}
-		// Four-environment matrix (ADR-010): Gul remote draft render sessions
-		// are disallowed (remote: false), while Gul remote published render
-		// sessions remain allowed independently of Haeryong remote_enabled.
-		if ingress.Remote && candidate != nil {
-			return domain.Response{}, domain.ErrDenied
-		}
 		lock := s.opts.PrincipalEnds.principalLock(ref)
 		lock.Lock()
 		defer lock.Unlock()
@@ -652,9 +646,6 @@ func (s *Service) RenewWithIngress(ctx context.Context, token, versionID, sessio
 
 func (s *Service) renew(ctx context.Context, token, versionID, draftID, sessionID string, ingress Ingress) (domain.Response, error) {
 	if appauth.IsCockpit(ctx) {
-		if ingress.Remote && draftID != "" {
-			return domain.Response{}, domain.ErrDenied
-		}
 		if _, err := s.checkShell(ctx, ingress); err != nil {
 			return domain.Response{}, err
 		}

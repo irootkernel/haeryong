@@ -160,7 +160,7 @@
     {
       "id": "get-drafts",
       "mode": "projected-json",
-      "allow_fields": ["next_cursor", "items[].draft_id", "items[].project_id", "items[].document_id", "items[].base_version_id", "items[].state", "items[].revision", "items[].etag", "items[].created_at", "items[].updated_at", "items[].candidate_origin"],
+      "allow_fields": ["next_cursor", "items[].draft_id", "items[].project_id", "items[].document_id", "items[].base_version_id", "items[].state", "items[].revision", "items[].etag", "items[].created_at", "items[].updated_at", "items[].candidate_origin", "items[].title", "items[].default_page"],
       "allow_headers": []
     },
     {
@@ -172,7 +172,7 @@
     {
       "id": "get-drafts-id",
       "mode": "projected-json",
-      "allow_fields": ["draft_id", "project_id", "document_id", "base_version_id", "state", "revision", "etag", "created_at", "updated_at", "candidate_origin"],
+      "allow_fields": ["draft_id", "project_id", "document_id", "base_version_id", "state", "revision", "etag", "created_at", "updated_at", "candidate_origin", "title", "default_page"],
       "allow_headers": ["ETag"]
     },
     {
@@ -209,7 +209,7 @@
     {
       "id": "get-drafts-id-history",
       "mode": "projected-json",
-      "allow_fields": ["next_cursor", "items[].draft_id", "items[].revision", "items[].state", "items[].created_at", "items[].candidate_origin"],
+      "allow_fields": ["next_cursor", "items[].draft_id", "items[].revision", "items[].state", "items[].created_at", "items[].candidate_origin", "items[].title", "items[].default_page"],
       "allow_headers": []
     },
     {
@@ -769,6 +769,14 @@
       "mode": "projected-json",
       "allow_fields": ["next_cursor", "items[].verification_id", "items[].outcome", "items[].checked_at", "items[].verified_at", "items[].reason"],
       "allow_headers": []
+    }
+  ],
+  "action_projections": [
+    {
+      "id": "post-drafts-id-reject",
+      "mode": "projected-json",
+      "allow_fields": ["draft_id", "project_id", "document_id", "base_version_id", "state", "revision", "etag", "created_at", "updated_at", "candidate_origin", "title", "default_page"],
+      "allow_headers": ["ETag"]
     }
   ],
   "mac_only": [

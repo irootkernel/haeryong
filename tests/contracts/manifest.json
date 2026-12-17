@@ -66,13 +66,13 @@
     },
     {
       "path": "tests/contracts/operation-manifest.json",
-      "bytes": 72079,
-      "sha256": "cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c"
+      "bytes": 72595,
+      "sha256": "55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff"
     },
     {
       "path": "tests/contracts/response-sensitivity.json",
-      "bytes": 34382,
-      "sha256": "6d0a1bb716a40152ec3dca816e91cd6260c1a971b7ecfd624b170b82ee1e0a6c"
+      "bytes": 34819,
+      "sha256": "0925edb704cc6ae680b008ddf93ba22c900173c50bfd1976194215d173abe288"
     },
     {
       "path": "tests/contracts/run.py",
@@ -81,8 +81,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 288236,
-      "sha256": "aaa00876e62eb5976b7f16b56ef58252f735ee29c0eef73708fafc04935cb9af"
+      "bytes": 288536,
+      "sha256": "ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",
@@ -91,8 +91,8 @@
     },
     {
       "path": "tests/contracts/test_authoring_contracts.py",
-      "bytes": 1344,
-      "sha256": "ec92c44f5258225c0a17c8c0337fa69cb35ff1e8e65ffbe2a108da846352163e"
+      "bytes": 1702,
+      "sha256": "bcce32587192c0930a42caf98de7526933d72790d4757d205d49b44158f69ec8"
     },
     {
       "path": "tests/contracts/test_backlink_contracts.py",
@@ -101,13 +101,13 @@
     },
     {
       "path": "tests/contracts/test_cockpit_contract.py",
-      "bytes": 27493,
-      "sha256": "8959ead5a84921946a116e7d3344de70afa3928f72bfd091d9ead35d0f9df2bd"
+      "bytes": 29451,
+      "sha256": "02b65f0d8ea0ce2f32eccf187521a1b6f42150e30748a6051f29ddb74ccefd0f"
     },
     {
       "path": "tests/contracts/test_contracts.py",
-      "bytes": 93053,
-      "sha256": "67f61141b113f59c63eb99014f2a1743564b4dff00024da8424b994421d8b55b"
+      "bytes": 93151,
+      "sha256": "e0dda9d939daaac00b3d74a2ab245ad2c2c886330f96352c2f6563dc3c1e7290"
     },
     {
       "path": "tests/contracts/test_copy_contracts.py",

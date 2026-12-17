@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"strings"
 
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -156,7 +155,6 @@ func (s *Service) PrepareGeneration(ctx context.Context, attempt domain.Provider
 	}
 	h := sha256.New()
 	after := ""
-	var defaultPage *string
 	for {
 		var rows []domain.Entry
 		e = s.Store.Write(ctx, func(tx app.WriteTx) error {
@@ -180,11 +178,11 @@ func (s *Service) PrepareGeneration(ctx context.Context, attempt domain.Provider
 			}
 			h.Write(line)
 			after = entry.Path
-			p := strings.ToLower(entry.Path)
-			if defaultPage == nil && entry.Kind == "file" && (strings.HasSuffix(p, ".html") || strings.HasSuffix(p, ".htm")) {
-				defaultPage = strptr(entry.Path)
-			}
 		}
+	}
+	defaultPage, e := s.selectDraftDefaultPage(ctx, set, nil, check)
+	if e != nil {
+		return e
 	}
 	intent.ContentSetID = set
 	intent.PayloadSHA = hex.EncodeToString(h.Sum(nil))

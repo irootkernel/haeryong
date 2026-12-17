@@ -12001,6 +12001,21 @@
         },
         "project_name_snapshot": {
           "type": "string"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "default_page": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

@@ -152,9 +152,15 @@ func authorizeScope(tx app.WriteTx, record domain.Session, r domain.Request) err
 			if contains(record.Scope.Actions, "draft.publish") {
 				return nil
 			}
+		} else if len(parts) == 5 && parts[4] == "reject" && r.Method == "POST" {
+			// Dedicated POST /drafts/{id}/reject requires exact draft.write
+			// authority (matching PATCH /drafts/{id}), never draft.publish.
+			if contains(record.Scope.Actions, "draft.write") {
+				return nil
+			}
 		} else if len(parts) == 4 && (read || r.Method == "PATCH") || len(parts) == 5 && parts[4] == "render-sessions" && r.Method == "POST" {
 			// Opening isolated delivery consumes existing exact-draft READ
-			// authority; draft.publish does not gain PATCH or Retry authority.
+			// authority; draft.publish does not gain PATCH, Reject or Retry authority.
 			if contains(record.Scope.Actions, "draft.write") || (read || len(parts) == 5) && contains(record.Scope.Actions, "draft.publish") {
 				return nil
 			}

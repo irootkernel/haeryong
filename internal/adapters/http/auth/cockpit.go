@@ -23,6 +23,7 @@ import (
 
 type manifestOperation struct {
 	ID, Method, Path, Class string
+	Remote                  bool `json:"remote"`
 }
 
 type cockpitManifest map[string][]manifestOperation
@@ -75,6 +76,10 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 	core.CockpitAllows = func(method, path string) bool {
 		_, ok := manifest.match(method, path)
 		return ok
+	}
+	core.CockpitAllowsRemote = func(method, path string) bool {
+		op, ok := manifest.match(method, path)
+		return ok && op.Remote
 	}
 	schemaDigest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(contracts.Schema)))
 	describe := func(ctx context.Context) (string, error) {
@@ -169,13 +174,23 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 			return
 		}
 		ctx = contextrefs.WithHeader(ctx, refs)
-		if !allowed && discovery == nil {
-			fail(w, r, domain.ErrDenied)
-			return
-		}
-		if discovery == nil && r.Header.Get("Aquarium-Origin") == "remote" && cockpitRemoteDisallowed(r.Method, path) {
-			fail(w, r, domain.ErrDenied)
-			return
+		if discovery == nil {
+			origin, err := cockpitDeclaredOrigin(r.Header.Values("Aquarium-Origin"))
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			if !allowed {
+				fail(w, r, domain.ErrDenied)
+				return
+			}
+			if origin == "remote" {
+				if !op.Remote {
+					fail(w, r, domain.ErrDenied)
+					return
+				}
+				ctx = appauth.WithCockpitRemote(ctx)
+			}
 		}
 		ctx, err = appauth.ValidatePassiveRead(ctx, r.Method, r.Header.Values("Haeryong-Passive-Read"))
 		alias := r.Header.Values("Aquarium-Passive-Read")
@@ -203,28 +218,16 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 	}), nil
 }
 
-// cockpitRemoteDisallowed enforces the 4-environment Gul policy matrix: remote
-// Gul callers may read and open published render sessions, but draft render
-// sessions, draft publication, and configuration plan/commit stay local-only.
-func cockpitRemoteDisallowed(method, escapedPath string) bool {
-	if !strings.HasPrefix(escapedPath, "/api/v1/") {
-		return false
+// cockpitDeclaredOrigin strictly validates the single-valued Aquarium-Origin
+// header on non-discovery cockpit routes: absent defaults to "local", one value
+// must be literal "local" or "remote", and repeated or malformed values fail
+// with 400 INVALID_REQUEST before remote policy or downstream dispatch.
+func cockpitDeclaredOrigin(values []string) (string, error) {
+	if len(values) == 0 {
+		return "local", nil
 	}
-	parts := strings.Split(strings.TrimPrefix(escapedPath, "/api/v1/"), "/")
-	switch {
-	case len(parts) == 3 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "publish" && method == http.MethodPost:
-		return true
-	case len(parts) == 3 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "render-sessions" && method == http.MethodPost:
-		return true
-	case len(parts) == 5 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "render-sessions" && parts[3] != "" && parts[4] == "renew" && method == http.MethodPost:
-		return true
-	case len(parts) == 4 && parts[0] == "drafts" && parts[1] != "" && parts[2] == "render-sessions" && parts[3] != "" && method == http.MethodDelete:
-		return true
-	case len(parts) == 2 && parts[0] == "configuration" && parts[1] == "plans" && method == http.MethodPost:
-		return true
-	case len(parts) == 4 && parts[0] == "configuration" && parts[1] == "plans" && parts[2] != "" && parts[3] == "commit" && method == http.MethodPost:
-		return true
-	default:
-		return false
+	if len(values) != 1 || (values[0] != "local" && values[0] != "remote") {
+		return "", session.ErrInvalid
 	}
+	return values[0], nil
 }

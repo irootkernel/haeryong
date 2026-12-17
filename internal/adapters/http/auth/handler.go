@@ -538,6 +538,7 @@ GET drafts
 GET drafts/{id}
 PATCH drafts/{id}
 POST drafts/{id}/publish
+POST drafts/{id}/reject
 POST drafts/{id}/retry
 GET drafts/{id}/history
 GET drafts/{id}/files

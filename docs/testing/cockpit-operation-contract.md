@@ -22,16 +22,16 @@ method/path entries.
 | --- | ---: | --- |
 | `http/auth/handler.go` | 16 | Pairings and decisions/poll, session reads/revocations, job list/detail/resume/cancel, receipt and events. Status delegates to configuration. |
 | `http/configuration/handler.go` | 11 | Status, configuration, retention eligibility and audit each GET/HEAD. Configuration plan create/commit and clock reconciliation are POST. |
-| `http/v1/handler.go` | 50 | Capabilities/providers/search; projects/sources; documents/versions; inventory/file/metadata/package/bootstrap; evidence and assessment views; personal position/preference reads and writes; version render sessions. Both evidence history forms are GET-only. |
+| `http/v1/handler.go` | 51 | Capabilities/providers/search; projects/sources; documents/versions; inventory/file/metadata/package/bootstrap; evidence and assessment views; personal position/preference reads and writes; version render sessions and `POST /api/v1/render-delivery/principal-end` (`render-principal-end`). Both evidence history forms are GET-only. |
 | `http/v1/{references,backlinks,overlays}.go` | 13 | Reference list/resolve, backlinks, index validation, related and topics GET/HEAD. Index rebuild is POST. |
 | `http/v1/{review,annotations,lifecycle}.go` | 27 | Review/history, Revisit, Notes/history/body/context, Trash and plan reads GET/HEAD. Exact state writes, note create/edit/delete and lifecycle plan create/commit. |
 | `http/imports/handler.go` | 13 | Upload collection/detail and entry/range/pin reads GET-only. Upload staging, entry PUT, sealing/abandon, import/validation and context POST/GET. |
-| `http/imports/generation.go`, `http/v1/drafts.go` | 17 | Generation admission, draft list/detail/history/files/file, PATCH replace, POST publish/retry, draft render open and renew POST, close DELETE. |
+| `http/imports/generation.go`, `http/v1/drafts.go` | 18 | Generation admission, draft list/detail/history/files/file, PATCH replace/reject, POST publish/reject/retry, draft render open and renew POST, close DELETE. |
 | `http/imports/questions.go` | 17 | POST admission. Version question list, question detail/answers/context/text and answer detail/body/citation source GET/HEAD. |
 | `http/source/{handler,capture}.go` | 15 | Project registration, capture, source verification aliases and observation POST. Source capture detail/reads/diff and retained source reads GET/HEAD. |
 | `http/scans/{handler,maintenance_report}.go` | 12 | Scan admission, finding decisions and overlay undo POST, topic assignment PUT, findings/report/members/items GET/HEAD. |
 | `localcontrol/{control,bootstrap,workflow_grants,copies,authoring}.go` | 10 | Identity, stop, pairings/decisions, workflow grant create/exact read/revoke, copy request and authoring. Collection workflow-grants is POST only. |
-| **Total** | **201** | **191 `/api/v1`, 10 `/local/v1`.** |
+| **Total** | **203** | **193 `/api/v1`, 10 `/local/v1`.** |
 
 The audit uses the concrete handler behind the auth adapter's protected
 chain and checks feature-conditional dispatch before its
@@ -50,10 +50,12 @@ The audit reads checked-in Go and starts no product listener.
   and no confirm for the three version render-session operations. Version
   open and renew return JSON. Version close returns 204 with response mode
   `none`, which the close branch in `router/library.go:129-130` accepts.
-  The Mac-only draft open takes JSON `{page_path}` and requires `If-Match`.
+  The remote-eligible draft open takes JSON `{page_path}` and requires `If-Match`.
   Draft renew returns JSON, and draft close returns 204 with response mode
-  `none`. Both opens are principal-bound. TASK-014-03 owns
-  `principal_end`; this manifest marks zero operations as principal-ending.
+  `none`. Both opens are principal-bound. `POST /api/v1/drafts/{id}/publish` and
+  `POST /api/v1/drafts/{id}/reject` are remote-eligible (`remote: true`), while
+  `PATCH /api/v1/drafts/{id}` stays Mac-only (`remote: false`). TASK-014-03 owns
+  `principal_end` (`render-principal-end`, `remote: false`).
 - `PUT /api/v1/uploads/{id}/entries` binds `operation: "upload-entry-put"`
   and the `application/octet-stream` shape. File chunk offset uses
   `Haeryong-Upload-Offset`; chunk digest, optional total length and final

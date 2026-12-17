@@ -30,6 +30,8 @@ func (s *Service) draftCurrent(ctx context.Context, tx app.WriteTx, token, id, m
 	target := "/api/v1/drafts/" + id
 	if action == "publish" {
 		target += "/publish"
+	} else if method == "POST" && action == "reject" {
+		target += "/reject"
 	}
 	request := domain.Request{Key: domain.OperationKey{PrincipalID: r.PrincipalID}, Method: method, Target: target, Body: encoded(map[string]string{"action": action})}
 	if e = s.Auth.Authority(token).AuthorizeWrite(ctx, tx, request); e != nil {
@@ -123,16 +125,24 @@ func (s *Service) DraftHistory(ctx context.Context, token, id string, after int6
 	return
 }
 func (s *Service) RejectDraft(ctx context.Context, token, key, id, etag string) (domain.Response, error) {
+	return s.rejectDraft(ctx, token, key, id, etag, "PATCH", "/api/v1/drafts/"+id, map[string]string{"action": "reject"})
+}
+
+func (s *Service) RejectDraftPost(ctx context.Context, token, key, id, etag string) (domain.Response, error) {
+	return s.rejectDraft(ctx, token, key, id, etag, "POST", "/api/v1/drafts/"+id+"/reject", map[string]any{})
+}
+
+func (s *Service) rejectDraft(ctx context.Context, token, key, id, etag, method, target string, body any) (domain.Response, error) {
 	if !idPattern.MatchString(id) || etag == "" {
 		return domain.Response{}, sec.ErrInvalid
 	}
-	r, e := s.request(ctx, token, key, "PATCH", "/api/v1/drafts/"+id, map[string]string{"action": "reject"})
+	r, e := s.request(ctx, token, key, method, target, body)
 	if e != nil {
 		return domain.Response{}, e
 	}
 	r.Preconditions = map[string]string{"if-match": etag}
 	return app.Execute(ctx, s.Store, s.Auth.Authority(token), r, nil, func(tx app.WriteTx, _ domain.Receipt) (domain.Response, error) {
-		d, e := s.draftCurrent(ctx, tx, token, id, "PATCH", "reject")
+		d, e := s.draftCurrent(ctx, tx, token, id, method, "reject")
 		if e != nil {
 			return domain.Response{}, e
 		}
@@ -247,7 +257,8 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 	v.SourceBasis = summary.SourceBasis
 	v.Title = summary.Document.Title
 	v.DocumentPurpose = summary.Document.Purpose
-	v.DefaultPage = summary.Content.DefaultPage
+	validatedDefault := summary.Content.DefaultPage
+	v.DefaultPage = validatedDefault
 	if metadata.Hash != "" {
 		e = s.Bytes.Read(ctx, metadata, domain.Pin{Kind: "import_prepare", OwnerID: preparation}, func(reader io.ReadSeeker) error {
 			return s.parseMetadata(ctx, bufio.NewReader(&generationReader{Reader: reader, ctx: ctx, store: s.Store, check: check}), i, &v, nil)
@@ -256,7 +267,40 @@ func (s *Service) PublishDraft(ctx context.Context, token, key, id, etag string)
 			return domain.Response{}, e
 		}
 	}
+	// Re-validate default_page unconditionally through the shared draft helper
+	// so neither parseMetadata (raw author content.default_page) nor a legacy
+	// pre-upgrade draft with an invalid stored summary.Content.DefaultPage can
+	// publish an unvalidated default_page or disagree with v.Metadata/v.ManifestSHA.
+	page, e := s.selectDraftDefaultPage(ctx, d.ContentSetID, validatedDefault, check)
+	if e != nil {
+		return domain.Response{}, e
+	}
+	v.DefaultPage = page
 	i.Title = v.Title
+	if !equalStringPtr(page, summary.Content.DefaultPage) {
+		var metaMap map[string]any
+		if json.Unmarshal(d.Metadata, &metaMap) != nil {
+			return domain.Response{}, ErrPackageInvalid
+		}
+		contentMap, ok := metaMap["content"].(map[string]any)
+		if !ok {
+			contentMap = map[string]any{}
+			metaMap["content"] = contentMap
+		}
+		contentMap["default_page"] = page
+		v.Metadata = encoded(metaMap)
+		pinToken, e := service.NewID()
+		if e != nil {
+			return domain.Response{}, e
+		}
+		manifestPinID := "metadata-request:" + pinToken
+		defer s.Store.Write(context.Background(), func(tx app.WriteTx) error { return tx.ReleasePin(manifestPinID) })
+		obj, e := s.writeCandidateManifest(ctx, i, v, metadata, domain.Pin{ID: manifestPinID, Kind: "import", OwnerID: v.ID}, check)
+		if e != nil {
+			return domain.Response{}, e
+		}
+		v.ManifestSHA = obj.Hash
+	}
 	return app.Execute(ctx, s.Store, s.Auth.Authority(token), r, nil, func(tx app.WriteTx, _ domain.Receipt) (domain.Response, error) {
 		current, e := s.draftCurrent(ctx, tx, token, id, "POST", "publish")
 		if e != nil {

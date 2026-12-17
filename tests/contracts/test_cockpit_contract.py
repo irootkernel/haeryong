@@ -249,7 +249,7 @@ def test_cockpit_classification_and_confirmation():
         opens = path.endswith("/render-sessions")
         closes = path.endswith("/close") or path.endswith("/render-sessions/{session_id}")
         assert method == ("DELETE" if closes and not version else "POST")
-        assert (op["class"], op["remote"]) == ("action", version)
+        assert (op["class"], op["remote"]) == ("action", True)
         assert op["response"] == ("none" if closes else "json")
         assert op.get("principal_bound", False) == opens and "confirm" not in op
         if opens and not version:
@@ -275,6 +275,16 @@ def test_cockpit_classification_and_confirmation():
     assert ops["GET", "/api/v1/events"]["remote"] is True
     assert ("HEAD", "/api/v1/capabilities") in ops
     assert ("PATCH", "/api/v1/drafts/{id}") in ops
+    assert ops["PATCH", "/api/v1/drafts/{id}"]["remote"] is False
+    assert ops["POST", "/api/v1/drafts/{id}/publish"]["remote"] is True
+    assert ops["POST", "/api/v1/drafts/{id}/reject"] == {
+        "id": "post-drafts-id-reject", "method": "POST", "path": "/api/v1/drafts/{id}/reject",
+        "class": "action", "remote": True, "actor": "either", "requires": "features.drafts",
+        "idempotency": "key-required", "outcome_lookup": "operation-outcome",
+        "body": "json", "response": "json",
+        "preconditions": [{"in": "header", "name": "If-Match"}],
+        "request_headers": ["If-Match"],
+    }
     assert ("POST", "/local/v1/authoring") in ops
     assert {method for method, path in ops if path == "/local/v1/workflow-grants"} == {"POST"}
 
@@ -329,6 +339,28 @@ def test_sensitivity_covers_remote_reads_and_drops_mac_only_fields():
             assert row["mode"] in {"named-content", "named-content-or-projected-json"}
             assert row["named_content"] and ops[row["id"]]["response"] == "stream"
         assert all(h.lower() not in {"set-cookie", "location", "authorization"} for h in row["allow_headers"])
+    all_ops = {op["id"]: op for op in vector("operation-manifest.json")["operations"]}
+    read_by_id = {row["id"]: row for row in document["read_projections"]}
+    action_projections = {row["id"]: row for row in document["action_projections"]}
+    assert len(action_projections) == len(document["action_projections"])
+    assert "post-drafts-id-reject" in action_projections
+    for row in document["action_projections"]:
+        op = all_ops[row["id"]]
+        assert op["remote"] is True and op["class"] == "action"
+        assert row["mode"] == "projected-json"
+        allowed = row["allow_fields"]
+        assert allowed and len(set(allowed)) == len(allowed)
+        for leaf in allowed:
+            assert re.fullmatch(r"[a-z_0-9]+(?:\[\])?(?:\.[a-z_0-9]+(?:\[\])?)*", leaf)
+            deny = exclusions.get(op["path"], set()) | exclusions["*"]
+            assert not any(
+                leaf == field or leaf.startswith(field + ".")
+                for field in (name.removeprefix("data.") for name in deny)
+            )
+        assert all(h.lower() not in {"set-cookie", "location", "authorization"} for h in row["allow_headers"])
+    reject_proj = action_projections["post-drafts-id-reject"]
+    assert reject_proj["allow_fields"] == read_by_id["get-drafts-id"]["allow_fields"]
+    assert reject_proj["allow_headers"] == ["ETag"]
 
 
 def registry_error_status():
