@@ -1,7 +1,7 @@
 # Purpose-aware Haeryong authoring examples
 
 The one active [owned guidance](../../skills/use-haeryong/SKILL.md) is version
-**1.4.0** (`metadata.companion_skills: "stack-diagram"`). Its embedded descriptor, portable archive copy (bundled byte-identically
+**1.4.1** (`metadata.companion_skills: "stack-diagram"`). Its embedded descriptor, portable archive copy (bundled byte-identically
 into both macOS ARM64 release archives without modifying `~/.agents/skills/`),
 optional AI-ON private SHA-addressed materialization, and `haeryong version --json`
 identify the same exact bytes. Under the default AI-OFF release baseline
@@ -121,12 +121,19 @@ selections, not commands to run against an arbitrary profile.
    selection before further work. Never invent `authoring submit --metadata`
    or require metadata for ordinary files.
 6. Return exact receipt-backed handoff details: for an unpublished draft, give
-   the `draft_id` and `http://127.0.0.1:9270/library` (or the configured
-   endpoint) → **`초안`** for isolated preview, replace, reject, or explicit
-   Publish. Only a separate explicit Publish action may create the immutable
-   public version and first document association; return `document_id`,
-   `version_id`, and `http://127.0.0.1:9270/documents/<document_id>/versions/<version_id>`
-   after verified publication. No personal Review or owner acceptance is implied.
+   the canonical `draft_id` and `document_purpose` (when set), and direct the
+   user to their configured UI surface (the Gul cockpit Library/Draft view as
+   the primary unified Aquarium UI, or the profile's local Haeryong endpoint
+   prior to `EPIC-015` retirement) for remote-eligible isolated draft preview,
+   explicit `POST /api/v1/drafts/{id}/publish`, or `POST /api/v1/drafts/{id}/reject`
+   (while `drafts replace` / `PATCH /api/v1/drafts/{id}` and direct `import`
+   remain Mac-local-only operations). Only a separate explicit Publish action
+   may create the immutable public version and first document association;
+   return the canonical `document_id`, `version_id`, and `document_purpose`
+   (when set), directing the user to their configured UI surface (the Gul
+   cockpit Reader, or the profile's local Haeryong Reader endpoint prior to
+   `EPIC-015` retirement) after verified publication. No personal Review or
+   owner acceptance is implied.
 
 No new provider Execute occurs for this external direct-tree Submit. Stale
 lease/base/tree/profile generation or unavailable authority retains the exact
@@ -136,9 +143,13 @@ bytes are outside coherent backup; protected restore invalidates old handles.
 
 ## Managed and remote distinctions
 
-Remote/browser callers use existing byte-stream consumers and never receive a
-daemon-local editable path. Ordinary external direct publication, only when
-expressly requested (never for a draft-only request), uses `haeryong import
+Remote and browser callers never receive or reinterpret a daemon-local editable
+path: remote-eligible draft actions cover isolated draft preview (`/rd/{token}/...`
+render sessions), `POST /api/v1/drafts/{id}/publish`, and
+`POST /api/v1/drafts/{id}/reject`, whereas `drafts replace` /
+`PATCH /api/v1/drafts/{id}` and byte-stream `import` remain Mac-local-only.
+Ordinary external direct publication, only when expressly requested on the local
+host (never for a draft-only request), uses `haeryong import
 DIRECTORY --project PROJECT --new-document --metadata FILE --operation-id UUID`,
 or the exact `--document DOCUMENT --base-version VERSION` revision form, where
 the optional private JSON `--metadata FILE` sets `{"document":{"purpose":"plan"}}`

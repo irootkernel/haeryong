@@ -99,7 +99,7 @@ var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance 
 	w.reopen() // Upgrade to current embedded owned skill and normal reopen.
 	current, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
-	Expect(current.Version).To(Equal("1.4.0"))
+	Expect(current.Version).To(Equal("1.4.1"))
 	Expect(current.SHA256).NotTo(Equal(oldSHA))
 	Expect(w.generation.Skill.SkillSHA).To(Equal(current.SHA256))
 	Expect(w.generation.Skill.SkillPath).NotTo(Equal(oldPath))

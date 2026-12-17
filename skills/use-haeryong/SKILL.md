@@ -2,7 +2,7 @@
 name: use-haeryong
 description: Author, save, update, and publish source-grounded Haeryong plans, result reports, decision requests, investigations, and explanations as complete multi-page HTML/CSS/JS result directories through local drafting/import or optional managed generation.
 metadata:
-  version: "1.4.0"
+  version: "1.4.1"
   companion_skills: "stack-diagram"
 ---
 
@@ -60,7 +60,7 @@ Plain `authoring submit` captures the tree without a separate metadata input. An
 
 If lease, base, tree, profile generation, or authority conflicts, retain the files and exact saved candidate for explicit reconciliation. Do not replace a captured base with latest, automatically take over another writer, overwrite displaced edits, or allocate another document. Explicit owner-authenticated takeover/reopen are recovery operations with their own actual preconditions; expiry does not prove a writer stopped. Unsaved workspace bytes are outside coherent backup. Protected restore invalidates old leases and physical handles; explicitly reopen authorized saved material.
 
-Remote/browser/ordinary external imports retain byte-stream routes; they never reinterpret a daemon-local path. Only when explicit direct publication—not an unpublished draft—is requested, use `haeryong import DIRECTORY --project PROJECT --new-document --metadata FILE --operation-id UUID`, or `--document DOCUMENT --base-version VERSION` for the captured existing base. Supply an optional private JSON `--metadata FILE` such as `{"document":{"purpose":"plan"}}` using one of the 5 canonical `document.purpose` values (`plan`, `result_report`, `decision_request`, `investigation`, or `explanation`), or omit `--metadata` for an unclassified new document (or to inherit the base version's purpose on a revision). Confirm `haeryong version --json`, `haeryong status --json`, service capabilities (`features.drafts`, `features.ai`), the documented CLI contract, and authorized selections. A draft-only request must not use this publication command. If a required consumer is unavailable, preserve files and report the blocked step; do not silently publish or substitute another route.
+Remote and browser callers never receive or reinterpret a daemon-local editable path: remote-eligible draft actions cover isolated draft preview (`/rd/{token}/...` render sessions), explicit `POST /api/v1/drafts/{id}/publish`, and `POST /api/v1/drafts/{id}/reject`, whereas draft candidate replacement (`PATCH /api/v1/drafts/{id}` / `drafts replace`) and byte-stream directory/ZIP `import` remain Mac-local-only operations. Only when explicit direct publication—not an unpublished draft—is requested on the local host, use `haeryong import DIRECTORY --project PROJECT --new-document --metadata FILE --operation-id UUID`, or `--document DOCUMENT --base-version VERSION` for the captured existing base. Supply an optional private JSON `--metadata FILE` such as `{"document":{"purpose":"plan"}}` using one of the 5 canonical `document.purpose` values (`plan`, `result_report`, `decision_request`, `investigation`, or `explanation`), or omit `--metadata` for an unclassified new document (or to inherit the base version's purpose on a revision). Confirm `haeryong version --json`, `haeryong status --json`, service capabilities (`features.drafts`, `features.ai`), the documented CLI contract, and authorized selections. A draft-only request must not use this publication command. If a required consumer is unavailable, preserve files and report the blocked step; do not silently publish or substitute another route.
 
 ### Opt-in AI path (`features.ai == true && features.generation == true`)
 
@@ -106,8 +106,8 @@ When useful, give page-local stable anchors and optional evidence links under th
 
 Return the actual complete directory, receipt-backed handoff details, useful page/anchor paths, source basis, external dependencies, and incomplete/unverified portions. Claim a saved candidate, import, or publication only from its actual receipt and saved-content readback. Authored pages receive no management authority.
 
-- For an unpublished draft, return the exact `draft_id`, `document_purpose` (when set), and the local browser preview/publish path `http://127.0.0.1:9270/library` (or the profile's configured endpoint) → **`초안`** (`DraftControl` isolated preview, replace, reject, or explicit publish).
-- For a published version, return the exact `document_id`, `version_id`, `document_purpose` (when set), and the Reader URL `http://127.0.0.1:9270/documents/<document_id>/versions/<version_id>` (or the profile's configured endpoint).
+- For an unpublished draft, return the exact `draft_id` and `document_purpose` (when set), and direct the user to their configured UI surface (the Gul cockpit Library/Draft view as the primary unified Aquarium UI, or the profile's local Haeryong endpoint prior to `EPIC-015` retirement) for isolated draft preview, explicit publish, or `POST /api/v1/drafts/{id}/reject` (all remote-eligible), noting that `drafts replace` / `PATCH /api/v1/drafts/{id}` and direct `import` remain Mac-local-only operations.
+- For a published version, return the exact `document_id`, `version_id`, and `document_purpose` (when set), and direct the user to their configured UI surface (the Gul cockpit Reader as the primary unified Aquarium UI, or the profile's local Haeryong Reader endpoint prior to `EPIC-015` retirement).
 
 Inspect current operations/jobs after an uncertain acknowledgement. Consume an already saved complete result without another Execute. An explicitly authorized new attempt uses a fresh private candidate destination, never an old partial tree. A stale base leaves the ready candidate available for explicit action; do not repair it by inventing a new key or latest base.
 

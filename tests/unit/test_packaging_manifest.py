@@ -35,7 +35,7 @@ def parse_skill_frontmatter(path):
     return frontmatter, hashlib.sha256(raw).hexdigest()
 
 
-def synthetic_artifact_metadata(skill_version="1.4.0", skill_sha256=None):
+def synthetic_artifact_metadata(skill_version="1.4.1", skill_sha256=None):
     return {
         "binary": "0.1.1-rc.1",
         "source_revision": "candidate:" + ("b" * 64),
@@ -58,7 +58,7 @@ def test_owned_skill_frontmatter_matches_companion_skills_declaration():
     metadata = frontmatter.get("metadata")
     assert isinstance(metadata, dict)
     assert frontmatter.get("name") == "use-haeryong"
-    assert metadata.get("version") == "1.4.0"
+    assert metadata.get("version") == "1.4.1"
 
     raw_companions = metadata.get("companion_skills", "")
     assert isinstance(raw_companions, str)
@@ -85,7 +85,7 @@ def test_owned_skill_frontmatter_matches_companion_skills_declaration():
 def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bundled_skill():
     module = load_build_macos()
     artifact = synthetic_artifact_metadata(
-        skill_version="1.4.0",
+        skill_version="1.4.1",
         skill_sha256="0123456789abcdef" * 4,
     )
     manifest = module.compatibility_manifest(
@@ -149,7 +149,7 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
     # Mutating returned structures must not leak into subsequent calls or inputs.
     manifest["companion_skills"][0]["purposes"].append("mutated")
     manifest["artifact_metadata"]["skill"] = "9.9.9"
-    assert artifact["skill"] == "1.4.0"
+    assert artifact["skill"] == "1.4.1"
     second = module.compatibility_manifest(
         artifact_metadata=artifact,
         source_commit="1" * 40,
@@ -162,3 +162,21 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
         companion_sha256="3" * 64,
     )
     assert second["companion_skills"][0]["purposes"] == ["plan", "result_report"]
+
+
+def test_owned_skill_v141_is_surface_neutral_and_separates_remote_vs_local_draft_actions():
+    text = OWNED_SKILL.read_text(encoding="utf-8")
+    assert "http://127.0.0.1:9270/library" not in text
+    assert "http://127.0.0.1:9270/documents/" not in text
+    for required in (
+        "draft_id",
+        "document_id",
+        "version_id",
+        "document_purpose",
+        "Gul cockpit",
+        "POST /api/v1/drafts/{id}/publish",
+        "POST /api/v1/drafts/{id}/reject",
+        "PATCH /api/v1/drafts/{id}",
+        "Mac-local-only",
+    ):
+        assert required in text
