@@ -7,10 +7,11 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [EPIC-017 single-port Tailscale runtime and diagnostics](TODO-EPIC-017-single-port-tailscale.md): temporary execution integration map; sole consumer EPIC-017.
 - [EPIC-018 UI redesign and unified Draft Reader](TODO-EPIC-018-ui-redesign.md): temporary execution integration map; sole consumer EPIC-018.
 - [EPIC-012 wiki manager](TODO-EPIC-012-wiki-manager.md): temporary execution integration map; sole consumer EPIC-012.
 - [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
+
+[EPIC-017 Canonical Outcomes](../epics/EPIC-017.md#canonical-outcomes) retain the promoted single-port opaque-sandbox runtime, configurable port/Tailscale lifecycle, diagnostics, accepted W1/N1 trade-offs, recorded verification limits, and downstream handoff map to `EPIC-018` after Master overall acceptance and approved sole-consumer retirement.
 
 [EPIC-016 Canonical Outcomes](../epics/EPIC-016.md#canonical-outcomes) retain the promoted test-pyramid restructuring, permanent guard contract, Python meta-tooling self-test exemption, and downstream handoff map after Master overall acceptance and approved sole-consumer retirement.
 
