@@ -12,10 +12,12 @@ completion_requires: ["TASK-015-05","TASK-015-01","TASK-015-02","TASK-015-03","T
 ## Goal
 
 Make Haeryong a headless service whose only interactive frontend is Gul. Remove
-the trusted web UI served on the management listener, Browser Connect pairing
-and the browser-only configuration, retire the Companion, and hand the screens
-to Gul. The service, the CLI, the owned skill, local control, the renderer and
-every stored record stay.
+the trusted web UI served on the management listener, Browser Connect pairing,
+browser-only and `EPIC-017` external Tailscale management exposure configuration,
+Haeryong's own web screen sources and consumable screen bundle, and the frozen
+Companion once Gul reaches native UI parity (covering `EPIC-012` surfaces). The
+service, the CLI, the owned skill, local control, the single-port opaque-sandbox
+renderer/loader protocol, and every stored record stay.
 
 This Epic is breaking. It changes the released primary path, which is the local
 browser on the management listener. It first verifies the assembled cockpit
@@ -39,8 +41,9 @@ external Gul dependency for [EPIC-014](EPIC-014.md) and for this Epic.
 Complete and review [EPIC-014](EPIC-014.md) and [EPIC-012](EPIC-012.md),
 including their exit gates, before implementation. Recheck the actual
 predecessors and source at execution entry.
-Apply the [execution protocol](../execution-protocol.md) and the
-[2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement).
+Apply the [execution protocol](../execution-protocol.md), the
+[2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement),
+and the [2026-12-17 Gul single-UI and single-gateway amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness).
 
 The approved order places this Epic last, after [EPIC-012](EPIC-012.md), whose
 owner-facing surfaces must exist in Gul before Haeryong's own screens are
@@ -54,16 +57,20 @@ record the result:
 
 - The release states which interface set version it implements, and that version
   is the one cited in [EPIC-014](EPIC-014.md#shared-specification).
-- It names the Haeryong delivery it was built against: the producer delivery
-  TASK-014-05 recorded, with the screen build that includes the EPIC-012
-  surfaces.
+- It names the Haeryong delivery it was built against: the post-[EPIC-018](EPIC-018.md)
+  and post-[EPIC-012](EPIC-012.md) API, schema, and operation-manifest producer
+  delivery, with Gul's native UI covering the `EPIC-012` surfaces (no Haeryong
+  screen-source handover required under the `2026-12-17` amendment).
 - It serves a shell at a fixed local origin and implements the viewer protocol
   that Haeryong's renderer requires.
 - It provides what TASK-015-05 observes: socket reads and personal-state
-  writes, event resync, remote published-version reading through Haeryong's
-  single-port opaque-sandbox capability delivery (under the [EPIC-017](EPIC-017.md)
-  four-environment Gul ceiling) together with remote refusal/fallback handling
-  for prohibited or unavailable delivery paths, and the principal-ended call.
+  writes, event resync, single-gateway remote reading and Draft Preview
+  (`/r/{token}/...`, `/rd/{token}/...`, `/__haeryong/loader.js`), remote Draft
+  Publish and `POST /api/v1/drafts/{id}/reject` under the
+  [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness)
+  (with Haeryong running local-only and `op.Remote == false` operations such as
+  `PATCH /api/v1/drafts/{id}`, `POST /api/v1/contexts`, `uploads`, and
+  `admin_config` refused `403 FORBIDDEN`), and the principal-ended call.
 - Its version, binary path and digest are identified.
 
 Classify that preflight as **Pass** when every condition is observed, **Fail**
@@ -116,7 +123,7 @@ service startup.
 | 1 | [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) | Verify the assembled cockpit profile with a real Gul shell | EPIC-014, EPIC-012 |
 | 2 | [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | Move browser-driven verification off the trusted web UI | TASK-015-05 |
 | 3 | [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | Remove trusted UI serving, Browser Connect pairing and browser-only configuration | TASK-015-01 |
-| 4 | [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Retire the Companion and hand the screens to Gul | TASK-015-02 |
+| 4 | [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Retire the Companion and Haeryong web screens after Gul native UI parity | TASK-015-02 |
 | 5 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | Qualify the headless release and close the gate | TASK-015-03 |
 
 TASK-015-05 keeps its stable ID although it runs first: the dependency graph,
@@ -134,9 +141,15 @@ observable assertions; this Epic owns the assembled retirement and exit.
   listener, and the embedded compiled assets.
 - Browser Connect pairing for browsers, the remembered browser bearer and the
   browser sessions screen.
-- Configuration that exists only for the trusted browser origin, including the
-  private management proxy settings.
-- The Companion application, its native reader facade and its archive.
+- Configuration that exists only for the trusted browser origin and Haeryong's
+  own external management exposure, including the private management proxy
+  settings and the `EPIC-017` Haeryong-hosted Tailscale ON/OFF switch (retired
+  in [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) once Gul is the sole
+  external gateway).
+- The Companion application, its native reader facade, its archive, and
+  Haeryong's own web screen sources and `frontend/consumable` screen bundle
+  (retired in [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) without screen
+  source handover to Gul).
 
 ### What stays
 

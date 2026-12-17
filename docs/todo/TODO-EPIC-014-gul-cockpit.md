@@ -53,7 +53,7 @@ Approved answers to Haeryong's questions:
 | Step-up | Gul alone enforces it. Haeryong keeps plan-and-confirm and records the declared strength. D-08 stays. |
 | Remote rendered content | Per-version mappings with Gul's shell as parent, the inert fallback for unmapped versions, and a Gul-published origin family deferred. |
 | Companion | Frozen now, retired in EPIC-015. |
-| UI code | A published screen build now, ownership transfer when EPIC-015 closes. |
+| UI code | A published screen build now, ownership transfer when EPIC-015 closes. *(Superseded 2026-12-17: Gul owns all Aquarium UIs natively under its own design system; no React screen-source handover occurs in `EPIC-015`, and Haeryong retires its own screens in `TASK-015-03`.)* |
 | First remote write scope | As listed in [EPIC-014](../epics/EPIC-014.md#remote-scope). |
 | Order | EPIC-013, then EPIC-014, then EPIC-016, then EPIC-012, then EPIC-015. |
 | Envelope | The v1 envelope as it is. |
@@ -77,8 +77,8 @@ adds no second acceptance engine.
 | [EPIC-014 exit](../epics/EPIC-014.md#exit-gate) | Complete member assertions and integration seams, independent original-goal assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
 | [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) | First EPIC-015 Task: real Gul shell observation against the Gul release from Gul's E32-T3, boundary checks, regression set, gate record; [testing profile](../testing/epic-harmony-verification-profile.md), [common test contract](../../TESTING.md) | T-015-05-01 through T-015-05-06 |
 | [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | Inventory and move of browser-driven checks, restated common test contract; [common test contract](../../TESTING.md) | T-015-01-01 through T-015-01-05 |
-| [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | Removal of shell serving, browser pairing and browser-only configuration, with migration; [requirements](../requirements.md), [authentication](../contracts/authentication.md), [HTTP](../contracts/http-api.md), [configuration](../contracts/configuration.md) | T-015-02-01 through T-015-02-07 |
-| [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Companion retirement, screen handover, retained viewer build; [deployment](../operations/deployment.md), [release checklist](../operations/release-checklist.md), [operator guide](../user/operator-guide.md) | T-015-03-01 through T-015-03-05 |
+| [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | Removal of shell serving, browser pairing, browser-only configuration, and `EPIC-017` Tailscale switch retirement, with migration; [requirements](../requirements.md), [authentication](../contracts/authentication.md), [HTTP](../contracts/http-api.md), [configuration](../contracts/configuration.md) | T-015-02-01 through T-015-02-08 |
+| [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Companion and Haeryong web screen retirement after Gul native UI parity (no screen handover under `2026-12-17` amendment), retained opaque-sandbox renderer/loader protocol; [deployment](../operations/deployment.md), [release checklist](../operations/release-checklist.md), [operator guide](../user/operator-guide.md) | T-015-03-01 through T-015-03-05 |
 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | Migrated-profile proof, Gul-only walkthrough, service-side and fault sets, Epic gate record; [backup and recovery](../operations/backup-recovery.md), [known limitations](../operations/known-limitations.md) | T-015-04-01 through T-015-04-05 |
 | [EPIC-015 exit](../epics/EPIC-015.md#exit-gate) | Complete member assertions and integration seams, independent original-goal assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
 
@@ -120,9 +120,12 @@ plan that changes a shell origin or its route template.
 
 Remote eligibility is set per operation, never from a class. Session revoke
 and every `admin_config` operation stay on the local origin. The shared
-specification's first-release remote scope is a ceiling: a later remote
-operation needs Master's decision and a revision of that scope, and a manifest
-change alone never widens it.
+specification's first-release remote scope was a ceiling that a manifest
+alone could not widen; under the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness),
+Master explicitly promoted remote Gul Draft Preview (`/rd/`), Draft Publish,
+and `POST /api/v1/drafts/{id}/reject` while waiving a pre-`TASK-018-01` Gul
+shared-specification commit during Gul `INIT-06` and enforcing generic
+`!op.Remote` `403 FORBIDDEN` denial server-side on `Aquarium-Origin: remote`.
 
 Context refs never enter an identity, a digest, an idempotency key or a prompt,
 and the daemon never reads the ambient variable.
@@ -194,9 +197,9 @@ before acting. An open Master question is recorded and not decided here.
 | R3-10 | `SERVICE_RECOVERING` is returned both as retryable and as not retryable today. One static table row cannot equal both bodies while no existing response changes. Inventory the code, status and retry combinations by branch and reconcile them before publishing the table. | TASK-014-01 | None |
 | R3-15, R2-12, R1-10 | The interim paired bearer is a full owner credential. Nothing records its revocation and local removal when Gul moves to the socket, or forbids falling back to it after a socket failure. | TASK-014-02, with Gul's E21-T1 | None |
 | R1-26, R1-28 | Sixteen refs of 256 bytes exceed the 4,096-byte carrier bound, and the precedence between the client-context header and the request field is unstated. Follow the shared specification's rule once it is fixed, and test both cases. | TASK-014-05 | None |
-| R2-04 | Parity for retirement needs one record tied to the Gul release, the screen build digest and the capabilities observed. Gul's E32-T2 parity preflight and the TASK-015-05 record are inputs to it, not that record. | TASK-015-01 | None |
-| R3-22 | Remote renderer delivery is gated today by `network.remote_enabled` and `network.external_base_url`, which are private-proxy settings that EPIC-015 removes. Name the setting that authorizes remote delivery afterwards, preserve the owner's exposure choice in migration, and observe a mapped remote render with renewal and an unmapped fallback on the migrated profile. | TASK-015-02 and TASK-015-04; TASK-014-03 adds no new dependency on those settings | None |
-| R2-05, R3-05 | TASK-015-03 hands the screen source to a receiving Gul revision, and no Gul Task owns receiving it. | TASK-015-03; Gul's E32-T1 records the answer before TASK-015-03 starts | Name the receiving Gul Task, or record a deferred obligation |
+| R2-04 | Parity for retirement needs one record tied to the Gul release, the screen build digest and the capabilities observed. Gul's E32-T2 parity preflight and the TASK-015-05 record are inputs to it, not that record. *(Amended 2026-12-17: ties to the verified Gul-native UI release and post-`EPIC-018`/`EPIC-012` Haeryong API/manifest digests rather than a Haeryong screen build digest.)* | TASK-015-01 | None |
+| R3-22 | Remote renderer delivery is gated today by `network.remote_enabled` and `network.external_base_url`, which are private-proxy settings that EPIC-015 removes. Name the setting that authorizes remote delivery afterwards, preserve the owner's exposure choice in migration, and observe a mapped remote render with renewal and an unmapped fallback on the migrated profile. *(Resolved 2026-12-16/17: `EPIC-017` removed per-version `renderer_mappings` and made remote Gul delivery independent of `network.remote_enabled`, authorized solely by registered remote `shell_origins` under Gul's single external gateway; `TASK-015-02` retires `EPIC-017`'s Tailscale switch while preserving `shell_origins`.)* | TASK-015-02 and TASK-015-04; TASK-014-03 adds no new dependency on those settings | None |
+| R2-05, R3-05 | TASK-015-03 hands the screen source to a receiving Gul revision, and no Gul Task owns receiving it. *(Resolved 2026-12-17: screen-source handover retired under Master's single-UI-owner decision; Gul owns its native UI independently and `TASK-015-03` retires Haeryong screens directly after Gul parity.)* | TASK-015-03 (closed by 2026-12-17 amendment) | Resolved |
 
 ### TASK-014-01 resolutions
 

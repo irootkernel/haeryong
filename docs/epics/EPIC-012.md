@@ -42,7 +42,8 @@ the [2026-11-28 owner amendment](../decisions.md#owner-amendment-2026-11-28-prov
 the [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-companion-stack-diagram-authoring-guidance-and-release-metadata),
 the [2026-11-29 cockpit amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement),
 the [2026-12-05 test-pyramid amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate),
-and, for the order after EPIC-016, the [2026-12-16 single-port Tailscale and UI redesign amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign).
+the [2026-12-16 single-port Tailscale amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
+and the [2026-12-17 Gul single-UI and narrowed EPIC-018 amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness) (under which `EPIC-012` delivers backend HTTP `/api/v1`, CLI, configuration, schema, and `operation-manifest.json` surfaces while Gul owns all native UI screens).
 
 Tasks 01 through 04 need no Dolgorae and no provider. They change Haeryong
 alone and are verified offline.
@@ -317,7 +318,7 @@ The implementing Tasks update the [AI adapter](../contracts/ai-adapter.md),
 [source access](../contracts/source-access.md),
 [jobs and events](../contracts/jobs-events.md),
 [architecture](../architecture.md), [data model](../data-model.md),
-[shared screens](../ui/screens.md) and [flows](../ui/flows.md), and the
+the cockpit operation manifest (`tests/contracts/operation-manifest.json` and [cockpit operation contract](../testing/cockpit-operation-contract.md) for Gul-native UI consumption without adding new Haeryong web or Companion UI screens), and the
 [operator guide](../user/operator-guide.md) and
 [known limitations](../operations/known-limitations.md), only for the
 capability actually delivered. This plan does not make those future fields,
