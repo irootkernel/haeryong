@@ -7,9 +7,10 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [EPIC-018 Gul backend and contract readiness](TODO-EPIC-018-gul-readiness.md): temporary execution integration map; sole consumer EPIC-018.
 - [EPIC-012 wiki manager](TODO-EPIC-012-wiki-manager.md): temporary execution integration map; sole consumer EPIC-012.
 - [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
+
+[EPIC-018 Canonical Outcomes](../epics/EPIC-018.md#canonical-outcomes) retain the promoted Gul-native UI and single-gateway backend readiness delivery, Gul Producer Contract Delivery Record pins, surface-neutral `use-haeryong` `v1.4.1`, recorded verification limits, and downstream handoff map to `EPIC-012` after Master overall acceptance and approved sole-consumer retirement.
 
 [EPIC-017 Canonical Outcomes](../epics/EPIC-017.md#canonical-outcomes) retain the promoted single-port opaque-sandbox runtime, configurable port/Tailscale lifecycle, diagnostics, accepted W1/N1 trade-offs, recorded verification limits, and downstream handoff map to `EPIC-018` after Master overall acceptance and approved sole-consumer retirement.
 
