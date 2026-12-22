@@ -40,11 +40,9 @@ var _ = It("TestOccupiedListenerProvidesExplicitRecoveryWithoutTakingOver", Labe
 	_, statErr := w.fs.Stat(path.Join(s.DataDir, "runtime", "endpoint.json"))
 	Expect(os.IsNotExist(statErr)).To(BeTrue(), "port collision must not publish runtime/endpoint.json")
 
-	// Verify CLI error-code classification & explicit recovery guidance formatting.
+	// Verify CLI error-code classification preserves exit code 4 / CONFLICT.
 	code, errCode, formatted := classifyCommandFailure(options{command: []string{"daemon", "run"}}, err)
 	Expect(code).To(Equal(4))
 	Expect(errCode).To(Equal("CONFLICT"))
-	Expect(formatted.Error()).To(ContainSubstring("explicit unused --port"))
-	Expect(formatted.Error()).To(ContainSubstring("same --profile/--data-dir"))
-	Expect(formatted.Error()).To(ContainSubstring("persisted network.listener"))
+	Expect(errors.Is(formatted, syscall.EADDRINUSE)).To(BeTrue())
 })

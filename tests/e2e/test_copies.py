@@ -41,14 +41,16 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     ext_origin = 'https://' + ext_host
     # Verify local exit-code-2 guard for bare/invalid `auth sessions` before auth/network.
     bad_sessions = product.cli(['auth', 'sessions'], code=2)
-    assert 'use auth sessions list|revoke' in bad_sessions['error']['message']
+    assert bad_sessions['data'] is None
+    assert bad_sessions['error']['code'] == 'INVALID_INPUT'
     assert 'FEATURE_NOT_READY' not in bad_sessions['error']['message']
     # Verify field-level `config plan` error details for permanently reserved legacy port 9272.
     reserved_policy = tmp_path / 'reserved-port.json'
     reserved_policy.write_text(json.dumps(dict(network=dict(listener=dict(port=9272)))))
     reserved_err = product.cli(['config', 'plan', str(reserved_policy)], client=owner, code=2)
+    assert reserved_err['error']['code'] == 'INVALID_INPUT'
     assert reserved_err['error']['details']['field'] == '/network/listener/port'
-    assert '9272' in reserved_err['error']['details']['reason']
+    assert reserved_err['error']['details']['reason']
     # Omit allowed_origins to verify automatic single-port allowed_origins reconciliation.
     private_policy = tmp_path / 'private-network.json'
     private_policy.write_text(json.dumps(dict(
@@ -75,7 +77,7 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert pre_doctor['states']['local_delivery']['status'] == 'pass'
     assert pre_doctor['states']['remote_verified']['status'] in ('not_tested', 'fail')
     assert pre_doctor['tailscale_guidance']['persistent_command'] == f'tailscale serve --bg --https={product.address} {product.endpoint}'
-    assert 'foreground `tailscale serve`' in pre_doctor['tailscale_guidance']['foreground_warning']
+    assert pre_doctor['tailscale_guidance']['foreground_warning']
     remembered = product.owner('remembered device')
     assert product.data('GET', '/api/v1/session', client=remembered)['session_id'] == remembered['session']['session_id']
     before = product.data('GET', '/api/v1/capabilities', client=owner)

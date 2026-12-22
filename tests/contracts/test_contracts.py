@@ -3,7 +3,6 @@ from copy import deepcopy
 from pathlib import Path
 import io
 import json
-import re
 import pytest
 
 pytestmark = pytest.mark.integration
@@ -596,18 +595,17 @@ class TestContracts:
         assert not self.model.summary(open_upload, detail=True)['checkpoint']['complete_input']
 
     def test_SUP_PACKAGE_raw_examples_and_metadata(self):
-        text = (Path(__file__).parents[2] / 'docs/examples/package-example.md').read_text()
-        payload = {}
-        for name, block in re.findall('## Payload file: `([^`]+)`\\n\\n```[^\\n]*\\n(.*?)```', text, re.S):
-            payload[name] = ('file', block.encode())
-        payload['exports'] = ('directory', None)
-        submitted_text = text.split('## Optional submitted metadata')[1].split('```json\n')[1].split('```')[0]
-        generated_text = text.split('## Generated service metadata')[1].split('```json\n')[1].split('```')[0]
-        declared_inventory = text.split('```jsonl\n')[1].split('```')[0].encode()
+        fixture = c.strict_json((Path(__file__).with_name('package-example-vector.json')).read_text(encoding='utf-8'))
+        payload = {name: ('file', content.encode('utf-8')) for name, content in fixture['payload_files'].items()}
+        for directory in fixture['empty_directories']:
+            payload[directory] = ('directory', None)
+        submitted_text = fixture['submitted_metadata_raw']
+        generated_text = fixture['generated_metadata_raw']
+        declared_inventory = fixture['inventory_jsonl'].encode('utf-8')
         assert c.inventory(payload) == declared_inventory
-        assert c.digest(declared_inventory) == 'df1a2aaa44139da7592c4a5c158addfec74b438351c5561ca8e64b4cfe6363da'
-        assert c.digest(submitted_text.encode()) == '1f2cf1cb072cbabb9f3f0a5722d031cefec0f42d27bf86bae6cf30d1f303f7ae'
-        assert c.digest(generated_text.encode()) == '7e8b471f187350c2781098e6038aa7d89bc70b3d7d441bd4bc63334b14a95f86'
+        assert c.digest(declared_inventory) == fixture['digests']['payload_sha256']
+        assert c.digest(submitted_text.encode('utf-8')) == fixture['digests']['supplied_metadata_sha256']
+        assert c.digest(generated_text.encode('utf-8')) == fixture['digests']['manifest_sha256']
         submitted, generated = (c.strict_json(submitted_text), c.strict_json(generated_text))
         c.metadata(submitted, payload)
         c.validate('generated_metadata', generated)

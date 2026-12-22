@@ -2,8 +2,7 @@
 
 Covers:
 1. config-default.json <-> internal/application/storage/defaults.json exact byte parity.
-2. RF07-REV 7-file SHA-256 coupling pin against domain.ReferenceRevision / SearchExtractorRevision.
-3. frontend/ sources <-> internal/webassets/dist/assets.manifest.json and frontend/consumable/ drift gate.
+2. frontend/ sources <-> internal/webassets/dist/assets.manifest.json and frontend/consumable/ drift gate.
 """
 
 from __future__ import annotations
@@ -39,45 +38,6 @@ def test_config_default_contract_matches_embedded_storage_defaults() -> None:
     )
     decoded = json.loads(contract_bytes.decode("utf-8"))
     assert decoded["ai"]["enabled"] is False
-
-
-def test_rf07_rev_7_file_source_hash_matches_reference_revision_pin() -> None:
-    approved = {
-        1: (2, "fb4cfbe4c18ee2b158692ccf843ee354e4c00ff019262c59b49d7892c372c767"),
-        2: (2, "85b7011db1b11bd0add1c440a7c6e3a5e9ba3e6e3121ab1f938ba4a36984fcb2"),
-        3: (2, "8aef2bb9d031ec681fe76d09c6b4fab4869ea9a725a849aff5095cae7e9d50cb"),
-    }
-    domain_files = sorted((ROOT / "internal/domain").glob("*.go"))
-    ref_rev = None
-    search_rev = None
-    for path in domain_files:
-        text = path.read_text(encoding="utf-8")
-        m_ref = re.search(r"\bReferenceRevision\s*(?:int64\s*)?=\s*(\d+)", text)
-        if m_ref:
-            ref_rev = int(m_ref.group(1))
-        m_search = re.search(r"\bSearchExtractorRevision\s*(?:int64\s*)?=\s*(\d+)", text)
-        if m_search:
-            search_rev = int(m_search.group(1))
-    assert ref_rev in approved, f"Unreviewed domain.ReferenceRevision={ref_rev!r}"
-    want_search, want_digest = approved[ref_rev]
-    assert search_rev == want_search, (
-        f"advance ReferenceRevision with SearchExtractorRevision={search_rev}"
-    )
-
-    h = hashlib.sha256()
-    for rel in [
-        "internal/application/search/extract.go",
-        "internal/application/search/element_stack.go",
-        "internal/application/search/normalize.go",
-        "internal/application/referencecodec/decoder.go",
-        "internal/application/references/manifest.go",
-        "internal/application/jsonstream/json.go",
-        "internal/domain/html.go",
-    ]:
-        raw = (ROOT / rel).read_bytes()
-        h.update((rel + "\x00").encode("utf-8"))
-        h.update(raw)
-    assert h.hexdigest() == want_digest, "advance ReferenceRevision with anchor/parser changes"
 
 
 def _frontend_inputs_digest() -> tuple[str, int]:

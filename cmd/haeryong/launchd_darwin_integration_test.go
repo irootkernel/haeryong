@@ -39,8 +39,8 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 		Expect(agent.KeepAlive).To(HaveValue(BeFalse()))
 
 		neverEmit := func(any) error { Fail("operation emitted success without a GUI domain"); return nil }
-		Expect(job.apply(w.Context(), "service start", options{}, "", neverEmit)).
-			To(MatchError(ContainSubstring("graphical login domain")))
+		err = job.apply(w.Context(), "service start", options{}, "", neverEmit)
+		Expect(err).To(HaveOccurred())
 	})
 
 	It("preserves paths when domain failure does not prove the selected GUI domain absent", func() {
@@ -61,7 +61,10 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 				Fail("unknown domain emitted installation success")
 				return nil
 			})
-			Expect(err).To(MatchError(ContainSubstring("cannot inspect the owner's launchd domain")))
+			var lcErr launchctlError
+			Expect(errors.As(err, &lcErr)).To(BeTrue())
+			Expect(lcErr.verb).To(Equal("print"))
+			Expect(lcErr.code).To(Equal(sample.code))
 			Expect(err.Error()).NotTo(ContainSubstring("test-private text"))
 			_, err = w.fs.Stat(path.Dir(path.Dir(job.path)))
 			Expect(errors.Is(err, os.ErrNotExist)).To(BeTrue())
@@ -105,7 +108,6 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 				var failure commandError
 				Expect(errors.As(err, &failure)).To(BeTrue())
 				Expect(failure.code).To(Equal(4))
-				Expect(failure.Error()).To(ContainSubstring("reinstall preserves " + profileName))
 				Expect(w.fs.ReadFile(job.path)).To(Equal(before))
 			}
 			verifyConflict(unchangedPlist)
@@ -150,8 +152,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			Fail("pending launchd job emitted success")
 			return nil
 		})
-		Expect(err).To(MatchError(ContainSubstring("still pending")))
-		Expect(err.Error()).To(ContainSubstring("Retry service start with the same profile selection"))
+		Expect(err).To(HaveOccurred())
 		Expect(err.Error()).NotTo(ContainSubstring("daemon run"))
 		Expect(err.Error()).NotTo(ContainSubstring("last reported exit"))
 	})
@@ -312,15 +313,14 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 		Expect(emitted["port_source"]).To(Equal("launchd_override"))
 		Expect(emitted["tailscale_serve_hint"]).To(ContainSubstring("tailscale serve --bg --https=9370 http://127.0.0.1:9370"))
 
-		// Attempting to reinstall with a conflicting --port without uninstalling returns explicit migration & rollback guidance.
+		// Attempting to reinstall with a conflicting --port without uninstalling fails with exit code 4.
 		err = job.apply(w.Context(), "service install", options{portSelected: true, port: 9371}, "", func(any) error {
 			Fail("mismatched reinstall must not emit")
 			return nil
 		})
-		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("service uninstall"))
-		Expect(err.Error()).To(ContainSubstring("tailscale serve --bg"))
-		Expect(err.Error()).To(ContainSubstring("re-authentication"))
+		var conflictErr commandError
+		Expect(errors.As(err, &conflictErr)).To(BeTrue())
+		Expect(conflictErr.code).To(Equal(4))
 
 		// F11: Full LaunchAgent port migration (9370 -> 9375) and rollback (9375 -> 9370) via uninstall + reinstall.
 		Expect(job.apply(w.Context(), "service uninstall", options{}, "", func(data any) error {

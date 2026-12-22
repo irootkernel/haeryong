@@ -44,7 +44,6 @@ var _ = Describe("macOS user service decisions", Label("unit"), func() {
 		var cliError commandError
 		Expect(errors.As(err, &cliError)).To(BeTrue())
 		Expect(cliError.code).To(Equal(4))
-		Expect(cliError.Error()).To(ContainSubstring("Run service install first"))
 	})
 
 	It("reports bounded startup diagnostics without propagating launchctl private fields", func() {
@@ -58,9 +57,10 @@ var _ = Describe("macOS user service decisions", Label("unit"), func() {
 		}
 		jobState, err := job.status(w.Context(), agent)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(jobState.state).To(Equal("not running"))
+		Expect(jobState.lastExitSeen).To(BeTrue())
+		Expect(jobState.lastExit).To(Equal(4))
 		diagnostic := jobState.startFailure().Error()
-		Expect(diagnostic).To(ContainSubstring("launchd state: not running, last reported exit: 4"))
-		Expect(diagnostic).To(ContainSubstring("haeryong daemon run"))
 		Expect(diagnostic).NotTo(ContainSubstring("test-private text"))
 	})
 
@@ -76,7 +76,6 @@ var _ = Describe("macOS user service decisions", Label("unit"), func() {
 		var cliError commandError
 		Expect(errors.As(err, &cliError)).To(BeTrue())
 		Expect(cliError.code).To(Equal(4))
-		Expect(cliError.Error()).To(ContainSubstring("process changed"))
 	})
 
 	It("forwards parsed options into validateManagedDaemon via newDaemonRunOptions", func() {

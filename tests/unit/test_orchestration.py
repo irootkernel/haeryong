@@ -2253,8 +2253,8 @@ def test_pytest_deploy_zero_enrolled_succeeds_cleanly(tmp_path):
     env.pop("PYTEST_ADDOPTS", None)
     for label, paths, marker in (
         ("deploy-e2e-ui", ["tests/e2e"], "e2e_ui and deploy"),
-        ("deploy-int", ["tests/contracts", "docs/testing/test_validate_docs.py"], "deploy"),
-        ("deploy-unit", ["tests/unit"], "deploy"),
+        ("deploy-int", ["tests/contracts"], "deploy"),
+        ("deploy-unit", ["tests/unit", "docs/testing/test_validate_docs.py"], "deploy"),
     ):
         work = tmp_path / label
         work.mkdir()
@@ -2331,7 +2331,7 @@ def test_resolve_browser_cli_fails_fast_when_missing(tmp_path, monkeypatch):
         r.resolve_browser_cli({"HAERYONG_BROWSER_CLI": str(tmp_path / "absent")})
 
 
-def test_e2e_markers_partition_all_tests_disjointly_and_validate_docs_in_int():
+def test_e2e_markers_partition_all_tests_disjointly_and_validate_docs_in_unit():
     repo_root = Path(__file__).resolve().parents[2]
     env = dict(os.environ) | {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
     env.pop("PYTEST_ADDOPTS", None)
@@ -2365,9 +2365,11 @@ def test_e2e_markers_partition_all_tests_disjointly_and_validate_docs_in_int():
     assert len(ui_fast) == 4
     assert len(sys_fast) == 29
 
-    # Confirm docs/testing/test_validate_docs.py remains enrolled in test-int (!deploy) until TASK-019-03.
-    int_docs = collect("not deploy", ["docs/testing/test_validate_docs.py"])
-    assert len(int_docs) == 13
+    # Confirm docs/testing/test_validate_docs.py is enrolled in test-unit (!deploy) and excluded from test-int.
+    unit_docs = collect("unit and not deploy", ["docs/testing/test_validate_docs.py"])
+    int_docs = collect("integration and not deploy", ["docs/testing/test_validate_docs.py"])
+    assert len(unit_docs) == 14
+    assert len(int_docs) == 0
 
 
 def test_main_rejects_ambient_e2e_bin_dir_and_fails_on_missing_binaries(tmp_path, monkeypatch):
@@ -2427,13 +2429,17 @@ def test_main_deploy_fails_when_reports_missing_and_runs_system_serially(tmp_pat
     monkeypatch.setattr(r, "go_suite", lambda layer, w, env, keep, **kw: None)
     monkeypatch.setattr(r, "build_e2e_binaries", lambda bin_dir, env: (bin_dir.mkdir(parents=True, exist_ok=True), (bin_dir / "haeryong").write_text(""), (bin_dir / "f12").write_text("")))
     seen_xdist = {}
+    seen_paths = {}
     def fake_pytest(layer, paths, w, env, keep, **kw):
         seen_xdist[layer] = kw.get("use_xdist")
+        seen_paths[layer] = list(paths)
     monkeypatch.setattr(r, "pytest_suite", fake_pytest)
     monkeypatch.setattr(sys, "argv", ["run_checks.py", "deploy"])
     with pytest.raises(r.CheckFailure, match="required workload reports missing or invalid"):
         r.main()
     assert seen_xdist.get("deploy-e2e-system") is False
+    assert seen_paths.get("deploy-unit") == ["tests/unit", "docs/testing/test_validate_docs.py"]
+    assert seen_paths.get("deploy-int") == ["tests/contracts"]
 
 
 def test_head_503_empty_body_retry_after_retries_to_200():

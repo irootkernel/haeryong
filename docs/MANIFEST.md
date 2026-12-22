@@ -192,7 +192,7 @@ This inventory covers 304 other files: all Markdown documents and Python documen
 | `tasks/EPIC-018/TASK-018-02.md` | 8632 | `c2d9a4a6df316819f47e2b015bf6faa2c98dd834a347811ddffbd6a85f4272ba` |
 | `tasks/EPIC-019/TASK-019-01.md` | 7962 | `6fdbadd2b4d8ad8e05a03992352c9b4374057ab8fa05cb071e0fd7a0c1caf42c` |
 | `tasks/EPIC-019/TASK-019-02.md` | 11870 | `d91c9a427d4fd415541c3080524ad99c29093182ea4c2c2a47f8df6839ad93ee` |
-| `tasks/EPIC-019/TASK-019-03.md` | 8637 | `a1f91938c0167ee3d5399151f67c0b2a0885c472f9d484a5f11a8cf37cf42903` |
+| `tasks/EPIC-019/TASK-019-03.md` | 13261 | `20e94dfefccd2ad97bfcf08782bb591d2b35a285be20aff5aaa596d34ef4cea7` |
 | `tasks/EPIC-019/TASK-019-04.md` | 9884 | `c18b46c67ed5f8a2ddfe021ddfa8f5a46475cd9d949e9f1bf538f76c504dae78` |
 | `tasks/EPIC-019/TASK-019-05.md` | 13816 | `51ec4afeca7e3a5751731cabda537bc61663eed7c862185601e2ac0667c5560e` |
 | `tasks/EPIC-019/TASK-019-06.md` | 6452 | `9f529a63979b0f70904da4a0da05e236825ee4751139e03959b6167bbc91c3c1` |
@@ -293,7 +293,7 @@ This inventory covers 304 other files: all Markdown documents and Python documen
 | `testing/storage-foundation.md` | 18134 | `96c41c5586426cadb79daaf116d4abd6f1751fb3d9110ff4b075ec7cd20f5c8e` |
 | `testing/test-pyramid-audit.md` | 1179948 | `bac9c9ef0ed67a3b4d3611f708dc8f27c8493b3ae96dfa701b0900ded50b08f3` |
 | `testing/test-strategy.md` | 16531 | `2b2f7ccb86ad82ca17c6c8637da38e24a173d4fde8c34cca4b42ea62d33567ec` |
-| `testing/test_validate_docs.py` | 10079 | `71545f4312114de9686203fc22a1ab726b68e0306224c0fff84ca6f0d91b81c5` |
+| `testing/test_validate_docs.py` | 15366 | `a2e19b45b801094fda1877d791ddb4e6d687095bb5f16c4c009deb08e26df035` |
 | `testing/text-region-search.md` | 29952 | `98a53fa54162bd334cba0c8c8c3d84f62fac355da89a9920a4753aa35032f4b3` |
 | `testing/traceability.md` | 52366 | `8b8d60153b977f4d914d5c103e5c71e068ccd3f38dd4619a7604c62c4c6b9908` |
 | `testing/two-project-knowledge.md` | 17946 | `109882de0998851065c2fe05dba3f39f66f3ff1b62cf496238c97f0ed605f153` |

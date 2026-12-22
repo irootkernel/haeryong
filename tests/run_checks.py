@@ -1292,7 +1292,7 @@ def main():
         unit_checks.run("go-deploy-unit", lambda: go_suite("unit", unit_work, unit_env, args.keep_going,
                                                            deploy=True, report_name="deploy-unit",
                                                            dryrun_report=dryrun_arg))
-        unit_checks.run("pytest-deploy-unit", lambda: pytest_suite("deploy-unit", ["tests/unit"], unit_work, unit_env,
+        unit_checks.run("pytest-deploy-unit", lambda: pytest_suite("deploy-unit", ["tests/unit", "docs/testing/test_validate_docs.py"], unit_work, unit_env,
                                                                    args.keep_going, marker_expr="deploy",
                                                                    allow_empty=True))
         if unit_checks.failures:
@@ -1311,7 +1311,7 @@ def main():
                                                          deploy=True, report_name="deploy-int",
                                                          dryrun_report=dryrun_arg))
         int_checks.run("pytest-deploy-int", lambda: pytest_suite(
-            "deploy-int", ["tests/contracts", "docs/testing/test_validate_docs.py"],
+            "deploy-int", ["tests/contracts"],
             int_work, int_env, args.keep_going, marker_expr="deploy", allow_empty=True,
         ))
         if int_checks.failures:
@@ -1357,25 +1357,25 @@ def main():
         checks.run(requested, lambda: prepare(work, env, args.keep_going))
     elif requested == "unit":
         checks.run("go-unit", lambda: go_suite("unit", work, env, args.keep_going, deploy=False))
-        checks.run("pytest-unit", lambda: pytest_suite("unit", ["tests/unit"], work, env, args.keep_going,
+        checks.run("pytest-unit", lambda: pytest_suite("unit", ["tests/unit", "docs/testing/test_validate_docs.py"], work, env, args.keep_going,
                                                        marker_expr="not deploy"))
     elif requested == "deploy-unit":
         checks.run("go-deploy-unit", lambda: go_suite("unit", work, env, args.keep_going,
                                                       deploy=True, report_name="deploy-unit"))
-        checks.run("pytest-deploy-unit", lambda: pytest_suite("deploy-unit", ["tests/unit"], work, env,
+        checks.run("pytest-deploy-unit", lambda: pytest_suite("deploy-unit", ["tests/unit", "docs/testing/test_validate_docs.py"], work, env,
                                                               args.keep_going, marker_expr="deploy",
                                                               allow_empty=True))
     elif requested in ("int", "integration"):
         checks.run("go-integration", lambda: go_suite("integration", work, env, args.keep_going, deploy=False))
         checks.run("pytest-integration", lambda: pytest_suite(
-            "integration", ["tests/contracts", "docs/testing/test_validate_docs.py"],
+            "integration", ["tests/contracts"],
             work, env, args.keep_going, marker_expr="not deploy",
         ))
     elif requested == "deploy-int":
         checks.run("go-deploy-int", lambda: go_suite("integration", work, env, args.keep_going,
                                                      deploy=True, report_name="deploy-int"))
         checks.run("pytest-deploy-int", lambda: pytest_suite(
-            "deploy-int", ["tests/contracts", "docs/testing/test_validate_docs.py"],
+            "deploy-int", ["tests/contracts"],
             work, env, args.keep_going, marker_expr="deploy", allow_empty=True,
         ))
     elif requested in ("e2e-system", "e2e-ui", "deploy-e2e-system", "deploy-e2e-ui"):

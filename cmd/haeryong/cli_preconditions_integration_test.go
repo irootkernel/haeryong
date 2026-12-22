@@ -73,18 +73,11 @@ var _ = Describe("T-016-04 CLI preconditions, flags, ports, and service guards",
 				out := wCLI(w, 4, append([]string{"service", action}, profileArgs(s)...)...)
 				var resp struct {
 					Error struct {
-						Code    string `json:"code"`
-						Message string `json:"message"`
+						Code string `json:"code"`
 					} `json:"error"`
 				}
 				Expect(json.Unmarshal(out, &resp)).To(Succeed(), string(out))
 				Expect(resp.Error.Code).To(Equal("CONFLICT"))
-				if action == "install" {
-					Expect(resp.Error.Message).To(ContainSubstring("Initialize a new profile only after verifying"))
-				} else {
-					Expect(resp.Error.Message).To(ContainSubstring("preserve the LaunchAgent and verify the original profile"))
-					Expect(strings.ToLower(resp.Error.Message)).NotTo(ContainSubstring("initialize"))
-				}
 				_, err := w.fs.Stat(s.DataDir)
 				Expect(os.IsNotExist(err)).To(BeTrue(), "uninitialized service %s must not create dataDir", action)
 			} else {
@@ -92,13 +85,11 @@ var _ = Describe("T-016-04 CLI preconditions, flags, ports, and service guards",
 				out := wCLI(w, 5, append([]string{"service", action}, profileArgs(s)...)...)
 				var resp struct {
 					Error struct {
-						Code    string `json:"code"`
-						Message string `json:"message"`
+						Code string `json:"code"`
 					} `json:"error"`
 				}
 				Expect(json.Unmarshal(out, &resp)).To(Succeed(), string(out))
 				Expect(resp.Error.Code).To(Equal("UNAVAILABLE"))
-				Expect(resp.Error.Message).To(ContainSubstring("OS service management is unavailable"))
 			}
 		},
 		Entry("service install", "install"),

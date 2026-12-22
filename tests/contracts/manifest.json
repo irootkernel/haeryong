@@ -101,13 +101,13 @@
     },
     {
       "path": "tests/contracts/test_cockpit_contract.py",
-      "bytes": 29451,
-      "sha256": "02b65f0d8ea0ce2f32eccf187521a1b6f42150e30748a6051f29ddb74ccefd0f"
+      "bytes": 28674,
+      "sha256": "814fd0d2ce42dd9517f94535f7dc44e1f47fd1ca3b02e6f1261ebf91cc1069b2"
     },
     {
       "path": "tests/contracts/test_contracts.py",
-      "bytes": 93151,
-      "sha256": "e0dda9d939daaac00b3d74a2ab245ad2c2c886330f96352c2f6563dc3c1e7290"
+      "bytes": 92981,
+      "sha256": "b268c04c63ece853c1b1a4f33ff198b4243c82440b5282e04cc7a4eb0e440591"
     },
     {
       "path": "tests/contracts/test_copy_contracts.py",

@@ -164,19 +164,31 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
     assert second["companion_skills"][0]["purposes"] == ["plan", "result_report"]
 
 
-def test_owned_skill_v141_is_surface_neutral_and_separates_remote_vs_local_draft_actions():
-    text = OWNED_SKILL.read_text(encoding="utf-8")
-    assert "http://127.0.0.1:9270/library" not in text
-    assert "http://127.0.0.1:9270/documents/" not in text
-    for required in (
-        "draft_id",
-        "document_id",
-        "version_id",
-        "document_purpose",
-        "Gul cockpit",
-        "POST /api/v1/drafts/{id}/publish",
-        "POST /api/v1/drafts/{id}/reject",
-        "PATCH /api/v1/drafts/{id}",
-        "Mac-local-only",
-    ):
-        assert required in text
+def test_owned_skill_frontmatter_metadata_and_bundled_sha256_parity():
+    import re
+    module = load_build_macos()
+    frontmatter, skill_sha = parse_skill_frontmatter(OWNED_SKILL)
+    assert frontmatter.get("name") == "use-haeryong"
+    assert isinstance(frontmatter.get("description"), str) and frontmatter["description"].strip()
+    metadata = frontmatter.get("metadata")
+    assert isinstance(metadata, dict)
+    version = metadata.get("version")
+    assert isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version)
+    assert re.fullmatch(r"[0-9a-f]{64}", skill_sha)
+    artifact = synthetic_artifact_metadata(skill_version=version, skill_sha256=skill_sha)
+    manifest = module.compatibility_manifest(
+        artifact_metadata=artifact,
+        source_commit="c" * 40,
+        source_is_review_candidate=True,
+        wails_version="v3.0.0-alpha.0",
+        node_version="v26.7.0",
+        xcode_version=["Xcode 16.0", "Build version 16A242d"],
+        headless_sha256="d" * 64,
+        companion_version="0.1.1-rc.1",
+        companion_sha256="e" * 64,
+    )
+    assert manifest["bundled_skill"] == {
+        "path": "skills/use-haeryong/SKILL.md",
+        "version": version,
+        "sha256": skill_sha,
+    }

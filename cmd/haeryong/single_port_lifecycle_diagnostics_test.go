@@ -60,9 +60,18 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		for _, args := range cases {
 			code, stdout, stderr := runCLIWithStderr(w, args...)
 			Expect(code).To(Equal(2), "args=%v stdout=%s stderr=%s", args, string(stdout), string(stderr))
-			combined := string(stdout) + "\n" + string(stderr)
-			Expect(combined).To(ContainSubstring("use auth sessions list|revoke"), "args=%v", args)
-			Expect(combined).NotTo(ContainSubstring("FEATURE_NOT_READY"), "args=%v", args)
+			if len(args) > 0 && args[len(args)-1] == "--json" {
+				var errEnv struct {
+					Data  any `json:"data"`
+					Error struct {
+						Code string `json:"code"`
+					} `json:"error"`
+				}
+				Expect(json.Unmarshal(stdout, &errEnv)).To(Succeed(), "args=%v stdout=%s", args, string(stdout))
+				Expect(errEnv.Data).To(BeNil(), "args=%v", args)
+				Expect(errEnv.Error.Code).To(Equal("INVALID_INPUT"), "args=%v", args)
+			}
+			Expect(string(stdout)+"\n"+string(stderr)).NotTo(ContainSubstring("FEATURE_NOT_READY"), "args=%v", args)
 		}
 		Expect(httpHits.Load()).To(BeZero())
 	})
@@ -175,12 +184,12 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			name       string
 			payload    string
 			wantField  string
-			wantSubstr string
+			wantReason string
 		}{
-			{"companion_9271", `{"network":{"listener":{"port":9271}}}`, "/network/listener/port", "9271"},
-			{"legacy_9272", `{"network":{"listener":{"port":9272}}}`, "/network/listener/port", "9272"},
-			{"ledger_9388", `{"network":{"listener":{"port":9388}}}`, "/network/listener/port", "origin-state/ledger.json"},
-			{"port_mismatch", `{"network":{"listener":{"port":9370},"remote_enabled":true,"external_base_url":"https://node.private.ts.net:9443"}}`, "/network/external_base_url", "9443"},
+			{"companion_9271", `{"network":{"listener":{"port":9271}}}`, "/network/listener/port", "port 9271 is permanently reserved for the frozen local Companion origin (http://127.0.0.1:9271); choose an alternate non-privileged port"},
+			{"legacy_9272", `{"network":{"listener":{"port":9272}}}`, "/network/listener/port", "port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate non-privileged port"},
+			{"ledger_9388", `{"network":{"listener":{"port":9388}}}`, "/network/listener/port", "port 9388 is permanently reserved in origin-state/ledger.json as a historical renderer origin; recover or inspect origin-state/ledger.json or choose an unreserved alternate non-privileged port"},
+			{"port_mismatch", `{"network":{"listener":{"port":9370},"remote_enabled":true,"external_base_url":"https://node.private.ts.net:9443"}}`, "/network/external_base_url", "single-port Tailscale external_base_url port (9443) must match network.listener.port (9370)"},
 			{"shorthand_ipv4", `{"network":{"listener":{"port":9370},"remote_enabled":true,"external_base_url":"https://100.64.1:9370"}}`, "/network/external_base_url", ""},
 		}
 		for _, tc := range badCases {
@@ -191,17 +200,18 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			var errEnv struct {
 				Error struct {
 					Code    string         `json:"code"`
-					Message string         `json:"message"`
 					Details map[string]any `json:"details"`
 				} `json:"error"`
 			}
 			Expect(json.Unmarshal(stdout, &errEnv)).To(Succeed())
+			Expect(errEnv.Error.Code).To(Equal("INVALID_INPUT"), "case=%s", tc.name)
 			Expect(errEnv.Error.Details["field"]).To(Equal(tc.wantField), "case=%s", tc.name)
-			Expect(errEnv.Error.Details["reason"]).NotTo(BeEmpty(), "case=%s", tc.name)
-			Expect(string(stderr)).To(ContainSubstring(tc.wantField), "lossy stderr drop for case=%s", tc.name)
-			if tc.wantSubstr != "" {
-				Expect(errEnv.Error.Message).To(ContainSubstring(tc.wantSubstr), "case=%s", tc.name)
+			if tc.wantReason != "" {
+				Expect(errEnv.Error.Details["reason"]).To(Equal(tc.wantReason), "case=%s", tc.name)
+			} else {
+				Expect(errEnv.Error.Details["reason"]).NotTo(BeEmpty(), "case=%s", tc.name)
 			}
+			Expect(string(stderr)).To(ContainSubstring(tc.wantField), "lossy stderr drop for case=%s", tc.name)
 		}
 
 		// 4. HTTP schema validation error (unknown top-level key) preserves exact field + reason.
@@ -233,15 +243,22 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			Token:     f.token,
 		})
 		Expect(err).To(HaveOccurred())
-		Expect(err.Error()).To(ContainSubstring("re-authenticate on the new origin"))
 	})
 
 	It("T-017-03-01 rejects reserved CLI --port 9271/9272/9273 locally with exit code 2", Label("unit"), func() {
 		w := newMemWorld()
 		for _, reserved := range []string{"9271", "9272", "9273"} {
-			code, _, stderr := runCLIWithStderr(w, "daemon", "run", "--port", reserved)
+			code, stdout, stderr := runCLIWithStderr(w, "--json", "daemon", "run", "--port", reserved)
 			Expect(code).To(Equal(2), "port=%s stderr=%s", reserved, string(stderr))
-			Expect(string(stderr)).To(ContainSubstring("permanently reserved"))
+			var errEnv struct {
+				Data  any `json:"data"`
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			Expect(json.Unmarshal(stdout, &errEnv)).To(Succeed(), "port=%s stdout=%s", reserved, string(stdout))
+			Expect(errEnv.Data).To(BeNil(), "port=%s", reserved)
+			Expect(errEnv.Error.Code).To(Equal("INVALID_INPUT"), "port=%s", reserved)
 		}
 	})
 
@@ -346,12 +363,13 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			Expect(hasAnomaly(offStale, "off_stale_serve")).To(BeTrue(), "staleProxy=%s", staleProxy)
 		}
 
-		// Case 3: Tailscale ON + missing Serve -> on_missing_serve fail + persistent --bg vs foreground guidance.
+		// Case 3: Tailscale ON + missing Serve -> on_missing_serve anomaly + persistent --bg command.
 		onMissing := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", false, []byte(`{"Web":{}}`), nil)
 		Expect(onMissing.States.RemoteVerified.Status).To(Equal("fail"))
+		Expect(onMissing.States.RemoteVerified.Reason).To(Equal("serve_https_listener_disabled"))
 		Expect(hasAnomaly(onMissing, "on_missing_serve")).To(BeTrue())
 		Expect(onMissing.TailscaleGuidance.PersistentCommand).To(Equal("tailscale serve --bg --https=9270 http://127.0.0.1:9270"))
-		Expect(onMissing.TailscaleGuidance.ForegroundWarning).To(ContainSubstring("foreground `tailscale serve`"))
+		Expect(onMissing.TailscaleGuidance.ForegroundWarning).NotTo(BeEmpty())
 
 		// Case 4: Tailscale ON + wrong upstream target (wrong port, IPv6 ::1, extra path/query, empty trailing ?/#, sensitive userinfo/query) -> wrong_upstream_target fail without echoing raw unvalidated upstream.
 		for _, badProxy := range []string{

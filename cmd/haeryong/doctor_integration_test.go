@@ -104,11 +104,11 @@ var _ = It("TestActualCLIPrivateIngressDoctorUsesCapturedOriginAndHonestSnapshot
 	var failure struct {
 		Data  any `json:"data"`
 		Error struct {
-			Message string `json:"message"`
+			Code string `json:"code"`
 		} `json:"error"`
 	}
 	Expect(json.Unmarshal(out, &failure)).To(Succeed())
 	Expect(failure.Data).To(BeNil())
-	Expect(failure.Error.Message).To(ContainSubstring("retry doctor"))
+	Expect(failure.Error.Code).To(Equal("CONFLICT"))
 	Expect(trapRequests.Load()).To(BeZero())
 })

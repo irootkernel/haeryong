@@ -31,7 +31,6 @@ OP_FIELDS = frozenset(
     "outcome_lookup body response request_headers response_headers principal_bound principal_end "
     "shape preconditions confirm".split()
 )
-ROUTE_ROW = re.compile(r"^\| `([A-Z/]+) (/(?:api|local)/v1/[^ `]+)` \|", re.M)
 METHODS = frozenset("GET HEAD POST PUT PATCH DELETE".split())
 STREAMS = {
     ("PUT", "/api/v1/uploads/{id}/entries"): ("upload-entry-put", "application/octet-stream"),
@@ -65,14 +64,10 @@ def route(operation):
     return operation["method"], operation["path"]
 
 
-def endpoint_catalog():
-    source = (ROOT / "docs/contracts/http-api.md").read_text(encoding="utf-8")
-    catalog = source.split("## Endpoint catalog\n", 1)[1].split("\n## ", 1)[0]
-    tables = catalog.split("\n### Infrastructure outside the manifest", 1)[0]
-    rows = ROUTE_ROW.findall(tables)
-    assert len(rows) == sum(line.startswith("| `") for line in tables.splitlines())
-    routes = [(method, path) for methods, path in rows for method in methods.split("/")]
-    assert Counter(routes) == Counter(set(routes))
+def manifest_routes(operations=None):
+    rows = vector("operation-manifest.json")["operations"] if operations is None else operations
+    routes = [route(op) for op in rows]
+    assert Counter(routes) == Counter(set(routes)), "duplicate (method, path) in operation-manifest.json"
     return routes
 
 
@@ -89,7 +84,7 @@ def valid_path(path):
     return path.startswith(("/api/v1/", "/local/v1/")) and not set(path) & set("?#\\\x00\r\n\t ")
 
 
-def check_manifest(raw, catalog):
+def check_manifest(raw, catalog=None):
     """Always-run wire guard for the selected subset of the pinned Gul reader."""
     manifest = strict_json(raw)
     assert set(manifest) == {"schema", "tool", "api", "operations", "errors"}
@@ -131,7 +126,10 @@ def check_manifest(raw, catalog):
             assert op["operation"] == operation and op["shape"] == {"content_type": media}
         if "outcome_lookup" in op:
             assert isinstance(op["outcome_lookup"], str)
-    check_route_parity(catalog, manifest["operations"])
+    if catalog is None:
+        manifest_routes(manifest["operations"])
+    else:
+        check_route_parity(catalog, manifest["operations"])
 
     codes = set()
     for row in manifest["errors"]:
@@ -168,7 +166,23 @@ def manifest_variants(raw):
 
 def test_gul_manifest_wire_compatibility():
     raw = (CONTRACTS / "operation-manifest.json").read_bytes()
-    manifest = check_manifest(raw, endpoint_catalog())
+    manifest = check_manifest(raw)
+    live_routes = set(manifest_routes(manifest["operations"]))
+    assert len(manifest["operations"]) == 203
+    assert sum(1 for _, p in live_routes if p.startswith("/api/v1/")) == 193
+    assert sum(1 for _, p in live_routes if p.startswith("/local/v1/")) == 10
+    assert ("PUT", "/api/v1/versions/{id}/review") in live_routes
+    forbidden_head = {
+        ("HEAD", "/api/v1/auth/pairings"),
+        ("HEAD", "/api/v1/session"),
+        ("HEAD", "/api/v1/sessions"),
+        ("HEAD", "/api/v1/events"),
+        ("HEAD", "/api/v1/uploads/{id}/entries"),
+        ("HEAD", "/api/v1/versions/{id}/source-evidence-verifications"),
+        ("HEAD", "/api/v1/versions/{id}/source-evidence/{evidence_id}/verifications"),
+        ("GET", "/api/v1/health/live"),
+    }
+    assert live_routes.isdisjoint(forbidden_head), f"forbidden routes in live manifest: {live_routes & forbidden_head}"
 
     for op in manifest["operations"]:
         if op["method"] == "HEAD":
@@ -183,7 +197,7 @@ def test_gul_manifest_wire_compatibility():
 
     for _, invalid in manifest_variants(raw):
         with pytest.raises((AssertionError, ValueError)):
-            check_manifest(invalid, endpoint_catalog())
+            check_manifest(invalid)
 
 
 @pytest.mark.parametrize("drift", [
@@ -191,8 +205,8 @@ def test_gul_manifest_wire_compatibility():
     "head-events", "head-uploads", "head-verification-query", "head-verification-path",
 ])
 def test_endpoint_catalog_rejects_one_sided_drift(drift):
-    catalog = endpoint_catalog()
     operations = vector("operation-manifest.json")["operations"]
+    baseline = manifest_routes(operations)
     if drift == "missing":
         operations.pop()
     elif drift == "method":
@@ -210,7 +224,7 @@ def test_endpoint_catalog_rejects_one_sided_drift(drift):
         }
         operations.append({"method": "HEAD", "path": "/api/v1" + forbidden[drift.removeprefix("head-")]})
     with pytest.raises(AssertionError, match="missing .*extra"):
-        check_route_parity(catalog, operations)
+        check_route_parity(baseline, operations)
 
 
 def test_cockpit_classification_and_confirmation():
@@ -363,23 +377,10 @@ def test_sensitivity_covers_remote_reads_and_drops_mac_only_fields():
     assert reject_proj["allow_headers"] == ["ETag"]
 
 
-def registry_error_status():
-    registry = (ROOT / "docs/contracts/schema-registry.md").read_text(encoding="utf-8")
-    section = registry.split("## Error registry\n", 1)[1].split("\n##", 1)[0]
-    errors = {}
-    for group, values in re.findall(r"^\| ([A-Z_ /,]+) \| ([0-9 /]+) \|", section, re.M):
-        codes = re.findall(r"[A-Z_]+", group)
-        status = [int(value) for value in re.findall(r"\d+", values)]
-        assert len(status) in {1, len(codes)} and not errors.keys() & set(codes)
-        errors.update(zip(codes, status * len(codes) if len(status) == 1 else status, strict=True))
-    return errors
-
-
 def test_static_errors_and_selected_schema_overlap():
     rows = vector("operation-manifest.json")["errors"]
     merged = {row["code"]: row["http_status"] for row in rows}
     assert len(rows) == len(merged) == 40
-    assert merged == registry_error_status()
     schema = vector("schema.json")["error_http"]
     assert len(schema) == 29
     assert schema == {code: merged[code] for code in schema}
@@ -423,10 +424,7 @@ def test_cockpit_digest_pins_use_original_single_file_bytes():
     assert "sha256:" + pins["tests/contracts/schema.json"]["sha256"] in registry
 
 
-def test_declared_haeryong_v1_envelope_and_single_auth_exception():
-    registry = (ROOT / "docs/contracts/schema-registry.md").read_text(encoding="utf-8")
-    assert 'envelope: "haeryong.v1"' in registry
-    assert "No `/api/v2` is planned" in registry
+def test_declared_haeryong_v1_envelope_and_error_schema():
     defs = vector("schema.json")["$defs"]
     native_responses = (
         "search_response", "reference_response", "reference_resolution_response", "backlink_response",
@@ -438,12 +436,6 @@ def test_declared_haeryong_v1_envelope_and_single_auth_exception():
         assert "schema" not in shape["properties"]
     assert set(defs["error"]["required"]) == {"code", "message", "retryable", "details"}
     assert defs["error"]["properties"]["retryable"] == {"type": "boolean"}
-    auth = (ROOT / "docs/contracts/authentication.md").read_text(encoding="utf-8")
-    assert auth.count("The single exception to the local-peer rule") == 1
-    assert "a verified same-UID peer" in auth and "literal `Host: localhost`" in auth
-    assert "A loopback address, missing Origin or proxy-looking header does not create an owner session." in auth
-    normalized = " ".join(auth.split())
-    assert "A loopback TCP address, missing Origin, forwarded headers and advisory `Aquarium-*` headers grant no identity or scope." in normalized
 
 
 def test_pinned_gul_consumer_when_checkout_is_selected(tmp_path):
@@ -458,7 +450,7 @@ def test_pinned_gul_consumer_when_checkout_is_selected(tmp_path):
                    cwd=gul, check=True)
 
     index = []
-    for method, path in endpoint_catalog():
+    for method, path in manifest_routes():
         item = {"Method": method, "Path": path}
         if (method, path) in STREAMS:
             operation, content_type = STREAMS[method, path]

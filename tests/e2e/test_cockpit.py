@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 from tests.contracts.test_cockpit_contract import (
-    CONTRACTS, GUL_REVISION, STREAMS, endpoint_catalog,
+    CONTRACTS, GUL_REVISION, STREAMS, manifest_routes,
 )
 from .harness import Product, ensure_shared_artifact, operation, port, port_range
 from .test_ai_off_viewer import AI_CAPABILITY_KEYS
@@ -513,7 +513,7 @@ def test_pinned_gul_reads_live_discovery(tmp_path, request):
         assert status == 200
         (tmp_path / (name + ".json")).write_bytes(raw)
     index = []
-    for method, path in endpoint_catalog():
+    for method, path in manifest_routes():
         item = {"Method": method, "Path": path}
         if (method, path) in STREAMS:
             operation_id, media = STREAMS[method, path]
