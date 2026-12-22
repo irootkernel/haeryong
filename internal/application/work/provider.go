@@ -70,6 +70,9 @@ type ProviderCoordinator struct {
 	Prepare           func(context.Context, domain.ProviderAttempt) error
 	Apply             func(app.WriteTx, domain.ProviderAttempt) error
 	MaintenanceSource func(context.Context, string) error
+	Clock             Clock
+	PollInterval      time.Duration
+	CancelGrace       time.Duration
 	mu                sync.Mutex
 	active            map[string]*providerPhase
 	order             []string
@@ -436,16 +439,25 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 		defer func() { cancel(); close(watchDone); <-watchStopped }()
 		go func() {
 			defer close(watchStopped)
+			clk := clockOrDefault(p.Clock)
+			pollInterval := p.PollInterval
+			if pollInterval <= 0 {
+				pollInterval = 50 * time.Millisecond
+			}
+			cancelGrace := p.CancelGrace
+			if cancelGrace <= 0 {
+				cancelGrace = 5 * time.Second
+			}
 			registrationDeadline := time.Time{}
-			ticker := time.NewTicker(50 * time.Millisecond)
-			defer ticker.Stop()
+			tickCh, stopTick := clk.NewTicker(pollInterval)
+			defer stopTick()
 			for {
 				select {
 				case <-watchDone:
 					return
 				case <-callCtx.Done():
 					return
-				case <-ticker.C:
+				case <-tickCh:
 					current, err := p.Store.Job(callCtx, id)
 					if err == nil && (current.CancelRequested || current.AttemptGeneration != a.Generation) {
 						if !dispatched.Load() {
@@ -453,9 +465,9 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 							return
 						}
 						if registrationDeadline.IsZero() {
-							registrationDeadline = time.Now().Add(5 * time.Second)
+							registrationDeadline = clk.Now().Add(cancelGrace)
 						}
-						if !time.Now().Before(registrationDeadline) {
+						if !clk.Now().Before(registrationDeadline) {
 							cancel()
 							return
 						}

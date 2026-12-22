@@ -145,18 +145,33 @@ func (f Files) Open(ctx context.Context, root, path string) (io.ReadCloser, erro
 // ManagedFiles wires the actual service profile and the supported Codex host
 // auth file explicitly. No global configuration or credential content is read.
 func ManagedFiles(profileDir string, extraOwnedPaths ...string) Files {
+	return ManagedFilesWith(profileDir, nil, nil, nil, extraOwnedPaths...)
+}
+
+// ManagedFilesWith builds ManagedFiles using optional envLookup, userHomeDir,
+// and userConfigDir functions, falling back to OS defaults when nil.
+func ManagedFilesWith(profileDir string, envLookup func(string) (string, bool), userHomeDir func() (string, error), userConfigDir func() (string, error), extraOwnedPaths ...string) Files {
+	if envLookup == nil {
+		envLookup = os.LookupEnv
+	}
+	if userHomeDir == nil {
+		userHomeDir = os.UserHomeDir
+	}
+	if userConfigDir == nil {
+		userConfigDir = os.UserConfigDir
+	}
 	excluded := []string{profileDir, filepath.Join(profileDir, "profile.json")}
 	excluded = append(excluded, extraOwnedPaths...)
-	home := os.Getenv("CODEX_HOME")
+	home, _ := envLookup("CODEX_HOME")
 	if home == "" {
-		if ownerHome, e := os.UserHomeDir(); e == nil {
+		if ownerHome, e := userHomeDir(); e == nil {
 			home = filepath.Join(ownerHome, ".codex")
 		}
 	}
 	if home != "" {
 		excluded = append(excluded, filepath.Join(home, "auth.json"))
 	}
-	if config, e := os.UserConfigDir(); e == nil {
+	if config, e := userConfigDir(); e == nil {
 		excluded = append(excluded, filepath.Join(config, "haeryong", "clients"))
 	}
 	return Files{ExcludedPaths: excluded}

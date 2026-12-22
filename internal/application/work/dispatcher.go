@@ -19,15 +19,42 @@ type Maintenance interface {
 	Processor
 	Sweep(context.Context) (bool, error)
 }
+
+// Clock supplies wall-clock readings, tickers, and timers for work loops.
+// A nil Clock defaults to real time.
+type Clock interface {
+	Now() time.Time
+	NewTicker(d time.Duration) (<-chan time.Time, func())
+	After(d time.Duration) <-chan time.Time
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time { return time.Now() }
+func (realClock) NewTicker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+
+func clockOrDefault(c Clock) Clock {
+	if c != nil {
+		return c
+	}
+	return realClock{}
+}
+
 type Dispatcher struct {
-	Store     app.Store
-	Imports   Processor
-	Derived   Maintenance
-	Purge     *Purger
-	Retention Processor
-	Copies    Processor
-	Provider  Processor
-	Scans     Processor
+	Store        app.Store
+	Imports      Processor
+	Derived      Maintenance
+	Purge        *Purger
+	Retention    Processor
+	Copies       Processor
+	Provider     Processor
+	Scans        Processor
+	Clock        Clock
+	PollInterval time.Duration
 }
 
 func (d Dispatcher) Run(ctx context.Context) (result error) {
@@ -71,8 +98,12 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 	if retentionPhases != nil {
 		defer func() { result = errors.Join(result, retentionPhases.StopRetention()) }()
 	}
-	ticker := time.NewTicker(50 * time.Millisecond)
-	defer ticker.Stop()
+	pollInterval := d.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = 50 * time.Millisecond
+	}
+	tickCh, stopTick := clockOrDefault(d.Clock).NewTicker(pollInterval)
+	defer stopTick()
 	swept := false
 	for {
 		if ctx.Err() != nil {
@@ -197,7 +228,7 @@ func (d Dispatcher) Run(ctx context.Context) (result error) {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-tickCh:
 		}
 	}
 }

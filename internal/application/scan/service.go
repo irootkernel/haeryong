@@ -26,6 +26,7 @@ type Service struct {
 	Bytes             search.ObjectReader
 	Wake              func()
 	Now               func() time.Time
+	Git               GitVerifier
 	OnSourceProbe     func(projectID, versionID, sourceID, op string)
 	OnSchedulePhase2  func(ctx context.Context, scheduleKey, occurrenceID string)
 	schedMu           sync.Mutex
@@ -199,7 +200,7 @@ func (s *Service) StartScan(ctx context.Context, token, key string, rawBody []by
 			if entry.PreparedSource == nil {
 				continue
 			}
-			dec, newTS, err := resolvePreparedVersionSources(ctx, *entry.PreparedSource, nowStr)
+			dec, newTS, err := s.resolveVersionSources(ctx, *entry.PreparedSource, nowStr)
 			if err != nil {
 				return domain.Response{}, err
 			}

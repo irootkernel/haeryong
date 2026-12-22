@@ -1,0 +1,442 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+
+	"haeryong.local/haeryong/internal/adapters/ai/codex"
+	"haeryong.local/haeryong/internal/adapters/cockpit"
+	"haeryong.local/haeryong/internal/adapters/configpath"
+	"haeryong.local/haeryong/internal/adapters/content/staging"
+	"haeryong.local/haeryong/internal/adapters/foundation"
+	"haeryong.local/haeryong/internal/adapters/gitreader"
+	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
+	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
+	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
+	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
+	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
+	"haeryong.local/haeryong/internal/adapters/localcontrol"
+	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
+	appauth "haeryong.local/haeryong/internal/application/auth"
+	appconfig "haeryong.local/haeryong/internal/application/configuration"
+	generation "haeryong.local/haeryong/internal/application/generation"
+	importer "haeryong.local/haeryong/internal/application/import"
+	"haeryong.local/haeryong/internal/application/origins"
+	"haeryong.local/haeryong/internal/application/query"
+	"haeryong.local/haeryong/internal/application/questions"
+	"haeryong.local/haeryong/internal/application/recovery"
+	"haeryong.local/haeryong/internal/application/render"
+	"haeryong.local/haeryong/internal/application/retention"
+	"haeryong.local/haeryong/internal/application/scan"
+	"haeryong.local/haeryong/internal/application/service"
+	appsource "haeryong.local/haeryong/internal/application/source"
+	appstorage "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/work"
+	"haeryong.local/haeryong/internal/domain"
+	"haeryong.local/haeryong/skills"
+)
+
+type daemonRunOptions struct {
+	selection        service.Selection
+	port             int
+	portSelected     bool
+	managedProfileID string
+	selectedBinary   string
+	validateManaged  func(context.Context, service.Profile) error
+}
+
+// daemonDeps holds optional concrete composition-root hooks for runDaemon.
+// Every nil/zero field resolves to the exact production implementation.
+type daemonDeps struct {
+	// NewStore constructs the concrete *foundation.Store per restart iteration.
+	NewStore func() *foundation.Store
+	// OnStoreOpened receives the concrete *foundation.Store and auth service
+	// created for each restart iteration before runner.Run begins.
+	OnStoreOpened func(*foundation.Store, *appauth.Service)
+	// Clock supplies wall/monotonic time for storage, retention, and purger.
+	Clock domain.Clock
+	// SignalCh cancels the daemon loop cleanly when signaled or closed.
+	SignalCh <-chan os.Signal
+	// ListenerFactory overrides net.Listen for the local control listener.
+	ListenerFactory func(network, address string) (net.Listener, error)
+	// CockpitListenerFactory overrides cockpit.Listen for the cockpit socket.
+	CockpitListenerFactory func(ctx context.Context, profile string) (*cockpit.Listener, error)
+	// ProviderDriver and ProviderStatus optionally replace the host Codex driver.
+	ProviderDriver work.ProviderDriver
+	ProviderStatus func(context.Context) domain.ProviderStatus
+	// WrapScanWorker optionally wraps the scan.Worker passed to work.Dispatcher.
+	WrapScanWorker func(*scan.Worker) work.Processor
+	// ExtraOwnedPaths appends host-owned exclusions to ManagedFiles.
+	ExtraOwnedPaths []string
+	// EnvLookup, UserHomeDir, UserConfigDir, TempRoot isolate host path lookups.
+	EnvLookup     func(string) (string, bool)
+	UserHomeDir   func() (string, error)
+	UserConfigDir func() (string, error)
+	TempRoot      func() string
+	// OriginRecords optionally overrides origin-state/ledger.json reads.
+	OriginRecords func() ([]origins.Record, error)
+	// ForceListenerOverride forces configurationCore.ListenerOverride = true.
+	ForceListenerOverride bool
+	// OnRestart overrides the default in-process restart trigger when a caller
+	// (such as an external controlled launcher harness) owns stop/restart.
+	OnRestart func()
+}
+
+// runDaemon executes the full daemon restart loop without mutating process-global
+// environment variables. Callers such as execute()'s "daemon run" branch clear
+// ambient context before calling runDaemon.
+func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit func(any) error) error {
+	if deps.EnvLookup != nil || deps.UserHomeDir != nil || deps.UserConfigDir != nil || deps.TempRoot != nil || deps.OriginRecords != nil {
+		merged := cmdEnv{}
+		if existing := envFrom(ctx); existing != nil {
+			merged = *existing
+		}
+		if deps.EnvLookup != nil {
+			merged.EnvLookup = deps.EnvLookup
+		}
+		if deps.UserHomeDir != nil {
+			merged.UserHomeDir = deps.UserHomeDir
+		}
+		if deps.UserConfigDir != nil {
+			merged.UserConfigDir = deps.UserConfigDir
+		}
+		if deps.TempRoot != nil {
+			merged.TempRoot = deps.TempRoot
+		}
+		if deps.OriginRecords != nil {
+			merged.OriginRecords = deps.OriginRecords
+		}
+		ctx = withCmdEnv(ctx, &merged)
+	}
+	daemonCtx, cancelDaemon := context.WithCancel(ctx)
+	defer cancelDaemon()
+	if deps.SignalCh != nil {
+		go func() {
+			select {
+			case <-deps.SignalCh:
+				cancelDaemon()
+			case <-daemonCtx.Done():
+			}
+		}()
+	}
+	var historicalDiagnostic error
+	var endedRenderPrincipals render.PrincipalEnds
+	envLookup := deps.EnvLookup
+	userHomeDir := deps.UserHomeDir
+	userConfigDir := deps.UserConfigDir
+	for {
+		var outputErr error
+		var store *foundation.Store
+		if deps.NewStore != nil {
+			store = deps.NewStore()
+		} else {
+			store = foundation.New(nil)
+		}
+		clock := deps.Clock
+		if clock == nil {
+			clock = retention.NewRealClock()
+		}
+		store.SetClock(clock)
+		core := appauth.New(store)
+		if deps.OnStoreOpened != nil {
+			deps.OnStoreOpened(store, core)
+		}
+		imports := importer.New(store, core, store, staging.New())
+		configurationCore := appconfig.New(store, core, configpath.Resolver{})
+		configurationCore.Backup = store.BackupStatus
+		retentionCore := retention.New(store, core, store, store, clock)
+		configurationCore.RetentionStatus = retentionCore.Status
+		configurationCore.RetentionEligibility = retentionCore.Eligibility
+		configurationCore.RetentionAudit = retentionCore.Audit
+		configurationCore.RetentionReconcileClock = func(ctx context.Context, token, key string, rev int64, confirmed bool) (domain.Response, error) {
+			return retentionCore.ReconcileClock(ctx, token, key, retention.ReconcileClockRequest{ExpectedConfigRevision: rev, Confirmed: confirmed})
+		}
+		queries := query.New(store, core, store)
+		copyCore := recovery.New(store, core, store)
+		sourceCore := appsource.New(store, core, store, gitreader.New())
+		selection := opt.selection
+		if selection.EnvLookup == nil {
+			selection.EnvLookup = envLookup
+		}
+		if selection.UserHomeDir == nil {
+			selection.UserHomeDir = userHomeDir
+		}
+		profile, profileErr := service.Load(selection)
+		if profileErr != nil {
+			if opt.managedProfileID != "" {
+				return errors.Join(historicalDiagnostic, managedProfileUnavailable(profileErr))
+			}
+			return errors.Join(historicalDiagnostic, profileErr)
+		}
+		if opt.managedProfileID != "" && opt.managedProfileID != profile.ProfileID {
+			return errors.Join(historicalDiagnostic, managedProfileMismatch())
+		}
+		defaultClient, profileErr := clientDirectoryWith(options{selection: selection}, userConfigDir)
+		if profileErr != nil {
+			return errors.Join(historicalDiagnostic, profileErr)
+		}
+		profilesRoot, profileErr := service.DefaultProfilesRootWith(envLookup, userHomeDir)
+		if profileErr != nil {
+			return errors.Join(historicalDiagnostic, profileErr)
+		}
+		extraOwned := append([]string{profilesRoot, filepath.Join(defaultClient, "credential.json")}, deps.ExtraOwnedPaths...)
+		sourceCore.Files = sourcefiles.ManagedFilesWith(profile.DataDir, envLookup, userHomeDir, userConfigDir, extraOwned...)
+		var managementOrigin string
+		var externalOrigin string
+		renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin }, &endedRenderPrincipals)
+		runCtx, cancelRun := context.WithCancel(daemonCtx)
+		sourceCore.Lifetime = runCtx
+		var restart atomic.Bool
+		if deps.OnRestart != nil {
+			configurationCore.Restart = deps.OnRestart
+		} else {
+			configurationCore.Restart = func() { restart.Store(true); cancelRun() }
+		}
+		configurationCore.OriginRecords = func() ([]origins.Record, error) { return configuredOriginRecordsCtx(daemonCtx) }
+		configurationCore.OriginBindingMatch = configuredOriginBindingMatchCtx(daemonCtx)
+		sharedLog := requestmeta.NewSyncLogWriter(daemonLogSink(daemonCtx))
+		authoringCore := &importer.Authoring{Core: imports, Profile: profile}
+		// Pre-initialize with the Zero-AI baseline so unready-storage
+		// startup never runs a nil-Store dispatcher and AI OFF runs zero
+		// provider or maintenance-scan workers.
+		dispatcher := work.Dispatcher{
+			Provider:  &work.ProviderCoordinator{Store: store, Disabled: true},
+			Scans:     work.DisabledScans{Store: store},
+			Copies:    copyCore,
+			Purge:     &work.Purger{Store: store, Bytes: store, Now: clock.WallNow},
+			Retention: retentionCore,
+			Store:     store,
+			Imports:   imports,
+			Derived:   work.NewMaintenance(store, store),
+		}
+		var endpoint *localcontrol.HTTP
+		endpoint = &localcontrol.HTTP{
+			Authoring:     authoringCore,
+			Auth:          core,
+			Copies:        copyCore,
+			Log:           sharedLog,
+			BeforeDrain:   cancelRun,
+			Listen:        deps.ListenerFactory,
+			ListenCockpit: deps.CockpitListenerFactory,
+			Product: func(origin string) (http.Handler, error) {
+				if err := sourceCore.Recover(runCtx); err != nil {
+					return nil, err
+				}
+				managementOrigin = origin
+				configurationCore.RuntimeEndpoint = origin
+				configurationCore.ListenerOverride = opt.portSelected || deps.ForceListenerOverride
+				configuration, err := store.Configuration(runCtx)
+				if err != nil {
+					return nil, err
+				}
+				parsedConfig, err := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
+				if err != nil {
+					return nil, err
+				}
+				if err = appconfig.Validate(parsedConfig); err != nil {
+					return nil, err
+				}
+				if err = configurationCore.ValidateStoredRuntimeOrigins(runCtx, parsedConfig); err != nil {
+					return nil, err
+				}
+
+				externalOrigin = configuredExternalOrigin(configuration.Value)
+				aiEnabled := appconfig.AIEnabled(parsedConfig)
+
+				core.AIDisabled = !aiEnabled
+				queries.AIEnabled = aiEnabled
+				queries.DraftsAvailable = true
+				queries.ScansAvailable = aiEnabled
+				queries.SchedulerAvailable = aiEnabled
+				queries.ManagementOverlaysAvailable = aiEnabled
+				configurationCore.AIEnabled = aiEnabled
+				configurationCore.ScansAvailable = aiEnabled
+				configurationCore.SchedulerAvailable = aiEnabled
+
+				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
+				if !aiEnabled {
+					queries.ProviderStatus = nil
+					queries.GenerationAvailable = false
+					queries.QuestionsAvailable = false
+					configurationCore.ProviderTransportAvailable = false
+					configurationCore.GenerationAvailable = false
+					configurationCore.QuestionsAvailable = false
+					configurationCore.SyncSchedules = nil
+					endpoint.AuthoringGenerate = nil
+					dispatcher.Provider = &work.ProviderCoordinator{Store: store, Disabled: true}
+					dispatcher.Scans = work.DisabledScans{Store: store}
+					return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
+						httpsource.New(sourceCore),
+						httpimports.NewDrafts(imports, readerHTTP.DraftPreviewHandler(imports)),
+						readerHTTP,
+						httpconfig.New(configurationCore),
+					})
+				}
+
+				var activeDriver work.ProviderDriver
+				if deps.ProviderDriver != nil {
+					activeDriver = deps.ProviderDriver
+					queries.ProviderStatus = deps.ProviderStatus
+				} else {
+					providerDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
+					providerDriver.Binary = opt.selectedBinary
+					// Resolve open staged checks left by a crash before serving.
+					if err := providerDriver.RecoverSpool(); err != nil {
+						return nil, err
+					}
+					activeDriver = providerDriver
+					queries.ProviderStatus = func(ctx context.Context) domain.ProviderStatus { return providerDriver.Status(ctx, profile.DataDir) }
+				}
+				questionCore := questions.New(store, core, sourceCore, codex.SemanticRequestSHA)
+				scanCore := scan.New(store, core, store, nil)
+				scanWorker := scan.NewWorker(store, store)
+				scanWorker.Sources = sourceCore
+				scanWorker.Scheduler = scanCore
+				scanWorker.Identity = codex.SemanticRequestSHA
+				configurationCore.SyncSchedules = scanCore.SyncSchedules
+				if err := scanCore.SyncSchedules(runCtx); err != nil {
+					return nil, err
+				}
+				skillPath, ownedSkill, err := skills.Materialize(filepath.Join(profile.DataDir, "storage", "owned-skills"))
+				if err != nil {
+					return nil, err
+				}
+				generationCore := generation.New(store, core, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: ownedSkill.SHA256, SkillVersion: ownedSkill.Version}, codex.SemanticRequestSHA)
+				endpoint.AuthoringGenerate = func(ctx context.Context, token, key string, local localcontrol.AuthoringInvocation) (domain.Response, error) {
+					return authoringGeneration(ctx, authoringCore, generationCore, token, key, local)
+				}
+				scanWorker.AutoDraft = generationCore.StartScanDraft
+				queries.GenerationAvailable = true
+				queries.QuestionsAvailable = true
+				configurationCore.ProviderTransportAvailable = true
+				configurationCore.GenerationAvailable = true
+				configurationCore.QuestionsAvailable = true
+				dispatcher.Provider = &work.ProviderCoordinator{
+					Store:  store,
+					Bytes:  store,
+					Driver: activeDriver,
+					MaintenanceSource: func(ctx context.Context, id string) error {
+						return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
+					},
+					Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
+						if e := imports.PrepareGeneration(ctx, a); e != nil {
+							return e
+						}
+						if e := questionCore.Prepare(ctx, a); e != nil {
+							return e
+						}
+						return scanWorker.PrepareMaintenance(ctx, a)
+					},
+					Apply: func(tx appstorage.WriteTx, a domain.ProviderAttempt) error {
+						if e := imports.ApplyGeneration(tx, a); e != nil {
+							return e
+						}
+						if e := questionCore.Apply(tx, a); e != nil {
+							return e
+						}
+						return scanWorker.ApplyMaintenance(tx, a)
+					},
+				}
+				if deps.WrapScanWorker != nil {
+					dispatcher.Scans = deps.WrapScanWorker(scanWorker)
+				} else {
+					dispatcher.Scans = scanWorker
+				}
+				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
+					httpsource.New(sourceCore),
+					httpscans.New(scanCore),
+					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
+					readerHTTP,
+					httpconfig.New(configurationCore),
+				})
+			},
+		}
+		configureCockpit(endpoint, core, configurationCore, queries, renderFacade, sharedLog)
+		runner := service.Runner{
+			Selection:       selection,
+			Port:            opt.port,
+			Storage:         store,
+			Endpoint:        endpoint,
+			Work:            func(workCtx context.Context) error { return dispatcher.Run(workCtx) },
+			CloseDependents: renderFacade.Shutdown,
+			ListenerPort: func(ctx context.Context) (int, error) {
+				configuration, e := store.Configuration(ctx)
+				if e != nil {
+					return 0, e
+				}
+				parsed, e := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
+				if e != nil {
+					return 0, e
+				}
+				if e = appconfig.Validate(parsed); e != nil {
+					return 0, e
+				}
+				if e = configurationCore.ValidateStoredRuntimeOrigins(ctx, parsed); e != nil {
+					return 0, e
+				}
+				if opt.portSelected {
+					if e = appconfig.ValidateReservedPort(opt.port); e != nil {
+						return 0, commandError{2, e}
+					}
+					records, recErr := configuredOriginRecordsCtx(ctx)
+					if recErr != nil {
+						return 0, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or select an unreserved alternate non-privileged port", recErr)
+					}
+					if e = appconfig.ValidatePortAgainstLedger(opt.port, records); e != nil {
+						return 0, commandError{2, e}
+					}
+					return opt.port, nil
+				}
+				var value struct {
+					Network struct {
+						Listener struct {
+							Port int `json:"port"`
+						} `json:"listener"`
+					} `json:"network"`
+				}
+				if e = json.Unmarshal(configuration.Value, &value); e != nil {
+					return 0, e
+				}
+				if e = appconfig.ValidateReservedPort(value.Network.Listener.Port); e != nil {
+					return 0, commandError{2, e}
+				}
+				records, recErr := configuredOriginRecordsCtx(ctx)
+				if recErr != nil && value.Network.Listener.Port != 9270 {
+					return 0, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or select an unreserved alternate non-privileged port", recErr)
+				}
+				if recErr == nil {
+					if e = appconfig.ValidatePortAgainstLedger(value.Network.Listener.Port, records); e != nil {
+						return 0, commandError{2, e}
+					}
+				}
+				return value.Network.Listener.Port, nil
+			},
+		}
+		if opt.managedProfileID != "" {
+			runner.ValidateProfile = func(ctx context.Context, owned service.Profile) error {
+				if owned != profile || owned.ProfileID != opt.managedProfileID {
+					return managedProfileMismatch()
+				}
+				if opt.validateManaged != nil {
+					return opt.validateManaged(ctx, owned)
+				}
+				return managedProfileMismatch()
+			}
+		}
+		err := runner.Run(runCtx, func(id service.Identity) { outputErr = emit(id) })
+		cancelRun()
+		again, final := daemonRestartResult(daemonCtx, restart.Load(), err, outputErr, &historicalDiagnostic)
+		if !again {
+			return final
+		}
+	}
+}

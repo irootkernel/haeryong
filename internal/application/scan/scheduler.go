@@ -1146,7 +1146,7 @@ func (s *Service) evaluateDueSchedule(
 			if entry.PreparedSource == nil {
 				continue
 			}
-			dec, newTS, err := resolvePreparedVersionSources(ctx, *entry.PreparedSource, nowStr)
+			dec, newTS, err := s.resolveVersionSources(ctx, *entry.PreparedSource, nowStr)
 			if err != nil {
 				phase2Err = err
 				break

@@ -100,6 +100,27 @@ type ProcessRunner interface {
 	GroupStopped(group int) (bool, error)
 }
 
+// Clock abstracts wall time, timers, and sleeps inside transport shutdown and
+// driver cancel grace waits. Nil defaults to standard time package functions.
+type Clock interface {
+	Now() time.Time
+	After(d time.Duration) <-chan time.Time
+	Sleep(d time.Duration)
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time                         { return time.Now() }
+func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (realClock) Sleep(d time.Duration)                  { time.Sleep(d) }
+
+func clockOrDefault(c Clock) Clock {
+	if c != nil {
+		return c
+	}
+	return realClock{}
+}
+
 type transport struct {
 	cmd            *exec.Cmd
 	proc           Process
@@ -119,6 +140,7 @@ type transport struct {
 	groupStopped   func(int) (bool, error)
 	owned          ownedNativeProcess
 	setupErrors    *setupErrorClassifier
+	clock          Clock
 	closeTermGrace time.Duration
 	closeGroupWait time.Duration
 	closeProcWait  time.Duration
@@ -220,8 +242,12 @@ func start(ctx context.Context, binary string) (*transport, error) {
 }
 
 func startPreparedWithRunner(ctx context.Context, binary string, runner ProcessRunner, retain func(ownedNativeProcess) error) (*transport, error) {
+	return startPreparedWithRunnerClock(ctx, binary, runner, retain, nil)
+}
+
+func startPreparedWithRunnerClock(ctx context.Context, binary string, runner ProcessRunner, retain func(ownedNativeProcess) error, clk Clock) (*transport, error) {
 	if runner == nil {
-		return startPrepared(ctx, binary, retain)
+		return startPreparedClock(ctx, binary, retain, clk)
 	}
 	setupErrors := &setupErrorClassifier{}
 	proc, e := runner.Start(ctx, ProcessSpec{
@@ -248,6 +274,7 @@ func startPreparedWithRunner(ctx context.Context, binary string, runner ProcessR
 		groupStopped: runner.GroupStopped,
 		owned:        owned,
 		setupErrors:  setupErrors,
+		clock:        clk,
 	}
 	go t.read()
 	failed := func(cause error) (*transport, error) {
@@ -273,6 +300,10 @@ func startPreparedWithRunner(ctx context.Context, binary string, runner ProcessR
 }
 
 func startPrepared(ctx context.Context, binary string, retain func(ownedNativeProcess) error) (*transport, error) {
+	return startPreparedClock(ctx, binary, retain, nil)
+}
+
+func startPreparedClock(ctx context.Context, binary string, retain func(ownedNativeProcess) error, clk Clock) (*transport, error) {
 	cmd := exec.Command(binary, "app-server", "--stdio")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Env = subscriptionEnvironment()
@@ -292,7 +323,7 @@ func startPrepared(ctx context.Context, binary string, retain func(ownedNativePr
 		out.Close()
 		return nil, errors.Join(errTransport, e)
 	}
-	t := &transport{cmd: cmd, in: in, out: out, pending: map[string]chan envelope{}, done: make(chan struct{}), turns: make(chan completed, 8), signal: syscall.Kill, owned: observeOwnedProcess(cmd.Process.Pid), setupErrors: setupErrors}
+	t := &transport{cmd: cmd, in: in, out: out, pending: map[string]chan envelope{}, done: make(chan struct{}), turns: make(chan completed, 8), signal: syscall.Kill, owned: observeOwnedProcess(cmd.Process.Pid), setupErrors: setupErrors, clock: clk}
 	go t.read()
 	failed := func(cause error) (*transport, error) {
 		cleanup := t.close()
@@ -410,16 +441,21 @@ func (t *transport) close() error {
 			if t.out != nil {
 				_ = t.out.Close()
 			}
+			readWait := t.closeReadWait
+			if readWait <= 0 {
+				readWait = time.Second
+			}
 			if t.done != nil {
 				select {
 				case <-t.done:
-				case <-time.After(time.Second):
+				case <-clockOrDefault(t.clock).After(readWait):
 				}
 			}
 			t.cleanupReason = "invalid_process_id"
 			t.closeErr = errCleanup
 			return
 		}
+		clk := clockOrDefault(t.clock)
 		groupCheck := t.groupStopped
 		if groupCheck == nil {
 			groupCheck = ownedGroupStopped
@@ -449,12 +485,12 @@ func (t *transport) close() error {
 		term := t.signal(-pid, syscall.SIGTERM)
 		select {
 		case <-t.done:
-		case <-time.After(termGrace):
+		case <-clk.After(termGrace):
 		}
 		kill := t.signal(-pid, syscall.SIGKILL)
 		_ = t.out.Close()
 		groupStopped := false
-		deadline := time.Now().Add(groupWait)
+		deadline := clk.Now().Add(groupWait)
 		for {
 			stopped, e := groupCheck(pid)
 			if e != nil {
@@ -465,11 +501,11 @@ func (t *transport) close() error {
 				groupStopped = true
 				break
 			}
-			if time.Now().After(deadline) {
+			if clk.Now().After(deadline) {
 				t.cleanupReason = "owned_group_still_running"
 				break
 			}
-			time.Sleep(pollTick)
+			clk.Sleep(pollTick)
 		}
 		waited := make(chan error, 1)
 		t.waitDone = make(chan struct{})
@@ -494,14 +530,14 @@ func (t *transport) close() error {
 			if !leaderStopped {
 				t.cleanupReason = "process_wait_failed"
 			}
-		case <-time.After(procWait):
+		case <-clk.After(procWait):
 			t.cleanupReason = "process_wait_unknown"
 		}
 		readersStopped := false
 		select {
 		case <-t.done:
 			readersStopped = true
-		case <-time.After(readWait):
+		case <-clk.After(readWait):
 			t.cleanupReason = "reader_wait_unknown"
 		}
 		if !groupStopped || !leaderStopped || !readersStopped {

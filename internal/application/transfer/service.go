@@ -24,6 +24,20 @@ var ErrPending = errors.New("operation reservation pending")
 func AwaitOperation(ctx context.Context, api interface {
 	Operation(context.Context, string) (domain.Response, error)
 }, id string) (domain.Response, error) {
+	return AwaitOperationWithClock(ctx, api, id, 0, nil)
+}
+
+// AwaitOperationWithClock matches AwaitOperation using the given poll interval
+// (default 100ms) and timer factory (default time.After).
+func AwaitOperationWithClock(ctx context.Context, api interface {
+	Operation(context.Context, string) (domain.Response, error)
+}, id string, interval time.Duration, after func(time.Duration) <-chan time.Time) (domain.Response, error) {
+	if interval <= 0 {
+		interval = 100 * time.Millisecond
+	}
+	if after == nil {
+		after = time.After
+	}
 	for {
 		response, err := api.Operation(ctx, id)
 		if !errors.Is(err, ErrPending) {
@@ -32,7 +46,7 @@ func AwaitOperation(ctx context.Context, api interface {
 		select {
 		case <-ctx.Done():
 			return domain.Response{}, ErrReconcile
-		case <-time.After(100 * time.Millisecond):
+		case <-after(interval):
 		}
 	}
 }
@@ -42,6 +56,8 @@ type Service struct {
 	State             State
 	ImportContextRefs func(Journal) (contextrefs.Refs, bool, error)
 	NewID             func() (string, error)
+	PollInterval      time.Duration
+	NewTicker         func(time.Duration) (<-chan time.Time, func())
 }
 
 func New(api API, state State) *Service {
@@ -417,8 +433,19 @@ func (s *Service) prepare(ctx context.Context, j *Journal, p *Preparation, purpo
 	}
 	// No total size/time quota. Caller cancellation retains the exact journal and
 	// upload; worker failure and cancellation are visible, never treated as seal.
-	ticker := time.NewTicker(100 * time.Millisecond)
-	defer ticker.Stop()
+	pollInterval := s.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = 100 * time.Millisecond
+	}
+	newTicker := s.NewTicker
+	if newTicker == nil {
+		newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
+	}
+	tickCh, stopTick := newTicker(pollInterval)
+	defer stopTick()
 	for {
 		detail, e = s.API.Upload(ctx, p.UploadID)
 		if e != nil {
@@ -440,7 +467,7 @@ func (s *Service) prepare(ctx context.Context, j *Journal, p *Preparation, purpo
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ticker.C:
+		case <-tickCh:
 		}
 	}
 }

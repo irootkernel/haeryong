@@ -92,6 +92,29 @@ func (osFS) OpenRoot(name string) (AnchorRoot, error) {
 	}
 	return osAnchorRoot{root: r}, nil
 }
+func lockWithRetry(ctx context.Context, tryLock func() (func() error, bool, error), interval time.Duration, after func(time.Duration) <-chan time.Time) (func() error, error) {
+	if interval <= 0 {
+		interval = 50 * time.Millisecond
+	}
+	if after == nil {
+		after = time.After
+	}
+	for {
+		unlock, contended, err := tryLock()
+		if err != nil {
+			return nil, err
+		}
+		if !contended {
+			return unlock, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-after(interval):
+		}
+	}
+}
+
 func (osFS) Lock(ctx context.Context, path string) (func() error, error) {
 	if info, e := os.Lstat(path); e == nil && !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("unsafe lock file")
@@ -100,22 +123,21 @@ func (osFS) Lock(ctx context.Context, path string) (func() error, error) {
 	if e != nil {
 		return nil, e
 	}
-	for {
-		e = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-		if e == nil {
-			return f.Close, nil
+	unlock, e := lockWithRetry(ctx, func() (func() error, bool, error) {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return f.Close, false, nil
 		}
-		if e != syscall.EWOULDBLOCK && e != syscall.EAGAIN {
-			f.Close()
-			return nil, e
+		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+			return nil, true, nil
 		}
-		select {
-		case <-ctx.Done():
-			f.Close()
-			return nil, ctx.Err()
-		case <-time.After(50 * time.Millisecond):
-		}
+		return nil, false, err
+	}, 0, nil)
+	if e != nil {
+		f.Close()
+		return nil, e
 	}
+	return unlock, nil
 }
 
 type Store struct {

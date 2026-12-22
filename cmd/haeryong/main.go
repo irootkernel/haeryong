@@ -6,51 +6,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 	"io"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
 	"haeryong.local/haeryong/internal/adapters/client"
 	"haeryong.local/haeryong/internal/adapters/cockpit"
-	"haeryong.local/haeryong/internal/adapters/configpath"
-	"haeryong.local/haeryong/internal/adapters/content/staging"
-	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
-	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
-	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
-	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
-	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
-	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
-	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
-	"haeryong.local/haeryong/internal/adapters/localcontrol"
-	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
-	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
-	generation "haeryong.local/haeryong/internal/application/generation"
-	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/origins"
-	"haeryong.local/haeryong/internal/application/query"
-	"haeryong.local/haeryong/internal/application/questions"
-	"haeryong.local/haeryong/internal/application/recovery"
-	"haeryong.local/haeryong/internal/application/render"
-	"haeryong.local/haeryong/internal/application/retention"
-	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/service"
-	appsource "haeryong.local/haeryong/internal/application/source"
-	appstorage "haeryong.local/haeryong/internal/application/storage"
-	"haeryong.local/haeryong/skills"
 )
 
 type options struct {
@@ -269,262 +241,7 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 		if err := os.Unsetenv(contextrefs.Env); err != nil {
 			return err
 		}
-		var historicalDiagnostic error
-		var endedRenderPrincipals render.PrincipalEnds
-		for {
-			var outputErr error
-			store := foundation.New(nil)
-			realClock := retention.NewRealClock()
-			store.SetClock(realClock)
-			core := appauth.New(store)
-			imports := importer.New(store, core, store, staging.New())
-			configurationCore := appconfig.New(store, core, configpath.Resolver{})
-			configurationCore.Backup = store.BackupStatus
-			retentionCore := retention.New(store, core, store, store, realClock)
-			configurationCore.RetentionStatus = retentionCore.Status
-			configurationCore.RetentionEligibility = retentionCore.Eligibility
-			configurationCore.RetentionAudit = retentionCore.Audit
-			configurationCore.RetentionReconcileClock = func(ctx context.Context, token, key string, rev int64, confirmed bool) (domain.Response, error) {
-				return retentionCore.ReconcileClock(ctx, token, key, retention.ReconcileClockRequest{ExpectedConfigRevision: rev, Confirmed: confirmed})
-			}
-			queries := query.New(store, core, store)
-			copyCore := recovery.New(store, core, store)
-			sourceCore := appsource.New(store, core, store, gitreader.New())
-			profile, profileErr := service.Load(opt.selection)
-			if profileErr != nil {
-				if managedProfileID != "" {
-					return errors.Join(historicalDiagnostic, managedProfileUnavailable(profileErr))
-				}
-				return errors.Join(historicalDiagnostic, profileErr)
-			}
-			if managedProfileID != "" && managedProfileID != profile.ProfileID {
-				return errors.Join(historicalDiagnostic, managedProfileMismatch())
-			}
-			defaultClient, profileErr := clientDirectory(options{selection: opt.selection})
-			if profileErr != nil {
-				return errors.Join(historicalDiagnostic, profileErr)
-			}
-			profilesRoot, profileErr := service.DefaultProfilesRoot()
-			if profileErr != nil {
-				return errors.Join(historicalDiagnostic, profileErr)
-			}
-			sourceCore.Files = sourcefiles.ManagedFiles(profile.DataDir, profilesRoot, filepath.Join(defaultClient, "credential.json"))
-			var managementOrigin string
-			var externalOrigin string
-			renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin }, &endedRenderPrincipals)
-			runCtx, cancelRun := context.WithCancel(ctx)
-			sourceCore.Lifetime = runCtx
-			var restart atomic.Bool
-			configurationCore.Restart = func() { restart.Store(true); cancelRun() }
-			configurationCore.OriginRecords = func() ([]origins.Record, error) { return configuredOriginRecordsCtx(ctx) }
-			configurationCore.OriginBindingMatch = configuredOriginBindingMatchCtx(ctx)
-			sharedLog := requestmeta.NewSyncLogWriter(daemonLogSink(ctx))
-			authoringCore := &importer.Authoring{Core: imports, Profile: profile}
-			// Pre-initialize with the Zero-AI baseline so unready-storage
-			// startup never runs a nil-Store dispatcher and AI OFF runs zero
-			// provider or maintenance-scan workers.
-			dispatcher := work.Dispatcher{
-				Provider:  &work.ProviderCoordinator{Store: store, Disabled: true},
-				Scans:     work.DisabledScans{Store: store},
-				Copies:    copyCore,
-				Purge:     &work.Purger{Store: store, Bytes: store, Now: realClock.WallNow},
-				Retention: retentionCore,
-				Store:     store,
-				Imports:   imports,
-				Derived:   work.NewMaintenance(store, store),
-			}
-			var endpoint *localcontrol.HTTP
-			endpoint = &localcontrol.HTTP{Authoring: authoringCore, Auth: core, Copies: copyCore, Log: sharedLog, BeforeDrain: cancelRun, Product: func(origin string) (http.Handler, error) {
-				if err := sourceCore.Recover(runCtx); err != nil {
-					return nil, err
-				}
-				managementOrigin = origin
-				configurationCore.RuntimeEndpoint = origin
-				configurationCore.ListenerOverride = opt.portSelected
-				configuration, err := store.Configuration(runCtx)
-				if err != nil {
-					return nil, err
-				}
-				parsedConfig, err := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
-				if err != nil {
-					return nil, err
-				}
-				if err = appconfig.Validate(parsedConfig); err != nil {
-					return nil, err
-				}
-				if err = configurationCore.ValidateStoredRuntimeOrigins(runCtx, parsedConfig); err != nil {
-					return nil, err
-				}
-
-				externalOrigin = configuredExternalOrigin(configuration.Value)
-				aiEnabled := appconfig.AIEnabled(parsedConfig)
-
-				core.AIDisabled = !aiEnabled
-				queries.AIEnabled = aiEnabled
-				queries.DraftsAvailable = true
-				queries.ScansAvailable = aiEnabled
-				queries.SchedulerAvailable = aiEnabled
-				queries.ManagementOverlaysAvailable = aiEnabled
-				configurationCore.AIEnabled = aiEnabled
-				configurationCore.ScansAvailable = aiEnabled
-				configurationCore.SchedulerAvailable = aiEnabled
-
-				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
-				if !aiEnabled {
-					queries.ProviderStatus = nil
-					queries.GenerationAvailable = false
-					queries.QuestionsAvailable = false
-					configurationCore.ProviderTransportAvailable = false
-					configurationCore.GenerationAvailable = false
-					configurationCore.QuestionsAvailable = false
-					configurationCore.SyncSchedules = nil
-					endpoint.AuthoringGenerate = nil
-					dispatcher.Provider = &work.ProviderCoordinator{Store: store, Disabled: true}
-					dispatcher.Scans = work.DisabledScans{Store: store}
-					return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
-						httpsource.New(sourceCore),
-						httpimports.NewDrafts(imports, readerHTTP.DraftPreviewHandler(imports)),
-						readerHTTP,
-						httpconfig.New(configurationCore),
-					})
-				}
-
-				providerDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
-				providerDriver.Binary = selectedBinary
-				// Resolve open staged checks left by a crash before serving.
-				if err := providerDriver.RecoverSpool(); err != nil {
-					return nil, err
-				}
-				questionCore := questions.New(store, core, sourceCore, codex.SemanticRequestSHA)
-				scanCore := scan.New(store, core, store, nil)
-				scanWorker := scan.NewWorker(store, store)
-				scanWorker.Sources = sourceCore
-				scanWorker.Scheduler = scanCore
-				scanWorker.Identity = codex.SemanticRequestSHA
-				configurationCore.SyncSchedules = scanCore.SyncSchedules
-				if err := scanCore.SyncSchedules(runCtx); err != nil {
-					return nil, err
-				}
-				skillPath, ownedSkill, err := skills.Materialize(filepath.Join(profile.DataDir, "storage", "owned-skills"))
-				if err != nil {
-					return nil, err
-				}
-				generationCore := generation.New(store, core, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: ownedSkill.SHA256, SkillVersion: ownedSkill.Version}, codex.SemanticRequestSHA)
-				endpoint.AuthoringGenerate = func(ctx context.Context, token, key string, local localcontrol.AuthoringInvocation) (domain.Response, error) {
-					return authoringGeneration(ctx, authoringCore, generationCore, token, key, local)
-				}
-				scanWorker.AutoDraft = generationCore.StartScanDraft
-				queries.ProviderStatus = func(ctx context.Context) domain.ProviderStatus { return providerDriver.Status(ctx, profile.DataDir) }
-				queries.GenerationAvailable = true
-				queries.QuestionsAvailable = true
-				configurationCore.ProviderTransportAvailable = true
-				configurationCore.GenerationAvailable = true
-				configurationCore.QuestionsAvailable = true
-				dispatcher.Provider = &work.ProviderCoordinator{
-					Store:  store,
-					Bytes:  store,
-					Driver: providerDriver,
-					MaintenanceSource: func(ctx context.Context, id string) error {
-						return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
-					},
-					Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
-						if e := imports.PrepareGeneration(ctx, a); e != nil {
-							return e
-						}
-						if e := questionCore.Prepare(ctx, a); e != nil {
-							return e
-						}
-						return scanWorker.PrepareMaintenance(ctx, a)
-					},
-					Apply: func(tx appstorage.WriteTx, a domain.ProviderAttempt) error {
-						if e := imports.ApplyGeneration(tx, a); e != nil {
-							return e
-						}
-						if e := questionCore.Apply(tx, a); e != nil {
-							return e
-						}
-						return scanWorker.ApplyMaintenance(tx, a)
-					},
-				}
-				dispatcher.Scans = scanWorker
-				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
-					httpsource.New(sourceCore),
-					httpscans.New(scanCore),
-					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
-					readerHTTP,
-					httpconfig.New(configurationCore),
-				})
-			}}
-			configureCockpit(endpoint, core, configurationCore, queries, renderFacade, sharedLog)
-			runner := service.Runner{Selection: opt.selection, Port: opt.port, Storage: store, Endpoint: endpoint, Work: func(workCtx context.Context) error {
-				return dispatcher.Run(workCtx)
-			}, CloseDependents: renderFacade.Shutdown, ListenerPort: func(ctx context.Context) (int, error) {
-				configuration, e := store.Configuration(ctx)
-				if e != nil {
-					return 0, e
-				}
-				parsed, e := appconfig.Decode(strings.NewReader(string(configuration.Value)), "json")
-				if e != nil {
-					return 0, e
-				}
-				if e = appconfig.Validate(parsed); e != nil {
-					return 0, e
-				}
-				if e = configurationCore.ValidateStoredRuntimeOrigins(ctx, parsed); e != nil {
-					return 0, e
-				}
-				if opt.portSelected {
-					if e = appconfig.ValidateReservedPort(opt.port); e != nil {
-						return 0, commandError{2, e}
-					}
-					records, recErr := configuredOriginRecordsCtx(ctx)
-					if recErr != nil {
-						return 0, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or select an unreserved alternate non-privileged port", recErr)
-					}
-					if e = appconfig.ValidatePortAgainstLedger(opt.port, records); e != nil {
-						return 0, commandError{2, e}
-					}
-					return opt.port, nil
-				}
-				var value struct {
-					Network struct {
-						Listener struct {
-							Port int `json:"port"`
-						} `json:"listener"`
-					} `json:"network"`
-				}
-				if e = json.Unmarshal(configuration.Value, &value); e != nil {
-					return 0, e
-				}
-				if e = appconfig.ValidateReservedPort(value.Network.Listener.Port); e != nil {
-					return 0, commandError{2, e}
-				}
-				records, recErr := configuredOriginRecordsCtx(ctx)
-				if recErr != nil && value.Network.Listener.Port != 9270 {
-					return 0, fmt.Errorf("origin-state/ledger.json could not be verified (%w); recover origin-state/ledger.json or select an unreserved alternate non-privileged port", recErr)
-				}
-				if recErr == nil {
-					if e = appconfig.ValidatePortAgainstLedger(value.Network.Listener.Port, records); e != nil {
-						return 0, commandError{2, e}
-					}
-				}
-				return value.Network.Listener.Port, nil
-			}}
-			if managedProfileID != "" {
-				runner.ValidateProfile = func(ctx context.Context, owned service.Profile) error {
-					if owned != profile || owned.ProfileID != managedProfileID {
-						return managedProfileMismatch()
-					}
-					return validateManagedDaemon(ctx, opt, owned, selectedBinary)
-				}
-			}
-			err := runner.Run(runCtx, func(id service.Identity) { outputErr = emit(id) })
-			cancelRun()
-			again, final := daemonRestartResult(ctx, restart.Load(), err, outputErr, &historicalDiagnostic)
-			if !again {
-				return final
-			}
-		}
+		return runDaemon(ctx, newDaemonRunOptions(opt, managedProfileID, selectedBinary), daemonDeps{}, emit)
 	case "service status", "status", "doctor", "service stop":
 		p, err := loadProfileCtx(ctx, opt.selection)
 		if err != nil {
@@ -574,6 +291,23 @@ func execute(ctx context.Context, opt options, emit func(any) error) error {
 		return manageOSService(ctx, command, opt, selectedBinary, emit)
 	default:
 		return commandError{5, errors.New("command capability is not implemented: " + command)}
+	}
+}
+
+func newDaemonRunOptions(opt options, managedProfileID, selectedBinary string) daemonRunOptions {
+	var validateManaged func(context.Context, service.Profile) error
+	if managedProfileID != "" {
+		validateManaged = func(vctx context.Context, owned service.Profile) error {
+			return validateManagedDaemon(vctx, opt, owned, selectedBinary)
+		}
+	}
+	return daemonRunOptions{
+		selection:        opt.selection,
+		port:             opt.port,
+		portSelected:     opt.portSelected,
+		managedProfileID: managedProfileID,
+		selectedBinary:   selectedBinary,
+		validateManaged:  validateManaged,
 	}
 }
 

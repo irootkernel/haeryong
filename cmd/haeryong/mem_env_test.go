@@ -1006,6 +1006,7 @@ func (w *memWorld) Env() *cmdEnv {
 	return &cmdEnv{
 		FS:        w.fs,
 		ServiceFS: memServiceFS{w.fs},
+		TempRoot:  func() string { return "/tmp" },
 		Transport: func(origin string) http.RoundTripper {
 			w.mu.Lock()
 			defer w.mu.Unlock()

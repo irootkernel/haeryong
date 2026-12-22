@@ -232,6 +232,7 @@ var _ = It("C03 interrupt ACK alone never confirms cessation; exact backend inte
 			Expect(out.Reason).To(Equal("cancel_confirmed"))
 		} else {
 			Expect(out.State).To(Equal("outcome_unknown"))
+			Expect(out.Transport.BackendState).To(Equal("inProgress"))
 		}
 	}
 })

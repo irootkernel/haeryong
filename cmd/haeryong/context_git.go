@@ -17,7 +17,7 @@ func gitRef(kind, canonical string) string {
 }
 
 func gitContextRefs(ctx context.Context, cwd string) (contextrefs.Refs, error) {
-	env := append(contextrefs.WithoutEnv(os.Environ()), "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+	env := append(contextrefs.WithoutEnv(environFor(ctx)), "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
 	git := func(args ...string) (string, cmdExecResult) {
 		res := runCommandCtx(ctx, cwd, env, nil, "git", args...)
 		return strings.TrimSuffix(string(res.Stdout), "\n"), res
@@ -61,8 +61,9 @@ func gitContextRefs(ctx context.Context, cwd string) (contextrefs.Refs, error) {
 // reports the same fatal status it uses for discovery outside a worktree.
 func hasGitMarkers(ctx context.Context, cwd string) bool {
 	fsys := fsFor(ctx)
+	lookup := envLookupFor(ctx)
 	for _, key := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
-		if os.Getenv(key) != "" {
+		if v, _ := lookup(key); v != "" {
 			return true
 		}
 	}

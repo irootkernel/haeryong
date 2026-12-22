@@ -25,16 +25,18 @@ const Version = "0.164.0"
 const DarwinARM64SHA = "d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf"
 
 type Driver struct {
-	Store      app.Store
-	Bytes      capturedBytes
-	Binary     string
-	BinarySHA  string
-	Scratch    string
-	Runner     ProcessRunner
-	ReadBinary func(path string) (io.ReadCloser, error)
-	FS         ScratchFS
-	mu         sync.Mutex
-	active     map[string]activeTurn
+	Store       app.Store
+	Bytes       capturedBytes
+	Binary      string
+	BinarySHA   string
+	Scratch     string
+	Runner      ProcessRunner
+	ReadBinary  func(path string) (io.ReadCloser, error)
+	FS          ScratchFS
+	Clock       Clock
+	CancelGrace time.Duration
+	mu          sync.Mutex
+	active      map[string]activeTurn
 }
 type activeTurn struct {
 	transport    *transport
@@ -111,11 +113,11 @@ func (d *Driver) binary(ctx context.Context) (string, string, error) {
 }
 
 func (d *Driver) start(ctx context.Context, binary string) (*transport, error) {
-	return startPreparedWithRunner(ctx, binary, d.Runner, nil)
+	return startPreparedWithRunnerClock(ctx, binary, d.Runner, nil, d.Clock)
 }
 
 func (d *Driver) startPrepared(ctx context.Context, binary string, retain func(ownedNativeProcess) error) (*transport, error) {
-	return startPreparedWithRunner(ctx, binary, d.Runner, retain)
+	return startPreparedWithRunnerClock(ctx, binary, d.Runner, retain, d.Clock)
 }
 
 type Status = domain.ProviderStatus
@@ -571,26 +573,10 @@ func (d *Driver) execute(ctx context.Context, setupTimeout time.Duration, a doma
 	if current.CancelRequested || current.AttemptGeneration != a.Generation {
 		_ = d.Cancel(ctx, a)
 	}
-	terminal := accepted
 	backendState = accepted.Status
-	var cancelDeadline <-chan time.Time
-	var interrupted <-chan struct{} = interrupt
-	for terminal.Status == "inProgress" || terminal.Status == "" {
-		select {
-		case <-ctx.Done():
-			return out, nil
-		case <-interrupted:
-			interrupted = nil
-			cancelDeadline = time.After(5 * time.Second)
-		case <-cancelDeadline:
-			return out, nil
-		case <-t.done:
-			return out, nil
-		case event := <-t.turns:
-			if event.ThreadID == actual.Thread.ID && event.Turn.ID == accepted.ID {
-				terminal = event.Turn
-			}
-		}
+	terminal, ok := d.awaitTurnTerminal(ctx, t, actual.Thread.ID, accepted.ID, accepted, interrupt)
+	if !ok {
+		return out, nil
 	}
 	backendState = terminal.Status
 	if terminal.Status == "completed" && terminal.ItemsView != "full" {
@@ -607,6 +593,34 @@ func (d *Driver) execute(ctx context.Context, setupTimeout time.Duration, a doma
 		terminal = loaded
 	}
 	return d.result(ctx, a, terminal, out, false, "live_event")
+}
+
+func (d *Driver) awaitTurnTerminal(ctx context.Context, t *transport, threadID, turnID string, initial turn, interrupt <-chan struct{}) (turn, bool) {
+	terminal := initial
+	var cancelDeadline <-chan time.Time
+	interrupted := interrupt
+	for terminal.Status == "inProgress" || terminal.Status == "" {
+		select {
+		case <-ctx.Done():
+			return terminal, false
+		case <-interrupted:
+			interrupted = nil
+			grace := d.CancelGrace
+			if grace <= 0 {
+				grace = 5 * time.Second
+			}
+			cancelDeadline = clockOrDefault(d.Clock).After(grace)
+		case <-cancelDeadline:
+			return terminal, false
+		case <-t.done:
+			return terminal, false
+		case event := <-t.turns:
+			if event.ThreadID == threadID && event.Turn.ID == turnID {
+				terminal = event.Turn
+			}
+		}
+	}
+	return terminal, true
 }
 func (d *Driver) result(ctx context.Context, a domain.ProviderAttempt, terminal turn, out work.ProviderOutcome, reconcile bool, source string) (work.ProviderOutcome, error) {
 	switch terminal.Status {

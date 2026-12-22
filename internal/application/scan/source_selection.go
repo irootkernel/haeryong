@@ -226,6 +226,7 @@ type preparedVersionSources struct {
 	BoundTargetSet       *domain.TargetSet
 	BoundObjectHashes    []string
 	OnProbe              func(projectID, versionID, sourceID, op string)
+	Git                  GitVerifier
 }
 
 type readPathDigest struct {
@@ -1118,6 +1119,11 @@ func loadCommittedTargetSet(
 	return domain.TargetSet{}, "", domain.ScanSourceSelector{}, nil, nil, domain.ErrInvalidTarget
 }
 
+func (s *Service) resolveVersionSources(ctx context.Context, prep preparedVersionSources, now string) (VersionSourceDecision, *domain.TargetSet, error) {
+	prep.Git = s.Git
+	return resolvePreparedVersionSources(ctx, prep, now)
+}
+
 func resolvePreparedVersionSources(ctx context.Context, prep preparedVersionSources, now string) (VersionSourceDecision, *domain.TargetSet, error) {
 	if prep.BoundTargetSet != nil {
 		ts := *prep.BoundTargetSet
@@ -1136,7 +1142,7 @@ func resolvePreparedVersionSources(ctx context.Context, prep preparedVersionSour
 					if prep.OnProbe != nil {
 						prep.OnProbe(prep.ProjectID, prep.VersionID, t.SourceID, "git_commit_exists")
 					}
-					if !gitCommitExists(ctx, m.RootPath, t.ResolvedRevision) {
+					if !gitVerifierOrDefault(prep.Git).CommitExists(ctx, m.RootPath, t.ResolvedRevision) {
 						t.Availability = "unavailable"
 						t.Reason = "revision_unavailable"
 						t.BytesOrigin = ""
@@ -1409,7 +1415,7 @@ func resolvePinnedTarget(ctx context.Context, prep preparedVersionSources, sourc
 		if prep.OnProbe != nil {
 			prep.OnProbe(prep.ProjectID, prep.VersionID, sourceID, "git_commit_exists")
 		}
-		if !gitCommitExists(ctx, m.RootPath, exactRev) {
+		if !gitVerifierOrDefault(prep.Git).CommitExists(ctx, m.RootPath, exactRev) {
 			target.Availability = "unavailable"
 			target.Reason = "revision_unavailable"
 			return
@@ -1448,7 +1454,7 @@ func resolveCurrentTarget(ctx context.Context, prep preparedVersionSources, sour
 		if prep.OnProbe != nil {
 			prep.OnProbe(prep.ProjectID, prep.VersionID, sourceID, "git_resolve_ref")
 		}
-		resolved, err := gitResolveRef(ctx, m.RootPath, ref)
+		resolved, err := gitVerifierOrDefault(prep.Git).ResolveRef(ctx, m.RootPath, ref)
 		if err != nil {
 			target.Availability = "unavailable"
 			target.Reason = "revision_unavailable"
@@ -1524,6 +1530,30 @@ func findSourceMapping(mappings []source.Mapping, sourceID, kind, repoID string)
 		}
 	}
 	return source.Mapping{}, errors.New("source_not_registered")
+}
+
+// GitVerifier verifies commit presence and resolves refs for approved Git
+// sources. A nil verifier falls back to osGitVerifier using git(1).
+type GitVerifier interface {
+	CommitExists(ctx context.Context, rootPath, rev string) bool
+	ResolveRef(ctx context.Context, rootPath, ref string) (string, error)
+}
+
+type osGitVerifier struct{}
+
+func gitVerifierOrDefault(v GitVerifier) GitVerifier {
+	if v != nil {
+		return v
+	}
+	return osGitVerifier{}
+}
+
+func (osGitVerifier) CommitExists(ctx context.Context, rootPath, rev string) bool {
+	return gitCommitExists(ctx, rootPath, rev)
+}
+
+func (osGitVerifier) ResolveRef(ctx context.Context, rootPath, ref string) (string, error) {
+	return gitResolveRef(ctx, rootPath, ref)
 }
 
 func gitCommitExists(ctx context.Context, rootPath, rev string) bool {

@@ -43,7 +43,7 @@ func callerCheckout(ctx context.Context) (string, error) {
 	if e != nil {
 		return "", e
 	}
-	env := contextrefs.WithoutEnv(os.Environ())
+	env := contextrefs.WithoutEnv(environFor(ctx))
 	res := runCommandCtx(ctx, cwd, env, nil, "git", "rev-parse", "--show-toplevel")
 	if res.Err == nil {
 		cwd = strings.TrimSpace(string(res.Stdout))
@@ -85,8 +85,9 @@ func callerCheckout(ctx context.Context) (string, error) {
 		if cfgRes.Err != nil {
 			return "", invalid("caller checkout cannot be established")
 		}
+		lookup := envLookupFor(ctx)
 		for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"} {
-			if os.Getenv(name) != "" {
+			if v, _ := lookup(name); v != "" {
 				return "", invalid("caller checkout cannot be established")
 			}
 		}
@@ -135,7 +136,7 @@ func authoringCommand(ctx context.Context, opt options, emit func(any) error) (c
 	if _, e = verifyLocalCtx(ctx, p, id); e != nil {
 		return e
 	}
-	clientRoot, e := clientDirectory(opt)
+	clientRoot, e := clientDirectoryCtx(ctx, opt)
 	if e != nil {
 		return e
 	}

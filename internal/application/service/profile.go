@@ -31,10 +31,12 @@ var canonicalID = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89a
 // directory, rather than a base directory. VolumeRoot binds external storage to
 // an actual mount point; macOS /Volumes paths are bound automatically.
 type Selection struct {
-	Profile    string
-	DataDir    string
-	VolumeRoot string
-	FS         FS
+	Profile     string
+	DataDir     string
+	VolumeRoot  string
+	FS          FS
+	EnvLookup   func(string) (string, bool)
+	UserHomeDir func() (string, error)
 }
 
 type Profile struct {
@@ -91,7 +93,7 @@ func (s Selection) path() (string, error) {
 	if s.DataDir != "" {
 		return fsOrDefault(s.FS).Abs(s.DataDir)
 	}
-	root, err := DefaultProfilesRoot()
+	root, err := DefaultProfilesRootWith(s.EnvLookup, s.UserHomeDir)
 	if err != nil {
 		return "", err
 	}
@@ -101,7 +103,20 @@ func (s Selection) path() (string, error) {
 // DefaultProfilesRoot is the canonical default layout, without enumerating or
 // loading profiles. Explicit custom data directories have independent locations.
 func DefaultProfilesRoot() (string, error) {
-	home, err := os.UserHomeDir()
+	return DefaultProfilesRootWith(nil, nil)
+}
+
+// DefaultProfilesRootWith resolves the canonical profiles root using optional
+// envLookup and userHomeDir functions, falling back to os.LookupEnv and
+// os.UserHomeDir when nil.
+func DefaultProfilesRootWith(envLookup func(string) (string, bool), userHomeDir func() (string, error)) (string, error) {
+	if envLookup == nil {
+		envLookup = os.LookupEnv
+	}
+	if userHomeDir == nil {
+		userHomeDir = os.UserHomeDir
+	}
+	home, err := userHomeDir()
 	if err != nil {
 		return "", err
 	}
@@ -109,7 +124,7 @@ func DefaultProfilesRoot() (string, error) {
 	case "darwin":
 		return filepath.Join(home, "Library", "Application Support", "Haeryong", "profiles"), nil
 	case "linux":
-		base := os.Getenv("XDG_DATA_HOME")
+		base, _ := envLookup("XDG_DATA_HOME")
 		if base == "" {
 			base = filepath.Join(home, ".local", "share")
 		}
@@ -435,14 +450,29 @@ func syncDir(path string) error {
 // WaitStopped confirms writer release after a verified stop request. It never
 // creates a lock or opens storage; the lock inode remains stable across restarts.
 func WaitStopped(ctx context.Context, p Profile) error {
+	return WaitStoppedWithTicker(ctx, p, 0, nil)
+}
+
+// WaitStoppedWithTicker confirms writer release using the given poll interval
+// (default 25ms) and ticker constructor (default time.NewTicker).
+func WaitStoppedWithTicker(ctx context.Context, p Profile, interval time.Duration, newTicker func(time.Duration) (<-chan time.Time, func())) error {
+	if interval <= 0 {
+		interval = 25 * time.Millisecond
+	}
+	if newTicker == nil {
+		newTicker = func(d time.Duration) (<-chan time.Time, func()) {
+			t := time.NewTicker(d)
+			return t.C, t.Stop
+		}
+	}
 	fsys := fsOrDefault(p.fs)
 	file, err := fsys.OpenPrivateFile(filepath.Join(p.DataDir, "writer.lock"), os.O_RDONLY)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	tick := time.NewTicker(25 * time.Millisecond)
-	defer tick.Stop()
+	tickCh, stopTick := newTicker(interval)
+	defer stopTick()
 	for {
 		if unlock, err := fsys.TryLock(file); err == nil {
 			if unlock != nil {
@@ -455,7 +485,7 @@ func WaitStopped(ctx context.Context, p Profile) error {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("stop requested but writer release not confirmed: %w", ctx.Err())
-		case <-tick.C:
+		case <-tickCh:
 		}
 	}
 }

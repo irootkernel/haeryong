@@ -289,7 +289,7 @@ func captureQuestion(ctx context.Context, api *client.Client, state callerState,
 
 func captureQuestionBytes(ctx context.Context, state callerState, raw []byte, name string) (transfer.Snapshot, error) {
 	fsys := fsFor(ctx)
-	temp, e := fsys.CreateTemp("/tmp", "haeryong-question-*")
+	temp, e := fsys.CreateTemp(tempDirFor(ctx), "haeryong-question-*")
 	if e != nil {
 		return transfer.Snapshot{}, e
 	}

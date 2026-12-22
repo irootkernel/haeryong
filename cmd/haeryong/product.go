@@ -36,7 +36,7 @@ func isProductCommandCtx(ctx context.Context, opt options) bool {
 		if opt.flags["credential"] != "" || opt.flags["client-dir"] != "" {
 			return true
 		}
-		root, e := clientDirectory(opt)
+		root, e := clientDirectoryCtx(ctx, opt)
 		if e != nil {
 			return false
 		}
@@ -46,17 +46,26 @@ func isProductCommandCtx(ctx context.Context, opt options) bool {
 	return false
 }
 func clientDirectory(opt options) (string, error) {
+	return clientDirectoryCtx(context.Background(), opt)
+}
+func clientDirectoryCtx(ctx context.Context, opt options) (string, error) {
+	return clientDirectoryWith(opt, userConfigDirFor(ctx))
+}
+func clientDirectoryWith(opt options, userConfigDir func() (string, error)) (string, error) {
 	if v := opt.flags["client-dir"]; v != "" {
 		return filepath.Abs(v)
 	}
-	home, e := os.UserConfigDir()
+	if userConfigDir == nil {
+		userConfigDir = os.UserConfigDir
+	}
+	home, e := userConfigDir()
 	if e != nil {
 		return "", e
 	}
 	return filepath.Join(home, "haeryong", "clients", opt.selection.Profile), nil
 }
 func selectedClient(ctx context.Context, opt options) (*client.Client, callerState, error) {
-	root, e := clientDirectory(opt)
+	root, e := clientDirectoryCtx(ctx, opt)
 	if e != nil {
 		return nil, nil, e
 	}

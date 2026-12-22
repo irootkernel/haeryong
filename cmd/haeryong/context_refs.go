@@ -60,7 +60,7 @@ type requestFileLaunch struct {
 
 func prepareRequestFileLaunch(ctx context.Context, opt options, intent clientstate.CommandIntent, validate func(callerState, transfer.Identity) error) (requestFileLaunch, error) {
 	var launch requestFileLaunch
-	root, err := clientDirectory(opt)
+	root, err := clientDirectoryCtx(ctx, opt)
 	if err != nil {
 		return launch, err
 	}

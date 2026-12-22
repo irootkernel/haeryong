@@ -20,7 +20,7 @@ func connectCommand(ctx context.Context, opt options, emit func(any) error) erro
 	if len(opt.command) > 3 || len(opt.command) == 3 && opt.command[2] != "new" {
 		return invalid("use auth connect [new]")
 	}
-	root, e := clientDirectory(opt)
+	root, e := clientDirectoryCtx(ctx, opt)
 	if e != nil {
 		return e
 	}

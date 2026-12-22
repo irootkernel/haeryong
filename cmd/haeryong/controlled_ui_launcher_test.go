@@ -28,33 +28,15 @@ import (
 
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/client"
-	"haeryong.local/haeryong/internal/adapters/configpath"
-	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/adapters/foundation"
-	"haeryong.local/haeryong/internal/adapters/gitreader"
-	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
-	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
-	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
-	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
-	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
-	"haeryong.local/haeryong/internal/adapters/localcontrol"
-	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
 	appauth "haeryong.local/haeryong/internal/application/auth"
-	"haeryong.local/haeryong/internal/application/configuration"
-	"haeryong.local/haeryong/internal/application/generation"
-	importer "haeryong.local/haeryong/internal/application/import"
-	"haeryong.local/haeryong/internal/application/query"
-	"haeryong.local/haeryong/internal/application/questions"
-	"haeryong.local/haeryong/internal/application/recovery"
-	"haeryong.local/haeryong/internal/application/retention"
+	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/service"
-	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/testutil/portband"
-	"haeryong.local/haeryong/skills"
 	"haeryong.local/haeryong/tests/fixtures/profilepath"
 )
 
@@ -607,6 +589,49 @@ func (s controlledScanSetup) Process(ctx context.Context, id string) error {
 	return s.worker.Process(ctx, id)
 }
 
+// persistControlledAIEnabled writes ai.enabled=true into the profile's stored
+// configuration before starting runDaemon so runDaemon's stored-config authority
+// activates AI routes and the injected controlled provider driver.
+func persistControlledAIEnabled(ctx context.Context, selection service.Selection) (err error) {
+	writer, err := service.OpenWriter(selection)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, writer.Close()) }()
+	store := foundation.New(nil)
+	state, closeStore, err := store.Prepare(ctx, writer.Profile)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, closeStore()) }()
+	if state.Ready {
+		if err = writer.MarkStorageReady(nil); err != nil {
+			return err
+		}
+	}
+	return store.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var value map[string]any
+		if err = json.Unmarshal(cfg.Value, &value); err != nil {
+			return err
+		}
+		ai, ok := value["ai"].(map[string]any)
+		if !ok {
+			ai = map[string]any{}
+			value["ai"] = ai
+		}
+		ai["enabled"] = true
+		cfg.Value, err = json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})
+}
+
 func TestTask06ControlledUILauncher(t *testing.T) {
 	if *controlledRoot == "" {
 		t.Skip("explicit private -controlled-root is required")
@@ -657,56 +682,41 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 	if _, e = service.Initialize(selection); e != nil {
 		t.Fatal(e)
 	}
-	a.store = foundation.New(nil)
-	a.auth = appauth.New(a.store)
-	imports := importer.New(a.store, a.auth, a.store, staging.New())
-	queries := query.New(a.store, a.auth, a.store)
-	queries.AIEnabled = true
-	queries.DraftsAvailable = true
-	queries.GenerationAvailable = true
-	queries.ScansAvailable = true
-	queries.SchedulerAvailable = true
-	queries.ManagementOverlaysAvailable = true
-	queries.ProviderStatus = func(context.Context) domain.ProviderStatus {
-		return domain.ProviderStatus{Provider: "codex", State: "ready", Authentication: "unknown", Reason: "controlled_synthetic_driver_no_native_auth", Models: []string{"controlled-static"}, OutputFormat: "zip", InputFormats: []string{}, OrdinaryUsageAllowed: nil}
+	if e = persistControlledAIEnabled(context.Background(), selection); e != nil {
+		t.Fatal("persist ai.enabled for controlled launcher:", e)
 	}
-	scans := scan.New(a.store, a.auth, a.store, nil)
-	worker := scan.NewWorker(a.store, a.store)
-	worker.Identity = codex.SemanticRequestSHA
-	cfgCore := configuration.New(a.store, a.auth, configpath.Resolver{})
-	cfgCore.AIEnabled = true
-	cfgCore.ScansAvailable = true
-	cfgCore.SchedulerAvailable = true
-	cfgCore.GenerationAvailable = true
-	cfgCore.ProviderTransportAvailable = true
-	var origin string
-	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin }, nil)
-	endpoint := &localcontrol.HTTP{Auth: a.auth, Product: func(url string) (http.Handler, error) {
-		origin = url
-		cfgCore.RuntimeEndpoint = url
-		cfgCore.ListenerOverride = true
-		path, owned, e := skills.Materialize(filepath.Join(selection.DataDir, "storage", "owned-skills"))
-		if e != nil {
-			return nil, e
-		}
-		gen := generation.New(a.store, a.auth, nil, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
-		worker.AutoDraft = gen.StartScanDraft
-		cfg, e := a.store.Configuration(context.Background())
-		if e != nil {
-			return nil, e
-		}
-		reader := httpv1.New(queries, renderer, func() (string, string) { return origin, "" })
-		return productHandler(a.auth, url, cfg.Value, productRoutes{httpscans.New(scans), httpimports.NewQuestions(imports, gen, nil, reader.DraftPreviewHandler(imports)), reader, httpconfig.New(cfgCore)})
-	}}
-	configureCockpit(endpoint, a.auth, cfgCore, queries, renderer)
 	port := portband.MustPort(t)
-	coordinator := &work.ProviderCoordinator{Store: a.store, Bytes: a.store, Driver: a.peer, Prepare: imports.PrepareGeneration, Apply: imports.ApplyGeneration}
-	dispatch := work.Dispatcher{Store: a.store, Imports: imports, Provider: coordinator, Derived: work.NewMaintenance(a.store, a.store), Scans: controlledScanSetup{app: a, worker: worker}}
-	runner := service.Runner{Selection: selection, Port: port, Storage: a.store, Endpoint: endpoint, Work: dispatch.Run, CloseDependents: renderer.Shutdown}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	ready := make(chan service.Identity, 1)
-	go func() { done <- runner.Run(ctx, func(id service.Identity) { ready <- id }); close(done) }()
+	deps := daemonDeps{
+		OnStoreOpened: func(store *foundation.Store, core *appauth.Service) {
+			a.store = store
+			a.auth = core
+		},
+		ProviderDriver: a.peer,
+		ProviderStatus: func(context.Context) domain.ProviderStatus {
+			return domain.ProviderStatus{Provider: "codex", State: "ready", Authentication: "unknown", Reason: "controlled_synthetic_driver_no_native_auth", Models: []string{"controlled-static"}, OutputFormat: "zip", InputFormats: []string{}, OrdinaryUsageAllowed: nil}
+		},
+		WrapScanWorker: func(worker *scan.Worker) work.Processor {
+			return controlledScanSetup{app: a, worker: worker}
+		},
+		ForceListenerOverride: true,
+		OriginRecords:         func() ([]origins.Record, error) { return nil, nil },
+		OnRestart:             func() {},
+	}
+	go func() {
+		done <- runDaemon(ctx, daemonRunOptions{selection: selection, port: port, portSelected: true}, deps, func(v any) error {
+			if id, ok := v.(service.Identity); ok {
+				select {
+				case ready <- id:
+				default:
+				}
+			}
+			return nil
+		})
+		close(done)
+	}()
 	defer func() {
 		cancel()
 		drained := false
@@ -1271,6 +1281,9 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 		if _, e = service.Initialize(selection); e != nil {
 			t.Fatal(e)
 		}
+		if e = persistControlledAIEnabled(context.Background(), selection); e != nil {
+			t.Fatal("persist ai.enabled for task09 controlled launcher:", e)
+		}
 		port = portband.MustPort(t)
 	} else {
 		if _, e = os.Stat(markerPath); e != nil {
@@ -1302,141 +1315,35 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 	}
 
 	a := &controlledApplication{root: root}
-	a.store = foundation.New(nil)
-	realClock := retention.NewRealClock()
-	a.store.SetClock(realClock)
-	a.auth = appauth.New(a.store)
-	a.peer = &controlledPeer{root: root, archives: archives, store: a.store}
-
-	imports := importer.New(a.store, a.auth, a.store, staging.New())
-	cfgCore := configuration.New(a.store, a.auth, configpath.Resolver{})
-	cfgCore.Backup = a.store.BackupStatus
-	retentionCore := retention.New(a.store, a.auth, a.store, a.store, realClock)
-	cfgCore.RetentionStatus = retentionCore.Status
-	cfgCore.RetentionEligibility = retentionCore.Eligibility
-	cfgCore.RetentionAudit = retentionCore.Audit
-	cfgCore.RetentionReconcileClock = func(ctx context.Context, token, key string, rev int64, confirmed bool) (domain.Response, error) {
-		return retentionCore.ReconcileClock(ctx, token, key, retention.ReconcileClockRequest{ExpectedConfigRevision: rev, Confirmed: confirmed})
-	}
-	cfgCore.AIEnabled = true
-	cfgCore.ScansAvailable = true
-	cfgCore.SchedulerAvailable = true
-	cfgCore.GenerationAvailable = true
-	cfgCore.QuestionsAvailable = true
-	cfgCore.ProviderTransportAvailable = true
-
-	queries := query.New(a.store, a.auth, a.store)
-	queries.AIEnabled = true
-	queries.DraftsAvailable = true
-	queries.GenerationAvailable = true
-	queries.QuestionsAvailable = true
-	queries.ScansAvailable = true
-	queries.SchedulerAvailable = true
-	queries.ManagementOverlaysAvailable = true
-	queries.ProviderStatus = a.peer.Status
-
-	copyCore := recovery.New(a.store, a.auth, a.store)
-	sourceCore := appsource.New(a.store, a.auth, a.store, gitreader.New())
-	questionCore := questions.New(a.store, a.auth, sourceCore, codex.SemanticRequestSHA)
-	scanCore := scan.New(a.store, a.auth, a.store, nil)
-	scanWorker := scan.NewWorker(a.store, a.store)
-	scanWorker.Sources = sourceCore
-	scanWorker.Scheduler = scanCore
-	scanWorker.Identity = codex.SemanticRequestSHA
-	cfgCore.SyncSchedules = scanCore.SyncSchedules
-
-	profile, e := service.Load(selection)
-	if e != nil {
-		t.Fatal(e)
-	}
-	sourceCore.Files = sourcefiles.ManagedFiles(profile.DataDir, filepath.Join(root, "profiles-root"), filepath.Join(root, "owner-credential.json"))
-
-	var origin string
-	renderer := newRenderFacade(a.store, a.auth, a.store, func() string { return origin }, nil)
+	a.peer = &controlledPeer{root: root, archives: archives}
 	runCtx, cancelRun := context.WithCancel(context.Background())
-	sourceCore.Lifetime = runCtx
-
-	authoringCore := &importer.Authoring{Core: imports, Profile: profile}
-	endpoint := &localcontrol.HTTP{Authoring: authoringCore, Auth: a.auth, Copies: copyCore, BeforeDrain: cancelRun, Product: func(url string) (http.Handler, error) {
-		origin = url
-		cfgCore.RuntimeEndpoint = url
-		cfgCore.ListenerOverride = true
-		if err := sourceCore.Recover(runCtx); err != nil {
-			return nil, err
-		}
-		if err := scanCore.SyncSchedules(runCtx); err != nil {
-			return nil, err
-		}
-		skillPath, owned, err := skills.Materialize(filepath.Join(profile.DataDir, "storage", "owned-skills"))
-		if err != nil {
-			return nil, err
-		}
-		genCore := generation.New(a.store, a.auth, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
-		scanWorker.AutoDraft = genCore.StartScanDraft
-		cfg, err := a.store.Configuration(runCtx)
-		if err != nil {
-			return nil, err
-		}
-		externalOrigin := configuredExternalOrigin(cfg.Value)
-		reader := httpv1.New(queries, renderer, func() (string, string) { return origin, externalOrigin })
-		return productHandler(a.auth, url, cfg.Value, productRoutes{
-			httpsource.New(sourceCore),
-			httpscans.New(scanCore),
-			httpimports.NewQuestions(imports, genCore, questionCore, reader.DraftPreviewHandler(imports)),
-			reader,
-			httpconfig.New(cfgCore),
-		})
-	}}
-	configureCockpit(endpoint, a.auth, cfgCore, queries, renderer)
-
-	coordinator := &work.ProviderCoordinator{
-		Store:  a.store,
-		Bytes:  a.store,
-		Driver: a.peer,
-		MaintenanceSource: func(ctx context.Context, id string) error {
-			return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
-		},
-		Prepare: func(ctx context.Context, att domain.ProviderAttempt) error {
-			if err := imports.PrepareGeneration(ctx, att); err != nil {
-				return err
-			}
-			if err := questionCore.Prepare(ctx, att); err != nil {
-				return err
-			}
-			return scanWorker.PrepareMaintenance(ctx, att)
-		},
-		Apply: func(tx app.WriteTx, att domain.ProviderAttempt) error {
-			if err := imports.ApplyGeneration(tx, att); err != nil {
-				return err
-			}
-			if err := questionCore.Apply(tx, att); err != nil {
-				return err
-			}
-			return scanWorker.ApplyMaintenance(tx, att)
-		},
-	}
-	dispatch := work.Dispatcher{
-		Store:     a.store,
-		Imports:   imports,
-		Provider:  coordinator,
-		Copies:    copyCore,
-		Purge:     &work.Purger{Store: a.store, Bytes: a.store, Now: realClock.WallNow},
-		Retention: retentionCore,
-		Derived:   work.NewMaintenance(a.store, a.store),
-		Scans:     scanWorker,
-	}
-	runner := service.Runner{
-		Selection:       selection,
-		Port:            port,
-		Storage:         a.store,
-		Endpoint:        endpoint,
-		Work:            dispatch.Run,
-		CloseDependents: renderer.Shutdown,
-	}
-
 	done := make(chan error, 1)
 	ready := make(chan service.Identity, 1)
-	go func() { done <- runner.Run(runCtx, func(id service.Identity) { ready <- id }); close(done) }()
+	deps := daemonDeps{
+		OnStoreOpened: func(store *foundation.Store, core *appauth.Service) {
+			a.store = store
+			a.auth = core
+			a.peer.store = store
+		},
+		ProviderDriver:        a.peer,
+		ProviderStatus:        a.peer.Status,
+		ExtraOwnedPaths:       []string{filepath.Join(root, "profiles-root"), filepath.Join(root, "owner-credential.json")},
+		ForceListenerOverride: true,
+		OriginRecords:         func() ([]origins.Record, error) { return nil, nil },
+		OnRestart:             func() {},
+	}
+	go func() {
+		done <- runDaemon(runCtx, daemonRunOptions{selection: selection, port: port, portSelected: true}, deps, func(v any) error {
+			if id, ok := v.(service.Identity); ok {
+				select {
+				case ready <- id:
+				default:
+				}
+			}
+			return nil
+		})
+		close(done)
+	}()
 	defer func() {
 		cancelRun()
 		drained := false

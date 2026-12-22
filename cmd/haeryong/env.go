@@ -163,6 +163,11 @@ type cmdEnv struct {
 	OriginRecords        func() ([]origins.Record, error)
 	OriginBindingMatch   func([]byte) error
 	TailscaleServeStatus func(ctx context.Context) ([]byte, error)
+	EnvLookup            func(string) (string, bool)
+	Environ              func() []string
+	UserHomeDir          func() (string, error)
+	UserConfigDir        func() (string, error)
+	TempRoot             func() string
 }
 
 type cmdEnvKey struct{}
@@ -194,6 +199,34 @@ func stdinFor(ctx context.Context) io.Reader {
 		return env.Stdin
 	}
 	return os.Stdin
+}
+
+func envLookupFor(ctx context.Context) func(string) (string, bool) {
+	if env := envFrom(ctx); env != nil && env.EnvLookup != nil {
+		return env.EnvLookup
+	}
+	return os.LookupEnv
+}
+
+func environFor(ctx context.Context) []string {
+	if env := envFrom(ctx); env != nil && env.Environ != nil {
+		return env.Environ()
+	}
+	return os.Environ()
+}
+
+func userConfigDirFor(ctx context.Context) func() (string, error) {
+	if env := envFrom(ctx); env != nil && env.UserConfigDir != nil {
+		return env.UserConfigDir
+	}
+	return os.UserConfigDir
+}
+
+func tempDirFor(ctx context.Context) string {
+	if env := envFrom(ctx); env != nil && env.TempRoot != nil {
+		return env.TempRoot()
+	}
+	return os.TempDir()
 }
 
 func openCallerState(ctx context.Context, root string, readOnly bool) (callerState, error) {

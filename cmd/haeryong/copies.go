@@ -113,7 +113,7 @@ func copyCommand(ctx context.Context, opt options, emit func(any) error) error {
 	}
 	credentialPath := opt.flags["credential"]
 	if credentialPath == "" {
-		root, e := clientDirectory(opt)
+		root, e := clientDirectoryCtx(ctx, opt)
 		if e != nil {
 			return e
 		}
