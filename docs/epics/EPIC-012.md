@@ -3,7 +3,7 @@ id: "EPIC-012"
 type: "epic"
 title: "Provider-neutral wiki manager through Dolgorae"
 status: "planned"
-depends_on: ["EPIC-018"]
+depends_on: ["EPIC-019"]
 completion_requires: ["TASK-012-01","TASK-012-02","TASK-012-03","TASK-012-04","TASK-012-05","TASK-012-06","TASK-012-07"]
 ---
 
@@ -31,11 +31,11 @@ the external Dolgorae dependency.
 
 ## Entry gate and execution order
 
-Complete and review [EPIC-018](EPIC-018.md) and [EPIC-017](EPIC-017.md) (after completed [EPIC-016](EPIC-016.md), [EPIC-014](EPIC-014.md),
-[EPIC-013](EPIC-013.md), and [EPIC-010](EPIC-010.md)), including their applicable exit gates,
+Complete and review [EPIC-019](EPIC-019.md) (after completed [EPIC-018](EPIC-018.md#canonical-outcomes), [EPIC-017](EPIC-017.md#canonical-outcomes), [EPIC-016](EPIC-016.md#canonical-outcomes), [EPIC-014](EPIC-014.md#canonical-outcomes),
+[EPIC-013](EPIC-013.md#canonical-outcomes), and [EPIC-010](EPIC-010.md#canonical-outcomes)), including their applicable exit gates,
 before implementation.
 [EPIC-010 Canonical Outcomes](EPIC-010.md#canonical-outcomes) and the closeout
-outcomes of EPIC-013, EPIC-014, EPIC-016, EPIC-017, and EPIC-018 are the preparation basis, and all original evidence and
+outcomes of EPIC-013, EPIC-014, EPIC-016, EPIC-017, EPIC-018, and EPIC-019 are the preparation basis, and all original evidence and
 qualification limits remain with their records. Recheck the actual predecessor
 and source at execution entry. Apply the [execution protocol](../execution-protocol.md),
 the [2026-11-28 owner amendment](../decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae),
@@ -43,7 +43,8 @@ the [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-comp
 the [2026-11-29 cockpit amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement),
 the [2026-12-05 test-pyramid amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate),
 the [2026-12-16 single-port Tailscale amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
-and the [2026-12-17 Gul single-UI and narrowed EPIC-018 amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness) (under which `EPIC-012` delivers backend HTTP `/api/v1`, CLI, configuration, schema, and `operation-manifest.json` surfaces while Gul owns all native UI screens).
+the [2026-12-17 Gul single-UI and narrowed EPIC-018 amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness) (under which `EPIC-012` delivers backend HTTP `/api/v1`, CLI, configuration, schema, and `operation-manifest.json` surfaces while Gul owns all native UI screens),
+and the [2026-12-22 test-optimization amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline).
 
 Tasks 01 through 04 need no Dolgorae and no provider. They change Haeryong
 alone and are verified offline.
@@ -78,7 +79,7 @@ startup or provider call.
 
 | Order | Task | Outcome area | Dependency |
 | --- | --- | --- | --- |
-| 1 | [TASK-012-01](../tasks/EPIC-012/TASK-012-01.md) | Make provider identity and attempt audit provider-neutral | EPIC-018 |
+| 1 | [TASK-012-01](../tasks/EPIC-012/TASK-012-01.md) | Make provider identity and attempt audit provider-neutral | EPIC-019 |
 | 2 | [TASK-012-02](../tasks/EPIC-012/TASK-012-02.md) | Add the manager tool server and proposal intake | TASK-012-01 |
 | 3 | [TASK-012-03](../tasks/EPIC-012/TASK-012-03.md) | Add owner personas, the fixed role contract and scoped notes | TASK-012-02 |
 | 4 | [TASK-012-04](../tasks/EPIC-012/TASK-012-04.md) | Add manager runs, lifecycle proposals and policy categories | TASK-012-03 |
@@ -335,7 +336,7 @@ the exact gate evidence. A refusal is a recorded outcome, not a pass for that
 provider. Proposals must respect the current policy and owner decisions, exact
 historical versions and references must survive every edit path, and the
 predeclared knowledge-quality criteria must be met on a real corpus. Required
-faults, accepted regressions and common checks must pass with exact evidence
+faults, accepted regressions, and both canonical verification pipelines (`make test` and mandatory closeout `make test-deploy` across `unit -> int -> e2e` with all required workload JSON artifacts under `EPIC-019` `vp-8`) must pass with exact evidence
 applicability. No fake daemon, fixture or direct provider run substitutes for
 the actual driver observation.
 

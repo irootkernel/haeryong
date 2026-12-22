@@ -108,7 +108,7 @@ opening a native client.
 
 - Preserve the current owner-amended baseline: Go, Wails v3, the Haeryong-owned skill, supported real subscription AI, version-specific personal review, configurable policies, and authenticated private browser access.
 - The 2026-11-29 owner amendment plans the retirement of the trusted web UI, Browser Connect pairing and the Wails Companion under EPIC-015. Until that Epic delivers, they remain current behavior and stay preserved. The Companion is frozen: make only the corrections needed to keep its accepted behavior, and add no Companion feature.
-- Under the 2026-12-17 owner amendment (`docs/decisions.md`), Gul is the sole owner of all Aquarium tool UIs (under Gul's own unified design system) and the single external Tailscale gateway, while Haeryong focuses on local-only backend delivery (`EPIC-018`) and the Wiki Manager (`EPIC-012` backend API/CLI/manifest surfaces only). Haeryong's delivered `EPIC-017` Tailscale ON/OFF switch and interim trusted web UI remain current preserved behavior until `EPIC-015` (`TASK-015-02`) retires them, but add no new Haeryong web UI features or additional external port exposures.
+- Under the 2026-12-17 owner amendment (`docs/decisions.md`), Gul is the sole owner of all Aquarium tool UIs (under Gul's own unified design system) and the single external Tailscale gateway, while Haeryong focuses on local-only backend delivery (completed `EPIC-018`), production testability seams and the two-tier `make test` / `make test-deploy` verification pipeline (`EPIC-019`), and the Wiki Manager (`EPIC-012` backend API/CLI/manifest surfaces only; sequence `EPIC-017 -> EPIC-018 -> EPIC-019 -> EPIC-012 -> EPIC-015`). Haeryong's delivered `EPIC-017` Tailscale ON/OFF switch and interim trusted web UI remain current preserved behavior until `EPIC-015` (`TASK-015-02`) retires them, but add no new Haeryong web UI features or additional external port exposures.
 - Preserve complete multi-page result directories, ordinary HTML/CSS/JavaScript behavior, remembered owner access, and focused host DOM/token/native-bridge separation. Do not add compulsory author manifests, index.html, source metadata, extension allowlists, or artificial content size/count/depth caps.
 - Execute Epics and Tasks by explicit dependencies. EPIC-001 orders TASK-001-01, 02, 03, 04, 05, 07, then 06. Numeric IDs do not define execution order.
 - Preserve current planning and gate states until actual authorized work establishes a transition. Specification checks, synthetic fixtures, and prototype observations do not pass product gates; follow the execution protocol's real-provider, native, private-device, and independent-review requirements.
@@ -922,3 +922,40 @@ execution dossier `docs/todo/TODO-EPIC-016-test-pyramid.md` is retired into
 [Canonical Outcomes](docs/epics/EPIC-016.md#canonical-outcomes), historical
 `docs/testing/*.md` (including `vp-6`) stay untouched, and AI stays off by
 default.
+
+## EPIC-017 and EPIC-018 (completed) and EPIC-019 test optimization (planned)
+
+[EPIC-017](docs/epics/EPIC-017.md#canonical-outcomes) (`2026-12-17`) and
+narrowed [EPIC-018](docs/epics/EPIC-018.md#canonical-outcomes) (`2026-12-18`,
+`431e5ba`) are **Completed** after Master overall acceptance. The
+[2026-12-22 owner amendment](docs/decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline)
+registers [EPIC-019](docs/epics/EPIC-019.md) (`TASK-019-01 -> TASK-019-05 -> TASK-019-02 -> TASK-019-03 -> TASK-019-04 -> TASK-019-06`,
+[execution dossier](docs/todo/TODO-EPIC-019-test-optimization.md)) immediately
+after `EPIC-018` and ahead of planned [EPIC-012](docs/epics/EPIC-012.md) and
+[EPIC-015](docs/epics/EPIC-015.md)
+(`EPIC-017 -> EPIC-018 -> EPIC-019 -> EPIC-012 -> EPIC-015`). `EPIC-019` keeps
+100% zero network/subprocess/signal/real-clock enforcement across all `unit` and
+`int` specs while allowing scoped `1-B` in-process local SQLite and private temp
+directories only in `Label("integration")`-only files inside storage/assembly
+packages (`internal/adapters/sqlite`, `internal/adapters/foundation`,
+`internal/adapters/clientstate`, `internal/adapters/content/staging`, and
+`tests/integration/...`, verifying populated `rev 1 -> rev 31` forward/rollback
+migrations, retiring ordered SQL-regex `sqlmock` mocks, and reclassifying all 4
+build-tagged live/replay provider files to `manual_provider_live` /
+`manual_provider_replay`); extracts internal `runDaemon` (`main.go:268-527`,
+keeping `os.Unsetenv` in `run()`'s `daemon run` branch) with concrete
+`*foundation.Store` and scan hooks for `controlled_ui_launcher_test.go`
+deduplication alongside host/worker `Clock` seams without introducing a
+monolithic `Store` interface or weakening untagged production security pins
+(`state_prod.go`, `provider_transport.go`); replaces brittle
+prose/table-scraping/raw-`.go`-SHA-256 tests with behavioral contracts; retains
+`0700`-protected E2E failure logs/profiles without `.status.json` child-error
+masking; and splits verification early into routine `make test` (`test-prepare`
+[with 4-target cross-build] `-> test-unit -> test-int -> test-e2e`
+[`test-e2e-system -> test-e2e-ui`]) and mandatory Epic-closeout/Release
+`make test-deploy` (`test-prepare -> deploy-unit -> deploy-int -> deploy-e2e`
+with per-package dry-run filtering, `0 enrolled` sub-layer handling, `-race`
+`check_cockpit_renderer.py`, and hard 5-report verification, zero `test-offline`
+target, and zero quantitative timing gates). Registration is planning only: no
+member has started, no code/Makefile changes in this registration pass, and AI
+stays off by default.

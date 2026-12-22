@@ -59,9 +59,9 @@ All IDs describe planned obligations under [D-08 personal-tool direction](../cha
 
 [EPIC-014](../epics/EPIC-014.md) owns the assembled planned cockpit service profile; its five Tasks own the new manifest, socket, cockpit-principal, shell-origin, host-transport and context-ref observables, verified offline. [EPIC-015](../epics/EPIC-015.md) owns the assembled planned retirement; its five Tasks own the assembled run against a real Gul shell, the verification move, the removals, the Companion disposition and the migrated-profile qualification. The R01-R40 mappings above record contributions only, not delivered capability or a passed inherited scenario. Original source/acceptance text, the EPIC-010 release baseline and the accepted EPIC-003 and EPIC-007 evidence remain unchanged and stay bound to Haeryong's own shell. A fixture shell is not a Gul observation and a removal is not a passed scenario. Every EPIC-015 Task additionally needs the external Gul preflight recorded in its Epic.
 
-## Completed single-port Tailscale runtime and planned Gul backend readiness extensions
+## Completed single-port Tailscale runtime and Gul backend readiness extensions
 
-[EPIC-017](../epics/EPIC-017.md#canonical-outcomes) delivered the single-port configurable local and Tailscale runtime, opaque-sandbox delivery, and actionable mobile/host diagnostics contract across `TASK-017-01` through `TASK-017-05` (completed `2026-12-17`). Under the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness), [EPIC-018](../epics/EPIC-018.md) owns the narrowed two-Task Gul-native UI and single-gateway backend, contract, and owned-skill readiness contract across `TASK-018-01` and `TASK-018-02`. The R01–R40 mappings above record planned `EPIC-018` contributions only, not delivered capabilities or passed gates. Original source/acceptance text and previously accepted Epic evidence remain unchanged.
+[EPIC-017](../epics/EPIC-017.md#canonical-outcomes) delivered the single-port configurable local and Tailscale runtime, opaque-sandbox delivery, and actionable mobile/host diagnostics contract across `TASK-017-01` through `TASK-017-05` (completed `2026-12-17`). Under the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness), [EPIC-018](../epics/EPIC-018.md#canonical-outcomes) delivered the narrowed two-Task Gul-native UI and single-gateway backend, contract, and owned-skill readiness contract across `TASK-018-01` and `TASK-018-02` (completed `2026-12-18`, [assembled gate record](epic-018-gul-readiness-gate.md)). Original source/acceptance text and previously accepted Epic evidence remain unchanged.
 
 ## Planned wiki-manager extension
 
@@ -175,3 +175,28 @@ baseline-to-final coverage closure are owned by
 [test-pyramid-audit.md](test-pyramid-audit.md) (Sections 1–13) and summarized in
 the assembled gate record
 [epic-016-test-pyramid-gate.md](epic-016-test-pyramid-gate.md).
+
+## Testability seams and two-tier verification pipeline (`EPIC-019`)
+
+Under the [2026-12-22 owner amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline),
+planned [EPIC-019](../epics/EPIC-019.md) (`TASK-019-01 -> TASK-019-05 -> TASK-019-02 -> TASK-019-03 -> TASK-019-04 -> TASK-019-06`)
+extends `EPIC-016`'s verification architecture ahead of [EPIC-012](../epics/EPIC-012.md)
+and [EPIC-015](../epics/EPIC-015.md) without modifying any product requirement
+(`R01`–`R40`), inherited acceptance scenario (`C01`–`C09`, `M01`–`M20`),
+supplemental contract case (`X01`–`X20`), or historical `docs/testing/*.md`
+record (`vp-6`, `vp-7`, `epic-001`..`epic-018` gates). Its six Tasks retain
+`0700`-protected E2E failure artifacts without `.status.json` child-error masking,
+split verification early into routine `make test` (`test-prepare` [with 4-target
+cross-build] `-> test-unit -> test-int -> test-e2e` [`test-e2e-system -> test-e2e-ui`]
+for fast `!deploy` checks) and mandatory Epic-closeout/Release `make test-deploy`
+(`test-prepare -> unit -> int -> e2e` for heavy scale-workload, migration-soak,
+and `check_cockpit_renderer.py` opaque-sandbox browser `deploy` checks, with zero
+`test-offline` target), extract internal `runDaemon` (`controlled_ui_launcher_test.go`
+deduplication) and host/worker `Clock` seams without weakening untagged production
+security pins, and replace brittle prose/table-scraping/source-hash and ordered
+SQL-regex `sqlmock` repository tests with behavioral contracts and scoped `1-B`
+local-SQLite `integration` checks (preserving 100% zero network, subprocess,
+signal, and real-clock enforcement across all `unit` and `int`, reclassifying 4
+build-tagged live/replay files to `manual_provider_*`, and verifying populated
+`rev 1 -> rev 31` forward/rollback migrations). Until `EPIC-019` delivers `vp-8`,
+`vp-7` describes current repository execution.

@@ -43,7 +43,8 @@ including their exit gates, before implementation. Recheck the actual
 predecessors and source at execution entry.
 Apply the [execution protocol](../execution-protocol.md), the
 [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement),
-and the [2026-12-17 Gul single-UI and single-gateway amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness).
+the [2026-12-17 Gul single-UI and single-gateway amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness),
+and the [2026-12-22 test-optimization amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline).
 
 The approved order places this Epic last, after [EPIC-012](EPIC-012.md), whose
 owner-facing surfaces must exist in Gul before Haeryong's own screens are
@@ -220,7 +221,7 @@ that was created under the previous release and migrated: the owner reads,
 reviews, annotates, imports and manages the library through Gul, and no request
 to the management listener returns a shell page. The CLI, the owned skill,
 local control, backup and restore must pass their accepted checks. Required
-faults, accepted regressions and the restated common checks must pass with
+faults, accepted regressions, and both restated canonical verification pipelines (`make test` and mandatory closeout/release `make test-deploy` across `unit -> int -> e2e` under `EPIC-019` `vp-8`) must pass with
 exact evidence applicability.
 
 Prepare the assembled original-goal assessment and product review, then obtain
