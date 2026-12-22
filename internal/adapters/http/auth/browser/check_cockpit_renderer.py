@@ -597,8 +597,11 @@ def main():
     parser.add_argument("--browser-cli", type=Path, required=True)
     parser.add_argument("--scratch-root", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--race", action="store_true", help="build the daemon with -race instrumentation")
+    parser.add_argument("--binary", type=Path, help="reuse a prebuilt haeryong_test_state binary")
     args = parser.parse_args()
     proof = {"scope": __doc__, "passed": False, "provider_calls": 0,
+             "race_instrumented": bool(args.race),
              "driver_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
     os.umask(0o077)
     try:
@@ -614,9 +617,17 @@ def main():
                 "contextOptions": {"ignoreHTTPSErrors": True}}}))
             browser = FixtureBrowser(args.browser_cli.resolve(strict=True), work, env, proof)
             stack.callback(browser.close)
-            build = work / "haeryong"
-            subprocess.run(["go", "build", "-tags", "haeryong_test_state", "-o", str(build), "./cmd/haeryong"],
-                           cwd=REPO, env=env, check=True, capture_output=True, timeout=120)
+            if args.binary is not None:
+                build = args.binary.resolve(strict=True)
+                if not build.is_file() or not os.access(build, os.X_OK):
+                    raise RuntimeError(f"Prebuilt cockpit renderer binary is not executable: {build}")
+            else:
+                build = work / "haeryong"
+                cmd = ["go", "build"]
+                if args.race:
+                    cmd.append("-race")
+                cmd.extend(["-tags", "haeryong_test_state", "-o", str(build), "./cmd/haeryong"])
+                subprocess.run(cmd, cwd=REPO, env=env, check=True, capture_output=True, timeout=120)
             proof["binary_sha256"] = hashlib.sha256(build.read_bytes()).hexdigest()
             previous = os.environ.get("HAERYONG_TEST_STATE_DIR")
             os.environ["HAERYONG_TEST_STATE_DIR"] = str(work / "app-state")

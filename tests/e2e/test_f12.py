@@ -16,7 +16,7 @@ from .test_references import reference_ready
 from .test_search import F12SearchProbe
 from tests.manual import owner_records_support as support
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system, pytest.mark.deploy]
 
 
 def hash_file(path):

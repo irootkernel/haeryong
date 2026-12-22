@@ -5,7 +5,7 @@ import hashlib
 import pytest
 from tests.contracts import contract as c
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def test_document_purpose_public_cli_import_revision_restart_and_invalid_input(product, owner, tmp_path):

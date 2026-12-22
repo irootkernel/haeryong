@@ -15,7 +15,7 @@ import pytest
 from .harness import digest, write_json
 from .test_search_jobs import derived_jobs
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def lookup(product, owner, text="", **filters):
@@ -70,6 +70,7 @@ def test_search_SC08_public_cli_errors_head_literals_and_pagination(product, own
     assert product.data("GET", "/api/v1/capabilities", client=owner)["features"]["search"] is True
 
 
+@pytest.mark.deploy
 def test_search_SC16_independent_large_unique_boundaries_and_terminal_tail(product, owner, tmp_path):
     generator = Path(__file__).parents[1] / "fixtures" / "search-large" / "generate.py"
     spec = importlib.util.spec_from_file_location("search_large", generator)
@@ -82,7 +83,7 @@ def test_search_SC16_independent_large_unique_boundaries_and_terminal_tail(produ
     started = time.monotonic()
     _, _, published = product.import_tree(owner, source, timeout=120)
     version = published["version_id"]
-    ready(product, owner, version, timeout=500)
+    ready(product, owner, version, timeout=1500)
     for row in identity["markers"]:
         result = lookup(product, owner, '"' + row["literal"] + '"', kind="page")
         assert [(hit["version_id"], hit["page_path"]) for hit in result["items"]] == [(version, "large.html")], row["literal"]

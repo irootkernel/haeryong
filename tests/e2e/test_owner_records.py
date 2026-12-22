@@ -8,7 +8,7 @@ import pytest
 from .test_annotations import create
 from tests.manual import owner_records_support as support
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def populated(product, owner):

@@ -19,7 +19,7 @@ import yaml
 
 from .harness import Product, Proxy, Task09ControlledRunner, operation
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 @pytest.fixture

@@ -130,6 +130,7 @@ def create_local_draft(product, owner, tmp_path, files):
     return submitted["draft"]
 
 
+@pytest.mark.e2e_system
 def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
     product = renderer_product
     owner = product.owner()
@@ -156,6 +157,7 @@ def test_socket_ceiling_host_origin_and_passive_reads(renderer_product):
     )["last_seen_at"] == before["last_seen_at"]
 
 
+@pytest.mark.e2e_ui
 def test_describe_exact_bytes_flags_and_no_ai(renderer_product):
     product = renderer_product
     expected_local = [product.endpoint]
@@ -287,6 +289,7 @@ def set_network(product, owner, tmp_path, changes):
     wait_for_restart(product, current)
 
 
+@pytest.mark.e2e_system
 def test_socket_restart_context_restore_events_delivery_and_status(renderer_product, tmp_path):
     product = renderer_product
     owner = product.owner()
@@ -492,6 +495,7 @@ def test_socket_restart_context_restore_events_delivery_and_status(renderer_prod
     assert frame["stream_epoch"] != old_epoch and frame["resume_cursor"] == resume
 
 
+@pytest.mark.e2e_ui
 def test_pinned_gul_reads_live_discovery(tmp_path, request):
     source = os.environ.get("HAERYONG_GUL_CONTRACT_SOURCE")
     if not source:

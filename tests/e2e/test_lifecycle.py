@@ -7,7 +7,7 @@ from urllib.parse import urlencode
 import pytest
 from .test_annotations import create, content
 from .test_references import reference_ready
-pytestmark=pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 def key(): return str(uuid.uuid4())
 def plan(product,owner,document,operation):

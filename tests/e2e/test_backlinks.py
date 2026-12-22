@@ -6,7 +6,7 @@ import uuid
 import pytest
 from .test_references import reference_ready
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def wait_created_jobs(product, owner, ids):

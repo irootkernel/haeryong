@@ -30,3 +30,18 @@ commands:
     tags: [test, validation]
     parser: generic
     timeout_sec: 8400
+  test-e2e-system:
+    command: ["make", "test-e2e-system"]
+    tags: [test, validation]
+    parser: generic
+    timeout_sec: 8400
+  test-e2e-ui:
+    command: ["make", "test-e2e-ui"]
+    tags: [test, validation]
+    parser: generic
+    timeout_sec: 1200
+  test-deploy:
+    command: ["make", "test-deploy"]
+    tags: [test, deploy, validation]
+    parser: generic
+    timeout_sec: 10200

@@ -6,21 +6,38 @@ import uuid
 
 import pytest
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
-def _data_with_recovering_retry(product, method, path, *, client=None, attempts=3):
+def _request_with_recovering_retry(product, method, path, *, client=None, raw=False, attempts=3):
     """Retry bounded retryable 503 SERVICE_RECOVERING responses during post-SIGKILL recovery."""
     for attempt in range(attempts):
-        status, value, headers = product.request(method, path, client=client)
+        status, value, headers = product.request(method, path, client=client, raw=raw)
         if status in {200, 201, 202, 204}:
-            return value.get("data") if isinstance(value, dict) else value
-        err = value.get("error") if isinstance(value, dict) else None
+            return status, value, headers
+        err = None
+        if not raw and isinstance(value, dict):
+            err = value.get("error")
+        elif raw and value:
+            try:
+                parsed = json.loads(value)
+                err = parsed.get("error") if isinstance(parsed, dict) else None
+            except ValueError:
+                err = None
         if (
             status == 503
-            and isinstance(err, dict)
-            and err.get("code") == "SERVICE_RECOVERING"
-            and err.get("retryable") is True
+            and (
+                (
+                    isinstance(err, dict)
+                    and err.get("code") == "SERVICE_RECOVERING"
+                    and err.get("retryable") is True
+                )
+                or (
+                    method == "HEAD"
+                    and not value
+                    and any(k.lower() == "retry-after" for k in headers)
+                )
+            )
             and attempt + 1 < attempts
         ):
             retry_after = next(
@@ -37,6 +54,11 @@ def _data_with_recovering_retry(product, method, path, *, client=None, attempts=
             continue
         raise AssertionError(f"HTTP {status}: {method} {path.split('?')[0]}")
     raise AssertionError(f"Exhausted {attempts} recovery retries for {method} {path.split('?')[0]}")
+
+
+def _data_with_recovering_retry(product, method, path, *, client=None, attempts=3):
+    _, value, _ = _request_with_recovering_retry(product, method, path, client=client, raw=False, attempts=attempts)
+    return value.get("data") if isinstance(value, dict) else value
 
 
 def reference_jobs(product, owner, version):
@@ -113,7 +135,7 @@ def test_references_RF02_RF06_public_import_restart_and_stable_derived_identity(
     assert first["items"][0]["resolution"] == "unavailable"
     assert first["items"][0]["target"] is None and first["items"][0]["label"] is None
     assert first["next_cursor"]
-    status, empty, headers = product.request("HEAD", route + "?limit=1", client=owner, raw=True)
+    status, empty, headers = _request_with_recovering_retry(product, "HEAD", route + "?limit=1", client=owner, raw=True)
     assert status == 200 and empty == b"" and int(headers["Content-Length"]) > 0
     cli_first = product.cli(["references", "list", "--version", version, "--limit", "1"], client=owner)["data"]
     assert cli_first == first

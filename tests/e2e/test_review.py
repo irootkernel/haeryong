@@ -2,7 +2,7 @@
 import uuid
 import pytest
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def imported(product, owner, tmp_path):

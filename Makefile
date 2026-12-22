@@ -14,16 +14,23 @@ ifeq ($(KEEP_GOING),1)
 LEAF_FLAGS = --keep-going
 endif
 
-.PHONY: test-deps test test-prepare test-unit test-int test-e2e
+.PHONY: test-deps test test-prepare test-unit test-int test-integration test-e2e test-e2e-system test-e2e-ui test-deploy
 
 test:
 ifeq ($(KEEP_GOING),1)
-	$(call keep-going-stages,prepare unit integration e2e)
+	$(call keep-going-stages,prepare unit int e2e)
 else
 	$(MAKE) test-prepare
 	$(MAKE) test-unit
 	$(MAKE) test-int
 	$(MAKE) test-e2e
+endif
+
+test-deploy:
+ifeq ($(KEEP_GOING),1)
+	$(call keep-going-stages,deploy-prepare deploy-unit deploy-int deploy-e2e)
+else
+	$(PYTHON) -B tests/run_checks.py deploy $(LEAF_FLAGS)
 endif
 
 # Explicit one-time dependency preparation; common test stages never install.
@@ -38,7 +45,15 @@ test-unit:
 	$(PYTHON) -B tests/run_checks.py unit $(LEAF_FLAGS)
 
 test-int:
-	$(PYTHON) -B tests/run_checks.py integration $(LEAF_FLAGS)
+	$(PYTHON) -B tests/run_checks.py int $(LEAF_FLAGS)
+
+test-integration: test-int
 
 test-e2e:
 	$(PYTHON) -B tests/run_checks.py e2e $(LEAF_FLAGS)
+
+test-e2e-system:
+	$(PYTHON) -B tests/run_checks.py e2e-system $(LEAF_FLAGS)
+
+test-e2e-ui:
+	$(PYTHON) -B tests/run_checks.py e2e-ui $(LEAF_FLAGS)

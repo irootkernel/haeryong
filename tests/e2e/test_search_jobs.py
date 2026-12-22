@@ -4,7 +4,7 @@ import urllib.parse
 
 import pytest
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def derived_jobs(product, owner, version):

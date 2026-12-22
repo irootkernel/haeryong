@@ -9,7 +9,7 @@ import pytest
 from .test_lifecycle import transition, commit
 from .test_references import reference_ready
 from .test_annotations import create
-pytestmark=pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 def key():return str(uuid.uuid4())
 def purge_plan(product,owner,document):

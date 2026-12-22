@@ -10,7 +10,7 @@ import pytest
 from .harness import operation
 from .test_copies import copy_cli
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def author(product, owner, action, *args, key=None, code=0):

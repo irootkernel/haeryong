@@ -9,7 +9,7 @@ import pytest
 
 from .harness import Product, operation
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 @pytest.fixture

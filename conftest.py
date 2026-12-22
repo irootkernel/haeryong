@@ -116,3 +116,8 @@ def pytest_collection_modifyitems(items):
         marks = [name for name in ("unit", "integration", "e2e") if item.get_closest_marker(name)]
         if len(marks) != 1:
             raise pytest.UsageError(f"Exactly one test layer is required: {item.nodeid}")
+        submarks = [name for name in ("e2e_system", "e2e_ui") if item.get_closest_marker(name)]
+        if len(submarks) > 1:
+            raise pytest.UsageError(f"Conflicting E2E sub-stage markers on {item.nodeid}: {submarks}")
+        if submarks and marks[0] != "e2e":
+            raise pytest.UsageError(f"E2E sub-stage marker requires pytest.mark.e2e: {item.nodeid}")

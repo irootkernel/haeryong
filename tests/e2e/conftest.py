@@ -221,6 +221,12 @@ def cleanup_private_case(request, tmp_path):
 
 @pytest.fixture(scope="session")
 def binaries(tmp_path_factory):
+    prebuilt = os.environ.get("HAERYONG_E2E_BIN_DIR")
+    if prebuilt:
+        output = Path(prebuilt)
+        if not (output / "haeryong").is_file() or not (output / "f12").is_file():
+            raise RuntimeError(f"HAERYONG_E2E_BIN_DIR is missing haeryong or f12 binary: {output}")
+        return output
     root = Path(__file__).resolve().parents[2]
     output = shared_artifact_root(tmp_path_factory) / "binaries"
     env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly"}

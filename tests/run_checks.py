@@ -400,9 +400,51 @@ class Checks:
 
 
 
+def _parse_label_args(raw_args):
+    parts = [part.strip() for part in raw_args.split(",") if part.strip()]
+    if not parts:
+        return None
+    labels = []
+    for part in parts:
+        match = _LABEL_STR_RE.fullmatch(part)
+        if not match:
+            return None
+        labels.append(match.group(1))
+    return labels
+
+
+def _validate_label_combo(labels):
+    """Validate combined Ginkgo labels: exactly one primary layer plus optional 'deploy'."""
+    if not labels:
+        raise ValueError("empty label set")
+    combined = set(labels)
+    if "persistence" in combined:
+        raise ValueError(f"forbidden persistence label {sorted(combined)}")
+    unknown = combined - ALLOWED_GINKGO_LABELS
+    if unknown:
+        raise ValueError(f"unknown label(s) {sorted(unknown)}")
+    primaries = combined & ALLOWED_GINKGO_PRIMARY_LABELS
+    has_deploy = DEPLOY_GINKGO_LABEL in combined
+    if len(primaries) != 1:
+        raise ValueError(f"invalid or mixed layer labels {sorted(combined)}")
+    primary = next(iter(primaries))
+    if has_deploy and primary in MANUAL_GINKGO_LABELS:
+        raise ValueError(f"forbidden deploy modifier on manual label {sorted(combined)}")
+    return primary, has_deploy
+
+
+def _spec_matches_filter(spec, layer, deploy):
+    combined = set(spec.get("LeafNodeLabels") or [])
+    for group in (spec.get("ContainerHierarchyLabels") or []):
+        if group:
+            combined.update(group)
+    if layer not in combined:
+        return False
+    return (DEPLOY_GINKGO_LABEL in combined) == bool(deploy)
+
+
 def _discover_go_packages(layer, root=None):
     target_root = ROOT if root is None else Path(root)
-    pattern = re.compile(r'\bLabel\s*\(\s*"' + re.escape(layer) + r'"\s*,?\s*\)')
     packages = set()
     for base in ("cmd", "internal", "tests/integration"):
         base_dir = target_root / base
@@ -410,8 +452,11 @@ def _discover_go_packages(layer, root=None):
             continue
         for path in base_dir.rglob("*_test.go"):
             text = path.read_text()
-            if pattern.search(text):
-                packages.add("./" + str(path.parent.relative_to(target_root)))
+            for match in _LABEL_CALL_RE.finditer(text):
+                labels = _parse_label_args(match.group(1))
+                if labels and layer in labels:
+                    packages.add("./" + str(path.parent.relative_to(target_root)))
+                    break
     return sorted(packages)
 
 
@@ -422,8 +467,53 @@ def go_packages(layer, root=None):
     return packages
 
 
-def go_suite(layer, work, env, keep_going=False):
-    report = work / f"go-{layer}.json"
+def _select_packages_from_dryrun(reports, candidates, layer, deploy, root=None):
+    target_root = ROOT if root is None else Path(root)
+    by_identity = {str((target_root / pkg).resolve()): pkg for pkg in candidates}
+    matched = set()
+    for suite in reports:
+        if not isinstance(suite, dict):
+            raise CheckFailure("Malformed suite entry in Ginkgo dry-run report")
+        suite_path = suite.get("SuitePath")
+        if not isinstance(suite_path, str) or not suite_path:
+            raise CheckFailure("Ginkgo dry-run suite report missing SuitePath")
+        identity = str((target_root / suite_path).resolve())
+        if identity not in by_identity:
+            continue
+        specs = suite.get("SpecReports") or []
+        if not isinstance(specs, list):
+            raise CheckFailure("Malformed SpecReports in Ginkgo dry-run report")
+        for spec in specs:
+            if not isinstance(spec, dict):
+                continue
+            if spec.get("LeafNodeType") not in {"It", "Specify"}:
+                continue
+            if _spec_matches_filter(spec, layer, deploy):
+                matched.add(by_identity[identity])
+                break
+    return sorted(matched)
+
+
+def dry_run_select_packages(layer, deploy, candidates, work, env, stem, root=None):
+    target_root = ROOT if root is None else Path(root)
+    report = work / f"go-{stem}-dryrun.json"
+    args = [
+        "go", "tool", "ginkgo", "--dry-run", "--no-color",
+        f"--output-dir={work}", f"--json-report={report.name}", *candidates,
+    ]
+    command(args, work / f"go-{stem}-dryrun.log", env, timeout=300, cwd=target_root)
+    try:
+        reports = json.loads(report.read_text())
+    except (OSError, ValueError) as error:
+        raise CheckFailure(f"Required {stem} dry-run report unavailable or malformed") from error
+    if not isinstance(reports, list) or not reports:
+        raise CheckFailure(f"Required {stem} dry-run report must contain suites")
+    return _select_packages_from_dryrun(reports, candidates, layer, deploy, root=target_root)
+
+
+def go_suite(layer, work, env, keep_going=False, *, deploy=False, report_name=None, dryrun_report=None):
+    stem = report_name or (("deploy-" if deploy else "") + layer)
+    report = work / f"go-{stem}.json"
     # Ginkgo applies one deadline to compilation and all selected package suites.
     # Final EPIC-016 (TASK-016-08) 3x hang-guard budgets under 2026-12-08 pure
     # in-memory unit/integration isolation: unit 420s (~3.57x slowest observed
@@ -433,15 +523,37 @@ def go_suite(layer, work, env, keep_going=False):
     budget = 240 if layer == "integration" else 420
     workers = parallel_workers()
     offset = port_band_offset(env)
-    packages = go_packages(layer)
+    candidates = go_packages(layer)
+    if dryrun_report is not None:
+        try:
+            dry_reports = json.loads(Path(dryrun_report).read_text())
+        except (OSError, ValueError) as error:
+            raise CheckFailure(f"Required {stem} dry-run report unavailable or malformed") from error
+        if not isinstance(dry_reports, list) or not dry_reports:
+            raise CheckFailure(f"Required {stem} dry-run report must contain suites")
+        packages = _select_packages_from_dryrun(dry_reports, candidates, layer, deploy)
+    else:
+        packages = dry_run_select_packages(layer, deploy, candidates, work, env, stem)
+    if not packages:
+        if deploy:
+            report.write_text(json.dumps({
+                "layer": layer,
+                "deploy": True,
+                "enrolled": 0,
+                "packages": [],
+            }, indent=2) + "\n")
+            print(f"{stem}: 0 enrolled (no matching specs); succeeded", flush=True)
+            return
+        raise CheckFailure(f"No meaningful Go suite selected for {layer} && !deploy")
+    label_filter = f"{layer} && deploy" if deploy else f"{layer} && !deploy"
     args = ["go", "tool", "ginkgo", "--race", f"--procs={workers}", "--fail-on-empty", "--fail-on-pending", "--no-color",
-            f"--timeout={budget}s", f"--label-filter={layer}", f"--output-dir={work}",
+            f"--timeout={budget}s", f"--label-filter={label_filter}", f"--output-dir={work}",
             f"--json-report={report.name}", *packages]
     if keep_going:
         args.insert(3, "--keep-going")
     failure = None
     try:
-        command(args, work / f"go-{layer}.log",
+        command(args, work / f"go-{stem}.log",
                 env | {"HAERYONG_TEST_LAYER": layer, "HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)},
                 timeout=budget + 500)
     except CheckFailure as error:
@@ -449,7 +561,7 @@ def go_suite(layer, work, env, keep_going=False):
     try:
         reports = json.loads(report.read_text())
     except (OSError, ValueError) as error:
-        raise CheckFailure(f"Required {layer} report unavailable or malformed; child failure={failure}") from error
+        raise CheckFailure(f"Required {stem} report unavailable or malformed; child failure={failure}") from error
     if not isinstance(reports, list) or not reports:
         raise CheckFailure("Required Go report must contain suites")
     expected = {str((ROOT / package).resolve()): package for package in packages}
@@ -492,13 +604,13 @@ def go_suite(layer, work, env, keep_going=False):
     if missing:
         suite_failures.insert(0, "Missing suite report: " + ", ".join(missing))
     if suite_failures:
-        raise CheckFailure(f"Required {layer} suites failed or did not run: "
+        raise CheckFailure(f"Required {stem} suites failed or did not run: "
                            + " | ".join(suite_failures) + f"; child failure={failure}")
     selected = [spec for suite in reports for spec in suite["SpecReports"]
-                if layer in (spec.get("LeafNodeLabels") or []) or any(labels and layer in labels for labels in (spec.get("ContainerHierarchyLabels") or []))]
+                if _spec_matches_filter(spec, layer, deploy)]
     if failure or not selected or any(spec["State"] != "passed" for spec in selected):
-        raise CheckFailure(f"Required {layer} specs were absent, failed, pending or skipped; child failure={failure}")
-    print(f"{layer}: {len(selected)} selected specs passed; filtered other layers are not required skips", flush=True)
+        raise CheckFailure(f"Required {stem} specs were absent, failed, pending or skipped; child failure={failure}")
+    print(f"{stem}: {len(selected)} selected specs passed; filtered other layers are not required skips", flush=True)
 
 
 def prepare(work, env, keep_going=False):
@@ -556,7 +668,22 @@ def prepare(work, env, keep_going=False):
         raise CheckFailure("Required prepare checks failed")
 
 
-ALLOWED_GINKGO_LABELS = frozenset({"unit", "integration", "manual_references", "manual_sc19"})
+PRIMARY_GINKGO_LAYERS = frozenset({"unit", "integration"})
+MANUAL_GINKGO_LABELS = frozenset({"manual_references", "manual_sc19"})
+ALLOWED_GINKGO_PRIMARY_LABELS = PRIMARY_GINKGO_LAYERS | MANUAL_GINKGO_LABELS
+DEPLOY_GINKGO_LABEL = "deploy"
+ALLOWED_GINKGO_LABELS = ALLOWED_GINKGO_PRIMARY_LABELS | frozenset({DEPLOY_GINKGO_LABEL})
+_LABEL_CALL_RE = re.compile(r'\bLabel\s*\(([^)]*)\)', re.S)
+_LABEL_STR_RE = re.compile(r'"([^"\\]*)"')
+_VAR_IT_RE = re.compile(r'var\s+_\s*=\s*It\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*Label\s*\(([^)]*)\)', re.S)
+
+DEPLOY_SYSTEM_REQUIRED_REPORTS = (
+    "f12.json",
+    "f12-http.json",
+    "sc20.json",
+    "rf07-f12.json",
+    "sc16.json",
+)
 
 
 def _go_module_path(root):
@@ -576,9 +703,17 @@ def validate_layers(root=None):
             continue
         for path in base_dir.rglob("*_test.go"):
             text = path.read_text()
-            registrations = re.findall(r'var _ = It\("([^"]+)", Label\("([^"]+)"\)', text)
-            if text.count("var _ = It(") != len(registrations) or any(layer not in ALLOWED_GINKGO_LABELS for _, layer in registrations):
+            registrations = list(_VAR_IT_RE.finditer(text))
+            if text.count("var _ = It(") != len(registrations):
                 raise RuntimeError("Every Go scenario needs one explicit layer: " + str(path.relative_to(target_root)))
+            for match in registrations:
+                labels = _parse_label_args(match.group(1))
+                try:
+                    _validate_label_combo(labels)
+                except ValueError as error:
+                    raise RuntimeError(
+                        f"Every Go scenario needs one explicit layer ({error}): {path.relative_to(target_root)}"
+                    ) from error
             controlled_launcher = (
                 path.relative_to(target_root).as_posix() == "cmd/haeryong/controlled_ui_launcher_test.go"
                 and text.startswith("//go:build haeryong_controlled_ui\n\n")
@@ -677,14 +812,14 @@ def validate_ginkgo_dry_run(work, env, root=None):
             full_text = spec.get("FullText") or spec.get("LeafNodeText") or "<unnamed>"
             if not combined:
                 violations.append(f"{suite_path}: unlabeled spec: {full_text}")
-            elif "persistence" in combined:
-                violations.append(f"{suite_path}: forbidden persistence label {sorted(combined)}: {full_text}")
-            elif len(combined) != 1 or not combined.issubset(ALLOWED_GINKGO_LABELS):
-                violations.append(f"{suite_path}: invalid or mixed layer labels {sorted(combined)}: {full_text}")
             else:
-                only_label = next(iter(combined))
-                if only_label in observed_layer_pkgs and identity in expected:
-                    observed_layer_pkgs[only_label].add(expected[identity])
+                try:
+                    primary, _has_deploy = _validate_label_combo(combined)
+                except ValueError as error:
+                    violations.append(f"{suite_path}: {error}: {full_text}")
+                else:
+                    if primary in observed_layer_pkgs and identity in expected:
+                        observed_layer_pkgs[primary].add(expected[identity])
     missing = [pkg for identity, pkg in expected.items() if identity not in seen]
     if missing:
         violations.insert(0, "Missing suite(s) in dry-run report: " + ", ".join(missing))
@@ -805,53 +940,141 @@ def validate_upper_layer_deps(work, env, root=None):
         raise CheckFailure("Guard 3 (upper-layer test & production dependency bans) failed: " + " | ".join(violations[:10]))
 
 
-def pytest_suite(layer, paths, work, env, keep_going=False):
-    progress = work / f"pytest-{layer}.progress.log"
+def _pytest_collect_count(paths, marker_expr, work, env, label):
+    args = [
+        sys.executable, "-B", "-m", "pytest", "--collect-only", "-q",
+        "--strict-config", "--strict-markers", "-W", "error",
+        "-m", marker_expr, *paths,
+    ]
+    collect_env = dict(env)
+    # Strip required-stage/contract-report hooks so --collect-only returns 0 or 5 cleanly.
+    collect_env.pop("HAERYONG_REQUIRED_TEST_STAGE", None)
+    collect_env.pop("HAERYONG_CONTRACT_REPORT", None)
+    log = work / f"pytest-{label}-collect.log"
+    completed = subprocess.run(args, cwd=ROOT, env=collect_env, capture_output=True, text=True, timeout=120)
+    stdout = completed.stdout or ""
+    stderr = completed.stderr or ""
+    log.write_text(stdout + stderr, encoding="utf-8")
+    if completed.returncode == 5:
+        return 0
+    if (
+        completed.returncode == 4
+        and "no tests collected" in stdout
+        and "ERROR: Selected contract suite collected no tests" in stderr
+    ):
+        return 0
+    if completed.returncode != 0:
+        raise CheckFailure(
+            f"Required pytest collection failed for {label} (exit {completed.returncode}); private log={log}"
+        )
+    return 1
+
+
+def pytest_suite(layer, paths, work, env, keep_going=False, *, marker_expr=None, is_e2e=None, allow_empty=False, use_xdist=None):
+    e2e_mode = (layer == "e2e") if is_e2e is None else bool(is_e2e)
+    xdist_enabled = e2e_mode if use_xdist is None else bool(use_xdist)
     offset = port_band_offset(env)
+    if allow_empty and marker_expr:
+        found = _pytest_collect_count(paths, marker_expr, work, env, layer)
+        if found == 0:
+            (work / f"pytest-{layer}.enrolled.json").write_text(
+                json.dumps({"layer": layer, "marker": marker_expr, "enrolled": 0}, indent=2) + "\n"
+            )
+            print(f"pytest-{layer}: 0 enrolled for -m {marker_expr!r}; succeeded", flush=True)
+            return
+    progress = work / f"pytest-{layer}.progress.log"
     args = [sys.executable, "-B", "-m", "pytest", "--strict-config", "--strict-markers", "-W", "error",
             "--haeryong-progress", str(progress),
-            "--basetemp", str(work / "pytest-tmp"), f"--junitxml={work / ('pytest-'+layer+'.xml')}", *paths]
-    if layer == "e2e":
+            "--basetemp", str(work / "pytest-tmp"), f"--junitxml={work / ('pytest-'+layer+'.xml')}"]
+    if marker_expr:
+        args.extend(["-m", marker_expr])
+    args.extend(paths)
+    if xdist_enabled:
         args[4:4] = ["-p", "xdist", "-n", str(parallel_workers()), "--dist", "worksteal", "--max-worker-restart=0"]
     if not keep_going:
         args.insert(4, "-x")
     command(args, work / f"pytest-{layer}.log",
             env | {"HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)},
-            timeout=8100 if layer == "e2e" else 180,
+            timeout=8100 if e2e_mode else 180,
             progress=progress)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=["new-run", "prepare", "unit", "integration", "e2e"])
-    parser.add_argument("--keep-going", action="store_true", help="continue independent checks; retain every failure")
-    args = parser.parse_args()
-    if args.stage == "new-run":
-        print(new_run())
-        return 0
-    if os.environ.get("PYTEST_ADDOPTS"):
-        raise RuntimeError("PYTEST_ADDOPTS must be unset for the canonical required stages")
-    offset = port_band_offset(os.environ)
-    workers = parallel_workers()
-    os.umask(0o077)
-    env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly",
-                        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1",
-                        "HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)}
-    os.environ.update({key: env[key] for key in ("GOTOOLCHAIN", "GOPROXY", "GOSUMDB", "GOFLAGS")})
-    selected_go = toolchain()
-    env.update({key: os.environ[key] for key in ("PATH", "GOROOT") if key in os.environ})
-    host_os, host_arch = subprocess.check_output(["go", "env", "GOHOSTOS", "GOHOSTARCH"], env=env, text=True).splitlines()
-    env.update({"GOOS": host_os, "GOARCH": host_arch, "CGO_ENABLED": "1"})
-    root = run_root()
-    work = root / args.stage
+def build_e2e_binaries(bin_dir, env):
+    bin_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for name, package in (("haeryong", "./cmd/haeryong"), ("f12", "./tests/fixtures/f12")):
+        command(
+            ["go", "build", "-race", "-o", str(bin_dir / name), package],
+            bin_dir / f"build-{name}.log",
+            env,
+            timeout=120,
+        )
+    return bin_dir
+
+
+def resolve_browser_cli(env):
+    configured = env.get("HAERYONG_BROWSER_CLI", "").strip()
+    if configured:
+        candidate = Path(configured)
+        if not candidate.is_file() or not os.access(candidate, os.X_OK):
+            raise CheckFailure(f"HAERYONG_BROWSER_CLI is not executable: {candidate}")
+        return str(candidate.resolve())
+    found = shutil.which("playwright-cli", path=env.get("PATH"))
+    if not found:
+        raise CheckFailure(
+            "playwright-cli not found on PATH; set HAERYONG_BROWSER_CLI or install playwright-cli"
+        )
+    return str(Path(found).resolve())
+
+
+def verify_deploy_system_reports(work):
+    problems = []
+    for name in DEPLOY_SYSTEM_REQUIRED_REPORTS:
+        path = work / name
+        if not path.is_file() or path.is_symlink():
+            problems.append(f"{name}: missing")
+            continue
+        raw = path.read_bytes()
+        if not raw.strip():
+            problems.append(f"{name}: empty")
+            continue
+        try:
+            parsed = json.loads(raw)
+        except ValueError as error:
+            problems.append(f"{name}: invalid JSON ({error})")
+            continue
+        if not isinstance(parsed, (dict, list)) or not parsed:
+            problems.append(f"{name}: empty JSON payload")
+    if problems:
+        raise CheckFailure(
+            "deploy-e2e-system required workload reports missing or invalid: " + "; ".join(problems)
+        )
+
+
+def _check_e2e_prerequisites():
+    host = (platform.system(), platform.machine())
+    if host not in {("Darwin", "arm64"), ("Linux", "aarch64"), ("Linux", "arm64")}:
+        raise RuntimeError("Required E2E native runtime: macOS or Linux ARM64")
+    compiler = subprocess.check_output(["go", "env", "CC"], text=True).strip()
+    if not shutil.which(compiler):
+        raise RuntimeError("Native C compiler is required for race instrumentation")
+
+
+def _make_stage_work(root, subdir):
+    work = root / subdir
     work.mkdir(mode=0o700)
     (work / "tmp").mkdir(mode=0o700)
+    return work
+
+
+def _stage_env(base_env, work, required_stage, substage, *, e2e_bin_dir=None):
+    env = dict(base_env)
     # Reports and normal scratch keep the run root. Daemon fixtures allocate
     # their socket-bearing profiles separately when the physical path is long.
     env["TMPDIR"] = str(work / "tmp")
     env["HAERYONG_TEST_STAGE_DIR"] = str(work)
     env["HAERYONG_DOCS_TEST_TMP_ROOT"] = str(work / "tmp")
-    env["HAERYONG_REQUIRED_TEST_STAGE"] = args.stage
+    env["HAERYONG_REQUIRED_TEST_STAGE"] = required_stage
+    env["HAERYONG_TEST_SUBSTAGE"] = substage
     env["HAERYONG_CONTRACT_REPORT"] = str(work / "contracts.json")
     env["HAERYONG_TASK005_WORKLOAD_REPORT"] = str(work / "f12.json")
     env["HAERYONG_TASK004_WORKLOAD_REPORT"] = str(work / "f12-http.json")
@@ -859,30 +1082,348 @@ def main():
     env["HAERYONG_SC20_REPORT"] = str(work / "sc20.json")
     env["HAERYONG_RF07_F12_REPORT"] = str(work / "rf07-f12.json")
     env["HAERYONG_SC16_REPORT"] = str(work / "sc16.json")
-    (work / "environment.json").write_text(json.dumps({"platform": platform.platform(), "python": platform.python_version(), "stage": args.stage, "go_toolchain": selected_go,
-                                                      "parallel_workers": workers, "port_band_offset": offset,
-                                                      "scope": "Headless local tests only; no browser, provider, remote CI or AMD64 runtime claim"}, indent=2)+"\n")
-    print(f"Stage {args.stage}; private artifacts={work}", flush=True)
-    checks = Checks(work, args.keep_going)
-    if args.stage == "prepare":
-        checks.run("prepare", lambda: prepare(work, env, args.keep_going))
-    elif args.stage == "unit":
-        checks.run("go-unit", lambda: go_suite("unit", work, env, args.keep_going))
-        checks.run("pytest-unit", lambda: pytest_suite("unit", ["tests/unit"], work, env, args.keep_going))
-    elif args.stage == "integration":
-        checks.run("go-integration", lambda: go_suite("integration", work, env, args.keep_going))
-        checks.run("pytest-integration", lambda: pytest_suite("integration", ["tests/contracts", "docs/testing/test_validate_docs.py"], work, env, args.keep_going))
+    if e2e_bin_dir is not None:
+        env["HAERYONG_E2E_BIN_DIR"] = str(e2e_bin_dir)
+    return env
+
+
+def _write_env_json(work, stage, substage, selected_go, workers, offset):
+    if substage in ("deploy", "deploy-e2e", "deploy-e2e-ui"):
+        scope = "Local deploy verification including real headless Chrome fixture and offline Companion readerfacade; no provider, remote CI or AMD64 runtime claim"
     else:
-        host = (platform.system(), platform.machine())
-        if host not in {("Darwin", "arm64"), ("Linux", "aarch64"), ("Linux", "arm64")}:
-            raise RuntimeError("Required E2E native runtime: macOS or Linux ARM64")
-        compiler = subprocess.check_output(["go", "env", "CC"], text=True).strip()
-        if not shutil.which(compiler):
-            raise RuntimeError("Native C compiler is required for race instrumentation")
-        checks.run("pytest-e2e", lambda: pytest_suite("e2e", ["tests/e2e"], work, env, args.keep_going))
+        scope = "Headless local tests only; no browser, provider, remote CI or AMD64 runtime claim"
+    (work / "environment.json").write_text(json.dumps({
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "stage": stage,
+        "substage": substage,
+        "go_toolchain": selected_go,
+        "parallel_workers": workers,
+        "port_band_offset": offset,
+        "scope": scope,
+    }, indent=2) + "\n")
+
+
+def _run_cockpit_renderer_check(work, env):
+    browser_cli = resolve_browser_cli(env)
+    scratch_root = work / "cockpit-renderer-scratch"
+    scratch_root.mkdir(mode=0o700, exist_ok=True)
+    receipt = work / "cockpit-renderer.json"
+    command(
+        [
+            sys.executable, "-B",
+            "internal/adapters/http/auth/browser/check_cockpit_renderer.py",
+            "--race",
+            "--browser-cli", browser_cli,
+            "--scratch-root", str(scratch_root),
+            "--receipt", str(receipt),
+        ],
+        work / "cockpit-renderer.log",
+        env,
+        timeout=300,
+    )
+    try:
+        payload = json.loads(receipt.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise CheckFailure("cockpit-renderer receipt unavailable or malformed") from error
+    if not isinstance(payload, dict) or payload.get("passed") is not True:
+        raise CheckFailure("cockpit-renderer receipt did not report passed=true")
+
+
+def _run_e2e_pair(root, base_env, selected_go, workers, offset, keep_going, *, deploy=False, parent_work=None, prebuilt_bin_dir=None):
+    _check_e2e_prerequisites()
+    prefix = "deploy-e2e" if deploy else "e2e"
+    e2e_work = parent_work if parent_work is not None else _make_stage_work(root, prefix)
+    _write_env_json(e2e_work, "e2e", prefix, selected_go, workers, offset)
+    bin_env = _stage_env(base_env, e2e_work, "e2e", prefix)
+    checks = Checks(e2e_work, keep_going)
+    if deploy:
+        checks.run(f"{prefix}-browser-cli", lambda: resolve_browser_cli(base_env))
+        if checks.failures and not keep_going:
+            return checks.failures
+    if prebuilt_bin_dir is not None:
+        bin_dir = Path(prebuilt_bin_dir)
+    else:
+        bin_dir = e2e_work / "bin"
+        checks.run(f"{prefix}-build", lambda: build_e2e_binaries(bin_dir, bin_env))
+        if checks.failures and not keep_going:
+            return checks.failures
+    missing = [name for name in ("haeryong", "f12") if not (bin_dir / name).is_file()]
+    if missing:
+        def _fail_missing():
+            raise CheckFailure(f"Required E2E binaries missing in {bin_dir}: {', '.join(missing)}")
+        checks.run(f"{prefix}-binaries", _fail_missing)
+        return checks.failures
+
+    sys_name = f"{prefix}-system"
+    ui_name = f"{prefix}-ui"
+    sys_work = _make_stage_work(root, sys_name)
+    _write_env_json(sys_work, "e2e", sys_name, selected_go, workers, offset)
+    sys_env = _stage_env(base_env, sys_work, "e2e", sys_name, e2e_bin_dir=bin_dir)
+    sys_marker = "e2e_system and deploy" if deploy else "e2e_system and not deploy"
+    sys_checks = Checks(sys_work, keep_going)
+    print(f"Stage {sys_name}; private artifacts={sys_work}", flush=True)
+    sys_checks.run(
+        f"pytest-{sys_name}",
+        lambda: pytest_suite(sys_name, ["tests/e2e"], sys_work, sys_env, keep_going,
+                             marker_expr=sys_marker, is_e2e=True, use_xdist=not deploy),
+    )
+    if deploy:
+        sys_checks.run(f"{sys_name}-reports", lambda: verify_deploy_system_reports(sys_work))
+    if sys_checks.failures:
+        checks.failures.extend(sys_checks.failures)
+        if not keep_going:
+            return checks.failures
+    else:
+        print(f"Stage {sys_name} passed", flush=True)
+
+    ui_work = _make_stage_work(root, ui_name)
+    _write_env_json(ui_work, "e2e", ui_name, selected_go, workers, offset)
+    ui_env = _stage_env(base_env, ui_work, "e2e", ui_name, e2e_bin_dir=bin_dir)
+    ui_marker = "e2e_ui and deploy" if deploy else "e2e_ui and not deploy"
+    ui_checks = Checks(ui_work, keep_going)
+    print(f"Stage {ui_name}; private artifacts={ui_work}", flush=True)
+    ui_checks.run(
+        f"pytest-{ui_name}",
+        lambda: pytest_suite(ui_name, ["tests/e2e"], ui_work, ui_env, keep_going,
+                             marker_expr=ui_marker, is_e2e=True, allow_empty=deploy),
+    )
+    if deploy:
+        ui_checks.run(
+            "desktop-readerfacade",
+            lambda: command(
+                ["go", "test", "-race", "-count=1", "./readerfacade/..."],
+                ui_work / "desktop-readerfacade.log",
+                ui_env,
+                timeout=300,
+                cwd=ROOT / "desktop",
+            ),
+        )
+        ui_checks.run(
+            "cockpit-renderer",
+            lambda: _run_cockpit_renderer_check(ui_work, ui_env),
+        )
+    if ui_checks.failures:
+        checks.failures.extend(ui_checks.failures)
+    else:
+        print(f"Stage {ui_name} passed", flush=True)
+    return checks.failures
+
+
+STAGE_CHOICES = [
+    "new-run",
+    "prepare",
+    "unit",
+    "int",
+    "integration",
+    "e2e-system",
+    "e2e-ui",
+    "e2e",
+    "deploy-prepare",
+    "deploy-unit",
+    "deploy-int",
+    "deploy-e2e-system",
+    "deploy-e2e-ui",
+    "deploy-e2e",
+    "deploy",
+]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("stage", choices=STAGE_CHOICES)
+    parser.add_argument("--keep-going", action="store_true", help="continue independent checks; retain every failure")
+    args = parser.parse_args()
+    if args.stage == "new-run":
+        print(new_run())
+        return 0
+    if os.environ.get("PYTEST_ADDOPTS"):
+        raise RuntimeError("PYTEST_ADDOPTS must be unset for the canonical required stages")
+    if os.environ.get("HAERYONG_E2E_BIN_DIR"):
+        raise RuntimeError("HAERYONG_E2E_BIN_DIR must be unset for the canonical required stages")
+    offset = port_band_offset(os.environ)
+    workers = parallel_workers()
+    os.umask(0o077)
+    base_env = os.environ | {"GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off", "GOFLAGS": "-mod=readonly",
+                             "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "PYTHONDONTWRITEBYTECODE": "1",
+                             "HAERYONG_TEST_PORT_BAND_OFFSET": str(offset)}
+    os.environ.update({key: base_env[key] for key in ("GOTOOLCHAIN", "GOPROXY", "GOSUMDB", "GOFLAGS")})
+    selected_go = toolchain()
+    base_env.update({key: os.environ[key] for key in ("PATH", "GOROOT") if key in os.environ})
+    host_os, host_arch = subprocess.check_output(["go", "env", "GOHOSTOS", "GOHOSTARCH"], env=base_env, text=True).splitlines()
+    base_env.update({"GOOS": host_os, "GOARCH": host_arch, "CGO_ENABLED": "1"})
+    root = run_root()
+
+    requested = args.stage
+    subdir = "int" if requested == "integration" else requested
+    if requested == "deploy":
+        deploy_work = _make_stage_work(root, "deploy")
+        _write_env_json(deploy_work, "deploy", "deploy", selected_go, workers, offset)
+        print(f"Stage deploy; private artifacts={deploy_work}", flush=True)
+        failures = []
+        browser_checks = Checks(deploy_work, args.keep_going)
+        browser_checks.run("deploy-browser-cli", lambda: resolve_browser_cli(base_env))
+        if browser_checks.failures:
+            failures.extend(browser_checks.failures)
+            if not args.keep_going:
+                return 1
+
+        prep_work = _make_stage_work(root, "deploy-prepare")
+        _write_env_json(prep_work, "prepare", "deploy-prepare", selected_go, workers, offset)
+        prep_env = _stage_env(base_env, prep_work, "prepare", "deploy-prepare")
+        prep_checks = Checks(prep_work, args.keep_going)
+        print(f"Stage deploy-prepare; private artifacts={prep_work}", flush=True)
+        prep_checks.run("deploy-prepare", lambda: prepare(prep_work, prep_env, args.keep_going))
+        if prep_checks.failures:
+            failures.extend(prep_checks.failures)
+            if not args.keep_going:
+                return 1
+        else:
+            print("Stage deploy-prepare passed", flush=True)
+
+        dryrun_path = prep_work / "layers-dryrun.json"
+        dryrun_arg = dryrun_path if dryrun_path.is_file() else None
+
+        unit_work = _make_stage_work(root, "deploy-unit")
+        _write_env_json(unit_work, "unit", "deploy-unit", selected_go, workers, offset)
+        unit_env = _stage_env(base_env, unit_work, "unit", "deploy-unit")
+        unit_checks = Checks(unit_work, args.keep_going)
+        print(f"Stage deploy-unit; private artifacts={unit_work}", flush=True)
+        unit_checks.run("go-deploy-unit", lambda: go_suite("unit", unit_work, unit_env, args.keep_going,
+                                                           deploy=True, report_name="deploy-unit",
+                                                           dryrun_report=dryrun_arg))
+        unit_checks.run("pytest-deploy-unit", lambda: pytest_suite("deploy-unit", ["tests/unit"], unit_work, unit_env,
+                                                                   args.keep_going, marker_expr="deploy",
+                                                                   allow_empty=True))
+        if unit_checks.failures:
+            failures.extend(unit_checks.failures)
+            if not args.keep_going:
+                return 1
+        else:
+            print("Stage deploy-unit passed", flush=True)
+
+        int_work = _make_stage_work(root, "deploy-int")
+        _write_env_json(int_work, "integration", "deploy-int", selected_go, workers, offset)
+        int_env = _stage_env(base_env, int_work, "integration", "deploy-int")
+        int_checks = Checks(int_work, args.keep_going)
+        print(f"Stage deploy-int; private artifacts={int_work}", flush=True)
+        int_checks.run("go-deploy-int", lambda: go_suite("integration", int_work, int_env, args.keep_going,
+                                                         deploy=True, report_name="deploy-int",
+                                                         dryrun_report=dryrun_arg))
+        int_checks.run("pytest-deploy-int", lambda: pytest_suite(
+            "deploy-int", ["tests/contracts", "docs/testing/test_validate_docs.py"],
+            int_work, int_env, args.keep_going, marker_expr="deploy", allow_empty=True,
+        ))
+        if int_checks.failures:
+            failures.extend(int_checks.failures)
+            if not args.keep_going:
+                return 1
+        else:
+            print("Stage deploy-int passed", flush=True)
+
+        e2e_failures = _run_e2e_pair(root, base_env, selected_go, workers, offset, args.keep_going, deploy=True)
+        failures.extend(e2e_failures)
+        if failures:
+            return 1
+        print("Stage deploy passed", flush=True)
+        return 0
+
+    if requested in ("e2e", "deploy-e2e"):
+        e2e_work = _make_stage_work(root, subdir)
+        print(f"Stage {requested}; private artifacts={e2e_work}", flush=True)
+        failures = _run_e2e_pair(
+            root, base_env, selected_go, workers, offset, args.keep_going,
+            deploy=(requested == "deploy-e2e"), parent_work=e2e_work,
+        )
+        if failures:
+            return 1
+        print(f"Stage {requested} passed", flush=True)
+        return 0
+
+    work = _make_stage_work(root, subdir)
+    if requested in ("prepare", "deploy-prepare"):
+        req_stage = "prepare"
+    elif requested in ("unit", "deploy-unit"):
+        req_stage = "unit"
+    elif requested in ("int", "integration", "deploy-int"):
+        req_stage = "integration"
+    else:
+        req_stage = "e2e"
+    _write_env_json(work, req_stage, subdir, selected_go, workers, offset)
+    env = _stage_env(base_env, work, req_stage, subdir)
+    print(f"Stage {requested}; private artifacts={work}", flush=True)
+    checks = Checks(work, args.keep_going)
+    if requested in ("prepare", "deploy-prepare"):
+        checks.run(requested, lambda: prepare(work, env, args.keep_going))
+    elif requested == "unit":
+        checks.run("go-unit", lambda: go_suite("unit", work, env, args.keep_going, deploy=False))
+        checks.run("pytest-unit", lambda: pytest_suite("unit", ["tests/unit"], work, env, args.keep_going,
+                                                       marker_expr="not deploy"))
+    elif requested == "deploy-unit":
+        checks.run("go-deploy-unit", lambda: go_suite("unit", work, env, args.keep_going,
+                                                      deploy=True, report_name="deploy-unit"))
+        checks.run("pytest-deploy-unit", lambda: pytest_suite("deploy-unit", ["tests/unit"], work, env,
+                                                              args.keep_going, marker_expr="deploy",
+                                                              allow_empty=True))
+    elif requested in ("int", "integration"):
+        checks.run("go-integration", lambda: go_suite("integration", work, env, args.keep_going, deploy=False))
+        checks.run("pytest-integration", lambda: pytest_suite(
+            "integration", ["tests/contracts", "docs/testing/test_validate_docs.py"],
+            work, env, args.keep_going, marker_expr="not deploy",
+        ))
+    elif requested == "deploy-int":
+        checks.run("go-deploy-int", lambda: go_suite("integration", work, env, args.keep_going,
+                                                     deploy=True, report_name="deploy-int"))
+        checks.run("pytest-deploy-int", lambda: pytest_suite(
+            "deploy-int", ["tests/contracts", "docs/testing/test_validate_docs.py"],
+            work, env, args.keep_going, marker_expr="deploy", allow_empty=True,
+        ))
+    elif requested in ("e2e-system", "e2e-ui", "deploy-e2e-system", "deploy-e2e-ui"):
+        _check_e2e_prerequisites()
+        is_deploy = requested.startswith("deploy-")
+        is_ui = requested.endswith("-ui")
+        if is_deploy and is_ui:
+            checks.run(f"{requested}-browser-cli", lambda: resolve_browser_cli(env))
+            if checks.failures and not args.keep_going:
+                return 1
+        bin_dir = work / "bin"
+        checks.run(f"{requested}-build", lambda: build_e2e_binaries(bin_dir, env))
+        if checks.failures and not args.keep_going:
+            return 1
+        missing = [name for name in ("haeryong", "f12") if not (bin_dir / name).is_file()]
+        if missing:
+            def _fail_missing():
+                raise CheckFailure(f"Required E2E binaries missing in {bin_dir}: {', '.join(missing)}")
+            checks.run(f"{requested}-binaries", _fail_missing)
+        else:
+            env["HAERYONG_E2E_BIN_DIR"] = str(bin_dir)
+            marker = f"{'e2e_ui' if is_ui else 'e2e_system'} and {'deploy' if is_deploy else 'not deploy'}"
+            checks.run(
+                f"pytest-{requested}",
+                lambda: pytest_suite(requested, ["tests/e2e"], work, env, args.keep_going,
+                                     marker_expr=marker, is_e2e=True, allow_empty=(is_deploy and is_ui),
+                                     use_xdist=not (is_deploy and not is_ui)),
+            )
+            if is_deploy and not is_ui:
+                checks.run(f"{requested}-reports", lambda: verify_deploy_system_reports(work))
+            if is_deploy and is_ui:
+                checks.run(
+                    "desktop-readerfacade",
+                    lambda: command(
+                        ["go", "test", "-race", "-count=1", "./readerfacade/..."],
+                        work / "desktop-readerfacade.log",
+                        env,
+                        timeout=300,
+                        cwd=ROOT / "desktop",
+                    ),
+                )
+                checks.run(
+                    "cockpit-renderer",
+                    lambda: _run_cockpit_renderer_check(work, env),
+                )
     if checks.failures:
         return 1
-    print(f"Stage {args.stage} passed", flush=True)
+    print(f"Stage {requested} passed", flush=True)
     return 0
 
 

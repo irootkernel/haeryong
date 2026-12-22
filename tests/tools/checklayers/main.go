@@ -24,11 +24,24 @@ var optInBuildTags = map[string]bool{
 	"manual_sc19":              true,
 }
 
+var primaryLayerLabels = map[string]bool{
+	"unit":              true,
+	"integration":       true,
+	"manual_references": true,
+	"manual_sc19":       true,
+}
+
+var manualLayerLabels = map[string]bool{
+	"manual_references": true,
+	"manual_sc19":       true,
+}
+
 var allowedLayerLabels = map[string]bool{
 	"unit":              true,
 	"integration":       true,
 	"manual_references": true,
 	"manual_sc19":       true,
+	"deploy":            true,
 }
 
 type banSpec struct {
@@ -440,6 +453,8 @@ func checkAllGinkgoLabels(pf *parsedTestFile) []string {
 			violations = append(violations, fmt.Sprintf("%s: Rule 1/2: Ginkgo Label() call requires a string literal layer label", pos(call.Pos())))
 			return true
 		}
+		primaries := map[string]bool{}
+		hasDeploy := false
 		for _, arg := range call.Args {
 			lit, ok := arg.(*ast.BasicLit)
 			if !ok || lit.Kind != token.STRING {
@@ -455,6 +470,25 @@ func checkAllGinkgoLabels(pf *parsedTestFile) []string {
 				violations = append(violations, fmt.Sprintf("%s: Rule 1/2: forbidden retired Label(%q) found in %s", pos(arg.Pos()), val, pf.relPath))
 			} else if !allowedLayerLabels[val] {
 				violations = append(violations, fmt.Sprintf("%s: Rule 1/2: unknown Ginkgo Label(%q) found in %s", pos(arg.Pos()), val, pf.relPath))
+			} else if val == "deploy" {
+				hasDeploy = true
+			} else if primaryLayerLabels[val] {
+				primaries[val] = true
+			}
+		}
+		if len(primaries) > 1 {
+			keys := make([]string, 0, len(primaries))
+			for k := range primaries {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			violations = append(violations, fmt.Sprintf("%s: Rule 1/2: mixed primary layer labels %v in Ginkgo Label(...) in %s", pos(call.Pos()), keys, pf.relPath))
+		}
+		if hasDeploy {
+			for k := range primaries {
+				if manualLayerLabels[k] {
+					violations = append(violations, fmt.Sprintf("%s: Rule 1/2: forbidden \"deploy\" modifier paired with manual label %q in %s", pos(call.Pos()), k, pf.relPath))
+				}
 			}
 		}
 		return true

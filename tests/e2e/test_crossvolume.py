@@ -19,7 +19,7 @@ import pytest
 
 from .harness import Product, check_socket_path, digest, operation, register_case_scratch, write_json
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 _PUBLIC_OS_SOURCES = (
     "/System/Library/CoreServices/SystemVersion.plist",

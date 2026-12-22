@@ -16,7 +16,7 @@ import pytest
 
 from .harness import Proxy, operation, port
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def tree(root):

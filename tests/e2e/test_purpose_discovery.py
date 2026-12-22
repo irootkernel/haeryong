@@ -7,7 +7,7 @@ import pytest
 
 from tests.manual.purpose_support import seed
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def test_purpose_discovery_public_composition_history_and_transport_parity(product, owner, tmp_path):

@@ -18,7 +18,7 @@ import pytest
 
 from .harness import PrivateClient, Task09ControlledRunner, operation
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def _utc_now():

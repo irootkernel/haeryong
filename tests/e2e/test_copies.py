@@ -10,7 +10,7 @@ import pytest
 
 from .test_annotations import create
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def copy_cli(product, owner, args, code=0):

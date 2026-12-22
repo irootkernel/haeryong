@@ -13,7 +13,7 @@ from .harness import Proxy, operation
 from .test_annotations import create
 from .test_authoring import author, save_selection
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def _tree(root, label, references):

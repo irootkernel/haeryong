@@ -50,11 +50,16 @@ selection origin.
 | Command | Handler |
 | --- | --- |
 | `make test-deps` | Explicit local virtual-environment/dependency preparation |
-| `make test` | Recursive Make: prepare, unit, integration, E2E, once in that order |
+| `make test` | Recursive Make: `test-prepare` (with 4-OS/arch Go cross-build), `test-unit`, `test-int`, `test-e2e` (`test-e2e-system` -> `test-e2e-ui`), once in that order for routine `!deploy` checks |
+| `make test-deploy` | `$(PYTHON) -B tests/run_checks.py deploy`: `deploy-prepare` -> `deploy-unit` -> `deploy-int` -> `deploy-e2e` (`deploy-e2e-system` -> `deploy-e2e-ui`) for mandatory heavy/soak/browser `deploy` checks (with `KEEP_GOING=1` looping `deploy-prepare deploy-unit deploy-int deploy-e2e`) |
 | `make test-prepare` | `$(PYTHON) -B tests/run_checks.py prepare` |
-| `make test-unit` | `$(PYTHON) -B tests/run_checks.py unit` |
-| `make test-int` | `$(PYTHON) -B tests/run_checks.py integration` |
-| `make test-e2e` | `$(PYTHON) -B tests/run_checks.py e2e` (pure black-box E2E only) |
+| `make test-unit` | `$(PYTHON) -B tests/run_checks.py unit` (`unit && !deploy` Go specs, `tests/unit -m "not deploy"`) |
+| `make test-int` (`make test-integration` alias) | `$(PYTHON) -B tests/run_checks.py int` (`integration && !deploy` Go specs, `tests/contracts` + `docs/testing/test_validate_docs.py -m "not deploy"`) |
+| `make test-e2e` | `$(PYTHON) -B tests/run_checks.py e2e` (single `-race` binary shared across `e2e-system` -> `e2e-ui` for `!deploy` E2E) |
+| `make test-e2e-system` | `$(PYTHON) -B tests/run_checks.py e2e-system` (`e2e_system and not deploy`) |
+| `make test-e2e-ui` | `$(PYTHON) -B tests/run_checks.py e2e-ui` (`e2e_ui and not deploy`) |
+
+There is no `test-offline` target. `make test` and `make test-deploy` use disjoint stage subdirectories under `HAERYONG_TEST_RUN_ROOT` (`prepare`, `unit`, `int`, `e2e`, `e2e-system`, `e2e-ui` vs. `deploy`, `deploy-prepare`, `deploy-unit`, `deploy-int`, `deploy-e2e`, `deploy-e2e-system`, `deploy-e2e-ui`), so consecutive runs sharing one run root never collide.
 
 Set `PYTHON=<venv>/bin/python` to select another prepared environment. The
 existing `bash tests/integration/foundation/check-headless.sh` is an offline
@@ -113,10 +118,11 @@ fail-fast/keep-going behavior or process cleanup.
 
 | Stage | Concrete ownership and isolation |
 | --- | --- |
-| prepare | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (Guard 1: serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels and only `unit`, `integration`, or approved `manual_references`/`manual_sc19`; Guard 2: `go/parser` AST 6-component external-isolation guard via `tests/tools/checklayers` permanently banning real SQLite DB, real `git`/OS subprocesses, real OS signals/file locks, real OS disk FS/`.TempDir()`, real OS network sockets/`httptest.NewServer`, and real wall-clock waits/`time.Sleep`/`NewRealClock` across EVERY default-build `*_test.go` file in both `unit` and `integration` with zero allowlist, excluding only the 5 approved opt-in build tags, `browser/cmd/fixture/*`, and `tests/tools/checklayers/*_test.go`; Guard 3: `go list -test -deps` upper-layer DB and `os/exec` test bans across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`, plus a production dependency guard banning non-test packages in `cmd/...` and `internal/...` excluding `internal/testutil/...` from importing `internal/testutil/...`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
-| unit | Ginkgo specs labelled `unit`: pure domain logic, codecs, schedulers, policy evaluators, configuration, inventory identity, client snapshots, and `internal/application/*` business rules/state machines driven by composable `storagetest` fakes (zero real SQLite, filesystem, `git`/subprocess, socket, or wall-clock sleep dependencies). Pytest `tests/unit` verifies actual serial/fail-fast Make behavior, permanent three-tier structural guards, owned process-group cleanup, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) under Master's 2026-12-08 narrow Python meta-tooling self-test exemption (`tests/unit/test_orchestration.py`, plus `tests/unit/test_purpose_authoring_corpus.py` scoped strictly to `tmp_path` disk I/O with zero subprocess/socket/DB) without starting a product build, service, or database. |
-| integration | Ginkgo specs labelled `integration`: multi-component internal wiring and adapter/CLI/SQLite/foundation contracts across `tests/integration/...`, `internal/adapters/*`, `internal/application/*`, and `cmd/haeryong` run 100% pure in-memory (`storagetest`/`sqlmock`/`memfs`/`fakeexec`/`memnet`/`FakeClock`, zero real external components per Master's 2026-12-08 owner amendment, permanently enforced by `prepare` Guards 2 and 3 as of `TASK-016-12`). Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation (plus the opt-in cross-repo Gul parity test in `tests/contracts/test_cockpit_contract.py`, which returns early unless `HAERYONG_GUL_CONTRACT_SOURCE` is set) and `docs/testing/test_validate_docs.py` against disposable `git init` repository fixtures under Master's narrow Python meta-tooling self-test exemption. |
-| E2E | Pytest `tests/e2e` builds the real `-race` `cmd/haeryong` binary, then drives public CLI, HTTP and lifecycle boundaries for lean user happy paths and black-box-only invariants unprovable in `unit`/`integration`. The normal production initializer/daemon creates and migrates each private test SQLite database. Assertions primarily use public responses, process outcomes and delivered file bytes, plus bounded on-disk SQLite/permission checks (`PRAGMA journal_mode`, `0600` DB/WAL permissions, zero-byte ready-DB startup refusal, populated prior-revision `rev 30 -> rev 31` live migration + `pre-migration-*.sqlite` `VACUUM INTO` snapshot preservation, and legacy pre-S1 config fixture setup in `test_headless.py` and `test_ai_off_viewer.py`) and real cross-device `EXDEV` upload + `TMPDIR` spool verification (`test_crossvolume.py`) across distinct mounted filesystems when the host exposes two distinct mountpoints (for example `/System/Library/CoreServices/SystemVersion.plist` and `/Volumes/RootKernel`). |
+| prepare (`deploy-prepare`) | Apply `gofmt` to root `cmd/`, `internal/` and `tests/` Go source; parse Python syntax; run the permanent three-tier structural guard (Guard 1: serial `ginkgo --dry-run --json-report` across all `go list ./...` test-bearing packages enforcing zero `persistence` labels, exactly one primary layer in `unit`/`integration`/`manual_references`/`manual_sc19`, and at most one optional `"deploy"` modifier forbidden on `manual_*`; Guard 2: `go/parser` AST 6-component external-isolation guard via `tests/tools/checklayers` accepting `"deploy"` alongside primary `unit`/`integration` and banning real SQLite DB, real `git`/OS subprocesses, real OS signals/file locks, real OS disk FS/`.TempDir()`, real OS network sockets/`httptest.NewServer`, and real wall-clock waits/`time.Sleep`/`NewRealClock` across EVERY default-build `*_test.go` file in both `unit` and `integration` with zero allowlist, excluding only the 5 approved opt-in build tags, `browser/cmd/fixture/*`, and `tests/tools/checklayers/*_test.go`; Guard 3: `go list -test -deps` upper-layer DB and `os/exec` test bans across `internal/application/...` and `internal/adapters/http/...` excluding `browser/cmd/fixture`, plus a production dependency guard banning non-test packages in `cmd/...` and `internal/...` excluding `internal/testutil/...` from importing `internal/testutil/...`) alongside the legacy `func Test` / `controlled_ui_launcher_test.go` check; validate documentation and selected-contract digests; `go mod verify`; `go vet ./...`; production domain/application dependency direction; four Darwin/Linux ARM64/AMD64 headless builds. No database or service starts. |
+| unit (`deploy-unit`) | Ginkgo specs labelled `unit && !deploy` (`unit && deploy` under `make test-deploy`, with per-package dry-run selection and clean `0 enrolled` status when empty): pure domain logic, codecs, schedulers, policy evaluators, configuration, inventory identity, client snapshots, and `internal/application/*` business rules/state machines driven by composable `storagetest` fakes (zero real SQLite, filesystem, `git`/subprocess, socket, or wall-clock sleep dependencies). Pytest `tests/unit` (`-m "not deploy"` / `-m "deploy"`) verifies actual serial/fail-fast Make behavior, permanent three-tier structural guards, multi-label/run-root/report orchestration, owned process-group cleanup, run-root refusal, saved-corpus authority checks, and `packaging/build_macos.py` `compatibility_manifest` (`companion_skills` ↔ `skills/use-haeryong/SKILL.md` alignment) without starting a product build, service, or database. |
+| int (`integration` alias; `deploy-int`) | Ginkgo specs labelled `integration && !deploy` (`integration && deploy` under `make test-deploy`, with per-package dry-run selection and clean `0 enrolled` status when empty): multi-component internal wiring and adapter/CLI/SQLite/foundation contracts across `tests/integration/...`, `internal/adapters/*`, `internal/application/*`, and `cmd/haeryong` run 100% pure in-memory (`storagetest`/`sqlmock`/`memfs`/`fakeexec`/`memnet`/`FakeClock`, zero real external components per Master's 2026-12-08 owner amendment, permanently enforced by `prepare` Guards 2 and 3 as of `TASK-016-12`). Native pytest assertions execute DB-free `tests/contracts` fixture/model cooperation (plus the opt-in cross-repo Gul parity test in `tests/contracts/test_cockpit_contract.py`, which returns early unless `HAERYONG_GUL_CONTRACT_SOURCE` is set) and `docs/testing/test_validate_docs.py` (kept in `test-int` until `TASK-019-03` migrates it to `test-unit`) against disposable `git init` repository fixtures under Master's narrow Python meta-tooling self-test exemption. |
+| E2E (`e2e-system` -> `e2e-ui`) | `e2e` builds the real `-race` `cmd/haeryong` and `tests/fixtures/f12` binaries once into `<run_root>/e2e/bin` (shared via `HAERYONG_E2E_BIN_DIR` while keeping `HAERYONG_REQUIRED_TEST_STAGE="e2e"` and setting `HAERYONG_TEST_SUBSTAGE`). `e2e-system` (`-m "e2e_system and not deploy"`) drives public CLI, HTTP and lifecycle boundaries for lean user happy paths, `crossvolume.json`, and black-box-only invariants unprovable in `unit`/`int`. `e2e-ui` (`-m "e2e_ui and not deploy"`) runs fast viewer/renderer/cockpit-preview contract E2Es (`test_ai_off_viewer.py` and `test_cockpit.py` describe/discovery cases). |
+| deploy-E2E (`deploy-e2e-system` -> `deploy-e2e-ui`) | `deploy-e2e` builds the real `-race` `cmd/haeryong` and `tests/fixtures/f12` binaries once into `<run_root>/deploy-e2e/bin`. `deploy-e2e-system` (`-m "e2e_system and deploy"`) runs the 3 heavy scale/soak cases (`test_f12.py` 2 cases + `test_search.py::test_search_SC16_independent_large_unique_boundaries_and_terminal_tail`) and hard-asserts that all 5 non-empty valid JSON reports (`f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, `sc16.json`) exist inside `deploy-e2e-system`'s `work` directory (`exit 1` otherwise). `deploy-e2e-ui` runs `-m "e2e_ui and deploy"` (with `0 enrolled` handling), offline Companion `desktop/readerfacade` (`go test -race -count=1 ./readerfacade/...`), and `-race` `internal/adapters/http/auth/browser/check_cockpit_renderer.py` (resolving `playwright-cli` from `HAERYONG_BROWSER_CLI` or `PATH`, failing fast with `exit 1` if missing). |
 
 The retired `persistence` stage is folded atomically into `integration` in
 `TASK-016-06`; per Master's 2026-12-08 owner amendment, `TASK-016-10` and
@@ -138,9 +144,10 @@ remain in [the Task6 record](docs/testing/owner-records.md) and
 retain complete registered layers.
 
 Go leaf execution is `go tool ginkgo --race --procs=<N> --fail-on-empty
---fail-on-pending --no-color --timeout=<budget> --label-filter=<layer>
---output-dir=<work> --json-report=<private-report> <packages>` using only
-packages containing that layer, where `N = max(1, min(4, os.cpu_count() or 1))`
+--fail-on-pending --no-color --timeout=<budget> --label-filter="<layer> && !deploy"`
+(or `--label-filter="<layer> && deploy"` for `make test-deploy`)
+`--output-dir=<work> --json-report=<private-report> <packages>` using only
+packages containing `>= 1` dry-run spec matching that filter, where `N = max(1, min(4, os.cpu_count() or 1))`
 is capped at `4` and recorded as `parallel_workers` alongside `port_band_offset`
 in each stage's `environment.json`. Final `TASK-016-08` budgets calibrated to
 roughly three times the slowest observed passing duration under the 2026-12-08
@@ -164,12 +171,14 @@ Final `.gaori/tester.yaml` outer ceilings calibrated in `TASK-016-08` are
 `10200s` for aggregate `test` (slowest observed `2,974.34s`), `600s` for
 `test-prepare` (covering the `300s` Guard 1 dry-run watchdog plus AST,
 dependency, and four cross-build checks; slowest observed `33.19s`), `660s` for
-`test-unit`, `480s` for `test-int`, and `8400s` for `test-e2e` (covering the
-`8100s` `pytest-e2e` hang guard vs slowest observed `2,703.55s` across `36`
-cases). These outer bounds cover the inner `Ginkgo --timeout` + `pytest` leaf
-sums plus margin (`60s` for `unit`/`int`, `300s` for `e2e`) without replacing or
-overriding inner Ginkgo guards (the `+500s` Python subprocess grace watchdog for
-report flush remains inner-only). The canonical Make/helper entrypoint exposes
+`test-unit`, `480s` for `test-int`, `8400s` for `test-e2e` (covering `e2e-system`
+plus `e2e-ui`), and `10200s` for `test-deploy` (covering `deploy-prepare`,
+`deploy-unit`, `deploy-int`, serial `deploy-e2e-system`, and `deploy-e2e-ui`).
+These outer bounds cover expected combined stage durations plus margin
+(while individual E2E leaf sub-stages reuse the `8100s` inner hang guard rather
+than summing below `test-e2e`'s `8400s` or `test-e2e-ui`'s `1200s` outer
+ceiling) without replacing or overriding inner Ginkgo guards (the `+500s`
+Python subprocess grace watchdog for report flush remains inner-only). The canonical Make/helper entrypoint exposes
 no ambient or per-invocation timeout override; changing a budget requires a
 reviewed canonical change and separately bound execution.
 
@@ -181,10 +190,12 @@ never an acceptance criterion.
 
 Python leaf execution is `python3 -B -m pytest -x --strict-config --strict-markers
 -W error --haeryong-progress <private-milestones> --basetemp <new-private-path>
---junitxml=<private-report> <suite-paths>`, with `pytest-e2e` additionally
-enabling bounded work-stealing parallelism via `-p xdist -n <N> --dist worksteal`
+--junitxml=<private-report> -m <marker-expr> <suite-paths>`, with `!deploy` E2E
+sub-stages (`e2e-system` `29` cases, `e2e-ui` `4` cases) enabling bounded
+work-stealing parallelism via `-p xdist -n <N> --dist worksteal`
 (`N = max(1, min(4, os.cpu_count() or 1))`, keeping `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`;
-`pytest-unit` and `pytest-integration`/`tests/contracts` remain serial). Under
+`pytest-unit`, `pytest-integration`/`tests/contracts`, and `deploy-e2e-system`
+`3` heavy scale/soak cases remain serial). Under
 xdist, the root `conftest.py` controller aggregates progress milestones and
 required-stage completion across all workers while workers never open
 `--haeryong-progress`, and `tests/e2e/conftest.py` (with `harness.py`, `test_cockpit.py`) shares
@@ -251,10 +262,13 @@ Gaori is optional and never changes the underlying command result.
 | --- | --- | --- | --- |
 | docs-integrity | `python3 -B docs/testing/validate_docs.py` | Documentation validator text/summary | generic |
 | test | `make test` | Make, stage and check summaries | generic |
+| test-deploy | `make test-deploy` | Deploy pipeline, 5-report, browser and ReaderFacade summaries | generic |
 | test-prepare | `make test-prepare` | Formatter/static/build summaries | generic |
 | test-unit | `make test-unit` | Ginkgo and pytest stage summaries | generic |
 | test-int | `make test-int` | Ginkgo, pytest and contract summaries | generic |
-| test-e2e | `make test-e2e` | E2E summaries | generic |
+| test-e2e | `make test-e2e` | E2E system + UI summaries | generic |
+| test-e2e-system | `make test-e2e-system` | E2E system summaries | generic |
+| test-e2e-ui | `make test-e2e-ui` | E2E UI contract summaries | generic |
 
 Native detailed reports remain private. A specialized parser is not selected
 from the source language or from Ginkgo/pytest labels alone. Installed parser

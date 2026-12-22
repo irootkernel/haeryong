@@ -10,7 +10,7 @@ import pytest
 
 from .harness import digest
 
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.e2e, pytest.mark.e2e_system]
 
 
 def test_managed_sources_SCAP19_remembered_capture_cli_exact_offline_scope_and_partial_history(product, owner, tmp_path):

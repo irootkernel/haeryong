@@ -125,21 +125,23 @@ def test_exact_go_toolchain_reaches_every_leaf_and_nested_child(tmp_path, monkey
         assert child == {'go': str(exact / 'bin/go'), 'gofmt': str(exact / 'bin/gofmt'), 'GOROOT': str(exact)}
 
     monkeypatch.setattr(r, 'prepare', lambda work, env, keep: observe('prepare', env))
-    monkeypatch.setattr(r, 'go_suite', lambda layer, work, env, keep: observe('go-' + layer, env))
-    monkeypatch.setattr(r, 'pytest_suite', lambda layer, paths, work, env, keep: observe('pytest-' + layer, env))
+    monkeypatch.setattr(r, 'go_suite', lambda layer, work, env, keep, **kw: observe('go-' + layer, env))
+    monkeypatch.setattr(r, 'pytest_suite', lambda layer, paths, work, env, keep, **kw: observe('pytest-' + layer, env))
+    monkeypatch.setattr(r, 'build_e2e_binaries', lambda bin_dir, env: (bin_dir.mkdir(parents=True, exist_ok=True), (bin_dir / 'haeryong').write_text(''), (bin_dir / 'f12').write_text(''), bin_dir)[-1])
     assert r.main() == 0
     expected = {'prepare': ['prepare'], 'unit': ['go-unit', 'pytest-unit'],
                 'integration': ['go-integration', 'pytest-integration'],
-                'e2e': ['pytest-e2e']}
+                'e2e': ['pytest-e2e-system', 'pytest-e2e-ui']}
     assert calls == expected[stage]
-    selected = json.loads((work / stage / 'environment.json').read_text())['go_toolchain']
+    env_subdir = 'int' if stage == 'integration' else stage
+    env_doc = json.loads((work / env_subdir / 'environment.json').read_text())
+    selected = env_doc['go_toolchain']
     assert selected['version'] == 'go1.27.1' and selected['origin'] == 'module-cache'
     assert selected['go'] == str(exact / 'bin/go')
-    env_doc = json.loads((work / stage / 'environment.json').read_text())
     assert 1 <= env_doc['parallel_workers'] <= 4
     assert env_doc['port_band_offset'] == 0
 
-STAGES = ["prepare", "unit", "integration", "e2e"]
+STAGES = ["prepare", "unit", "int", "e2e"]
 
 
 @pytest.mark.parametrize("failure", [None, *STAGES])
@@ -246,11 +248,11 @@ def test_leaf_go_failure_does_not_hide_python_in_keep_going(tmp_path, monkeypatc
     monkeypatch.setattr(r,'run_root',lambda:tmp_path)
     monkeypatch.setattr(r.subprocess,'check_output',lambda *a,**k:'darwin\narm64\n')
     calls=[]
-    def go(*args):
+    def go(*args, **kwargs):
         calls.append('go')
         raise r.CheckFailure('compile failed (raw child 2)')
     monkeypatch.setattr(r,'go_suite',go)
-    monkeypatch.setattr(r,'pytest_suite',lambda *a:calls.append('python'))
+    monkeypatch.setattr(r,'pytest_suite',lambda *a, **kw:calls.append('python'))
     if keep:
         assert r.main()==1
         assert calls==['go','python']
@@ -423,6 +425,7 @@ def test_native_argv_preserves_defaults_and_opt_in(tmp_path,monkeypatch,keep):
             name = next(a.split('=', 1)[1] for a in args if a.startswith('--json-report='))
             (directory / name).write_text(json.dumps([{'SuitePath':'./fixture','SuiteSucceeded':True,'SpecReports':[{'LeafNodeLabels':['unit'],'State':'passed'}]}]))
     monkeypatch.setattr(r,'command',command);monkeypatch.setattr(r,'go_packages',lambda _:['./fixture'])
+    monkeypatch.setattr(r,'dry_run_select_packages',lambda layer, deploy, candidates, work, env, stem: list(candidates))
     r.go_suite('unit',tmp_path,{},keep);r.pytest_suite('unit',['tests/unit'],tmp_path,{},keep)
     r.pytest_suite('integration',['tests/contracts'],tmp_path,{},keep)
     r.pytest_suite('e2e',['tests/e2e'],tmp_path,{},keep)
@@ -430,6 +433,7 @@ def test_native_argv_preserves_defaults_and_opt_in(tmp_path,monkeypatch,keep):
     assert f'--procs={r.parallel_workers()}' in calls[0]
     assert f'--output-dir={tmp_path}' in calls[0]
     assert '--json-report=go-unit.json' in calls[0]
+    assert '--label-filter=unit && !deploy' in calls[0]
     assert ('-x' in calls[1])==(not keep) and 'xdist' not in calls[1]
     assert ('-x' in calls[2])==(not keep) and 'xdist' not in calls[2]
     assert ('-x' in calls[3])==(not keep)
@@ -478,6 +482,7 @@ def test_leaf_global_setup_failure_is_fatal_control(tmp_path):
 def test_malformed_go_reports_are_check_failures_and_python_still_runs(tmp_path,monkeypatch,report):
     from tests import run_checks as r
     monkeypatch.setattr(r,'go_packages',lambda _:['./fixture'])
+    monkeypatch.setattr(r,'dry_run_select_packages',lambda layer, deploy, candidates, work, env, stem: list(candidates))
     def command(*args,**kwargs):
         if report is not None:(tmp_path/'go-unit.json').write_text(report)
     monkeypatch.setattr(r,'command',command)
@@ -517,6 +522,7 @@ report.write_text(json.dumps([{'SuitePath': SUITE, 'SuiteSucceeded': True,
     fake.chmod(0o700)
     monkeypatch.setattr(r, 'ROOT', root)
     monkeypatch.setattr(r, 'go_packages', lambda _: ['./fixture'])
+    monkeypatch.setattr(r, 'dry_run_select_packages', lambda layer, deploy, candidates, work, env, stem: list(candidates))
     env = os.environ | {'PATH': str(binary) + os.pathsep + os.environ['PATH']}
     r.go_suite('integration', work, env)
     args = json.loads(observed.read_text())
@@ -550,6 +556,7 @@ def test_ginkgo_report_requires_every_requested_suite_and_keeps_primary_failure(
                        'SpecialSuiteFailureReasons': ['Suite did not run because prior suites failed'],
                        'SpecReports': None}
     monkeypatch.setattr(r, 'go_packages', lambda _: ['./prefix', './sqlite', './later'])
+    monkeypatch.setattr(r, 'dry_run_select_packages', lambda layer, deploy, candidates, work, env, stem: list(candidates))
     def command(args, output, env, **kwargs):
         directory = Path(next(a.split('=', 1)[1] for a in args if a.startswith('--output-dir=')))
         name = next(a.split('=', 1)[1] for a in args if a.startswith('--json-report='))
@@ -586,6 +593,7 @@ def test_ginkgo_timeout_keeps_failed_and_unrun_suite_reasons_and_continues(tmp_p
          "SpecReports": None},
     ]
     monkeypatch.setattr(r, "go_packages", lambda _: ["./source", "./ai-workflows"])
+    monkeypatch.setattr(r, "dry_run_select_packages", lambda layer, deploy, candidates, work, env, stem: list(candidates))
     def command(*args, **kwargs):
         (tmp_path / "go-integration.json").write_text(json.dumps(reports))
         raise r.CheckFailure("Required command failed: go (exit 1, timeout False)")
@@ -1011,21 +1019,28 @@ def test_run_checks_wires_sc20_rf07_and_sc16_report_paths(tmp_path, monkeypatch)
     monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
     captured = {}
 
-    def fake_pytest(layer, paths, stage_work, env, keep):
-        captured["layer"] = layer
-        captured["env"] = dict(env)
-        captured["work"] = stage_work
+    def fake_pytest(layer, paths, stage_work, env, keep, **kw):
+        captured.setdefault("calls", []).append({
+            "layer": layer,
+            "env": dict(env),
+            "work": stage_work,
+            "marker_expr": kw.get("marker_expr"),
+        })
 
+    monkeypatch.setattr(r, "build_e2e_binaries", lambda bin_dir, env: (bin_dir.mkdir(parents=True, exist_ok=True), (bin_dir / "haeryong").write_text(""), (bin_dir / "f12").write_text(""), bin_dir)[-1])
     monkeypatch.setattr(r, "pytest_suite", fake_pytest)
     assert r.main() == 0
-    assert captured["layer"] == "e2e"
-    assert captured["env"]["HAERYONG_TEST_PORT_BAND_OFFSET"] == "4000"
-    assert captured["env"]["HAERYONG_TASK005_WORKLOAD_REPORT"] == str(captured["work"] / "f12.json")
-    assert captured["env"]["HAERYONG_TASK004_WORKLOAD_REPORT"] == str(captured["work"] / "f12-http.json")
-    assert captured["env"]["HAERYONG_TASK004_CROSSVOLUME_REPORT"] == str(captured["work"] / "crossvolume.json")
-    assert captured["env"]["HAERYONG_SC20_REPORT"] == str(captured["work"] / "sc20.json")
-    assert captured["env"]["HAERYONG_RF07_F12_REPORT"] == str(captured["work"] / "rf07-f12.json")
-    assert captured["env"]["HAERYONG_SC16_REPORT"] == str(captured["work"] / "sc16.json")
+    assert [c["layer"] for c in captured["calls"]] == ["e2e-system", "e2e-ui"]
+    for c in captured["calls"]:
+        assert c["env"]["HAERYONG_TEST_PORT_BAND_OFFSET"] == "4000"
+        assert c["env"]["HAERYONG_REQUIRED_TEST_STAGE"] == "e2e"
+        assert c["env"]["HAERYONG_TASK005_WORKLOAD_REPORT"] == str(c["work"] / "f12.json")
+        assert c["env"]["HAERYONG_TASK004_WORKLOAD_REPORT"] == str(c["work"] / "f12-http.json")
+        assert c["env"]["HAERYONG_TASK004_CROSSVOLUME_REPORT"] == str(c["work"] / "crossvolume.json")
+        assert c["env"]["HAERYONG_SC20_REPORT"] == str(c["work"] / "sc20.json")
+        assert c["env"]["HAERYONG_RF07_F12_REPORT"] == str(c["work"] / "rf07-f12.json")
+        assert c["env"]["HAERYONG_SC16_REPORT"] == str(c["work"] / "sc16.json")
+    assert captured["calls"][0]["env"]["HAERYONG_E2E_BIN_DIR"] == captured["calls"][1]["env"]["HAERYONG_E2E_BIN_DIR"]
 
 
 def test_xdist_controller_aggregates_progress_rejects_skips_and_passes_standalone(tmp_path):
@@ -1181,6 +1196,7 @@ def test_ginkgo_procs_null_container_label_entries_are_accepted_while_non_list_r
     import json
 
     monkeypatch.setattr(r, "go_packages", lambda _: ["./fixture"])
+    monkeypatch.setattr(r, "dry_run_select_packages", lambda layer, deploy, candidates, work, env, stem: list(candidates))
     valid_report = [{
         "SuitePath": "./fixture",
         "SuiteSucceeded": True,
@@ -1233,7 +1249,7 @@ def _copy_go_mod(repo_root, fixture_root):
     ("unlabeled", "unlabeled spec"),
     ("mixed_unit_integration", "invalid or mixed layer labels"),
     ("mixed_layer_manual", "invalid or mixed layer labels"),
-    ("unknown_label", "invalid or mixed layer labels"),
+    ("unknown_label", "unknown label"),
     ("const_label_selection_drift", "missed dry-run package"),
 ])
 def test_guard1_ginkgo_dry_run_enforces_strict_label_set(tmp_path, case, expected_error):
@@ -2059,8 +2075,379 @@ def test_run_checks_exports_stage_dir(tmp_path, monkeypatch):
     monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
     monkeypatch.setattr(r.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
-    seen = {}
-    monkeypatch.setattr(r, "pytest_suite", lambda layer, paths, w, env, keep: seen.update(work=w, stage_dir=env["HAERYONG_TEST_STAGE_DIR"]))
+    seen = []
+    monkeypatch.setattr(r, "build_e2e_binaries", lambda bin_dir, env: (bin_dir.mkdir(parents=True, exist_ok=True), (bin_dir / "haeryong").write_text(""), (bin_dir / "f12").write_text(""), bin_dir)[-1])
+    monkeypatch.setattr(r, "pytest_suite", lambda layer, paths, w, env, keep, **kw: seen.append((layer, w, env["HAERYONG_TEST_STAGE_DIR"], env["HAERYONG_REQUIRED_TEST_STAGE"], env["HAERYONG_TEST_SUBSTAGE"])))
     assert r.main() == 0
-    assert seen["stage_dir"] == str(work / "e2e")
+    assert seen == [
+        ("e2e-system", work / "e2e-system", str(work / "e2e-system"), "e2e", "e2e-system"),
+        ("e2e-ui", work / "e2e-ui", str(work / "e2e-ui"), "e2e", "e2e-ui"),
+    ]
+
+
+# --- TASK-019-05 two-pipeline orchestration & multi-label checks ---
+
+
+def test_zero_test_offline_target_anywhere():
+    repo_root = Path(__file__).resolve().parents[2]
+    for rel in ("Makefile", "tests/run_checks.py", ".gaori/tester.yaml", ".github/workflows/headless.yml"):
+        text = (repo_root / rel).read_text(encoding="utf-8")
+        assert "test-offline" not in text, f"forbidden test-offline target found in {rel}"
+
+
+def test_makefile_int_alias_and_deploy_targets(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    (tmp_path / "Makefile").write_bytes((repo_root / "Makefile").read_bytes())
+    leaf = tmp_path / "leaf"
+    leaf.write_text(f"#!{sys.executable}\n" + "import pathlib, sys\nwith pathlib.Path('calls').open('a') as f: f.write(' '.join(sys.argv[2:]) + '\\n')\n")
+    leaf.chmod(0o700)
+    env = dict(os.environ)
+    for name in ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "KEEP_GOING"):
+        env.pop(name, None)
+    for target in ("test-int", "test-integration", "test-e2e-system", "test-e2e-ui", "test-deploy"):
+        result = subprocess.run(["make", target, f"PYTHON={leaf}"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "tests/run_checks.py int",
+        "tests/run_checks.py int",
+        "tests/run_checks.py e2e-system",
+        "tests/run_checks.py e2e-ui",
+        "tests/run_checks.py deploy",
+    ]
+
+
+@pytest.mark.parametrize("case,expected_error", [
+    ("valid_two_label", None),
+    ("valid_nested_deploy", None),
+    ("manual_with_deploy", "forbidden deploy modifier on manual label"),
+    ("deploy_only_top_level", "invalid or mixed layer labels"),
+    ("mixed_unit_integration_deploy", "invalid or mixed layer labels"),
+])
+def test_multi_label_deploy_across_validate_layers_guard1_and_guard2(tmp_path, case, expected_error):
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    pkg = fixture / "internal/sample"
+    pkg.mkdir(parents=True)
+    _copy_go_mod(repo_root, fixture)
+    (pkg / "suite_test.go").write_text(
+        'package sample\n'
+        'import (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "sample") }\n'
+    )
+    bodies = {
+        "valid_two_label": (
+            'var _ = It("u", Label("unit"), func() {})\n'
+            'var _ = It("ud", Label("unit", "deploy"), func() {})\n'
+            'var _ = It("id", Label("integration", "deploy"), func() {})\n'
+        ),
+        "valid_nested_deploy": (
+            'var _ = Describe("suite", Label("integration"), func() {\n'
+            '\tIt("fast", func() {})\n'
+            '\tIt("soak", Label("deploy"), func() {})\n'
+            '})\n'
+        ),
+        "manual_with_deploy": 'var _ = It("bad", Label("manual_sc19", "deploy"), func() {})\n',
+        "deploy_only_top_level": 'var _ = It("bad", Label("deploy"), func() {})\n',
+        "mixed_unit_integration_deploy": 'var _ = It("bad", Label("unit", "integration", "deploy"), func() {})\n',
+    }
+    (pkg / "cases_test.go").write_text(
+        'package sample\nimport . "github.com/onsi/ginkgo/v2"\n' + bodies[case]
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    if expected_error is None:
+        r.validate_layers(root=fixture)
+        r.validate_ginkgo_dry_run(work, env, root=fixture)
+        r.validate_unit_db_isolation(work, env, root=fixture)
+        assert r._discover_go_packages("unit", root=fixture) == (["./internal/sample"] if case == "valid_two_label" else [])
+        assert r._discover_go_packages("integration", root=fixture) == ["./internal/sample"]
+    else:
+        with pytest.raises(RuntimeError, match=expected_error):
+            r.validate_layers(root=fixture)
+        with pytest.raises(r.CheckFailure, match=expected_error):
+            r.validate_ginkgo_dry_run(work, env, root=fixture)
+        if case == "manual_with_deploy":
+            with pytest.raises(r.CheckFailure, match="deploy"):
+                r.validate_unit_db_isolation(work, env, root=fixture)
+
+
+def test_partial_package_deploy_selection_and_zero_enrolled(tmp_path, monkeypatch):
+    import json
+    from tests import run_checks as r
+
+    repo_root, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    fixture.mkdir()
+    _copy_go_mod(repo_root, fixture)
+    for name, body in (
+        ("withdeploy", 'var _ = It("fast", Label("integration"), func() {})\nvar _ = It("soak", Label("integration", "deploy"), func() {})\n'),
+        ("withoutdeploy", 'var _ = It("fast only", Label("integration"), func() {})\n'),
+    ):
+        pkg = fixture / "internal" / name
+        pkg.mkdir(parents=True)
+        (pkg / "suite_test.go").write_text(
+            f'package {name}\nimport (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+            f'func TestSuite(t *testing.T) {{ RegisterFailHandler(Fail); RunSpecs(t, "{name}") }}\n'
+        )
+        (pkg / "cases_test.go").write_text(f'package {name}\nimport . "github.com/onsi/ginkgo/v2"\n' + body)
+
+    work = tmp_path / "work"
+    work.mkdir()
+    r.validate_ginkgo_dry_run(work, env, root=fixture)
+    dryrun = work / "layers-dryrun.json"
+    assert dryrun.is_file()
+
+    # Only ./internal/withdeploy is passed to deploy-int; ./internal/withoutdeploy is NOT invoked (avoiding --fail-on-empty).
+    captured = []
+    def fake_command(args, log, cmd_env, **kwargs):
+        captured.append(args)
+        directory = Path(next(a.split("=", 1)[1] for a in args if a.startswith("--output-dir=")))
+        name = next(a.split("=", 1)[1] for a in args if a.startswith("--json-report="))
+        (directory / name).write_text(json.dumps([{
+            "SuitePath": "./internal/withdeploy",
+            "SuiteSucceeded": True,
+            "SpecReports": [{"State": "passed", "LeafNodeLabels": ["integration", "deploy"]}],
+        }]))
+    with monkeypatch.context() as m:
+        m.setattr(r, "ROOT", fixture)
+        m.setattr(r, "command", fake_command)
+        r.go_suite("integration", work, env, deploy=True, report_name="deploy-int", dryrun_report=dryrun)
+    assert len(captured) == 1
+    assert "--label-filter=integration && deploy" in captured[0]
+    assert "./internal/withdeploy" in captured[0]
+    assert "./internal/withoutdeploy" not in captured[0]
+
+    # When 0 packages match deploy (unit has none), go_suite records 0 enrolled cleanly without invoking ginkgo.
+    (fixture / "internal/unitonly").mkdir(parents=True)
+    (fixture / "internal/unitonly/suite_test.go").write_text(
+        'package unitonly\nimport (\n\t"testing"\n\t. "github.com/onsi/ginkgo/v2"\n\t. "github.com/onsi/gomega"\n)\n'
+        'func TestSuite(t *testing.T) { RegisterFailHandler(Fail); RunSpecs(t, "unitonly") }\n'
+    )
+    (fixture / "internal/unitonly/cases_test.go").write_text(
+        'package unitonly\nimport . "github.com/onsi/ginkgo/v2"\nvar _ = It("u", Label("unit"), func() {})\n'
+    )
+    dryrun2 = tmp_path / "work2"
+    dryrun2.mkdir()
+    r.validate_ginkgo_dry_run(dryrun2, env, root=fixture)
+    captured.clear()
+    with monkeypatch.context() as m:
+        m.setattr(r, "ROOT", fixture)
+        m.setattr(r, "command", fake_command)
+        r.go_suite("unit", dryrun2, env, deploy=True, report_name="deploy-unit", dryrun_report=dryrun2 / "layers-dryrun.json")
+    assert captured == []
+    enrolled = json.loads((dryrun2 / "go-deploy-unit.json").read_text())
+    assert enrolled == {"layer": "unit", "deploy": True, "enrolled": 0, "packages": []}
+
+
+def test_pytest_deploy_zero_enrolled_succeeds_cleanly(tmp_path):
+    import json
+    from tests import run_checks as r
+
+    env = dict(os.environ) | {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "HAERYONG_REQUIRED_TEST_STAGE": "e2e",
+        "HAERYONG_CONTRACT_REPORT": str(tmp_path / "should-not-exist-contracts.json"),
+    }
+    env.pop("PYTEST_ADDOPTS", None)
+    for label, paths, marker in (
+        ("deploy-e2e-ui", ["tests/e2e"], "e2e_ui and deploy"),
+        ("deploy-int", ["tests/contracts", "docs/testing/test_validate_docs.py"], "deploy"),
+        ("deploy-unit", ["tests/unit"], "deploy"),
+    ):
+        work = tmp_path / label
+        work.mkdir()
+        r.pytest_suite(label, paths, work, env, marker_expr=marker, is_e2e=(label == "deploy-e2e-ui"), allow_empty=True)
+        enrolled = json.loads((work / f"pytest-{label}.enrolled.json").read_text())
+        assert enrolled["enrolled"] == 0
+        assert enrolled["marker"] == marker
+    assert not (tmp_path / "should-not-exist-contracts.json").exists()
+
+
+def test_consecutive_test_and_deploy_share_run_root_without_collision(tmp_path, monkeypatch):
+    from tests import run_checks as r
+
+    _, _, _ = prepared_go_fixture(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "go.mod").write_text("module fixture\n\ngo 1.27.1\n")
+    shared_root = tmp_path / "shared-run"
+    shared_root.mkdir(mode=0o700)
+    monkeypatch.setattr(r, "ROOT", root)
+    monkeypatch.setattr(r, "run_root", lambda: shared_root)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(r.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(r, "prepare", lambda w, env, keep: (w / "layers-dryrun.json").write_text("[]"))
+    monkeypatch.setattr(r, "go_suite", lambda layer, w, env, keep, **kw: None)
+    monkeypatch.setattr(r, "pytest_suite", lambda layer, paths, w, env, keep, **kw: None)
+    monkeypatch.setattr(r, "build_e2e_binaries", lambda bin_dir, env: (bin_dir.mkdir(parents=True, exist_ok=True), (bin_dir / "haeryong").write_text(""), (bin_dir / "f12").write_text(""), bin_dir)[-1])
+    monkeypatch.setattr(r, "verify_deploy_system_reports", lambda w: None)
+    monkeypatch.setattr(r, "_run_cockpit_renderer_check", lambda w, env: None)
+    monkeypatch.setattr(r, "resolve_browser_cli", lambda env: "/usr/bin/playwright-cli")
+    monkeypatch.setattr(r, "command", lambda args, log, env, **kw: None)
+
+    for stage in ("prepare", "unit", "int", "e2e", "deploy"):
+        monkeypatch.setattr(sys, "argv", ["run_checks.py", stage])
+        assert r.main() == 0
+
+    subdirs = {p.name for p in shared_root.iterdir() if p.is_dir()}
+    assert {
+        "prepare", "unit", "int", "e2e", "e2e-system", "e2e-ui",
+        "deploy", "deploy-prepare", "deploy-unit", "deploy-int",
+        "deploy-e2e", "deploy-e2e-system", "deploy-e2e-ui",
+    }.issubset(subdirs)
+
+
+@pytest.mark.parametrize("fault", ["missing", "empty", "invalid_json", "empty_object"])
+def test_deploy_system_reports_rejects_missing_empty_or_invalid_json(tmp_path, fault):
+    import json
+    from tests import run_checks as r
+
+    for name in r.DEPLOY_SYSTEM_REQUIRED_REPORTS:
+        (tmp_path / name).write_text(json.dumps({"ok": True}))
+    r.verify_deploy_system_reports(tmp_path)
+
+    target = tmp_path / "sc16.json"
+    if fault == "missing":
+        target.unlink()
+    elif fault == "empty":
+        target.write_text("")
+    elif fault == "invalid_json":
+        target.write_text("{broken")
+    elif fault == "empty_object":
+        target.write_text("{}")
+    with pytest.raises(r.CheckFailure, match="sc16.json"):
+        r.verify_deploy_system_reports(tmp_path)
+
+
+def test_resolve_browser_cli_fails_fast_when_missing(tmp_path, monkeypatch):
+    from tests import run_checks as r
+
+    with pytest.raises(r.CheckFailure, match="playwright-cli not found"):
+        r.resolve_browser_cli({"PATH": str(tmp_path)})
+    with pytest.raises(r.CheckFailure, match="not executable"):
+        r.resolve_browser_cli({"HAERYONG_BROWSER_CLI": str(tmp_path / "absent")})
+
+
+def test_e2e_markers_partition_all_tests_disjointly_and_validate_docs_in_int():
+    repo_root = Path(__file__).resolve().parents[2]
+    env = dict(os.environ) | {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    env.pop("PYTEST_ADDOPTS", None)
+    env.pop("HAERYONG_REQUIRED_TEST_STAGE", None)
+
+    def collect(expr, paths):
+        proc = subprocess.run(
+            [sys.executable, "-B", "-m", "pytest", "--collect-only", "-q",
+             "--strict-config", "--strict-markers", "-m", expr, *paths],
+            cwd=repo_root, env=env, capture_output=True, text=True, timeout=60,
+        )
+        assert proc.returncode in (0, 5), proc.stdout + proc.stderr
+        if proc.returncode == 5:
+            return set()
+        return {line.strip() for line in proc.stdout.splitlines() if "::" in line}
+
+    all_e2e = collect("e2e", ["tests/e2e"])
+    sys_fast = collect("e2e_system and not deploy", ["tests/e2e"])
+    ui_fast = collect("e2e_ui and not deploy", ["tests/e2e"])
+    sys_deploy = collect("e2e_system and deploy", ["tests/e2e"])
+    ui_deploy = collect("e2e_ui and deploy", ["tests/e2e"])
+
+    buckets = [sys_fast, ui_fast, sys_deploy, ui_deploy]
+    for i, a in enumerate(buckets):
+        for b in buckets[i + 1:]:
+            assert not (a & b), f"overlapping E2E buckets: {a & b}"
+    assert set().union(*buckets) == all_e2e
+    assert len(all_e2e) == 36
+    assert len(sys_deploy) == 3
+    assert len(ui_deploy) == 0
+    assert len(ui_fast) == 4
+    assert len(sys_fast) == 29
+
+    # Confirm docs/testing/test_validate_docs.py remains enrolled in test-int (!deploy) until TASK-019-03.
+    int_docs = collect("not deploy", ["docs/testing/test_validate_docs.py"])
+    assert len(int_docs) == 13
+
+
+def test_main_rejects_ambient_e2e_bin_dir_and_fails_on_missing_binaries(tmp_path, monkeypatch):
+    from tests import run_checks as r
+
+    _, _, _ = prepared_go_fixture(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "go.mod").write_text("module fixture\n\ngo 1.27.1\n")
+    work_root = tmp_path / "run"
+    work_root.mkdir(mode=0o700)
+    monkeypatch.setattr(r, "ROOT", root)
+    monkeypatch.setattr(r, "run_root", lambda: work_root)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(r.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(r, "resolve_browser_cli", lambda env: "/usr/bin/playwright-cli")
+
+    # 1. Ambient HAERYONG_E2E_BIN_DIR is rejected outright.
+    monkeypatch.setenv("HAERYONG_E2E_BIN_DIR", str(tmp_path / "stale-bin"))
+    monkeypatch.setattr(sys, "argv", ["run_checks.py", "e2e"])
+    with pytest.raises(RuntimeError, match="HAERYONG_E2E_BIN_DIR"):
+        r.main()
+    monkeypatch.delenv("HAERYONG_E2E_BIN_DIR", raising=False)
+
+    # 2. Missing binaries after build never exit 0 in e2e, deploy, or deploy-e2e-system.
+    monkeypatch.setattr(r, "prepare", lambda w, env, keep: (w / "layers-dryrun.json").write_text("[]"))
+    monkeypatch.setattr(r, "go_suite", lambda layer, w, env, keep, **kw: None)
+    monkeypatch.setattr(r, "pytest_suite", lambda layer, paths, w, env, keep, **kw: None)
+    monkeypatch.setattr(r, "build_e2e_binaries", lambda bin_dir, env: bin_dir.mkdir(parents=True, exist_ok=True))
+    for stage in ("e2e", "deploy", "deploy-e2e-system"):
+        stage_root = tmp_path / f"run-missing-{stage}"
+        stage_root.mkdir(mode=0o700)
+        monkeypatch.setattr(r, "run_root", lambda sr=stage_root: sr)
+        monkeypatch.setattr(sys, "argv", ["run_checks.py", stage])
+        with pytest.raises(r.CheckFailure, match="Required E2E binaries missing"):
+            r.main()
+
+
+def test_main_deploy_fails_when_reports_missing_and_runs_system_serially(tmp_path, monkeypatch):
+    from tests import run_checks as r
+
+    _, _, _ = prepared_go_fixture(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "go.mod").write_text("module fixture\n\ngo 1.27.1\n")
+    work_root = tmp_path / "run-deploy-reports"
+    work_root.mkdir(mode=0o700)
+    monkeypatch.setattr(r, "ROOT", root)
+    monkeypatch.setattr(r, "run_root", lambda: work_root)
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.delenv("HAERYONG_E2E_BIN_DIR", raising=False)
+    monkeypatch.setattr(r.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(r, "resolve_browser_cli", lambda env: "/usr/bin/playwright-cli")
+    monkeypatch.setattr(r, "prepare", lambda w, env, keep: (w / "layers-dryrun.json").write_text("[]"))
+    monkeypatch.setattr(r, "go_suite", lambda layer, w, env, keep, **kw: None)
+    monkeypatch.setattr(r, "build_e2e_binaries", lambda bin_dir, env: (bin_dir.mkdir(parents=True, exist_ok=True), (bin_dir / "haeryong").write_text(""), (bin_dir / "f12").write_text("")))
+    seen_xdist = {}
+    def fake_pytest(layer, paths, w, env, keep, **kw):
+        seen_xdist[layer] = kw.get("use_xdist")
+    monkeypatch.setattr(r, "pytest_suite", fake_pytest)
+    monkeypatch.setattr(sys, "argv", ["run_checks.py", "deploy"])
+    with pytest.raises(r.CheckFailure, match="required workload reports missing or invalid"):
+        r.main()
+    assert seen_xdist.get("deploy-e2e-system") is False
+
+
+def test_head_503_empty_body_retry_after_retries_to_200():
+    from tests.e2e.test_references import _request_with_recovering_retry
+
+    calls = []
+    class FakeProduct:
+        def request(self, method, path, client=None, raw=False):
+            calls.append((method, path, raw))
+            if len(calls) == 1:
+                return 503, b"", {"Retry-After": "0.05"}
+            return 200, b"", {"Content-Length": "12"}
+
+    status, body, headers = _request_with_recovering_retry(FakeProduct(), "HEAD", "/api/v1/versions/v1/references?limit=1", raw=True)
+    assert status == 200 and body == b"" and headers["Content-Length"] == "12"
+    assert len(calls) == 2
 
