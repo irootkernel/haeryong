@@ -300,9 +300,22 @@ def command_progress(output, timeout, progress):
         observer.join()
 
 
+def _bounded_log_tail(path, max_bytes=4096):
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            size = stream.tell()
+            stream.seek(max(0, size - max_bytes))
+            raw = stream.read(max_bytes)
+    except OSError:
+        return ""
+    return raw.decode("utf-8", errors="replace").strip()
+
+
 def command(args, output, env, *, timeout=120, progress=None, cwd=None):
     result = {"argv": args, "exit_code": None, "signal": None, "timed_out": False}
     child = None
+    status_error = None
     try:
         with output.open("xb") as stream:
             print(f"START {output.stem}: timeout={timeout}s; private log={output}", flush=True)
@@ -340,11 +353,26 @@ def command(args, output, env, *, timeout=120, progress=None, cwd=None):
         except OSError as error:
             if isinstance(pending, (RunInterrupted, KeyboardInterrupt, FatalSetup)):
                 print("Child status could not be recorded during stop", file=sys.stderr)
+            elif result["exit_code"] or result["timed_out"]:
+                status_error = error
+                print(
+                    f"Child status could not be recorded ({type(error).__name__}: {error}); "
+                    f"preserving primary child failure (exit={result['exit_code']}, "
+                    f"signal={result['signal']}, timeout={result['timed_out']})",
+                    file=sys.stderr,
+                    flush=True,
+                )
             else:
                 raise FatalSetup("Cannot retain required child evidence") from error
     print(f"{' '.join(args[:4])}: exit={result['exit_code']}; timeout={result['timed_out']}; private log={output}", flush=True)
     if result["exit_code"] or result["timed_out"]:
-        raise CheckFailure(f"Required command failed: {args[0]} (exit {result['exit_code']}, timeout {result['timed_out']})")
+        message = f"Required command failed: {args[0]} (exit {result['exit_code']}, timeout {result['timed_out']})"
+        if status_error is not None:
+            message += f", signal {result['signal']}; status.json write failed: {type(status_error).__name__}: {status_error}"
+            tail = _bounded_log_tail(output)
+            if tail:
+                message += f"\n--- captured output tail ---\n{tail}"
+        raise CheckFailure(message)
 
 
 class Checks:
@@ -821,6 +849,7 @@ def main():
     # Reports and normal scratch keep the run root. Daemon fixtures allocate
     # their socket-bearing profiles separately when the physical path is long.
     env["TMPDIR"] = str(work / "tmp")
+    env["HAERYONG_TEST_STAGE_DIR"] = str(work)
     env["HAERYONG_DOCS_TEST_TMP_ROOT"] = str(work / "tmp")
     env["HAERYONG_REQUIRED_TEST_STAGE"] = args.stage
     env["HAERYONG_CONTRACT_REPORT"] = str(work / "contracts.json")

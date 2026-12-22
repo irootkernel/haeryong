@@ -17,7 +17,7 @@ import urllib.parse
 
 import pytest
 
-from .harness import Product, check_socket_path, digest, operation, write_json
+from .harness import Product, check_socket_path, digest, operation, register_case_scratch, write_json
 
 pytestmark = pytest.mark.e2e
 
@@ -85,6 +85,8 @@ def _select_crossvolume_layout(tmp_path: Path):
 
 def test_crossvolume_http_upload_inline_metadata_spool_restart_and_report(binaries, tmp_path):
     data_parent, cleanup_data, spool_tmpdir, source_path = _select_crossvolume_layout(tmp_path)
+    managed_data = register_case_scratch(cleanup_data) if cleanup_data is not None else False
+    managed_spool = register_case_scratch(spool_tmpdir)
     app = None
     try:
         data_dir = data_parent / "library"
@@ -227,6 +229,7 @@ def test_crossvolume_http_upload_inline_metadata_spool_restart_and_report(binari
     finally:
         if app is not None:
             app.close()
-        if cleanup_data is not None:
+        if cleanup_data is not None and not managed_data:
             shutil.rmtree(cleanup_data, ignore_errors=True)
-        shutil.rmtree(spool_tmpdir, ignore_errors=True)
+        if not managed_spool:
+            shutil.rmtree(spool_tmpdir, ignore_errors=True)

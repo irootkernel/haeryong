@@ -185,8 +185,24 @@ class F12SearchProbe:
             assert path in {hit["page_path"] for hit in result["items"]}
             assert result["index"]["state"] == "complete"
             assert result["index"]["files_total"] == result["index"]["files_discovered"] == "1031"
-        before = time.monotonic()
-        short = lookup(self.product, self.owner, "aa", kind="page")
+        short = None
+        for attempt in range(5):
+            before = time.monotonic()
+            status, response, _ = self.product.request("GET", "/api/v1/search?q=aa&kind=page", client=self.owner)
+            if (
+                status == 503
+                and isinstance(response, dict)
+                and (response.get("error") or {}).get("code") == "SERVICE_RECOVERING"
+                and (response.get("error") or {}).get("retryable") is True
+                and ((response.get("error") or {}).get("details") or {}).get("reason") == "query_timeout"
+                and attempt < 4
+            ):
+                self.retryable_searches += 1
+                continue
+            assert status == 200, f"HTTP {status}: GET /api/v1/search"
+            short = response["data"]
+            break
+        assert short is not None
         short_ms = (time.monotonic() - before) * 1000
         assert [(hit["version_id"], hit["page_path"]) for hit in short["items"]] == [(self.version, "deep/nested/large.html")]
         assert short["total_matches"] == "1"

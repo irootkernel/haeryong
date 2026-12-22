@@ -161,17 +161,26 @@ type scriptedCodexRunner struct {
 	wholeChecked  string
 	startCount    int
 	failAssertion error
+	blockedOnce   sync.Once
+	blockedCh     chan struct{}
 }
 
 func newScriptedRunner(mode, root string, fsys *memfs.MemFS) *scriptedCodexRunner {
 	return &scriptedCodexRunner{
-		mode:    mode,
-		version: Version,
-		root:    root,
-		fsys:    fsys,
-		nextPID: 6000,
-		procs:   map[int]*scriptedProc{},
+		mode:      mode,
+		version:   Version,
+		root:      root,
+		fsys:      fsys,
+		nextPID:   6000,
+		procs:     map[int]*scriptedProc{},
+		blockedCh: make(chan struct{}),
 	}
+}
+
+func (r *scriptedCodexRunner) signalBlocked() {
+	r.blockedOnce.Do(func() {
+		close(r.blockedCh)
+	})
 }
 
 func (r *scriptedCodexRunner) setComplete() {
@@ -405,12 +414,14 @@ func (r *scriptedCodexRunner) runStandardLoop(ctx context.Context, pid int, sp *
 			}
 		case "initialized":
 			if r.mode == "ignore_pipe" {
+				r.signalBlocked()
 				<-ctx.Done()
 				return ctx.Err()
 			}
 			continue
 		case "account/read":
 			if r.mode == "stalled" {
+				r.signalBlocked()
 				<-ctx.Done()
 				return ctx.Err()
 			}
@@ -515,6 +526,7 @@ func (r *scriptedCodexRunner) runStandardLoop(ctx context.Context, pid int, sp *
 			}
 		case "mcpServerStatus/list":
 			if r.mode == "stalled_mcp" {
+				r.signalBlocked()
 				<-ctx.Done()
 				return ctx.Err()
 			}

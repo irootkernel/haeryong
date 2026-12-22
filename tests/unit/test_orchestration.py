@@ -1728,3 +1728,339 @@ def test_guard2_zero_allowlist_rejects_formerly_allowlisted_cmd_specs(tmp_path):
     work.mkdir()
     with pytest.raises(r.CheckFailure, match="Ban 4 \\(real-fs\\)"):
         r.validate_unit_db_isolation(work, env, root=fixture)
+
+
+def test_command_preserves_child_failure_when_status_json_write_fails(tmp_path, monkeypatch, capsys):
+    from tests import run_checks as r
+
+    log = tmp_path / "failing-child.log"
+    original_write = Path.write_text
+
+    def fail_status_write(self, *args, **kwargs):
+        if self.name.endswith(".status.json"):
+            raise OSError("disk full writing status")
+        return original_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_status_write)
+    script = (
+        "import sys; "
+        "print('child stdout marker', flush=True); "
+        "print('child stderr marker', file=sys.stderr, flush=True); "
+        "raise SystemExit(19)"
+    )
+    with pytest.raises(r.CheckFailure) as caught:
+        r.command([sys.executable, "-B", "-c", script], log, dict(os.environ))
+    message = str(caught.value)
+    assert "exit 19" in message
+    assert "timeout False" in message
+    assert "signal None" in message
+    assert "disk full writing status" in message
+    assert "child stdout marker" in message
+    assert "child stderr marker" in message
+    err = capsys.readouterr().err
+    assert "disk full writing status" in err
+    assert "exit=19" in err
+
+    # Exit 0 without status evidence remains fatal setup.
+    ok_log = tmp_path / "ok-child.log"
+    with pytest.raises(r.FatalSetup, match="Cannot retain required child evidence"):
+        r.command([sys.executable, "-B", "-c", "pass"], ok_log, dict(os.environ))
+
+
+def test_command_preserves_child_timeout_when_status_json_write_fails(tmp_path, monkeypatch, capsys):
+    from tests import run_checks as r
+
+    log = tmp_path / "timeout-child.log"
+    original_write = Path.write_text
+
+    def fail_status_write(self, *args, **kwargs):
+        if self.name.endswith(".status.json"):
+            raise OSError("readonly status dir")
+        return original_write(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "write_text", fail_status_write)
+    script = "import sys, time; print('before timeout marker', flush=True); time.sleep(30)"
+    with pytest.raises(r.CheckFailure) as caught:
+        r.command([sys.executable, "-B", "-c", script], log, dict(os.environ), timeout=1)
+    message = str(caught.value)
+    assert "timeout True" in message
+    assert "readonly status dir" in message
+    assert "before timeout marker" in message
+    assert "readonly status dir" in capsys.readouterr().err
+
+
+def test_bounded_log_sink_caps_size_with_0600_mode(tmp_path):
+    import stat
+    from tests.e2e.harness import _BoundedLogSink
+
+    log_path = tmp_path / "daemon-stdout-1.log"
+    sink = _BoundedLogSink(log_path, max_bytes=64)
+    sink.write_text("A" * 40)
+    sink.write_text("B" * 100)
+    sink.write_text("C" * 100)
+    sink.close()
+    assert stat.S_IMODE(log_path.stat().st_mode) == 0o600
+    data = log_path.read_text(encoding="utf-8")
+    assert data.startswith("A" * 40 + "B" * 24)
+    assert "truncated" in data
+    assert "C" not in data
+
+
+def test_product_probe_identity_verifies_hmac_without_subprocess(tmp_path, monkeypatch):
+    import hashlib
+    import hmac
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from tests.e2e.harness import Product
+
+    control_key = "ab" * 32
+    library_id = "00000000-0000-4000-8000-000000000011"
+    profile_id = "00000000-0000-4000-8000-000000000022"
+    instance_id = "00000000-0000-4000-8000-000000000033"
+    tamper = {"enabled": False}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            assert self.path == "/local/v1/identity"
+            nonce = self.headers["X-Haeryong-Nonce"]
+            key_bytes = bytes.fromhex(control_key)
+            expected_req = hmac.new(
+                key_bytes,
+                b"request\x00" + nonce.encode("ascii") + b"\x00" + f"GET\n/local/v1/identity\n{instance_id}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            assert hmac.compare_digest(self.headers["X-Haeryong-Proof"], expected_req)
+            body = json.dumps(identity).encode("utf-8")
+            resp_proof = hmac.new(
+                key_bytes,
+                b"response\x00" + nonce.encode("ascii") + b"\x00" + body,
+                hashlib.sha256,
+            ).hexdigest()
+            if tamper["enabled"]:
+                resp_proof = "00" * 32
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("X-Haeryong-Proof", resp_proof)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    endpoint = f"http://127.0.0.1:{server.server_port}"
+    identity = {
+        "library_id": library_id,
+        "profile_id": profile_id,
+        "instance_id": instance_id,
+        "endpoint": endpoint,
+        "control_ready": True,
+        "storage": {"ready": True},
+    }
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        data_dir = tmp_path / "profile"
+        (data_dir / "runtime").mkdir(parents=True)
+        (data_dir / "profile.json").write_text(json.dumps({
+            "library_id": library_id,
+            "profile_id": profile_id,
+            "control_key": control_key,
+        }), encoding="utf-8")
+        (data_dir / "runtime" / "endpoint.json").write_text(json.dumps(identity), encoding="utf-8")
+        prod = Product("/nonexistent/haeryong", tmp_path, data_dir=data_dir)
+        monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("probe_identity must not spawn subprocess"))
+        assert prod.probe_identity(timeout=2.0) == identity
+        tamper["enabled"] = True
+        assert prod.probe_identity(timeout=2.0) is None
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def test_e2e_failure_retention_0700_and_pass_cleanup(tmp_path):
+    import shutil
+    import stat
+
+    repo_root = Path(__file__).resolve().parents[2]
+    proj = tmp_path / "proj"
+    e2e_dir = proj / "tests" / "e2e"
+    e2e_dir.mkdir(parents=True)
+    (proj / "tests" / "__init__.py").write_text("")
+    (e2e_dir / "__init__.py").write_text("")
+    for name in ("conftest.py", "pytest.ini"):
+        shutil.copy2(repo_root / name, proj / name)
+    for name in ("conftest.py", "harness.py"):
+        shutil.copy2(repo_root / "tests" / "e2e" / name, e2e_dir / name)
+
+    scratch_record = tmp_path / "scratches.txt"
+    basetemp = tmp_path / "basetemp"
+    stage_dir = tmp_path / "stage"
+    stage_dir.mkdir(mode=0o700)
+
+    (e2e_dir / "test_retention_probe.py").write_text(f'''import json, os, pathlib, socket, tempfile, pytest
+from . import harness
+
+pytestmark = pytest.mark.e2e
+
+SECRET_MARKER = "SUPER_SECRET_BEARER_TOKEN_12345"
+
+def _make_scratch(tmp_path, monkeypatch, tag, *, with_socket=False):
+    scratch = pathlib.Path(tempfile.mkdtemp(prefix="hy-profile-", dir="/tmp")).resolve()
+    lib = scratch / "library"
+    lib.mkdir()
+    (lib / "library.sqlite").write_bytes(b"sqlite-" + tag.encode())
+    (lib / "secret.json").write_text(json.dumps({{"token": SECRET_MARKER}}))
+    if with_socket:
+        sock_dir = lib / "cockpit"
+        sock_dir.mkdir(mode=0o700)
+        sock = socket.socket(socket.AF_UNIX)
+        try:
+            sock.bind(str(sock_dir / "api.sock"))
+        finally:
+            sock.close()
+    with pathlib.Path({str(scratch_record)!r}).open("a") as f:
+        f.write(f"{{tag}}:{{scratch}}\\n")
+    monkeypatch.setattr(harness, "socket_safe_root", lambda root, name: (scratch, scratch))
+    prod = harness.Product("/nonexistent/haeryong", tmp_path)
+    (tmp_path / "daemon-stdout-1.log").write_text("stdout-" + tag + " " + SECRET_MARKER)
+    (tmp_path / "daemon-stderr.log").write_text("stderr-" + tag + " " + SECRET_MARKER)
+    return prod
+
+def test_passing_case(tmp_path, monkeypatch):
+    prod = _make_scratch(tmp_path, monkeypatch, "pass")
+    prod.close()
+
+def test_failing_case(tmp_path, monkeypatch):
+    prod = _make_scratch(tmp_path, monkeypatch, "fail", with_socket=True)
+    try:
+        raise AssertionError("deliberate failure")
+    finally:
+        prod.close()
+
+@pytest.fixture
+def bad_setup_fixture(tmp_path, monkeypatch):
+    prod = _make_scratch(tmp_path, monkeypatch, "setup")
+    prod.close()
+    raise RuntimeError("deliberate setup error")
+
+def test_setup_failure_case(bad_setup_fixture):
+    pass
+
+@pytest.fixture
+def bad_teardown_fixture(tmp_path, monkeypatch):
+    prod = _make_scratch(tmp_path, monkeypatch, "teardown", with_socket=True)
+    yield prod
+    prod.close()
+    raise RuntimeError("deliberate teardown error")
+
+def test_teardown_failure_case(bad_teardown_fixture):
+    assert bad_teardown_fixture is not None
+
+def test_copy_error_preserves_original(tmp_path, monkeypatch):
+    prod = _make_scratch(tmp_path, monkeypatch, "copyerr")
+    os.chmod(prod.data_dir.parent, 0o000)
+    try:
+        raise AssertionError("deliberate copy-error failure")
+    finally:
+        prod.close()
+''', encoding="utf-8")
+
+    env = os.environ | {
+        "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+        "HAERYONG_TEST_STAGE_DIR": str(stage_dir),
+    }
+    env.pop("PYTEST_ADDOPTS", None)
+    result = subprocess.run(
+        [sys.executable, "-B", "-m", "pytest", "--basetemp", str(basetemp), "tests/e2e/test_retention_probe.py"],
+        cwd=proj, env=env, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 1
+    assert "SUPER_SECRET_BEARER_TOKEN_12345" not in result.stderr
+    assert "SUPER_SECRET_BEARER_TOKEN_12345" not in result.stdout
+    assert "Retained E2E failure artifacts:" in result.stderr
+    assert "Incomplete failure artifact copy; originals preserved (0700):" in result.stderr
+
+    recorded = dict(line.split(":", 1) for line in scratch_record.read_text().splitlines())
+    try:
+        # Pass, call-fail, setup-fail, and teardown-fail scratch originals were deleted from /tmp.
+        for tag in ("pass", "fail", "setup", "teardown"):
+            assert not Path(recorded[tag]).exists(), f"{tag} scratch should have been deleted"
+        # Simulated copy OSError MUST preserve the original scratch directory at 0700.
+        copyerr_scratch = Path(recorded["copyerr"])
+        assert copyerr_scratch.is_dir(), "original scratch must survive copy OSError"
+        assert stat.S_IMODE(copyerr_scratch.stat().st_mode) == 0o700
+        assert str(copyerr_scratch) in result.stderr
+
+        failures_root = stage_dir / "failures"
+        assert failures_root.is_dir()
+        assert stat.S_IMODE(failures_root.stat().st_mode) == 0o700
+        retained_dirs = sorted(failures_root.iterdir(), key=lambda p: p.name)
+        assert len(retained_dirs) == 4
+        by_key = {}
+        for d in retained_dirs:
+            assert stat.S_IMODE(d.stat().st_mode) == 0o700
+            assert str(d) in result.stderr
+            for key in ("test_failing_case", "test_setup_failure_case", "test_teardown_failure_case", "test_copy_error_preserves_original"):
+                if key in d.name:
+                    by_key[key] = d
+        assert set(by_key) == {
+            "test_failing_case",
+            "test_setup_failure_case",
+            "test_teardown_failure_case",
+            "test_copy_error_preserves_original",
+        }
+
+        for key, tag in (
+            ("test_failing_case", "fail"),
+            ("test_setup_failure_case", "setup"),
+            ("test_teardown_failure_case", "teardown"),
+        ):
+            retained = by_key[key]
+            assert (retained / "case" / "daemon-stdout-1.log").is_file()
+            assert (retained / "case" / "daemon-stderr.log").is_file()
+            assert f"stdout-{tag}" in (retained / "case" / "daemon-stdout-1.log").read_text()
+            assert f"stderr-{tag}" in (retained / "case" / "daemon-stderr.log").read_text()
+            profiles = list((retained / "profiles").iterdir())
+            assert len(profiles) == 1
+            assert (profiles[0] / "library" / "library.sqlite").read_bytes() == f"sqlite-{tag}".encode()
+            if tag in ("fail", "teardown"):
+                assert not (profiles[0] / "library" / "cockpit" / "api.sock").exists()
+
+        assert not (basetemp / "test_passing_case0").exists()
+        assert not (basetemp / "test_failing_case0").exists()
+        assert not (basetemp / "test_setup_failure_case0").exists()
+        assert not (basetemp / "test_teardown_failure_case0").exists()
+        assert not list(basetemp.glob("test_copy_error*"))
+    finally:
+        # Clean up the preserved copy-error scratch dir created by this test.
+        copyerr_scratch = Path(recorded["copyerr"])
+        if copyerr_scratch.exists():
+            os.chmod(copyerr_scratch, 0o700)
+            shutil.rmtree(copyerr_scratch, ignore_errors=True)
+
+
+def test_run_checks_exports_stage_dir(tmp_path, monkeypatch):
+    import json
+    from tests import run_checks as r
+
+    _, exact, _ = prepared_go_fixture(tmp_path, monkeypatch)
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "go.mod").write_text("module fixture\n\ngo 1.27.1\n")
+    work = tmp_path / "run"
+    work.mkdir(mode=0o700)
+    monkeypatch.setattr(r, "ROOT", root)
+    monkeypatch.setattr(r, "run_root", lambda: work)
+    monkeypatch.setattr(sys, "argv", ["run_checks.py", "e2e"])
+    monkeypatch.delenv("PYTEST_ADDOPTS", raising=False)
+    monkeypatch.setattr(r.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(r.platform, "machine", lambda: "arm64")
+    seen = {}
+    monkeypatch.setattr(r, "pytest_suite", lambda layer, paths, w, env, keep: seen.update(work=w, stage_dir=env["HAERYONG_TEST_STAGE_DIR"]))
+    assert r.main() == 0
+    assert seen["stage_dir"] == str(work / "e2e")
+

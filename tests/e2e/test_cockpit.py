@@ -259,15 +259,21 @@ def socket_end(product, ref):
 def wait_for_restart(product, previous):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
-        try:
-            status = product.cli(["service", "status"])["data"]
-        except (AssertionError, KeyError, TypeError):
-            time.sleep(0.1)
-            continue
-        if status.get("instance_id") not in (None, previous) and status.get("storage", {}).get("ready"):
-            product.identities.append(status)
-            return
-        time.sleep(0.1)
+        identity = product.probe_identity(timeout=2.0)
+        if (
+            identity is not None
+            and identity.get("instance_id") not in (None, previous)
+            and identity.get("storage", {}).get("ready") is True
+        ):
+            try:
+                status, describe, _ = call(product, "GET", DESCRIBE)
+            except (OSError, http.client.HTTPException, ValueError, KeyError, AssertionError):
+                time.sleep(0.05)
+                continue
+            if status == 200 and describe.get("instance_id") == identity["instance_id"]:
+                product.identities.append(identity)
+                return
+        time.sleep(0.05)
     pytest.fail("controlled configuration restart did not become ready")
 
 

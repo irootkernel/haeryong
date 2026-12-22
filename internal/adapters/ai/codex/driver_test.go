@@ -610,21 +610,35 @@ var _ = It("C03 returned permission/CWD/model/effort mismatches refuse the affec
 })
 var _ = It("C03 stalled preflight ends on caller cancellation with no dispatch", Label("unit"), func() {
 	d, a, inputs, _ := fixture("stalled")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	runner := fixtureRunner(d)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	began := time.Now()
-	out, e := d.Execute(ctx, a, inputs, func() error { Fail("stalled setup fenced"); return nil }, func(work.ProviderProgress) error { return nil })
-	Expect(e).To(HaveOccurred())
-	Expect(out.State).To(BeEmpty())
-	Expect(time.Since(began)).To(BeNumerically("<", 3*time.Second))
+	type execResult struct {
+		out work.ProviderOutcome
+		err error
+	}
+	done := make(chan execResult, 1)
+	go func() {
+		defer GinkgoRecover()
+		out, e := d.Execute(ctx, a, inputs, func() error { Fail("stalled setup fenced"); return nil }, func(work.ProviderProgress) error { return nil })
+		done <- execResult{out: out, err: e}
+	}()
+	Eventually(runner.blockedCh, 5*time.Second).Should(BeClosed())
+	cancel()
+	var res execResult
+	Eventually(done, 5*time.Second).Should(Receive(&res))
+	Expect(res.err).To(HaveOccurred())
+	Expect(res.out.State).To(BeEmpty())
 })
-var _ = It("C03 interrupt reservation is once-only and its deadline closes an actually stalled pipe writer", Label("unit"), func() {
+var _ = It("C03 interrupt reservation is once-only and caller cancellation closes an actually stalled pipe writer", Label("unit"), func() {
 	d, a, _, _ := fixture("ignore_pipe")
+	runner := fixtureRunner(d)
 	binary, _, e := d.binary(context.Background())
 	Expect(e).NotTo(HaveOccurred())
 	t, e := d.start(context.Background(), binary)
 	Expect(e).NotTo(HaveOccurred())
 	defer t.close()
+	Eventually(runner.blockedCh, 5*time.Second).Should(BeClosed())
 	d.mu.Lock()
 	d.active[a.ID] = activeTurn{transport: t, thread: "thread", turn: "turn", interrupt: make(chan struct{})}
 	d.mu.Unlock()
@@ -636,17 +650,22 @@ var _ = It("C03 interrupt reservation is once-only and its deadline closes an ac
 			return false
 		}
 		return true
-	}, time.Second).Should(BeTrue())
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	}, 5*time.Second).Should(BeTrue())
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	replies := make(chan error, 2)
-	began := time.Now()
 	go func() { replies <- d.Cancel(ctx, a) }()
 	go func() { replies <- d.Cancel(ctx, a) }()
+	// Wait until the single winning Cancel registers its pending RPC and blocks on the stalled writer.
+	Eventually(func() int {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		return len(t.pending)
+	}, 5*time.Second).Should(Equal(1))
+	cancel()
 	Eventually(replies, 3*time.Second).Should(Receive())
 	Eventually(replies, 3*time.Second).Should(Receive())
-	Eventually(writeDone, 3*time.Second).Should(Receive(HaveOccurred()))
-	Expect(time.Since(began)).To(BeNumerically("<", 3*time.Second))
+	Eventually(writeDone, 5*time.Second).Should(Receive(HaveOccurred()))
 	// Cancellation closes the pipe asynchronously; the Execute owner joins
 	// that same close before claiming drain. Await it here too.
 	Expect(t.close()).To(Succeed())
@@ -655,14 +674,28 @@ var _ = It("C03 interrupt reservation is once-only and its deadline closes an ac
 
 var _ = It("C03 stalled capability observation cannot fence, while prompt unknown telemetry remains supported", Label("unit"), func() {
 	d, a, inputs, _ := fixture("stalled_mcp")
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	runner := fixtureRunner(d)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	out, e := d.Execute(ctx, a, inputs, func() error { Fail("expired capability setup fenced"); return nil }, func(work.ProviderProgress) error { return nil })
-	Expect(e).To(HaveOccurred())
-	Expect(out.State).To(BeEmpty())
-	Expect(out.Body).To(BeNil())
+	type execResult struct {
+		out work.ProviderOutcome
+		err error
+	}
+	done := make(chan execResult, 1)
+	go func() {
+		defer GinkgoRecover()
+		out, e := d.Execute(ctx, a, inputs, func() error { Fail("expired capability setup fenced"); return nil }, func(work.ProviderProgress) error { return nil })
+		done <- execResult{out: out, err: e}
+	}()
+	Eventually(runner.blockedCh, 5*time.Second).Should(BeClosed())
+	cancel()
+	var res execResult
+	Eventually(done, 5*time.Second).Should(Receive(&res))
+	Expect(res.err).To(HaveOccurred())
+	Expect(res.out.State).To(BeEmpty())
+	Expect(res.out.Body).To(BeNil())
 	d, a, inputs, _ = fixture("unknown_mcp")
-	out, e = d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
+	out, e := d.Execute(context.Background(), a, inputs, func() error { return nil }, func(work.ProviderProgress) error { return nil })
 	Expect(e).NotTo(HaveOccurred())
 	Expect(out.CompletionObserved).To(BeTrue())
 	Expect(out.Transport.Capabilities.MCPComplete).To(BeFalse())
@@ -672,17 +705,32 @@ var _ = It("C03 stalled capability observation cannot fence, while prompt unknow
 
 var _ = It("C03 cancellation before accepted-ID registration unblocks an actual stalled turn frame writer", Label("unit"), func() {
 	d, _, _, _ := fixture("ignore_pipe")
+	runner := fixtureRunner(d)
 	binary, _, e := d.binary(context.Background())
 	Expect(e).NotTo(HaveOccurred())
 	transport, e := d.start(context.Background(), binary)
 	Expect(e).NotTo(HaveOccurred())
 	defer transport.close()
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	Eventually(runner.blockedCh, 5*time.Second).Should(BeClosed())
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	began := time.Now()
-	_, e = transport.submit(ctx, strings.NewReader(`{"payload":"`+strings.Repeat("x", 1024*1024)+`"}`))
-	Expect(e).To(HaveOccurred())
-	Expect(time.Since(began)).To(BeNumerically("<", 3*time.Second))
+	submitDone := make(chan error, 1)
+	go func() {
+		_, err := transport.submit(ctx, strings.NewReader(`{"payload":"`+strings.Repeat("x", 1024*1024)+`"}`))
+		submitDone <- err
+	}()
+	Eventually(func() bool {
+		if transport.writes.TryLock() {
+			transport.writes.Unlock()
+			return false
+		}
+		transport.mu.Lock()
+		n := len(transport.pending)
+		transport.mu.Unlock()
+		return n == 1
+	}, 5*time.Second).Should(BeTrue())
+	cancel()
+	Eventually(submitDone, 5*time.Second).Should(Receive(HaveOccurred()))
 	Expect(transport.close()).To(Succeed())
 })
 

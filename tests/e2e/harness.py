@@ -1,6 +1,7 @@
 """Test-owned processes and public CLI/HTTP clients. No storage implementation access."""
 from contextlib import contextmanager
 import hashlib
+import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -26,8 +27,95 @@ PYTHON_PORT_BAND_BASE = 20000
 PORT_BAND_STRIDE = 1000
 EPHEMERAL_FLOOR = 49152
 
+MAX_DAEMON_STDOUT_BYTES = 4 * 1024 * 1024
+_STDOUT_TRUNCATION_MARKER = f"\n... [daemon stdout truncated at {MAX_DAEMON_STDOUT_BYTES} bytes] ...\n".encode("ascii")
+
 _port_lock = threading.Lock()
 _port_cursors = {}
+_case_scratch_lock = threading.Lock()
+_active_case_scratches = None
+
+
+def begin_case_scratch_scope():
+    """Start tracking /tmp/hy-profile-* scratch directories for the active pytest case."""
+    global _active_case_scratches
+    scope = []
+    with _case_scratch_lock:
+        previous = _active_case_scratches
+        _active_case_scratches = scope
+    return previous, scope
+
+
+def end_case_scratch_scope(previous):
+    global _active_case_scratches
+    with _case_scratch_lock:
+        _active_case_scratches = previous
+
+
+def register_case_scratch(path, finalizer=None):
+    """Register an external temp directory for pass cleanup / failure retention under pytest."""
+    with _case_scratch_lock:
+        if _active_case_scratches is not None:
+            _active_case_scratches.append((Path(path), finalizer))
+            return True
+    return False
+
+
+def _register_case_scratch(path, finalizer):
+    return register_case_scratch(path, finalizer)
+
+
+class _BoundedLogSink:
+    """Thread-safe 0600 log file sink capped at max_bytes while letting callers drain pipes."""
+
+    def __init__(self, path, max_bytes=MAX_DAEMON_STDOUT_BYTES):
+        self.path = Path(path)
+        self.max_bytes = max_bytes
+        self._written = 0
+        self._truncated = False
+        self._lock = threading.Lock()
+        fd = os.open(str(self.path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.chmod(fd, 0o600)
+            self._file = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+
+    def write_text(self, text):
+        if not text:
+            return
+        data = text.encode("utf-8", errors="replace")
+        with self._lock:
+            if self._file is None or self._truncated:
+                return
+            remaining = self.max_bytes - self._written
+            if remaining <= 0:
+                self._truncated = True
+                try:
+                    self._file.write(_STDOUT_TRUNCATION_MARKER)
+                    self._file.flush()
+                except OSError:
+                    pass
+                return
+            chunk = data[:remaining]
+            try:
+                self._file.write(chunk)
+                self._written += len(chunk)
+                if len(data) > remaining:
+                    self._truncated = True
+                    self._file.write(_STDOUT_TRUNCATION_MARKER)
+                self._file.flush()
+            except OSError:
+                pass
+
+    def close(self):
+        with self._lock:
+            if self._file is not None:
+                try:
+                    self._file.close()
+                finally:
+                    self._file = None
 
 
 def operation():
@@ -197,10 +285,12 @@ class Product:
         assert self.root.is_dir() and not self.root.is_symlink()
         self.profile = "e2e-" + uuid.uuid4().hex
         self._profile_scratch = None
+        self._profile_scratch_managed = False
         if data_dir is None:
             parent, scratch = socket_safe_root(self.root, "library")
             if scratch is not None:
                 self._profile_scratch = weakref.finalize(self, shutil.rmtree, scratch)
+                self._profile_scratch_managed = _register_case_scratch(scratch, self._profile_scratch)
             data_dir = parent / "library"
         self.data_dir = data_dir
         self.address = port()
@@ -208,6 +298,9 @@ class Product:
         self.process = None
         self._stderr_path = self.root / "daemon-stderr.log"
         self._stderr_file = None
+        self._stdout_sink = None
+        self._stdout_paths = []
+        self._start_count = 0
         self.identities = []
         self.clients = []
 
@@ -275,10 +368,21 @@ class Product:
         assert not self.data_dir.is_symlink()
         diag_stderr = getattr(self, "diagnostic_stderr", None)
         if diag_stderr is None:
-            self._stderr_file = self._stderr_path.open("ab")
+            fd = os.open(str(self._stderr_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.fchmod(fd, 0o600)
+                self._stderr_file = os.fdopen(fd, "ab")
+            except BaseException:
+                os.close(fd)
+                raise
             stderr_target = self._stderr_file
         else:
             stderr_target = diag_stderr
+        self._start_count += 1
+        stdout_path = self.root / f"daemon-stdout-{self._start_count}.log"
+        sink = _BoundedLogSink(stdout_path)
+        self._stdout_sink = sink
+        self._stdout_paths.append(stdout_path)
         self.process = subprocess.Popen(
             [self.binary, "daemon", "run", *([] if configured else ["--port", str(self.address)]), *(["--provider-binary", str(provider_binary)] if provider_binary else []), *self.local_flags],
             stdout=subprocess.PIPE, stderr=stderr_target, text=True, env=env,
@@ -287,10 +391,14 @@ class Product:
         ready = queue.Queue()
 
         def drain():
-            first = process.stdout.readline()
-            ready.put(first)
-            for _ in process.stdout:
-                pass
+            try:
+                first = process.stdout.readline()
+                ready.put(first)
+                sink.write_text(first)
+                for line in process.stdout:
+                    sink.write_text(line)
+            finally:
+                sink.close()
 
         self.reader = threading.Thread(target=drain, daemon=True)
         self.reader.start()
@@ -322,6 +430,9 @@ class Product:
         assert result == (-signal.SIGKILL if kill else 0)
         self.reader.join(timeout=5)
         process.stdout.close()
+        if self._stdout_sink is not None:
+            self._stdout_sink.close()
+            self._stdout_sink = None
         self.process = None
         self._check_stderr_for_data_race()
 
@@ -336,10 +447,13 @@ class Product:
                 self.process = None
             self._check_stderr_for_data_race()
         finally:
+            if self._stdout_sink is not None:
+                self._stdout_sink.close()
+                self._stdout_sink = None
             if self._stderr_file is not None:
                 self._stderr_file.close()
                 self._stderr_file = None
-            if self._profile_scratch is not None:
+            if self._profile_scratch is not None and not self._profile_scratch_managed:
                 self._profile_scratch()
 
     def request(self, method, path, *, client=None, body=None, headers=None, raw=False, timeout=90):
@@ -389,14 +503,76 @@ class Product:
         self.clients.append(client)
         return client
 
+    def probe_identity(self, *, timeout: float = 2.0):
+        """Verify live daemon identity via loopback HMAC /local/v1/identity without spawning a CLI subprocess."""
+        try:
+            expected = json.loads((self.data_dir / "runtime" / "endpoint.json").read_text(encoding="utf-8"))
+            profile = json.loads((self.data_dir / "profile.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(expected, dict) or not isinstance(profile, dict):
+            return None
+        endpoint = expected.get("endpoint")
+        instance_id = expected.get("instance_id")
+        control_key = profile.get("control_key")
+        if not (isinstance(endpoint, str) and isinstance(instance_id, str) and isinstance(control_key, str)):
+            return None
+        parsed = urllib.parse.urlsplit(endpoint)
+        if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or not parsed.port:
+            return None
+        try:
+            key_bytes = bytes.fromhex(control_key)
+        except ValueError:
+            return None
+        nonce = os.urandom(32).hex()
+        path = "/local/v1/identity"
+        req_mac = hmac.new(
+            key_bytes,
+            b"request\x00" + nonce.encode("ascii") + b"\x00" + f"GET\n{path}\n{instance_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        connection = http.client.HTTPConnection("127.0.0.1", parsed.port, timeout=timeout)
+        try:
+            connection.request("GET", path, headers={"X-Haeryong-Nonce": nonce, "X-Haeryong-Proof": req_mac})
+            response = connection.getresponse()
+            body = response.read(16385)
+            proof = response.getheader("X-Haeryong-Proof") or ""
+            if response.status != 200 or len(body) > 16384:
+                return None
+        except (OSError, http.client.HTTPException):
+            return None
+        finally:
+            connection.close()
+        resp_mac = hmac.new(
+            key_bytes,
+            b"response\x00" + nonce.encode("ascii") + b"\x00" + body,
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(proof, resp_mac):
+            return None
+        try:
+            actual = json.loads(body)
+        except ValueError:
+            return None
+        if not isinstance(actual, dict):
+            return None
+        if (
+            actual != expected
+            or actual.get("library_id") != profile.get("library_id")
+            or actual.get("profile_id") != profile.get("profile_id")
+            or actual.get("control_ready") is not True
+        ):
+            return None
+        return actual
+
     def set_ai_enabled(self, owner, enabled: bool, *, timeout: float = 20.0):
         target = bool(enabled)
         cfg = self.data("GET", "/api/v1/configuration", client=owner)
         caps = self.data("GET", "/api/v1/capabilities", client=owner)
         if bool((cfg["configuration"].get("ai") or {}).get("enabled")) is target and caps["features"].get("ai") is target:
-            current = self.identities[-1] if self.identities else self.cli(["service", "status"])["data"]
+            current = self.identities[-1] if self.identities else (self.probe_identity() or self.cli(["service", "status"])["data"])
             return current, caps
-        prev_status = self.cli(["service", "status"])["data"]
+        prev_status = self.identities[-1] if self.identities else (self.probe_identity() or self.cli(["service", "status"])["data"])
         prev_instance_id = prev_status["instance_id"]
         prev_identity = self.identities[-1] if self.identities else prev_status
         plan = self.data(
@@ -432,34 +608,17 @@ class Product:
                 raise AssertionError(
                     f"daemon exited ({self.process.returncode}) during controlled restart for ai.enabled={target}"
                 )
-            try:
-                proc = subprocess.run(
-                    [self.binary, "service", "status", *self.local_flags],
-                    text=True,
-                    capture_output=True,
-                    timeout=10,
-                )
-            except (OSError, subprocess.SubprocessError):
-                time.sleep(0.1)
-                continue
-            if proc.returncode != 0 or not proc.stdout.strip():
-                time.sleep(0.1)
+            identity = self.probe_identity(timeout=2.0)
+            if identity is None or not (
+                identity.get("storage", {}).get("ready") is True and identity.get("instance_id") != prev_instance_id
+            ):
+                time.sleep(0.05)
                 continue
             try:
-                identity = json.loads(proc.stdout)["data"]
-            except (ValueError, KeyError, TypeError):
-                time.sleep(0.1)
-                continue
-            if not isinstance(identity, dict):
-                time.sleep(0.1)
-                continue
-            if not (identity.get("storage", {}).get("ready") is True and identity.get("instance_id") != prev_instance_id):
-                time.sleep(0.1)
-                continue
-            try:
-                cap_status, cap_payload, _ = self.request("GET", "/api/v1/capabilities", client=owner)
+                cap_timeout = max(0.5, min(5.0, deadline - time.monotonic()))
+                cap_status, cap_payload, _ = self.request("GET", "/api/v1/capabilities", client=owner, timeout=cap_timeout)
             except (OSError, http.client.HTTPException, ValueError):
-                time.sleep(0.1)
+                time.sleep(0.05)
                 continue
             if cap_status == 200 and isinstance(cap_payload, dict):
                 new_caps = cap_payload.get("data")
@@ -468,7 +627,7 @@ class Product:
                     assert identity["profile_id"] == prev_identity["profile_id"]
                     self.identities.append(identity)
                     return identity, new_caps
-            time.sleep(0.1)
+            time.sleep(0.05)
         raise AssertionError(f"controlled restart deadline waiting for ai.enabled={target}")
 
     def enable_ai(self, owner, *, timeout: float = 20.0):
@@ -657,6 +816,9 @@ class Task09ControlledRunner:
         self.runner_binary = self.shared_bin_dir / "haeryong-task09-controlled.test"
         self.run_dir, scratch = socket_safe_root(self.root / "controlled-run", "profile")
         self._run_scratch = weakref.finalize(self, shutil.rmtree, scratch) if scratch is not None else None
+        self._run_scratch_managed = (
+            _register_case_scratch(scratch, self._run_scratch) if self._run_scratch is not None else False
+        )
         self.process = None
         self._output_path = self.root / "controlled-runner.log"
         self._output_file = None
@@ -839,5 +1001,5 @@ class Task09ControlledRunner:
             if self._output_file is not None:
                 self._output_file.close()
                 self._output_file = None
-            if self._run_scratch is not None:
+            if self._run_scratch is not None and not self._run_scratch_managed:
                 self._run_scratch()

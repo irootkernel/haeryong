@@ -310,7 +310,19 @@ completed call for every selected pytest item, rather than only collection.
 `$(PYTHON) -B tests/run_checks.py new-run` for this repository/user. Without it,
 each leaf creates its own unique root. On hosts with a mounted writable
 `/Volumes/RootKernel`, scratch uses that volume's `tmp`; otherwise it uses the
-normal system temporary parent. `TMPDIR` and `HAERYONG_DOCS_TEST_TMP_ROOT` are
+normal system temporary parent. `HAERYONG_TEST_STAGE_DIR` is exported by
+`tests/run_checks.py` for the active stage work directory. On E2E failure
+(setup, call, or teardown), `tests/e2e/conftest.py` retains `tmp_path`,
+`0600`-mode bounded daemon stdout logs, `0600`-mode daemon stderr logs, and registered external profile
+directories (skipping Unix sockets) inside a `0700`-permissioned directory under
+`HAERYONG_TEST_STAGE_DIR/failures/<sanitized-node-hash>` (falling back to a
+UID-owned `0700` `<tempdir>/haeryong-e2e-failures-<uid>` when unset), printing
+only the retained path without dumping secrets; if copy or directory creation
+fails, the `0700`-protected original directories are preserved in place. Because
+retained `failures/` directories contain credential-bearing disposable profiles,
+they are excluded from CI artifact uploads and require explicit manual cleanup.
+Passing E2E tests delete their `tmp_path` and registered scratch directories.
+`TMPDIR` and `HAERYONG_DOCS_TEST_TMP_ROOT` are
 private test-owned scratch directories. Test-owned report artifacts (never
 credential values) are configured via `HAERYONG_CONTRACT_REPORT` (`pytest`
 `.open("x")` `O_EXCL` JSON) and Python E2E `write_json`
