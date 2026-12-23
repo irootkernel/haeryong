@@ -6,7 +6,7 @@ This temporary execution SOT links the requirements for the sole consumer
 [EPIC-012](../epics/EPIC-012.md). It owns no product requirements, identifiers,
 lifecycle state or evidence verdicts. [The roadmap](../roadmap.md) and Epic/Task
 frontmatter remain authoritative. Follow the [execution protocol](../execution-protocol.md),
-the [owner direction](../decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
+the [2026-11-28](../decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae) and [2026-12-24](../decisions.md#owner-amendment-2026-12-24-epic-012-pinned-local-dolgorae-revision-binding-expanded-standing-agy-gate-approvals-and-minimum-version-qualification) owner directions
 and the [requirements](../requirements.md#planned-provider-neutral-wiki-manager).
 
 The Epic and all seven members remain planned; this dossier is no delivery or
@@ -40,18 +40,24 @@ status list, Task01 must leave every existing provider behavior and record
 unchanged, because the later Tasks build
 on a neutral core and not on a second code path.
 
-Task05 starts only after the Epic's external entry preflight passes. The
-preflight reads Dolgorae's published contract and version output; it installs
-and starts nothing. Dolgorae's interface shape is its own decision, so Task05
-maps the content listed in the
+Task05 starts only after the Epic's external entry preflight passes against the
+selected Dolgorae build (including a `dolgorae` binary built from a pinned local
+`dolgorae` repository commit revision configured via explicit binary path, with
+zero global host installation). The preflight reads Dolgorae's published
+contract (`minimum_version` floors and `N1`–`N17`) and version/digest output; it
+installs and starts nothing. Dolgorae's interface shape is its own decision, so
+Task05 maps the content listed in the
 [Epic](../epics/EPIC-012.md#interface-required-from-dolgorae) onto the actual
 contract and records each mapping. A missing item is a failed preflight, not a
 reason to weaken a gate.
 
 Gates are evaluated before the first turn and a refusal sends no turn. Owner
-approval overrides an observed value only for the two owner-approvable items.
-Exit proof is not such a gate: it is read after the session ends, and an unknown
-exit proof prevents capture whatever the owner approved.
+approval overrides an observed value only for the two owner-approvable items,
+and may approve per-provider unobservable (`unverified`) gates (with standing
+Agy approval covering both observed-value items and Agy's five unverified ACP
+driver gates under the 2026-12-24 amendment). Exit proof is not such a gate: it
+is read after the session ends, and an unknown exit proof prevents capture
+whatever the owner approved.
 A provider that cannot meet a gate through its driver is refused until the owner
 decides otherwise; do not route around the driver with a direct provider run.
 

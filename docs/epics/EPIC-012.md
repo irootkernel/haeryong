@@ -44,14 +44,17 @@ the [2026-11-29 cockpit amendment](../decisions.md#owner-amendment-2026-11-29-gu
 the [2026-12-05 test-pyramid amendment](../decisions.md#owner-amendment-2026-12-05-test-pyramid-restructuring-deduplication-and-race-safe-verification-gate),
 the [2026-12-16 single-port Tailscale amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
 the [2026-12-17 Gul single-UI and narrowed EPIC-018 amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness) (under which `EPIC-012` delivers backend HTTP `/api/v1`, CLI, configuration, schema, and `operation-manifest.json` surfaces while Gul owns all native UI screens),
-and the [2026-12-22 test-optimization amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline).
+the [2026-12-22 test-optimization amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline),
+and the [2026-12-24 EPIC-012 deadlock-resolution amendment](../decisions.md#owner-amendment-2026-12-24-epic-012-pinned-local-dolgorae-revision-binding-expanded-standing-agy-gate-approvals-and-minimum-version-qualification).
 
 Tasks 01 through 04 need no Dolgorae and no provider. They change Haeryong
 alone and are verified offline.
 
 Task05 has an external entry condition that frontmatter cannot express. Before
-starting it, perform a read-only preflight against the actual Dolgorae release
-selected for integration and record the result:
+starting it, perform a read-only preflight against the selected Dolgorae build
+(either an Aquarium-adopted Dolgorae release or a `dolgorae` binary built from a
+pinned local `dolgorae` repository commit revision configured via explicit
+binary path, without global host installation) and record the result:
 
 - Dolgorae states that Codex, Claude and Agy are each verified through its
   drivers, with the session settings applied by the driver and reported back.
@@ -59,8 +62,10 @@ selected for integration and record the result:
 - Its published contract provides every interface in
   [Interface required from Dolgorae](#interface-required-from-dolgorae) and
   reports each gate value with an evidence level.
-- The installed Dolgorae version, binary path and digest are identified, and the
-  provider versions it qualifies are listed.
+- The Dolgorae version output, pinned source commit revision (when bound to a
+  local repository build), binary path and SHA-256 digest are identified, and
+  each driver's published minimum qualified version floor (`minimum_version`) is
+  listed.
 
 Classify the preflight result:
 
@@ -126,20 +131,31 @@ Haeryong.
 Haeryong evaluates each gate from the values Dolgorae reports for the session,
 before the first turn.
 
-- **Observed and satisfied.** Proceed.
+- **Observed and satisfied.** Proceed (`provider_reported` or `dolgorae_enforced` value meets the gate).
 - **Observed and violated.** Refuse. Owner approval cannot override this.
-- **Not observable.** Refuse by default. The owner may approve that provider for
-  that item, and Haeryong then proceeds and records the value as unverified.
+- **Not observable (`unverified`).** Refuse by default. The owner may approve
+  that provider for that item; when approved, Haeryong requests that constraint
+  as `required: false` (and `require_mcp_attach_verification: false` when
+  unverified caller MCP attach is approved) so Dolgorae creates the session and
+  reports `effective_settings`, evaluates every gate before the first turn
+  (treating `config_isolation` Group 1 with `evidence: "unverified"` as not
+  observable rather than an observed violation), and proceeds while recording
+  the value and `unverified` evidence.
 
-Usage-billed API-key authentication is a violation. Two observed values are
-refused by default but are owner-approvable per provider: native tools that read
-outside the workspace without approval, and a provider web search tool that
-cannot be removed. The owner has approved Agy for both, and that approval is
-standing.
+Usage-billed API-key authentication and an unqualified provider CLI version
+(`driver_binary.qualified == false`) are violations and are never
+owner-approvable. Two observed values are refused by default but are
+owner-approvable per provider: native tools that read outside the workspace
+without approval, and a provider web search tool that cannot be removed. Under
+the [2026-12-24 owner amendment](../decisions.md#owner-amendment-2026-12-24-epic-012-pinned-local-dolgorae-revision-binding-expanded-standing-agy-gate-approvals-and-minimum-version-qualification),
+the owner's standing Agy approval covers both of those observed-value items and
+Agy's five unverified ACP driver gates (`network_access`, `write_scope`,
+`tool_surface`, `config_isolation` Group 1 under `evidence: "unverified"`, and
+`caller MCP server attached` via `require_mcp_attach_verification: false`).
 
 Each reported value carries one of three evidence levels: the provider reported
-it, Dolgorae enforces it without a provider report, or neither. Haeryong stores
-the value and its level with the attempt.
+it, Dolgorae enforces it without a provider report, or neither (`unverified`).
+Haeryong stores the value and its level with the attempt.
 
 ### Gates by session kind
 
@@ -197,7 +213,7 @@ Dolgorae chooses the wire shape. Haeryong needs the following content.
 | N12 Workspace editing | Create and modify files inside the workspace without an approval round trip, and nothing outside it; a structured final output |
 | N13 Read-only roots | Extra directories attached read-only, with the effective read scope reported; lower priority |
 | N14 Error codes | Normalized codes with the native code kept |
-| N15 Binary identity | Per driver, a list of qualified versions, and per session the installed version, path, digest and whether it is on the list |
+| N15 Binary identity | Per driver, a minimum qualified version floor (`minimum_version`), and per session the observed version, path, digest and whether it satisfies the floor (`qualified`) |
 | N16 Feature list | Per driver capabilities, including whether workspace files can be deleted |
 | N17 Configuration isolation | User hooks, plugin and connector tools and user-level MCP servers removed, the subscription login kept, and any remaining user instruction text or skill list reported |
 

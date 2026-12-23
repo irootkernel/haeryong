@@ -819,20 +819,23 @@ acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.
 ## EPIC-012 provider-neutral wiki manager (planned)
 
 The preceding records retain their historical timing and evidence limits. The
-[2026-11-28 owner amendment](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
-registers [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
-completed EPIC-010 (sequenced after EPIC-013, EPIC-014, and EPIC-016 under the 2026-11-29 and 2026-12-05
-amendments: `EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-012`). The Epic owns the session contract, the gate rule and the
-interface Haeryong needs from Dolgorae; its
+[2026-11-28](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
+and [2026-12-24](docs/decisions.md#owner-amendment-2026-12-24-epic-012-pinned-local-dolgorae-revision-binding-expanded-standing-agy-gate-approvals-and-minimum-version-qualification)
+owner amendments register [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
+completed EPIC-010 (sequenced after `EPIC-019` under subsequent amendments:
+`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-017 -> EPIC-018 -> EPIC-019 -> EPIC-012`).
+The Epic owns the session contract, the gate rule (including expanded standing Agy approvals for Agy's five unverified ACP gates alongside the two observed-value exceptions) and the
+interface Haeryong needs from Dolgorae (`minimum_version` qualification floors); its
 [execution dossier](docs/todo/TODO-EPIC-012-wiki-manager.md) links the owners
 and open design decisions. Registration is planning only: no member has
 started, no provider, setting, schema or route is added, and AI stays off by
 default. Tasks 01 through 04 change Haeryong alone. `TASK-012-05` starts only
 after the Epic's recorded read-only preflight shows Dolgorae's Codex, Claude
-and Agy drivers verified under a contract that provides the required interface.
-Real-provider calls, a Dolgorae installation and service startup each need
-their own scoped authorization. Dolgorae's repository owns its implementation
-and schedule.
+and Agy drivers verified under a contract that provides the required interface
+(binding to an explicit configured `dolgorae` binary built from a pinned local
+`dolgorae` repository commit revision without global host installation or an
+interim release). Real-provider calls and service startup each need their own
+scoped authorization. Dolgorae's repository owns its implementation and schedule.
 
 ## EPIC-013 companion stack-diagram authoring guidance and release metadata (completed)
 
