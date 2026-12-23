@@ -515,11 +515,10 @@ def go_suite(layer, work, env, keep_going=False, *, deploy=False, report_name=No
     stem = report_name or (("deploy-" if deploy else "") + layer)
     report = work / f"go-{stem}.json"
     # Ginkgo applies one deadline to compilation and all selected package suites.
-    # Final EPIC-016 (TASK-016-08) 3x hang-guard budgets under 2026-12-08 pure
-    # in-memory unit/integration isolation: unit 420s (~3.57x slowest observed
-    # Run 1/2 117.60s across 1,124 specs / 43 suites); integration 240s (~5.48x
-    # slowest observed Run 1/2 43.79s across 412 pure in-memory specs / 20
-    # suites, tightened from 4200s pre-amendment).
+    # TASK-019-04 recalibrated >=3x hang-guard budgets with 1-B local SQLite
+    # integration enabled: unit 420s (~3.48x observed 120.62s across 1,149 specs
+    # / 44 suites); integration 240s (~3.71x observed 64.62s across 459 specs /
+    # 23 suites including local SQLite repositories and rev 1 -> rev 31 checks).
     budget = 240 if layer == "integration" else 420
     workers = parallel_workers()
     offset = port_band_offset(env)
@@ -630,6 +629,7 @@ def prepare(work, env, keep_going=False):
     checks.run("layers", validate_layers)
     checks.run("layers-dryrun", lambda: validate_ginkgo_dry_run(work, env))
     checks.run("layers-ast", lambda: validate_unit_db_isolation(work, env))
+    checks.run("layers-ast-tests", lambda: command(["go", "test", "-race", "-count=1", "./tests/tools/checklayers"], work / "layers-ast-tests.log", env, timeout=120))
     checks.run("layers-deps", lambda: validate_upper_layer_deps(work, env))
     checks.run("docs", lambda: command([sys.executable, "-B", "docs/testing/validate_docs.py"], work / "docs.log", env))
     manifest = []
@@ -669,13 +669,15 @@ def prepare(work, env, keep_going=False):
 
 
 PRIMARY_GINKGO_LAYERS = frozenset({"unit", "integration"})
-MANUAL_GINKGO_LABELS = frozenset({"manual_references", "manual_sc19"})
+MANUAL_GINKGO_LABELS = frozenset({"manual_references", "manual_sc19", "manual_provider_live", "manual_provider_replay"})
 ALLOWED_GINKGO_PRIMARY_LABELS = PRIMARY_GINKGO_LAYERS | MANUAL_GINKGO_LABELS
 DEPLOY_GINKGO_LABEL = "deploy"
 ALLOWED_GINKGO_LABELS = ALLOWED_GINKGO_PRIMARY_LABELS | frozenset({DEPLOY_GINKGO_LABEL})
 _LABEL_CALL_RE = re.compile(r'\bLabel\s*\(([^)]*)\)', re.S)
 _LABEL_STR_RE = re.compile(r'"([^"\\]*)"')
 _VAR_IT_RE = re.compile(r'var\s+_\s*=\s*It\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*Label\s*\(([^)]*)\)', re.S)
+_PROVIDER_BUILD_TAG_RE = re.compile(r'(?<!!)\bhaeryong_provider_(live|replay)\b')
+_PROVIDER_SPEC_CALL_RE = re.compile(r'var\s+_\s*=\s*(Describe|Context|When|It|Specify)\s*\(')
 
 DEPLOY_SYSTEM_REQUIRED_REPORTS = (
     "f12.json",
@@ -695,6 +697,44 @@ def _go_module_path(root):
     return "haeryong.local/haeryong"
 
 
+def _validate_provider_build_tag_labels(text, rel_path):
+    """Forbid automated unit/integration/deploy labels on provider live/replay build-tagged files."""
+    build_lines = re.findall(r"^//go:build.*$", text, re.M)
+    if not build_lines:
+        return
+    tags = set()
+    for line in build_lines:
+        for match in _PROVIDER_BUILD_TAG_RE.finditer(line):
+            tags.add(match.group(1))
+    if not tags:
+        return
+    label_calls = list(_LABEL_CALL_RE.finditer(text))
+    if _PROVIDER_SPEC_CALL_RE.search(text) and not label_calls:
+        raise RuntimeError(
+            f"Provider build-tagged file has unlabeled top-level Ginkgo spec/container: {rel_path}"
+        )
+    for match in label_calls:
+        labels = _parse_label_args(match.group(1))
+        if labels is None:
+            raise RuntimeError(
+                f"Provider build-tagged file needs literal manual_provider_* labels: {rel_path}"
+            )
+        label_set = set(labels)
+        forbidden = sorted(label_set & (PRIMARY_GINKGO_LAYERS | {DEPLOY_GINKGO_LABEL}))
+        if forbidden:
+            raise RuntimeError(
+                f"Provider build-tagged file cannot carry {forbidden} label(s): {rel_path}"
+            )
+        if tags == {"live"} and "manual_provider_live" not in label_set:
+            raise RuntimeError(
+                f"haeryong_provider_live file must use Label(\"manual_provider_live\"): {rel_path}"
+            )
+        if tags == {"replay"} and "manual_provider_replay" not in label_set:
+            raise RuntimeError(
+                f"haeryong_provider_replay file must use Label(\"manual_provider_replay\"): {rel_path}"
+            )
+
+
 def validate_layers(root=None):
     target_root = ROOT if root is None else Path(root)
     for base in ("cmd", "internal", "tests"):
@@ -703,6 +743,8 @@ def validate_layers(root=None):
             continue
         for path in base_dir.rglob("*_test.go"):
             text = path.read_text()
+            rel_path = str(path.relative_to(target_root))
+            _validate_provider_build_tag_labels(text, rel_path)
             registrations = list(_VAR_IT_RE.finditer(text))
             if text.count("var _ = It(") != len(registrations):
                 raise RuntimeError("Every Go scenario needs one explicit layer: " + str(path.relative_to(target_root)))
@@ -725,7 +767,8 @@ def validate_layers(root=None):
                 and "\nfunc TestTask06ControlledUILauncher(t *testing.T) {\n" in text
                 and "\nfunc TestTask09BudgetControlledUILauncher(t *testing.T) {\n" in text
             )
-            if path.name != "suite_test.go" and "func Test" in text and not controlled_launcher:
+            checklayers_tool_test = path.relative_to(target_root).as_posix() == "tests/tools/checklayers/main_test.go"
+            if path.name != "suite_test.go" and "func Test" in text and not controlled_launcher and not checklayers_tool_test:
                 raise RuntimeError("Legacy Go test entrypoint remains: " + str(path.relative_to(target_root)))
 
 
@@ -746,6 +789,8 @@ def validate_ginkgo_dry_run(work, env, root=None):
         if not raw:
             continue
         rel = Path(raw).resolve().relative_to(resolved_root).as_posix()
+        if rel == "tests/tools/checklayers":
+            continue
         packages.append("." if rel == "." else "./" + rel)
     packages = sorted(set(packages))
     if not packages:

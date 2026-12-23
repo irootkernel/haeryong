@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var _ = It("C03START retains actual owned initialization and cleanup facts without account or inference calls", Label("integration"), func() {
+var _ = It("C03START retains actual owned initialization and cleanup facts without account or inference calls", Label("manual_provider_live"), func() {
 	evidence := os.Getenv("HAERYONG_PROVIDER_LIVE_EVIDENCE")
 	binary := os.Getenv("HAERYONG_PROVIDER_LIVE_BINARY")
 	Expect(filepath.IsAbs(evidence) && filepath.IsAbs(binary)).To(BeTrue())
@@ -59,7 +59,7 @@ var _ = It("C03START retains actual owned initialization and cleanup facts witho
 	Expect(cleanup == nil).To(BeTrue(), "Owned group cleanup unverified")
 })
 
-var _ = It("C03ROUTE inspects only credential-free route predicates without inference", Label("integration"), func() {
+var _ = It("C03ROUTE inspects only credential-free route predicates without inference", Label("manual_provider_live"), func() {
 	evidence := os.Getenv("HAERYONG_PROVIDER_LIVE_EVIDENCE")
 	Expect(filepath.IsAbs(evidence)).To(BeTrue())
 	d := New(nil, nil, evidence)

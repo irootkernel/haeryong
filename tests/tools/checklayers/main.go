@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -25,23 +26,29 @@ var optInBuildTags = map[string]bool{
 }
 
 var primaryLayerLabels = map[string]bool{
-	"unit":              true,
-	"integration":       true,
-	"manual_references": true,
-	"manual_sc19":       true,
+	"unit":                   true,
+	"integration":            true,
+	"manual_references":      true,
+	"manual_sc19":            true,
+	"manual_provider_live":   true,
+	"manual_provider_replay": true,
 }
 
 var manualLayerLabels = map[string]bool{
-	"manual_references": true,
-	"manual_sc19":       true,
+	"manual_references":      true,
+	"manual_sc19":            true,
+	"manual_provider_live":   true,
+	"manual_provider_replay": true,
 }
 
 var allowedLayerLabels = map[string]bool{
-	"unit":              true,
-	"integration":       true,
-	"manual_references": true,
-	"manual_sc19":       true,
-	"deploy":            true,
+	"unit":                   true,
+	"integration":            true,
+	"manual_references":      true,
+	"manual_sc19":            true,
+	"manual_provider_live":   true,
+	"manual_provider_replay": true,
+	"deploy":                 true,
 }
 
 type banSpec struct {
@@ -63,6 +70,7 @@ type parsedTestFile struct {
 	file          *ast.File
 	fset          *token.FileSet
 	excluded      bool
+	hasUnitLabel  bool
 	imports       map[string]string // local alias -> import path
 	dotImports    map[string]bool   // import paths dot-imported
 	allImports    []importEntry
@@ -82,7 +90,7 @@ type taintedInfo struct {
 
 func main() {
 	rootFlag := flag.String("root", ".", "repository root directory")
-	_ = flag.String("dryrun", "", "accepted for CLI compatibility (unused; Guard 2 enforces all default-build test files directly)")
+	dryrunFlag := flag.String("dryrun", "", "optional Ginkgo dry-run JSON report for cross-file unit-label discovery")
 	flag.Parse()
 
 	root, err := filepath.Abs(*rootFlag)
@@ -94,7 +102,17 @@ func main() {
 	modulePath := readModulePath(filepath.Join(root, "go.mod"))
 	cfg := buildBanConfig(modulePath)
 
-	violations, err := checkRoot(root, cfg)
+	dryrunUnitFiles := map[string]bool{}
+	if *dryrunFlag != "" {
+		unitFiles, err := readDryrunUnitFiles(root, *dryrunFlag)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "checklayers: %v\n", err)
+			os.Exit(2)
+		}
+		dryrunUnitFiles = unitFiles
+	}
+
+	violations, err := checkRootWithDryrun(root, cfg, dryrunUnitFiles)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "checklayers: %v\n", err)
 		os.Exit(2)
@@ -148,7 +166,7 @@ func buildBanConfig(modulePath string) banConfig {
 		}
 	}
 
-	// Ban 1: Real SQLite DB constructors, direct database/sql.Open, and profile writer lock openers.
+	// Ban 1: Real SQLite DB constructors and direct database/sql.Open.
 	dbSpec := banSpec{banID: "Ban 1 (real-db)", reason: "real SQLite DB constructor/opener"}
 	addSel("database/sql", dbSpec, "Open")
 	for _, mod := range uniqueModulePaths(modulePath) {
@@ -156,7 +174,6 @@ func buildBanConfig(modulePath string) banConfig {
 		cfg.bannedBlankImports[mod+"/internal/adapters/foundation"] = banSpec{banID: "Ban 1 (real-db)", reason: "side-effect real foundation adapter import"}
 		addSel(mod+"/internal/adapters/sqlite", dbSpec, "Open", "New", "Initialize")
 		addSel(mod+"/internal/adapters/foundation", dbSpec, "Open", "New", "Initialize")
-		addSel(mod+"/internal/application/service", dbSpec, "OpenWriter", "OpenRecoveryWriter")
 		cfg.portbandImports[mod+"/internal/testutil/portband"] = true
 	}
 
@@ -166,11 +183,14 @@ func buildBanConfig(modulePath string) banConfig {
 	addSel("os", execSpec, "StartProcess")
 	addSel("syscall", execSpec, "ForkExec", "Exec")
 
-	// Ban 3: Real OS signals / file locks.
+	// Ban 3: Real OS signals / file locks (including service.OpenWriter/OpenRecoveryWriter which call syscall.Flock).
 	sigSpec := banSpec{banID: "Ban 3 (real-signal-lock)", reason: "real OS signal or file lock"}
 	addSel("syscall", sigSpec, "SIGKILL", "SIGTERM", "Kill", "Flock")
 	addSel("golang.org/x/sys/unix", sigSpec, "Kill", "Flock")
 	addSel("os", sigSpec, "FindProcess")
+	for _, mod := range uniqueModulePaths(modulePath) {
+		addSel(mod+"/internal/application/service", sigSpec, "OpenWriter", "OpenRecoveryWriter")
+	}
 
 	// Ban 4: Real OS disk filesystem.
 	fsSpec := banSpec{banID: "Ban 4 (real-fs)", reason: "real OS disk filesystem access"}
@@ -216,6 +236,209 @@ var unqualifiedSubprocessHelpers = map[string]banSpec{
 	"startDaemon": {banID: "Ban 2 (real-exec)", reason: "real daemon subprocess launcher"},
 	"initProfile": {banID: "Ban 2 (real-exec)", reason: "real profile subprocess launcher"},
 	"cliTimeout":  {banID: "Ban 2 (real-exec)", reason: "real CLI subprocess launcher"},
+}
+
+func isLocalSQLiteAllowedPkg(relDir string) bool {
+	switch relDir {
+	case "internal/adapters/sqlite",
+		"internal/adapters/foundation",
+		"internal/adapters/clientstate",
+		"internal/adapters/content/staging":
+		return true
+	}
+	return relDir == "tests/integration" || strings.HasPrefix(relDir, "tests/integration/")
+}
+
+func isLocalSQLiteOrFSBan(banID string) bool {
+	return banID == "Ban 1 (real-db)" || banID == "Ban 4 (real-fs)"
+}
+
+func allowLocalSQLiteFS(pf *parsedTestFile) bool {
+	return !pf.hasUnitLabel &&
+		isLocalSQLiteAllowedPkg(pf.relDir) &&
+		strings.HasSuffix(pf.relPath, "_test.go") &&
+		filepath.Base(pf.relPath) != "suite_test.go"
+}
+
+var sharedSetupGinkgoCalls = map[string]bool{
+	"BeforeSuite":    true,
+	"AfterSuite":     true,
+	"BeforeEach":     true,
+	"JustBeforeEach": true,
+	"AfterEach":      true,
+	"JustAfterEach":  true,
+}
+
+func checkSharedSuiteSetupBans(pf *parsedTestFile, cfg banConfig, taintedLocal map[string]taintedInfo) []string {
+	if !allowLocalSQLiteFS(pf) {
+		return nil
+	}
+	var violations []string
+	pos := func(p token.Pos) string {
+		position := pf.fset.Position(p)
+		return fmt.Sprintf("%s:%d", pf.relPath, position.Line)
+	}
+	scanNode := func(node ast.Node, contextLabel string) {
+		reason := ""
+		w := makeBannedProbeWalker(pf, cfg, taintedLocal, isLocalSQLiteOrFSBan, &reason)
+		switch n := node.(type) {
+		case *ast.FuncDecl:
+			w.walkDecl(n, false)
+		case *ast.CallExpr:
+			for _, arg := range n.Args {
+				w.walkExpr(arg)
+			}
+		}
+		if reason != "" {
+			violations = append(violations, fmt.Sprintf("%s: shared-setup: %s in 1-B file uses local SQLite/FS (%s)", pos(node.Pos()), contextLabel, reason))
+		}
+	}
+
+	// Check init() functions in any 1-B file (they run for unit specs in the same package).
+	for _, decl := range pf.file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name != nil && fn.Name.Name == "init" {
+			scanNode(fn, "init()")
+		}
+	}
+
+	// Check top-level/unscoped Ginkgo setup nodes (BeforeSuite/AfterSuite always; BeforeEach/AfterEach/etc. when outside a Label("integration") container).
+	var walkTop func(node ast.Node, inIntegrationContainer bool)
+	walkTop = func(node ast.Node, inIntegrationContainer bool) {
+		ast.Inspect(node, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			for _, name := range []string{"Describe", "Context", "When"} {
+				if isGinkgoCall(call.Fun, name, pf.ginkgoAliases) {
+					hasInt := inIntegrationContainer || callHasLiteralLabel(call, "integration", pf.ginkgoAliases)
+					for _, arg := range call.Args {
+						walkTop(arg, hasInt)
+					}
+					return false
+				}
+			}
+			for name := range sharedSetupGinkgoCalls {
+				if isGinkgoCall(call.Fun, name, pf.ginkgoAliases) {
+					if name == "BeforeSuite" || name == "AfterSuite" || !inIntegrationContainer {
+						scanNode(call, name)
+					}
+					return false
+				}
+			}
+			return true
+		})
+	}
+	walkTop(pf.file, false)
+	return violations
+}
+
+func callHasLiteralLabel(call *ast.CallExpr, want string, ginkgoAliases map[string]bool) bool {
+	for _, arg := range call.Args {
+		sub, ok := arg.(*ast.CallExpr)
+		if !ok || !isGinkgoCall(sub.Fun, "Label", ginkgoAliases) {
+			continue
+		}
+		for _, larg := range sub.Args {
+			if lit, ok := larg.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if val, err := strconv.Unquote(lit.Value); err == nil && val == want {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func readDryrunUnitFiles(root, dryrunPath string) (map[string]bool, error) {
+	data, err := os.ReadFile(dryrunPath)
+	if err != nil {
+		return nil, fmt.Errorf("read dryrun %s: %w", dryrunPath, err)
+	}
+	type location struct {
+		FileName string `json:"FileName"`
+	}
+	type spec struct {
+		LeafNodeType                string     `json:"LeafNodeType"`
+		LeafNodeLabels              []string   `json:"LeafNodeLabels"`
+		ContainerHierarchyLabels    [][]string `json:"ContainerHierarchyLabels"`
+		LeafNodeLocation            location   `json:"LeafNodeLocation"`
+		ContainerHierarchyLocations []location `json:"ContainerHierarchyLocations"`
+	}
+	type suite struct {
+		SpecReports []spec `json:"SpecReports"`
+	}
+	var suites []suite
+	if err := json.Unmarshal(data, &suites); err != nil {
+		return nil, fmt.Errorf("parse dryrun %s: %w", dryrunPath, err)
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if resolved, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = resolved
+	}
+	record := func(out map[string]bool, fileName string) {
+		if fileName == "" {
+			return
+		}
+		absFile := fileName
+		if !filepath.IsAbs(absFile) {
+			absFile = filepath.Join(absRoot, absFile)
+		}
+		if resolved, err := filepath.EvalSymlinks(absFile); err == nil {
+			absFile = resolved
+		}
+		if rel, err := filepath.Rel(absRoot, absFile); err == nil && !strings.HasPrefix(rel, "..") {
+			out[filepath.ToSlash(rel)] = true
+		}
+	}
+	out := map[string]bool{}
+	unitSpecs := 0
+	for _, s := range suites {
+		for _, sp := range s.SpecReports {
+			if sp.LeafNodeType != "It" && sp.LeafNodeType != "Specify" {
+				continue
+			}
+			isUnit := false
+			for _, l := range sp.LeafNodeLabels {
+				if l == "unit" {
+					isUnit = true
+					break
+				}
+			}
+			if !isUnit {
+				for _, grp := range sp.ContainerHierarchyLabels {
+					for _, l := range grp {
+						if l == "unit" {
+							isUnit = true
+							break
+						}
+					}
+					if isUnit {
+						break
+					}
+				}
+			}
+			if !isUnit {
+				continue
+			}
+			unitSpecs++
+			before := len(out)
+			record(out, sp.LeafNodeLocation.FileName)
+			for _, loc := range sp.ContainerHierarchyLocations {
+				record(out, loc.FileName)
+			}
+			if len(out) == before && sp.LeafNodeLocation.FileName == "" && len(sp.ContainerHierarchyLocations) == 0 {
+				return nil, fmt.Errorf("dryrun %s: unit spec missing source location", dryrunPath)
+			}
+		}
+	}
+	if unitSpecs > 0 && len(out) == 0 {
+		return nil, fmt.Errorf("dryrun %s: %d unit spec(s) observed but zero unit files resolved", dryrunPath, unitSpecs)
+	}
+	return out, nil
 }
 
 func isExcludedPath(relPosix string) bool {
@@ -299,6 +522,10 @@ func isTestHelperGoFile(relPosix string) bool {
 }
 
 func checkRoot(root string, cfg banConfig) ([]string, error) {
+	return checkRootWithDryrun(root, cfg, nil)
+}
+
+func checkRootWithDryrun(root string, cfg banConfig, dryrunUnitFiles map[string]bool) ([]string, error) {
 	var parsed []*parsedTestFile
 	for _, base := range []string{"cmd", "internal", "tests"} {
 		baseDir := filepath.Join(root, base)
@@ -330,6 +557,9 @@ func checkRoot(root string, cfg banConfig) ([]string, error) {
 				return fmt.Errorf("parse %s: %w", relPosix, err)
 			}
 			pf := analyzeFile(relPosix, relDir, file, fset)
+			if dryrunUnitFiles[relPosix] {
+				pf.hasUnitLabel = true
+			}
 			parsed = append(parsed, pf)
 			return nil
 		})
@@ -362,11 +592,16 @@ func checkRoot(root string, cfg banConfig) ([]string, error) {
 		byPkg[k] = append(byPkg[k], pf)
 	}
 
-	taintedByPkg := map[pkgKey]map[string]taintedInfo{}
+	taintedAlwaysByPkg := map[pkgKey]map[string]taintedInfo{}
+	taintedLocalByPkg := map[pkgKey]map[string]taintedInfo{}
 	for k, files := range byPkg {
-		syms := collectTaintedHelpers(files, cfg)
-		if len(syms) > 0 {
-			taintedByPkg[k] = syms
+		always := collectTaintedHelpers(files, cfg, false)
+		if len(always) > 0 {
+			taintedAlwaysByPkg[k] = always
+		}
+		local := collectTaintedHelpers(files, cfg, true)
+		if len(local) > 0 {
+			taintedLocalByPkg[k] = local
 		}
 	}
 
@@ -375,7 +610,8 @@ func checkRoot(root string, cfg banConfig) ([]string, error) {
 			continue
 		}
 		k := pkgKey{dir: pf.relDir, pkgName: pf.pkgName}
-		violations = append(violations, checkTestFile(pf, cfg, taintedByPkg[k])...)
+		violations = append(violations, checkTestFile(pf, cfg, taintedAlwaysByPkg[k], taintedLocalByPkg[k])...)
+		violations = append(violations, checkSharedSuiteSetupBans(pf, cfg, taintedLocalByPkg[k])...)
 	}
 	return violations, nil
 }
@@ -474,6 +710,9 @@ func checkAllGinkgoLabels(pf *parsedTestFile) []string {
 				hasDeploy = true
 			} else if primaryLayerLabels[val] {
 				primaries[val] = true
+				if val == "unit" {
+					pf.hasUnitLabel = true
+				}
 			}
 		}
 		if len(primaries) > 1 {
@@ -631,13 +870,16 @@ func collectPackageLevelSymbols(file *ast.File) []string {
 	return names
 }
 
-func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]taintedInfo {
+func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig, localOnly bool) map[string]taintedInfo {
 	syms := map[string]taintedInfo{}
+	matchBan := func(banID string) bool {
+		return isLocalSQLiteOrFSBan(banID) == localOnly
+	}
 
 	// Seed helpers from any checked file that directly imports a banned package (e.g. modernc.org/sqlite, os/exec).
 	for _, pf := range files {
 		for _, imp := range pf.allImports {
-			if spec, banned := cfg.bannedImports[imp.path]; banned {
+			if spec, banned := cfg.bannedImports[imp.path]; banned && matchBan(spec.banID) {
 				for _, name := range collectPackageLevelSymbols(pf.file) {
 					if _, exists := syms[name]; !exists {
 						syms[name] = taintedInfo{file: pf.relPath, reason: fmt.Sprintf("%s (%s %q)", spec.banID, spec.reason, imp.path)}
@@ -645,7 +887,7 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 				}
 				break
 			}
-			if cfg.portbandImports[imp.path] && pf.relDir != "internal/testutil/portband" {
+			if !localOnly && cfg.portbandImports[imp.path] && pf.relDir != "internal/testutil/portband" {
 				for _, name := range collectPackageLevelSymbols(pf.file) {
 					if _, exists := syms[name]; !exists {
 						syms[name] = taintedInfo{file: pf.relPath, reason: fmt.Sprintf("Ban 5 (real-net) (real OS TCP portband helper %q)", imp.path)}
@@ -667,6 +909,37 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 					if d.Name == nil || d.Body == nil {
 						continue
 					}
+					if d.Recv == nil && d.Name.Name == "init" {
+						// Track runtime assignments to package-level vars inside init() (e.g. fn = openLocalDB).
+						ast.Inspect(d.Body, func(n ast.Node) bool {
+							assign, ok := n.(*ast.AssignStmt)
+							if !ok || assign.Tok != token.ASSIGN {
+								return true
+							}
+							var rhsReason string
+							for _, rhs := range assign.Rhs {
+								if r, tainted := exprUsesBanned(pf, rhs, cfg, syms, matchBan); tainted {
+									rhsReason = r
+									break
+								}
+							}
+							if rhsReason == "" {
+								return true
+							}
+							for _, lhs := range assign.Lhs {
+								id, ok := lhs.(*ast.Ident)
+								if !ok || !includeHelperSymbol(id.Name, false) {
+									continue
+								}
+								if _, already := syms[id.Name]; !already {
+									syms[id.Name] = taintedInfo{file: pf.relPath, reason: rhsReason}
+									changed = true
+								}
+							}
+							return true
+						})
+						continue
+					}
 					if d.Recv == nil {
 						name := d.Name.Name
 						if !includeHelperSymbol(name, true) {
@@ -675,7 +948,7 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 						if _, already := syms[name]; already {
 							continue
 						}
-						if reason, ok := declUsesBanned(pf, d, cfg, syms); ok {
+						if reason, ok := declUsesBanned(pf, d, cfg, syms, matchBan); ok {
 							syms[name] = taintedInfo{file: pf.relPath, reason: reason}
 							changed = true
 						}
@@ -687,12 +960,28 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 						if _, already := syms[recvType]; already {
 							continue
 						}
-						if reason, ok := declUsesBanned(pf, d, cfg, syms); ok {
+						if reason, ok := declUsesBanned(pf, d, cfg, syms, matchBan); ok {
 							syms[recvType] = taintedInfo{file: pf.relPath, reason: reason}
 							changed = true
 						}
 					}
 				case *ast.GenDecl:
+					if d.Tok == token.TYPE {
+						for _, spec := range d.Specs {
+							ts, ok := spec.(*ast.TypeSpec)
+							if !ok || ts.Name == nil || !includeHelperSymbol(ts.Name.Name, false) {
+								continue
+							}
+							if _, already := syms[ts.Name.Name]; already {
+								continue
+							}
+							if reason, tainted := exprUsesBanned(pf, ts.Type, cfg, syms, matchBan); tainted {
+								syms[ts.Name.Name] = taintedInfo{file: pf.relPath, reason: reason}
+								changed = true
+							}
+						}
+						continue
+					}
 					if d.Tok != token.VAR && d.Tok != token.CONST {
 						continue
 					}
@@ -703,7 +992,7 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 						}
 						typeReason, typeTainted := "", false
 						if vs.Type != nil {
-							typeReason, typeTainted = exprUsesBanned(pf, vs.Type, cfg, syms)
+							typeReason, typeTainted = exprUsesBanned(pf, vs.Type, cfg, syms, matchBan)
 						}
 						for i, id := range vs.Names {
 							name := id.Name
@@ -728,7 +1017,7 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 								exprs = vs.Values
 							}
 							for _, expr := range exprs {
-								if reason, tainted := exprUsesBanned(pf, expr, cfg, syms); tainted {
+								if reason, tainted := exprUsesBanned(pf, expr, cfg, syms, matchBan); tainted {
 									syms[name] = taintedInfo{file: pf.relPath, reason: reason}
 									changed = true
 									break
@@ -743,14 +1032,14 @@ func collectTaintedHelpers(files []*parsedTestFile, cfg banConfig) map[string]ta
 	return syms
 }
 
-func makeBannedProbeWalker(pf *parsedTestFile, cfg banConfig, syms map[string]taintedInfo, hitReason *string) *scopeWalker {
+func makeBannedProbeWalker(pf *parsedTestFile, cfg banConfig, syms map[string]taintedInfo, matchBan func(string) bool, hitReason *string) *scopeWalker {
 	return &scopeWalker{
 		ginkgoAliases: pf.ginkgoAliases,
 		onSelector: func(sel *ast.SelectorExpr, shadowed func(string) bool) {
 			if *hitReason != "" {
 				return
 			}
-			if spec, label, banned := matchSelectorBan(pf, cfg, sel, shadowed); banned {
+			if spec, label, banned := matchSelectorBan(pf, cfg, sel, shadowed); banned && matchBan(spec.banID) {
 				*hitReason = fmt.Sprintf("%s: %s", spec.banID, label)
 			}
 		},
@@ -758,7 +1047,7 @@ func makeBannedProbeWalker(pf *parsedTestFile, cfg banConfig, syms map[string]ta
 			if *hitReason != "" || shadowed(id.Name) {
 				return
 			}
-			if spec, label, banned := matchIdentBan(pf, cfg, id, shadowed); banned {
+			if spec, label, banned := matchIdentBan(pf, cfg, id, shadowed); banned && matchBan(spec.banID) {
 				*hitReason = fmt.Sprintf("%s: %s", spec.banID, label)
 				return
 			}
@@ -769,22 +1058,23 @@ func makeBannedProbeWalker(pf *parsedTestFile, cfg banConfig, syms map[string]ta
 	}
 }
 
-func declUsesBanned(pf *parsedTestFile, fn *ast.FuncDecl, cfg banConfig, syms map[string]taintedInfo) (string, bool) {
+func declUsesBanned(pf *parsedTestFile, fn *ast.FuncDecl, cfg banConfig, syms map[string]taintedInfo, matchBan func(string) bool) (string, bool) {
 	reason := ""
-	w := makeBannedProbeWalker(pf, cfg, syms, &reason)
+	w := makeBannedProbeWalker(pf, cfg, syms, matchBan, &reason)
 	w.walkDecl(fn, false)
 	return reason, reason != ""
 }
 
-func exprUsesBanned(pf *parsedTestFile, expr ast.Expr, cfg banConfig, syms map[string]taintedInfo) (string, bool) {
+func exprUsesBanned(pf *parsedTestFile, expr ast.Expr, cfg banConfig, syms map[string]taintedInfo, matchBan func(string) bool) (string, bool) {
 	reason := ""
-	w := makeBannedProbeWalker(pf, cfg, syms, &reason)
+	w := makeBannedProbeWalker(pf, cfg, syms, matchBan, &reason)
 	w.walkExpr(expr)
 	return reason, reason != ""
 }
 
-func checkTestFile(pf *parsedTestFile, cfg banConfig, taintedSyms map[string]taintedInfo) []string {
+func checkTestFile(pf *parsedTestFile, cfg banConfig, taintedAlways, taintedLocal map[string]taintedInfo) []string {
 	var violations []string
+	allowLocal := allowLocalSQLiteFS(pf)
 	pos := func(p token.Pos) string {
 		position := pf.fset.Position(p)
 		return fmt.Sprintf("%s:%d", pf.relPath, position.Line)
@@ -793,11 +1083,17 @@ func checkTestFile(pf *parsedTestFile, cfg banConfig, taintedSyms map[string]tai
 	// Direct banned imports (Ban 1 modernc.org/sqlite, Ban 2 os/exec, Ban 4 io/ioutil, Ban 5 portband) and blank DB adapter imports.
 	for _, imp := range pf.allImports {
 		if spec, banned := cfg.bannedImports[imp.path]; banned {
+			if allowLocal && isLocalSQLiteOrFSBan(spec.banID) {
+				continue
+			}
 			violations = append(violations, fmt.Sprintf("%s: %s: test file imports forbidden package %q (%s)", pos(imp.pos), spec.banID, imp.path, spec.reason))
 		} else if cfg.portbandImports[imp.path] && pf.relDir != "internal/testutil/portband" {
 			violations = append(violations, fmt.Sprintf("%s: Ban 5 (real-net): test file imports forbidden real-socket helper %q", pos(imp.pos), imp.path))
 		} else if imp.alias == "_" {
 			if spec, banned := cfg.bannedBlankImports[imp.path]; banned {
+				if allowLocal && isLocalSQLiteOrFSBan(spec.banID) {
+					continue
+				}
 				violations = append(violations, fmt.Sprintf("%s: %s: test file blank-imports forbidden package %q (%s)", pos(imp.pos), spec.banID, imp.path, spec.reason))
 			}
 		}
@@ -812,6 +1108,9 @@ func checkTestFile(pf *parsedTestFile, cfg banConfig, taintedSyms map[string]tai
 		ginkgoAliases: pf.ginkgoAliases,
 		onSelector: func(sel *ast.SelectorExpr, shadowed func(string) bool) {
 			if spec, label, banned := matchSelectorBan(pf, cfg, sel, shadowed); banned {
+				if allowLocal && isLocalSQLiteOrFSBan(spec.banID) {
+					return
+				}
 				violations = append(violations, fmt.Sprintf("%s: %s: test file uses forbidden %s (%s)", pos(sel.Pos()), spec.banID, label, spec.reason))
 			}
 		},
@@ -820,12 +1119,23 @@ func checkTestFile(pf *parsedTestFile, cfg banConfig, taintedSyms map[string]tai
 				return
 			}
 			if spec, label, banned := matchIdentBan(pf, cfg, id, shadowed); banned {
+				if allowLocal && isLocalSQLiteOrFSBan(spec.banID) {
+					return
+				}
 				violations = append(violations, fmt.Sprintf("%s: %s: test file references forbidden %s (%s)", pos(id.Pos()), spec.banID, label, spec.reason))
 				return
 			}
-			if len(taintedSyms) > 0 && !selfDeclared[id.Name] {
-				if info, ok := taintedSyms[id.Name]; ok && info.file != pf.relPath {
-					violations = append(violations, fmt.Sprintf("%s: tainted-helper: test file references helper symbol %q declared in %s (%s)", pos(id.Pos()), id.Name, info.file, info.reason))
+			if !selfDeclared[id.Name] {
+				if len(taintedAlways) > 0 {
+					if info, ok := taintedAlways[id.Name]; ok && info.file != pf.relPath {
+						violations = append(violations, fmt.Sprintf("%s: tainted-helper: test file references helper symbol %q declared in %s (%s)", pos(id.Pos()), id.Name, info.file, info.reason))
+						return
+					}
+				}
+				if !allowLocal && len(taintedLocal) > 0 {
+					if info, ok := taintedLocal[id.Name]; ok && info.file != pf.relPath {
+						violations = append(violations, fmt.Sprintf("%s: tainted-helper: test file references helper symbol %q declared in %s (%s)", pos(id.Pos()), id.Name, info.file, info.reason))
+					}
 				}
 			}
 		},

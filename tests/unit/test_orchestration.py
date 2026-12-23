@@ -1352,7 +1352,7 @@ def _write_guard2_baseline(fixture):
             '//go:build haeryong_provider_live\n\npackage sqlite\n'
             'import (\n\t"net"\n\t"net/http/httptest"\n\t"os"\n\t"os/exec"\n\t"syscall"\n\t"time"\n'
             '\t_ "modernc.org/sqlite"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
-            'var _ = It("optin live", Label("integration"), func() {\n'
+            'var _ = It("optin live", Label("manual_provider_live"), func() {\n'
             '\t_ = GinkgoT().TempDir(); _ = os.WriteFile("x", nil, 0); _ = exec.Command("git")\n'
             '\t_, _ = net.Listen("tcp", "127.0.0.1:0"); _ = httptest.NewServer(nil)\n'
             '\t_ = syscall.Kill(0, syscall.SIGTERM); time.Sleep(0)\n'
@@ -1414,7 +1414,7 @@ def _write_guard2_baseline(fixture):
      "Ban 1 \\(real-db\\)"),
     ("ban1_service_openwriter", "cmd/haeryong/bad_test.go",
      'package main\nimport (\n\t. "github.com/onsi/ginkgo/v2"\n\tsvc "haeryong.local/haeryong/internal/application/service"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = svc.OpenWriter() }})\n',
-     "Ban 1 \\(real-db\\)"),
+     "Ban 3 \\(real-signal-lock\\)"),
     ("ban2_os_exec_command", "internal/domain/bad_test.go",
      'package domain\nimport (\n\t"os/exec"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = exec.Command("git", "status") }})\n',
      "Ban 2 \\(real-exec\\)"),
@@ -1433,7 +1433,7 @@ def _write_guard2_baseline(fixture):
     ("ban4_tempdir_and_os_fs", "internal/domain/bad_test.go",
      'package domain\nimport (\n\t"os"\n\t"path/filepath"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _ = GinkgoT().TempDir(); _ = os.WriteFile("x", nil, 0600); _ = filepath.WalkDir(".", nil) }})\n',
      "Ban 4 \\(real-fs\\)"),
-    ("ban4_os_openroot_dirfs_stat", "tests/integration/demo/bad_test.go",
+    ("ban4_os_openroot_dirfs_stat", "internal/adapters/http/demo/bad_test.go",
      'package demo\nimport (\n\tmyos "os"\n\t. "github.com/onsi/ginkgo/v2"\n)\nvar _ = It("bad", Label("{layer}"), func() {{ _, _ = myos.OpenRoot("."); _ = myos.DirFS("."); _, _ = myos.Stat(".") }})\n',
      "Ban 4 \\(real-fs\\)"),
     ("ban5_net_sockets", "internal/domain/bad_test.go",
@@ -1463,8 +1463,12 @@ def test_guard2_six_external_component_bans_fail_unit_and_integration(tmp_path, 
     target.write_text(content_tmpl.format(layer=layer))
     work = tmp_path / "work"
     work.mkdir()
-    with pytest.raises(r.CheckFailure, match=expected):
+    if layer == "integration" and ban_case in {"ban1_sqlite_unqualified_open", "ban1_foundation_unqualified_init"}:
+        # 1-B local SQLite allowance permits isolated SQLite constructors in integration-only files under sqlite/foundation.
         r.validate_unit_db_isolation(work, env, root=fixture)
+    else:
+        with pytest.raises(r.CheckFailure, match=expected):
+            r.validate_unit_db_isolation(work, env, root=fixture)
 
 
 @pytest.mark.parametrize("case,rel_path,content,expected", [
@@ -2456,4 +2460,113 @@ def test_head_503_empty_body_retry_after_retries_to_200():
     status, body, headers = _request_with_recovering_retry(FakeProduct(), "HEAD", "/api/v1/versions/v1/references?limit=1", raw=True)
     assert status == 200 and body == b"" and headers["Content-Length"] == "12"
     assert len(calls) == 2
+
+
+def test_guard2_one_b_local_sqlite_and_tempdir_boundary(tmp_path):
+    from tests import run_checks as r
+
+    _, env = _real_go_env()
+    fixture = tmp_path / "fixture"
+    _write_guard2_baseline(fixture)
+    allowed_files = {
+        "internal/adapters/sqlite/real_integration_test.go": (
+            'package sqlite\n'
+            'import (\n\t"database/sql"\n\t_ "modernc.org/sqlite"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+            'var _ = It("real sqlite", Label("integration"), func() { _ = GinkgoT().TempDir(); _, _ = sql.Open("sqlite", ":memory:") })\n'
+        ),
+        "internal/adapters/content/staging/real_integration_test.go": (
+            'package staging\nimport . "github.com/onsi/ginkgo/v2"\n'
+            'var _ = It("real staging", Label("integration"), func() { _ = GinkgoT().TempDir() })\n'
+        ),
+    }
+    for rel, text in allowed_files.items():
+        path = fixture / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    work_clean = tmp_path / "work-clean"
+    work_clean.mkdir()
+    r.validate_unit_db_isolation(work_clean, env, root=fixture)
+
+    # Adding Ban 5 inside a 1-B integration file MUST fail.
+    bad_net = fixture / "internal/adapters/sqlite/bad_net_integration_test.go"
+    bad_net.write_text(
+        'package sqlite\nimport (\n\t"net"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+        'var _ = It("bad net", Label("integration"), func() { _, _ = net.Listen("tcp", "127.0.0.1:0") })\n'
+    )
+    work_net = tmp_path / "work-net"
+    work_net.mkdir()
+    with pytest.raises(r.CheckFailure, match="Ban 5 \\(real-net\\)"):
+        r.validate_unit_db_isolation(work_net, env, root=fixture)
+    bad_net.unlink()
+
+    # Adding Ban 1 inside a 1-B unit file MUST fail.
+    bad_unit = fixture / "internal/adapters/sqlite/bad_db_unit_test.go"
+    bad_unit.write_text(
+        'package sqlite\nimport (\n\t"database/sql"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
+        'var _ = It("bad unit", Label("unit"), func() { _, _ = sql.Open("sqlite", ":memory:") })\n'
+    )
+    work_unit = tmp_path / "work-unit"
+    work_unit.mkdir()
+    with pytest.raises(r.CheckFailure, match="Ban 1 \\(real-db\\)"):
+        r.validate_unit_db_isolation(work_unit, env, root=fixture)
+
+
+@pytest.mark.parametrize("tag,label,should_pass", [
+    ("haeryong_provider_live", "manual_provider_live", True),
+    ("haeryong_provider_replay", "manual_provider_replay", True),
+    ("!haeryong_provider_live", "integration", True),
+    ("haeryong_provider_live", "integration", False),
+    ("haeryong_provider_live", "unit", False),
+    ("haeryong_provider_replay", "integration", False),
+    ("haeryong_provider_replay", "unit", False),
+    ("haeryong_provider_live", "manual_provider_live\", \"deploy", False),
+])
+def test_validate_layers_provider_build_tag_labels(tmp_path, tag, label, should_pass):
+    from tests import run_checks as r
+
+    fixture = tmp_path / "fixture"
+    pkg = fixture / "internal/adapters/sqlite"
+    pkg.mkdir(parents=True)
+    (pkg / "provider_case_test.go").write_text(
+        f'//go:build {tag}\n\npackage sqlite\nimport . "github.com/onsi/ginkgo/v2"\n'
+        f'var _ = It("case", Label("{label}"), func() {{}})\n'
+    )
+    if should_pass:
+        r.validate_layers(root=fixture)
+    else:
+        with pytest.raises(RuntimeError):
+            r.validate_layers(root=fixture)
+
+
+def test_validate_layers_rejects_unlabeled_describe_in_provider_file(tmp_path):
+    from tests import run_checks as r
+
+    fixture = tmp_path / "fixture"
+    pkg = fixture / "internal/adapters/sqlite"
+    pkg.mkdir(parents=True)
+    (pkg / "provider_unlabeled_test.go").write_text(
+        '//go:build haeryong_provider_live\n\npackage sqlite\nimport . "github.com/onsi/ginkgo/v2"\n'
+        'var _ = Describe("unlabeled", func() { It("case", func() {}) })\n'
+    )
+    with pytest.raises(RuntimeError, match="unlabeled top-level Ginkgo"):
+        r.validate_layers(root=fixture)
+
+
+def test_repo_provider_build_tag_files_use_manual_labels():
+    from tests import run_checks as r
+
+    assert "manual_provider_live" in r.ALLOWED_GINKGO_LABELS
+    assert "manual_provider_replay" in r.ALLOWED_GINKGO_LABELS
+    expected = {
+        "internal/adapters/ai/codex/native_live_test.go": "manual_provider_live",
+        "internal/adapters/sqlite/provider_live_test.go": "manual_provider_live",
+        "tests/integration/ai-workflows/codex_live_test.go": "manual_provider_live",
+        "internal/adapters/sqlite/provider_replay_test.go": "manual_provider_replay",
+    }
+    for rel, required in expected.items():
+        text = (r.ROOT / rel).read_text()
+        assert f'Label("{required}")' in text
+        assert 'Label("integration")' not in text
+        assert 'Label("unit")' not in text
+    r.validate_layers()
 

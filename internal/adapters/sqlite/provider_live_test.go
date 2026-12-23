@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-var _ = It("PA10 current subscription attempt survives local interruption and retains orphan uncertainty without redispatch", Label("integration"), func() {
+var _ = It("PA10 current subscription attempt survives local interruption and retains orphan uncertainty without redispatch", Label("manual_provider_live"), func() {
 	scratch := os.Getenv("HAERYONG_PROVIDER_LIVE_EVIDENCE")
 	Expect(filepath.IsAbs(scratch)).To(BeTrue(), "explicit private evidence directory required")
 	s, a := providerFixture()
