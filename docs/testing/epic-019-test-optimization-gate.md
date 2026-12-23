@@ -2,10 +2,10 @@
 
 **Epic:** `EPIC-019`
 **Profile:** [`vp-8`](epic-019-verification-profile.md)
-**Decision:** `pending_validation_and_master_acceptance` (member evidence complete; final `pass` requires independent Validation v3 and explicit Master overall acceptance)
-**Reviewed code/test revision:** `f16db03220a80393a0cbcea88cd7925d17becbf7` (frozen across all four consecutive `TASK-019-06` stability runs; Step A docs-only additions staged on top)
+**Decision:** `pass` (independent Whole-Epic Validation v3 complete and explicit Master overall acceptance recorded on `2026-12-23`, with `M1` and `L1`–`L3` accepted as documented non-blocking residuals)
+**Reviewed code/test revision:** `f16db03220a80393a0cbcea88cd7925d17becbf7` (frozen across all four consecutive `TASK-019-06` stability runs; Step A docs-only additions at `082d68635826f2179796522aac2923a98acc8c55`)
 **Environment:** macOS ARM64 (`darwin/arm64`), Go `1.27.1` (`go.mod` pinned; host `PATH` had `go1.27.5`), Python `3.14.6` (`.venv`), headless Chrome via `playwright-cli`, `ai.enabled: false` (zero provider calls)
-**Independent reviewer:** Pending Whole-Epic Validation v3 (`herdr-review(claude opus high)` + continuity `EE`)
+**Independent reviewer:** Whole-Epic Validation v3 (`22d0760..082d686`): `herdr-review(claude opus high)` returned `COMMENT` (`High 0`; architecture/security/production diff `APPROVE` with `0` findings); continuity `EE.EPIC-019.continuous` returned `verdict: "pass"` (`ready_for_epic_master_acceptance: true`)
 
 ## Member tasks and commits
 
@@ -18,7 +18,7 @@ Execution order followed explicit `depends_on` edges (`01 -> 05 -> 02 -> 03 -> 0
 | 3 | `TASK-019-02` | `be2cf840e8fe2de6830b432ab0eaa3c0366eb887` | [TASK-019-02](../tasks/EPIC-019/TASK-019-02.md) — Extracted `runDaemon` / `daemonDeps` (`os.Unsetenv(contextrefs.Env)` preserved in `execute()`), deduplicated both controlled UI launchers, isolated env/`GitVerifier`/spool/`Clock` seams with `FakeClock` unit tests |
 | 4 | `TASK-019-03` | `a57e9af6a169890a72fc1077039666c7f7e2d40e` | [TASK-019-03](../tasks/EPIC-019/TASK-019-03.md) — Removed all 8 prose/table-scraping/raw-`.go`-hash patterns with behavioral/machine-contract replacements (`httpauth` `193` + `localcontrol` `10` = `203` ops, golden digests), refactored `docs/testing/test_validate_docs.py` to synthetic fixtures (`14` unit tests in `test-unit`) |
 | 5 | `TASK-019-04` | `f16db03220a80393a0cbcea88cd7925d17becbf7` | [TASK-019-04](../tasks/EPIC-019/TASK-019-04.md) — File-level `1-B` `checklayers` (`Ban 2/3/5/6` 100% incl. `service.OpenWriter`/`OpenRecoveryWriter`), 4 `manual_provider_*` reclassifications + `prepare` guard, `internal/adapters/sqlite` `sqlmock` `393 -> 6` (`-98.5%`), populated `rev 1 -> 31` + `rev 15` rollback + 19-checkpoint `deploy-int` soak |
-| 6 | `TASK-019-06` | *(current commit)* | [TASK-019-06](../tasks/EPIC-019/TASK-019-06.md) — `vp-8` profile, finalized `TESTING.md`, mandatory `make test-deploy` anti-erosion gates in `docs/templates/epic-gate.md` and `docs/operations/release-checklist.md`, 4 consecutive full-pipeline stability runs, this gate record |
+| 6 | `TASK-019-06` | `082d68635826f2179796522aac2923a98acc8c55` | [TASK-019-06](../tasks/EPIC-019/TASK-019-06.md) — `vp-8` profile, finalized `TESTING.md`, mandatory `make test-deploy` anti-erosion gates in `docs/templates/epic-gate.md` and `docs/operations/release-checklist.md`, 4 consecutive full-pipeline stability runs, this gate record |
 
 ## Authoritative stability verification receipts (`TASK-019-06` Step B)
 
@@ -33,7 +33,7 @@ All four runs executed consecutively on the exact frozen code/test tree (`f16db0
 
 Note on Run 1 wrapper check: `make test` Run 1 exited `0` with `0 DATA RACE` and `0` `e2e*/failures/` directories; the wrapper script's first path scan matched a synthetic unit-test fixture (`unit/pytest-tmp/test_e2e_failure_retention_0700/stage/failures`) and was corrected to skip `pytest-tmp` before running Runs 2–4.
 
-**Evidence retention disclosure:** Transient `/Volumes/RootKernel/tmp/haeryong-tests-*` run roots were parsed and deleted after each passing run to avoid leaving large disposable profiles on disk (no raw `environment.json` or workload JSON artifacts are committed to Git). Compact parsed receipts and full stdout/stderr logs remain in conversation scratch:
+**Evidence retention disclosure:** Transient `/Volumes/RootKernel/tmp/haeryong-tests-*` run roots were parsed and deleted after each passing run to avoid leaving large disposable profiles on disk (no raw `environment.json` or workload JSON artifacts are committed to Git). Individual per-file SHA-256 digests of the five deploy workload JSON reports (`f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, `sc16.json`) and renderer output were not retained after transient run-root cleanup; byte counts/JSON validity and renderer outcome are captured in `task01906-stepb-receipt.json`. Compact parsed receipts and full stdout/stderr logs remain in conversation scratch:
 - `task01906-stepb-receipt.json` (`sha256:56373e733e7d5a9722493c264d54d5d314339165c3d6ed37036e24eef682f0f6`)
 - `make_test_1.log` (`sha256:aafd9a667372595f3efddf6a555a5c3a2e3509ae4836972bf312ec68a94586f2`)
 - `make_test_2.log` (`sha256:521a86203ee998fb8bc5625304d8302dcb310dbb2d05b550807e709958c3ba2c`)
@@ -57,7 +57,7 @@ Note on Run 1 wrapper check: `make test` Run 1 exited `0` with `0 DATA RACE` and
 
 | Layer | Pre-`EPIC-019` baseline | Final (`EPIC-019`) | Disposition |
 | --- | --- | --- | --- |
-| Go `unit` | `1,148` | `1,149` (`44` suites) | Ordered SQL-regex `sqlmock` specs in `internal/adapters/sqlite` migrated to real local-SQLite `integration` (`393 -> 6` unit driver-fault stubs; `internal/adapters/foundation` retains its existing `154` `memfs`+`sqlmock` unit specs alongside `foundation_integration_test.go`). Progression: `1,148` (`TASK-019-01`/`05`) -> `1,171` (`TASK-019-02` seam/`FakeClock` specs) -> `1,174` (`TASK-019-03` router parity & golden output digest specs) -> `1,149` (`TASK-019-04` moved sqlite repository specs to `integration`, accounting for `34` spec titles replaced by behavioral `integration` counterparts) (`+1` net) |
+| Go `unit` | `1,148` | `1,149` (`44` suites) | Ordered SQL-regex `sqlmock` specs in `internal/adapters/sqlite` migrated to real local-SQLite `integration` (`393 -> 6` unit driver-fault stubs; `internal/adapters/foundation` retains its existing `154` `memfs`+`sqlmock` `Expect*` calls alongside `foundation_integration_test.go`). Progression: `1,148` (`TASK-019-01`/`05`) -> `1,171` (`TASK-019-02` seam/`FakeClock` specs) -> `1,174` (`TASK-019-03` router parity & golden output digest specs) -> `1,149` (`TASK-019-04` moved sqlite repository specs to `integration`, accounting for `34` spec titles replaced by behavioral `integration` counterparts) (`+1` net) |
 | Python `unit` | `216` | `266` | Retains all packaging/orchestration checks (prose `SKILL.md` replaced by frontmatter/SHA parity), adds `TASK-019-01`/`05`/`04` orchestration/guard tests, and enrolls `14` synthetic `docs/testing/test_validate_docs.py` tests moved from `int` (`+50` net) |
 | Go `integration` | `418` | `459` (`!deploy`, `23` suites) + `19` (`deploy-int`, `1` suite) = `478` | Absorbs migrated real local-SQLite/TempDir behavioral specs across `sqlite`, `foundation`, `clientstate`, and `content/staging` plus populated `rev 1 -> 31` / `rev 15` rollback / 19-checkpoint soak specs; 4 build-tagged live/replay files reclassified cleanly to opt-in `manual_provider_live` / `manual_provider_replay` (`+60` total) |
 | Python `integration` | `150` | `136` | `docs/testing/test_validate_docs.py` moved cleanly from `int` to `unit` (`150 - 13 = 137`; `test_repo_drift_contracts.py` raw `.go` hash check replaced by Go `unit` golden output digest tests in `search` and `references`, leaving `136` contract tests running in `0.38–0.50s`) |
@@ -94,6 +94,9 @@ Historical `docs/testing/epic-harmony-verification-profile.md` (`vp-6`), `docs/t
 
 ## Decision and remaining boundaries
 
-- **Member status:** `TASK-019-06` evidence is complete with zero `DATA RACE`, zero required-test skips, and zero `e2e*/failures/` directories across all four consecutive runs.
-- **Unverified / out-of-scope boundaries:** Real provider calls (`manual_provider_live` / `manual_provider_replay`), physical second-device/mobile browsers, Linux/AMD64 runtime execution, and Gul frontend integration remain outside `EPIC-019`. `TestTask06ControlledUILauncher -controlled-selfcheck` retained its pre-existing `blocked_required_branches` exit documented in `TASK-019-02`.
-- **Next step:** Independent Whole-Epic Validation v3 (`herdr-review` + continuity `EE`) over `22d0760..<TASK-019-06-commit>`, followed by explicit Master acceptance before closing `EPIC-019` and retiring `docs/todo/TODO-EPIC-019-test-optimization.md`.
+- **Status:** `EPIC-019` passed Whole-Epic Validation v3 (`EE.EPIC-019.continuous`: `pass`; `herdr-review(claude opus high)`: `COMMENT`, `High 0`) and received explicit Master overall acceptance on `2026-12-23`. All four consecutive runs completed with zero `DATA RACE`, zero required-test skips, and zero `e2e*/failures/` directories.
+- **Accepted non-blocking residuals (Master `2026-12-23`):**
+  - `M1`: `internal/adapters/foundation` retains `154` existing `memfs`+`sqlmock` `Expect*` calls alongside `foundation_integration_test.go`.
+  - `L1`–`L3`: `single_port_lifecycle_diagnostics_test.go:189-192,210` exact `details.reason` strings; `behavioral_contracts_integration_test.go:150-156` inactive retention guard order; `launchd_darwin_integration_test.go:43,155` `HaveOccurred()`.
+- **Unverified / out-of-scope boundaries:** Real provider calls (`manual_provider_live` / `manual_provider_replay`), physical second-device/mobile browsers, Linux/AMD64 runtime execution, and Gul frontend integration remain outside `EPIC-019`. `TestTask06ControlledUILauncher -controlled-selfcheck` retained its pre-existing `blocked_required_branches` exit documented in `TASK-019-02`. In `e2e-ui`, `tests/e2e/test_cockpit.py:498-503` (`test_pinned_gul_reads_live_discovery`) is an opt-in Gul probe that returns early under `HAERYONG_REQUIRED_TEST_STAGE=e2e` unless `HAERYONG_GUL_CONTRACT_SOURCE` is set.
+- **Next step:** `EPIC-019` closes with sole-consumer retirement of `docs/todo/TODO-EPIC-019-test-optimization.md` into [`EPIC-019` Canonical Outcomes](../epics/EPIC-019.md#canonical-outcomes); [`EPIC-012`](../epics/EPIC-012.md) opens next under [`vp-8`](epic-019-verification-profile.md).

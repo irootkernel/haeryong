@@ -2,7 +2,7 @@
 id: "EPIC-019"
 type: "epic"
 title: "Production testability seams, behavioral test migration, and two-tier verification pipeline"
-status: "planned"
+status: "done"
 depends_on: ["EPIC-018"]
 completion_requires: ["TASK-019-01","TASK-019-05","TASK-019-02","TASK-019-03","TASK-019-04","TASK-019-06"]
 ---
@@ -18,11 +18,36 @@ Harden Haeryong's production testability seams, replace brittle prose/source-has
 3. **Pragmatic production testability seams (`2-A`) without monolithic fake interfaces or weakened security pins:** Extract the `daemon run` restart loop (`cmd/haeryong/main.go:268-527`) into an internal `runDaemon(ctx, opt, daemonDeps, emit)` composition-root seam — keeping `os.Unsetenv(contextrefs.Env)` in `run()`'s `daemon run` branch right before `runDaemon(...)` so normal CLI `AQUARIUM_CONTEXT` reads and `T-014-05-04` stay intact while `runDaemon` itself performs zero global env mutation — and provide concrete `*foundation.Store` / scan-wrapper hooks on `daemonDeps` so `cmd/haeryong/controlled_ui_launcher_test.go` (`2,055` lines) delegates directly to `runDaemon` without introducing a monolithic 28-consumer `Store` God-interface or weakening untagged production security boundaries (`cmd/haeryong/state_prod.go`, `internal/adapters/sqlite/provider_transport.go` SHA-256 pin). Isolate host environment/temp-path reads, `scan.GitVerifier`, `search.InspectPageWithSpool`, and core background-worker/transport `Clock`/`PollInterval` seams.
 4. **Two-pipeline cadence (`make test` vs. `make test-deploy`, zero `test-offline` target):** `offline/online` is not the axis separating `make test` and `make test-deploy`, and no `test-offline` target is introduced. `make test` runs `test-prepare` (including fast 4-OS/arch Go cross-compilation) -> `test-unit` -> `test-int` -> `test-e2e` (`test-e2e-system` -> `test-e2e-ui`) sequentially once for all fast, essential `!deploy` checks. `make test-deploy` runs `test-prepare` followed sequentially by **`unit` (`deploy`) -> `int` (`deploy`) -> `e2e` (`deploy`: `e2e-system` -> `e2e-ui`)** for heavy scale/soak workloads (`test_f12` 2 cases + `test_search::SC16`, producing all 5 heavy workload JSON reports), multi-era populated SQLite migration soak, permanent single-port opaque-sandbox `-race` real-browser verification (`check_cockpit_renderer.py`), and offline `desktop/readerfacade` regression, with zero overlap against `make test` and mandatory anti-erosion gates at Epic/Initiative closeout and version Release.
 
-This is an adopted implementation plan, not a delivered capability. All member assertions are unexecuted. Registration modifies no Go, Python, or TypeScript production or test code, `Makefile`, `.gaori/tester.yaml`, or runtime schema, and AI remains off by default.
+## Canonical Outcomes
 
-## Detailed SOT
+`EPIC-019` is **Completed** after independent Whole-Epic Validation v3 and explicit Master overall acceptance on `2026-12-23` over the clean final candidate `082d68635826f2179796522aac2923a98acc8c55` (code/test tree frozen at `f16db03220a80393a0cbcea88cd7925d17becbf7`). Sole-consumer execution dossier `docs/todo/TODO-EPIC-019-test-optimization.md` is retired into this section by that acceptance.
 
-[Test optimization execution dossier](../todo/TODO-EPIC-019-test-optimization.md) links the code-grounded diagnostic findings, production testability seam table, 8-item prose-to-behavioral replacement map, `sqlmock`-to-local-SQLite disposition boundary, two-tier `make test` vs. `make test-deploy` matrix, and mandatory `test-deploy` anti-erosion gates for sole consumer `EPIC-019`.
+### Delivered members (dependency order `01 -> 05 -> 02 -> 03 -> 04 -> 06`)
+
+| Order | Task | Commit | Delivered outcome |
+| --- | --- | --- | --- |
+| 1 | [TASK-019-01](../tasks/EPIC-019/TASK-019-01.md) | `3f942451a1b89d82622db0bdf7ced7538332a96d` | Non-masking `.status.json` exit/tail preservation, `0700` E2E failure artifact retention, HMAC/UDS readiness probes, channel-synced Codex driver cancellation tests, bounded `query_timeout` `503` retry |
+| 2 | [TASK-019-05](../tasks/EPIC-019/TASK-019-05.md) | `52ab0ddfca3e68382649b2a02edbfea9530cc8a4` | Two-pipeline `make test` (`!deploy`) / `make test-deploy` (`deploy`), zero `test-offline` target, 4-OS/arch cross-builds in `prepare`, multi-label dry-run filtering, serial `deploy-e2e-system`, hard 5-report validation, `-race` `check_cockpit_renderer.py` |
+| 3 | [TASK-019-02](../tasks/EPIC-019/TASK-019-02.md) | `be2cf840e8fe2de6830b432ab0eaa3c0366eb887` | Extracted `runDaemon` / `daemonDeps` (`os.Unsetenv(contextrefs.Env)` preserved in `execute()`), deduplicated both controlled UI launchers via concrete `*foundation.Store` / scan hooks, isolated env/`GitVerifier`/spool/`Clock` seams with `FakeClock` unit tests |
+| 4 | [TASK-019-03](../tasks/EPIC-019/TASK-019-03.md) | `a57e9af6a169890a72fc1077039666c7f7e2d40e` | Replaced all 8 prose/table-scraping/raw-`.go`-SHA-256 patterns with behavioral/machine-contract checks (`httpauth` `193` + `localcontrol` `10` = `203` router parity, golden digests), refactored `docs/testing/test_validate_docs.py` to synthetic fixtures (`14` unit tests in `test-unit`) |
+| 5 | [TASK-019-04](../tasks/EPIC-019/TASK-019-04.md) | `f16db03220a80393a0cbcea88cd7925d17becbf7` | File-level `1-B` `checklayers` (`Ban 2/3/5/6` 100% incl. `service.OpenWriter`/`OpenRecoveryWriter`), 4 `manual_provider_*` reclassifications + `prepare` guard, `internal/adapters/sqlite` `sqlmock` `393 -> 6` (`-98.5%`), populated `rev 1 -> 31` / `rev 12 -> 31` / `rev 15` rollback + 19-checkpoint `deploy-int` soak |
+| 6 | [TASK-019-06](../tasks/EPIC-019/TASK-019-06.md) | `082d68635826f2179796522aac2923a98acc8c55` | Published [`vp-8`](../testing/epic-019-verification-profile.md), finalized [`TESTING.md`](../../TESTING.md), wired mandatory `make test` + `make test-deploy` anti-erosion gates into [`docs/templates/epic-gate.md`](../templates/epic-gate.md) and [`docs/operations/release-checklist.md`](../operations/release-checklist.md), ran 4 consecutive full-pipeline stability runs, published [`epic-019-test-optimization-gate.md`](../testing/epic-019-test-optimization-gate.md) |
+
+### Verification, validation, and acceptance
+
+- **Active verification profile:** [`vp-8`](../testing/epic-019-verification-profile.md) (`make test` for routine Task checks; both `make test` and `make test-deploy` mandatory blocking gates at Epic/Initiative closeout and Release). Historical `vp-6`, `vp-7`, and `EPIC-001`..`EPIC-018` gate records remain untouched.
+- **Exit gate (`Decision: pass`):** [`docs/testing/epic-019-test-optimization-gate.md`](../testing/epic-019-test-optimization-gate.md) records 4 consecutive passing `-race` runs on frozen code/test tree `f16db03220a80393a0cbcea88cd7925d17becbf7` (`0 DATA RACE`, `0` required skips, `0 e2e*/failures/`): `make test` Run 1 (`833.82s`), Run 2 (`819.52s`), Run 3 `KEEP_GOING=1` (`928.35s`), and `make test-deploy` Run 4 (`2,502.46s`, `deploy-int 19/19`, `deploy-e2e-system 3/3`, 5 valid JSON reports, `desktop/readerfacade -race ok`, `check_cockpit_renderer.py --race` pass).
+- **Whole-Epic Validation v3 (`22d0760..082d686`):** Continuity `EE.EPIC-019.continuous` returned `verdict: "pass"` (`ready_for_epic_master_acceptance: true`); independent `herdr-review(claude opus high)` returned `COMMENT` (`High 0`; architecture, security, and production diff `APPROVE` with `0` findings).
+- **Master overall acceptance (`2026-12-23`):** Accepted with documented non-blocking residuals below and closeout doc corrections (`L4`–`L6` and `docs/README.md:19`).
+- **Accepted non-blocking residuals & scope boundaries:**
+  - `M1`: `internal/adapters/foundation` retains `154` existing `memfs`+`sqlmock` `Expect*` calls alongside `foundation_integration_test.go`.
+  - `L1`–`L3`: `single_port_lifecycle_diagnostics_test.go:189-192,210` exact `details.reason` strings; `behavioral_contracts_integration_test.go:150-156` inactive retention guard order; `launchd_darwin_integration_test.go:43,155` `HaveOccurred()`.
+  - `L5` retention note: Per-file SHA-256 digests of the 5 deploy workload JSON reports and renderer output were not retained after transient run-root cleanup; byte counts/JSON validity and renderer outcome are captured in `task01906-stepb-receipt.json`.
+  - `TestTask06ControlledUILauncher -controlled-selfcheck` retained its pre-existing `blocked_required_branches` exit documented in `TASK-019-02`.
+  - `e2e-ui` Gul opt-in: `tests/e2e/test_cockpit.py:498-503` (`test_pinned_gul_reads_live_discovery`) returns early under `HAERYONG_REQUIRED_TEST_STAGE=e2e` unless `HAERYONG_GUL_CONTRACT_SOURCE` is explicitly supplied.
+  - Out of scope: Real provider calls (`manual_provider_live` / `manual_provider_replay`), physical second-device/mobile browsers, Linux/AMD64 runtime execution, and Gul frontend integration.
+- **Preserved invariants:** `SchemaRevision = 31`, `skills/use-haeryong/SKILL.md` `v1.4.1`, `tests/contracts/operation-manifest.json`, `tests/contracts/schema.json`, `cmd/haeryong/state_prod.go`, `internal/adapters/sqlite/provider_transport.go`, `internal/adapters/ai/codex/driver.go:24-25` pins, and `ai.enabled: false` default remain untouched.
+- **Downstream handoff:** [EPIC-012](EPIC-012.md) executes next under [`vp-8`](../testing/epic-019-verification-profile.md) (`EPIC-017 -> EPIC-018 -> EPIC-019 -> EPIC-012 -> EPIC-015`).
 
 ## Entry gate and execution order
 
