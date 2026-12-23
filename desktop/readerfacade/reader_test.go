@@ -1693,14 +1693,19 @@ func TestReaderProviderStatusUsesOnlyClosedOwnerRead(t *testing.T) {
 		if r.Method == "GET" && r.URL.Path == "/api/v1/providers" {
 			calls++
 			w.Header().Set("Content-Type", "application/json")
-			w.Write([]byte(`{"data":{"provider_id":"codex","state":"quota_unavailable","ordinary_usage_allowed":null,"catalog_proves_access":false}}`))
+			w.Write([]byte(`{"data":{"items":[{"provider_id":"codex","state":"quota_unavailable","ordinary_usage_allowed":null,"catalog_proves_access":false}]}}`))
 			return true
 		}
 		return false
 	})
 	value := invokeOK(t, service, "providerStatus", "{}")
-	object, ok := value.(map[string]any)
-	if !ok || object["state"] != "quota_unavailable" || object["ordinary_usage_allowed"] != nil || object["catalog_proves_access"] != false || calls != 1 {
+	list, ok := value.(map[string]any)
+	items, hasItems := list["items"].([]any)
+	if !ok || !hasItems || len(items) != 1 || calls != 1 {
+		t.Fatal("provider status lost its closed items list projection")
+	}
+	object, ok := items[0].(map[string]any)
+	if !ok || object["state"] != "quota_unavailable" || object["ordinary_usage_allowed"] != nil || object["catalog_proves_access"] != false {
 		t.Fatal("provider status lost its closed unknown-allowance projection")
 	}
 	for _, payload := range []string{`{"path":"/private/auth.json"}`, `null`, `[]`, `"not-an-object"`} {

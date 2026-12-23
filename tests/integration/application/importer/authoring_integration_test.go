@@ -349,8 +349,12 @@ func (d *authoringManagedDriver) Execute(ctx context.Context, a domain.ProviderA
 	var s domain.ProviderScope
 	_ = json.Unmarshal(j.Scope, &s)
 	g := s.Invocation.Generation
+	binarySHA := codex.Declaration().BinarySHA
+	if binarySHA == "" {
+		binarySHA = strings.Repeat("a", 64)
+	}
 	out.Transport = &domain.ProviderTransport{
-		Provider: "codex", Version: "0.164.0", BinarySHA: strings.Repeat("a", 64),
+		Provider: "codex", Version: "0.164.0", BinarySHA: binarySHA,
 		PreparedAt: "2026-11-14T00:00:00Z", AcceptedAt: "2026-11-14T00:00:01Z",
 		AuthMode: "chatgpt", Approval: "never", Sandbox: "workspace-write",
 		CWD: "/mem/managed-cwd", LocalClosed: true, CleanupState: "drained", CleanupReason: "natural_exit",

@@ -21,13 +21,39 @@ import (
 
 type Identity func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
 type Service struct {
-	Bytes    source.CaptureBytes
-	Store    app.Store
-	Auth     *auth.Service
-	Sources  *source.Service
-	Skill    domain.GenerationInvocation
-	Identity Identity
-	Now      func() time.Time
+	Bytes              source.CaptureBytes
+	Store              app.Store
+	Auth               *auth.Service
+	Sources            *source.Service
+	Skill              domain.GenerationInvocation
+	Identity           Identity
+	Providers          *domain.ProviderRegistry
+	IdentityByProvider func(string) (Identity, bool)
+	Now                func() time.Time
+}
+
+func (s *Service) hasProvider(id string) bool {
+	if id == "" || !domain.ValidProviderID(id) {
+		return false
+	}
+	if s.Providers != nil {
+		return s.Providers.Has(id)
+	}
+	if s.IdentityByProvider != nil {
+		_, ok := s.IdentityByProvider(id)
+		return ok
+	}
+	return s.Identity != nil
+}
+
+func (s *Service) identityFor(id string) (Identity, bool) {
+	if s.IdentityByProvider != nil {
+		return s.IdentityByProvider(id)
+	}
+	if s.Identity != nil {
+		return s.Identity, true
+	}
+	return nil, false
 }
 
 func New(store app.Store, a *auth.Service, sources *source.Service, skill domain.GenerationInvocation, identity Identity) *Service {
@@ -97,7 +123,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 	if input.DocumentPurpose != nil && !domain.ValidDocumentPurpose(*input.DocumentPurpose) {
 		return domain.Response{}, sec.ErrInvalid
 	}
-	if !input.DocumentPresent || input.ProjectID == "" || (input.Intent != "publish" && input.Intent != "draft") || s.Identity == nil || s.Skill.SkillPath == "" || len(s.Skill.SkillSHA) != 64 || s.Skill.SkillVersion == "" {
+	if !input.DocumentPresent || input.ProjectID == "" || (input.Intent != "publish" && input.Intent != "draft") || (s.Identity == nil && s.IdentityByProvider == nil) || s.Skill.SkillPath == "" || len(s.Skill.SkillSHA) != 64 || s.Skill.SkillVersion == "" {
 		return domain.Response{}, sec.ErrInvalid
 	}
 	if (input.FindingID == "") != (input.FindingRevision == nil) || input.FindingRevision != nil && (*input.FindingRevision < 1 || input.Intent != "draft" || !input.BasePresent) {
@@ -174,7 +200,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 			}
 			provider = configured.Projects[input.ProjectID].Provider
 		}
-		if provider != "codex" {
+		if !s.hasProvider(provider) {
 			return nil, domain.ErrDenied
 		}
 		target := encode(map[string]any{"operation_id": key, "action": "generation", "project_id": input.ProjectID, "document_id": input.DocumentID})
@@ -321,7 +347,11 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 		targetFields["base_version_id"] = g.BaseVersionID
 		targetFields["intent"] = g.Intent
 		scope := domain.ProviderScope{Purpose: "body", Invocation: &inv, ProviderID: provider, PrincipalID: current.PrincipalID, AuthEpoch: current.AuthEpoch, CredentialScope: current.Scope, Target: encode(targetFields)}
-		scope.RequestSHA, e = s.Identity(scope.PrincipalID, scope.Target, inv, nil)
+		identityFn, ok := s.identityFor(provider)
+		if !ok {
+			return nil, domain.ErrDenied
+		}
+		scope.RequestSHA, e = identityFn(scope.PrincipalID, scope.Target, inv, nil)
 		if e != nil {
 			return nil, e
 		}
@@ -460,7 +490,11 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 				after = r.ID
 			}
 		}
-		scope.RequestSHA, e = s.Identity(scope.PrincipalID, scope.Target, *scope.Invocation, captured)
+		identityFn, ok := s.identityFor(scope.ProviderID)
+		if !ok {
+			return domain.ErrDenied
+		}
+		scope.RequestSHA, e = identityFn(scope.PrincipalID, scope.Target, *scope.Invocation, captured)
 		if e != nil {
 			return e
 		}

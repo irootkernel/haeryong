@@ -657,7 +657,7 @@ export abstract class ApiHaeryongClient implements HaeryongClient {
   }
 
   providerStatus(): Promise<ProviderStatus> {
- return this.#request<ProviderStatus>("GET", "/api/v1/providers").then(verifiedProviderStatus);
+ return this.#request<import("./types.ts").ProviderStatusList>("GET", "/api/v1/providers").then(verifiedProviderStatus);
  }
 
   capabilities(): Promise<Capabilities> {

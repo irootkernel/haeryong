@@ -263,7 +263,10 @@ def test_ai_off_to_on_to_off_controlled_restart_roundtrip(ai_off_product, tmp_pa
     # Handler is live and pinned-SHA refusal precedes exec (0 canary invocations).
     prov_status, prov_body, _ = product.request("GET", "/api/v1/providers", client=owner)
     assert prov_status == 200
-    assert prov_body["data"]["state"] == "unsupported_version"
+    prov_items = prov_body["data"]["items"]
+    assert len(prov_items) == 1
+    assert prov_items[0]["provider_id"] == "codex"
+    assert prov_items[0]["state"] == "unsupported_version"
     assert product.request("GET", "/api/v1/topic-assignments", client=owner)[0] == 200
     assert (product.data_dir / "storage" / "owned-skills").is_dir()
     assert not product.canary_marker.exists()

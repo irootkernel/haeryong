@@ -58,8 +58,10 @@ type importerMemStore struct {
 }
 
 func newImporterMemStore() *importerMemStore {
+	ms := storagetest.New()
+	ms.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
 	return &importerMemStore{
-		MemoryStore:   storagetest.New(),
+		MemoryStore:   ms,
 		findings:      map[string]domain.Finding{},
 		decisions:     map[string]domain.FindingDecision{},
 		decisionBasis: map[string]domain.FindingDecisionBasis{},

@@ -377,20 +377,18 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     db_file = storage_dir / "library.sqlite"
     assert list(storage_dir.glob("pre-migration-*.sqlite")) == []
 
-    # Roll the populated database back one schema revision (rev 31 -> rev 30) so the real
+    # Roll the populated database back one schema revision (rev 32 -> rev 31) so the real
     # binary executes store.go's pre-migration VACUUM INTO snapshot and live upgrade path.
     conn = sqlite3.connect(str(db_file))
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 31
-        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 31
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 32
+        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 32
         conn.executescript(
             """
-            ALTER TABLE import_intents DROP COLUMN context_refs;
-            ALTER TABLE document_versions DROP COLUMN context_refs;
-            ALTER TABLE jobs DROP COLUMN context_refs;
-            DELETE FROM schema_migrations WHERE revision = 31;
-            UPDATE libraries SET schema_revision = 30;
-            PRAGMA user_version = 30;
+            ALTER TABLE provider_attempts DROP COLUMN provider_id;
+            DELETE FROM schema_migrations WHERE revision = 32;
+            UPDATE libraries SET schema_revision = 31;
+            PRAGMA user_version = 31;
             PRAGMA wal_checkpoint(TRUNCATE);
             """
         )
@@ -406,18 +404,19 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     try:
         assert sconn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert sconn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 30)
+        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 31)
         assert sconn.execute("SELECT document_id FROM document_versions WHERE version_id = ?", (version_id,)).fetchone() == (doc_id,)
     finally:
         sconn.close()
 
     uconn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
     try:
-        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 31
-        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 31
+        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 32
+        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 32
         assert uconn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert uconn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert uconn.execute("SELECT context_refs FROM document_versions WHERE version_id = ?", (version_id,)).fetchone() == ("[]",)
+        cols = [row[1] for row in uconn.execute("PRAGMA table_info('provider_attempts')").fetchall()]
+        assert "provider_id" in cols
     finally:
         uconn.close()
 

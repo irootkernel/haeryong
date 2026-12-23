@@ -37,7 +37,7 @@ func newAuthMemory() AuthMemory {
 		Library: domain.Library{
 			ID:                libID,
 			ProfileID:         profileID,
-			SchemaRevision:    31,
+			SchemaRevision:    32,
 			RuntimeGeneration: NewUUID(),
 			AuthEpoch:         NewUUID(),
 			StreamEpoch:       NewUUID(),

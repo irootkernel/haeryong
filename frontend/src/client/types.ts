@@ -1490,6 +1490,7 @@ export interface ProviderStatus {
  native_input_telemetry: boolean;
  reason?: string;
  provider_id: string;
+ transport_id?: string;
  state: ProviderState;
  version?: string;
  authentication_mode: string;
@@ -1501,4 +1502,8 @@ export interface ProviderStatus {
  cancellation_supported: boolean;
  models: string[];
  catalog_proves_access: false;
+}
+
+export interface ProviderStatusList {
+ items: ProviderStatus[];
 }

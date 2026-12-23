@@ -1645,12 +1645,17 @@ func (a *controlledApplication) task09Selfcheck(ctx context.Context, m task09Man
 	}
 
 	// 1. Verify unknown quota on GET /api/v1/providers (EP06).
-	provStatus, _, err := a.call(ctx, "GET", "/api/v1/providers", nil, "")
+	provResp, _, err := a.call(ctx, "GET", "/api/v1/providers", nil, "")
 	if err != nil {
 		return err
 	}
-	if provStatus["state"] != "quota_unavailable" || provStatus["reason"] != "quota_unknown" || provStatus["ordinary_usage_allowed"] != nil {
-		return fmt.Errorf("unexpected provider status: %v", provStatus)
+	provItems, _ := provResp["items"].([]any)
+	var provStatus map[string]any
+	if len(provItems) > 0 {
+		provStatus, _ = provItems[0].(map[string]any)
+	}
+	if provStatus == nil || provStatus["state"] != "quota_unavailable" || provStatus["reason"] != "quota_unknown" || provStatus["ordinary_usage_allowed"] != nil {
+		return fmt.Errorf("unexpected provider status: %v", provResp)
 	}
 
 	// 2. Pre-send auth_required pause (may_have_dispatched = 0), positive Reader/Review usability, and retry resume.

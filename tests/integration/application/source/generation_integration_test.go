@@ -13,6 +13,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	generation "haeryong.local/haeryong/internal/application/generation"
@@ -89,10 +90,14 @@ func (d *generationTransportDriver) Execute(ctx context.Context, a domain.Provid
 	}
 	archive := buildZipBytes(files, "empty")
 	now := "2026-12-08T09:00:02Z"
+	binarySHA := codex.Declaration().BinarySHA
+	if binarySHA == "" {
+		binarySHA = strings.Repeat("a", 64)
+	}
 	transport := &domain.ProviderTransport{
 		Provider:      "codex",
 		Version:       "0.164.0",
-		BinarySHA:     strings.Repeat("a", 64),
+		BinarySHA:     binarySHA,
 		PreparedAt:    "2026-12-08T09:00:00Z",
 		AcceptedAt:    "2026-12-08T09:00:01Z",
 		FinishedAt:    now,

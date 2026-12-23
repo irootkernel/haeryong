@@ -59,9 +59,10 @@ type ProviderBytes interface {
 // ProviderCoordinator uses the existing writer and job ledger. Nil transport
 // reports unavailable, never substitutes a mock or executes a configured shell.
 type ProviderCoordinator struct {
-	Store  app.Store
-	Bytes  ProviderBytes
-	Driver ProviderDriver
+	Store    app.Store
+	Bytes    ProviderBytes
+	Driver   ProviderDriver
+	Registry *ProviderRegistry
 	// Disabled marks AI-OFF operation: never dispatch, reconcile via driver, or
 	// claim/apply saved continuations even if Bytes or Apply is populated.
 	Disabled bool
@@ -318,7 +319,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			cachedObjects, e = app.ProviderSavedObjects(tx, saved)
 			return e
 		}
-		if p.Disabled || p.Driver == nil {
+		if p.Disabled || (p.Registry == nil && p.Driver == nil) {
 			return tx.PauseProviderJob(id, "provider_unavailable")
 		}
 		j, e = tx.ClaimJob(id)
@@ -338,7 +339,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			return e
 		}
 		ownerRuntime = l.RuntimeGeneration
-		a = domain.ProviderAttempt{ID: attemptID, JobID: id, Generation: j.AttemptGeneration, State: "prepared", Runtime: l.RuntimeGeneration, TargetSetID: scope.TargetSetID, RequestSHA: scope.RequestSHA}
+		a = domain.ProviderAttempt{ID: attemptID, JobID: id, Provider: scope.ProviderID, Generation: j.AttemptGeneration, State: "prepared", Runtime: l.RuntimeGeneration, TargetSetID: scope.TargetSetID, RequestSHA: scope.RequestSHA}
 		// Captures identify exact objects; constructing these rows does not mark
 		// input observed. The dispatching adapter supplies that separate evidence.
 		for _, readID := range scope.ReadIDs {
@@ -415,8 +416,10 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 	}
 	var out ProviderOutcome
 	var dispatched atomic.Bool
+	providerID := attemptProviderID(j, a)
+	driver, driverOK := p.selectDriver(providerID)
 	if reconcile {
-		if p.Disabled || p.Driver == nil {
+		if p.Disabled || !driverOK {
 			out = ProviderOutcome{State: "outcome_unknown", Reason: "provider_unavailable"}
 		} else {
 			if phase != nil {
@@ -424,7 +427,16 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 				phase.driverInvoked = true
 				phase.localClosed = false
 			}
-			out, e = p.Driver.Reconcile(ctx, a, outputAllowed)
+			out, e = driver.Reconcile(ctx, a, outputAllowed)
+		}
+	} else if !driverOK {
+		out = ProviderOutcome{State: "failed", Reason: "provider_unavailable", LocalClosed: true, LocalCleanupReason: "no_owned_transport"}
+		e = nil
+		if phase != nil {
+			p.mu.Lock()
+			phase.unsentDone = true
+			phase.unsentLocalClosed = true
+			p.mu.Unlock()
 		}
 	} else {
 		if phase != nil {
@@ -471,7 +483,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 							cancel()
 							return
 						}
-						if err := p.Driver.Cancel(callCtx, a); !errors.Is(err, domain.ErrReconciliation) {
+						if err := driver.Cancel(callCtx, a); !errors.Is(err, domain.ErrReconciliation) {
 							return
 						}
 					}
@@ -479,7 +491,7 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 			}
 		}()
 		var localBudgetRefusal atomic.Pointer[error]
-		out, e = p.Driver.Execute(callCtx, a, inputs, func() error {
+		out, e = driver.Execute(callCtx, a, inputs, func() error {
 			if dispatched.Load() {
 				return domain.ErrTransition
 			}
@@ -672,4 +684,34 @@ func providerPreparationReason(e error) string {
 	default:
 		return "preparation_failed"
 	}
+}
+
+func attemptProviderID(j domain.Job, a domain.ProviderAttempt) string {
+	if a.Provider != "" {
+		return a.Provider
+	}
+	if a.Transport != nil && a.Transport.Provider != "" {
+		return a.Transport.Provider
+	}
+	var scope domain.ProviderScope
+	if json.Unmarshal(j.Scope, &scope) == nil && scope.ProviderID != "" {
+		return scope.ProviderID
+	}
+	return ""
+}
+
+func (p *ProviderCoordinator) selectDriver(providerID string) (ProviderDriver, bool) {
+	if p.Registry != nil {
+		if providerID != "" {
+			return p.Registry.Driver(providerID)
+		}
+		if def := p.Registry.DefaultID(); def != "" {
+			return p.Registry.Driver(def)
+		}
+		return nil, false
+	}
+	if p.Driver != nil {
+		return p.Driver, true
+	}
+	return nil, false
 }

@@ -156,6 +156,7 @@ type vFixture struct {
 func newVerificationFixture(t GinkgoTInterface) *vFixture {
 	GinkgoHelper()
 	store := storagetest.New()
+	store.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
 	auth := appauth.New(store)
 	clock := &atomic.Int64{}
 	clock.Store(time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC).UnixMilli())

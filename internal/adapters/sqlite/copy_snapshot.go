@@ -67,7 +67,7 @@ func UpgradeStagedCopyDatabase(ctx context.Context, path, libraryID, profileID s
 	if err = db.QueryRowContext(ctx, "SELECT schema_revision,library_id,profile_id FROM libraries WHERE singleton=1").Scan(&revision, &library, &profile); err != nil {
 		return err
 	}
-	if library != libraryID || profile != profileID || (revision != 30 && revision != SchemaRevision) {
+	if library != libraryID || profile != profileID || (revision != 30 && revision != 31 && revision != SchemaRevision) {
 		return domain.ErrContentIntegrity
 	}
 	if revision == SchemaRevision {

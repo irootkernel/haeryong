@@ -13,6 +13,7 @@ import (
 	"syscall"
 
 	app "haeryong.local/haeryong/internal/application/source"
+	"haeryong.local/haeryong/internal/domain"
 )
 
 // File is the minimal opened-file handle required by FS.
@@ -142,15 +143,23 @@ func (f Files) Open(ctx context.Context, root, path string) (io.ReadCloser, erro
 	return &ownedRead{file, r, ctx}, nil
 }
 
-// ManagedFiles wires the actual service profile and the supported Codex host
-// auth file explicitly. No global configuration or credential content is read.
+// ManagedFiles wires the actual service profile and default client store
+// exclusions explicitly. Provider credential locations are added via
+// ManagedFilesWithProviders. No global configuration or credential content is read.
 func ManagedFiles(profileDir string, extraOwnedPaths ...string) Files {
-	return ManagedFilesWith(profileDir, nil, nil, nil, extraOwnedPaths...)
+	return ManagedFilesWithProviders(profileDir, nil, nil, nil, nil, extraOwnedPaths...)
 }
 
 // ManagedFilesWith builds ManagedFiles using optional envLookup, userHomeDir,
 // and userConfigDir functions, falling back to OS defaults when nil.
 func ManagedFilesWith(profileDir string, envLookup func(string) (string, bool), userHomeDir func() (string, error), userConfigDir func() (string, error), extraOwnedPaths ...string) Files {
+	return ManagedFilesWithProviders(profileDir, nil, envLookup, userHomeDir, userConfigDir, extraOwnedPaths...)
+}
+
+// ManagedFilesWithProviders extends profile and client exclusions with the
+// concrete configuration and credential locations declared by every registered
+// provider without reading their contents.
+func ManagedFilesWithProviders(profileDir string, providers *domain.ProviderRegistry, envLookup func(string) (string, bool), userHomeDir func() (string, error), userConfigDir func() (string, error), extraOwnedPaths ...string) Files {
 	if envLookup == nil {
 		envLookup = os.LookupEnv
 	}
@@ -162,15 +171,7 @@ func ManagedFilesWith(profileDir string, envLookup func(string) (string, bool), 
 	}
 	excluded := []string{profileDir, filepath.Join(profileDir, "profile.json")}
 	excluded = append(excluded, extraOwnedPaths...)
-	home, _ := envLookup("CODEX_HOME")
-	if home == "" {
-		if ownerHome, e := userHomeDir(); e == nil {
-			home = filepath.Join(ownerHome, ".codex")
-		}
-	}
-	if home != "" {
-		excluded = append(excluded, filepath.Join(home, "auth.json"))
-	}
+	excluded = append(excluded, providers.CredentialPaths(envLookup, userHomeDir, userConfigDir)...)
 	if config, e := userConfigDir(); e == nil {
 		excluded = append(excluded, filepath.Join(config, "haeryong", "clients"))
 	}

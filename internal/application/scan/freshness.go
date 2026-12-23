@@ -477,7 +477,8 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 			if reason == "" && cv.TargetSetID == "" {
 				reason = "source_target_unavailable"
 			}
-			if reason == "" && !projectHasProviderID(cfg.Value, cv.ProjectID, "codex") {
+			cvProvider, cvProviderOK := w.projectProviderID(tx, cfg.Value, cv.ProjectID)
+			if reason == "" && !cvProviderOK {
 				reason = "provider_unavailable"
 			}
 			if reason != "" {
@@ -562,7 +563,7 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 					}
 					break
 				}
-				if w.Identity == nil || w.Sources == nil {
+				if !w.hasIdentity() || w.Sources == nil {
 					if e = markFreshnessUnattempted(tx, *run, cv.VersionID, "provider_unavailable"); e != nil {
 						return false, e
 					}
@@ -587,7 +588,7 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 					}
 					continue
 				}
-				if _, _, _, ok := w.checkCandidateTargetFence(tx, *run, cv.VersionID, "codex"); !ok {
+				if _, _, _, ok := w.checkCandidateTargetFence(tx, *run, cv.VersionID, cvProvider); !ok {
 					reason := "target_fence_refused"
 					if r, _, _, fenced := w.checkItemFence(tx, j, *run, domain.JobItem{ProjectID: cv.ProjectID, DocumentID: cv.DocumentID, VersionID: cv.VersionID}); fenced && r != "" {
 						reason = r
@@ -666,12 +667,19 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 							reads = append(reads, r)
 						}
 					}
-					body, _ := json.Marshal(source.CaptureRequest{VersionID: cv.VersionID, SourceMode: cv.SelectedMode, ProviderID: "codex", Selections: selections})
+					body, _ := json.Marshal(source.CaptureRequest{VersionID: cv.VersionID, SourceMode: cv.SelectedMode, ProviderID: cvProvider, Selections: selections})
 					if len(selections) > 0 {
 						m.Captures = []domain.MaintenanceCaptureStep{{ProjectID: cv.ProjectID, VersionID: cv.VersionID, VersionIDs: []string{cv.VersionID}, OperationID: id, SourceMode: cv.SelectedMode, SourceSelection: body}}
 					}
 				}
-				sha, e := w.Identity(run.PrincipalID, target, inv, reads)
+				identityFn, idOK := w.identityFor(cvProvider)
+				if !idOK {
+					if e = markFreshnessUnattempted(tx, *run, cv.VersionID, "provider_unavailable"); e != nil {
+						return false, e
+					}
+					break
+				}
+				sha, e := identityFn(run.PrincipalID, target, inv, reads)
 				if e != nil {
 					return false, e
 				}
@@ -683,7 +691,7 @@ func (w *Worker) stepFreshness(tx app.WriteTx, j domain.Job, run *domain.ScanRun
 				if run.AuthKind == "owner" {
 					cred = domain.CredentialScope{Kind: "owner"}
 				}
-				scope := domain.ProviderScope{Purpose: "body", PrincipalID: run.PrincipalID, AuthEpoch: auth.AuthEpoch, CredentialScope: cred, ProviderID: "codex", RequestSHA: sha, Target: target, Invocation: &inv, ReadIDs: m.SourceReadIDs}
+				scope := domain.ProviderScope{Purpose: "body", PrincipalID: run.PrincipalID, AuthEpoch: auth.AuthEpoch, CredentialScope: cred, ProviderID: cvProvider, RequestSHA: sha, Target: target, Invocation: &inv, ReadIDs: m.SourceReadIDs}
 				if m.AdmissionReady {
 					scope.TargetSetID = full.TargetSetID
 				}
@@ -1089,7 +1097,15 @@ func (w *Worker) applyFreshness(tx app.WriteTx, a domain.ProviderAttempt, m doma
 	if err = w.checkGlobalRunAuthority(tx, parent, run, nowTime); err != nil {
 		return err
 	}
-	cv, _, _, ok := w.checkCandidateTargetFence(tx, run, m.VersionID, "codex")
+	cfgApply, err := tx.Configuration()
+	if err != nil {
+		return err
+	}
+	applyProvider, ok := w.projectProviderID(tx, cfgApply.Value, m.ProjectID)
+	if !ok {
+		return domain.ErrDenied
+	}
+	cv, _, _, ok := w.checkCandidateTargetFence(tx, run, m.VersionID, applyProvider)
 	if !ok {
 		return domain.ErrDenied
 	}

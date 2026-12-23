@@ -7,6 +7,7 @@ import "encoding/json"
 type ProviderAttempt struct {
 	ID                string             `json:"attempt_id"`
 	JobID             string             `json:"job_id"`
+	Provider          string             `json:"provider_id,omitempty"`
 	Generation        int64              `json:"attempt_generation"`
 	ApplyGeneration   int64              `json:"application_generation,omitempty"`
 	State             string             `json:"state"`

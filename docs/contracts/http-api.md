@@ -952,7 +952,9 @@ use the registry's same current-availability projection without reading bytes.
 ## Provider transport status (TASK-006-03)
 
 GET/HEAD /api/v1/providers returns the owner-only credential-free
-[provider status](schema-registry.md#provider-status-addition-task-006-03).
+[provider status list](schema-registry.md#provider-status-list-and-identifier-scheme-task-012-01)
+(`data.items`, updated in `TASK-012-01` for Gul-native multi-provider
+consumption without new Haeryong web or Companion screens).
 The service authenticates before native preflight and rechecks the current
 owner session before response. It reads native account/effective mode/catalog/
 allowance without inference, source disclosure, login/logout or configuration

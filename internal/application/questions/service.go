@@ -23,12 +23,38 @@ import (
 type Identity func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
 
 type Service struct {
-	Store    app.Store
-	Bytes    source.CaptureBytes
-	Auth     *auth.Service
-	Sources  *source.Service
-	Identity Identity
-	Now      func() time.Time
+	Store              app.Store
+	Bytes              source.CaptureBytes
+	Auth               *auth.Service
+	Sources            *source.Service
+	Identity           Identity
+	Providers          *domain.ProviderRegistry
+	IdentityByProvider func(string) (Identity, bool)
+	Now                func() time.Time
+}
+
+func (s *Service) hasProvider(id string) bool {
+	if id == "" || !domain.ValidProviderID(id) {
+		return false
+	}
+	if s.Providers != nil {
+		return s.Providers.Has(id)
+	}
+	if s.IdentityByProvider != nil {
+		_, ok := s.IdentityByProvider(id)
+		return ok
+	}
+	return s.Identity != nil
+}
+
+func (s *Service) identityFor(id string) (Identity, bool) {
+	if s.IdentityByProvider != nil {
+		return s.IdentityByProvider(id)
+	}
+	if s.Identity != nil {
+		return s.Identity, true
+	}
+	return nil, false
 }
 
 func New(store app.Store, a *auth.Service, sources *source.Service, identity Identity) *Service {
@@ -128,7 +154,7 @@ func (s *Service) Start(ctx context.Context, token, key, version string, input R
 	if actor.Scope.Kind != "owner" {
 		return domain.Response{}, domain.ErrDenied
 	}
-	if s.Identity == nil || input.RegionID != nil && (input.PagePath == nil || *input.RegionID == "") || input.ContextRef != nil && input.DisplayState != nil {
+	if (s.Identity == nil && s.IdentityByProvider == nil) || input.RegionID != nil && (input.PagePath == nil || *input.RegionID == "") || input.ContextRef != nil && input.DisplayState != nil {
 		return domain.Response{}, sec.ErrInvalid
 	}
 	if _, e = app.NormalizeTarget("body", textTarget(key, version, input.PagePath)); e != nil {
@@ -201,7 +227,7 @@ func (s *Service) Start(ctx context.Context, token, key, version string, input R
 		if provider == "" {
 			provider = defaults.Projects[explanation.ProjectID].Provider
 		}
-		if provider != "codex" {
+		if !s.hasProvider(provider) {
 			return nil, sec.ErrInvalid
 		}
 		var selected source.CaptureRequest
@@ -260,7 +286,11 @@ func (s *Service) Start(ctx context.Context, token, key, version string, input R
 		q.RequestHash = hex.EncodeToString(hash[:])
 		inv := domain.ProviderInvocation{PromptRef: &q.Text, Model: input.Model, Effort: input.Effort, Question: &domain.QuestionInvocation{QuestionID: q.ID, VersionID: q.VersionID, PagePath: q.PagePath, RegionID: q.RegionID, PageQuery: q.PageQuery, PageFragment: q.PageFragment, SourceMode: q.SourceMode, Context: q.Context, Explanation: q.Explanation, Limitations: q.Limitations}}
 		scope := domain.ProviderScope{Purpose: "body", ProviderID: provider, PrincipalID: current.PrincipalID, AuthEpoch: current.AuthEpoch, CredentialScope: current.Scope, Invocation: &inv, Target: textTarget(key, version, input.PagePath)}
-		scope.RequestSHA, e = s.Identity(scope.PrincipalID, scope.Target, inv, nil)
+		identityFn, ok := s.identityFor(provider)
+		if !ok {
+			return nil, sec.ErrInvalid
+		}
+		scope.RequestSHA, e = identityFn(scope.PrincipalID, scope.Target, inv, nil)
 		if e != nil {
 			return nil, e
 		}
@@ -337,7 +367,11 @@ func (s *Service) Start(ctx context.Context, token, key, version string, input R
 				reads, scope.ReadIDs, after = append(reads, read), append(scope.ReadIDs, row.ID), row.ID
 			}
 		}
-		scope.RequestSHA, e = s.Identity(scope.PrincipalID, scope.Target, *scope.Invocation, reads)
+		identityFn, ok := s.identityFor(scope.ProviderID)
+		if !ok {
+			return domain.ErrDenied
+		}
+		scope.RequestSHA, e = identityFn(scope.PrincipalID, scope.Target, *scope.Invocation, reads)
 		if e != nil {
 			return e
 		}

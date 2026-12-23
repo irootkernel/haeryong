@@ -28,9 +28,10 @@ var _ = It("C03HTTP owner auth/quota status leaves stored files and explicit per
 		}
 		status, _, data := f.request("GET", "/api/v1/providers", nil, nil)
 		want(GinkgoT(), status, 200, data)
-		actual := decoded[domain.ProviderStatus](GinkgoT(), data)
-		Expect(actual.State).To(Equal(state))
-		Expect(actual.OrdinaryUsageAllowed).To(BeNil())
+		actual := decoded[domain.ProviderStatusList](GinkgoT(), data)
+		Expect(actual.Items).To(HaveLen(1))
+		Expect(actual.Items[0].State).To(Equal(state))
+		Expect(actual.Items[0].OrdinaryUsageAllowed).To(BeNil())
 		status, _, data = f.request("HEAD", "/api/v1/providers", nil, nil)
 		want(GinkgoT(), status, 200, data)
 		Expect(data).To(BeEmpty())
@@ -137,6 +138,30 @@ var _ = It("C03HTTP AI disabled rejects GET and HEAD provider status with 503 FE
 	Expect(headers.Get("Retry-After")).To(BeEmpty())
 	Expect(body).To(BeEmpty())
 	Expect(calls).To(BeZero())
+})
+
+var _ = It("C03HTTP reports multiple registered providers as a list with per-provider readiness and version", Label("integration"), func() {
+	f := newFixture(GinkgoT())
+	f.query.AIEnabled = true
+	f.query.ProviderStatuses = func(context.Context) domain.ProviderStatusList {
+		return domain.ProviderStatusList{
+			Items: []domain.ProviderStatus{
+				{Provider: "codex", TransportID: "codex-app-server", Version: "0.164.0", State: "ready", Authentication: "chatgpt", Models: []string{}},
+				{Provider: "offline-second", TransportID: "broker-transport", Version: "2.1.0", State: "auth_required", Reason: "login_required", Authentication: "unknown", Models: []string{}},
+			},
+		}
+	}
+	status, _, data := f.request("GET", "/api/v1/providers", nil, nil)
+	want(GinkgoT(), status, 200, data)
+	actual := decoded[domain.ProviderStatusList](GinkgoT(), data)
+	Expect(actual.Items).To(HaveLen(2))
+	Expect(actual.Items[0].Provider).To(Equal("codex"))
+	Expect(actual.Items[0].Version).To(Equal("0.164.0"))
+	Expect(actual.Items[0].State).To(Equal("ready"))
+	Expect(actual.Items[1].Provider).To(Equal("offline-second"))
+	Expect(actual.Items[1].Version).To(Equal("2.1.0"))
+	Expect(actual.Items[1].State).To(Equal("auth_required"))
+	Expect(actual.Items[1].Reason).To(Equal("login_required"))
 })
 
 type providerAvailabilityStore struct {

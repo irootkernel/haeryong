@@ -416,7 +416,7 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91`.
+`sha256:facc4fa5cafa98e97d836180e8aa297adaf1a2e183997fa76a409f20d699407e`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
@@ -1205,12 +1205,15 @@ Unsupported legacy or missing-identity markers do not establish past availabilit
 
 ## Provider status addition (TASK-006-03)
 
+*(Superseded in shape by the provider-neutral list projection below under `TASK-012-01`.)*
+
 GET/HEAD /api/v1/providers is an authenticated owner-only read. It creates no
 inference, source capture or account/configuration mutation. Its data object is:
 
 | Field | Wire meaning |
 | --- | --- |
-| provider_id, version | codex and the verified pin when known |
+| provider_id, version | Final model provider ID (e.g., `codex`) and the verified version when known |
+| transport_id | Optional distinct runtime transport identifier (e.g., `codex-app-server`) |
 | state | ready, auth_required, quota_unavailable, quota_exhausted, unsupported_version, source_unavailable, paused or provider_error |
 | reason | Optional bounded cause; never native error prose |
 | authentication_mode | Native account mode or unknown; no email, token or account-store path |
@@ -1220,6 +1223,18 @@ inference, source capture or account/configuration mutation. Its data object is:
 | lookup_supported, cancellation_supported | Pinned protocol supports the operation; interrupt acknowledgement is not terminal proof |
 | catalog_proves_access | Always false |
 | input_formats, output_format, native_input_telemetry | Initial adapter supports utf8_text/public_final_text and no exact native-read telemetry; unavailable wiring may report no format knowledge |
+
+## Provider status list and identifier scheme (TASK-012-01)
+
+`GET /api/v1/providers` returns `data: { items: [<provider_status>, ...] }`
+(machine schemas `$defs/provider_status` and `$defs/provider_status_list` in
+`tests/contracts/schema.json`) in deterministic registration order. Each entry
+carries its own `provider_id` (final model provider slug matching
+`^[a-z][a-z0-9-]{0,63}$`), optional `transport_id`, `version`, `state`, and
+bounded operational fields. `HEAD /api/v1/providers` keeps its bodyless response
+with matching status and headers. When `ai.enabled` is `false`, no provider is
+constructed and both methods keep returning `503 FEATURE_NOT_READY` with
+`details.reason: "ai_disabled"`.
 
 features.provider indicates installed production transport support, not account
 readiness or public question/generation admission. Task03 did not expose generation or questions. Task04 now separately wires
@@ -1840,3 +1855,11 @@ remain unchanged while updating the selected contract vectors:
     `get-drafts-id-history` under `read_projections`, adds `action_projections`
     for `post-drafts-id-reject` matching `get-drafts-id`'s `200 OK` `DraftView`
     fields + `ETag` header, and preserves `remote_error_fields: ["code", "class", "retryable"]`).
+
+### TASK-012-01 machine contract update
+
+- Adds `$defs/provider_status` and `$defs/provider_status_list` for
+  `GET /api/v1/providers` (`data.items[]`).
+- `tests/contracts/schema.json`: `facc4fa5cafa98e97d836180e8aa297adaf1a2e183997fa76a409f20d699407e`
+  (original single-file bytes; `operation-manifest.json` keeps its existing
+  `203` routes and `sha256:55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff` pin).

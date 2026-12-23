@@ -26,7 +26,7 @@ import (
 	driverSQLite "modernc.org/sqlite"
 )
 
-const SchemaRevision = 31
+const SchemaRevision = 32
 
 type Boundary string
 
@@ -49,6 +49,19 @@ type Store struct {
 	fault            Fault
 	searchGeneration searchGenerations
 	clock            domain.Clock
+	providers        *domain.ProviderRegistry
+}
+
+func (s *Store) SetProviderRegistry(r *domain.ProviderRegistry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.providers = r
+}
+
+func (s *Store) Providers() *domain.ProviderRegistry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.providers
 }
 
 func (s *Store) SetClock(c domain.Clock) {
@@ -112,6 +125,11 @@ func WithFault(fault Fault) StoreOption {
 // WithClock installs a deterministic clock on the Store.
 func WithClock(clock domain.Clock) StoreOption {
 	return func(s *Store) { s.clock = clock }
+}
+
+// WithProviderRegistry installs the registered provider declarations on the Store.
+func WithProviderRegistry(r *domain.ProviderRegistry) StoreOption {
+	return func(s *Store) { s.providers = r }
 }
 
 // NewFromDB constructs a Store around an already-opened *sql.DB (e.g. a sqlmock
@@ -564,6 +582,13 @@ type writeTx struct {
 	publication      bool
 	searchGeneration *searchGenerations
 	clock            domain.Clock
+	providers        *domain.ProviderRegistry
+}
+
+func (t *writeTx) Providers() *domain.ProviderRegistry { return t.providers }
+
+func (t *writeTx) hasProvider(id string) bool {
+	return t.providers != nil && t.providers.Has(id)
 }
 
 func (s *Store) Write(ctx context.Context, fn func(app.WriteTx) error) error {
@@ -580,7 +605,7 @@ func (s *Store) Write(ctx context.Context, fn func(app.WriteTx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	writer := &writeTx{tx: tx, ctx: ctx, searchGeneration: &s.searchGeneration, clock: s.clock}
+	writer := &writeTx{tx: tx, ctx: ctx, searchGeneration: &s.searchGeneration, clock: s.clock, providers: s.providers}
 	if err := fn(writer); err != nil {
 		return err
 	}
@@ -775,7 +800,12 @@ func (s *Store) validateTables(ctx context.Context, revision int) error {
 		}
 	}
 	if revision >= 31 {
-		return s.validateContextRefsDeclarations(ctx)
+		if err := s.validateContextRefsDeclarations(ctx); err != nil {
+			return err
+		}
+	}
+	if revision >= 32 {
+		return s.validateProviderNeutralDeclarations(ctx)
 	}
 	return nil
 }

@@ -323,6 +323,9 @@ func (t *memoryTx) PrepareProviderAttempt(a domain.ProviderAttempt, inputs []dom
 	if a.ApplyGeneration == 0 {
 		a.ApplyGeneration = a.Generation
 	}
+	if a.Provider == "" && scope.ProviderID != "" {
+		a.Provider = scope.ProviderID
+	}
 	t.s.Provider.Attempts[a.ID] = a
 	t.s.Provider.ByJob[a.JobID] = append(t.s.Provider.ByJob[a.JobID], a.ID)
 	t.s.Provider.Inputs[a.ID] = append([]domain.ProviderInput(nil), inputs...)
@@ -797,8 +800,22 @@ func (t *memoryTx) CheckProviderPolicy(a domain.ProviderAttempt) error {
 }
 
 func (t *memoryTx) RecordProviderTransport(attemptID string, v domain.ProviderTransport) error {
-	if _, ok := t.s.Provider.Attempts[attemptID]; !ok {
+	a, ok := t.s.Provider.Attempts[attemptID]
+	if !ok {
 		return domain.ErrNotFound
+	}
+	if t.s.Providers != nil {
+		decl, found := t.s.Providers.Lookup(v.Provider)
+		if !found || decl.ValidateTransport(v) != nil {
+			return domain.ErrInvalidTarget
+		}
+		if a.Provider != "" && a.Provider != v.Provider {
+			return domain.ErrInvalidTarget
+		}
+	}
+	if a.Provider == "" && v.Provider != "" {
+		a.Provider = v.Provider
+		t.s.Provider.Attempts[attemptID] = a
 	}
 	t.s.Provider.Transport[attemptID] = v
 	return nil

@@ -491,8 +491,12 @@ test("HTTP verification forwards a typed excerpt upload reference object", async
 
 test("HTTP provider status rejects unknown authority state or missing allowance and preserves false/null",async()=>{
  for(const [state,allowance,valid] of [["paused",false,true],["quota_unavailable",null,true],["future_state",true,false],["ready",undefined,false]] as const){
-  const restore=stubFetch(async()=>new Response(JSON.stringify({data:{provider_id:"codex",state,ordinary_usage_allowed:allowance}})));
+  const restore=stubFetch(async()=>new Response(JSON.stringify({data:{items:[{provider_id:"codex",state,ordinary_usage_allowed:allowance}]}})));
   try{const request=new HttpHaeryongClient().providerStatus();if(valid){assert.equal((await request).ordinary_usage_allowed,allowance)}else{await assert.rejects(request,/지원되는 제공자 상태/);}}finally{restore()}
+ }
+ for(const body of [{items:[]},{provider_id:"codex",state:"ready",ordinary_usage_allowed:true}]){
+  const restore=stubFetch(async()=>new Response(JSON.stringify({data:body})));
+  try{await assert.rejects(new HttpHaeryongClient().providerStatus(),/지원되는 제공자 상태/)}finally{restore()}
  }
 });
 

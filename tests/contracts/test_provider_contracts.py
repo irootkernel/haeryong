@@ -165,6 +165,53 @@ def test_provider_resume_requires_explicit_decision_and_generation():
             c.validate("job_resume", invalid)
 
 
+def test_provider_status_list_contract_reports_per_provider_readiness_and_version():
+    codex_entry = {
+        "provider_id": "codex",
+        "transport_id": "codex-app-server",
+        "state": "ready",
+        "version": "0.164.0",
+        "authentication_mode": "chatgpt",
+        "ordinary_usage_allowed": True,
+        "read_only": True,
+        "lookup_supported": True,
+        "cancellation_supported": True,
+        "models": ["gpt-5"],
+        "catalog_proves_access": False,
+        "input_formats": ["utf8_text"],
+        "native_input_telemetry": False,
+        "output_format": "public_final_text",
+    }
+    second_entry = {
+        "provider_id": "offline-second",
+        "transport_id": "broker-transport",
+        "state": "auth_required",
+        "reason": "login_required",
+        "version": "2.1.0",
+        "authentication_mode": "unknown",
+        "ordinary_usage_allowed": None,
+        "read_only": True,
+        "lookup_supported": True,
+        "cancellation_supported": True,
+        "models": [],
+        "catalog_proves_access": False,
+        "input_formats": ["utf8_text"],
+        "native_input_telemetry": False,
+        "output_format": "public_final_text",
+    }
+    c.validate("provider_status_list", {"items": [codex_entry, second_entry]})
+    c.validate("provider_status_list", {"items": []})
+    for bad in (
+        codex_entry,
+        {"items": [{**codex_entry, "provider_id": "Bad_ID"}]},
+        {"items": [{**codex_entry, "state": "unknown_state"}]},
+        {"items": [{**codex_entry, "secret_token": "leak"}]},
+        {"items": [codex_entry], "extra": True},
+    ):
+        with pytest.raises(c.ContractError):
+            c.validate("provider_status_list", bad)
+
+
 def test_provider_summary_accounts_older_uncertainty_without_native_identity():
     c.validate("provider_attempt_summary", {"count": 3, "unknown": 2,
                "latest_state": "result_saved", "reconciliation_pending": 2,

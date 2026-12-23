@@ -525,3 +525,29 @@ the retained output through the normal engines without another Execute. Missing
 historical purpose/source metadata is never backfilled from the new guidance.
 The retained original v1.0.0 bytes under integration-test `testdata` are historical
 test input only, not another active skill or installation.
+
+## Provider registry and identifier scheme (TASK-012-01)
+
+`internal/domain/provider_registry.go` and `internal/application/work/provider_registry.go`
+remove the single-provider Codex assumption outside `internal/adapters/ai/codex`:
+
+- **Final model provider identifier (`provider_id`)**: lowercase ASCII slug
+  matching `^[a-z][a-z0-9-]{0,63}$` (for example, `codex`, `claude`, `agy`).
+  Per-source disclosure allow lists (`provider_ids`) and semantic request
+  identities key strictly on `provider_id`.
+- **Transport identifier (`transport_id`)**: distinct lowercase ASCII slug
+  identifying the runtime transport/program used to reach that provider
+  (for example, `codex-app-server` for the pinned host-local Codex adapter;
+  future `dolgorae` under `TASK-012-05`). Defaults to `provider_id` when unset.
+- **Registry-driven driver, audit, identity and credential exclusions**:
+  `ProviderCoordinator` selects `ProviderDriver` by the attempt's `provider_id`
+  with no fallback to another registrant. `RecordProviderTransport` validates
+  `provider`, `version`, `binary_sha256` requirement, `authentication_mode`,
+  and `approval_policy` against the registered `ProviderDeclaration`.
+  `domain.ProviderSemanticRequestSHA` computes the provider-bound request
+  digest (keeping existing Codex digests byte-identical). `ManagedFilesWithProviders`
+  excludes the concrete host-owned configuration and credential locations
+  declared by every registered provider without reading their contents.
+- **AI-OFF preservation**: Static `ProviderDeclaration` metadata supplies
+  credential exclusions and schema validation without constructing any provider
+  driver or process when `ai.enabled` is `false`.

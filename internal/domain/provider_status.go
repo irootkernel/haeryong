@@ -5,6 +5,7 @@ type ProviderStatus struct {
 	NativeInputTelemetry bool     `json:"native_input_telemetry"`
 	OutputFormat         string   `json:"output_format"`
 	Provider             string   `json:"provider_id"`
+	TransportID          string   `json:"transport_id,omitempty"`
 	Reason               string   `json:"reason,omitempty"`
 	State                string   `json:"state"`
 	Version              string   `json:"version,omitempty"`
@@ -18,4 +19,9 @@ type ProviderStatus struct {
 	Models               []string `json:"models"`
 	// A fresh native catalog is availability information, never entitlement proof.
 	CatalogProvesAccess bool `json:"catalog_proves_access"`
+}
+
+// ProviderStatusList is the wire shape returned by GET /api/v1/providers.
+type ProviderStatusList struct {
+	Items []ProviderStatus `json:"items"`
 }

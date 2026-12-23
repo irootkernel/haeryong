@@ -31,12 +31,22 @@ func ManagedSourcePolicy(tx WriteTx, project, sourceID, provider string) (domain
 	if e = json.Unmarshal(cfg.Value, &value); e != nil {
 		return zero, e
 	}
+	disclosureProvider := provider
+	if provider != "" {
+		if providers := tx.Providers(); providers != nil {
+			resolved, ok := providers.ResolveDisclosure(provider)
+			if !ok {
+				return zero, domain.ErrDenied
+			}
+			disclosureProvider = resolved
+		}
+	}
 	for _, mapping := range value.Projects[project].Sources {
 		if mapping.SourceID == sourceID {
-			if provider != "" {
+			if disclosureProvider != "" {
 				allowed := false
 				for _, id := range mapping.ProviderIDs {
-					if id == provider {
+					if id == disclosureProvider {
 						allowed = true
 					}
 				}

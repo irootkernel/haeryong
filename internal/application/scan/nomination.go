@@ -89,8 +89,15 @@ func nominationChildAwaitingLiveLocalCancel(tx app.WriteTx, child domain.Job) bo
 }
 
 func batchReplanGen(batchID string) int {
-	if strings.HasPrefix(batchID, "nomination:r") {
-		rest := batchID[len("nomination:r"):]
+	rest := batchID
+	if strings.HasPrefix(rest, "nomination:prov:") {
+		after := rest[len("nomination:prov:"):]
+		if idx := strings.IndexByte(after, ':'); idx >= 0 {
+			rest = "nomination:" + after[idx+1:]
+		}
+	}
+	if strings.HasPrefix(rest, "nomination:r") {
+		rest = rest[len("nomination:r"):]
 		if idx := strings.IndexByte(rest, ':'); idx > 0 {
 			if n, err := strconv.Atoi(rest[:idx]); err == nil && n > 0 {
 				return n
@@ -896,9 +903,17 @@ func (w *Worker) buildBatchNominationCards(
 	docs := make([]domain.Document, len(items))
 	rawBodies := make([]string, len(items))
 
+	cfgNom, err := tx.Configuration()
+	if err != nil {
+		return nil, nil, nil, "", "", err
+	}
 	for i, it := range items {
 		uid := fmt.Sprintf("u%02d", i+1)
-		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, it.VersionID, "codex")
+		itemProvider, ok := w.projectProviderID(tx, cfgNom.Value, it.ProjectID)
+		if !ok {
+			return nil, nil, nil, "", "", domain.ErrDenied
+		}
+		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, it.VersionID, itemProvider)
 		if !ok {
 			return nil, nil, nil, "", "", domain.ErrDenied
 		}
@@ -1079,7 +1094,8 @@ func (w *Worker) collectEligibleSemanticItems(
 		if _, _, _, fenced := w.checkItemFence(tx, j, run, it); fenced {
 			continue
 		}
-		if !projectHasProviderID(cfgJSON, it.ProjectID, "codex") {
+		itemProvider, itemProviderOK := w.projectProviderID(tx, cfgJSON, it.ProjectID)
+		if !itemProviderOK {
 			continue
 		}
 		pPol, pErr := app.ResolveCurrentScanPolicy(cfgObj, run.EffectivePolicy, it.ProjectID)
@@ -1091,7 +1107,7 @@ func (w *Worker) collectEligibleSemanticItems(
 			pPol.ContentGeneration == "disabled" {
 			continue
 		}
-		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, it.VersionID, "codex")
+		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, it.VersionID, itemProvider)
 		if !ok {
 			continue
 		}
@@ -1107,6 +1123,38 @@ func (w *Worker) collectEligibleSemanticItems(
 }
 
 func planScopedNominationBatches(eligible []domain.JobItem, run domain.ScanRun, cfgJSON []byte, replanGen int) []plannedNominationBatch {
+	if len(eligible) < 2 {
+		return nil
+	}
+	byProvider := map[string][]domain.JobItem{}
+	var providerOrder []string
+	for _, it := range eligible {
+		pid := projectConfiguredProviderID(cfgJSON, it.ProjectID)
+		if _, seen := byProvider[pid]; !seen {
+			providerOrder = append(providerOrder, pid)
+		}
+		byProvider[pid] = append(byProvider[pid], it)
+	}
+	if len(providerOrder) <= 1 {
+		return planSingleProviderNominationBatches(eligible, run, cfgJSON, replanGen)
+	}
+	sort.Strings(providerOrder)
+	var planned []plannedNominationBatch
+	for _, pid := range providerOrder {
+		items := byProvider[pid]
+		if len(items) < 2 {
+			continue
+		}
+		batches := planSingleProviderNominationBatches(items, run, cfgJSON, replanGen)
+		for i := range batches {
+			batches[i].BatchID = fmt.Sprintf("nomination:prov:%s:%s", pid, strings.TrimPrefix(batches[i].BatchID, "nomination:"))
+		}
+		planned = append(planned, batches...)
+	}
+	return planned
+}
+
+func planSingleProviderNominationBatches(eligible []domain.JobItem, run domain.ScanRun, cfgJSON []byte, replanGen int) []plannedNominationBatch {
 	if len(eligible) < 2 {
 		return nil
 	}
@@ -1331,7 +1379,12 @@ func (w *Worker) stepGlobalNominationPrephase(
 					cardFenced = true
 					break
 				}
-				if _, _, _, ok := w.checkCandidateTargetFence(tx, *run, card.VersionID, "codex"); !ok {
+				cardProvider, ok := w.projectProviderID(tx, cfgJSON, card.ProjectID)
+				if !ok {
+					cardFenced = true
+					break
+				}
+				if _, _, _, ok := w.checkCandidateTargetFence(tx, *run, card.VersionID, cardProvider); !ok {
 					cardFenced = true
 					break
 				}
@@ -1604,7 +1657,8 @@ func (w *Worker) stepGlobalNominationPrephase(
 			r := firstCard.RegionID
 			regPtr = &r
 		}
-		firstCV, _, _, _ := w.checkCandidateTargetFence(tx, *run, firstCard.VersionID, "codex")
+		batchProvider, _ := w.projectProviderID(tx, cfgJSON, firstCard.ProjectID)
+		firstCV, _, _, _ := w.checkCandidateTargetFence(tx, *run, firstCard.VersionID, batchProvider)
 
 		maintInv := &domain.MaintenanceInvocation{
 			Mode:              domain.MaintenanceModeSemanticNomination,
@@ -1639,7 +1693,11 @@ func (w *Worker) stepGlobalNominationPrephase(
 			"batch_id":    bid,
 		})
 
-		reqSHA, err := w.Identity(run.PrincipalID, targetBytes, inv, nil)
+		identityFn, idOK := w.identityFor(batchProvider)
+		if !idOK {
+			return status, domain.ErrDenied
+		}
+		reqSHA, err := identityFn(run.PrincipalID, targetBytes, inv, nil)
 		if err != nil {
 			return status, err
 		}
@@ -1657,7 +1715,7 @@ func (w *Worker) stepGlobalNominationPrephase(
 			PrincipalID:     run.PrincipalID,
 			AuthEpoch:       authState.AuthEpoch,
 			CredentialScope: credScope,
-			ProviderID:      "codex",
+			ProviderID:      batchProvider,
 			RequestSHA:      reqSHA,
 			Target:          targetBytes,
 			Invocation:      &inv,
@@ -1811,7 +1869,8 @@ func (w *Worker) mergeNominatedShortlist(
 		if seenUnit[uKey] {
 			continue
 		}
-		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, candItem.VersionID, "codex")
+		candProvider, _ := w.projectProviderID(tx, cfg.Value, candItem.ProjectID)
+		cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, candItem.VersionID, candProvider)
 		if !ok || !crossProjectCandidateAllowed(cfg, run, focalItem.ProjectID, doc.ProjectID) {
 			continue
 		}

@@ -96,6 +96,8 @@ type BaseWriteTx struct {
 	storage.WriteTx
 }
 
+func (*BaseWriteTx) Providers() *domain.ProviderRegistry { return nil }
+
 func (*BaseWriteTx) PutCockpitRequestAudit(domain.CockpitRequestAudit) error {
 	panic("storagetest: unimplemented WriteTx.PutCockpitRequestAudit")
 }

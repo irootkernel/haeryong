@@ -138,8 +138,17 @@ var _ = Describe("provider coordinator, capture, and recovery composition", Labe
 						SessionID:   "owned-thread",
 						LocalClosed: true,
 						Transport: &domain.ProviderTransport{
-							Provider:     "codex",
-							Version:      codex.Version,
+							Provider: "codex",
+							Version:  codex.Version,
+							BinarySHA: func() string {
+								if h := codex.Declaration().BinarySHA; h != "" {
+									return h
+								}
+								return strings.Repeat("a", 64)
+							}(),
+							PreparedAt:   "2026-12-08T09:00:00Z",
+							AuthMode:     "chatgpt",
+							Approval:     "never",
 							BackendState: "completed",
 							LocalClosed:  true,
 						},
@@ -275,7 +284,12 @@ var _ = Describe("provider coordinator, capture, and recovery composition", Labe
 						RequestID:   "owned-turn",
 						SessionID:   "owned-thread",
 						LocalClosed: true,
-						Transport:   &domain.ProviderTransport{Provider: "codex", Version: codex.Version, BackendState: "inProgress", LocalClosed: true},
+						Transport: &domain.ProviderTransport{Provider: "codex", Version: codex.Version, BinarySHA: func() string {
+							if h := codex.Declaration().BinarySHA; h != "" {
+								return h
+							}
+							return strings.Repeat("a", 64)
+						}(), PreparedAt: "2026-12-08T09:00:00Z", AuthMode: "chatgpt", Approval: "never", BackendState: "inProgress", LocalClosed: true},
 					}, nil
 				},
 				reconcileFn: func(_ context.Context, _ domain.ProviderAttempt, _ bool) (work.ProviderOutcome, error) {

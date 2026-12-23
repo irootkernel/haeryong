@@ -987,3 +987,16 @@ receipts. Draft refs live with the same candidate revision in `drafts.value`
 and `draft_history`. Source and render context objects retain their own schemas.
 Backup preserves ordered arrays in the frozen database. Export metadata
 includes the elected versions' arrays via `export-index.json`.
+
+## Provider-neutral attempt identity (TASK-012-01, schema revision 32)
+
+Revision 32 adds `provider_id TEXT NOT NULL DEFAULT ''` to `provider_attempts`
+and backfills existing rows from `provider_transport.value`'s `$.provider`
+field when present. Historical pre-transport rows retain `''` and stay valid
+under exact startup declaration checks (`validateProviderDeclarations` and
+`validateProviderNeutralDeclarations`). New attempts persist their selected
+`provider_id` on preparation, and `RecordProviderTransport` validates provider
+identity, version, binary-digest requirement, authentication mode and approval
+policy against the registered `ProviderDeclaration` rather than hardcoded
+Codex literals. `providerAttemptInventory` includes `provider_id` for backup
+and restore accounting.

@@ -93,6 +93,7 @@ func (m workflowMemFileReader) Open(_ context.Context, root, rel string) (io.Rea
 
 func workflowFixture() (context.Context, *storagetest.MemoryStore, *localcontrol.HTTP, *http.Client, service.Profile, service.Identity, string, string) {
 	store := storagetest.New()
+	store.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
 	core := appauth.New(store)
 	baseCtx := context.Background()
 	pair, e := core.CreatePairing(baseCtx, "http://127.0.0.1:9270", "owner workflow fixture", "fixture")

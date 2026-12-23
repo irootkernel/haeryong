@@ -15,7 +15,20 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-const providerAttemptInventory = `SELECT json_object('attempt_id',a.attempt_id,'transport',json((SELECT value FROM provider_transport WHERE attempt_id=a.attempt_id)),'job_id',a.job_id,'principal_id',json_extract(j.scope,'$.principal_id'),'job_state',j.state,'target',json(json_extract(j.scope,'$.target')),'cancel_requested',json(CASE j.cancel_requested WHEN 1 THEN 'true' ELSE 'false' END),'request_sha256',a.request_sha256,'state',a.state,'may_have_dispatched',json(CASE a.may_have_dispatched WHEN 1 THEN 'true' ELSE 'false' END),'reason',a.reason,'attempt_generation',a.attempt_generation,'target_set_id',a.target_set_id,'provider_request_id',a.provider_request_id,'provider_session_id',a.provider_session_id,'result_hash',a.result_hash,'inputs',json((SELECT json_group_array(json_object('attempt_id',i.attempt_id,'read_id',i.read_id,'bytes_sha256',i.content_hash,'input_origin',i.input_origin,'observed_at',i.observed_at,'retention_mode',(SELECT r.retention_mode FROM source_capture_reads r WHERE r.read_id=i.read_id),'source_version_id',(SELECT json_extract(c.requested_selection,'$.version_id') FROM source_capture_reads r JOIN source_captures c ON c.capture_id=r.capture_id WHERE r.read_id=i.read_id),'source_version_ids',json((` + sourceReadDependencies + `SELECT json_group_array(version_id) FROM(SELECT version_id FROM source_read_contexts WHERE read_id=i.read_id ORDER BY version_id))))) FROM provider_inputs i WHERE i.attempt_id=a.attempt_id))) FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id`
+const providerAttemptInventoryLegacy = `SELECT json_object('attempt_id',a.attempt_id,'provider_id','','transport',json((SELECT value FROM provider_transport WHERE attempt_id=a.attempt_id)),'job_id',a.job_id,'principal_id',json_extract(j.scope,'$.principal_id'),'job_state',j.state,'target',json(json_extract(j.scope,'$.target')),'cancel_requested',json(CASE j.cancel_requested WHEN 1 THEN 'true' ELSE 'false' END),'request_sha256',a.request_sha256,'state',a.state,'may_have_dispatched',json(CASE a.may_have_dispatched WHEN 1 THEN 'true' ELSE 'false' END),'reason',a.reason,'attempt_generation',a.attempt_generation,'target_set_id',a.target_set_id,'provider_request_id',a.provider_request_id,'provider_session_id',a.provider_session_id,'result_hash',a.result_hash,'inputs',json((SELECT json_group_array(json_object('attempt_id',i.attempt_id,'read_id',i.read_id,'bytes_sha256',i.content_hash,'input_origin',i.input_origin,'observed_at',i.observed_at,'retention_mode',(SELECT r.retention_mode FROM source_capture_reads r WHERE r.read_id=i.read_id),'source_version_id',(SELECT json_extract(c.requested_selection,'$.version_id') FROM source_capture_reads r JOIN source_captures c ON c.capture_id=r.capture_id WHERE r.read_id=i.read_id),'source_version_ids',json((` + sourceReadDependencies + `SELECT json_group_array(version_id) FROM(SELECT version_id FROM source_read_contexts WHERE read_id=i.read_id ORDER BY version_id))))) FROM provider_inputs i WHERE i.attempt_id=a.attempt_id))) FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id`
+
+const providerAttemptInventory = `SELECT json_object('attempt_id',a.attempt_id,'provider_id',a.provider_id,'transport',json((SELECT value FROM provider_transport WHERE attempt_id=a.attempt_id)),'job_id',a.job_id,'principal_id',json_extract(j.scope,'$.principal_id'),'job_state',j.state,'target',json(json_extract(j.scope,'$.target')),'cancel_requested',json(CASE j.cancel_requested WHEN 1 THEN 'true' ELSE 'false' END),'request_sha256',a.request_sha256,'state',a.state,'may_have_dispatched',json(CASE a.may_have_dispatched WHEN 1 THEN 'true' ELSE 'false' END),'reason',a.reason,'attempt_generation',a.attempt_generation,'target_set_id',a.target_set_id,'provider_request_id',a.provider_request_id,'provider_session_id',a.provider_session_id,'result_hash',a.result_hash,'inputs',json((SELECT json_group_array(json_object('attempt_id',i.attempt_id,'read_id',i.read_id,'bytes_sha256',i.content_hash,'input_origin',i.input_origin,'observed_at',i.observed_at,'retention_mode',(SELECT r.retention_mode FROM source_capture_reads r WHERE r.read_id=i.read_id),'source_version_id',(SELECT json_extract(c.requested_selection,'$.version_id') FROM source_capture_reads r JOIN source_captures c ON c.capture_id=r.capture_id WHERE r.read_id=i.read_id),'source_version_ids',json((` + sourceReadDependencies + `SELECT json_group_array(version_id) FROM(SELECT version_id FROM source_read_contexts WHERE read_id=i.read_id ORDER BY version_id))))) FROM provider_inputs i WHERE i.attempt_id=a.attempt_id))) FROM provider_attempts a JOIN jobs j ON j.job_id=a.job_id`
+
+func providerAttemptInventoryForDB(ctx context.Context, db *sql.DB) (string, error) {
+	var cols int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_info('provider_attempts') WHERE name='provider_id'`).Scan(&cols); err != nil {
+		return "", err
+	}
+	if cols > 0 {
+		return providerAttemptInventory, nil
+	}
+	return providerAttemptInventoryLegacy, nil
+}
 
 // ProtectRestoredDatabase operates only on verified destination-local staging.
 // Live startup remains strict; missing destination DDL is repaired by replacing
@@ -229,7 +242,11 @@ func RestoreOutstanding(ctx context.Context, path string, consume func(json.RawM
 		return e
 	}
 	defer db.Close()
-	rows, e := db.QueryContext(ctx, `SELECT json_object('principal_id',principal_id,'operation_id',operation_id,'state',state,'fingerprint',request_fingerprint) FROM operation_receipts WHERE state IN ('accepted','reconciling') UNION ALL SELECT json_object('job_id',job_id,'kind',kind,'state',state,'attempt_generation',attempt_generation,'cancel_requested',cancel_requested) FROM jobs WHERE state NOT IN ('completed','failed','cancelled') UNION ALL `+providerAttemptInventory+` WHERE a.state<>'prepared' UNION ALL SELECT value FROM provider_orphans`)
+	inventorySQL, e := providerAttemptInventoryForDB(ctx, db)
+	if e != nil {
+		return e
+	}
+	rows, e := db.QueryContext(ctx, `SELECT json_object('principal_id',principal_id,'operation_id',operation_id,'state',state,'fingerprint',request_fingerprint) FROM operation_receipts WHERE state IN ('accepted','reconciling') UNION ALL SELECT json_object('job_id',job_id,'kind',kind,'state',state,'attempt_generation',attempt_generation,'cancel_requested',cancel_requested) FROM jobs WHERE state NOT IN ('completed','failed','cancelled') UNION ALL `+inventorySQL+` WHERE a.state<>'prepared' UNION ALL SELECT value FROM provider_orphans`)
 	if e != nil {
 		return e
 	}

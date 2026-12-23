@@ -70,7 +70,7 @@ func (t *writeTx) AdmitGeneration(next domain.Job) error {
 		return domain.ErrInvalidTarget
 	}
 	var scope domain.ProviderScope
-	if json.Unmarshal(next.Scope, &scope) != nil || scope.Invocation == nil || scope.Invocation.Generation == nil || len(scope.RequestSHA) != 64 || scope.ProviderID != "codex" {
+	if json.Unmarshal(next.Scope, &scope) != nil || scope.Invocation == nil || scope.Invocation.Generation == nil || len(scope.RequestSHA) != 64 || !t.hasProvider(scope.ProviderID) {
 		return domain.ErrInvalidTarget
 	}
 	if e = app.AuthorizeGeneration(t, scope); e != nil {

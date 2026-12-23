@@ -19,6 +19,7 @@ import (
 
 type Service struct {
 	ProviderStatus              func(context.Context) domain.ProviderStatus
+	ProviderStatuses            func(context.Context) domain.ProviderStatusList
 	AIEnabled                   bool
 	DraftsAvailable             bool
 	GenerationAvailable         bool
@@ -337,7 +338,7 @@ func (s *Service) Version(ctx context.Context, token, id string) (Version, error
 	return out, err
 }
 func (s *Service) Features() map[string]bool {
-	return map[string]bool{"context_refs": true, "document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && s.ProviderStatus != nil, "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}
+	return map[string]bool{"context_refs": true, "document_purpose": true, "purpose_discovery": true, "resumable_uploads": true, "atomic_import": true, "cursor_files": true, "streamed_files": true, "byte_ranges": true, "source_verification": true, "html_js_v1": false, "multi_page_loader": false, "renderer": false, "preview": false, "ai": s.AIEnabled, "drafts": s.DraftsAvailable, "provider": s.AIEnabled && (s.ProviderStatuses != nil || s.ProviderStatus != nil), "generation": s.AIEnabled && s.GenerationAvailable, "questions": s.AIEnabled && s.QuestionsAvailable, "scheduler": s.AIEnabled && s.SchedulerAvailable, "search": true, "references": true, "backlinks": true, "management_overlays": s.AIEnabled && s.ManagementOverlaysAvailable, "scans": s.AIEnabled && s.ScansAvailable, "review": true, "annotations": true, "revisit": true, "lifecycle": true, "purge": true, "backup": true}
 }
 
 func (s *Service) Capabilities(ctx context.Context, token string) (map[string]any, error) {
@@ -537,10 +538,11 @@ func (s *Service) Evidence(ctx context.Context, token, id, evidenceID string) (m
 	return s.composeEvidence(ctx, token, id, evidenceID)
 }
 
-// Providers reads only current owner status; it cannot change authentication,
-// start an inference or interpret catalog presence as request entitlement.
-func (s *Service) Providers(ctx context.Context, token string) (domain.ProviderStatus, error) {
-	out := domain.ProviderStatus{Provider: "codex", State: "provider_error", Reason: "transport_unavailable", Authentication: "unknown", Models: []string{}}
+// Providers reads only current owner status for each registered provider; it
+// cannot change authentication, start an inference or interpret catalog
+// presence as request entitlement.
+func (s *Service) Providers(ctx context.Context, token string) (domain.ProviderStatusList, error) {
+	out := domain.ProviderStatusList{Items: []domain.ProviderStatus{}}
 	actor, e := s.Auth.Authenticate(ctx, token)
 	if e != nil {
 		return out, e
@@ -549,13 +551,22 @@ func (s *Service) Providers(ctx context.Context, token string) (domain.ProviderS
 		return out, domain.ErrDenied
 	}
 	if !s.AIEnabled {
-		return domain.ProviderStatus{}, domain.ErrFeatureNotReady
+		return domain.ProviderStatusList{}, domain.ErrFeatureNotReady
 	}
-	if s.ProviderStatus != nil {
-		out = s.ProviderStatus(ctx)
+	if s.ProviderStatuses != nil {
+		out = s.ProviderStatuses(ctx)
+		if out.Items == nil {
+			out.Items = []domain.ProviderStatus{}
+		}
+	} else if s.ProviderStatus != nil {
+		item := s.ProviderStatus(ctx)
+		if item.Models == nil {
+			item.Models = []string{}
+		}
+		out.Items = []domain.ProviderStatus{item}
 	}
 	if e = s.Auth.Guard(ctx, token, func() error { return nil }); e != nil {
-		return domain.ProviderStatus{}, e
+		return domain.ProviderStatusList{}, e
 	}
 	return out, nil
 }

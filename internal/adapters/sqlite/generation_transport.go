@@ -30,7 +30,13 @@ func (t *writeTx) validateGenerationTransport(a domain.ProviderAttempt, v domain
 	if !reflect.DeepEqual(g.Prompt, scope.Invocation.PromptRef) || g.PromptInputAcknowledged && (g.Prompt == nil || v.AcceptedAt == "") {
 		return domain.ErrInvalidTarget
 	}
-	if g.Format != "directory_zip" || v.Sandbox != "workspace-write" || !filepath.IsAbs(v.CWD) || g.SkillSHA != expected.SkillSHA || g.SkillVersion != expected.SkillVersion || g.AdmittedSkillPath != expected.SkillPath || g.NativeSkillPath != filepath.Join(v.CWD, ".agents", "skills", "use-haeryong", "SKILL.md") || g.OutputDirectory != filepath.Join(v.CWD, "result") || !g.SkillDiscovered {
+	skillRel := filepath.Join(".agents", "skills", "use-haeryong", "SKILL.md")
+	if t.providers != nil {
+		if decl, ok := t.providers.Lookup(v.Provider); ok && decl.SkillRelativePath != "" {
+			skillRel = filepath.FromSlash(decl.SkillRelativePath)
+		}
+	}
+	if g.Format != "directory_zip" || v.Sandbox != "workspace-write" || !filepath.IsAbs(v.CWD) || g.SkillSHA != expected.SkillSHA || g.SkillVersion != expected.SkillVersion || g.AdmittedSkillPath != expected.SkillPath || g.NativeSkillPath != filepath.Join(v.CWD, skillRel) || g.OutputDirectory != filepath.Join(v.CWD, "result") || !g.SkillDiscovered {
 		return domain.ErrInvalidTarget
 	}
 	if g.SkillInputAcknowledged && v.AcceptedAt == "" || g.PublicFinalSHA != "" && (len(g.PublicFinalSHA) != 64 || !g.SkillInputAcknowledged) || g.CapturedAt != "" && (g.PublicFinalSHA == "" || !v.LocalClosed || v.CleanupState != "drained") || g.PublicFinalSize < 0 {

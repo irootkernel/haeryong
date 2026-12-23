@@ -434,7 +434,8 @@ def test_maintenance_controlled_budget_restriction_and_retention_cli_guard_round
         # 2b. H1: Scan auth_required pause -> retry resume AND quota_exhausted incomplete halt (T00903 E2/E3).
         runner.set_control(default_phase="fail_before_send_auth")
         prov_auth = _call(app, owner, "GET", "/api/v1/providers")
-        assert prov_auth["state"] == "auth_required" and prov_auth["reason"] == "login_required"
+        assert len(prov_auth["items"]) == 1
+        assert prov_auth["items"][0]["state"] == "auth_required" and prov_auth["items"][0]["reason"] == "login_required"
         auth_scan_id = _call(
             app, owner, "POST", "/api/v1/scans", expected=202,
             body={"project_id": project_a, "document_id": doc_a, "version_id": ver_a, "depth": "deep_semantic"},

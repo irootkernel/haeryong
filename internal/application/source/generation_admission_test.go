@@ -26,7 +26,10 @@ func generationService(f *vFixture) *generation.Service {
 	owned, e := skills.Owned()
 	Expect(e).NotTo(HaveOccurred())
 	path := "/mem/skills/" + owned.SHA256 + "/use-haeryong/SKILL.md"
-	return generation.New(f.store, f.auth, f.core, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
+	f.store.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
+	gen := generation.New(f.store, f.auth, f.core, domain.GenerationInvocation{SkillPath: path, SkillSHA: owned.SHA256, SkillVersion: owned.Version}, codex.SemanticRequestSHA)
+	gen.Providers = domain.NewProviderRegistry(codex.Declaration())
+	return gen
 }
 func generatedIDs(r domain.Response) (string, string) {
 	var value struct {

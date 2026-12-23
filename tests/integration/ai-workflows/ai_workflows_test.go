@@ -55,7 +55,9 @@ type aiTx struct {
 }
 
 func newAIStore() *aiStore {
-	return &aiStore{MemoryStore: storagetest.New()}
+	s := storagetest.New()
+	s.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
+	return &aiStore{MemoryStore: s}
 }
 
 func (s *aiStore) Write(ctx context.Context, fn func(app.WriteTx) error) error {

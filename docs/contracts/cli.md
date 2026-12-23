@@ -418,7 +418,9 @@ retain their ordered later implementing owners.
 ## Provider transport selection and status (TASK-006-03)
 
 haeryong providers status performs the authenticated owner GET /api/v1/providers
-and returns its normalized status/nullable allowance. It cannot log in, switch
+and returns the registered provider status list (`data.items`, each with its
+own `provider_id`, optional `transport_id`, `version`, readiness `state`, and
+nullable allowance; updated in `TASK-012-01`). It cannot log in, switch
 billing, start an inference or choose a source. Under default AI OFF
 (`ai.enabled: false`), GET /api/v1/providers fails closed with 503
 FEATURE_NOT_READY (`details.reason: "ai_disabled"`, no `Retry-After`) without

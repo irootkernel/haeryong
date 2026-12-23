@@ -31,7 +31,14 @@ func (t *writeTx) RecordProviderTransport(id string, v domain.ProviderTransport)
 	if e != nil {
 		return e
 	}
-	if v.Provider != "codex" || v.Version != "0.164.0" || len(v.BinarySHA) != 64 || v.PreparedAt == "" || v.AuthMode != "chatgpt" || v.Approval != "never" {
+	if t.providers == nil {
+		return domain.ErrInvalidTarget
+	}
+	decl, ok := t.providers.Lookup(v.Provider)
+	if !ok || decl.ValidateTransport(v) != nil {
+		return domain.ErrInvalidTarget
+	}
+	if a.Provider != "" && a.Provider != v.Provider {
 		return domain.ErrInvalidTarget
 	}
 	if e = t.validateGenerationTransport(a, v); e != nil {
@@ -126,6 +133,12 @@ func (t *writeTx) RecordProviderTransport(id string, v domain.ProviderTransport)
 		return e
 	}
 	_, e = t.tx.ExecContext(t.ctx, `INSERT INTO provider_transport(attempt_id,value) VALUES(?,?) ON CONFLICT(attempt_id) DO UPDATE SET value=excluded.value`, id, raw)
+	if e != nil {
+		return e
+	}
+	if a.Provider == "" {
+		_, e = t.tx.ExecContext(t.ctx, `UPDATE provider_attempts SET provider_id=? WHERE attempt_id=? AND provider_id=''`, v.Provider, id)
+	}
 	return e
 }
 

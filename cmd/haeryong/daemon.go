@@ -70,9 +70,11 @@ type daemonDeps struct {
 	ListenerFactory func(network, address string) (net.Listener, error)
 	// CockpitListenerFactory overrides cockpit.Listen for the cockpit socket.
 	CockpitListenerFactory func(ctx context.Context, profile string) (*cockpit.Listener, error)
-	// ProviderDriver and ProviderStatus optionally replace the host Codex driver.
-	ProviderDriver work.ProviderDriver
-	ProviderStatus func(context.Context) domain.ProviderStatus
+	// ProviderRegistry optionally supplies the full registered provider set.
+	// ProviderDriver and ProviderStatus optionally replace the default registrant.
+	ProviderRegistry *work.ProviderRegistry
+	ProviderDriver   work.ProviderDriver
+	ProviderStatus   func(context.Context) domain.ProviderStatus
 	// WrapScanWorker optionally wraps the scan.Worker passed to work.Dispatcher.
 	WrapScanWorker func(*scan.Worker) work.Processor
 	// ExtraOwnedPaths appends host-owned exclusions to ManagedFiles.
@@ -189,7 +191,14 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 			return errors.Join(historicalDiagnostic, profileErr)
 		}
 		extraOwned := append([]string{profilesRoot, filepath.Join(defaultClient, "credential.json")}, deps.ExtraOwnedPaths...)
-		sourceCore.Files = sourcefiles.ManagedFilesWith(profile.DataDir, envLookup, userHomeDir, userConfigDir, extraOwned...)
+		// Static declarations provide credential exclusions and audit validation
+		// metadata without constructing any provider driver or process while AI is off.
+		providerDeclarations := domain.NewProviderRegistry(codex.Declaration())
+		if deps.ProviderRegistry != nil {
+			providerDeclarations = deps.ProviderRegistry.Declarations()
+		}
+		store.SetProviderRegistry(providerDeclarations)
+		sourceCore.Files = sourcefiles.ManagedFilesWithProviders(profile.DataDir, providerDeclarations, envLookup, userHomeDir, userConfigDir, extraOwned...)
 		var managementOrigin string
 		var externalOrigin string
 		renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin }, &endedRenderPrincipals)
@@ -265,6 +274,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
 				if !aiEnabled {
 					queries.ProviderStatus = nil
+					queries.ProviderStatuses = nil
 					queries.GenerationAvailable = false
 					queries.QuestionsAvailable = false
 					configurationCore.ProviderTransportAvailable = false
@@ -282,10 +292,16 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					})
 				}
 
-				var activeDriver work.ProviderDriver
-				if deps.ProviderDriver != nil {
-					activeDriver = deps.ProviderDriver
-					queries.ProviderStatus = deps.ProviderStatus
+				var providerRegistry *work.ProviderRegistry
+				if deps.ProviderRegistry != nil {
+					providerRegistry = deps.ProviderRegistry
+				} else if deps.ProviderDriver != nil {
+					providerRegistry = work.NewProviderRegistry(work.ProviderEntry{
+						Declaration: codex.Declaration(),
+						Driver:      deps.ProviderDriver,
+						Identity:    codex.SemanticRequestSHA,
+						Status:      deps.ProviderStatus,
+					})
 				} else {
 					providerDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
 					providerDriver.Binary = opt.selectedBinary
@@ -293,15 +309,33 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					if err := providerDriver.RecoverSpool(); err != nil {
 						return nil, err
 					}
-					activeDriver = providerDriver
-					queries.ProviderStatus = func(ctx context.Context) domain.ProviderStatus { return providerDriver.Status(ctx, profile.DataDir) }
+					providerRegistry = work.NewProviderRegistry(codex.NewRegistryEntry(providerDriver, profile.DataDir))
 				}
-				questionCore := questions.New(store, core, sourceCore, codex.SemanticRequestSHA)
+				activeDecls := providerRegistry.Declarations()
+				store.SetProviderRegistry(activeDecls)
+				sourceCore.Files = sourcefiles.ManagedFilesWithProviders(profile.DataDir, activeDecls, envLookup, userHomeDir, userConfigDir, extraOwned...)
+				queries.ProviderStatuses = providerRegistry.StatusList
+				identityFor := func(id string) (func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error), bool) {
+					fn, ok := providerRegistry.Identity(id)
+					if !ok {
+						return nil, false
+					}
+					return fn, true
+				}
+				defaultIdentity, _ := identityFor(providerRegistry.DefaultID())
+				questionCore := questions.New(store, core, sourceCore, defaultIdentity)
+				questionCore.Providers = activeDecls
+				questionCore.IdentityByProvider = func(id string) (questions.Identity, bool) {
+					fn, ok := identityFor(id)
+					return fn, ok
+				}
 				scanCore := scan.New(store, core, store, nil)
 				scanWorker := scan.NewWorker(store, store)
 				scanWorker.Sources = sourceCore
 				scanWorker.Scheduler = scanCore
-				scanWorker.Identity = codex.SemanticRequestSHA
+				scanWorker.Identity = defaultIdentity
+				scanWorker.Providers = activeDecls
+				scanWorker.IdentityByProvider = identityFor
 				configurationCore.SyncSchedules = scanCore.SyncSchedules
 				if err := scanCore.SyncSchedules(runCtx); err != nil {
 					return nil, err
@@ -310,7 +344,12 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				if err != nil {
 					return nil, err
 				}
-				generationCore := generation.New(store, core, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: ownedSkill.SHA256, SkillVersion: ownedSkill.Version}, codex.SemanticRequestSHA)
+				generationCore := generation.New(store, core, sourceCore, domain.GenerationInvocation{SkillPath: skillPath, SkillSHA: ownedSkill.SHA256, SkillVersion: ownedSkill.Version}, defaultIdentity)
+				generationCore.Providers = activeDecls
+				generationCore.IdentityByProvider = func(id string) (generation.Identity, bool) {
+					fn, ok := identityFor(id)
+					return fn, ok
+				}
 				endpoint.AuthoringGenerate = func(ctx context.Context, token, key string, local localcontrol.AuthoringInvocation) (domain.Response, error) {
 					return authoringGeneration(ctx, authoringCore, generationCore, token, key, local)
 				}
@@ -321,11 +360,23 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				configurationCore.GenerationAvailable = true
 				configurationCore.QuestionsAvailable = true
 				dispatcher.Provider = &work.ProviderCoordinator{
-					Store:  store,
-					Bytes:  store,
-					Driver: activeDriver,
+					Store:    store,
+					Bytes:    store,
+					Registry: providerRegistry,
 					MaintenanceSource: func(ctx context.Context, id string) error {
-						return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, codex.SemanticRequestSHA)
+						idFn := defaultIdentity
+						_ = store.Write(ctx, func(tx appstorage.WriteTx) error {
+							if j, e := tx.Job(id); e == nil {
+								var sc domain.ProviderScope
+								if json.Unmarshal(j.Scope, &sc) == nil {
+									if fn, ok := identityFor(sc.ProviderID); ok {
+										idFn = fn
+									}
+								}
+							}
+							return nil
+						})
+						return sourceCore.CaptureMaintenanceAndAdmit(ctx, id, idFn)
 					},
 					Prepare: func(ctx context.Context, a domain.ProviderAttempt) error {
 						if e := imports.PrepareGeneration(ctx, a); e != nil {

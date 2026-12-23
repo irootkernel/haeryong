@@ -7,9 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/application/generation"
 	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
@@ -61,7 +63,17 @@ var _ = It("T011SK01 an actually admitted 1.0.0 job keeps exact native guidance 
 			Expect(sc.Invocation.Generation.SkillVersion).To(Equal("1.0.0"))
 			Expect(sc.Invocation.Generation.SkillSHA).To(Equal(oldSHA))
 			Expect(sc.Invocation.Generation.DocumentPurpose).To(BeEmpty())
+			binarySHA := codex.Declaration().BinarySHA
+			if binarySHA == "" {
+				binarySHA = strings.Repeat("a", 64)
+			}
 			return &domain.ProviderTransport{
+				Provider:    codex.ProviderID,
+				Version:     codex.Version,
+				BinarySHA:   binarySHA,
+				PreparedAt:  "2026-12-23T00:00:00Z",
+				AuthMode:    "chatgpt",
+				Approval:    "never",
 				LocalClosed: true,
 				Generation: &domain.GenerationTransport{
 					SkillVersion:           sc.Invocation.Generation.SkillVersion,

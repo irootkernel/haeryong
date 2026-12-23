@@ -18,19 +18,21 @@ import (
 )
 
 type Worker struct {
-	Store            app.Store
-	Bytes            search.ObjectReader
-	Sources          *source.Service
-	Scheduler        *Service
-	Identity         func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
-	Now              func() time.Time
-	StepHook         func(jobID, stage string)
-	AutoDraft        func(context.Context, string, string) error
-	schedOnce        sync.Once
-	autoSched        *Service
-	deadlineCursorMu sync.Mutex
-	deadlineCursor   string
-	handoffCursor    string
+	Store              app.Store
+	Bytes              search.ObjectReader
+	Sources            *source.Service
+	Scheduler          *Service
+	Identity           func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
+	Providers          *domain.ProviderRegistry
+	IdentityByProvider func(string) (func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error), bool)
+	Now                func() time.Time
+	StepHook           func(jobID, stage string)
+	AutoDraft          func(context.Context, string, string) error
+	schedOnce          sync.Once
+	autoSched          *Service
+	deadlineCursorMu   sync.Mutex
+	deadlineCursor     string
+	handoffCursor      string
 }
 
 func (w *Worker) schedulerService() *Service {

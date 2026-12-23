@@ -57,6 +57,7 @@ func newLiveSourceFixture(t GinkgoTInterface) *liveSourceFixture {
 	Expect(e).NotTo(HaveOccurred())
 	DeferCleanup(func() { w.Close() })
 	store := foundation.New(nil)
+	store.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
 	state, closeStore, e := store.Prepare(context.Background(), w.Profile)
 	Expect(e != nil && !state.Ready).To(BeFalse(), func() string { return fmt.Sprint(e) })
 	DeferCleanup(func() { _ = closeStore() })

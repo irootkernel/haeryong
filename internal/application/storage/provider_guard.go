@@ -501,7 +501,10 @@ func AuthorizeMaintenance(tx WriteTx, j domain.Job, scope domain.ProviderScope, 
 	if e != nil {
 		return e
 	}
-	if scope.AuthEpoch != state.AuthEpoch || scope.ProviderID != "codex" {
+	if scope.AuthEpoch != state.AuthEpoch || !domain.ValidProviderID(scope.ProviderID) {
+		return domain.ErrDenied
+	}
+	if providers := tx.Providers(); providers != nil && !providers.Has(scope.ProviderID) {
 		return domain.ErrDenied
 	}
 	if j.Kind != "maintenance" || j.ParentID == "" || scope.Invocation == nil || scope.Invocation.Maintenance == nil || scope.Invocation.Generation != nil || scope.Invocation.Question != nil || len(scope.Invocation.Maintenance.Explanations) == 0 {

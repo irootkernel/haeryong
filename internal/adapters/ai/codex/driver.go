@@ -140,7 +140,7 @@ type setup struct {
 }
 
 func inspect(ctx context.Context, t *transport, cwd string) (Status, error) {
-	status := Status{Provider: "codex", InputFormats: []string{"utf8_text"}, OutputFormat: "public_final_text", State: "provider_error", Reason: "transport_unavailable", Version: Version, Authentication: "unknown", Models: []string{}}
+	status := Status{Provider: ProviderID, TransportID: TransportID, InputFormats: []string{"utf8_text"}, OutputFormat: "public_final_text", State: "provider_error", Reason: "transport_unavailable", Version: Version, Authentication: "unknown", Models: []string{}}
 	var account struct {
 		RequiresOpenaiAuth *bool `json:"requiresOpenaiAuth"`
 		Account            *struct {
@@ -280,7 +280,7 @@ func startThread(ctx context.Context, t *transport, inv domain.ProviderInvocatio
 	return result, nil
 }
 func (d *Driver) Status(ctx context.Context, cwd string) (status Status) {
-	status = Status{Provider: "codex", InputFormats: []string{"utf8_text"}, OutputFormat: "public_final_text", State: "provider_error", Reason: "transport_unavailable", Authentication: "unknown", Models: []string{}}
+	status = Status{Provider: ProviderID, TransportID: TransportID, InputFormats: []string{"utf8_text"}, OutputFormat: "public_final_text", State: "provider_error", Reason: "transport_unavailable", Authentication: "unknown", Models: []string{}}
 	probeCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	binary, _, e := d.binary(probeCtx)

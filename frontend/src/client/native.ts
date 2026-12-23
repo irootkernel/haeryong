@@ -227,7 +227,7 @@ export interface NativePort {
   call(operation: "revokeSession", payload: RevokeSessionRequest): Promise<void>;
   call(operation: "revokeOwnSession", payload: {}): Promise<void>;
   call(operation: "serviceStatus", payload: {}): Promise<unknown>;
-  call(operation: "providerStatus", payload: {}): Promise<ProviderStatus>;
+  call(operation: "providerStatus", payload: {}): Promise<import("./types.ts").ProviderStatusList>;
   call(operation: "subscribeEvents", payload: { cursor?: string }): Promise<EventSubscription>;
   call(operation: "versionBacklinks", payload: BacklinksCall): Promise<BacklinkPage>;
   call(operation: "validateVersionIndexes", payload: IndexValidationCall): Promise<IndexValidation>;

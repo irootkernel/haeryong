@@ -15294,8 +15294,10 @@ var wi = /* @__PURE__ */ new Set([
 	"provider_error"
 ]);
 function Ti(e) {
-	if (!e || !wi.has(e.state) || e.ordinary_usage_allowed !== null && typeof e.ordinary_usage_allowed != "boolean") throw Error("지원되는 제공자 상태 정보를 확인할 수 없습니다");
-	return e;
+	if (!e || typeof e != "object" || !Array.isArray(e.items) || e.items.length === 0) throw Error("지원되는 제공자 상태 정보를 확인할 수 없습니다");
+	let t = e.items.find((e) => e && typeof e == "object" && e.provider_id === "codex") ?? e.items[0];
+	if (!t || typeof t != "object" || !wi.has(t.state) || t.ordinary_usage_allowed !== null && typeof t.ordinary_usage_allowed != "boolean") throw Error("지원되는 제공자 상태 정보를 확인할 수 없습니다");
+	return t;
 }
 function Ei(e, t) {
 	return !e.verified || e.busy || t === "bootstrap" && !e.sawDegraded || e.status === null && e.error === null && e.sawDegraded ? null : {

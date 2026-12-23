@@ -250,6 +250,7 @@ func (t *barrierTx) PublishedVersion(id string) (domain.Version, error) {
 func (t *barrierTx) ProviderAttempts(jobID string) ([]domain.ProviderAttempt, error) {
 	return append([]domain.ProviderAttempt(nil), t.s.attempts[jobID]...), nil
 }
+func (t *barrierTx) Providers() *domain.ProviderRegistry { return nil }
 func (t *barrierTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
 	for _, list := range t.s.attempts {
 		for _, a := range list {

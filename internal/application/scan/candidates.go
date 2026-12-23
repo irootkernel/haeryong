@@ -31,20 +31,60 @@ const maxShortlistCandidates = 6
 
 var ErrMaintenanceInvalid = errors.New("invalid maintenance output")
 
-func projectHasProviderID(cfgJSON []byte, projectID, wantProvider string) bool {
-	if wantProvider == "" {
-		return true
-	}
+func projectConfiguredProviderID(cfgJSON []byte, projectID string) string {
 	var parsed struct {
 		Projects map[string]struct {
 			ProviderID *string `json:"provider_id"`
 		} `json:"projects"`
 	}
 	if json.Unmarshal(cfgJSON, &parsed) != nil {
-		return false
+		return ""
 	}
 	p, ok := parsed.Projects[projectID]
-	return ok && p.ProviderID != nil && *p.ProviderID == wantProvider
+	if !ok || p.ProviderID == nil {
+		return ""
+	}
+	return *p.ProviderID
+}
+
+func (w *Worker) projectProviderID(tx app.WriteTx, cfgJSON []byte, projectID string) (string, bool) {
+	pid := projectConfiguredProviderID(cfgJSON, projectID)
+	if pid == "" || !domain.ValidProviderID(pid) {
+		return "", false
+	}
+	providers := w.Providers
+	if providers == nil && tx != nil {
+		providers = tx.Providers()
+	}
+	if providers != nil {
+		return pid, providers.Has(pid)
+	}
+	if w.IdentityByProvider != nil {
+		_, ok := w.IdentityByProvider(pid)
+		return pid, ok
+	}
+	return pid, w.Identity != nil
+}
+
+func (w *Worker) hasIdentity() bool {
+	return w.Identity != nil || w.IdentityByProvider != nil
+}
+
+func (w *Worker) identityFor(providerID string) (func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error), bool) {
+	if w.IdentityByProvider != nil {
+		return w.IdentityByProvider(providerID)
+	}
+	if w.Identity != nil {
+		return w.Identity, true
+	}
+	return nil, false
+}
+
+func projectHasProviderID(cfgJSON []byte, projectID, wantProvider string) bool {
+	if wantProvider == "" {
+		return true
+	}
+	return projectConfiguredProviderID(cfgJSON, projectID) == wantProvider
 }
 
 func crossProjectCandidateAllowed(cfg domain.Configuration, run domain.ScanRun, focalProjectID, candProjectID string) bool {
@@ -900,7 +940,8 @@ func (w *Worker) shortlistCandidates(
 		}
 		fv, seen := checkedVers[u.VersionID]
 		if !seen {
-			cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, u.VersionID, "codex")
+			itemProvider, _ := w.projectProviderID(tx, cfg.Value, item.ProjectID)
+			cv, doc, _, ok := w.checkCandidateTargetFence(tx, run, u.VersionID, itemProvider)
 			if ok && !crossProjectCandidateAllowed(cfg, run, item.ProjectID, doc.ProjectID) {
 				ok = false
 			}
@@ -2240,6 +2281,9 @@ func (w *Worker) collectUnitSourceSelectionsWithAliases(tx app.WriteTx, run doma
 		}
 	}
 
+	cfgForProvider, _ := tx.Configuration()
+	unitProvider, _ := w.projectProviderID(tx, cfgForProvider.Value, cv.ProjectID)
+
 	// If no evidence paths were declared on the unit, check if a completed capture is bound to cv.TargetSetID.
 	if len(pathsBySource) == 0 {
 		if len(cv.Targets) == 0 {
@@ -2262,7 +2306,7 @@ func (w *Worker) collectUnitSourceSelectionsWithAliases(tx app.WriteTx, run doma
 		if hasCompletedCapture && len(allBoundReads) > 0 {
 			for _, info := range allBoundReads {
 				st, hasTarget := targetBySource[info.sourceID]
-				approved, pErr := app.ManagedSourcePolicy(tx, cv.ProjectID, info.sourceID, "codex")
+				approved, pErr := app.ManagedSourcePolicy(tx, cv.ProjectID, info.sourceID, unitProvider)
 				if pErr != nil {
 					addLim("source_disclosure_restricted", "source_policy_denied", info.sourceID)
 					continue
@@ -2296,7 +2340,7 @@ func (w *Worker) collectUnitSourceSelectionsWithAliases(tx app.WriteTx, run doma
 			continue
 		}
 		st, hasTarget := targetBySource[sid]
-		approved, pErr := app.ManagedSourcePolicy(tx, cv.ProjectID, sid, "codex")
+		approved, pErr := app.ManagedSourcePolicy(tx, cv.ProjectID, sid, unitProvider)
 		if pErr != nil {
 			limKind := "source_unavailable"
 			limReason := "source_not_available"
@@ -2526,7 +2570,8 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			}
 			return completeWithDetail("skipped", "policy_disabled")
 		}
-		if !projectHasProviderID(cfg.Value, curItem.ProjectID, "codex") {
+		focalProvider, focalProviderOK := w.projectProviderID(tx, cfg.Value, curItem.ProjectID)
+		if !focalProviderOK {
 			existing, hasExisting, e := tx.MaintenanceIntentByItem(j.ID, curItem.ItemID)
 			if e != nil {
 				return e
@@ -2542,10 +2587,10 @@ func (w *Worker) stepUnitSemanticEvaluation(
 		// Pass 1 (structural readiness): record structural_ready and yield until all
 		// non-ready items in the scan finish before global nomination / Stage 2.
 		if !isStructuralReadyItem(curItem) {
-			if w.Identity == nil {
+			if !w.hasIdentity() {
 				return completeWithDetail("skipped", "provider_unavailable")
 			}
-			focalCV, focalDoc, _, ok := w.checkCandidateTargetFence(tx, curRun, curItem.VersionID, "codex")
+			focalCV, focalDoc, _, ok := w.checkCandidateTargetFence(tx, curRun, curItem.VersionID, focalProvider)
 			if !ok {
 				return completeWithDetail("skipped", "target_fenced")
 			}
@@ -2675,7 +2720,7 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			}
 		}
 
-		if w.Identity == nil {
+		if !w.hasIdentity() {
 			return completeWithDetail("skipped", "provider_unavailable")
 		}
 
@@ -2727,7 +2772,7 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			return completeWithDetail("skipped", "provider_attempt_budget_exhausted")
 		}
 
-		focalCV, focalDoc, _, ok := w.checkCandidateTargetFence(tx, curRun, curItem.VersionID, "codex")
+		focalCV, focalDoc, _, ok := w.checkCandidateTargetFence(tx, curRun, curItem.VersionID, focalProvider)
 		if !ok {
 			return completeWithDetail("skipped", "target_fenced")
 		}
@@ -2820,7 +2865,7 @@ func (w *Worker) stepUnitSemanticEvaluation(
 
 		var vettedCandidates []domain.CandidateTarget
 		for _, cand := range shortlist.Candidates {
-			candCV, candDoc, _, cOK := w.checkCandidateTargetFence(tx, curRun, cand.VersionID, "codex")
+			candCV, candDoc, _, cOK := w.checkCandidateTargetFence(tx, curRun, cand.VersionID, focalProvider)
 			if !cOK {
 				skippedCount++
 				continue
@@ -2860,7 +2905,7 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			selJSON, err := json.Marshal(source.CaptureRequest{
 				SourceMode: grp.sourceMode,
 				VersionID:  vID,
-				ProviderID: "codex",
+				ProviderID: focalProvider,
 				Selections: sels,
 			})
 			if err != nil {
@@ -2986,7 +3031,10 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			}
 			readsForSHA = append(readsForSHA, r)
 		}
-		identityFn := w.Identity
+		identityFn, ok := w.identityFor(focalProvider)
+		if !ok {
+			return completeWithDetail("skipped", "provider_unavailable")
+		}
 		reqSHA, err := identityFn(curRun.PrincipalID, targetBytes, inv, readsForSHA)
 		if err != nil {
 			return err
@@ -3030,7 +3078,7 @@ func (w *Worker) stepUnitSemanticEvaluation(
 			PrincipalID:     curRun.PrincipalID,
 			AuthEpoch:       authState.AuthEpoch,
 			CredentialScope: credScope,
-			ProviderID:      "codex",
+			ProviderID:      focalProvider,
 			TargetSetID:     singleTS,
 			ReadIDs:         preReadIDs,
 			RequestSHA:      reqSHA,
@@ -3103,8 +3151,22 @@ func (w *Worker) stepUnitSemanticEvaluation(
 	if err != nil {
 		return err
 	}
-	if followUpCaptureJobID != "" && w.Sources != nil && w.Identity != nil {
-		if capErr := w.Sources.CaptureMaintenanceAndAdmit(ctx, followUpCaptureJobID, w.Identity); capErr != nil {
+	if followUpCaptureJobID != "" && w.Sources != nil && w.hasIdentity() {
+		followUpIDFn := w.Identity
+		if w.IdentityByProvider != nil {
+			_ = w.Store.Write(ctx, func(tx app.WriteTx) error {
+				if cj, e := tx.Job(followUpCaptureJobID); e == nil {
+					var sc domain.ProviderScope
+					if json.Unmarshal(cj.Scope, &sc) == nil {
+						if fn, ok := w.identityFor(sc.ProviderID); ok {
+							followUpIDFn = fn
+						}
+					}
+				}
+				return nil
+			})
+		}
+		if capErr := w.Sources.CaptureMaintenanceAndAdmit(ctx, followUpCaptureJobID, followUpIDFn); capErr != nil {
 			var unpersistedPause bool
 			_ = w.Store.Write(ctx, func(tx app.WriteTx) error {
 				if cj, e := tx.Job(followUpCaptureJobID); e == nil && cj.State == "paused" && cj.Error == "source_capture_pending" {
@@ -4353,6 +4415,10 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 		if len(intent.Cards) == 0 || len(intent.Cards) > MaxNominationCardsPerBatch {
 			return domain.ErrDenied
 		}
+		cfgNom, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
 		for _, card := range intent.Cards {
 			it, err := tx.JobItem(parent.ID, card.ItemID)
 			if err != nil {
@@ -4364,7 +4430,11 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 			if _, _, _, fenced := w.checkItemFence(tx, parent, run, it); fenced {
 				return domain.ErrDenied
 			}
-			if _, _, _, ok := w.checkCandidateTargetFence(tx, run, card.VersionID, "codex"); !ok {
+			cardProvider, ok := w.projectProviderID(tx, cfgNom.Value, card.ProjectID)
+			if !ok {
+				return domain.ErrDenied
+			}
+			if _, _, _, ok := w.checkCandidateTargetFence(tx, run, card.VersionID, cardProvider); !ok {
 				return domain.ErrDenied
 			}
 		}
@@ -4447,7 +4517,10 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 	if _, _, _, fenced := w.checkItemFence(tx, parent, run, curItem); fenced {
 		return domain.ErrDenied
 	}
-	focalCV, focalDoc, _, ok := w.checkCandidateTargetFence(tx, run, curItem.VersionID, "codex")
+	var scope domain.ProviderScope
+	_ = json.Unmarshal(j.Scope, &scope)
+	applyProvider := scope.ProviderID
+	focalCV, focalDoc, _, ok := w.checkCandidateTargetFence(tx, run, curItem.VersionID, applyProvider)
 	if !ok {
 		return domain.ErrDenied
 	}
@@ -4470,8 +4543,6 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 		app.RecordScanPolicyAudit(tx, &run, "apply_maintenance_policy_evaluated", curItem.ProjectID)
 	}
 
-	var scope domain.ProviderScope
-	_ = json.Unmarshal(j.Scope, &scope)
 	expByUnit := map[string]domain.MaintenanceExplanation{}
 	if scope.Invocation != nil && scope.Invocation.Maintenance != nil {
 		for _, exp := range scope.Invocation.Maintenance.Explanations {
@@ -4493,7 +4564,7 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 	candidatesByVerPage := map[string][]domain.CandidateTarget{}
 	candidatesByVerRegion := map[string][]domain.CandidateTarget{}
 	for _, cand := range intent.Shortlist.Candidates {
-		if _, _, _, cOK := w.checkCandidateTargetFence(tx, run, cand.VersionID, "codex"); !cOK {
+		if _, _, _, cOK := w.checkCandidateTargetFence(tx, run, cand.VersionID, applyProvider); !cOK {
 			continue
 		}
 		uKey := candidateUnitKeyString(cand.VersionID, cand.PagePath, cand.RegionID)
@@ -4730,7 +4801,7 @@ func (w *Worker) ApplyMaintenance(tx app.WriteTx, attempt domain.ProviderAttempt
 				continue
 			}
 			// Re-verify Boundary 4 fence on candidate target right before persisting.
-			candCV, _, _, cOK := w.checkCandidateTargetFence(tx, run, cand.VersionID, "codex")
+			candCV, _, _, cOK := w.checkCandidateTargetFence(tx, run, cand.VersionID, applyProvider)
 			if !cOK {
 				filteredRelations++
 				proposalDecisions = append(proposalDecisions, domain.MaintenanceProposalDecision{

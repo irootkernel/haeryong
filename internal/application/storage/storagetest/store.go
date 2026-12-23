@@ -25,6 +25,14 @@ type MemoryStore struct {
 	Questions QuestionMemory
 	Search    SearchMemory
 	Scans     ScanMemory
+	Providers *domain.ProviderRegistry
+}
+
+// SetProviderRegistry installs registered provider declarations on the fake store.
+func (s *MemoryStore) SetProviderRegistry(r *domain.ProviderRegistry) {
+	s.BaseStore.Lock()
+	defer s.BaseStore.Unlock()
+	s.Providers = r
 }
 
 // New constructs a ready-to-use MemoryStore initialized with a default library,
@@ -130,6 +138,12 @@ func (s *MemoryStore) Write(ctx context.Context, fn func(storage.WriteTx) error)
 type memoryTx struct {
 	BaseWriteTx
 	s *MemoryStore
+}
+
+func (t *memoryTx) Providers() *domain.ProviderRegistry { return t.s.Providers }
+
+func (t *memoryTx) hasProvider(id string) bool {
+	return t.s.Providers != nil && t.s.Providers.Has(id)
 }
 
 // Store read methods (all serialized under s.mu).

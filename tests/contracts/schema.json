@@ -10329,6 +10329,117 @@
         "expected_attempt_generation"
       ]
     },
+    "provider_status": {
+      "type": "object",
+      "required": [
+        "provider_id",
+        "state",
+        "authentication_mode",
+        "ordinary_usage_allowed",
+        "read_only",
+        "lookup_supported",
+        "cancellation_supported",
+        "models",
+        "catalog_proves_access",
+        "input_formats",
+        "native_input_telemetry",
+        "output_format"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "provider_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "transport_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,63}$"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "auth_required",
+            "quota_unavailable",
+            "quota_exhausted",
+            "unsupported_version",
+            "source_unavailable",
+            "paused",
+            "provider_error"
+          ]
+        },
+        "reason": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "authentication_mode": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string"
+        },
+        "effort": {
+          "type": "string"
+        },
+        "ordinary_usage_allowed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "lookup_supported": {
+          "type": "boolean"
+        },
+        "cancellation_supported": {
+          "type": "boolean"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "catalog_proves_access": {
+          "type": "boolean"
+        },
+        "input_formats": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "native_input_telemetry": {
+          "type": "boolean"
+        },
+        "output_format": {
+          "type": "string"
+        }
+      }
+    },
+    "provider_status_list": {
+      "type": "object",
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/provider_status"
+          }
+        }
+      }
+    },
     "provider_attempt_summary": {
       "type": "object",
       "required": [

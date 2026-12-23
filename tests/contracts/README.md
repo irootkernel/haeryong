@@ -325,7 +325,7 @@ and [current renderer check scope](../../docs/testing/cockpit-renderer.md).
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
 | [`config-default.json`](config-default.json) | 1406 | `87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b` |
-| [`schema.json`](schema.json) | 288536 | `ad0b1d769f2dbaa7bf6cb4ef92101a61f438ae9aef4d634b5ab824c7f9328b91` |
+| [`schema.json`](schema.json) | 291028 | `facc4fa5cafa98e97d836180e8aa297adaf1a2e183997fa76a409f20d699407e` |
 | [`operation-manifest.json`](operation-manifest.json) | 72595 | `55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff` |
 | [`test_cockpit_contract.py`](test_cockpit_contract.py) | 29451 | `02b65f0d8ea0ce2f32eccf187521a1b6f42150e30748a6051f29ddb74ccefd0f` |
 | [`response-sensitivity.json`](response-sensitivity.json) | 34819 | `0925edb704cc6ae680b008ddf93ba22c900173c50bfd1976194215d173abe288` |

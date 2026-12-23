@@ -520,6 +520,7 @@ func validateProviderObservation(input domain.ProviderInput) error {
 type providerRestoreFact struct {
 	Transport         *domain.ProviderTransport `json:"transport,omitempty"`
 	ID                string                    `json:"attempt_id"`
+	ProviderID        string                    `json:"provider_id,omitempty"`
 	SHA               string                    `json:"request_sha256"`
 	State             string                    `json:"state"`
 	Generation        int64                     `json:"attempt_generation"`

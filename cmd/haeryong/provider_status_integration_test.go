@@ -12,6 +12,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
@@ -209,6 +210,7 @@ func providerCommandFixture() sourceCommandFixture {
 	Expect(e).NotTo(HaveOccurred())
 	q := query.New(store, auth, store)
 	q.AIEnabled = true
+	q.ProviderStatuses = work.NewProviderRegistry(work.ProviderEntry{Declaration: codex.Declaration()}).StatusList
 	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, v1.New(q, nil, nil))
 	Expect(e).NotTo(HaveOccurred())
 	w.BindHandler(base, handler)
@@ -377,11 +379,14 @@ var _ = It("C03CLI actual provider status emits nullable safe data and canonical
 	_, flags := f.w.CallerProfile(f.sel, f.session, f.token, f.base)
 	output := wCLI(f.w, 0, append([]string{"providers", "status"}, flags...)...)
 	var response struct {
-		Data domain.ProviderStatus `json:"data"`
+		Data domain.ProviderStatusList `json:"data"`
 	}
 	Expect(json.Unmarshal(output, &response)).To(Succeed())
-	actual := response.Data
+	Expect(response.Data.Items).To(HaveLen(1))
+	actual := response.Data.Items[0]
 	Expect(actual.Provider).To(Equal("codex"))
+	Expect(actual.TransportID).To(Equal("codex-app-server"))
+	Expect(actual.Version).To(BeEmpty())
 	Expect(actual.State).To(Equal("provider_error"))
 	Expect(actual.Reason).To(Equal("transport_unavailable"))
 	Expect(actual.OrdinaryUsageAllowed).To(BeNil())

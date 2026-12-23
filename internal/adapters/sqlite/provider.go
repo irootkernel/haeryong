@@ -11,7 +11,7 @@ import (
 
 func (t *writeTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
 	a := domain.ProviderAttempt{ID: id}
-	e := t.tx.QueryRowContext(t.ctx, `SELECT job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,coalesce(target_set_id,''),provider_request_id,provider_session_id,coalesce(result_hash,''),reason,may_have_dispatched FROM provider_attempts WHERE attempt_id=?`, id).Scan(&a.JobID, &a.Generation, &a.ApplyGeneration, &a.State, &a.Runtime, &a.RequestSHA, &a.TargetSetID, &a.RequestID, &a.SessionID, &a.ResultHash, &a.Reason, &a.MayHaveDispatched)
+	e := t.tx.QueryRowContext(t.ctx, `SELECT job_id,provider_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,coalesce(target_set_id,''),provider_request_id,provider_session_id,coalesce(result_hash,''),reason,may_have_dispatched FROM provider_attempts WHERE attempt_id=?`, id).Scan(&a.JobID, &a.Provider, &a.Generation, &a.ApplyGeneration, &a.State, &a.Runtime, &a.RequestSHA, &a.TargetSetID, &a.RequestID, &a.SessionID, &a.ResultHash, &a.Reason, &a.MayHaveDispatched)
 	if errors.Is(e, sql.ErrNoRows) {
 		var raw []byte
 		if e = t.tx.QueryRowContext(t.ctx, `SELECT value FROM provider_orphans WHERE attempt_id=?`, id).Scan(&raw); e != nil {
@@ -21,7 +21,7 @@ func (t *writeTx) ProviderAttempt(id string) (domain.ProviderAttempt, error) {
 		if e = json.Unmarshal(raw, &fact); e != nil {
 			return a, e
 		}
-		a = domain.ProviderAttempt{ID: id, JobID: fact.JobID, Generation: fact.Generation, State: fact.State, RequestSHA: fact.SHA, RequestID: fact.RequestID, SessionID: fact.SessionID, ResultHash: fact.ResultHash, Reason: fact.Reason, Transport: fact.Transport, MayHaveDispatched: fact.MayHaveDispatched == nil || *fact.MayHaveDispatched || fact.State == "dispatching" || fact.State == "running" || fact.State == "outcome_unknown" || hasProviderConflict(fact.Conflict)}
+		a = domain.ProviderAttempt{ID: id, JobID: fact.JobID, Provider: fact.ProviderID, Generation: fact.Generation, State: fact.State, RequestSHA: fact.SHA, RequestID: fact.RequestID, SessionID: fact.SessionID, ResultHash: fact.ResultHash, Reason: fact.Reason, Transport: fact.Transport, MayHaveDispatched: fact.MayHaveDispatched == nil || *fact.MayHaveDispatched || fact.State == "dispatching" || fact.State == "running" || fact.State == "outcome_unknown" || hasProviderConflict(fact.Conflict)}
 	}
 	if e == nil {
 		var raw []byte
@@ -176,7 +176,10 @@ func (t *writeTx) PrepareProviderAttempt(a domain.ProviderAttempt, inputs []doma
 	if e = t.guardProviderDuplicate(a); e != nil {
 		return e
 	}
-	if e = t.exec(`INSERT INTO provider_attempts(attempt_id,job_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,target_set_id) VALUES(?,?,?,?,?,?,?,?)`, a.ID, a.JobID, a.Generation, a.Generation, a.State, a.Runtime, a.RequestSHA, nullableString(a.TargetSetID)); e != nil {
+	if a.Provider == "" && scope.ProviderID != "" {
+		a.Provider = scope.ProviderID
+	}
+	if e = t.exec(`INSERT INTO provider_attempts(attempt_id,job_id,provider_id,attempt_generation,application_generation,state,runtime_generation,request_sha256,target_set_id) VALUES(?,?,?,?,?,?,?,?,?)`, a.ID, a.JobID, a.Provider, a.Generation, a.Generation, a.State, a.Runtime, a.RequestSHA, nullableString(a.TargetSetID)); e != nil {
 		return e
 	}
 	for _, v := range inputs {

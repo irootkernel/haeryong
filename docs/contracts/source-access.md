@@ -393,3 +393,19 @@ are not supplied by a page attempt. Missing/denied source acquisition creates
 no semantic contribution or successful empty target. Its fixed units retain
 not_checked and actual acquisition/unattempted reasons; applicable availability
 and the job blocked-work report stay separate from published assessment counts.
+
+## Final-provider disclosure and registry credential exclusions (TASK-012-01)
+
+Per-source `provider_ids` allow lists are checked against the **final model
+provider identifier** (`provider_id`), resolved through the registered
+`ProviderRegistry.ResolveDisclosure` mapping from either `provider_id` or a
+unique `transport_id`. Reaching the same model provider through a different
+transport preserves the meaning of existing per-source allow lists; unknown or
+ambiguous transport identifiers never gain disclosure access.
+
+`ManagedFilesWithProviders` aggregates the concrete host-owned configuration
+and credential paths declared by every registered provider via
+`ProviderDeclaration.CredentialPaths`, alongside the selected profile and
+default client credential store, without reading file contents or introducing
+filename secret heuristics. Static declarations remain registered when AI is
+disabled so exclusions stay active without constructing any provider driver.
