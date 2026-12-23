@@ -4,7 +4,7 @@
 
 **Edition prepared:** 2026-10-13
 
-This inventory covers 304 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
+This inventory covers 306 other files: all Markdown documents and Python documentation-check utilities. Paths are relative to docs; sizes and SHA-256 cover exact bytes. MANIFEST.md excludes itself. This is not runtime evidence.
 
 | File | Bytes | SHA-256 |
 | --- | --- | --- |
@@ -78,7 +78,7 @@ This inventory covers 304 other files: all Markdown documents and Python documen
 | `operations/deployment.md` | 41361 | `17974a36c163507657b072aa6756093d2192ef4b65e8681a282d224756d6d0ba` |
 | `operations/known-limitations.md` | 9349 | `96bf84726b460c3f4722c7ed0acba5fb1ac09f6d92c9160e845e7acb8265a90a` |
 | `operations/observability.md` | 11351 | `f94178cc9a4c6ec65280cdfa2652e692227fd61abd74b21615750889f3b900df` |
-| `operations/release-checklist.md` | 15172 | `e2e32f135cded7efedc22962b8b8c27960a450ff801622152ac303af45e81bfd` |
+| `operations/release-checklist.md` | 16408 | `09c397c181e77b50c34fd735c74f7026ecf0cffd0c5a3d4e0379455c8ac715a8` |
 | `operations/security.md` | 17563 | `4f15068e4956345835434af739215825ece518bb553248688381663a34fc1eb6` |
 | `references.md` | 12625 | `d410369697b93fcf53c70ce4c0b797671c7e783e4f10eb96309e121fb809a705` |
 | `requirements.md` | 27090 | `a4ce5f10534a60ec4f90a214ea31b0fd74a6f67962edad806e58eb10a9040c03` |
@@ -195,11 +195,11 @@ This inventory covers 304 other files: all Markdown documents and Python documen
 | `tasks/EPIC-019/TASK-019-03.md` | 13261 | `20e94dfefccd2ad97bfcf08782bb591d2b35a285be20aff5aaa596d34ef4cea7` |
 | `tasks/EPIC-019/TASK-019-04.md` | 14557 | `348ef873479e68f50d57aa2ec35e7525da32fa8c9bb57084d8ccee029aa8401f` |
 | `tasks/EPIC-019/TASK-019-05.md` | 13816 | `51ec4afeca7e3a5751731cabda537bc61663eed7c862185601e2ac0667c5560e` |
-| `tasks/EPIC-019/TASK-019-06.md` | 6452 | `9f529a63979b0f70904da4a0da05e236825ee4751139e03959b6167bbc91c3c1` |
+| `tasks/EPIC-019/TASK-019-06.md` | 8808 | `805e302b88a89c3a509672d47e483c73eda76316a986c77ace3088cf68282c5d` |
 | `tasks/README.md` | 27778 | `5cd7d03b85d52bcd7b17e1d07718708dc5590bf548463c452392316b25e5b97a` |
 | `templates/change-request.md` | 1021 | `d58815b0ffe13948bc908e60e3d2322400bd5e1cc32c8882e0989c8d56f7009e` |
 | `templates/decision-record.md` | 747 | `85220715762f1c175eb9797fc06a7bce5135ad46f05f5d6fa9bd16e37a33db9b` |
-| `templates/epic-gate.md` | 2139 | `9d7d8d8cd44cc29c4922645fed996bdc9b9794bb48a61eea706955ccec804e7b` |
+| `templates/epic-gate.md` | 4013 | `b2a34b1529430f9e88f0215a07867b2a30d0e9af72850c0759788ea26d08ab78` |
 | `templates/task-evidence.md` | 2936 | `ed7a55607ee1f203c41d7667d28c80c5be756635a955ecbdd23fd095e5d39d83` |
 | `testing/acceptance-catalog.md` | 41468 | `ca51678ac6d428ae4f82785436638fbe6e0290c2a6b78215bae2bebce57facfe` |
 | `testing/ai-workflows.md` | 43487 | `3419cf4b0ce56b1a71d7375c0b534e7e747bd3b65e083a98d87b7082dd5eabb1` |
@@ -237,6 +237,8 @@ This inventory covers 304 other files: all Markdown documents and Python documen
 | `testing/epic-016-verification-profile.md` | 9901 | `607c794980e11fdc810c1d3b2af3fad37a349c043c02361fc24ed3280b4d35f5` |
 | `testing/epic-017-single-port-tailscale-gate.md` | 47918 | `8bdaa06a98de36a6410c09998c8440946e0166f4b70422df4f9d475482087ac2` |
 | `testing/epic-018-gul-readiness-gate.md` | 19771 | `338b7d374562895a708406818486bba7b26601d36117578ed9a9196f93fe8daf` |
+| `testing/epic-019-test-optimization-gate.md` | 12743 | `903b52877a578bf7c885f0411d0f2f77ae3774c67dbef7d443c7891d921f32a1` |
+| `testing/epic-019-verification-profile.md` | 18890 | `f23f3306c78ea749f0e01648571527581dccde961d0b388e26ded403f3c6bcff` |
 | `testing/epic-harmony-verification-profile.md` | 9698 | `03e984c60e4a341bac1183f9269220f0bbc78c5a50eb4da4b1c10f94544e609a` |
 | `testing/evidence-presentation.md` | 18554 | `83d514c7fba43c1a1a48291eea12ec9558d896cd9442d78ff3ec0bf729b48aec` |
 | `testing/finding-decisions.md` | 20294 | `74f37a325be246e0aae020fb1f86c0ada2a35dd1598335233367a18491a38d4f` |

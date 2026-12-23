@@ -25,6 +25,9 @@ evidence are recorded above and in the gate.
 - [ ] Source-derived requirements, proposed decisions and any approved scope changes are reconciled.
 - [ ] Release/version identifiers, toolchain and package/API/skill/config compatibility matrix are pinned.
 - [ ] Actual epic-handler metadata has been checked where integration is intended.
+- [ ] Under [EPIC-019 verification profile (vp-8)](../testing/epic-019-verification-profile.md), both `make test` (`!deploy`) and mandatory `make test-deploy` (`deploy`) pass with exit `0`, `-race` enabled, zero skips on required tests, and zero `-race` warnings on the frozen release candidate (historical `EPIC-010` 1-A disposition above retains its original pre-`vp-8` basis).
+- [ ] The `make test-deploy` receipt verifies all five non-empty valid workload JSON reports inside `deploy-e2e-system`'s `work` directory: `f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, and `sc16.json`.
+- [ ] The `make test-deploy` receipt verifies offline `desktop/readerfacade` (`go test -race -count=1 ./readerfacade/...`) and `-race` `internal/adapters/http/auth/browser/check_cockpit_renderer.py` (`passed=true`) inside `deploy-e2e-ui` (until `EPIC-015` retires the frozen Companion and interim trusted web UI; the permanent single-port opaque-sandbox renderer remains verified).
 
 ## Product and UI
 
@@ -91,4 +94,4 @@ Use the [owner walkthrough worksheet](../testing/release-owner-walkthrough.md) t
 
 ## Release record
 
-Record release commit, artifact hashes, actual selected devices, provider integration mode, effective-default configuration, focused host/session evidence, full acceptance outcomes, restoration evidence, known issues and final approving actor. Store only sanitized artifacts. Public distribution, signing identities and commercial/provider eligibility remain explicit decisions; this bundle does not authorize or perform publication.
+Record release commit, artifact hashes, `vp-8` `make test` and mandatory `make test-deploy` pass receipts (including `f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, `sc16.json`, `desktop/readerfacade -race` (until `EPIC-015` retires Companion), and `-race` `check_cockpit_renderer.py`), actual selected devices, provider integration mode, effective-default configuration, focused host/session evidence, full acceptance outcomes, restoration evidence, known issues and final approving actor. Store only sanitized artifacts. Public distribution, signing identities and commercial/provider eligibility remain explicit decisions; this bundle does not authorize or perform publication.
