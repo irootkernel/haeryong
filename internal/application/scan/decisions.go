@@ -54,6 +54,10 @@ func captureDecisionBasis(tx app.WriteTx, f domain.Finding) (domain.FindingDecis
 	}
 	return domain.FindingDecisionBasis{FindingID: f.ID, Key: key, Material: material, OwnerRevision: ownerRevision, Reassessment: run.RequestedScope.FindingID != ""}, nil
 }
+func RecordProposalFinding(tx app.WriteTx, f *domain.Finding, mode string, config int64, now string) error {
+	return saveDecisionFinding(tx, f, mode, config, now)
+}
+
 func saveDecisionFinding(tx app.WriteTx, f *domain.Finding, mode string, config int64, now string) error {
 	b, e := captureDecisionBasis(tx, *f)
 	if e != nil {

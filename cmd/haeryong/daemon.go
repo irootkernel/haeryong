@@ -20,6 +20,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/gitreader"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
+	httpmanager "haeryong.local/haeryong/internal/adapters/http/manager"
 	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
@@ -30,6 +31,7 @@ import (
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	generation "haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
+	appmanager "haeryong.local/haeryong/internal/application/manager"
 	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
@@ -402,9 +404,11 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				} else {
 					dispatcher.Scans = scanWorker
 				}
+				managerCore := appmanager.New(store, store, gitreader.New(), sourceCore.Files, providerDeclarations)
 				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 					httpsource.New(sourceCore),
 					httpscans.New(scanCore),
+					httpmanager.New(managerCore, core),
 					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
 					readerHTTP,
 					httpconfig.New(configurationCore),

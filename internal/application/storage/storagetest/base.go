@@ -125,6 +125,27 @@ func (*BaseWriteTx) LocalDraftIntent(string) (domain.LocalDraftIntent, error) {
 func (*BaseWriteTx) CreateLocalDraftIntent(domain.LocalDraftIntent) error {
 	panic("storagetest: unimplemented WriteTx.CreateLocalDraftIntent")
 }
+func (*BaseWriteTx) CreateManagerCredential(domain.ManagerCredential) error {
+	panic("storagetest: unimplemented WriteTx.CreateManagerCredential")
+}
+func (*BaseWriteTx) ManagerCredentialByAttempt(string) (domain.ManagerCredential, error) {
+	panic("storagetest: unimplemented WriteTx.ManagerCredentialByAttempt")
+}
+func (*BaseWriteTx) ManagerCredentialByHash(string) (domain.ManagerCredential, error) {
+	panic("storagetest: unimplemented WriteTx.ManagerCredentialByHash")
+}
+func (*BaseWriteTx) BindManagerCredentialScanJob(string, string) error {
+	panic("storagetest: unimplemented WriteTx.BindManagerCredentialScanJob")
+}
+func (*BaseWriteTx) RevokeManagerCredential(string) error {
+	panic("storagetest: unimplemented WriteTx.RevokeManagerCredential")
+}
+func (*BaseWriteTx) AppendManagerToolCall(domain.ManagerToolCall) error {
+	panic("storagetest: unimplemented WriteTx.AppendManagerToolCall")
+}
+func (*BaseWriteTx) ListManagerToolCalls(string, int64, int) ([]domain.ManagerToolCall, error) {
+	panic("storagetest: unimplemented WriteTx.ListManagerToolCalls")
+}
 func (*BaseWriteTx) PutAssessment(domain.Assessment, []domain.AssessmentUnit) error {
 	panic("storagetest: unimplemented WriteTx.PutAssessment")
 }

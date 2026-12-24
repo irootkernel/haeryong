@@ -409,3 +409,13 @@ and credential paths declared by every registered provider via
 default client credential store, without reading file contents or introducing
 filename secret heuristics. Static declarations remain registered when AI is
 disabled so exclusions stay active without constructing any provider driver.
+
+## Manager tool server source reads (TASK-012-02)
+
+The manager MCP `read_source` tool enforces `app.ManagedSourcePolicy` against
+the attempt's final model provider identifier (`provider_id`), resolved at
+credential issuance via `ProviderRegistry.ResolveDisclosure`. Disallowed
+sources return `SOURCE_DENIED` while all non-Trash wiki documents remain
+readable. `read_source` reuses the existing `source.Reader` (Git plumbing) and
+`source.FileReader` (managed regular-file reader with credential exclusions)
+with bounded line ranges and byte caps.

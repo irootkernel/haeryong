@@ -25,6 +25,7 @@ type MemoryStore struct {
 	Questions QuestionMemory
 	Search    SearchMemory
 	Scans     ScanMemory
+	Manager   ManagerMemory
 	Providers *domain.ProviderRegistry
 }
 
@@ -51,6 +52,7 @@ func New() *MemoryStore {
 		Questions: newQuestionMemory(),
 		Search:    newSearchMemory(),
 		Scans:     newScanMemory(),
+		Manager:   newManagerMemory(),
 	}
 	s.MemoryBytes = NewMemoryBytes(s)
 	// Seed the default Unfiled project to match production initialization.
@@ -78,6 +80,7 @@ type storeSnapshot struct {
 	questions QuestionMemory
 	search    SearchMemory
 	scans     ScanMemory
+	manager   ManagerMemory
 }
 
 func (s *MemoryStore) snapshot() storeSnapshot {
@@ -94,6 +97,7 @@ func (s *MemoryStore) snapshot() storeSnapshot {
 		questions: s.Questions.clone(),
 		search:    s.Search.clone(),
 		scans:     s.Scans.clone(),
+		manager:   s.Manager.clone(),
 	}
 }
 
@@ -110,6 +114,7 @@ func (s *MemoryStore) restore(snap storeSnapshot) {
 	s.Questions = snap.questions
 	s.Search = snap.search
 	s.Scans = snap.scans
+	s.Manager = snap.manager
 }
 
 // Write executes fn under the store mutex with atomic rollback if fn returns an error or panics.

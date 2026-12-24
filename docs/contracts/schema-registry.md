@@ -1863,3 +1863,14 @@ remain unchanged while updating the selected contract vectors:
 - `tests/contracts/schema.json`: `facc4fa5cafa98e97d836180e8aa297adaf1a2e183997fa76a409f20d699407e`
   (original single-file bytes; `operation-manifest.json` keeps its existing
   `203` routes and `sha256:55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff` pin).
+
+### TASK-012-02 manager tool server contract
+
+- Adds SQLite schema revision `33` (`manager_credentials` and
+  `manager_tool_calls`) and additive owner-only HTTP endpoints
+  `POST /api/v1/findings/{id}/correction-draft` and
+  `GET /api/v1/manager/attempts/{attempt_id}/tool-calls` without altering
+  existing response shapes or `tests/contracts/schema.json` /
+  `tests/contracts/operation-manifest.json`.
+- Closed 13-tool list, result bounds, and credential file schema are documented
+  in `docs/testing/manager-tools.md`.

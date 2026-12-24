@@ -501,6 +501,13 @@ func copyField(reader io.ReadSeeker, path []string, out io.Writer) (bool, error)
 	e := walk(bufio.NewReader(reader), path)
 	return found, e
 }
+// WriteCandidateManifest streams a complete candidate manifest matching the
+// importer's publication schema, preserving author-supplied metadata when r is
+// non-nil.
+func WriteCandidateManifest(out io.Writer, i domain.ImportIntent, v domain.Version, metadata io.ReadSeeker) error {
+	return writeGenerated(out, i, v, metadata)
+}
+
 func writeGenerated(out io.Writer, i domain.ImportIntent, v domain.Version, metadata io.ReadSeeker) error {
 	w := bufio.NewWriter(out)
 	write := func(text string) error { _, e := io.WriteString(w, text); return e }

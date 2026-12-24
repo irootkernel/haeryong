@@ -1725,3 +1725,18 @@ actionable diagnostics:
   `/network/allowed_origins`) and concrete non-sensitive `reason` identifying the
   invalid/conflicting/reserved port or malformed Tailscale origin, subject to Gul's
   remote projection ceiling on the cockpit remote surface.
+
+## Manager audit and correction-draft endpoints (TASK-012-02)
+
+Strictly additive, owner-only endpoints (existing response shapes unchanged):
+
+- `POST /api/v1/findings/{id}/correction-draft` — requires `Idempotency-Key`
+  (UUID) and `If-Match` (finding ETag). Validates that `base_version_id` is the
+  document's latest version and `old_text` matches exactly once, builds an
+  unpublished `ready` draft candidate through the existing `local_authoring`
+  draft engine, and returns `201 Created` with `ManagerCorrectionResult` and
+  the draft `ETag`. Never publishes automatically.
+- `GET /api/v1/manager/attempts/{attempt_id}/tool-calls` — optional `cursor`
+  (sequence integer) and `limit` (`1..200`). Returns `200 OK` with paginated
+  `manager_tool_calls` audit entries (`args_sha256` digest only; never raw
+  tokens or arguments).

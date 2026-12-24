@@ -248,3 +248,17 @@ TASK-011-02 adds a trusted local-control adapter around the existing importer/dr
 ## Admission-time authoring metadata
 
 TASK-011-01 resolves purpose and producing-time project names at existing normalized receipt admission, then carries them through the import/generation/draft pipeline into immutable versions. Transport adapters share those optional DTO properties; supplied display labels never become authority. Existing snapshot/export/recovery preserves the properties through the normal object/SQLite copy boundaries. [The data model](data-model.md#purpose-snapshots-task-011-01-schema-revision-26) and [verification record](testing/document-purpose.md) describe the delivered metadata boundary. Task02's separate local authoring runtime is described above; purpose-aware UI/skill behavior retains its ordered EPIC-011 owners.
+
+## Manager tool server and proposal intake (TASK-012-02)
+
+`internal/application/manager` exposes a zero-dependency JSON-RPC 2.0 stdio MCP
+server (`haeryong manager-mcp`) authenticated by a private `0600` non-symlink
+credential file bound to one manager attempt (`attempt_id`, resolved final
+`provider_id`, expiry, revocation). All reads enforce cross-project non-Trash
+visibility, `read_source` checks per-source `provider_ids` via
+`ResolveDisclosure`, proposals route through `scan.RecordProposalFinding`
+(reusing existing maintenance policy, owner decisions, suppression, and pinned
+topics), and accepted text corrections build unpublished draft candidates via
+the existing `local_authoring` draft engine. Every tool call is durably audited
+in `manager_tool_calls` (schema revision 33) with `args_sha256` digests only.
+See [manager tools](testing/manager-tools.md).

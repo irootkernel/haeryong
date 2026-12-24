@@ -67,7 +67,7 @@ func UpgradeStagedCopyDatabase(ctx context.Context, path, libraryID, profileID s
 	if err = db.QueryRowContext(ctx, "SELECT schema_revision,library_id,profile_id FROM libraries WHERE singleton=1").Scan(&revision, &library, &profile); err != nil {
 		return err
 	}
-	if library != libraryID || profile != profileID || (revision != 30 && revision != 31 && revision != SchemaRevision) {
+	if library != libraryID || profile != profileID || (revision != 30 && revision != 31 && revision != 32 && revision != SchemaRevision) {
 		return domain.ErrContentIntegrity
 	}
 	if revision == SchemaRevision {
@@ -127,7 +127,7 @@ func SanitizeCopyDatabase(ctx context.Context, path string) error {
 	}
 	// Owner IDs, historical actor IDs and nonsecret receipts remain ordinary data.
 	// Raw profile/control/provider secrets are never copied into this database.
-	_, e = db.ExecContext(ctx, `BEGIN;DELETE FROM device_sessions;DELETE FROM pairings;DELETE FROM scoped_credentials;COMMIT;VACUUM`)
+	_, e = db.ExecContext(ctx, `BEGIN;DELETE FROM device_sessions;DELETE FROM pairings;DELETE FROM scoped_credentials;UPDATE manager_credentials SET revoked=1,token_hash='revoked:'||credential_id;COMMIT;VACUUM`)
 	return e
 }
 func CopyObjectPage(ctx context.Context, path, after string, scope ...string) ([]domain.Object, error) {

@@ -836,11 +836,14 @@ func (t *writeTx) minimizePurgeReceipts(i *domain.PurgeIntent) (bool, error) {
 // nested result and must run before management/finding associations are scrubbed.
 func (t *writeTx) decisionReceiptPurgeOwned(r domain.Receipt, body map[string]any, document string) (bool, error) {
 	parts := strings.Split(strings.Trim(strings.SplitN(r.Original.Target, "?", 2)[0], "/"), "/")
-	findingRoute := len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "findings" && parts[4] == "decisions"
+	findingRoute := len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "findings" && (parts[4] == "decisions" || parts[4] == "correction-draft")
 	effectRoute := len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "overlays" && parts[4] == "undo"
 	topicRoute := len(parts) == 4 && parts[0] == "api" && parts[1] == "v1" && parts[2] == "topic-assignments"
 	if !findingRoute && !effectRoute && !topicRoute {
 		return false, nil
+	}
+	if draft, ok := body["draft"].(map[string]any); ok && draft["document_id"] == document {
+		return true, nil
 	}
 	versions := map[string]bool{}
 	matchesVersion := func(id string) (bool, error) {

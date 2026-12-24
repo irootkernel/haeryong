@@ -1000,3 +1000,14 @@ identity, version, binary-digest requirement, authentication mode and approval
 policy against the registered `ProviderDeclaration` rather than hardcoded
 Codex literals. `providerAttemptInventory` includes `provider_id` for backup
 and restore accounting.
+
+## Manager credentials and durable tool call audit (TASK-012-02, schema revision 33)
+
+Revision 33 adds `manager_credentials` (`credential_id`, unique `attempt_id`,
+canonical disclosure `provider_id`, unique SHA-256 `token_hash`, `created_at`,
+`expires_at`, `revoked`, optional `scan_job_id`) and `manager_tool_calls`
+(`sequence`, `call_id`, `attempt_id`, `credential_id` FK, `tool_name`,
+`args_sha256`, `outcome`, `error_code`, `called_at`). Raw bearer tokens and raw
+tool arguments are never persisted. `SanitizeCopyDatabase` and
+`ProtectRestoredDatabase` revoke every `manager_credentials` row while
+preserving durable `manager_tool_calls` history.

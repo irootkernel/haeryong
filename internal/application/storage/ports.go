@@ -35,6 +35,7 @@ type WriteTx interface {
 	Providers() *domain.ProviderRegistry
 	PutCockpitRequestAudit(domain.CockpitRequestAudit) error
 	AuthoringTx
+	ManagerTx
 	AssessmentTx
 	ScanTx
 	SourceCaptureTx

@@ -838,3 +838,21 @@ the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
   **before** credential lookup, authentication, or network I/O with exit code `2`
   and actionable usage guidance (`use auth sessions list|revoke`) rather than
   falling through to `503 FEATURE_NOT_READY`.
+
+## Manager MCP tool server (TASK-012-02)
+
+- `haeryong manager-mcp --credential-file <private-0600-path> --attempt-id <id> [--profile <name> | --data-dir <dir>]`
+  runs the zero-dependency JSON-RPC 2.0 stdio MCP server for a single manager
+  attempt. It refuses missing, symlinked, wrong-mode, malformed, expired,
+  revoked, or other-attempt credentials and never accepts raw tokens in argv.
+  Standalone `manager-mcp` holds the single-writer profile lock while running;
+  stop `manager-mcp` before running `manager credential revoke` or starting the
+  daemon against the same profile.
+- `haeryong manager credential issue --attempt-id <id> --provider-id <id> --output <abs-path> [--ttl-seconds N]`
+  writes a new `0600` regular credential file and stores only its SHA-256 hash.
+- `haeryong manager credential revoke --attempt-id <id>` revokes the attempt's credential.
+- `haeryong manager calls --attempt-id <id> [--cursor <seq>] [--limit N]` lists
+  durable tool call audit records (`args_sha256` only).
+- `haeryong manager apply-correction --finding <id> --if-match <etag>` builds an
+  accepted `new_version_proposal` text correction finding into an unpublished
+  draft candidate through the existing `local_authoring` draft engine.

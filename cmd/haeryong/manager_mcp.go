@@ -1,0 +1,218 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"haeryong.local/haeryong/internal/adapters/ai/codex"
+	"haeryong.local/haeryong/internal/adapters/foundation"
+	"haeryong.local/haeryong/internal/adapters/gitreader"
+	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
+	appmanager "haeryong.local/haeryong/internal/application/manager"
+	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/domain"
+)
+
+func openManagerService(ctx context.Context, opt options) (*foundation.Store, *appmanager.Service, func(), error) {
+	locked, err := service.OpenWriter(opt.selection)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	profile := locked.Profile
+	store := foundation.New(nil)
+	state, closer, err := store.Prepare(ctx, profile)
+	if err != nil {
+		_ = locked.Close()
+		return nil, nil, nil, err
+	}
+	if !state.Ready {
+		_ = closer()
+		_ = locked.Close()
+		return nil, nil, nil, errors.New("profile storage is not ready")
+	}
+	reg := domain.NewProviderRegistry(codex.Declaration())
+	store.SetProviderRegistry(reg)
+	env := envFrom(ctx)
+	var envLookup func(string) (string, bool)
+	var homeDir, configDir func() (string, error)
+	if env != nil {
+		envLookup = env.EnvLookup
+		homeDir = env.UserHomeDir
+		configDir = env.UserConfigDir
+	}
+	defaultClient, _ := clientDirectoryWith(opt, configDir)
+	profilesRoot, _ := service.DefaultProfilesRootWith(envLookup, homeDir)
+	extra := []string{}
+	if profilesRoot != "" {
+		extra = append(extra, profilesRoot)
+	}
+	if defaultClient != "" {
+		extra = append(extra, filepath.Join(defaultClient, "credential.json"))
+	}
+	files := sourcefiles.ManagedFilesWithProviders(profile.DataDir, reg, envLookup, homeDir, configDir, extra...)
+	svc := appmanager.New(store, store, gitreader.New(), files, reg)
+	cleanup := func() {
+		_ = closer()
+		_ = locked.Close()
+	}
+	return store, svc, cleanup, nil
+}
+
+func managerMCPCommand(ctx context.Context, opt options) error {
+	credFile := opt.flags["credential-file"]
+	attemptID := opt.flags["attempt-id"]
+	if credFile == "" {
+		return invalid("--credential-file is required")
+	}
+	if attemptID == "" {
+		return invalid("--attempt-id is required")
+	}
+	if !domain.ValidManagerAttemptID(attemptID) {
+		return invalid("invalid --attempt-id")
+	}
+	// Pre-validate credential file permissions/shape before taking the profile lock.
+	if _, err := appmanager.ReadCredentialFile(credFile); err != nil {
+		return commandError{3, err}
+	}
+	_, svc, cleanup, err := openManagerService(ctx, opt)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	if err := svc.ServeMCP(ctx, credFile, attemptID, os.Stdin, os.Stdout); err != nil {
+		if errors.Is(err, domain.ErrManagerAuth) ||
+			errors.Is(err, domain.ErrManagerExpired) ||
+			errors.Is(err, domain.ErrManagerRevoked) ||
+			errors.Is(err, domain.ErrManagerMismatch) ||
+			errors.Is(err, domain.ErrDenied) {
+			return commandError{3, err}
+		}
+		return err
+	}
+	return nil
+}
+
+func managerCommand(ctx context.Context, opt options, emit func(any) error) error {
+	sub := strings.Join(opt.command, " ")
+	switch sub {
+	case "manager credential issue":
+		attemptID := opt.flags["attempt-id"]
+		providerID := opt.flags["provider-id"]
+		outputPath := opt.flags["output"]
+		ttlRaw := opt.flags["ttl-seconds"]
+		if attemptID == "" || providerID == "" || outputPath == "" {
+			return invalid("manager credential issue requires --attempt-id, --provider-id, and --output")
+		}
+		ttlSec := int64(3600)
+		if ttlRaw != "" {
+			v, err := strconv.ParseInt(ttlRaw, 10, 64)
+			if err != nil || v < domain.ManagerMinTTLSeconds || v > domain.ManagerMaxTTLSeconds {
+				return invalid(fmt.Sprintf("--ttl-seconds must be between %d and %d", domain.ManagerMinTTLSeconds, domain.ManagerMaxTTLSeconds))
+			}
+			ttlSec = v
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		cred, err := svc.IssueCredential(ctx, attemptID, providerID, time.Duration(ttlSec)*time.Second, outputPath)
+		if err != nil {
+			if errors.Is(err, domain.ErrConflict) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		// Never emit raw token bytes; only metadata and output path.
+		return emit(map[string]any{
+			"credential_id": cred.ID,
+			"attempt_id":    cred.AttemptID,
+			"provider_id":   cred.ProviderID,
+			"expires_at":    cred.ExpiresAt,
+			"output_path":   outputPath,
+		})
+	case "manager credential revoke":
+		attemptID := opt.flags["attempt-id"]
+		if attemptID == "" {
+			return invalid("manager credential revoke requires --attempt-id")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if err := svc.RevokeCredential(ctx, attemptID); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			return err
+		}
+		return emit(map[string]any{"attempt_id": attemptID, "revoked": true})
+	case "manager calls":
+		attemptID := opt.flags["attempt-id"]
+		if attemptID == "" {
+			return invalid("manager calls requires --attempt-id")
+		}
+		var afterSeq int64
+		if raw := opt.flags["cursor"]; raw != "" {
+			v, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || v < 0 {
+				return invalid("invalid --cursor")
+			}
+			afterSeq = v
+		}
+		var limit int
+		if raw := opt.flags["limit"]; raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v < 1 || v > domain.ManagerMaxLimit {
+				return invalid("invalid --limit")
+			}
+			limit = v
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		page, err := svc.ListToolCalls(ctx, attemptID, afterSeq, limit)
+		if err != nil {
+			return err
+		}
+		return emit(page)
+	case "manager apply-correction":
+		findingID := opt.flags["finding"]
+		etag := opt.flags["if-match"]
+		if findingID == "" || etag == "" {
+			return invalid("manager apply-correction requires --finding and --if-match")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		res, err := svc.AcceptTextCorrection(ctx, "", findingID, etag)
+		if err != nil {
+			if errors.Is(err, domain.ErrPrecondition) || errors.Is(err, domain.ErrConflict) ||
+				errors.Is(err, domain.ErrTransition) || errors.Is(err, domain.ErrManagerNoMatch) ||
+				errors.Is(err, domain.ErrManagerAmbiguous) || errors.Is(err, domain.ErrManagerStaleBase) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(res)
+	default:
+		return commandError{5, errors.New("command capability is not implemented: " + sub)}
+	}
+}

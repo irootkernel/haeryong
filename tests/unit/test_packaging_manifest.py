@@ -44,7 +44,7 @@ def synthetic_artifact_metadata(skill_version="1.4.1", skill_sha256=None):
         "local_control_api": "v1",
         "product_api": "v1",
         "package": "1.0",
-        "sqlite_schema_revision": "32",
+        "sqlite_schema_revision": "33",
         "skill": skill_version,
         "skill_sha256": skill_sha256 or ("a" * 64),
         "codex_version": "0.164.0",

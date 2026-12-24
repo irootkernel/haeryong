@@ -193,7 +193,7 @@ func protectRestoredDatabaseDB(ctx context.Context, db *sql.DB, p service.Profil
 	if e = t.exec(`UPDATE libraries SET profile_id=?,runtime_generation=?,auth_epoch=?,stream_epoch=?`, lib.ProfileID, lib.RuntimeGeneration, lib.AuthEpoch, lib.StreamEpoch); e != nil {
 		return lib, e
 	}
-	for _, statement := range []string{`DELETE FROM device_sessions`, `DELETE FROM scoped_credentials`, `DELETE FROM pairings`} {
+	for _, statement := range []string{`DELETE FROM device_sessions`, `DELETE FROM scoped_credentials`, `DELETE FROM pairings`, `UPDATE manager_credentials SET revoked=1,token_hash='revoked:'||credential_id`} {
 		if e = t.exec(statement); e != nil {
 			return lib, e
 		}
