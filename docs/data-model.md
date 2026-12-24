@@ -1011,3 +1011,16 @@ canonical disclosure `provider_id`, unique SHA-256 `token_hash`, `created_at`,
 tool arguments are never persisted. `SanitizeCopyDatabase` and
 `ProtectRestoredDatabase` revoke every `manager_credentials` row while
 preserving durable `manager_tool_calls` history.
+
+## Scoped manager notes (TASK-012-03, schema revision 34)
+
+Revision 34 adds `manager_notes` (`note_id`, `scope_kind` in
+`('project','projects','library','topic')`, `scope_targets_json`, `kind`, `body`,
+`origin_attempt_id`, `created_at`, nullable `expires_at`, nullable `deleted_at`)
+with indexes `manager_notes_by_scope` and `manager_notes_active`. Notes are
+reference-only handoff context with zero joins to `search_units`,
+`search_chunks`, `authored_edges`, or Reader tables and no lifecycle purge
+coupling. Owner deletion sets `deleted_at` and clears `body=''`.
+`SanitizeCopyDatabase` and `ProtectRestoredDatabase` preserve `manager_notes`
+verbatim; `UpgradeStagedCopyDatabase` migrates revision-33 staged copies to
+revision 34.

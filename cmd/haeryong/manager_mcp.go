@@ -212,6 +212,86 @@ func managerCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return err
 		}
 		return emit(res)
+	case "manager notes list":
+		var limit int
+		if raw := opt.flags["limit"]; raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v < 1 || v > domain.ManagerMaxLimit {
+				return invalid("invalid --limit")
+			}
+			limit = v
+		}
+		filter := domain.ManagerNoteFilter{
+			ScopeKind:      opt.flags["scope-kind"],
+			ProjectID:      opt.flags["project"],
+			Topic:          opt.flags["topic"],
+			IncludeExpired: opt.flags["active-only"] != "true",
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		page, err := svc.ListNotes(ctx, filter, opt.flags["cursor"], limit)
+		if err != nil {
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(page)
+	case "manager notes show":
+		noteID := opt.flags["note-id"]
+		if noteID == "" {
+			return invalid("manager notes show requires --note-id")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		note, err := svc.GetNote(ctx, noteID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(note)
+	case "manager notes delete":
+		noteID := opt.flags["note-id"]
+		if noteID == "" {
+			return invalid("manager notes delete requires --note-id")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if err := svc.DeleteNote(ctx, noteID); err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(map[string]any{"note_id": noteID, "deleted": true})
+	case "manager personas list":
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		view, err := svc.ListPersonas(ctx)
+		if err != nil {
+			return err
+		}
+		return emit(view)
 	default:
 		return commandError{5, errors.New("command capability is not implemented: " + sub)}
 	}

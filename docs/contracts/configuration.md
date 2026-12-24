@@ -568,3 +568,27 @@ and permanently protecting historical renderer origins:
   (e.g., `/network/listener/port`, `/network/external_base_url`,
   `/network/renderer_pool`, `/network/allowed_origins`) and concrete non-sensitive
   `error.details.reason` consistently across HTTP and CLI.
+
+## Owner personas (TASK-012-03)
+
+Personas live inside the existing validated, revisioned effective configuration
+(`config_revisions`) so edits reuse `configuration.Service.Plan`/`Commit`,
+`expected_config_revision` stale-edit conflicts, strict JSON/YAML decode, and
+atomic backup/restore snapshots without adding a second configuration store.
+
+- Optional root `personas`: `{default_persona_id, items: {<persona_id>: {name, instructions, driver, model, effort}}}`.
+  `persona_id` matches `^[a-z][a-z0-9_-]{0,63}$`; `name` and `instructions` are
+  non-blank strings; `driver`, `model`, and `effort` are optional nullable
+  strings (`driver` matches `^[a-z][a-z0-9-]{0,63}$`).
+- Optional project keys `projects.<id>.persona_ids` (unique existing IDs) and
+  `projects.<id>.default_persona_id` (nullable; when set, must appear in that
+  project's `persona_ids`).
+- Deleting a persona uses `personas.items.<id>: null` in a plan and fails
+  validation if still referenced by `personas.default_persona_id` or any project
+  `persona_ids` / `default_persona_id`.
+- `config-default.json` and `internal/application/storage/defaults.json` omit
+  `personas` and remain byte-identical.
+- Resolution precedence: explicit run persona -> project default -> library
+  default -> empty/none. Session instructions compose the embedded fixed role
+  contract followed by the selected persona text; no MCP tool may mutate
+  personas or role contracts.

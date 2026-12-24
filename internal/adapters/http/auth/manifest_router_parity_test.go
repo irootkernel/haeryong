@@ -14,6 +14,7 @@ import (
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
+	httpmanager "haeryong.local/haeryong/internal/adapters/http/manager"
 	httpscans "haeryong.local/haeryong/internal/adapters/http/scans"
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
@@ -21,6 +22,7 @@ import (
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
+	appmanager "haeryong.local/haeryong/internal/application/manager"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/scan"
@@ -111,7 +113,7 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 
 	BeforeEach(func() {
 		Expect(json.Unmarshal([]byte(contracts.OperationManifest), &manifest)).To(Succeed())
-		Expect(manifest.Operations).To(HaveLen(203))
+		Expect(manifest.Operations).To(HaveLen(210))
 
 		ctx := context.Background()
 		store = storagetest.New()
@@ -187,6 +189,7 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 			other: []http.Handler{
 				httpsource.New(&source.Service{}),
 				httpscans.New(&scan.Service{}),
+				httpmanager.New(appmanager.New(store, store, nil, nil, nil), core),
 				httpv1.New(&query.Service{AIEnabled: true, ManagementOverlaysAvailable: true}, nil, nil),
 				httpconfig.New(&appconfig.Service{}),
 			},
@@ -310,9 +313,9 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 			}
 		}
 
-		Expect(apiCount).To(Equal(193))
+		Expect(apiCount).To(Equal(200))
 		Expect(localCount).To(Equal(10))
-		Expect(apiCount + localCount).To(Equal(203))
+		Expect(apiCount + localCount).To(Equal(210))
 	})
 
 	It("rejects representative unregistered paths and disallowed HTTP methods on both cockpit and authenticated product handler", func() {

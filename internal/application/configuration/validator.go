@@ -404,6 +404,9 @@ func Validate(value map[string]any) error {
 			}
 		}
 	}
+	if e := validatePersonas(value); e != nil {
+		return e
+	}
 	return shellAuthorities(value, "", nil)
 }
 
@@ -800,9 +803,152 @@ func mergeProjectEntry(current, changes map[string]any) (map[string]any, bool) {
 	return out, resetOnly
 }
 
+func mergePersonas(current, changes map[string]any) map[string]any {
+	out := map[string]any{}
+	for k, v := range current {
+		out[k] = v
+	}
+	for k, v := range changes {
+		if k == "items" {
+			if itemsChange, ok := v.(map[string]any); ok {
+				oldItems, _ := out["items"].(map[string]any)
+				mergedItems := map[string]any{}
+				for pid, pv := range oldItems {
+					mergedItems[pid] = pv
+				}
+				for pid, pv := range itemsChange {
+					if pv == nil {
+						delete(mergedItems, pid)
+					} else if pm, ok := pv.(map[string]any); ok {
+						oldPersona, _ := mergedItems[pid].(map[string]any)
+						mergedItems[pid] = Merge(oldPersona, pm)
+					} else {
+						mergedItems[pid] = pv
+					}
+				}
+				out["items"] = mergedItems
+			} else {
+				out["items"] = v
+			}
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func validatePersonas(value map[string]any) error {
+	items := map[string]any{}
+	if rawPersonas, exists := value["personas"]; exists {
+		personasMap, ok := rawPersonas.(map[string]any)
+		if !ok {
+			return invalid("/personas", "object required")
+		}
+		if rawItems, ok := personasMap["items"].(map[string]any); ok {
+			for pid, rawPersona := range rawItems {
+				pPath := "/personas/items/" + pointer(pid)
+				if !domain.ValidPersonaID(pid) {
+					return invalid(pPath, "invalid persona_id")
+				}
+				pm, ok := rawPersona.(map[string]any)
+				if !ok {
+					return invalid(pPath, "persona object required")
+				}
+				name, _ := pm["name"].(string)
+				if strings.TrimSpace(name) == "" {
+					return invalid(pPath+"/name", "persona name must not be blank")
+				}
+				instr, _ := pm["instructions"].(string)
+				if strings.TrimSpace(instr) == "" {
+					return invalid(pPath+"/instructions", "persona instructions must not be blank")
+				}
+				if rawModel, ok := pm["model"].(string); ok && strings.TrimSpace(rawModel) == "" {
+					return invalid(pPath+"/model", "persona model must not be blank")
+				}
+				if rawEffort, ok := pm["effort"].(string); ok && strings.TrimSpace(rawEffort) == "" {
+					return invalid(pPath+"/effort", "persona effort must not be blank")
+				}
+				items[pid] = pm
+			}
+		}
+		if defID, ok := personasMap["default_persona_id"].(string); ok && defID != "" {
+			if _, found := items[defID]; !found {
+				return invalid("/personas/default_persona_id", "default persona must exist in personas.items")
+			}
+		}
+	}
+	if projs, ok := value["projects"].(map[string]any); ok {
+		for projID, rawProj := range projs {
+			pm, ok := rawProj.(map[string]any)
+			if !ok {
+				continue
+			}
+			pPath := "/projects/" + pointer(projID)
+			assigned := map[string]bool{}
+			if rawIDs, exists := pm["persona_ids"]; exists {
+				list, ok := rawIDs.([]any)
+				if !ok {
+					return invalid(pPath+"/persona_ids", "array required")
+				}
+				for i, rawID := range list {
+					pid, _ := rawID.(string)
+					if _, found := items[pid]; !found {
+						return invalid(pPath+"/persona_ids/"+strconv.Itoa(i), "assigned persona must exist in personas.items")
+					}
+					if assigned[pid] {
+						return invalid(pPath+"/persona_ids/"+strconv.Itoa(i), "duplicate persona_id assignment")
+					}
+					assigned[pid] = true
+				}
+			}
+			if defID, ok := pm["default_persona_id"].(string); ok && defID != "" {
+				if _, found := items[defID]; !found {
+					return invalid(pPath+"/default_persona_id", "project default persona must exist in personas.items")
+				}
+				if !assigned[defID] {
+					return invalid(pPath+"/default_persona_id", "project default persona must be listed in project persona_ids")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ExtractPersonasConfig extracts typed library and per-project persona settings
+// from a validated effective configuration JSON document.
+func ExtractPersonasConfig(raw []byte) (domain.PersonasConfig, map[string]domain.ProjectPersonasConfig, error) {
+	var parsed struct {
+		Personas domain.PersonasConfig `json:"personas"`
+		Projects map[string]struct {
+			PersonaIDs       []string `json:"persona_ids"`
+			DefaultPersonaID *string  `json:"default_persona_id"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return domain.PersonasConfig{}, nil, err
+	}
+	if parsed.Personas.Items == nil {
+		parsed.Personas.Items = map[string]domain.Persona{}
+	}
+	projects := map[string]domain.ProjectPersonasConfig{}
+	for pid, p := range parsed.Projects {
+		if len(p.PersonaIDs) == 0 && p.DefaultPersonaID == nil {
+			continue
+		}
+		ids := make([]string, len(p.PersonaIDs))
+		copy(ids, p.PersonaIDs)
+		projects[pid] = domain.ProjectPersonasConfig{
+			PersonaIDs:       ids,
+			DefaultPersonaID: p.DefaultPersonaID,
+		}
+	}
+	return parsed.Personas, projects, nil
+}
+
 // Merge copies nested objects, replaces arrays, preserves explicit null, clears
 // inherited opposite-mode schedule fields on mode transitions, removes
-// projects.<id>.maintenance.schedule when explicitly set to null, and
+// projects.<id>.maintenance.schedule when explicitly set to null, deletes
+// personas.items.<id> when explicitly set to null, and
 // auto-reconciles network.allowed_origins (and normalizes external_base_url)
 // when network listener/remote settings change without an explicit
 // allowed_origins override.
@@ -812,7 +958,14 @@ func Merge(current, changes map[string]any) map[string]any {
 		out[k] = v
 	}
 	for k, v := range changes {
-		if k == "schedule" {
+		if k == "personas" {
+			if m, ok := v.(map[string]any); ok {
+				oldPersonas, _ := out["personas"].(map[string]any)
+				out["personas"] = mergePersonas(oldPersonas, m)
+			} else {
+				out["personas"] = v
+			}
+		} else if k == "schedule" {
 			if m, ok := v.(map[string]any); ok {
 				oldSched, _ := out["schedule"].(map[string]any)
 				out["schedule"] = mergeSchedule(oldSched, m)

@@ -501,6 +501,7 @@ func copyField(reader io.ReadSeeker, path []string, out io.Writer) (bool, error)
 	e := walk(bufio.NewReader(reader), path)
 	return found, e
 }
+
 // WriteCandidateManifest streams a complete candidate manifest matching the
 // importer's publication schema, preserving author-supplied metadata when r is
 // non-nil.

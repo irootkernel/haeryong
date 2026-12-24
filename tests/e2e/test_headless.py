@@ -377,19 +377,18 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     db_file = storage_dir / "library.sqlite"
     assert list(storage_dir.glob("pre-migration-*.sqlite")) == []
 
-    # Roll the populated database back one schema revision (rev 33 -> rev 32) so the real
+    # Roll the populated database back one schema revision (rev 34 -> rev 33) so the real
     # binary executes store.go's pre-migration VACUUM INTO snapshot and live upgrade path.
     conn = sqlite3.connect(str(db_file))
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 33
-        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 33
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 34
+        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 34
         conn.executescript(
             """
-            DROP TABLE manager_tool_calls;
-            DROP TABLE manager_credentials;
-            DELETE FROM schema_migrations WHERE revision = 33;
-            UPDATE libraries SET schema_revision = 32;
-            PRAGMA user_version = 32;
+            DROP TABLE manager_notes;
+            DELETE FROM schema_migrations WHERE revision = 34;
+            UPDATE libraries SET schema_revision = 33;
+            PRAGMA user_version = 33;
             PRAGMA wal_checkpoint(TRUNCATE);
             """
         )
@@ -405,19 +404,19 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     try:
         assert sconn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert sconn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 32)
+        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 33)
         assert sconn.execute("SELECT document_id FROM document_versions WHERE version_id = ?", (version_id,)).fetchone() == (doc_id,)
     finally:
         sconn.close()
 
     uconn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
     try:
-        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 33
-        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 33
+        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 34
+        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 34
         assert uconn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert uconn.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {row[0] for row in uconn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
-        assert {"manager_credentials", "manager_tool_calls"} <= tables
+        assert {"manager_credentials", "manager_tool_calls", "manager_notes"} <= tables
     finally:
         uconn.close()
 
@@ -437,3 +436,70 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     product.stop()
     product.start()
     assert sorted(storage_dir.glob("pre-migration-*.sqlite")) == snapshots
+
+
+def test_manager_notes_and_personas_http_and_cli_under_ai_off(product, owner):
+    """Under default ai.enabled: false, manager notes/personas HTTP routes and local CLI commands work end-to-end."""
+    http_note_id = "e2e-note-http-1"
+    http_marker = "E2E_HTTP_NOTE_BODY_8812"
+    cli_note_id = "e2e-note-cli-1"
+    cli_marker = "E2E_CLI_NOTE_BODY_4419"
+
+    product.stop()
+    db_file = product.data_dir / "storage" / "library.sqlite"
+    conn = sqlite3.connect(str(db_file))
+    try:
+        conn.executemany(
+            """
+            INSERT INTO manager_notes(
+                note_id, scope_kind, scope_targets_json, kind, body,
+                origin_attempt_id, created_at, expires_at, deleted_at
+            ) VALUES (?, 'library', '[]', 'handoff', ?, 'attempt-e2e-1', ?, NULL, NULL)
+            """,
+            [
+                (http_note_id, http_marker, "2026-12-24T12:00:00Z"),
+                (cli_note_id, cli_marker, "2026-12-24T12:01:00Z"),
+            ],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Local CLI smoke while daemon is stopped (single-writer profile lock).
+    cli_list = product.cli(["manager", "notes", "list"])
+    assert cli_marker not in json.dumps(cli_list)
+    assert http_marker not in json.dumps(cli_list)
+    ids = [item["note_id"] for item in cli_list["data"]["items"]]
+    assert {http_note_id, cli_note_id} <= set(ids)
+
+    cli_shown = product.cli(["manager", "notes", "show", "--note-id", cli_note_id])["data"]
+    assert cli_shown["body"] == cli_marker
+
+    cli_personas = product.cli(["manager", "personas", "list"])["data"]
+    assert cli_personas["config_revision"] == 1
+    assert len(cli_personas["role_contracts"]) == 3
+
+    cli_del = product.cli(["manager", "notes", "delete", "--note-id", cli_note_id])["data"]
+    assert cli_del == {"note_id": cli_note_id, "deleted": True}
+    product.cli(["manager", "notes", "show", "--note-id", cli_note_id], code=4)
+
+    # Restart daemon under default ai.enabled: false and verify HTTP routes.
+    product.start()
+    status, raw, _ = product.request("GET", "/api/v1/manager/notes", client=owner, raw=True)
+    assert status == 200
+    text = raw.decode("utf-8")
+    assert http_note_id in text
+    assert http_marker not in text
+
+    shown = product.data("GET", f"/api/v1/manager/notes/{http_note_id}", client=owner)
+    assert shown["body"] == http_marker
+
+    personas = product.data("GET", "/api/v1/manager/personas", client=owner)
+    assert personas["config_revision"] == 1
+    assert len(personas["role_contracts"]) == 3
+
+    del_status, _, _ = product.request("DELETE", f"/api/v1/manager/notes/{http_note_id}", client=owner)
+    assert del_status == 200
+
+    miss_status, _, _ = product.request("GET", f"/api/v1/manager/notes/{http_note_id}", client=owner)
+    assert miss_status == 404

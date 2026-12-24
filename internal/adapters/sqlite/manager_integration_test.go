@@ -26,7 +26,7 @@ var _ = Describe("sqlite manager rev 33 migration and durable audit", Label("int
 		health, err := store.Health(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(health.Library.SchemaRevision).To(Equal(SchemaRevision))
-		Expect(health.Library.SchemaRevision).To(Equal(33))
+		Expect(health.Library.SchemaRevision).To(Equal(34))
 
 		credID, err := service.NewID()
 		Expect(err).NotTo(HaveOccurred())

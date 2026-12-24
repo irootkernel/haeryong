@@ -416,13 +416,13 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:facc4fa5cafa98e97d836180e8aa297adaf1a2e183997fa76a409f20d699407e`.
+`sha256:716ae01b913a9287689a2b1f41bd33d65516119da24bfc17f47bd394cb19f7bc`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
 SHA-256 pin over original bytes. The current manifest digest is
-`sha256:55afde5ab36f3fce476fd06111689a3a90ee921bc9456aaf115bf0857c7bb6ff`.
+`sha256:9caa9814bae7470a2fb66a1f304a0a8095215ca9c381e7f86906e921809d13f6`.
 The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
@@ -1874,3 +1874,17 @@ remain unchanged while updating the selected contract vectors:
   `tests/contracts/operation-manifest.json`.
 - Closed 13-tool list, result bounds, and credential file schema are documented
   in `docs/testing/manager-tools.md`.
+
+### TASK-012-03 personas and scoped notes contract
+
+- Adds `$defs/persona_id`, `$defs/persona`, `$defs/personas_config`, optional
+  `config.properties.personas`, and optional `project_settings.properties.persona_ids` /
+  `default_persona_id` to both `tests/contracts/schema.json` and
+  `internal/application/configuration/schema.json`.
+- Adds SQLite schema revision `34` (`manager_notes`) and 7 owner-only,
+  `remote: false` routes to `tests/contracts/operation-manifest.json`
+  (`210` total routes: `200` `/api/v1/` + `10` `/local/v1/`).
+- `tests/contracts/schema.json`: `716ae01b913a9287689a2b1f41bd33d65516119da24bfc17f47bd394cb19f7bc`.
+- `tests/contracts/operation-manifest.json`: `9caa9814bae7470a2fb66a1f304a0a8095215ca9c381e7f86906e921809d13f6`.
+- Design decisions and verification scope are recorded in
+  `docs/testing/personas-and-notes.md`.

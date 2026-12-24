@@ -274,6 +274,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				configurationCore.SchedulerAvailable = aiEnabled
 
 				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
+				managerCore := appmanager.New(store, store, gitreader.New(), sourceCore.Files, providerDeclarations)
 				if !aiEnabled {
 					queries.ProviderStatus = nil
 					queries.ProviderStatuses = nil
@@ -288,6 +289,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					dispatcher.Scans = work.DisabledScans{Store: store}
 					return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 						httpsource.New(sourceCore),
+						httpmanager.New(managerCore, core),
 						httpimports.NewDrafts(imports, readerHTTP.DraftPreviewHandler(imports)),
 						readerHTTP,
 						httpconfig.New(configurationCore),
@@ -404,7 +406,6 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				} else {
 					dispatcher.Scans = scanWorker
 				}
-				managerCore := appmanager.New(store, store, gitreader.New(), sourceCore.Files, providerDeclarations)
 				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 					httpsource.New(sourceCore),
 					httpscans.New(scanCore),

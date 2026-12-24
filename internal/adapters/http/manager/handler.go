@@ -60,6 +60,15 @@ func (h *handler) Handles(r *http.Request) bool {
 	if len(p) == 4 && p[0] == "manager" && p[1] == "attempts" && p[2] != "" && p[3] == "tool-calls" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		return true
 	}
+	if len(p) == 2 && p[0] == "manager" && p[1] == "notes" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 3 && p[0] == "manager" && p[1] == "notes" && p[2] != "" && (r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodDelete) {
+		return true
+	}
+	if len(p) == 2 && p[0] == "manager" && p[1] == "personas" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
 	return false
 }
 
@@ -94,8 +103,8 @@ func writeJSON(w http.ResponseWriter, r *http.Request, status int, data any) {
 }
 
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
-	status := http.StatusInternalServerError
-	code := "INTERNAL_ERROR"
+	status := http.StatusServiceUnavailable
+	code := "SERVICE_RECOVERING"
 	var mh missingHeader
 	details := map[string]any{}
 	switch {
@@ -104,10 +113,14 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		details["missing"] = string(mh)
 	case errors.Is(err, session.ErrRequired):
 		status, code = http.StatusUnauthorized, "AUTH_REQUIRED"
+	case errors.Is(err, session.ErrExpired):
+		status, code = http.StatusUnauthorized, "SESSION_EXPIRED"
+	case errors.Is(err, session.ErrRevoked):
+		status, code = http.StatusUnauthorized, "SESSION_REVOKED"
 	case errors.Is(err, session.ErrInvalid):
-		status, code = http.StatusBadRequest, "INVALID_ARGUMENT"
+		status, code = http.StatusBadRequest, "INVALID_REQUEST"
 	case errors.Is(err, domain.ErrDenied):
-		status, code = http.StatusForbidden, "PERMISSION_DENIED"
+		status, code = http.StatusForbidden, "FORBIDDEN"
 	case errors.Is(err, domain.ErrNotFound):
 		status, code = http.StatusNotFound, "NOT_FOUND"
 	case errors.Is(err, domain.ErrPrecondition):
@@ -121,7 +134,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrTransition):
 		status, code = http.StatusConflict, "INVALID_TRANSITION"
 	case errors.Is(err, domain.ErrInvalidTarget):
-		status, code = http.StatusBadRequest, "INVALID_ARGUMENT"
+		status, code = http.StatusBadRequest, "INVALID_REQUEST"
 	}
 	id := requestmeta.ID(r, func() string { return "" })
 	if id != "" {
@@ -226,6 +239,57 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, r, http.StatusOK, page)
+	case len(p) == 2 && p[0] == "manager" && p[1] == "notes" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		includeExpired := true
+		if raw := r.URL.Query().Get("include_expired"); raw != "" {
+			parsed, err := strconv.ParseBool(raw)
+			if err != nil {
+				writeErr(w, r, domain.ErrInvalidTarget)
+				return
+			}
+			includeExpired = parsed
+		}
+		var limit int
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil {
+				writeErr(w, r, domain.ErrInvalidTarget)
+				return
+			}
+			limit = v
+		}
+		filter := domain.ManagerNoteFilter{
+			ScopeKind:      r.URL.Query().Get("scope_kind"),
+			ProjectID:      r.URL.Query().Get("project_id"),
+			Topic:          r.URL.Query().Get("topic"),
+			IncludeExpired: includeExpired,
+		}
+		page, err := h.core.ListNotes(r.Context(), filter, r.URL.Query().Get("cursor"), limit)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, page)
+	case len(p) == 3 && p[0] == "manager" && p[1] == "notes" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		note, err := h.core.GetNote(r.Context(), p[2])
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, note)
+	case len(p) == 3 && p[0] == "manager" && p[1] == "notes" && r.Method == http.MethodDelete:
+		if err := h.core.DeleteNote(r.Context(), p[2]); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, map[string]any{"note_id": p[2], "deleted": true})
+	case len(p) == 2 && p[0] == "manager" && p[1] == "personas" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		view, err := h.core.ListPersonas(r.Context())
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, view)
 	default:
 		writeErr(w, r, domain.ErrNotFound)
 	}

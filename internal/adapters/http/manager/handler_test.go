@@ -90,4 +90,156 @@ var _ = Describe("http manager handler", Label("unit"), func() {
 		h.ServeHTTP(w, req)
 		Expect(w.Code).To(Equal(http.StatusPreconditionRequired))
 	})
+
+	It("serves owner-only note list (no body), single read, delete, and persona list endpoints", func() {
+		ctx := context.Background()
+		store := storagetest.New()
+		authSvc := appauth.New(store)
+		now := time.Now().UTC()
+
+		ownerToken, _ := store.AddOwnerSession("owner", now)
+		mgr := appmanager.New(store, store, nil, nil, nil)
+		mgr.Now = func() time.Time { return now }
+
+		note, err := mgr.CreateNote(ctx, domain.ManagerNote{
+			ID: "http-note-1", ScopeKind: domain.NoteScopeLibrary, ScopeTargets: []string{},
+			Kind: "handoff", Body: "HTTP_NOTE_SECRET_BODY", OriginAttemptID: "attempt-h1",
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		h := httpmanager.New(mgr, authSvc)
+
+		// Unauthenticated -> 401
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes", nil)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusUnauthorized))
+
+		// List returns summary without body
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes", nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).NotTo(ContainSubstring("HTTP_NOTE_SECRET_BODY"))
+		var listResp struct {
+			Data domain.ManagerNoteSummaryPage `json:"data"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &listResp)).To(Succeed())
+		Expect(listResp.Data.Items).To(HaveLen(1))
+		Expect(listResp.Data.Items[0].ID).To(Equal(note.ID))
+
+		// HEAD list -> 200 empty body
+		req = httptest.NewRequest(http.MethodHead, "/api/v1/manager/notes", nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.Len()).To(Equal(0))
+
+		// Single GET returns full note with body
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes/"+note.ID, nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusOK))
+		Expect(w.Body.String()).To(ContainSubstring("HTTP_NOTE_SECRET_BODY"))
+
+		// DELETE removes note; subsequent GET returns 404
+		req = httptest.NewRequest(http.MethodDelete, "/api/v1/manager/notes/"+note.ID, nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusOK))
+
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes/"+note.ID, nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusNotFound))
+
+		// GET /api/v1/manager/personas returns embedded role contracts and config revision
+		req = httptest.NewRequest(http.MethodGet, "/api/v1/manager/personas", nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w = httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusOK))
+		var pResp struct {
+			Data domain.PersonaListView `json:"data"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &pResp)).To(Succeed())
+		Expect(pResp.Data.ConfigRevision).To(Equal(int64(1)))
+		Expect(pResp.Data.RoleContracts).To(HaveLen(3))
+
+		// Verify canonical registered error codes (INVALID_REQUEST, FORBIDDEN, SESSION_EXPIRED, SESSION_REVOKED).
+		assertErrCode := func(r *http.Request, wantStatus int, wantCode string) {
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			Expect(rec.Code).To(Equal(wantStatus))
+			var body struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			Expect(json.Unmarshal(rec.Body.Bytes(), &body)).To(Succeed())
+			Expect(body.Error.Code).To(Equal(wantCode))
+		}
+
+		// Invalid query parameter -> 400 INVALID_REQUEST
+		badReq := httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes?include_expired=maybe", nil)
+		badReq.Header.Set("Authorization", "Bearer "+ownerToken)
+		assertErrCode(badReq, http.StatusBadRequest, "INVALID_REQUEST")
+
+		// Non-owner scoped credential -> 403 FORBIDDEN
+		wfTok, err := sec.Secret()
+		Expect(err).NotTo(HaveOccurred())
+		wfPrincipal := domain.WorkflowPrincipal{
+			ID: storagetest.NewUUID(), BindingID: storagetest.NewUUID(), Active: true,
+			Scope: domain.CredentialScope{Kind: "workflow", Actions: []string{"document.read"}},
+		}
+		Expect(store.Write(ctx, func(tx app.WriteTx) error {
+			if err := tx.PutWorkflowPrincipal(wfPrincipal); err != nil {
+				return err
+			}
+			return tx.PutScopedCredential(domain.ScopedCredential{
+				ID: storagetest.NewUUID(), PrincipalID: wfPrincipal.ID,
+				TokenHash: sec.Verifier("workflow", wfTok), AuthEpoch: store.Auth.Library.AuthEpoch,
+				Scope:       domain.CredentialScope{Kind: "workflow", Actions: []string{"document.read"}},
+				Permissions: map[string]int64{}, ConfigRevision: 1, CreatedAt: now, Revision: 1,
+			})
+		})).To(Succeed())
+		forbReq := httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes", nil)
+		forbReq.Header.Set("Authorization", "Bearer "+wfTok)
+		assertErrCode(forbReq, http.StatusForbidden, "FORBIDDEN")
+
+		// Revoked session -> 401 SESSION_REVOKED
+		revTok, revSess := store.AddOwnerSession("revoked", now)
+		revSess.Revoked = true
+		Expect(store.Write(ctx, func(tx app.WriteTx) error {
+			return tx.PutSession(revSess)
+		})).To(Succeed())
+		revReq := httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes", nil)
+		revReq.Header.Set("Authorization", "Bearer "+revTok)
+		assertErrCode(revReq, http.StatusUnauthorized, "SESSION_REVOKED")
+
+		// Expired session (idle timeout) -> 401 SESSION_EXPIRED
+		expTok, _ := store.AddOwnerSession("expired", now.Add(-2*time.Hour))
+		authSvc.Now = func() time.Time { return now }
+		Expect(store.Write(ctx, func(tx app.WriteTx) error {
+			cfg, err := tx.Configuration()
+			if err != nil {
+				return err
+			}
+			var m map[string]any
+			if err := json.Unmarshal(cfg.Value, &m); err != nil {
+				return err
+			}
+			m["security"].(map[string]any)["session_idle_seconds"] = int64(60)
+			raw, _ := json.Marshal(m)
+			return tx.SetConfiguration(domain.Configuration{Value: raw, Actor: store.Auth.OwnerID}, cfg.Revision)
+		})).To(Succeed())
+		expReq := httptest.NewRequest(http.MethodGet, "/api/v1/manager/notes", nil)
+		expReq.Header.Set("Authorization", "Bearer "+expTok)
+		assertErrCode(expReq, http.StatusUnauthorized, "SESSION_EXPIRED")
+	})
 })

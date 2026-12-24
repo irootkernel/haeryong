@@ -3,7 +3,7 @@ package storage
 import "haeryong.local/haeryong/internal/domain"
 
 // ManagerTx provides durable storage operations for attempt-scoped manager
-// tool server credentials and tool call audit records.
+// tool server credentials, tool call audit records, and reference-only scoped notes.
 type ManagerTx interface {
 	CreateManagerCredential(domain.ManagerCredential) error
 	ManagerCredentialByAttempt(attemptID string) (domain.ManagerCredential, error)
@@ -12,4 +12,8 @@ type ManagerTx interface {
 	RevokeManagerCredential(attemptID string) error
 	AppendManagerToolCall(domain.ManagerToolCall) error
 	ListManagerToolCalls(attemptID string, afterSeq int64, limit int) ([]domain.ManagerToolCall, error)
+	CreateManagerNote(domain.ManagerNote) error
+	ManagerNote(noteID string) (domain.ManagerNote, error)
+	ListManagerNotes(filter domain.ManagerNoteFilter, afterCreatedAt, afterID string, limit int) ([]domain.ManagerNote, error)
+	DeleteManagerNote(noteID, deletedAt string) error
 }

@@ -2716,6 +2716,78 @@
       "idempotency": "key-required",
       "body": "json",
       "response": "json"
+    },
+    {
+      "id": "get-manager-notes",
+      "method": "GET",
+      "path": "/api/v1/manager/notes",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-notes",
+      "method": "HEAD",
+      "path": "/api/v1/manager/notes",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-manager-notes-id",
+      "method": "GET",
+      "path": "/api/v1/manager/notes/{id}",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-notes-id",
+      "method": "HEAD",
+      "path": "/api/v1/manager/notes/{id}",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "delete-manager-notes-id",
+      "method": "DELETE",
+      "path": "/api/v1/manager/notes/{id}",
+      "class": "destructive",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "natural",
+      "body": "none",
+      "response": "json",
+      "preconditions": []
+    },
+    {
+      "id": "get-manager-personas",
+      "method": "GET",
+      "path": "/api/v1/manager/personas",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-personas",
+      "method": "HEAD",
+      "path": "/api/v1/manager/personas",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
     }
   ],
   "errors": [

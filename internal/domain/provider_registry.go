@@ -499,6 +499,32 @@ func ProviderSemanticRequestSHA(providerID, principal string, target json.RawMes
 		delete(fields, "capture_id")
 		target, _ = json.Marshal(fields)
 	}
+	if invocation.Session != nil {
+		sess := *invocation.Session
+		if !ValidSessionKind(sess.SessionKind) {
+			return "", ErrInvalidTarget
+		}
+		if sess.PersonaID != "" && !ValidPersonaID(sess.PersonaID) {
+			return "", ErrInvalidTarget
+		}
+		if len(sess.InstructionDigest) != 64 {
+			return "", ErrInvalidTarget
+		}
+		if _, err := hex.DecodeString(sess.InstructionDigest); err != nil {
+			return "", ErrInvalidTarget
+		}
+		sortedIDs, expectedDigest := ComputeNoteIDsDigest(sess.NoteIDs)
+		if sess.NoteIDsDigest != "" && sess.NoteIDsDigest != expectedDigest {
+			return "", ErrInvalidTarget
+		}
+		if len(sortedIDs) == 0 {
+			sess.NoteIDs = nil
+		} else {
+			sess.NoteIDs = sortedIDs
+		}
+		sess.NoteIDsDigest = expectedDigest
+		invocation.Session = &sess
+	}
 	stable := []semanticInput{}
 	for _, r := range reads {
 		item, e := semanticIdentity(r)

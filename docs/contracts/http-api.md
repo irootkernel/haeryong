@@ -1740,3 +1740,22 @@ Strictly additive, owner-only endpoints (existing response shapes unchanged):
   (sequence integer) and `limit` (`1..200`). Returns `200 OK` with paginated
   `manager_tool_calls` audit entries (`args_sha256` digest only; never raw
   tokens or arguments).
+
+## Manager notes and persona read endpoints (TASK-012-03)
+
+Strictly additive, owner-only, local-only (`remote: false`) endpoints registered
+in `tests/contracts/operation-manifest.json` (`210` total routes: `200`
+`/api/v1/` + `10` `/local/v1/`):
+
+- `GET/HEAD /api/v1/manager/notes` — paginated owner list of non-deleted note
+  summaries without bodies (`?scope_kind=&project_id=&topic=&include_expired=&limit=&cursor=`).
+  Each item carries `expired: bool` and `body_bytes`, never `body`.
+- `GET/HEAD /api/v1/manager/notes/{id}` — single non-deleted note including
+  `body` (`404 NOT_FOUND` if missing or deleted).
+- `DELETE /api/v1/manager/notes/{id}` — owner soft-delete clearing `body=''`
+  and emitting `manager_note.deleted` with nil body (`200 OK` `{note_id, deleted: true}`).
+- `GET/HEAD /api/v1/manager/personas` — read-only view of `config_revision`,
+  `default_persona_id`, `items`, `projects`, and immutable embedded
+  `role_contracts` SHA-256 digests. Persona mutations reuse the existing
+  `POST /api/v1/configuration/plans` and `POST /api/v1/configuration/plans/{id}/commit`
+  endpoints.

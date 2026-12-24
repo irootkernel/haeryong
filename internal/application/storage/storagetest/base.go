@@ -146,6 +146,18 @@ func (*BaseWriteTx) AppendManagerToolCall(domain.ManagerToolCall) error {
 func (*BaseWriteTx) ListManagerToolCalls(string, int64, int) ([]domain.ManagerToolCall, error) {
 	panic("storagetest: unimplemented WriteTx.ListManagerToolCalls")
 }
+func (*BaseWriteTx) CreateManagerNote(domain.ManagerNote) error {
+	panic("storagetest: unimplemented WriteTx.CreateManagerNote")
+}
+func (*BaseWriteTx) ManagerNote(string) (domain.ManagerNote, error) {
+	panic("storagetest: unimplemented WriteTx.ManagerNote")
+}
+func (*BaseWriteTx) ListManagerNotes(domain.ManagerNoteFilter, string, string, int) ([]domain.ManagerNote, error) {
+	panic("storagetest: unimplemented WriteTx.ListManagerNotes")
+}
+func (*BaseWriteTx) DeleteManagerNote(string, string) error {
+	panic("storagetest: unimplemented WriteTx.DeleteManagerNote")
+}
 func (*BaseWriteTx) PutAssessment(domain.Assessment, []domain.AssessmentUnit) error {
 	panic("storagetest: unimplemented WriteTx.PutAssessment")
 }

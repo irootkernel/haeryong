@@ -856,3 +856,15 @@ the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
 - `haeryong manager apply-correction --finding <id> --if-match <etag>` builds an
   accepted `new_version_proposal` text correction finding into an unpublished
   draft candidate through the existing `local_authoring` draft engine.
+
+## Manager notes and personas (TASK-012-03)
+
+- `haeryong manager notes list [--scope-kind project|projects|library|topic] [--project <id>] [--topic <slug>] [--active-only] [--cursor <c>] [--limit N]`
+  lists non-deleted manager note summaries without bodies.
+- `haeryong manager notes show --note-id <id>` displays one non-deleted note
+  including its body.
+- `haeryong manager notes delete --note-id <id>` deletes a note (clears body
+  and excludes it from delivery).
+- `haeryong manager personas list` prints configured personas, library/project
+  defaults, `config_revision`, and embedded role-contract digests. Persona edits
+  reuse the existing revisioned `haeryong config plan` / `config apply` commands.

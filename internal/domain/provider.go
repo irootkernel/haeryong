@@ -157,6 +157,7 @@ type ProviderInvocation struct {
 	Generation  *GenerationInvocation  `json:"generation,omitempty"`
 	Question    *QuestionInvocation    `json:"question,omitempty"`
 	Maintenance *MaintenanceInvocation `json:"maintenance,omitempty"`
+	Session     *ManagerSessionBinding `json:"session,omitempty"`
 }
 
 type ProviderDisclosure struct {
