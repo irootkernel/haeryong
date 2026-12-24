@@ -189,6 +189,7 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 			return nil, e
 		}
 		provider := input.ProviderID
+		dolgCfg, dolgErr := domain.ExtractDolgoraeConfig(cfg.Value)
 		if provider == "" {
 			var configured struct {
 				Projects map[string]struct {
@@ -199,6 +200,14 @@ func (s *Service) Start(ctx context.Context, token, key string, input Request) (
 				return nil, domain.ErrInvalidTarget
 			}
 			provider = configured.Projects[input.ProjectID].Provider
+			if provider == "" && dolgErr == nil {
+				if def, ok := dolgCfg.ExplicitDefaultProvider(domain.SessionKindWorkspaceWriting); ok {
+					provider = def
+				}
+			}
+		}
+		if dolgErr == nil && domain.IsDolgoraeProvider(provider) && !dolgCfg.ProviderEnabled(provider) {
+			return nil, domain.ErrDenied
 		}
 		if !s.hasProvider(provider) {
 			return nil, domain.ErrDenied

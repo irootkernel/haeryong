@@ -404,6 +404,9 @@ func Validate(value map[string]any) error {
 			}
 		}
 	}
+	if e := validateDolgoraeAI(value); e != nil {
+		return e
+	}
 	if e := validatePersonas(value); e != nil {
 		return e
 	}

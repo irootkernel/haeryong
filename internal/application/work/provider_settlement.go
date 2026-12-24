@@ -277,6 +277,18 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 	if progressErr != nil {
 		return fail(progressErr)
 	}
+	// Run remote teardown/purge ONLY after durable result save (or terminal
+	// failed/cancelled reconciliation settlement) so a failed Put never loses
+	// remote session output (N3).
+	if out.AfterSave != nil && (saved || (reconcile && (out.State == "failed" || out.State == "cancelled"))) {
+		updatedTR, afterErr := out.AfterSave(accounting)
+		if updatedTR != nil {
+			out.Transport = updatedTR
+		}
+		if afterErr != nil {
+			callErr = errors.Join(callErr, afterErr)
+		}
+	}
 	if e := p.Store.Write(accounting, func(tx app.WriteTx) error {
 		if out.Transport != nil {
 			if e := tx.RecordProviderTransport(a.ID, *out.Transport); e != nil {

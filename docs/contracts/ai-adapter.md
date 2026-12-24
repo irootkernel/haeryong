@@ -551,3 +551,51 @@ remove the single-provider Codex assumption outside `internal/adapters/ai/codex`
 - **AI-OFF preservation**: Static `ProviderDeclaration` metadata supplies
   credential exclusions and schema validation without constructing any provider
   driver or process when `ai.enabled` is `false`.
+
+## Owned Dolgorae session adapter (TASK-012-05)
+
+`internal/adapters/ai/dolgorae` runs one Haeryong-owned Dolgorae child process
+inside the selected profile (`<profile>/dolgorae/home`,
+`<profile>/dolgorae/run/dolgorae.sock`) only while `ai.enabled` is `true` and
+`ai.dolgorae.binary_path` is configured. It registers one adapter entry per
+final model provider (`codex` -> `codex-app`, `claude` -> `claude-wire`,
+`agy` -> `agy-acp`) with `transport_id: "dolgorae"`.
+
+- **Environment scrubbing and secret redaction**: `ScrubbedEnv` removes API-key,
+  billing-override, `DOLGORAE_*`, and tool-server credential variables before
+  spawning the child process; `RedactSecrets` strips sensitive values from
+  errors, logs, and status outputs.
+- **Pre-turn gate evaluation**: `BuildSessionConstraints` sends `required: false`
+  (and `require_mcp_attach_verification: false` for caller MCP forwarding) only
+  on gate items carrying an active owner approval for that provider. Before
+  submitting turn 1, `EvaluateGates` evaluates every gate against Dolgorae's
+  reported `effective_settings` and `driver_binary`, refusing without sending
+  a turn on `usage_billed` or non-subscription `auth_mode`, unqualified
+  `driver_binary`, non-overridable observed violations, or unapproved
+  `unverified` items (treating `config_isolation` Group 1 with
+  `evidence: "unverified"` as unobservable per the 2026-12-24 owner amendment).
+  Only `read_scope` and `web_search_present` may override an observed value when
+  owner-approved.
+- **Post-session `exit_proof` and purge**: Workspace capture is permitted only
+  when both leader exit (`code` or `signal`) and `pgid_empty == "empty"` are
+  confirmed. Unknown or partial `exit_proof` refuses capture regardless of any
+  owner approvals. Post-session `POST /v2/sessions/{id}/purge` records explicit
+  confirmation or failure without silently claiming purge succeeded.
+- **Turn lifecycle and reconciliation**: Every session carries Aquarium I5
+  caller reference `aq:haeryong:attempt:<attempt_id>`. Status-only reconciliation
+  (`outputAllowed == false`) calls `GET /v2/sessions/{id}/turns` without reading
+  output bodies; `completed_after_denial` follows through to the subsequent
+  turn without reading `/result` for turn 1. Completed turns with non-empty
+  inline or chunked artifact (`GET /v2/artifacts/{artifact_id}`) output settle
+  as `result_saved`. Lost turn responses and other `outcome_unknown` outcomes
+  leave the session open for reconciliation without premature purge or
+  duplicate turns. A turn ending in `completed_after_denial` triggers exactly
+  one acknowledged follow-up turn; if that also yields no output, the attempt
+  is recorded as failed without output (`result_unavailable`). Dolgorae canonical
+  and native error codes are preserved in
+  `ProviderTransport.Dolgorae.NativeErrorCode`.
+- **Direct Codex transport disposition**: `internal/adapters/ai/codex`
+  (`codex-app-server`) is retained solely for legacy reconciliation and history
+  compatibility on pre-existing attempts and is not used for new dispatch when
+  `ai.dolgorae.binary_path` is configured. See
+  [Dolgorae adapter record](../testing/dolgorae-adapter.md).

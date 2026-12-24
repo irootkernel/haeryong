@@ -49,8 +49,17 @@ func projectConfiguredProviderID(cfgJSON []byte, projectID string) string {
 
 func (w *Worker) projectProviderID(tx app.WriteTx, cfgJSON []byte, projectID string) (string, bool) {
 	pid := projectConfiguredProviderID(cfgJSON, projectID)
+	dolgCfg, dolgErr := domain.ExtractDolgoraeConfig(cfgJSON)
+	if pid == "" && dolgErr == nil {
+		if def, ok := dolgCfg.ExplicitDefaultProvider(domain.SessionKindJudgment); ok {
+			pid = def
+		}
+	}
 	if pid == "" || !domain.ValidProviderID(pid) {
 		return "", false
+	}
+	if dolgErr == nil && domain.IsDolgoraeProvider(pid) && !dolgCfg.ProviderEnabled(pid) {
+		return pid, false
 	}
 	providers := w.Providers
 	if providers == nil && tx != nil {

@@ -611,3 +611,32 @@ atomic backup/restore snapshots without adding a second configuration store.
   and `trash_proposal` values and change flags in `impact.maintenance_policy`.
 - `config-default.json` and `internal/application/storage/defaults.json` remain
   byte-identical and omit these optional keys.
+
+## Owned Dolgorae runtime, provider selection, and gate approvals (TASK-012-05)
+
+Optional fields inside top-level `ai` (keeping `enabled` required,
+`additionalProperties: false`, and `config-default.json` / `defaults.json`
+unchanged with `ai.enabled: false`):
+
+- `ai.dolgorae.binary_path`: optional non-blank executable path pointing to a
+  pinned local `dolgorae` repository commit build (or adopted binary path).
+  Changing `binary_path` triggers `controlled_restart_required: true` and
+  `requires_confirmation: true` in configuration plans.
+- `ai.providers`: optional per-provider enablement booleans for `codex`,
+  `claude`, and `agy` (all default to enabled when omitted). A disabled
+  provider is refused at session resolution.
+- `ai.defaults`: optional default provider (`codex`, `claude`, or `agy`) per
+  session kind (`judgment`, `manager`, `workspace_writing`). A persona's
+  `driver` overrides the session-kind default.
+- `ai.gate_approvals`: optional per-provider arrays of owner-approvable gate
+  items drawn exclusively from the 7-item closed enum (`read_scope`,
+  `web_search_present`, `network_access`, `write_scope`, `tool_surface`,
+  `config_isolation`, `caller_mcp_attach`). Schema and validator reject
+  non-overridable items (`exit_proof`, `auth_mode`, `usage_billed`,
+  `driver_binary`, `qualified`).
+- **Standing Agy approval (2026-12-24)**: when `ai.gate_approvals.agy` is
+  omitted, all 7 standing-approved Agy items apply automatically without
+  requiring a new confirmation. Explicitly setting `ai.gate_approvals.agy`
+  (including `[]`) overrides that standing set. Adding or removing any gate
+  approval sets `requires_confirmation: true` and lists each item's exact
+  consequence in `impact.dolgorae.gate_approval_changes`.

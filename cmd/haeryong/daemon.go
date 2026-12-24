@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
+	"haeryong.local/haeryong/internal/adapters/ai/dolgorae"
 	"haeryong.local/haeryong/internal/adapters/cockpit"
 	"haeryong.local/haeryong/internal/adapters/configpath"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
@@ -203,6 +204,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 		sourceCore.Files = sourcefiles.ManagedFilesWithProviders(profile.DataDir, providerDeclarations, envLookup, userHomeDir, userConfigDir, extraOwned...)
 		var managementOrigin string
 		var externalOrigin string
+		var dolgoraeSupervisor *dolgorae.Supervisor
 		renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin }, &endedRenderPrincipals)
 		runCtx, cancelRun := context.WithCancel(daemonCtx)
 		sourceCore.Lifetime = runCtx
@@ -297,6 +299,11 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				}
 
 				var providerRegistry *work.ProviderRegistry
+				var legacyCodexDriver work.ProviderDriver
+				dolgoraeCfg, cfgErr := appconfig.ExtractDolgoraeConfig(configuration.Value)
+				if cfgErr != nil {
+					return nil, cfgErr
+				}
 				if deps.ProviderRegistry != nil {
 					providerRegistry = deps.ProviderRegistry
 				} else if deps.ProviderDriver != nil {
@@ -305,6 +312,43 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 						Driver:      deps.ProviderDriver,
 						Identity:    codex.SemanticRequestSHA,
 						Status:      deps.ProviderStatus,
+					})
+				} else if dolgoraeCfg.BinaryPath != "" {
+					// Retain legacy Codex driver strictly for historical attempt
+					// reconciliation; never registered for new dispatch (F10).
+					legacyDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
+					legacyDriver.Binary = opt.selectedBinary
+					_ = legacyDriver.RecoverSpool()
+					legacyCodexDriver = legacyDriver
+
+					sup := dolgorae.NewSupervisor(dolgorae.SupervisorConfig{
+						BinaryPath:     dolgoraeCfg.BinaryPath,
+						ProfileDataDir: profile.DataDir,
+					}, nil, nil, nil, nil)
+					// Status-only reconciliation of open Dolgorae sessions on start/crash (F6).
+					sup.OnReconcile = func(recCtx context.Context, open []dolgorae.SessionSnapshot) error {
+						return reconcileOpenDolgoraeSessions(recCtx, store, sup.Client(), open)
+					}
+					// Do NOT fail daemon startup on an invalid/unavailable Dolgorae binary
+					// so Reader, Notes, and Settings remain usable (F9).
+					if startErr := sup.Start(runCtx); startErr != nil {
+						fmt.Fprintf(sharedLog, "dolgorae supervisor unavailable: %s\n", startErr.Error())
+					}
+					dolgoraeSupervisor = sup
+					legacyDecl := codex.Declaration()
+					providerRegistry = dolgorae.NewRegistry(dolgorae.RegistryOptions{
+						Supervisor:          sup,
+						Client:              sup.Client(),
+						Store:               store,
+						WorkspaceRoot:       filepath.Join(profile.DataDir, "dolgorae", "workspaces"),
+						LegacyCodexFallback: &legacyDecl,
+						ConfigFunc: func() (domain.DolgoraeConfig, error) {
+							cur, e := store.Configuration(runCtx)
+							if e != nil {
+								return domain.DolgoraeConfig{}, e
+							}
+							return appconfig.ExtractDolgoraeConfig(cur.Value)
+						},
 					})
 				} else {
 					providerDriver := codex.New(store, store, filepath.Join(profile.DataDir, "storage", "provider-spool"))
@@ -368,6 +412,12 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					Store:    store,
 					Bytes:    store,
 					Registry: providerRegistry,
+					ReconcileDriver: func(a domain.ProviderAttempt) (work.ProviderDriver, bool) {
+						if legacyCodexDriver != nil && a.Transport != nil && a.Transport.Dolgorae == nil && a.Transport.Provider == codex.ProviderID {
+							return legacyCodexDriver, true
+						}
+						return nil, false
+					},
 					MaintenanceSource: func(ctx context.Context, id string) error {
 						idFn := defaultIdentity
 						_ = store.Write(ctx, func(tx appstorage.WriteTx) error {
@@ -419,12 +469,18 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 		}
 		configureCockpit(endpoint, core, configurationCore, queries, renderFacade, sharedLog)
 		runner := service.Runner{
-			Selection:       selection,
-			Port:            opt.port,
-			Storage:         store,
-			Endpoint:        endpoint,
-			Work:            func(workCtx context.Context) error { return dispatcher.Run(workCtx) },
-			CloseDependents: renderFacade.Shutdown,
+			Selection: selection,
+			Port:      opt.port,
+			Storage:   store,
+			Endpoint:  endpoint,
+			Work:      func(workCtx context.Context) error { return dispatcher.Run(workCtx) },
+			CloseDependents: func() error {
+				var stopErr error
+				if dolgoraeSupervisor != nil {
+					stopErr = dolgoraeSupervisor.Stop(context.Background())
+				}
+				return errors.Join(stopErr, renderFacade.Shutdown())
+			},
 			ListenerPort: func(ctx context.Context) (int, error) {
 				configuration, e := store.Configuration(ctx)
 				if e != nil {
@@ -496,4 +552,67 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 			return final
 		}
 	}
+}
+
+// reconcileOpenDolgoraeSessions runs status-only inspection of open Dolgorae
+// sessions on daemon startup or restart (F6). Terminal or unowned orphaned
+// sessions are closed and purged; active/running attempts are left intact for
+// normal coordinator reconciliation. Zero output bodies are read.
+func reconcileOpenDolgoraeSessions(ctx context.Context, store *foundation.Store, cli *dolgorae.Client, open []dolgorae.SessionSnapshot) error {
+	if cli == nil {
+		return nil
+	}
+	for _, snap := range open {
+		attemptID := ""
+		for _, ref := range snap.ContextRefs {
+			if id, ok := dolgorae.AttemptIDFromCallerRef(ref); ok {
+				attemptID = id
+				break
+			}
+		}
+		if attemptID == "" {
+			continue
+		}
+		var state string
+		var found bool
+		var lookupErr error
+		_ = store.Write(ctx, func(tx appstorage.WriteTx) error {
+			att, err := tx.ProviderAttempt(attemptID)
+			if err != nil {
+				lookupErr = err
+				return nil
+			}
+			found = true
+			state = att.State
+			return nil
+		})
+		// Treat ONLY domain.ErrNotFound as an unowned orphan; on transient DB
+		// errors leave the session open without closing or purging (N5).
+		if lookupErr != nil && !errors.Is(lookupErr, domain.ErrNotFound) {
+			continue
+		}
+		if found && (state == "dispatching" || state == "running" || state == "outcome_unknown") {
+			// Still awaiting coordinator reconciliation; leave session open (F4).
+			continue
+		}
+		// Status-only turn check before closing/purging unowned or settled session.
+		turns, err := cli.ListTurns(ctx, snap.SessionID)
+		if err != nil {
+			continue
+		}
+		hasRunning := false
+		for _, t := range turns.Turns {
+			if t.Status == "running" {
+				hasRunning = true
+				break
+			}
+		}
+		if hasRunning && found {
+			continue
+		}
+		closeCtx := context.WithoutCancel(ctx)
+		_, _ = cli.CloseSession(closeCtx, snap.SessionID)
+		_, _ = cli.PurgeSession(closeCtx, snap.SessionID)
+	}
+	return nil
 }

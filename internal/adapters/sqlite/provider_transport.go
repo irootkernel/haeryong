@@ -97,6 +97,14 @@ func (t *writeTx) RecordProviderTransport(id string, v domain.ProviderTransport)
 			}
 			before.Question, after.Question = v.Question, v.Question
 		}
+		if old.Dolgorae != nil || v.Dolgorae != nil {
+			merged, ok := mergeDolgoraeAudit(old.Dolgorae, v.Dolgorae)
+			if !ok {
+				return domain.ErrTransition
+			}
+			before.Dolgorae, after.Dolgorae = merged, merged
+			v.Dolgorae = merged
+		}
 		if before.FrameSHA == "" {
 			after.FrameSHA = ""
 		}
@@ -284,4 +292,99 @@ func (t *writeTx) RecordProviderLookup(id, carrier string, observation domain.Pr
 
 func reliableLookup(v domain.ProviderLookup) bool {
 	return v.BackendState == "completed" || v.BackendState == "failed" || v.BackendState == "interrupted" && v.Source == "live_event"
+}
+
+// mergeDolgoraeAudit keeps pre-turn gate evaluations, binary identities, and
+// effective settings immutable while allowing post-session lifecycle facts
+// (denial follow-up, native error code, exit proof, purge confirmation) to land.
+func mergeDolgoraeAudit(old, next *domain.DolgoraeSessionAudit) (*domain.DolgoraeSessionAudit, bool) {
+	if old == nil {
+		if next == nil {
+			return nil, true
+		}
+		cp := *next
+		return &cp, true
+	}
+	if next == nil {
+		return nil, false
+	}
+	baseOld := *old
+	baseNext := *next
+	baseOld.DenialFollowUp, baseNext.DenialFollowUp = false, false
+	baseOld.DenialNoOutput, baseNext.DenialNoOutput = false, false
+	baseOld.FollowUpTurnID, baseNext.FollowUpTurnID = "", ""
+	baseOld.NativeErrorCode, baseNext.NativeErrorCode = "", ""
+	baseOld.ExitProof, baseNext.ExitProof = nil, nil
+	baseOld.Purge, baseNext.Purge = nil, nil
+	if !canonicalJSONEqual(baseOld, baseNext) {
+		return nil, false
+	}
+	merged := *old
+	if next.DenialFollowUp {
+		merged.DenialFollowUp = true
+	}
+	if next.DenialNoOutput {
+		merged.DenialNoOutput = true
+	}
+	if merged.FollowUpTurnID == "" && next.FollowUpTurnID != "" {
+		merged.FollowUpTurnID = next.FollowUpTurnID
+	}
+	if merged.NativeErrorCode == "" && next.NativeErrorCode != "" {
+		merged.NativeErrorCode = next.NativeErrorCode
+	}
+	if next.ExitProof != nil {
+		if merged.ExitProof != nil && merged.ExitProof.WorkspaceCaptureAllowed != next.ExitProof.WorkspaceCaptureAllowed {
+			if next.ExitProof.WorkspaceCaptureAllowed {
+				return nil, false
+			}
+		}
+		ep := *next.ExitProof
+		merged.ExitProof = &ep
+	}
+	if next.Purge != nil {
+		if merged.Purge != nil && merged.Purge.Confirmed && !next.Purge.Confirmed {
+			return nil, false
+		}
+		pr := *next.Purge
+		merged.Purge = &pr
+	}
+	return &merged, true
+}
+
+// canonicalJSONEqual compares two values after JSON round-tripping and
+// normalizing nil map entries so typed nil pointers (marshaled as "value":null)
+// match untyped nil interfaces dropped by omitempty after SQLite reload.
+func canonicalJSONEqual(a, b any) bool {
+	aj, err1 := json.Marshal(a)
+	bj, err2 := json.Marshal(b)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	var av, bv any
+	if json.Unmarshal(aj, &av) != nil || json.Unmarshal(bj, &bv) != nil {
+		return false
+	}
+	return reflect.DeepEqual(normalizeJSONValue(av), normalizeJSONValue(bv))
+}
+
+func normalizeJSONValue(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if val == nil {
+				continue
+			}
+			out[k] = normalizeJSONValue(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = normalizeJSONValue(val)
+		}
+		return out
+	default:
+		return v
+	}
 }

@@ -416,7 +416,7 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:3510ecf0b711e55c595f67a9a153d9ed8deff04efcb2b7a076fb3f4de33d7bf3`.
+`sha256:7020db7a762c7e66ea843e615b089adbacbd2f4eefdf99b7a8413610e6109d6b`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
@@ -1901,7 +1901,7 @@ remain unchanged while updating the selected contract vectors:
   tables so `findings.kind` allows `lifecycle_proposal`) and adds 6 routes to
   `tests/contracts/operation-manifest.json` (`216` total routes: `206` `/api/v1/`
   + `10` `/local/v1/`).
-- `tests/contracts/schema.json`: `3510ecf0b711e55c595f67a9a153d9ed8deff04efcb2b7a076fb3f4de33d7bf3`.
+- `tests/contracts/schema.json`: `7020db7a762c7e66ea843e615b089adbacbd2f4eefdf99b7a8413610e6109d6b`.
 - `tests/contracts/operation-manifest.json`: `0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0`.
 - Design decisions and verification scope are recorded in
   `docs/testing/manager-runs-and-proposals.md`.

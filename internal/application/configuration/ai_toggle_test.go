@@ -27,12 +27,18 @@ var _ = It("TestDefaultsAIEnabledAndContractParity", Label("unit"), func() {
 	}
 	Expect(json.Unmarshal([]byte(contracts.Schema), &schema)).To(Succeed())
 	Expect(schema.Defs["config"].Properties).To(HaveKey("ai"))
-	Expect(schema.Defs["config"].Properties["ai"]).To(Equal(map[string]any{
-		"type":                 "object",
-		"properties":           map[string]any{"enabled": map[string]any{"type": "boolean"}},
-		"required":             []any{"enabled"},
-		"additionalProperties": false,
-	}))
+	aiSchema, ok := schema.Defs["config"].Properties["ai"].(map[string]any)
+	Expect(ok).To(BeTrue())
+	Expect(aiSchema["type"]).To(Equal("object"))
+	Expect(aiSchema["required"]).To(Equal([]any{"enabled"}))
+	Expect(aiSchema["additionalProperties"]).To(Equal(false))
+	aiProps, ok := aiSchema["properties"].(map[string]any)
+	Expect(ok).To(BeTrue())
+	Expect(aiProps).To(HaveKeyWithValue("enabled", map[string]any{"type": "boolean"}))
+	Expect(aiProps).To(HaveKey("dolgorae"))
+	Expect(aiProps).To(HaveKey("providers"))
+	Expect(aiProps).To(HaveKey("defaults"))
+	Expect(aiProps).To(HaveKey("gate_approvals"))
 })
 
 var _ = It("TestAIEnabledHelperAndLegacyCompatibility", Label("unit"), func() {

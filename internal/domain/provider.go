@@ -191,6 +191,7 @@ type ProviderTransport struct {
 	Generation    *GenerationTransport  `json:"generation_output,omitempty"`
 	Question      *QuestionTransport    `json:"question_input,omitempty"`
 	Capabilities  *ProviderCapabilities `json:"inherited_capabilities,omitempty"`
+	Dolgorae      *DolgoraeSessionAudit `json:"dolgorae,omitempty"`
 	BackendSource string                `json:"backend_observation_source,omitempty"`
 	DriverOutcome string                `json:"driver_outcome,omitempty"`
 	LastLookup    *ProviderLookup       `json:"last_lookup,omitempty"`

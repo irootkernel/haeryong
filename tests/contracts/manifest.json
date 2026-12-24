@@ -81,8 +81,8 @@
     },
     {
       "path": "tests/contracts/schema.json",
-      "bytes": 294777,
-      "sha256": "3510ecf0b711e55c595f67a9a153d9ed8deff04efcb2b7a076fb3f4de33d7bf3"
+      "bytes": 297738,
+      "sha256": "7020db7a762c7e66ea843e615b089adbacbd2f4eefdf99b7a8413610e6109d6b"
     },
     {
       "path": "tests/contracts/test_annotation_contracts.py",

@@ -138,7 +138,7 @@ func checkManagerJobNotCancelled(tx app.WriteTx, cred domain.ManagerCredential) 
 	return nil
 }
 
-func resolveManagerPersonaID(cfg domain.Configuration, requested string, projectIDs []string) (string, error) {
+func resolveManagerPersona(cfg domain.Configuration, requested string, projectIDs []string) (domain.ResolvedPersona, error) {
 	var parsed struct {
 		Personas domain.PersonasConfig `json:"personas"`
 		Projects map[string]struct {
@@ -147,7 +147,7 @@ func resolveManagerPersonaID(cfg domain.Configuration, requested string, project
 		} `json:"projects"`
 	}
 	if err := json.Unmarshal(cfg.Value, &parsed); err != nil {
-		return "", err
+		return domain.ResolvedPersona{}, err
 	}
 	var projCfg domain.ProjectPersonasConfig
 	if len(projectIDs) == 1 {
@@ -158,11 +158,7 @@ func resolveManagerPersonaID(cfg domain.Configuration, requested string, project
 			}
 		}
 	}
-	resolved, err := domain.ResolvePersona(parsed.Personas, projCfg, requested)
-	if err != nil {
-		return "", err
-	}
-	return resolved.PersonaID, nil
+	return domain.ResolvePersona(parsed.Personas, projCfg, requested)
 }
 
 func managerScopeHash(scopeKind string, projectIDs []string, personaID string, webSearch bool, perms map[string]int64, policy domain.ScanPolicySnapshot) string {
@@ -265,18 +261,29 @@ func (s *Service) admitManagerRunTx(tx app.WriteTx, ownerID, authEpoch string, c
 	// so partial failures never leave orphan jobs behind. Excess jobs queue cleanly
 	// as state='queued' per TASK-009-03 (max_concurrent_ai_jobs bounds dispatch concurrency).
 	type preparedTarget struct {
-		target    targetJob
-		personaID string
-		policy    domain.ScanPolicySnapshot
-		perms     map[string]int64
-		scopeHash string
-		coalesced *domain.Job
+		target     targetJob
+		personaID  string
+		providerID string
+		policy     domain.ScanPolicySnapshot
+		perms      map[string]int64
+		scopeHash  string
+		coalesced  *domain.Job
 	}
+	dolgCfg, dolgErr := domain.ExtractDolgoraeConfig(cfg.Value)
 	prepared := make([]preparedTarget, 0, len(targets))
 	for _, t := range targets {
-		personaID, err := resolveManagerPersonaID(cfg, req.PersonaID, t.projectIDs)
+		resolvedPersona, err := resolveManagerPersona(cfg, req.PersonaID, t.projectIDs)
 		if err != nil {
 			return out, err
+		}
+		personaID := resolvedPersona.PersonaID
+		providerID := ""
+		if dolgErr == nil {
+			selected, pErr := domain.ResolveProviderForSession(dolgCfg, domain.SessionKindManager, resolvedPersona.Driver)
+			if pErr != nil {
+				return out, pErr
+			}
+			providerID = selected
 		}
 		policy, err := scan.ResolveEffectivePolicy(cfg, t.projectIDs, "")
 		if err != nil {
@@ -299,12 +306,13 @@ func (s *Service) admitManagerRunTx(tx app.WriteTx, ownerID, authEpoch string, c
 			existing = &jCopy
 		}
 		prepared = append(prepared, preparedTarget{
-			target:    t,
-			personaID: personaID,
-			policy:    policy,
-			perms:     perms,
-			scopeHash: scopeHash,
-			coalesced: existing,
+			target:     t,
+			personaID:  personaID,
+			providerID: providerID,
+			policy:     policy,
+			perms:      perms,
+			scopeHash:  scopeHash,
+			coalesced:  existing,
 		})
 	}
 
@@ -339,6 +347,9 @@ func (s *Service) admitManagerRunTx(tx app.WriteTx, ownerID, authEpoch string, c
 			"persona_id":       pt.personaID,
 			"web_search":       req.WebSearch,
 			"credential_scope": domain.CredentialScope{Kind: "owner"},
+		}
+		if pt.providerID != "" {
+			scopeMap["provider_id"] = pt.providerID
 		}
 		if t.projectID != "" {
 			scopeMap["project_id"] = t.projectID

@@ -558,7 +558,8 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		}
 	}
 	aiChanged := AIEnabled(old) != AIEnabled(next)
-	restart := !reflect.DeepEqual(old["network"], next["network"]) || aiChanged
+	dolgBinChanged := dolgoraeBinaryPathChanged(old, next)
+	restart := !reflect.DeepEqual(old["network"], next["network"]) || aiChanged || dolgBinChanged
 	impact := map[string]any{
 		"controlled_restart_required": restart,
 		"security":                    "immediate",
@@ -581,10 +582,14 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 		}
 	}
 	retImpact, retConfirm := retentionImpact(old, next, lastVerifiedBackupAt)
+	dolgImpact, dolgConfirm := dolgoraeImpact(old, next)
 	impact["maintenance_schedule"] = scheduleImpact(old, next, s.AIEnabled, s.SchedulerAvailable)
 	impact["maintenance_policy"] = maintenancePolicyImpact(old, next)
 	impact["retention"] = retImpact
-	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0 || aiChanged || shellChanged
+	if dolgImpact != nil {
+		impact["dolgorae"] = dolgImpact
+	}
+	impact["requires_confirmation"] = exposure.Changed || retConfirm || dolgConfirm || len(permissions) > 0 || aiChanged || shellChanged
 	if old, next := networkPool(old), networkPool(next); old != next {
 		// A pool fully inside 9000..9999 is preferred; any other valid
 		// choice is accepted with an explicit preference note in the plan
@@ -814,7 +819,7 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 					return e
 				}
 			}
-			restart = !reflect.DeepEqual(old["network"], next["network"]) || AIEnabled(old) != AIEnabled(next)
+			restart = !reflect.DeepEqual(old["network"], next["network"]) || AIEnabled(old) != AIEnabled(next) || dolgoraeBinaryPathChanged(old, next)
 			response = domain.Response{Status: 200, Body: encoded(map[string]any{"plan_id": id, "config_revision": current.Revision + 1, "impact": json.RawMessage(plan.Impact)})}
 			if e = tx.CompleteOperation(r.Key, response); e != nil {
 				return e

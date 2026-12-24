@@ -2913,6 +2913,106 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            },
+            "dolgorae": {
+              "type": "object",
+              "properties": {
+                "binary_path": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "additionalProperties": false
+            },
+            "providers": {
+              "type": "object",
+              "properties": {
+                "codex": {
+                  "type": "boolean"
+                },
+                "claude": {
+                  "type": "boolean"
+                },
+                "agy": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            },
+            "defaults": {
+              "type": "object",
+              "properties": {
+                "judgment": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "agy"
+                  ]
+                },
+                "manager": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "agy"
+                  ]
+                },
+                "workspace_writing": {
+                  "enum": [
+                    "codex",
+                    "claude",
+                    "agy"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "gate_approvals": {
+              "type": "object",
+              "properties": {
+                "codex": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "read_scope",
+                      "web_search_present",
+                      "network_access",
+                      "write_scope",
+                      "tool_surface",
+                      "config_isolation",
+                      "caller_mcp_attach"
+                    ]
+                  }
+                },
+                "claude": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "read_scope",
+                      "web_search_present",
+                      "network_access",
+                      "write_scope",
+                      "tool_surface",
+                      "config_isolation",
+                      "caller_mcp_attach"
+                    ]
+                  }
+                },
+                "agy": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "read_scope",
+                      "web_search_present",
+                      "network_access",
+                      "write_scope",
+                      "tool_surface",
+                      "config_isolation",
+                      "caller_mcp_attach"
+                    ]
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           },
           "required": [

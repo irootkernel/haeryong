@@ -48,6 +48,10 @@ type ProviderDeclaration struct {
 	// paths for this provider so managed source collection excludes them without
 	// reading their contents.
 	CredentialPaths func(envLookup func(string) (string, bool), userHomeDir func() (string, error), userConfigDir func() (string, error)) []string `json:"-"`
+	// LegacyFallback validates pre-existing historical attempts recorded under an
+	// earlier transport (e.g., codex-app-server) when a replacement transport is
+	// active, without broadening the active transport's own auth modes (N7).
+	LegacyFallback *ProviderDeclaration `json:"-"`
 }
 
 // EffectiveTransportID returns TransportID when set, otherwise ID.
@@ -88,6 +92,9 @@ func (d ProviderDeclaration) AllowsApproval(policy string) bool {
 // to this provider's declared identity, version, binary digest requirement,
 // authentication mode, and approval policy.
 func (d ProviderDeclaration) ValidateTransport(v ProviderTransport) error {
+	if v.Dolgorae == nil && d.LegacyFallback != nil {
+		return d.LegacyFallback.ValidateTransport(v)
+	}
 	if v.Provider != d.ID {
 		return ErrInvalidTarget
 	}

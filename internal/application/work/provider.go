@@ -51,6 +51,11 @@ type ProviderOutcome struct {
 	CompletionObserved bool
 	Body               io.ReadCloser
 	Observed           []domain.ProviderInput
+	// AfterSave runs strictly after durable result persistence (saved == true)
+	// or after terminal failed/cancelled settlement during reconciliation, and
+	// before RecordProviderTransport. Used to close/purge remote sessions only
+	// once output bytes are durably saved (N3).
+	AfterSave func(context.Context) (*domain.ProviderTransport, error)
 }
 type ProviderBytes interface {
 	Put(context.Context, io.Reader, func(app.WriteTx, domain.Object) error) (domain.Object, error)
@@ -59,10 +64,11 @@ type ProviderBytes interface {
 // ProviderCoordinator uses the existing writer and job ledger. Nil transport
 // reports unavailable, never substitutes a mock or executes a configured shell.
 type ProviderCoordinator struct {
-	Store    app.Store
-	Bytes    ProviderBytes
-	Driver   ProviderDriver
-	Registry *ProviderRegistry
+	Store           app.Store
+	Bytes           ProviderBytes
+	Driver          ProviderDriver
+	Registry        *ProviderRegistry
+	ReconcileDriver func(domain.ProviderAttempt) (ProviderDriver, bool)
 	// Disabled marks AI-OFF operation: never dispatch, reconcile via driver, or
 	// claim/apply saved continuations even if Bytes or Apply is populated.
 	Disabled bool
@@ -418,6 +424,11 @@ func (p *ProviderCoordinator) process(ctx context.Context, id string, phase *pro
 	var dispatched atomic.Bool
 	providerID := attemptProviderID(j, a)
 	driver, driverOK := p.selectDriver(providerID)
+	if reconcile && p.ReconcileDriver != nil {
+		if legacy, ok := p.ReconcileDriver(a); ok {
+			driver, driverOK = legacy, true
+		}
+	}
 	if reconcile {
 		if p.Disabled || !driverOK {
 			out = ProviderOutcome{State: "outcome_unknown", Reason: "provider_unavailable"}

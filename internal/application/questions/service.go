@@ -224,8 +224,17 @@ func (s *Service) Start(ctx context.Context, token, key, version string, input R
 			return nil, domain.ErrInvalidTarget
 		}
 		provider := input.ProviderID
+		dolgCfg, dolgErr := domain.ExtractDolgoraeConfig(config.Value)
 		if provider == "" {
 			provider = defaults.Projects[explanation.ProjectID].Provider
+			if provider == "" && dolgErr == nil {
+				if def, ok := dolgCfg.ExplicitDefaultProvider(domain.SessionKindJudgment); ok {
+					provider = def
+				}
+			}
+		}
+		if dolgErr == nil && domain.IsDolgoraeProvider(provider) && !dolgCfg.ProviderEnabled(provider) {
+			return nil, domain.ErrDenied
 		}
 		if !s.hasProvider(provider) {
 			return nil, sec.ErrInvalid
