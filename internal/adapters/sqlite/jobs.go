@@ -61,7 +61,8 @@ func job(ctx context.Context, q rowReader, id string) (domain.Job, error) {
  SELECT j.job_id,j.revision,j.rowid AS child_seq FROM jobs j WHERE (j.kind='maintenance' AND (j.parent_id=? OR EXISTS(SELECT 1 FROM maintenance_intents mi WHERE mi.job_id=j.job_id AND mi.scan_job_id=?))) OR (j.kind='generation' AND EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id AND fg.scan_job_id=? AND fg.admission_kind='scan_policy'))
  ), facts AS (
  SELECT a.attempt_id,a.attempt_generation AS generation,a.state,c.revision AS child_rev,c.child_seq,c.job_id AS child_id,a.rowid AS seq FROM provider_attempts a JOIN child_jobs c ON c.job_id=a.job_id
- UNION ALL SELECT o.attempt_id,coalesce(json_extract(o.value,'$.attempt_generation'),0),o.state,coalesce(c.revision,0),coalesce(c.child_seq,0),coalesce(c.job_id,coalesce(json_extract(o.value,'$.job_id'),'')),0 FROM provider_orphans o LEFT JOIN child_jobs c ON c.job_id=json_extract(o.value,'$.job_id') WHERE json_extract(o.value,'$.job_id') IN (SELECT job_id FROM child_jobs) OR o.attempt_id IN(SELECT prior_attempt_id FROM provider_linked_retry_authorizations WHERE job_id IN (SELECT job_id FROM child_jobs) AND decision='reconcile_only')
+ UNION ALL SELECT a.attempt_id,a.attempt_generation AS generation,a.state,0 AS child_rev,0 AS child_seq,a.job_id AS child_id,a.rowid AS seq FROM provider_attempts a WHERE a.job_id=?
+ UNION ALL SELECT o.attempt_id,coalesce(json_extract(o.value,'$.attempt_generation'),0),o.state,coalesce(c.revision,0),coalesce(c.child_seq,0),coalesce(c.job_id,coalesce(json_extract(o.value,'$.job_id'),'')),0 FROM provider_orphans o LEFT JOIN child_jobs c ON c.job_id=json_extract(o.value,'$.job_id') WHERE json_extract(o.value,'$.job_id') IN (SELECT job_id FROM child_jobs) OR json_extract(o.value,'$.job_id')=? OR o.attempt_id IN(SELECT prior_attempt_id FROM provider_linked_retry_authorizations WHERE job_id IN (SELECT job_id FROM child_jobs) AND decision='reconcile_only')
  ), unique_facts AS(SELECT attempt_id,max(state IN ('dispatching','running','outcome_unknown')) AS unresolved FROM facts GROUP BY attempt_id),
  retained_gen_jobs AS (
  SELECT j.job_id FROM jobs j WHERE j.kind='generation' AND j.parent_id=? AND j.state IN ('completed','failed','cancelled') AND NOT EXISTS(SELECT 1 FROM finding_generations fg WHERE fg.job_id=j.job_id)
@@ -71,7 +72,7 @@ func job(ctx context.Context, q rowReader, id string) (domain.Job, error) {
  ), retained_gen_settled AS (
  SELECT attempt_id FROM retained_gen_facts WHERE attempt_id NOT IN (SELECT attempt_id FROM unique_facts) GROUP BY attempt_id HAVING max(unresolved)=0
  )
- SELECT count(*)+(SELECT count(*) FROM retained_gen_settled),coalesce(sum(unresolved),0),coalesce((SELECT state FROM facts ORDER BY (state IN ('dispatching','running','outcome_unknown')) DESC,(state='result_saved') DESC,child_rev DESC,child_seq DESC,child_id DESC,generation DESC,seq DESC LIMIT 1),''),(SELECT count(*) FROM provider_reconcile_intents WHERE job_id IN (SELECT job_id FROM child_jobs)) FROM unique_facts`, id, id, id, id).Scan(&summary.Count, &summary.Unknown, &summary.LatestState, &summary.ReconciliationPending)
+ SELECT count(*)+(SELECT count(*) FROM retained_gen_settled),coalesce(sum(unresolved),0),coalesce((SELECT state FROM facts ORDER BY (state IN ('dispatching','running','outcome_unknown')) DESC,(state='result_saved') DESC,child_rev DESC,child_seq DESC,child_id DESC,generation DESC,seq DESC LIMIT 1),''),(SELECT count(*) FROM provider_reconcile_intents WHERE job_id IN (SELECT job_id FROM child_jobs) OR job_id=?) FROM unique_facts`, id, id, id, id, id, id, id).Scan(&summary.Count, &summary.Unknown, &summary.LatestState, &summary.ReconciliationPending)
 		if err != nil {
 			return j, err
 		}
@@ -307,6 +308,7 @@ func (t *writeTx) CancelJob(id string) (domain.Job, error) {
 			return j, err
 		}
 	}
+	prevState := j.State
 	j.CancelRequested = true
 	j.AttemptGeneration++
 	j.State = "cancelling"
@@ -321,15 +323,22 @@ func (t *writeTx) CancelJob(id string) (domain.Job, error) {
 		return job(t.ctx, t.tx, id)
 	}
 	if j.Kind == "scan" {
-		updated, err := job(t.ctx, t.tx, id)
-		if err != nil {
-			return j, err
-		}
-		if updated.ProviderAttempts != nil && updated.ProviderAttempts.Unknown > 0 {
-			if err := t.ConfirmStop(id, updated.AttemptGeneration); err != nil {
+		// Keep a running manager scan in 'cancelling' so WorkJobs continues
+		// dispatching it to Worker.Process -> CancelManagerJob, and the running
+		// goroutine owns ConfirmStop settlement (B1 R2).
+		sr, srErr := t.ScanRun(id)
+		isRunningManager := srErr == nil && sr.RequestedScope.RunKind == "manager" && prevState == "running"
+		if !isRunningManager {
+			updated, err := job(t.ctx, t.tx, id)
+			if err != nil {
 				return j, err
 			}
-			return job(t.ctx, t.tx, id)
+			if updated.ProviderAttempts != nil && updated.ProviderAttempts.Unknown > 0 {
+				if err := t.ConfirmStop(id, updated.AttemptGeneration); err != nil {
+					return j, err
+				}
+				return job(t.ctx, t.tx, id)
+			}
 		}
 	}
 	return j, t.jobUpdated(id)

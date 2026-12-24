@@ -169,6 +169,7 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 			return nil
 		}
 		needsCleanupSlice := false
+		cancelManager := false
 		var authorityRevoked bool
 		claimedGen := cand.AttemptGeneration
 		err := w.Store.Write(ctx, func(tx app.WriteTx) error {
@@ -200,6 +201,11 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 			run, e := tx.ScanRun(curJob.ID)
 			if e != nil {
 				return e
+			}
+			// Leave interrupted manager job recovery to Worker.Process so restart
+			// recovery never misclassifies it as budget_exhausted (B2).
+			if run.RequestedScope.RunKind == "manager" && curJob.State == "interrupted" {
+				return nil
 			}
 			fencedInProgress := app.IsScanDeadlineFenced(run) && run.Stage != "complete"
 			var stopFenced bool
@@ -237,6 +243,10 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 				if !preElapsedAuthorityLost {
 					return nil
 				}
+			}
+			if run.RequestedScope.RunKind == "manager" && (exhausted || preElapsedAuthorityLost) {
+				cancelManager = true
+				return nil
 			}
 			if curJob.State == "interrupted" {
 				if e = tx.ReconcileJob(curJob.ID); e != nil {
@@ -322,6 +332,10 @@ func (w *Worker) PollScanDeadlines(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		if cancelManager {
+			_ = w.CancelManagerJob(cand.ID)
+			continue
+		}
 		if authorityRevoked || !needsCleanupSlice {
 			continue
 		}
@@ -380,13 +394,68 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		asyncCleanupInProgress := fencedInProgress || stopInProgress
 		// Manager session jobs are executed asynchronously by ManagerRunner (N2),
 		// never blocking the single dispatcher loop. Forward cancellation if active;
-		// only ConfirmStop once no async goroutine is running.
+		// only ConfirmStop once no async goroutine is running. Recover interrupted
+		// manager jobs cleanly instead of stranding them (B1, B2).
 		if preErr == nil && preRun.RequestedScope.RunKind == "manager" {
+			// Always forward cancellation to an active async manager goroutine FIRST:
+			// CancelJob may have already paused a running scan job with outcome_unknown
+			// while its session goroutine is still executing (B1).
+			if j.CancelRequested && w.CancelManagerJob(jobID) {
+				return nil
+			}
+			if j.State == "paused" || j.State == "completed" || j.State == "failed" || j.State == "cancelled" {
+				return nil
+			}
 			if j.CancelRequested {
-				if w.CancelManagerJob(jobID) {
-					return nil
+				// Settle any pre-dispatch prepared attempts before ConfirmStop so
+				// they do not remain stranded blocking identical retries (R2 #5).
+				atts, aErr := tx.ProviderAttempts(jobID)
+				if aErr != nil {
+					return aErr
+				}
+				for _, a := range atts {
+					if a.State == "prepared" {
+						if oErr := tx.ObserveProviderAttempt(a.ID, "cancelled", "", "", "cancel_before_dispatch"); oErr != nil {
+							return oErr
+						}
+					}
 				}
 				return tx.ConfirmStop(jobID, j.AttemptGeneration)
+			}
+			if j.State == "interrupted" {
+				fullJob, fErr := tx.Job(jobID)
+				if fErr != nil {
+					return fErr
+				}
+				if fullJob.ProviderAttempts != nil && fullJob.ProviderAttempts.Unknown > 0 {
+					return tx.PauseProviderJob(jobID, "outcome_unknown")
+				}
+				atts, aErr := tx.ProviderAttempts(jobID)
+				if aErr != nil {
+					return aErr
+				}
+				// Do not requeue when an attempt already saved output or ended with
+				// result_unavailable; requeueing would self-block on
+				// guardProviderDuplicate or re-run a paid session (R2 #2).
+				for _, a := range atts {
+					if a.State == "result_saved" || (a.State == "failed" && a.Reason == "result_unavailable") {
+						return tx.PauseProviderJob(jobID, "outcome_unknown")
+					}
+				}
+				for _, a := range atts {
+					if a.State == "prepared" {
+						if oErr := tx.ObserveProviderAttempt(a.ID, "failed", "", "", "provider_unavailable"); oErr != nil {
+							return oErr
+						}
+					}
+				}
+				if err = tx.ReconcileJob(jobID); err != nil {
+					return err
+				}
+				j, err = tx.JobRow(jobID)
+				if err != nil {
+					return err
+				}
 			}
 			if j.State == "queued" {
 				runManager = true

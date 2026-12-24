@@ -242,8 +242,53 @@ func (r *ManagerRunner) Run(ctx context.Context, jobID string) error {
 	}
 
 	outcome, execErr := r.Executor(ctx, att, inv, delivery.Notes)
+	accounting := context.WithoutCancel(ctx)
+
+	// Reconcile cancellation BEFORE FinishJob: ConfirmStop marks the job
+	// cancelled only when Unknown == 0 and pauses with outcome_unknown when
+	// the manager job's own attempt remains unresolved (B1).
+	var cancelHandled bool
+	if err := r.Service.Store.Write(accounting, func(tx app.WriteTx) error {
+		cur, curErr := tx.JobRow(job.ID)
+		if curErr != nil {
+			return curErr
+		}
+		if !cur.CancelRequested {
+			return nil
+		}
+		cancelHandled = true
+		if err := tx.ConfirmStop(job.ID, cur.AttemptGeneration); err != nil {
+			return err
+		}
+		after, aErr := tx.JobRow(job.ID)
+		if aErr != nil {
+			return aErr
+		}
+		if after.State == "cancelled" {
+			sr, sErr := tx.ScanRun(job.ID)
+			if sErr == nil {
+				sr.Stage = "complete"
+				sr.UpdatedAt = r.Service.now()
+				_ = tx.UpdateScanRun(sr)
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if cancelHandled {
+		if outcome.EndedWithoutOutput {
+			_, _ = r.Service.HoldAttemptFindings(accounting, attemptID)
+		}
+		return nil
+	}
+	if outcome.State == "outcome_unknown" {
+		return r.Service.Store.Write(accounting, func(tx app.WriteTx) error {
+			return tx.PauseProviderJob(job.ID, "outcome_unknown")
+		})
+	}
 	if execErr != nil && !outcome.EndedWithoutOutput && !outcome.HasFinalOutput {
-		return r.finishFailed(ctx, job, "provider_failed")
+		return r.finishFailed(accounting, job, "provider_failed")
 	}
 
 	// Persist sticky server-observed safety facts before settling proposals.
@@ -253,16 +298,16 @@ func (r *ManagerRunner) Run(ctx context.Context, jobID string) error {
 		EndedWithoutOutput: outcome.EndedWithoutOutput,
 		HasFinalOutput:     outcome.HasFinalOutput && !outcome.EndedWithoutOutput,
 	}
-	if err := r.Service.RecordAttemptFacts(ctx, attemptID, facts); err != nil {
+	if err := r.Service.RecordAttemptFacts(accounting, attemptID, facts); err != nil {
 		return err
 	}
 	if facts.EndedWithoutOutput {
-		if _, err := r.Service.HoldAttemptFindings(ctx, attemptID); err != nil {
+		if _, err := r.Service.HoldAttemptFindings(accounting, attemptID); err != nil {
 			return err
 		}
-		return r.finishFailed(ctx, job, "result_unavailable")
+		return r.finishFailed(accounting, job, "result_unavailable")
 	}
-	if _, err := r.Service.SettleAttemptFindings(ctx, attemptID); err != nil && !errors.Is(err, domain.ErrManagerCancelled) {
+	if _, err := r.Service.SettleAttemptFindings(accounting, attemptID); err != nil && !errors.Is(err, domain.ErrManagerCancelled) {
 		return err
 	}
 	if outcome.State != "" && outcome.State != "result_saved" && outcome.State != "completed" {
@@ -270,9 +315,9 @@ func (r *ManagerRunner) Run(ctx context.Context, jobID string) error {
 		if reason == "" {
 			reason = "provider_failed"
 		}
-		return r.finishFailed(ctx, job, reason)
+		return r.finishFailed(accounting, job, reason)
 	}
-	return r.Service.Store.Write(ctx, func(tx app.WriteTx) error {
+	return r.Service.Store.Write(accounting, func(tx app.WriteTx) error {
 		sr, sErr := tx.ScanRun(job.ID)
 		if sErr == nil {
 			sr.Stage = "complete"

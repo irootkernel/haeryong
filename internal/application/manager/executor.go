@@ -3,6 +3,8 @@ package manager
 import (
 	"context"
 	"errors"
+	"sync/atomic"
+	"time"
 
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
@@ -20,17 +22,78 @@ func ExecuteManagerAttempt(eCtx context.Context, store app.Store, bytes work.Pro
 		})
 		return SessionRunOutcome{State: "failed", Reason: "provider_unavailable"}, writeErr
 	}
+	var dispatched atomic.Bool
 	markDispatched := func() error {
-		return store.Write(eCtx, func(tx app.WriteTx) error {
+		if eCtx.Err() != nil {
+			return eCtx.Err()
+		}
+		dErr := store.Write(eCtx, func(tx app.WriteTx) error {
 			return tx.DispatchProviderAttempt(att.ID)
 		})
+		if dErr == nil {
+			dispatched.Store(true)
+		}
+		return dErr
 	}
 	ack := func(p work.ProviderProgress) error {
 		return store.Write(accounting, func(tx app.WriteTx) error {
 			return tx.ObserveProviderAttempt(att.ID, "running", p.RequestID, p.SessionID, "")
 		})
 	}
-	out, err := drv.Execute(eCtx, att, nil, markDispatched, ack)
+	// Forward cancellation to drv.Cancel once dispatched so active Dolgorae turns
+	// receive InterruptTurn and run their bounded F15 wait instead of returning
+	// silently on context cancellation (B1). Also poll CancelRequested (matching
+	// ProviderCoordinator) and bound each drv.Cancel call so a hung Dolgorae
+	// cannot block WaitManagerJobs during shutdown (R2 #1, #3).
+	callCtx, cancelCall := context.WithCancel(accounting)
+	defer cancelCall()
+	watchDone := make(chan struct{})
+	watcherDone := make(chan struct{})
+	go func() {
+		defer close(watcherDone)
+		ticker := time.NewTicker(25 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-watchDone:
+				return
+			case <-eCtx.Done():
+				goto cancelled
+			case <-ticker.C:
+				if cur, jErr := store.Job(accounting, att.JobID); jErr == nil && cur.CancelRequested {
+					goto cancelled
+				}
+			}
+		}
+	cancelled:
+		if !dispatched.Load() {
+			cancelCall()
+			return
+		}
+		deadline := time.Now().Add(200 * time.Millisecond)
+		for {
+			cCtx, cCancel := context.WithTimeout(accounting, 2*time.Second)
+			cErr := drv.Cancel(cCtx, att)
+			cCancel()
+			if cErr == nil {
+				return
+			}
+			if !errors.Is(cErr, domain.ErrReconciliation) || !time.Now().Before(deadline) {
+				cancelCall()
+				return
+			}
+			timer := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-watchDone:
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}()
+	out, err := drv.Execute(callCtx, att, nil, markDispatched, ack)
+	close(watchDone)
+	<-watcherDone
 	res := SessionRunOutcome{
 		State:     out.State,
 		Reason:    out.Reason,
