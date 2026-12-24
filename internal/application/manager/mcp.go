@@ -272,7 +272,7 @@ func ManagerTools() []mcpTool {
 		},
 		{
 			Name:        "propose_text_correction",
-			Description: "Record an exact text correction proposal as a finding (never auto-applies or auto-publishes).",
+			Description: "Record an exact text correction proposal as a finding (at most builds an unpublished draft candidate under policy; never auto-publishes).",
 			InputSchema: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -286,6 +286,25 @@ func ManagerTools() []mcpTool {
 					"evidence":        map[string]any{"type": "array"},
 				},
 				"required":             []string{"document_id", "base_version_id", "page_path", "old_text", "new_text", "rationale", "evidence"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "propose_lifecycle",
+			Description: "Propose Archive or Trash for an outdated document through the existing lifecycle impact plan path (Trash never auto-applies).",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"document_id":           map[string]any{"type": "string"},
+					"version_id":            map[string]any{"type": "string"},
+					"operation":             map[string]any{"type": "string", "enum": []string{"archive", "trash"}},
+					"reason_class":          map[string]any{"type": "string", "enum": []string{"historical", "wrong", "duplicate", "replaced"}},
+					"replacing_document_id": map[string]any{"type": "string"},
+					"rationale":             map[string]any{"type": "string"},
+					"uncertainty":           map[string]any{"type": "string"},
+					"evidence":              map[string]any{"type": "array"},
+				},
+				"required":             []string{"document_id", "version_id", "operation", "reason_class", "rationale", "evidence"},
 				"additionalProperties": false,
 			},
 		},
@@ -325,6 +344,8 @@ func classifyToolErr(err error) (outcome, code string) {
 		return "conflict", "AMBIGUOUS_MATCH"
 	case errors.Is(err, domain.ErrManagerStaleBase):
 		return "conflict", "VERSION_CONFLICT"
+	case errors.Is(err, domain.ErrManagerCancelled):
+		return "conflict", "CONFLICT"
 	case errors.Is(err, domain.ErrPrecondition), errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrTransition):
 		return "conflict", "CONFLICT"
 	case errors.Is(err, domain.ErrInvalidTarget):
@@ -631,6 +652,23 @@ func (s *Service) dispatchTool(ctx context.Context, cred domain.ManagerCredentia
 		}
 		audited := false
 		res, err := s.proposeTextCorrectionWithAudit(ctx, cred, args, func(tx app.WriteTx) error {
+			if e := s.recordToolCallTx(tx, cred, name, rawArgs, "ok", ""); e != nil {
+				return e
+			}
+			audited = true
+			return nil
+		})
+		if err != nil {
+			return mcpCallResult{}, false, err
+		}
+		return toolJSONResult(res), audited, nil
+	case "propose_lifecycle":
+		var args ProposeLifecycleArgs
+		if err := decodeStrict(rawArgs, &args); err != nil {
+			return mcpCallResult{}, false, err
+		}
+		audited := false
+		res, err := s.proposeLifecycleWithAudit(ctx, cred, args, func(tx app.WriteTx) error {
 			if e := s.recordToolCallTx(tx, cred, name, rawArgs, "ok", ""); e != nil {
 				return e
 			}

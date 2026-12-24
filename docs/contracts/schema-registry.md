@@ -416,13 +416,13 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:716ae01b913a9287689a2b1f41bd33d65516119da24bfc17f47bd394cb19f7bc`.
+`sha256:3510ecf0b711e55c595f67a9a153d9ed8deff04efcb2b7a076fb3f4de33d7bf3`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
 SHA-256 pin over original bytes. The current manifest digest is
-`sha256:9caa9814bae7470a2fb66a1f304a0a8095215ca9c381e7f86906e921809d13f6`.
+`sha256:0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0`.
 The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
@@ -1888,3 +1888,20 @@ remain unchanged while updating the selected contract vectors:
 - `tests/contracts/operation-manifest.json`: `9caa9814bae7470a2fb66a1f304a0a8095215ca9c381e7f86906e921809d13f6`.
 - Design decisions and verification scope are recorded in
   `docs/testing/personas-and-notes.md`.
+
+## Manager runs, lifecycle proposals, and policy categories (TASK-012-04)
+
+- Adds `lifecycle_proposal` to `finding.kind`, optional `run_kind` (`scan`|`manager`)
+  to `$defs/schedule`, optional `text_correction` (`disabled`|`propose`|`draft`)
+  to `maintenance` / `project_maintenance` / scan policy snapshots, and optional
+  `archive_proposal` (`disabled`|`propose`|`auto`) and `trash_proposal`
+  (`disabled`|`propose`) to `auto_apply` in both `tests/contracts/schema.json`
+  and `internal/application/configuration/schema.json`.
+- Bumps SQLite schema revision to `35` (rebuilding `findings` and its FK child
+  tables so `findings.kind` allows `lifecycle_proposal`) and adds 6 routes to
+  `tests/contracts/operation-manifest.json` (`216` total routes: `206` `/api/v1/`
+  + `10` `/local/v1/`).
+- `tests/contracts/schema.json`: `3510ecf0b711e55c595f67a9a153d9ed8deff04efcb2b7a076fb3f4de33d7bf3`.
+- `tests/contracts/operation-manifest.json`: `0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0`.
+- Design decisions and verification scope are recorded in
+  `docs/testing/manager-runs-and-proposals.md`.

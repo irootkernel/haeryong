@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -292,6 +293,156 @@ func managerCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return err
 		}
 		return emit(view)
+	case "manager runs start":
+		// AI-gated: fail closed when ai.enabled is false.
+		store, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		cfg, cfgErr := store.Configuration(ctx)
+		if cfgErr != nil {
+			return cfgErr
+		}
+		var parsed struct {
+			AI struct {
+				Enabled bool `json:"enabled"`
+			} `json:"ai"`
+		}
+		_ = json.Unmarshal(cfg.Value, &parsed)
+		if !parsed.AI.Enabled {
+			return commandError{5, errors.New("FEATURE_NOT_READY: ai.enabled is false")}
+		}
+		var projects []string
+		if raw := opt.flags["projects"]; raw != "" {
+			for _, p := range strings.Split(raw, ",") {
+				if trimmed := strings.TrimSpace(p); trimmed != "" {
+					projects = append(projects, trimmed)
+				}
+			}
+		} else if p := opt.flags["project"]; p != "" {
+			projects = append(projects, p)
+		}
+		res, err := svc.AdmitManagerRun(ctx, "", domain.ManagerRunRequest{
+			ProjectIDs:     projects,
+			IncludeLibrary: opt.flags["include-library"] == "true",
+			PersonaID:      opt.flags["persona-id"],
+			WebSearch:      opt.flags["web-search"] == "true",
+			Origin:         "manual",
+		})
+		if err != nil {
+			if errors.Is(err, domain.ErrManagerBudgetExhausted) || errors.Is(err, domain.ErrPrecondition) || errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(res)
+	case "manager proposals list":
+		var limit int
+		if raw := opt.flags["limit"]; raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v < 1 || v > domain.ManagerMaxLimit {
+				return invalid("invalid --limit")
+			}
+			limit = v
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		page, err := svc.ListProposals(ctx, domain.ManagerProposalFilter{
+			ProjectID: opt.flags["project"],
+			Kind:      opt.flags["kind"],
+			Status:    opt.flags["status"],
+			AttemptID: opt.flags["attempt-id"],
+			Limit:     limit,
+			Cursor:    opt.flags["cursor"],
+		})
+		if err != nil {
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(page)
+	case "manager proposals show":
+		findingID := opt.flags["finding"]
+		if findingID == "" {
+			return invalid("manager proposals show requires --finding")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		prop, err := svc.GetProposal(ctx, findingID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(prop)
+	case "manager proposals approve":
+		findingID := opt.flags["finding"]
+		etag := opt.flags["if-match"]
+		if findingID == "" || etag == "" {
+			return invalid("manager proposals approve requires --finding and --if-match")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		prop, err := svc.GetProposal(ctx, findingID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			return err
+		}
+		if prop.Kind == "new_version_proposal" {
+			res, err := svc.AcceptTextCorrection(ctx, "", findingID, etag)
+			if err != nil {
+				if errors.Is(err, domain.ErrPrecondition) || errors.Is(err, domain.ErrConflict) ||
+					errors.Is(err, domain.ErrTransition) || errors.Is(err, domain.ErrManagerNoMatch) ||
+					errors.Is(err, domain.ErrManagerAmbiguous) || errors.Is(err, domain.ErrManagerStaleBase) {
+					return commandError{4, err}
+				}
+				return err
+			}
+			return emit(res)
+		}
+		if prop.Kind == "lifecycle_proposal" {
+			var approveOpts domain.ManagerApproveRequest
+			if rawRev := opt.flags["expected-revision"]; rawRev != "" {
+				rev, pErr := strconv.ParseInt(rawRev, 10, 64)
+				if pErr != nil || rev < 1 {
+					return invalid("invalid --expected-revision")
+				}
+				approveOpts.ExpectedRevision = &rev
+			}
+			if dig := opt.flags["impact-digest"]; dig != "" {
+				approveOpts.ImpactDigest = dig
+			}
+			res, err := svc.ApproveLifecycleProposal(ctx, "", findingID, etag, approveOpts)
+			if err != nil {
+				if errors.Is(err, domain.ErrPrecondition) || errors.Is(err, domain.ErrConflict) ||
+					errors.Is(err, domain.ErrTransition) || errors.Is(err, domain.ErrManagerStaleBase) {
+					return commandError{4, err}
+				}
+				return err
+			}
+			return emit(res)
+		}
+		return commandError{4, domain.ErrTransition}
 	default:
 		return commandError{5, errors.New("command capability is not implemented: " + sub)}
 	}

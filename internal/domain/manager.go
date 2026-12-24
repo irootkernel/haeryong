@@ -26,14 +26,19 @@ const (
 var managerAttemptIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 var (
-	ErrManagerAuth         = errors.New("manager credential unauthorized")
-	ErrManagerExpired      = errors.New("manager credential expired")
-	ErrManagerRevoked      = errors.New("manager credential revoked")
-	ErrManagerMismatch     = errors.New("manager credential attempt mismatch")
-	ErrManagerSourceDenied = errors.New("source denied for manager provider")
-	ErrManagerNoMatch      = errors.New("correction old_text not found")
-	ErrManagerAmbiguous    = errors.New("correction old_text matched multiple times")
-	ErrManagerStaleBase    = errors.New("correction base_version_id is not latest")
+	ErrManagerAuth             = errors.New("manager credential unauthorized")
+	ErrManagerExpired          = errors.New("manager credential expired")
+	ErrManagerRevoked          = errors.New("manager credential revoked")
+	ErrManagerMismatch         = errors.New("manager credential attempt mismatch")
+	ErrManagerSourceDenied     = errors.New("source denied for manager provider")
+	ErrManagerNoMatch          = errors.New("correction old_text not found")
+	ErrManagerAmbiguous        = errors.New("correction old_text matched multiple times")
+	ErrManagerStaleBase        = errors.New("correction base_version_id is not latest")
+	ErrManagerTrashAutoBlocked = errors.New("trash proposals cannot be auto-applied")
+	ErrManagerCancelled        = errors.New("manager run cancelled")
+	ErrManagerWebSearchHeld    = errors.New("finding held because attempt recorded web search")
+	ErrManagerNoOutputHeld     = errors.New("finding held because attempt ended without final output")
+	ErrManagerBudgetExhausted  = errors.New("manager run budget exhausted")
 )
 
 // ManagerCredential records an attempt-scoped manager tool server credential.
@@ -106,6 +111,169 @@ type ManagerCorrectionResult struct {
 	PagePath          string    `json:"page_path"`
 	PayloadSHA256     string    `json:"payload_sha256"`
 	Draft             DraftView `json:"draft"`
+}
+
+// ManagerAttemptFacts records server-observed attempt safety facts that force
+// findings to remain proposals (never auto-applied or auto-drafted).
+type ManagerAttemptFacts struct {
+	AttemptID          string `json:"attempt_id,omitempty"`
+	WebSearchRecorded  bool   `json:"web_search_recorded,omitempty"`
+	EndedWithoutOutput bool   `json:"ended_without_output,omitempty"`
+	HasFinalOutput     bool   `json:"has_final_output,omitempty"`
+}
+
+// ManagerSettlementResult summarizes post-attempt policy settlement for an attempt.
+type ManagerSettlementResult struct {
+	AttemptID string `json:"attempt_id"`
+	Applied   int    `json:"applied"`
+	Drafted   int    `json:"drafted"`
+	Held      int    `json:"held"`
+	Skipped   int    `json:"skipped"`
+}
+
+// ManagerApproveRequest carries optional owner lifecycle preconditions matching
+// the displayed revision and impact digest.
+type ManagerApproveRequest struct {
+	ExpectedRevision *int64 `json:"expected_revision,omitempty"`
+	ImpactDigest     string `json:"impact_digest,omitempty"`
+}
+
+// ManagerLifecycleProposal is the structured proposal payload stored in a
+// `lifecycle_proposal` finding created by `propose_lifecycle`.
+type ManagerLifecycleProposal struct {
+	OriginUnit struct {
+		ProjectID  string `json:"project_id"`
+		DocumentID string `json:"document_id"`
+		VersionID  string `json:"version_id"`
+	} `json:"origin_unit"`
+	Operation           string               `json:"operation"`
+	ReasonClass         string               `json:"reason_class"`
+	ReplacingDocumentID *string              `json:"replacing_document_id,omitempty"`
+	AttemptFacts        *ManagerAttemptFacts `json:"attempt_facts,omitempty"`
+}
+
+// ManagerCorrectionDetail exposes before/after text and target version currency
+// for owner-facing text correction proposals.
+type ManagerCorrectionDetail struct {
+	PagePath        string `json:"page_path"`
+	BeforeText      string `json:"before_text"`
+	AfterText       string `json:"after_text"`
+	TargetVersionID string `json:"target_version_id"`
+	BaseIsCurrent   bool   `json:"base_is_current"`
+}
+
+// ManagerLifecycleDetail exposes operation, reason class, optional replacing
+// document, and live lifecycle impact counts for owner-facing lifecycle proposals.
+type ManagerLifecycleDetail struct {
+	Operation           string         `json:"operation"`
+	ReasonClass         string         `json:"reason_class"`
+	ReplacingDocumentID *string        `json:"replacing_document_id,omitempty"`
+	CurrentLifecycle    string         `json:"current_lifecycle"`
+	ExpectedRevision    int64          `json:"expected_revision"`
+	ImpactDigest        string         `json:"impact_digest"`
+	Impact              map[string]int `json:"impact"`
+	AffectedReferences  int            `json:"affected_references"`
+}
+
+// ManagerProposalView is the owner-facing projection returned by HTTP/CLI
+// manager proposal list/show surfaces.
+type ManagerProposalView struct {
+	FindingID        string                   `json:"finding_id"`
+	JobID            string                   `json:"job_id"`
+	Kind             string                   `json:"kind"`
+	Status           string                   `json:"status"`
+	ApprovalRequired bool                     `json:"approval_required"`
+	Reason           string                   `json:"reason,omitempty"`
+	HeldReason       string                   `json:"held_reason,omitempty"`
+	Rationale        string                   `json:"rationale"`
+	Uncertainty      string                   `json:"uncertainty,omitempty"`
+	ProjectID        string                   `json:"project_id"`
+	DocumentID       *string                  `json:"document_id"`
+	VersionID        *string                  `json:"version_id"`
+	PagePath         *string                  `json:"page_path,omitempty"`
+	AttemptID        string                   `json:"attempt_id,omitempty"`
+	WebSearch        bool                     `json:"web_search_recorded,omitempty"`
+	NoFinalOutput    bool                     `json:"ended_without_output,omitempty"`
+	Correction       *ManagerCorrectionDetail `json:"correction,omitempty"`
+	Lifecycle        *ManagerLifecycleDetail  `json:"lifecycle,omitempty"`
+	AppliedRef       json.RawMessage          `json:"applied_ref,omitempty"`
+	DecidedBy        *string                  `json:"decided_by,omitempty"`
+	DecidedAt        *string                  `json:"decided_at,omitempty"`
+	Revision         int64                    `json:"revision"`
+	ETag             string                   `json:"etag"`
+	CreatedAt        string                   `json:"created_at"`
+	UpdatedAt        string                   `json:"updated_at"`
+}
+
+// ManagerProposalFilter filters owner-facing manager proposal list queries.
+type ManagerProposalFilter struct {
+	ProjectID string
+	Kind      string
+	Status    string
+	AttemptID string
+	Limit     int
+	Cursor    string
+}
+
+// ManagerProposalPage is a paginated list of owner-facing manager proposals.
+type ManagerProposalPage struct {
+	Items      []ManagerProposalView `json:"items"`
+	NextCursor *string               `json:"next_cursor"`
+}
+
+// ManagerLifecycleApprovalResult is returned when an owner approves a
+// `lifecycle_proposal` finding through the existing lifecycle impact plan path.
+type ManagerLifecycleApprovalResult struct {
+	FindingID string          `json:"finding_id"`
+	Status    string          `json:"status"`
+	Plan      LifecyclePlan   `json:"plan"`
+	Result    LifecycleResult `json:"result"`
+}
+
+// ManagerRunRequest requests admission of a manual or scheduled manager run.
+type ManagerRunRequest struct {
+	ProjectIDs     []string `json:"project_ids,omitempty"`
+	IncludeLibrary bool     `json:"include_library,omitempty"`
+	PersonaID      string   `json:"persona_id,omitempty"`
+	WebSearch      bool     `json:"web_search,omitempty"`
+	Origin         string   `json:"-"`
+	ScheduleKey    string   `json:"-"`
+	OccurrenceID   string   `json:"-"`
+}
+
+// ManagerRunJobResult describes one admitted or coalesced manager session job.
+type ManagerRunJobResult struct {
+	JobID      string   `json:"job_id"`
+	ScopeKind  string   `json:"scope_kind"` // "project" or "library"
+	ProjectID  string   `json:"project_id,omitempty"`
+	ProjectIDs []string `json:"project_ids"`
+	PersonaID  string   `json:"persona_id,omitempty"`
+	WebSearch  bool     `json:"web_search"`
+	State      string   `json:"state"`
+	Coalesced  bool     `json:"coalesced"`
+	ScopeHash  string   `json:"scope_hash"`
+}
+
+// ManagerRunResult is returned when a manager run is admitted.
+type ManagerRunResult struct {
+	Origin         string                `json:"origin"`
+	ConfigRevision int64                 `json:"config_revision"`
+	Jobs           []ManagerRunJobResult `json:"jobs"`
+}
+
+// ValidLifecycleProposalOperation checks whether op is a permitted lifecycle proposal target.
+func ValidLifecycleProposalOperation(op string) bool {
+	return op == "archive" || op == "trash"
+}
+
+// ValidLifecycleReasonClass checks whether reason is a valid outdated-document reason class.
+func ValidLifecycleReasonClass(reason string) bool {
+	switch reason {
+	case "historical", "wrong", "duplicate", "replaced":
+		return true
+	default:
+		return false
+	}
 }
 
 // ValidManagerAttemptID checks whether id is a safe attempt identifier.

@@ -1740,6 +1740,9 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 	}
 	var out domain.Finding
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		if err := checkManagerJobNotCancelled(tx, cred); err != nil {
+			return err
+		}
 		fromV, fromD, err := checkVisibleVersion(tx, args.VersionID)
 		if err != nil || fromD.ID != args.DocumentID {
 			if err == nil {
@@ -1768,7 +1771,17 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 			return err
 		}
 		// M4: Refuse when category is disabled before creating any scan run or finding.
-		policy, err := scan.ResolveEffectivePolicy(cfg, []string{fromD.ProjectID, targetD.ProjectID}, "")
+		var runPtr *domain.ScanRun
+		if cred.ScanJobID != nil && *cred.ScanJobID != "" {
+			if r, rErr := tx.ScanRun(*cred.ScanJobID); rErr == nil {
+				runPtr = &r
+			}
+		}
+		preJobID := ""
+		if runPtr != nil {
+			preJobID = runPtr.JobID
+		}
+		policy, err := effectivePolicyForTx(tx, preJobID, cfg, []string{fromD.ProjectID, targetD.ProjectID})
 		if err != nil {
 			return err
 		}
@@ -1778,6 +1791,19 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, []string{fromD.ProjectID, targetD.ProjectID})
 		if err != nil {
 			return err
+		}
+		if r, rErr := tx.ScanRun(scanJobID); rErr == nil {
+			runPtr = &r
+		}
+		facts := loadAttemptFactsTx(tx, cred.AttemptID, runPtr)
+		status := "proposed"
+		reason := ""
+		if facts.EndedWithoutOutput {
+			status = "blocked"
+			reason = "attempt_no_final_output"
+		} else if facts.WebSearchRecorded {
+			status = "proposed"
+			reason = "web_search_recorded"
 		}
 		fid, err := service.NewID()
 		if err != nil {
@@ -1797,9 +1823,12 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 		if args.TargetRegionID != nil {
 			propMap["target_region_id"] = *args.TargetRegionID
 		}
+		stampAttemptFacts(propMap, facts)
 		propRaw, _ := json.Marshal(propMap)
 		now := s.now()
 		docID, verID := fromD.ID, fromV.ID
+		// H1: Always record proposals as pending at intake; auto-apply waits for
+		// SettleAttemptFindings after has_final_output && !web_search_recorded.
 		f := domain.Finding{
 			ID:                     fid,
 			JobID:                  scanJobID,
@@ -1817,14 +1846,15 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 			CapturedConfigRevision: cfg.Revision,
 			PermissionsRevision:    perms[fromD.ProjectID],
 			Proposal:               propRaw,
-			Status:                 "proposed",
-			ApprovalRequired:       policy.AutoApply.RelatedExplanation != "auto",
+			Status:                 status,
+			ApprovalRequired:       true,
+			Reason:                 reason,
 			AppliedRef:             json.RawMessage("null"),
 			Revision:               1,
 			CreatedAt:              now,
 			UpdatedAt:              now,
 		}
-		if err := scan.RecordProposalFinding(tx, &f, policy.AutoApply.RelatedExplanation, cfg.Revision, now); err != nil {
+		if _, err := scan.RecordProposalFindingMode(tx, &f, "propose", cfg.Revision, now); err != nil {
 			return err
 		}
 		if audit != nil {
@@ -1874,6 +1904,9 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 	}
 	var out domain.Finding
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		if err := checkManagerJobNotCancelled(tx, cred); err != nil {
+			return err
+		}
 		v, d, err := checkVisibleVersion(tx, args.VersionID)
 		if err != nil || d.ID != args.DocumentID {
 			if err == nil {
@@ -1892,7 +1925,17 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 			return err
 		}
 		// M4: Refuse when category is disabled before creating any scan run or finding.
-		policy, err := scan.ResolveEffectivePolicy(cfg, []string{d.ProjectID}, "")
+		var runPtr *domain.ScanRun
+		if cred.ScanJobID != nil && *cred.ScanJobID != "" {
+			if r, rErr := tx.ScanRun(*cred.ScanJobID); rErr == nil {
+				runPtr = &r
+			}
+		}
+		preJobID := ""
+		if runPtr != nil {
+			preJobID = runPtr.JobID
+		}
+		policy, err := effectivePolicyForTx(tx, preJobID, cfg, []string{d.ProjectID})
 		if err != nil {
 			return err
 		}
@@ -1903,6 +1946,19 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 		if err != nil {
 			return err
 		}
+		if r, rErr := tx.ScanRun(scanJobID); rErr == nil {
+			runPtr = &r
+		}
+		facts := loadAttemptFactsTx(tx, cred.AttemptID, runPtr)
+		status := "proposed"
+		reason := ""
+		if facts.EndedWithoutOutput {
+			status = "blocked"
+			reason = "attempt_no_final_output"
+		} else if facts.WebSearchRecorded {
+			status = "proposed"
+			reason = "web_search_recorded"
+		}
 		fid, err := service.NewID()
 		if err != nil {
 			return err
@@ -1912,9 +1968,12 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 			"topic":          args.Topic,
 			"evidence_basis": basis,
 		}
+		stampAttemptFacts(propMap, facts)
 		propRaw, _ := json.Marshal(propMap)
 		now := s.now()
 		docID, verID := d.ID, v.ID
+		// H1: Always record proposals as pending at intake; auto-apply waits for
+		// SettleAttemptFindings after has_final_output && !web_search_recorded.
 		f := domain.Finding{
 			ID:                     fid,
 			JobID:                  scanJobID,
@@ -1932,14 +1991,15 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 			CapturedConfigRevision: cfg.Revision,
 			PermissionsRevision:    perms[d.ProjectID],
 			Proposal:               propRaw,
-			Status:                 "proposed",
-			ApprovalRequired:       policy.AutoApply.TopicAssignment != "auto",
+			Status:                 status,
+			ApprovalRequired:       true,
+			Reason:                 reason,
 			AppliedRef:             json.RawMessage("null"),
 			Revision:               1,
 			CreatedAt:              now,
 			UpdatedAt:              now,
 		}
-		if err := scan.RecordProposalFinding(tx, &f, policy.AutoApply.TopicAssignment, cfg.Revision, now); err != nil {
+		if _, err := scan.RecordProposalFindingMode(tx, &f, "propose", cfg.Revision, now); err != nil {
 			return err
 		}
 		if audit != nil {
@@ -1981,6 +2041,9 @@ func (s *Service) proposeTextCorrectionWithAudit(ctx context.Context, cred domai
 	}
 	var out domain.Finding
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		if err := checkManagerJobNotCancelled(tx, cred); err != nil {
+			return err
+		}
 		v, d, err := checkVisibleVersion(tx, args.BaseVersionID)
 		if err != nil || d.ID != args.DocumentID {
 			if err == nil {
@@ -2002,25 +2065,61 @@ func (s *Service) proposeTextCorrectionWithAudit(ctx context.Context, cred domai
 		if err != nil {
 			return err
 		}
+		var runPtr *domain.ScanRun
+		if cred.ScanJobID != nil && *cred.ScanJobID != "" {
+			if r, rErr := tx.ScanRun(*cred.ScanJobID); rErr == nil {
+				runPtr = &r
+			}
+		}
+		preJobID := ""
+		if runPtr != nil {
+			preJobID = runPtr.JobID
+		}
+		policy, err := effectivePolicyForTx(tx, preJobID, cfg, []string{d.ProjectID})
+		if err != nil {
+			return err
+		}
+		if policy.TextCorrection == "disabled" {
+			return fmt.Errorf("%w: text_correction policy is disabled", domain.ErrDenied)
+		}
 		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, []string{d.ProjectID})
 		if err != nil {
 			return err
 		}
+		if r, rErr := tx.ScanRun(scanJobID); rErr == nil {
+			runPtr = &r
+		}
+		facts := loadAttemptFactsTx(tx, cred.AttemptID, runPtr)
 		fid, err := service.NewID()
 		if err != nil {
 			return err
 		}
-		var prop domain.ManagerTextCorrectionProposal
-		prop.OriginUnit.ProjectID = d.ProjectID
-		prop.OriginUnit.DocumentID = d.ID
-		prop.OriginUnit.VersionID = v.ID
-		prop.Correction.PagePath = args.PagePath
-		prop.Correction.OldText = args.OldText
-		prop.Correction.NewText = args.NewText
-		propRaw, _ := json.Marshal(prop)
+		propMap := map[string]any{
+			"origin_unit": map[string]any{
+				"project_id":  d.ProjectID,
+				"document_id": d.ID,
+				"version_id":  v.ID,
+			},
+			"correction": map[string]any{
+				"page_path": args.PagePath,
+				"old_text":  args.OldText,
+				"new_text":  args.NewText,
+			},
+		}
+		stampAttemptFacts(propMap, facts)
+		propRaw, _ := json.Marshal(propMap)
 		evRaw, _ := json.Marshal(args.Evidence)
 		now := s.now()
 		docID, verID, pagePath := d.ID, v.ID, args.PagePath
+		status := "proposed"
+		reason := ""
+		if facts.EndedWithoutOutput {
+			status = "blocked"
+			reason = "attempt_no_final_output"
+		} else if facts.WebSearchRecorded {
+			status = "proposed"
+			reason = "web_search_recorded"
+		}
 		f := domain.Finding{
 			ID:                     fid,
 			JobID:                  scanJobID,
@@ -2037,15 +2136,17 @@ func (s *Service) proposeTextCorrectionWithAudit(ctx context.Context, cred domai
 			CapturedConfigRevision: cfg.Revision,
 			PermissionsRevision:    perms[d.ProjectID],
 			Proposal:               propRaw,
-			Status:                 "proposed",
-			ApprovalRequired:       true, // text corrections never auto-apply or auto-publish
+			Status:                 status,
+			ApprovalRequired:       true, // text corrections never auto-publish
+			Reason:                 reason,
 			AppliedRef:             json.RawMessage("null"),
 			Revision:               1,
 			CreatedAt:              now,
 			UpdatedAt:              now,
 		}
-		// Always pass mode="propose": even under auto policy, text corrections remain proposals.
-		if err := scan.RecordProposalFinding(tx, &f, "propose", cfg.Revision, now); err != nil {
+		// H1: Always record proposals as pending at intake; auto-draft waits for
+		// SettleAttemptFindings after has_final_output && !web_search_recorded.
+		if _, err := scan.RecordProposalFindingMode(tx, &f, "propose", cfg.Revision, now); err != nil {
 			return err
 		}
 		if audit != nil {

@@ -38,7 +38,7 @@ STREAMS = {
 }
 AI_SPENDERS = {
     ("POST", "/api/v1" + path) for path in (
-        "/generations", "/versions/{id}/questions", "/scans", "/jobs/{id}/resume", "/drafts/{id}/retry",
+        "/generations", "/versions/{id}/questions", "/scans", "/jobs/{id}/resume", "/drafts/{id}/retry", "/manager/runs",
     )
 }
 
@@ -168,8 +168,8 @@ def test_gul_manifest_wire_compatibility():
     raw = (CONTRACTS / "operation-manifest.json").read_bytes()
     manifest = check_manifest(raw)
     live_routes = set(manifest_routes(manifest["operations"]))
-    assert len(manifest["operations"]) == 210
-    assert sum(1 for _, p in live_routes if p.startswith("/api/v1/")) == 200
+    assert len(manifest["operations"]) == 216
+    assert sum(1 for _, p in live_routes if p.startswith("/api/v1/")) == 206
     assert sum(1 for _, p in live_routes if p.startswith("/local/v1/")) == 10
     assert ("PUT", "/api/v1/versions/{id}/review") in live_routes
     forbidden_head = {
@@ -232,7 +232,8 @@ def test_cockpit_classification_and_confirmation():
     assert {pair for pair, op in ops.items() if op.get("cost") == "provider"} == AI_SPENDERS
     for pair in AI_SPENDERS:
         op = ops[pair]
-        assert (op["class"], op["requires"], op["remote"]) == ("action", "features.ai", True)
+        want_remote = pair != ("POST", "/api/v1/manager/runs")
+        assert (op["class"], op["requires"], op["remote"]) == ("action", "features.ai", want_remote)
     commits = {
         "/api/v1/lifecycle-plans/{id}/commit": ("/api/v1/documents/{id}/lifecycle-plans", "destructive", True),
         "/api/v1/configuration/plans/{id}/commit": ("/api/v1/configuration/plans", "admin_config", False),

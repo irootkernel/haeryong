@@ -1024,3 +1024,14 @@ coupling. Owner deletion sets `deleted_at` and clears `body=''`.
 `SanitizeCopyDatabase` and `ProtectRestoredDatabase` preserve `manager_notes`
 verbatim; `UpgradeStagedCopyDatabase` migrates revision-33 staged copies to
 revision 34.
+
+## Lifecycle proposals and manager run findings (TASK-012-04, schema revision 35)
+
+Revision 35 rebuilds `findings` (along with its foreign-key child tables
+`finding_effects`, `finding_decision_bases`, `management_link_states`, and
+`finding_generations`, preserving exact DDL parity and zero foreign-key
+violations) to add `'lifecycle_proposal'` to `findings.kind`. Server-observed
+attempt safety facts (`web_search_recorded`, `ended_without_output`) are
+persisted in `resource_revisions` (`resource_kind='manager_attempt_facts'`) as
+sticky flags so model tool arguments can never clear them. Retention defaults
+and Trash-only eligibility remain unchanged.

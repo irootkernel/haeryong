@@ -2363,11 +2363,11 @@ def test_e2e_markers_partition_all_tests_disjointly_and_validate_docs_in_unit():
         for b in buckets[i + 1:]:
             assert not (a & b), f"overlapping E2E buckets: {a & b}"
     assert set().union(*buckets) == all_e2e
-    assert len(all_e2e) == 37
+    assert len(all_e2e) == 38
     assert len(sys_deploy) == 3
     assert len(ui_deploy) == 0
     assert len(ui_fast) == 4
-    assert len(sys_fast) == 30
+    assert len(sys_fast) == 31
 
     # Confirm docs/testing/test_validate_docs.py is enrolled in test-unit (!deploy) and excluded from test-int.
     unit_docs = collect("unit and not deploy", ["docs/testing/test_validate_docs.py"])

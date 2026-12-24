@@ -1,6 +1,7 @@
 package storagetest
 
 import (
+	"encoding/json"
 	"maps"
 	"sort"
 	"time"
@@ -14,6 +15,7 @@ type ManagerMemory struct {
 	CredsByHash    map[string]string
 	Calls          []domain.ManagerToolCall
 	Notes          map[string]domain.ManagerNote
+	Findings       map[string]domain.Finding
 	NextSeq        int64
 }
 
@@ -22,6 +24,7 @@ func newManagerMemory() ManagerMemory {
 		CredsByAttempt: map[string]domain.ManagerCredential{},
 		CredsByHash:    map[string]string{},
 		Notes:          map[string]domain.ManagerNote{},
+		Findings:       map[string]domain.Finding{},
 		NextSeq:        1,
 	}
 }
@@ -48,6 +51,7 @@ func (m *ManagerMemory) clone() ManagerMemory {
 		CredsByHash:    maps.Clone(m.CredsByHash),
 		Calls:          append([]domain.ManagerToolCall(nil), m.Calls...),
 		Notes:          make(map[string]domain.ManagerNote, len(m.Notes)),
+		Findings:       maps.Clone(m.Findings),
 		NextSeq:        m.NextSeq,
 	}
 	for k, v := range m.CredsByAttempt {
@@ -249,4 +253,115 @@ func (t *memoryTx) DeleteManagerNote(noteID, deletedAt string) error {
 	n.Body = ""
 	t.s.Manager.Notes[noteID] = n
 	return nil
+}
+
+func (t *memoryTx) ListManagerProposals(filter domain.ManagerProposalFilter, afterCreatedAt, afterID string, limit int) ([]domain.Finding, error) {
+	if limit < 1 {
+		limit = domain.ManagerDefaultLimit
+	}
+	if limit > domain.ManagerMaxLimit+1 {
+		limit = domain.ManagerMaxLimit + 1
+	}
+	all := make([]domain.Finding, 0)
+	for _, f := range t.s.Manager.Findings {
+		if f.Origin != "ai" || f.Reason == "document_purged" {
+			continue
+		}
+		if filter.ProjectID != "" && f.ProjectID != filter.ProjectID {
+			continue
+		}
+		if filter.Kind != "" && f.Kind != filter.Kind {
+			continue
+		}
+		if filter.Status != "" && f.Status != filter.Status {
+			continue
+		}
+		var scope struct {
+			Origin    string `json:"origin"`
+			RunKind   string `json:"run_kind"`
+			AttemptID string `json:"attempt_id"`
+		}
+		if j, ok := t.s.Ops.Jobs[f.JobID]; ok {
+			_ = json.Unmarshal(j.Scope, &scope)
+		}
+		isManager := scope.Origin == "manager_mcp" || scope.Origin == "manager_run" || scope.RunKind == "manager" || f.Kind == "lifecycle_proposal"
+		if !isManager {
+			continue
+		}
+		if filter.AttemptID != "" {
+			var prop struct {
+				AttemptFacts *domain.ManagerAttemptFacts `json:"attempt_facts"`
+			}
+			_ = json.Unmarshal(f.Proposal, &prop)
+			match := scope.AttemptID == filter.AttemptID || (prop.AttemptFacts != nil && prop.AttemptFacts.AttemptID == filter.AttemptID)
+			if !match {
+				continue
+			}
+		}
+		all = append(all, f)
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].CreatedAt != all[j].CreatedAt {
+			return all[i].CreatedAt > all[j].CreatedAt
+		}
+		return all[i].ID < all[j].ID
+	})
+	out := []domain.Finding{}
+	for _, f := range all {
+		if afterCreatedAt != "" {
+			if f.CreatedAt > afterCreatedAt || (f.CreatedAt == afterCreatedAt && f.ID <= afterID) {
+				continue
+			}
+		}
+		out = append(out, f)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (t *memoryTx) ListFindingsByAttempt(attemptID string) ([]domain.Finding, error) {
+	out := []domain.Finding{}
+	for _, f := range t.s.Manager.Findings {
+		var scope struct {
+			AttemptID string `json:"attempt_id"`
+		}
+		if j, ok := t.s.Ops.Jobs[f.JobID]; ok {
+			_ = json.Unmarshal(j.Scope, &scope)
+		}
+		var prop struct {
+			AttemptFacts *domain.ManagerAttemptFacts `json:"attempt_facts"`
+		}
+		_ = json.Unmarshal(f.Proposal, &prop)
+		if scope.AttemptID == attemptID || (prop.AttemptFacts != nil && prop.AttemptFacts.AttemptID == attemptID) {
+			out = append(out, f)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt != out[j].CreatedAt {
+			return out[i].CreatedAt < out[j].CreatedAt
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (t *memoryTx) CountActiveManagerJobs() (int, error) {
+	n := 0
+	for _, j := range t.s.Ops.Jobs {
+		if j.Kind != "scan" || j.CancelRequested {
+			continue
+		}
+		if j.State != "queued" && j.State != "running" && j.State != "paused" && j.State != "interrupted" {
+			continue
+		}
+		var scope struct {
+			RunKind string `json:"run_kind"`
+		}
+		if json.Unmarshal(j.Scope, &scope) == nil && scope.RunKind == "manager" {
+			n++
+		}
+	}
+	return n, nil
 }

@@ -37,8 +37,9 @@ var _ = Describe("manager unit behavior", Label("unit"), func() {
 			"propose_relation",
 			"propose_topic",
 			"propose_text_correction",
+			"propose_lifecycle",
 		))
-		Expect(names).To(HaveLen(13))
+		Expect(names).To(HaveLen(14))
 		Expect(names).NotTo(ContainElements("publish_draft", "delete_document", "set_review", "purge", "trash_document"))
 	})
 

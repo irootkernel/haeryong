@@ -324,6 +324,11 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		if !asyncCleanupInProgress && j.CancelRequested {
 			return tx.ConfirmStop(jobID, j.AttemptGeneration)
 		}
+		// Manager session jobs are executed by the manager session runner (EPIC-012),
+		// never by the legacy scan deterministic/maintenance worker.
+		if preErr == nil && preRun.RequestedScope.RunKind == "manager" {
+			return nil
+		}
 		if j.State == "paused" || j.State == "completed" || j.State == "failed" || j.State == "cancelled" {
 			return nil
 		}

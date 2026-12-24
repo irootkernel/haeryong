@@ -114,7 +114,11 @@ func rewriteSuppliedMetadata(raw []byte, versionID, baseVersionID, payloadSHA st
 // It never publishes automatically, never mutates original object bytes, and
 // transfers no personal Review or Notes.
 func (s *Service) AcceptTextCorrection(ctx context.Context, ownerPrincipalID, findingID, expectedETag string) (domain.ManagerCorrectionResult, error) {
-	return s.acceptTextCorrection(ctx, nil, domain.Request{}, ownerPrincipalID, findingID, expectedETag)
+	return s.acceptTextCorrection(ctx, nil, domain.Request{}, ownerPrincipalID, findingID, expectedETag, false)
+}
+
+func (s *Service) buildPolicyTextCorrectionDraft(ctx context.Context, findingID, expectedETag string) (domain.ManagerCorrectionResult, error) {
+	return s.acceptTextCorrection(ctx, nil, domain.Request{}, "", findingID, expectedETag, true)
 }
 
 // AcceptTextCorrectionIdempotent runs AcceptTextCorrection through the
@@ -145,7 +149,7 @@ func (s *Service) AcceptTextCorrectionIdempotent(ctx context.Context, auth app.A
 			commitResp = r
 		}
 		return r, e
-	}, req, ownerPrincipalID, findingID, expectedETag, &result)
+	}, req, ownerPrincipalID, findingID, expectedETag, false, &result)
 	if err != nil {
 		return domain.Response{}, err
 	}
@@ -165,6 +169,7 @@ func (s *Service) acceptTextCorrection(
 	commitFn func(func(app.WriteTx) error) (domain.Response, error),
 	_ domain.Request,
 	ownerPrincipalID, findingID, expectedETag string,
+	policyDriven bool,
 	outTarget ...*domain.ManagerCorrectionResult,
 ) (domain.ManagerCorrectionResult, error) {
 	var zero domain.ManagerCorrectionResult
@@ -207,7 +212,7 @@ func (s *Service) acceptTextCorrection(
 		if domain.FindingETag(f) != expectedETag {
 			return domain.ErrPrecondition
 		}
-		if f.Kind != "new_version_proposal" || f.Status != "proposed" {
+		if f.Kind != "new_version_proposal" || (f.Status != "proposed" && !(!policyDriven && f.Status == "blocked" && f.Reason == "attempt_no_final_output")) {
 			return domain.ErrTransition
 		}
 		if err := json.Unmarshal(f.Proposal, &prop); err != nil {
@@ -484,8 +489,48 @@ func (s *Service) acceptTextCorrection(
 		if err != nil {
 			return err
 		}
-		if domain.FindingETag(curFinding) != expectedETag || curFinding.Status != "proposed" {
+		if domain.FindingETag(curFinding) != expectedETag || (curFinding.Status != "proposed" && !(!policyDriven && curFinding.Status == "blocked" && curFinding.Reason == "attempt_no_final_output")) {
 			return domain.ErrPrecondition
+		}
+		if policyDriven {
+			if findingSuppressedByOwnerTx(tx, curFinding) {
+				return domain.ErrDenied
+			}
+			cfg, cErr := tx.Configuration()
+			if cErr != nil {
+				return cErr
+			}
+			pol, pErr := effectivePolicyForTx(tx, curFinding.JobID, cfg, []string{curDoc.ProjectID})
+			if pErr != nil {
+				return pErr
+			}
+			if pol.TextCorrection != "draft" {
+				return domain.ErrDenied
+			}
+			var runPtr *domain.ScanRun
+			if r, rErr := tx.ScanRun(curFinding.JobID); rErr == nil {
+				runPtr = &r
+			}
+			var factsWrap struct {
+				AttemptFacts *domain.ManagerAttemptFacts `json:"attempt_facts"`
+			}
+			attemptID := ""
+			if json.Unmarshal(curFinding.Proposal, &factsWrap) == nil && factsWrap.AttemptFacts != nil {
+				attemptID = factsWrap.AttemptFacts.AttemptID
+				if factsWrap.AttemptFacts.WebSearchRecorded {
+					return domain.ErrManagerWebSearchHeld
+				}
+				if factsWrap.AttemptFacts.EndedWithoutOutput {
+					return domain.ErrManagerNoOutputHeld
+				}
+			}
+			facts := loadAttemptFactsTx(tx, attemptID, runPtr)
+			if facts.WebSearchRecorded {
+				return domain.ErrManagerWebSearchHeld
+			}
+			if facts.EndedWithoutOutput {
+				return domain.ErrManagerNoOutputHeld
+			}
 		}
 		if err := tx.CreateContentSet(setID, app.EmptyInventorySHA256); err != nil {
 			return err
@@ -647,12 +692,16 @@ func (s *Service) acceptTextCorrection(
 		curFinding.Status = "applied"
 		curFinding.ApprovalRequired = false
 		curFinding.Reason = "correction_draft_created"
+		decidedBy := ownerID
+		if policyDriven {
+			curFinding.Reason = "policy_auto_draft_created"
+			decidedBy = "auto"
+		}
 		curFinding.AppliedRef, _ = json.Marshal(map[string]any{
 			"draft_id":            draftID,
 			"base_version_id":     baseVer.ID,
 			"proposed_version_id": newVersionID,
 		})
-		decidedBy := ownerID
 		curFinding.DecidedBy = &decidedBy
 		curFinding.DecidedAt = &now
 		curFinding.Revision++

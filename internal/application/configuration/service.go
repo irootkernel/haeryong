@@ -582,9 +582,7 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	}
 	retImpact, retConfirm := retentionImpact(old, next, lastVerifiedBackupAt)
 	impact["maintenance_schedule"] = scheduleImpact(old, next, s.AIEnabled, s.SchedulerAvailable)
-	impact["maintenance_policy"] = map[string]any{
-		"effective_timing": "next_job_or_phase_boundary",
-	}
+	impact["maintenance_policy"] = maintenancePolicyImpact(old, next)
 	impact["retention"] = retImpact
 	impact["requires_confirmation"] = exposure.Changed || retConfirm || len(permissions) > 0 || aiChanged || shellChanged
 	if old, next := networkPool(old), networkPool(next); old != next {
@@ -927,4 +925,83 @@ func (s *Service) SchedulerStatus(ctx context.Context) (domain.SchedulerStatus, 
 		return e
 	})
 	return out, err
+}
+
+func maintenancePolicyImpact(old, next map[string]any) map[string]any {
+	readMode := func(cfg map[string]any, section, key, def string) string {
+		m, _ := cfg["maintenance"].(map[string]any)
+		if section == "" {
+			if s, ok := m[key].(string); ok && s != "" {
+				return s
+			}
+			return def
+		}
+		sub, _ := m[section].(map[string]any)
+		if s, ok := sub[key].(string); ok && s != "" {
+			return s
+		}
+		return def
+	}
+	out := map[string]any{
+		"effective_timing": "next_job_or_phase_boundary",
+		"text_correction":  readMode(next, "", "text_correction", "propose"),
+		"archive_proposal": readMode(next, "auto_apply", "archive_proposal", "propose"),
+		"trash_proposal":   readMode(next, "auto_apply", "trash_proposal", "propose"),
+	}
+	if oldTC := readMode(old, "", "text_correction", "propose"); oldTC != out["text_correction"] {
+		out["text_correction_changed"] = true
+	}
+	if oldAP := readMode(old, "auto_apply", "archive_proposal", "propose"); oldAP != out["archive_proposal"] {
+		out["archive_proposal_changed"] = true
+	}
+	if oldTP := readMode(old, "auto_apply", "trash_proposal", "propose"); oldTP != out["trash_proposal"] {
+		out["trash_proposal_changed"] = true
+	}
+	// TE L5: Surface project-scoped overrides for the new policy categories.
+	projOverrides := map[string]any{}
+	readProj := func(cfg map[string]any, pid, section, key string) (string, bool) {
+		projs, _ := cfg["projects"].(map[string]any)
+		p, _ := projs[pid].(map[string]any)
+		m, _ := p["maintenance"].(map[string]any)
+		if section == "" {
+			s, ok := m[key].(string)
+			return s, ok && s != ""
+		}
+		sub, _ := m[section].(map[string]any)
+		s, ok := sub[key].(string)
+		return s, ok && s != ""
+	}
+	seenPID := map[string]bool{}
+	for _, cfgMap := range []map[string]any{old, next} {
+		projs, _ := cfgMap["projects"].(map[string]any)
+		for pid := range projs {
+			seenPID[pid] = true
+		}
+	}
+	for pid := range seenPID {
+		entry := map[string]any{}
+		for _, spec := range []struct{ section, key string }{
+			{"", "text_correction"},
+			{"auto_apply", "archive_proposal"},
+			{"auto_apply", "trash_proposal"},
+		} {
+			ov, oOK := readProj(old, pid, spec.section, spec.key)
+			nv, nOK := readProj(next, pid, spec.section, spec.key)
+			if oOK || nOK {
+				if nOK {
+					entry[spec.key] = nv
+				}
+				if ov != nv || oOK != nOK {
+					entry[spec.key+"_changed"] = true
+				}
+			}
+		}
+		if len(entry) > 0 {
+			projOverrides[pid] = entry
+		}
+	}
+	if len(projOverrides) > 0 {
+		out["project_overrides"] = projOverrides
+	}
+	return out
 }

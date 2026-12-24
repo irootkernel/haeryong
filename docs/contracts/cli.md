@@ -868,3 +868,18 @@ the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
 - `haeryong manager personas list` prints configured personas, library/project
   defaults, `config_revision`, and embedded role-contract digests. Persona edits
   reuse the existing revisioned `haeryong config plan` / `config apply` commands.
+
+## Manager runs and proposals (TASK-012-04)
+
+- `haeryong manager runs start [--projects <id1,id2>|--project <id>] [--include-library] [--persona-id <id>] [--web-search]`
+  admits a manual manager run; fails closed with exit code `5`
+  (`FEATURE_NOT_READY`) when `ai.enabled: false`.
+- `haeryong manager proposals list [--project <id>] [--kind <k>] [--status <s>] [--attempt-id <id>] [--cursor <c>] [--limit N]`
+  lists owner-visible manager proposals (available under `ai.enabled: false`).
+- `haeryong manager proposals show --finding <id>` displays before/after text
+  and target version currency for a correction, or reason class, replacing
+  document, and live impact counts for a lifecycle proposal.
+- `haeryong manager proposals approve --finding <id> --if-match <etag> [--expected-revision <rev>] [--impact-digest <sha256>]` approves
+  a text correction (unpublished draft only, refusing stale base) or a
+  lifecycle proposal (through its lifecycle impact plan, optionally bound to
+  the displayed document revision and impact digest).

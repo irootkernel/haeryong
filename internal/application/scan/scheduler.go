@@ -220,7 +220,15 @@ func resolveConfiguredScheduleSpecs(tx app.WriteTx, cfg domain.Configuration) ([
 	if coalescePolicy == "" {
 		coalescePolicy = "coalesce_one"
 	}
-	libSpecHash := ComputeScheduleSpecHash("library", libMode, libInterval, libCron, libTZ, coalescePolicy, libraryTargetProjects)
+	libRunKind := ""
+	if libPolicy.Schedule != nil && libPolicy.Schedule.RunKind == "manager" {
+		libRunKind = "manager"
+	}
+	libSpecKey := "library"
+	if libRunKind == "manager" {
+		libSpecKey = "library#manager"
+	}
+	libSpecHash := ComputeScheduleSpecHash(libSpecKey, libMode, libInterval, libCron, libTZ, coalescePolicy, libraryTargetProjects)
 	specs := []configuredScheduleSpec{
 		{
 			ScheduleKey:         "library",
@@ -268,7 +276,11 @@ func resolveConfiguredScheduleSpecs(tx app.WriteTx, cfg domain.Configuration) ([
 			pCoalesce = "coalesce_one"
 		}
 		sKey := "project:" + pid
-		pSpecHash := ComputeScheduleSpecHash(sKey, pMode, pInterval, pCron, pTZ, pCoalesce, []string{pid})
+		pSpecKey := sKey
+		if projPolicy.Schedule != nil && projPolicy.Schedule.RunKind == "manager" {
+			pSpecKey = sKey + "#manager"
+		}
+		pSpecHash := ComputeScheduleSpecHash(pSpecKey, pMode, pInterval, pCron, pTZ, pCoalesce, []string{pid})
 		specs = append(specs, configuredScheduleSpec{
 			ScheduleKey:         sKey,
 			ScopeKind:           "project",
@@ -950,6 +962,27 @@ func (s *Service) evaluateDueSchedule(
 		persisted.UpdatedAt = nowStr
 		sched = persisted
 		return tx.UpsertMaintenanceSchedule(persisted)
+	}
+
+	if spec.EffectivePolicy.Schedule != nil && spec.EffectivePolicy.Schedule.RunKind == "manager" && s.OnManagerScheduleDue != nil {
+		if len(spec.TargetProjects) == 0 {
+			err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+				return recordNonJobOutcome(tx, "skipped_empty_scope", "empty_scope")
+			})
+			return false, err
+		}
+		includeLibrary := spec.ScopeKind == "library" && spec.EffectivePolicy.Scope == "all_allowed_projects"
+		admitted, err := s.OnManagerScheduleDue(
+			ctx, sched, spec.TargetProjects, includeLibrary,
+			occurrenceID, firstDueStr, nowStr, nextDuePtr, coalescedMissedCount, elapsedSteps, uncheckedWindow,
+		)
+		if err != nil {
+			return false, err
+		}
+		if admitted {
+			clearPendingGap()
+		}
+		return admitted, nil
 	}
 
 	if len(spec.TargetProjects) == 0 {

@@ -8,6 +8,13 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
+// ApplyAutoOverlayFinding materializes an eligible related_explanation or
+// topic_assignment finding through the existing overlay storage path during
+// post-attempt policy settlement.
+func ApplyAutoOverlayFinding(tx app.WriteTx, f *domain.Finding, config int64, now string) error {
+	return storeManagementFinding(tx, f, "auto", config, now)
+}
+
 // Called only after ApplyMaintenance's current input, scope, lifecycle and policy
 // fences. This adds no provider operation or semantic interpretation.
 func storeManagementFinding(tx app.WriteTx, f *domain.Finding, mode string, config int64, now string) error {

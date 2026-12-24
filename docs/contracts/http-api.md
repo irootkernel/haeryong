@@ -1759,3 +1759,33 @@ in `tests/contracts/operation-manifest.json` (`210` total routes: `200`
   `role_contracts` SHA-256 digests. Persona mutations reuse the existing
   `POST /api/v1/configuration/plans` and `POST /api/v1/configuration/plans/{id}/commit`
   endpoints.
+
+### Manager runs and proposals (TASK-012-04)
+
+- `POST /api/v1/manager/runs` — AI-gated (`requires: "features.ai"`, fails
+  closed with `503 FEATURE_NOT_READY` under default `ai.enabled: false`).
+  Requires `Idempotency-Key`. Admits one session job per target project and,
+  when `include_library: true`, one library-wide job spanning all active
+  projects, reusing coalescing and stop fences. Excess jobs queue cleanly as
+  `state: "queued"` with `max_concurrent_ai_jobs` bounded at dispatch time
+  (`TASK-009-03`).
+- `GET/HEAD /api/v1/manager/proposals` — non-AI-gated owner list of manager
+  proposals (`?project_id=&kind=&status=&attempt_id=&limit=&cursor=`). Projects
+  `correction` (`page_path`, `before_text`, `after_text`, `target_version_id`,
+  `base_is_current`) for text corrections and `lifecycle` (`operation`,
+  `reason_class`, `replacing_document_id`, live `impact`, `affected_references`)
+  for lifecycle proposals, plus `held_reason`, `web_search_recorded`, and
+  `ended_without_output`.
+- `GET/HEAD /api/v1/manager/proposals/{id}` — non-AI-gated single proposal view
+  with `ETag`.
+- `POST /api/v1/manager/proposals/{id}/approve` — non-AI-gated owner approval
+  (`class: "destructive"`, `preconditions: [If-Match]`) requiring
+  `Idempotency-Key` and `If-Match`. Optional JSON body carries
+  `expected_revision` and `impact_digest` to bind lifecycle approvals to the
+  displayed document revision (`409 VERSION_CONFLICT`) and impact digest
+  (`412 PRECONDITION_FAILED`). Text corrections reuse
+  `AcceptTextCorrectionIdempotent` (refusing stale base with `409 VERSION_CONFLICT`
+  and building an unpublished draft only). Lifecycle proposals commit through
+  the existing lifecycle impact plan path (`lifecycle_plans` + `CommitLifecycle`).
+  Explicit owner approval and rejection also apply to findings held with
+  `status: "blocked"` and `reason: "attempt_no_final_output"`.

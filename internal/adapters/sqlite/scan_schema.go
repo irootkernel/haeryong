@@ -39,6 +39,16 @@ func (s *Store) validateScanDeclarations(ctx context.Context) error {
 	return s.validateDDL(ctx, scanMigration, "scan")
 }
 
+func (s *Store) validateScanDeclarationsV35(ctx context.Context) error {
+	ddl := strings.Replace(
+		scanMigration,
+		`'new_version_proposal','new_document_proposal'`,
+		`'new_version_proposal','new_document_proposal','lifecycle_proposal'`,
+		1,
+	)
+	return s.validateDDL(ctx, ddl, "scan")
+}
+
 func (s *Store) validateMaintenanceDeclarations(ctx context.Context) error {
 	return s.validateDDL(ctx, maintenanceMigration, "maintenance")
 }

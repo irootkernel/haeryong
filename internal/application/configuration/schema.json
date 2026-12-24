@@ -49,7 +49,8 @@
       "topic_assignment",
       "freshness_assessment",
       "new_version_proposal",
-      "new_document_proposal"
+      "new_document_proposal",
+      "lifecycle_proposal"
     ],
     "finding.origin": [
       "deterministic",
@@ -611,7 +612,8 @@
             "topic_assignment",
             "freshness_assessment",
             "new_version_proposal",
-            "new_document_proposal"
+            "new_document_proposal",
+            "lifecycle_proposal"
           ]
         },
         "origin": {
@@ -2346,6 +2348,12 @@
         "timezone": {
           "type": "string",
           "minLength": 1
+        },
+        "run_kind": {
+          "enum": [
+            "scan",
+            "manager"
+          ]
         }
       },
       "required": [
@@ -2428,6 +2436,19 @@
                 "propose",
                 "auto"
               ]
+            },
+            "archive_proposal": {
+              "enum": [
+                "disabled",
+                "propose",
+                "auto"
+              ]
+            },
+            "trash_proposal": {
+              "enum": [
+                "disabled",
+                "propose"
+              ]
             }
           },
           "required": [
@@ -2439,6 +2460,13 @@
           "additionalProperties": false
         },
         "content_generation": {
+          "enum": [
+            "disabled",
+            "propose",
+            "draft"
+          ]
+        },
+        "text_correction": {
           "enum": [
             "disabled",
             "propose",
@@ -3325,12 +3353,32 @@
                 "propose",
                 "auto"
               ]
+            },
+            "archive_proposal": {
+              "enum": [
+                "disabled",
+                "propose",
+                "auto"
+              ]
+            },
+            "trash_proposal": {
+              "enum": [
+                "disabled",
+                "propose"
+              ]
             }
           },
           "required": [],
           "additionalProperties": false
         },
         "content_generation": {
+          "enum": [
+            "disabled",
+            "propose",
+            "draft"
+          ]
+        },
+        "text_correction": {
           "enum": [
             "disabled",
             "propose",

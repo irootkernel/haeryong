@@ -16,4 +16,7 @@ type ManagerTx interface {
 	ManagerNote(noteID string) (domain.ManagerNote, error)
 	ListManagerNotes(filter domain.ManagerNoteFilter, afterCreatedAt, afterID string, limit int) ([]domain.ManagerNote, error)
 	DeleteManagerNote(noteID, deletedAt string) error
+	ListManagerProposals(filter domain.ManagerProposalFilter, afterCreatedAt, afterID string, limit int) ([]domain.Finding, error)
+	ListFindingsByAttempt(attemptID string) ([]domain.Finding, error)
+	CountActiveManagerJobs() (int, error)
 }

@@ -1206,3 +1206,18 @@ type `renderer_origin_binding`. Re-read Describe on these events,
 `resync.required`, reconnect and immediately before Open to account for
 changes made by another process. Rebuild frame and form policy from the
 current result and retire any invalid selection.
+
+## Manager runs and lifecycle proposals (TASK-012-04)
+
+- Manager runs reuse `jobs` (`kind='scan'`, `scope.run_kind='manager'`,
+  `scope.origin='manager_run'`), `scan_runs`, `ActiveCoalescedScan`,
+  `max_concurrent_ai_jobs`, stop fences (`cancel_requested`), and
+  `maintenance_schedules` / `schedule_occurrences` (when `schedule.run_kind='manager'`).
+- The legacy scan worker skips `run_kind='manager'` jobs after honoring
+  `cancel_requested` / `ConfirmStop`.
+- Server-observed safety facts (`web_search_recorded`, `ended_without_output`)
+  are stored in `resource_revisions` (`resource_kind='manager_attempt_facts'`)
+  and keep findings as proposals (or `blocked` for no-final-output) regardless
+  of category policy.
+- Approved or policy-auto-applied `archive_proposal` actions commit through
+  `lifecycle_plans` and emit the existing `document.lifecycle_changed` event.

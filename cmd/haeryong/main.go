@@ -79,7 +79,7 @@ func parse(args []string) (options, error) {
 			continue
 		}
 		key, value, equals := strings.Cut(arg, "=")
-		if key == "--json" || key == "--no-input" || key == "--new-document" || key == "--resolve-link" || key == "--confirm" || key == "--confirmed" || key == "--unadopted" || key == "--include-retained-sources" || key == "--all-allowed-projects" || key == "--active-only" {
+		if key == "--json" || key == "--no-input" || key == "--new-document" || key == "--resolve-link" || key == "--confirm" || key == "--confirmed" || key == "--unadopted" || key == "--include-retained-sources" || key == "--all-allowed-projects" || key == "--active-only" || key == "--include-library" || key == "--web-search" {
 			if equals {
 				return opt, invalid("boolean flags do not accept a value")
 			}
@@ -94,7 +94,7 @@ func parse(args []string) (options, error) {
 		}
 		switch key {
 		case "--" + managedProfileFlag:
-		case "--context-ref", "--review", "--revisit", "--document-purpose", "--work", "--receipt", "--draft", "--impact", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--credential-file", "--attempt-id", "--provider-id", "--ttl-seconds", "--note-id", "--scope-kind", "--topic", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions", "--category":
+		case "--context-ref", "--review", "--revisit", "--document-purpose", "--work", "--receipt", "--draft", "--impact", "--impact-digest", "--finding", "--expected-finding-revision", "--pinned", "--depth", "--job", "--status", "--target-set", "--source-mode", "--request-file", "--provider-binary", "--capture", "--other", "--read", "--decision", "--expected-attempt-generation", "--destination", "--metadata-destination", "--records", "--choices", "--index", "--expected-revision", "--flag", "--action", "--if-match", "--if-none-match", "--profile", "--data-dir", "--volume-root", "--port", "--endpoint", "--credential", "--credential-file", "--attempt-id", "--provider-id", "--ttl-seconds", "--note-id", "--scope-kind", "--topic", "--persona-id", "--projects", "--client-dir", "--operation-id", "--project", "--document", "--base-version", "--metadata", "--version", "--path", "--output", "--input", "--state", "--cursor", "--limit", "--directory", "--kind", "--file", "--format", "--expected-config-revision", "--scope", "--name", "--evidence", "--expected-sha256", "--expected-excerpt-file", "--source-id", "--root-path", "--repo-id", "--retention-mode", "--provider-ids", "--plan-id", "--page", "--region", "--coverage-set", "--reference-id", "--query", "--lifecycle", "--versions", "--category":
 		default:
 			return opt, invalid("unsupported flag: " + key)
 		}

@@ -273,4 +273,5 @@ CREATE TABLE purge_candidates(job_id TEXT NOT NULL REFERENCES purge_intents(job_
 	providerNeutralMigration,
 	managerMigration,
 	managerNotesMigration,
+	managerRunsMigration,
 }

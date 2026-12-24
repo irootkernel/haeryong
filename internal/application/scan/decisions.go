@@ -58,23 +58,34 @@ func RecordProposalFinding(tx app.WriteTx, f *domain.Finding, mode string, confi
 	return saveDecisionFinding(tx, f, mode, config, now)
 }
 
+// RecordProposalFindingMode records a proposal finding and returns the
+// effective mode after owner-decision suppression/downgrade rules.
+func RecordProposalFindingMode(tx app.WriteTx, f *domain.Finding, mode string, config int64, now string) (string, error) {
+	return saveDecisionFindingMode(tx, f, mode, config, now)
+}
+
 func saveDecisionFinding(tx app.WriteTx, f *domain.Finding, mode string, config int64, now string) error {
+	_, err := saveDecisionFindingMode(tx, f, mode, config, now)
+	return err
+}
+
+func saveDecisionFindingMode(tx app.WriteTx, f *domain.Finding, mode string, config int64, now string) (string, error) {
 	b, e := captureDecisionBasis(tx, *f)
 	if e != nil {
-		return e
+		return "propose", e
 	}
 	d, found, e := tx.FindingDecision(b.Key)
 	if e != nil {
-		return e
+		return "propose", e
 	}
 	if found && d.Revision != b.OwnerRevision {
 		f.Status = "stale"
 		f.Reason = "owner_decision_changed"
 		f.ApprovalRequired = false
 		if e = tx.PutFinding(*f); e != nil {
-			return e
+			return "propose", e
 		}
-		return tx.SaveFindingDecisionBasis(b)
+		return "propose", tx.SaveFindingDecisionBasis(b)
 	}
 	if found && (d.Action == "reject" || d.Action == "undo") {
 		mode = "propose"
@@ -88,9 +99,9 @@ func saveDecisionFinding(tx app.WriteTx, f *domain.Finding, mode string, config 
 		}
 	}
 	if e = storeManagementFinding(tx, f, mode, config, now); e != nil {
-		return e
+		return mode, e
 	}
-	return tx.SaveFindingDecisionBasis(b)
+	return mode, tx.SaveFindingDecisionBasis(b)
 }
 func (s *Service) FindingAction(ctx context.Context, token, key, id, etag, decision string, body []byte) (domain.Response, error) {
 	if decision != "approve" && decision != "reject" {
@@ -116,11 +127,14 @@ func (s *Service) FindingAction(ctx context.Context, token, key, id, etag, decis
 		if etag != domain.FindingETag(f) {
 			return domain.Response{}, domain.ErrPrecondition
 		}
-		if f.Status != "proposed" && !(f.Status == "blocked" && decision == "approve") {
+		if f.Status != "proposed" && !(f.Status == "blocked" && (decision == "approve" || (decision == "reject" && f.Reason == "attempt_no_final_output"))) {
 			return domain.Response{}, actionError(409, "INVALID_TRANSITION", "historical_finding")
 		}
 		if decision == "approve" && (f.Kind == "new_document_proposal" || f.Kind == "new_version_proposal") {
 			return domain.Response{}, actionError(409, "INVALID_TRANSITION", "content_requires_draft_generation")
+		}
+		if decision == "approve" && f.Kind == "lifecycle_proposal" {
+			return domain.Response{}, actionError(409, "INVALID_TRANSITION", "lifecycle_requires_impact_plan")
 		}
 		b, exists, e := tx.FindingDecisionBasis(id)
 		if e != nil {

@@ -19,8 +19,9 @@ import (
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 type handler struct {
-	core *appmanager.Service
-	auth *appauth.Service
+	core          *appmanager.Service
+	auth          *appauth.Service
+	runsAvailable bool
 }
 
 type missingHeader string
@@ -28,9 +29,16 @@ type missingHeader string
 func (e missingHeader) Error() string { return "missing required header" }
 
 // New returns the additive owner-only HTTP handler for manager tool-call audit
-// reads and accepting text correction proposals into unpublished draft candidates.
+// reads, manager run admission, owner proposal list/show/approve, notes, and personas.
 func New(core *appmanager.Service, auth *appauth.Service) http.Handler {
-	return &handler{core: core, auth: auth}
+	return NewWithRuns(core, auth, true)
+}
+
+// NewWithRuns returns the manager HTTP handler with an explicit AI-gate flag for
+// POST /api/v1/manager/runs. Owner proposal, note, and persona surfaces remain
+// available even when runsAvailable is false (default ai.enabled: false).
+func NewWithRuns(core *appmanager.Service, auth *appauth.Service, runsAvailable bool) http.Handler {
+	return &handler{core: core, auth: auth, runsAvailable: runsAvailable}
 }
 
 func route(r *http.Request) []string {
@@ -67,6 +75,18 @@ func (h *handler) Handles(r *http.Request) bool {
 		return true
 	}
 	if len(p) == 2 && p[0] == "manager" && p[1] == "personas" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 2 && p[0] == "manager" && p[1] == "runs" && r.Method == http.MethodPost {
+		return true
+	}
+	if len(p) == 2 && p[0] == "manager" && p[1] == "proposals" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 3 && p[0] == "manager" && p[1] == "proposals" && p[2] != "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 4 && p[0] == "manager" && p[1] == "proposals" && p[2] != "" && p[3] == "approve" && r.Method == http.MethodPost {
 		return true
 	}
 	return false
@@ -128,10 +148,14 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, domain.ErrManagerStaleBase):
 		status, code = http.StatusConflict, "VERSION_CONFLICT"
 	case errors.Is(err, domain.ErrManagerNoMatch):
-		status, code = http.StatusConflict, "NO_MATCH"
+		status, code = http.StatusConflict, "INVALID_TRANSITION"
 	case errors.Is(err, domain.ErrManagerAmbiguous):
-		status, code = http.StatusConflict, "AMBIGUOUS_MATCH"
-	case errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrTransition):
+		status, code = http.StatusConflict, "INVALID_TRANSITION"
+	case errors.Is(err, domain.ErrManagerBudgetExhausted):
+		status, code = http.StatusTooManyRequests, "BUDGET_EXHAUSTED"
+	case errors.Is(err, domain.ErrFeatureNotReady):
+		status, code = http.StatusServiceUnavailable, "FEATURE_NOT_READY"
+	case errors.Is(err, domain.ErrManagerCancelled), errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrTransition):
 		status, code = http.StatusConflict, "INVALID_TRANSITION"
 	case errors.Is(err, domain.ErrInvalidTarget):
 		status, code = http.StatusBadRequest, "INVALID_REQUEST"
@@ -290,6 +314,131 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, r, http.StatusOK, view)
+	case len(p) == 2 && p[0] == "manager" && p[1] == "runs" && r.Method == http.MethodPost:
+		if !h.runsAvailable {
+			writeErr(w, r, domain.ErrFeatureNotReady)
+			return
+		}
+		keys := r.Header.Values("Idempotency-Key")
+		if len(keys) == 0 {
+			writeErr(w, r, missingHeader("Idempotency-Key"))
+			return
+		}
+		if len(keys) != 1 || !uuidPattern.MatchString(keys[0]) {
+			writeErr(w, r, session.ErrInvalid)
+			return
+		}
+		var req domain.ManagerRunRequest
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeErr(w, r, domain.ErrInvalidTarget)
+			return
+		}
+		req.Origin = "manual"
+		rawBody, _ := json.Marshal(req)
+		opReq := domain.Request{
+			Key:    domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: keys[0]},
+			Method: http.MethodPost,
+			Target: "/api/v1/manager/runs",
+			Body:   rawBody,
+		}
+		resp, err := h.core.AdmitManagerRunIdempotent(r.Context(), h.auth.Authority(token), opReq, actor.PrincipalID, req)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		var data any
+		if json.Unmarshal(resp.Body, &data) != nil {
+			data = json.RawMessage(resp.Body)
+		}
+		writeJSON(w, r, resp.Status, data)
+	case len(p) == 2 && p[0] == "manager" && p[1] == "proposals" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		var limit int
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil {
+				writeErr(w, r, domain.ErrInvalidTarget)
+				return
+			}
+			limit = v
+		}
+		filter := domain.ManagerProposalFilter{
+			ProjectID: r.URL.Query().Get("project_id"),
+			Kind:      r.URL.Query().Get("kind"),
+			Status:    r.URL.Query().Get("status"),
+			AttemptID: r.URL.Query().Get("attempt_id"),
+			Limit:     limit,
+			Cursor:    r.URL.Query().Get("cursor"),
+		}
+		page, err := h.core.ListProposals(r.Context(), filter)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, page)
+	case len(p) == 3 && p[0] == "manager" && p[1] == "proposals" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		prop, err := h.core.GetProposal(r.Context(), p[2])
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		w.Header().Set("ETag", prop.ETag)
+		writeJSON(w, r, http.StatusOK, prop)
+	case len(p) == 4 && p[0] == "manager" && p[1] == "proposals" && p[3] == "approve" && r.Method == http.MethodPost:
+		keys := r.Header.Values("Idempotency-Key")
+		if len(keys) == 0 {
+			writeErr(w, r, missingHeader("Idempotency-Key"))
+			return
+		}
+		if len(keys) != 1 || !uuidPattern.MatchString(keys[0]) {
+			writeErr(w, r, session.ErrInvalid)
+			return
+		}
+		tags := r.Header.Values("If-Match")
+		if len(tags) == 0 {
+			writeErr(w, r, missingHeader("If-Match"))
+			return
+		}
+		if len(tags) != 1 || !strings.HasPrefix(tags[0], `"`) || !strings.HasSuffix(tags[0], `"`) {
+			writeErr(w, r, session.ErrInvalid)
+			return
+		}
+		var approveReq domain.ManagerApproveRequest
+		rawApproveBody := []byte("{}")
+		if r.Body != nil {
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&approveReq); err != nil && err.Error() != "EOF" {
+				writeErr(w, r, domain.ErrInvalidTarget)
+				return
+			}
+			if b, err := json.Marshal(approveReq); err == nil {
+				rawApproveBody = b
+			}
+		}
+		opReq := domain.Request{
+			Key:           domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: keys[0]},
+			Method:        http.MethodPost,
+			Target:        "/api/v1/manager/proposals/" + url.PathEscape(p[2]) + "/approve",
+			Body:          rawApproveBody,
+			Preconditions: map[string]string{"if-match": tags[0]},
+		}
+		resp, err := h.core.ApproveProposalIdempotent(r.Context(), h.auth.Authority(token), opReq, actor.PrincipalID, p[2], tags[0], approveReq)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		for k, v := range resp.Headers {
+			if k == "ETag" || k == "Location" {
+				w.Header().Set(k, v)
+			}
+		}
+		var data any
+		if json.Unmarshal(resp.Body, &data) != nil {
+			data = json.RawMessage(resp.Body)
+		}
+		writeJSON(w, r, resp.Status, data)
 	default:
 		writeErr(w, r, domain.ErrNotFound)
 	}

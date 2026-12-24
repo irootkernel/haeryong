@@ -158,6 +158,15 @@ func (*BaseWriteTx) ListManagerNotes(domain.ManagerNoteFilter, string, string, i
 func (*BaseWriteTx) DeleteManagerNote(string, string) error {
 	panic("storagetest: unimplemented WriteTx.DeleteManagerNote")
 }
+func (*BaseWriteTx) ListManagerProposals(domain.ManagerProposalFilter, string, string, int) ([]domain.Finding, error) {
+	panic("storagetest: unimplemented WriteTx.ListManagerProposals")
+}
+func (*BaseWriteTx) ListFindingsByAttempt(string) ([]domain.Finding, error) {
+	panic("storagetest: unimplemented WriteTx.ListFindingsByAttempt")
+}
+func (*BaseWriteTx) CountActiveManagerJobs() (int, error) {
+	panic("storagetest: unimplemented WriteTx.CountActiveManagerJobs")
+}
 func (*BaseWriteTx) PutAssessment(domain.Assessment, []domain.AssessmentUnit) error {
 	panic("storagetest: unimplemented WriteTx.PutAssessment")
 }

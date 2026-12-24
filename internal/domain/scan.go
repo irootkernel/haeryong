@@ -19,6 +19,8 @@ type ScanAutoApplyPolicy struct {
 	RelatedExplanation  string `json:"related_explanation"`
 	TopicAssignment     string `json:"topic_assignment"`
 	FreshnessAssessment string `json:"freshness_assessment"`
+	ArchiveProposal     string `json:"archive_proposal,omitempty"`
+	TrashProposal       string `json:"trash_proposal,omitempty"`
 }
 
 type ScanSchedulePolicy struct {
@@ -26,6 +28,7 @@ type ScanSchedulePolicy struct {
 	IntervalSeconds *int64  `json:"interval_seconds"`
 	Cron            *string `json:"cron"`
 	Timezone        string  `json:"timezone"`
+	RunKind         string  `json:"run_kind,omitempty"`
 }
 
 type ScanPolicySnapshot struct {
@@ -40,6 +43,7 @@ type ScanPolicySnapshot struct {
 	MaxRunSeconds             int                 `json:"max_run_seconds"`
 	AutoApply                 ScanAutoApplyPolicy `json:"auto_apply"`
 	ContentGeneration         string              `json:"content_generation"`
+	TextCorrection            string              `json:"text_correction,omitempty"`
 }
 
 type ScanSourceSelector struct {
@@ -70,6 +74,9 @@ type ScanRequestedScope struct {
 	SourceMode              string               `json:"source_mode,omitempty"`
 	TargetSetID             string               `json:"target_set_id,omitempty"`
 	Sources                 []ScanSourceSelector `json:"sources,omitempty"`
+	RunKind                 string               `json:"run_kind,omitempty"`
+	PersonaID               string               `json:"persona_id,omitempty"`
+	WebSearch               bool                 `json:"web_search,omitempty"`
 }
 
 type ScanSourceTarget struct {
@@ -154,6 +161,7 @@ type ScanStopIntent struct {
 type ScanPolicyProjectModes struct {
 	AutoApply         ScanAutoApplyPolicy `json:"auto_apply"`
 	ContentGeneration string              `json:"content_generation"`
+	TextCorrection    string              `json:"text_correction,omitempty"`
 }
 
 type ScanPolicyRevisionObservation struct {
@@ -163,6 +171,7 @@ type ScanPolicyRevisionObservation struct {
 	ProjectID            string               `json:"project_id,omitempty"`
 	AutoApply            *ScanAutoApplyPolicy `json:"auto_apply,omitempty"`
 	ContentGeneration    string               `json:"content_generation,omitempty"`
+	TextCorrection       string               `json:"text_correction,omitempty"`
 }
 
 type ScanPolicyAudit struct {
@@ -449,6 +458,7 @@ type ScanRequest struct {
 	Sources                 []ScanSourceSelector `json:"sources,omitempty"`
 	FindingID               string               `json:"finding_id,omitempty"`
 	ExpectedFindingRevision *int64               `json:"expected_finding_revision,omitempty"`
+	RunKind                 string               `json:"run_kind,omitempty"`
 }
 
 func intersectScopeStrings(a, b []string) []string {

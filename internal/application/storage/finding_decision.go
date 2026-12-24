@@ -33,7 +33,7 @@ func FindingMaterialValue(v any) any {
 		out := map[string]any{}
 		for k, v := range x {
 			switch k {
-			case "job_id", "finding_id", "assessment_id", "coverage_set_id", "target_set_id", "read_id", "verification_id", "attempt_id", "captured_at", "assessed_at", "verified_at", "checked_at", "created_at", "updated_at", "rationale", "uncertainty", "config_revision", "permissions_revision", "shortlist_fingerprint", "captured_read_id", "source_capture_id", "owner_decision_revisions":
+			case "job_id", "finding_id", "assessment_id", "coverage_set_id", "target_set_id", "read_id", "verification_id", "attempt_id", "attempt_facts", "captured_at", "assessed_at", "verified_at", "checked_at", "created_at", "updated_at", "rationale", "uncertainty", "config_revision", "permissions_revision", "shortlist_fingerprint", "captured_read_id", "source_capture_id", "owner_decision_revisions":
 				continue
 			}
 			out[k] = FindingMaterialValue(v)

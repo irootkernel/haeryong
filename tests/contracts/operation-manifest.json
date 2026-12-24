@@ -2788,6 +2788,81 @@
       "actor": "user",
       "body": "none",
       "response": "none"
+    },
+    {
+      "id": "admit-manager-run",
+      "method": "POST",
+      "path": "/api/v1/manager/runs",
+      "class": "action",
+      "remote": false,
+      "actor": "user",
+      "requires": "features.ai",
+      "cost": "provider",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json"
+    },
+    {
+      "id": "list-manager-proposals",
+      "method": "GET",
+      "path": "/api/v1/manager/proposals",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-proposals",
+      "method": "HEAD",
+      "path": "/api/v1/manager/proposals",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-manager-proposal",
+      "method": "GET",
+      "path": "/api/v1/manager/proposals/{id}",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-proposal",
+      "method": "HEAD",
+      "path": "/api/v1/manager/proposals/{id}",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "approve-manager-proposal",
+      "method": "POST",
+      "path": "/api/v1/manager/proposals/{id}/approve",
+      "class": "destructive",
+      "remote": false,
+      "actor": "user",
+      "idempotency": "key-required",
+      "outcome_lookup": "operation-outcome",
+      "body": "json",
+      "response": "json",
+      "preconditions": [
+        {
+          "in": "header",
+          "name": "If-Match"
+        }
+      ],
+      "request_headers": [
+        "If-Match"
+      ]
     }
   ],
   "errors": [

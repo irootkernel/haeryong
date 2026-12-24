@@ -289,7 +289,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					dispatcher.Scans = work.DisabledScans{Store: store}
 					return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 						httpsource.New(sourceCore),
-						httpmanager.New(managerCore, core),
+						httpmanager.NewWithRuns(managerCore, core, false),
 						httpimports.NewDrafts(imports, readerHTTP.DraftPreviewHandler(imports)),
 						readerHTTP,
 						httpconfig.New(configurationCore),
@@ -334,6 +334,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					return fn, ok
 				}
 				scanCore := scan.New(store, core, store, nil)
+				scanCore.OnManagerScheduleDue = managerCore.AdmitScheduledManagerRun
 				scanWorker := scan.NewWorker(store, store)
 				scanWorker.Sources = sourceCore
 				scanWorker.Scheduler = scanCore
@@ -409,7 +410,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 					httpsource.New(sourceCore),
 					httpscans.New(scanCore),
-					httpmanager.New(managerCore, core),
+					httpmanager.NewWithRuns(managerCore, core, true),
 					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
 					readerHTTP,
 					httpconfig.New(configurationCore),

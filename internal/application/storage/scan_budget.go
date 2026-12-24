@@ -231,6 +231,24 @@ func ValidateScanAutoApplyMode(mode string) bool {
 	}
 }
 
+func ValidateTrashProposalMode(mode string) bool {
+	switch mode {
+	case "disabled", "propose":
+		return true
+	default:
+		return false
+	}
+}
+
+func ValidateTextCorrectionMode(mode string) bool {
+	switch mode {
+	case "disabled", "propose", "draft":
+		return true
+	default:
+		return false
+	}
+}
+
 func StricterAutoApplyMode(a, b string) string {
 	rank := func(m string) int {
 		switch m {
@@ -283,6 +301,7 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 				IntervalSeconds *int64  `json:"interval_seconds"`
 				Cron            *string `json:"cron"`
 				Timezone        string  `json:"timezone"`
+				RunKind         string  `json:"run_kind"`
 			} `json:"schedule"`
 			Scope                     string                     `json:"scope"`
 			ProjectIDs                []string                   `json:"project_ids"`
@@ -293,6 +312,7 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 			MaxRunSeconds             int                        `json:"max_run_seconds"`
 			AutoApply                 domain.ScanAutoApplyPolicy `json:"auto_apply"`
 			ContentGeneration         string                     `json:"content_generation"`
+			TextCorrection            string                     `json:"text_correction"`
 		} `json:"maintenance"`
 		Projects map[string]struct {
 			Maintenance *struct {
@@ -301,6 +321,7 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 					IntervalSeconds *int64  `json:"interval_seconds"`
 					Cron            *string `json:"cron"`
 					Timezone        *string `json:"timezone"`
+					RunKind         *string `json:"run_kind"`
 				} `json:"schedule"`
 				Depth                     *string `json:"depth"`
 				MaxConcurrentAIJobs       *int    `json:"max_concurrent_ai_jobs"`
@@ -311,8 +332,11 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 					RelatedExplanation  *string `json:"related_explanation"`
 					TopicAssignment     *string `json:"topic_assignment"`
 					FreshnessAssessment *string `json:"freshness_assessment"`
+					ArchiveProposal     *string `json:"archive_proposal"`
+					TrashProposal       *string `json:"trash_proposal"`
 				} `json:"auto_apply"`
 				ContentGeneration *string `json:"content_generation"`
+				TextCorrection    *string `json:"text_correction"`
 			} `json:"maintenance"`
 		} `json:"projects"`
 	}
@@ -331,6 +355,9 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 		if parsed.Maintenance.Schedule.Timezone != "" {
 			effectiveSched.Timezone = parsed.Maintenance.Schedule.Timezone
 		}
+		if parsed.Maintenance.Schedule.RunKind != "" {
+			effectiveSched.RunKind = parsed.Maintenance.Schedule.RunKind
+		}
 		if effectiveSched.Mode == "interval" && parsed.Maintenance.Schedule.IntervalSeconds != nil {
 			v := *parsed.Maintenance.Schedule.IntervalSeconds
 			effectiveSched.IntervalSeconds = &v
@@ -347,6 +374,9 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 			ps := p.Maintenance.Schedule
 			if ps.Timezone != nil && *ps.Timezone != "" {
 				effectiveSched.Timezone = *ps.Timezone
+			}
+			if ps.RunKind != nil && *ps.RunKind != "" {
+				effectiveSched.RunKind = *ps.RunKind
 			}
 			if ps.Mode != nil && *ps.Mode != "" {
 				effectiveSched.Mode = *ps.Mode
@@ -382,6 +412,7 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 		MaxRunSeconds:             parsed.Maintenance.MaxRunSeconds,
 		AutoApply:                 parsed.Maintenance.AutoApply,
 		ContentGeneration:         parsed.Maintenance.ContentGeneration,
+		TextCorrection:            parsed.Maintenance.TextCorrection,
 	}
 	if out.Scope == "" {
 		out.Scope = "selected_projects"
@@ -413,8 +444,17 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 	if out.AutoApply.FreshnessAssessment == "" {
 		out.AutoApply.FreshnessAssessment = "propose"
 	}
+	if out.AutoApply.ArchiveProposal == "" {
+		out.AutoApply.ArchiveProposal = "propose"
+	}
+	if out.AutoApply.TrashProposal == "" || !ValidateTrashProposalMode(out.AutoApply.TrashProposal) {
+		out.AutoApply.TrashProposal = "propose"
+	}
 	if out.ContentGeneration == "" {
 		out.ContentGeneration = "propose"
+	}
+	if out.TextCorrection == "" || !ValidateTextCorrectionMode(out.TextCorrection) {
+		out.TextCorrection = "propose"
 	}
 	if len(projectIDs) == 1 {
 		if p, ok := parsed.Projects[projectIDs[0]]; ok && p.Maintenance != nil && p.Maintenance.Depth != nil && *p.Maintenance.Depth != "" {
@@ -451,9 +491,26 @@ func ResolveEffectiveScanPolicy(cfg domain.Configuration, projectIDs []string, r
 			if aa.FreshnessAssessment != nil && *aa.FreshnessAssessment != "" {
 				out.AutoApply.FreshnessAssessment = StricterAutoApplyMode(out.AutoApply.FreshnessAssessment, *aa.FreshnessAssessment)
 			}
+			if aa.ArchiveProposal != nil && *aa.ArchiveProposal != "" {
+				out.AutoApply.ArchiveProposal = StricterAutoApplyMode(out.AutoApply.ArchiveProposal, *aa.ArchiveProposal)
+			}
+			if aa.TrashProposal != nil && *aa.TrashProposal != "" {
+				if ValidateTrashProposalMode(*aa.TrashProposal) {
+					out.AutoApply.TrashProposal = StricterAutoApplyMode(out.AutoApply.TrashProposal, *aa.TrashProposal)
+				} else {
+					out.AutoApply.TrashProposal = "propose"
+				}
+			}
 		}
 		if p.Maintenance.ContentGeneration != nil && *p.Maintenance.ContentGeneration != "" {
 			out.ContentGeneration = StricterContentGeneration(out.ContentGeneration, *p.Maintenance.ContentGeneration)
+		}
+		if p.Maintenance.TextCorrection != nil && *p.Maintenance.TextCorrection != "" {
+			if ValidateTextCorrectionMode(*p.Maintenance.TextCorrection) {
+				out.TextCorrection = StricterContentGeneration(out.TextCorrection, *p.Maintenance.TextCorrection)
+			} else {
+				out.TextCorrection = "propose"
+			}
 		}
 	}
 	if normDepth != "" {
@@ -508,8 +565,20 @@ func IntersectScanPolicySnapshot(capturedCeiling, current domain.ScanPolicySnaps
 	if capturedCeiling.AutoApply.FreshnessAssessment != "" {
 		out.AutoApply.FreshnessAssessment = StricterAutoApplyMode(capturedCeiling.AutoApply.FreshnessAssessment, current.AutoApply.FreshnessAssessment)
 	}
+	if capturedCeiling.AutoApply.ArchiveProposal != "" {
+		out.AutoApply.ArchiveProposal = StricterAutoApplyMode(capturedCeiling.AutoApply.ArchiveProposal, current.AutoApply.ArchiveProposal)
+	}
+	if capturedCeiling.AutoApply.TrashProposal != "" {
+		out.AutoApply.TrashProposal = StricterAutoApplyMode(capturedCeiling.AutoApply.TrashProposal, current.AutoApply.TrashProposal)
+	}
+	if out.AutoApply.TrashProposal == "auto" {
+		out.AutoApply.TrashProposal = "propose"
+	}
 	if capturedCeiling.ContentGeneration != "" {
 		out.ContentGeneration = StricterContentGeneration(capturedCeiling.ContentGeneration, current.ContentGeneration)
+	}
+	if capturedCeiling.TextCorrection != "" {
+		out.TextCorrection = StricterContentGeneration(capturedCeiling.TextCorrection, current.TextCorrection)
 	}
 	return out
 }

@@ -592,3 +592,22 @@ atomic backup/restore snapshots without adding a second configuration store.
   default -> empty/none. Session instructions compose the embedded fixed role
   contract followed by the selected persona text; no MCP tool may mutate
   personas or role contracts.
+
+## Manager policy categories and schedule kind (TASK-012-04)
+
+- Optional `maintenance.text_correction` and `projects.<id>.maintenance.text_correction`:
+  `disabled` | `propose` | `draft` (default `propose`). Automatic publication
+  modes are rejected by schema validation. Under `draft`, eligible corrections
+  build unpublished draft candidates only.
+- Optional `maintenance.auto_apply.archive_proposal` (and per-project override):
+  `disabled` | `propose` | `auto` (default `propose`).
+- Optional `maintenance.auto_apply.trash_proposal` (and per-project override):
+  `disabled` | `propose` only (default `propose`). `auto` is rejected by schema
+  validation; Trash requires an owner decision.
+- Optional `maintenance.schedule.run_kind` (and per-project override):
+  `scan` | `manager` (default `scan`), reusing `maintenance_schedules` and
+  `schedule_occurrences`.
+- Configuration plans report effective `text_correction`, `archive_proposal`,
+  and `trash_proposal` values and change flags in `impact.maintenance_policy`.
+- `config-default.json` and `internal/application/storage/defaults.json` remain
+  byte-identical and omit these optional keys.

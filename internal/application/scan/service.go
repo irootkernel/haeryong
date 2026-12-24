@@ -21,24 +21,25 @@ import (
 )
 
 type Service struct {
-	Store             app.Store
-	Auth              *auth.Service
-	Bytes             search.ObjectReader
-	Wake              func()
-	Now               func() time.Time
-	Git               GitVerifier
-	OnSourceProbe     func(projectID, versionID, sourceID, op string)
-	OnSchedulePhase2  func(ctx context.Context, scheduleKey, occurrenceID string)
-	schedMu           sync.Mutex
-	startupReconciled bool
-	prevPoll          time.Time
-	lastCheckWall     time.Time
-	forceCheck        bool
-	inFlight          bool
-	inFlightCancel    context.CancelFunc
-	inFlightDone      chan struct{}
-	inFlightErr       error
-	pendingGap        map[string]*domain.ScheduleUncheckedWindow
+	Store                app.Store
+	Auth                 *auth.Service
+	Bytes                search.ObjectReader
+	Wake                 func()
+	Now                  func() time.Time
+	Git                  GitVerifier
+	OnSourceProbe        func(projectID, versionID, sourceID, op string)
+	OnSchedulePhase2     func(ctx context.Context, scheduleKey, occurrenceID string)
+	OnManagerScheduleDue func(ctx context.Context, sched domain.MaintenanceScheduleState, targetProjects []string, includeLibrary bool, occurrenceID, firstDueStr, nowStr string, nextDuePtr *string, coalescedMissedCount, elapsedSteps int, uncheckedWindow *domain.ScheduleUncheckedWindow) (bool, error)
+	schedMu              sync.Mutex
+	startupReconciled    bool
+	prevPoll             time.Time
+	lastCheckWall        time.Time
+	forceCheck           bool
+	inFlight             bool
+	inFlightCancel       context.CancelFunc
+	inFlightDone         chan struct{}
+	inFlightErr          error
+	pendingGap           map[string]*domain.ScheduleUncheckedWindow
 }
 
 func New(store app.Store, a *auth.Service, bytes search.ObjectReader, wake func()) *Service {
@@ -1064,7 +1065,7 @@ type findingCursor struct {
 
 func ValidFindingKind(k string) bool {
 	switch k {
-	case "backlink_index_repair", "related_explanation", "topic_assignment", "freshness_assessment", "new_version_proposal", "new_document_proposal":
+	case "backlink_index_repair", "related_explanation", "topic_assignment", "freshness_assessment", "new_version_proposal", "new_document_proposal", "lifecycle_proposal":
 		return true
 	default:
 		return false

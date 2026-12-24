@@ -571,13 +571,27 @@ var _ = Describe("manager tool server integration", Label("integration"), func()
 		Expect(rt.Relations).To(BeEmpty())
 
 		// Switch policy to auto for topic_assignment only (related_explanation stays propose).
+		// Issue a fresh attempt credential so the new run captures the widened policy ceiling
+		// (an admitted run's policy ceiling never widens retroactively).
 		f.setAutoApplyPolicy(proj, "propose", "auto")
+		credAuto, err := f.mgr.IssueCredential(f.ctx, "att-t04-auto", "codex", time.Hour, filepath.Join(f.tmpDir, "cred-t04-auto.json"))
+		Expect(err).NotTo(HaveOccurred())
 
-		fTopic, err := f.mgr.ProposeTopic(f.ctx, cred, appmanager.ProposeTopicArgs{
+		fTopic, err := f.mgr.ProposeTopic(f.ctx, credAuto, appmanager.ProposeTopicArgs{
 			DocumentID: doc1, VersionID: ver1, Topic: "architecture", EvidenceBasis: "explanation_text",
 			Rationale: "covers architecture", Evidence: ev,
 		})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(fTopic.Status).To(Equal("proposed"))
+		// H1 (TASK-012-04): auto-apply runs on settlement after confirmed final output.
+		Expect(f.mgr.RecordAttemptFacts(f.ctx, credAuto.AttemptID, domain.ManagerAttemptFacts{HasFinalOutput: true})).To(Succeed())
+		_, err = f.mgr.SettleAttemptFindings(f.ctx, credAuto.AttemptID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			var e error
+			fTopic, e = tx.Finding(fTopic.ID)
+			return e
+		})).To(Succeed())
 		Expect(fTopic.Status).To(Equal("applied"))
 		Expect(fTopic.Reason).To(Equal("policy_auto_applied"))
 
@@ -594,12 +608,19 @@ var _ = Describe("manager tool server integration", Label("integration"), func()
 			return tx.ReviseManagementEffect(m, m.Revision-1)
 		})).To(Succeed())
 
-		// Re-propose same pinned topic under auto: blocked, pinned row untouched.
-		fPinned, err := f.mgr.ProposeTopic(f.ctx, cred, appmanager.ProposeTopicArgs{
+		// Re-propose same pinned topic under auto: blocked after settlement, pinned row untouched.
+		fPinned, err := f.mgr.ProposeTopic(f.ctx, credAuto, appmanager.ProposeTopicArgs{
 			DocumentID: doc1, VersionID: ver1, Topic: "architecture", EvidenceBasis: "explanation_text",
 			Rationale: "re-proposal", Evidence: ev,
 		})
 		Expect(err).NotTo(HaveOccurred())
+		_, err = f.mgr.SettleAttemptFindings(f.ctx, credAuto.AttemptID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			var e error
+			fPinned, e = tx.Finding(fPinned.ID)
+			return e
+		})).To(Succeed())
 		Expect(fPinned.Status).To(Equal("blocked"))
 		Expect(fPinned.Reason).To(Equal("owner_decision_conflict"))
 
@@ -827,22 +848,27 @@ var _ = Describe("manager tool server integration", Label("integration"), func()
 		})
 		Expect(err).To(MatchError(ContainSubstring("disabled")))
 
-		// Enable auto for both to test H5 cross-kind pagination.
+		// Enable auto for both with a fresh attempt credential (admitted run ceilings never widen retroactively).
 		f.setAutoApplyPolicy(proj, "auto", "auto")
+		credH5, err := f.mgr.IssueCredential(f.ctx, "att-h5-auto", "codex", time.Hour, filepath.Join(f.tmpDir, "cred-h5-auto.json"))
+		Expect(err).NotTo(HaveOccurred())
 		for i := 0; i < 2; i++ {
-			_, err = f.mgr.ProposeRelation(f.ctx, cred, appmanager.ProposeRelationArgs{
+			_, err = f.mgr.ProposeRelation(f.ctx, credH5, appmanager.ProposeRelationArgs{
 				DocumentID: doc1, VersionID: ver1, TargetDocumentID: doc2, TargetVersionID: ver2,
 				RelationType: "supports", MechanismKey: "m-" + string(rune('a'+i)), Rationale: "rel", Evidence: ev,
 			})
 			Expect(err).NotTo(HaveOccurred())
 		}
-		_, err = f.mgr.ProposeTopic(f.ctx, cred, appmanager.ProposeTopicArgs{
+		_, err = f.mgr.ProposeTopic(f.ctx, credH5, appmanager.ProposeTopicArgs{
 			DocumentID: doc1, VersionID: ver1, Topic: "t-a", Rationale: "top", Evidence: ev,
 		})
 		Expect(err).NotTo(HaveOccurred())
-		_, err = f.mgr.ProposeTopic(f.ctx, cred, appmanager.ProposeTopicArgs{
+		_, err = f.mgr.ProposeTopic(f.ctx, credH5, appmanager.ProposeTopicArgs{
 			DocumentID: doc1, VersionID: ver1, Topic: "t-b", Rationale: "top", Evidence: ev,
 		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.mgr.RecordAttemptFacts(f.ctx, credH5.AttemptID, domain.ManagerAttemptFacts{HasFinalOutput: true})).To(Succeed())
+		_, err = f.mgr.SettleAttemptFindings(f.ctx, credH5.AttemptID)
 		Expect(err).NotTo(HaveOccurred())
 
 		// H5: paginate limit=1 across both kinds -> exact 2 relations + 2 topics, zero dropped.
