@@ -144,3 +144,20 @@ applying. Re-pair the owner after restore invalidates the previous session and d
 resuming them. Restore accepts matching schema and migration history. The [recovery procedure](../operations/backup-recovery.md)
 owns the exact protected commands and compatibility rules. Archive, Trash and Restore preserve their lifecycle
 distinctions. Inspect the impact plan before confirmed permanent purge, and keep independent copies when needed.
+
+## Wiki manager through Dolgorae (opt-in)
+
+With `ai.enabled: false` (default), reading, search, Notes, Review, lifecycle
+controls, manager note/persona/proposal inspection, and `GET /api/v1/manager/providers`
+all work without starting Dolgorae or calling any provider. To opt in, set
+`ai.enabled: true` and `ai.dolgorae.binary_path` (keeping
+`<profile>/dolgorae/run/dolgorae.sock` under macOS's 104-byte path limit),
+enable desired providers (`codex`, `claude`, `agy`), configure personas and
+session-kind defaults via revisioned `config plan` / `config apply`, and
+confirm the controlled restart. Maintenance policy categories
+(`text_correction`, `archive_proposal`, `trash_proposal`) default to `propose`;
+automatic publication and automatic Trash are rejected by configuration.
+Inspect provider status, gate evidence, admitted runs, proposals, and attempt
+audits through `/api/v1/manager/*` or `haeryong manager {providers,runs,proposals,notes,personas,audit}`.
+See [Dolgorae adapter verification](../testing/dolgorae-adapter.md) and
+[session flows](../testing/session-flows.md).

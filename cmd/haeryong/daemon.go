@@ -559,35 +559,8 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				mgrRunner := &appmanager.ManagerRunner{
 					Service: managerCore,
 					Executor: func(eCtx context.Context, att domain.ProviderAttempt, inv domain.ProviderInvocation, _ []domain.ManagerNote) (appmanager.SessionRunOutcome, error) {
-						drv, ok := providerRegistry.Driver(att.Provider)
-						if !ok {
-							return appmanager.SessionRunOutcome{State: "failed", Reason: "provider_unavailable"}, nil
-						}
-						out, err := drv.Execute(eCtx, att, nil, nil, nil)
-						res := appmanager.SessionRunOutcome{
-							State:     out.State,
-							Reason:    out.Reason,
-							RequestID: out.RequestID,
-							SessionID: out.SessionID,
-						}
-						if out.Body != nil {
-							_ = out.Body.Close()
-						}
-						if out.AfterSave != nil && out.State == "result_saved" {
-							tr, afterErr := out.AfterSave(eCtx)
-							if afterErr != nil {
-								err = errors.Join(err, afterErr)
-							}
-							if tr != nil {
-								out.Transport = tr
-							}
-						}
-						if out.Transport != nil && out.Transport.Dolgorae != nil {
-							res.EndedWithoutOutput = out.Transport.Dolgorae.DenialNoOutput
-							res.WebSearchRecorded = (out.Transport.Dolgorae.WebSearchActivity != nil && out.Transport.Dolgorae.WebSearchActivity.Used) || inv.Session != nil && inv.Session.WebSearch
-						}
-						res.HasFinalOutput = out.State == "result_saved" && !res.EndedWithoutOutput
-						return res, err
+						drv, _ := providerRegistry.Driver(att.Provider)
+						return appmanager.ExecuteManagerAttempt(eCtx, store, store, drv, att, inv)
 					},
 				}
 				scanWorker.ManagerRunner = mgrRunner.Run

@@ -262,3 +262,24 @@ topics), and accepted text corrections build unpublished draft candidates via
 the existing `local_authoring` draft engine. Every tool call is durably audited
 in `manager_tool_calls` (schema revision 33) with `args_sha256` digests only.
 See [manager tools](testing/manager-tools.md).
+
+## Dolgorae-owned wiki manager and session flows (EPIC-012)
+
+`internal/adapters/ai/dolgorae` supervises at most one Haeryong-owned Dolgorae
+child process (`--home <profile>/dolgorae/home --socket <profile>/dolgorae/run/dolgorae.sock serve`)
+when `ai.enabled: true` and `ai.dolgorae.binary_path` is set, scrubbing API-key
+and tool-credential environment variables and checking PID health before
+reconciling open sessions. It registers `codex` (`codex-app`, min `0.179.0`),
+`claude` (`claude-wire`, min `2.1.356`), and `agy` (`agy-acp`, min `1.6.2`)
+under `transport_id: "dolgorae"` with pre-turn gate evaluation, non-overridable
+`auth_mode`/`qualified`/`exit_proof` checks, and `AfterSave` close/purge.
+`internal/application/manager` adds revisioned owner personas, embedded fixed
+role contracts, rev-34 scoped `manager_notes` (delivered via Dolgorae mailbox
+outside turn text), rev-35 `lifecycle_proposal` findings and deferred
+attempt-settlement policy guards (`propose` default, no auto-publish, no
+auto-Trash), and the async `ManagerRunner` wired to the daemon's loopback MCP
+relay (`POST /local/v1/manager/mcp-tool`) so `haeryong manager-mcp` runs
+without contending for `writer.lock`. Default `ai.enabled: false` remains
+unchanged and adds zero new Haeryong web or Companion UI screens (Gul consumes
+`/api/v1/manager/*` and `operation-manifest.json`, `223` routes). See
+[EPIC-012 gate record](testing/epic-012-wiki-manager-gate.md).
