@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -80,6 +83,54 @@ func managerMCPCommand(ctx context.Context, opt options) error {
 	// Pre-validate credential file permissions/shape before taking the profile lock.
 	if _, err := appmanager.ReadCredentialFile(credFile); err != nil {
 		return commandError{3, err}
+	}
+	// When the running daemon passes --daemon-endpoint, relay tool calls over
+	// POST /local/v1/manager/mcp-tool instead of acquiring writer.lock (H2).
+	if ep := strings.TrimSpace(opt.flags["daemon-endpoint"]); ep != "" {
+		httpCli := &http.Client{Timeout: 60 * time.Second}
+		relay := func(rCtx context.Context, cf domain.ManagerCredentialFile, attID, toolName string, rawArgs json.RawMessage) ([]byte, error) {
+			if len(rawArgs) == 0 {
+				rawArgs = json.RawMessage("{}")
+			}
+			payload, err := json.Marshal(map[string]any{
+				"credential": cf,
+				"attempt_id": attID,
+				"tool_name":  toolName,
+				"arguments":  rawArgs,
+			})
+			if err != nil {
+				return nil, err
+			}
+			req, err := http.NewRequestWithContext(rCtx, http.MethodPost, strings.TrimRight(ep, "/")+"/local/v1/manager/mcp-tool", bytes.NewReader(payload))
+			if err != nil {
+				return nil, err
+			}
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := httpCli.Do(req)
+			if err != nil {
+				return nil, err
+			}
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				return nil, err
+			}
+			if resp.StatusCode >= 400 {
+				return nil, domain.ErrManagerAuth
+			}
+			return body, nil
+		}
+		if err := appmanager.ServeMCPRelay(ctx, credFile, attemptID, relay, os.Stdin, os.Stdout); err != nil {
+			if errors.Is(err, domain.ErrManagerAuth) ||
+				errors.Is(err, domain.ErrManagerExpired) ||
+				errors.Is(err, domain.ErrManagerRevoked) ||
+				errors.Is(err, domain.ErrManagerMismatch) ||
+				errors.Is(err, domain.ErrDenied) {
+				return commandError{3, err}
+			}
+			return err
+		}
+		return nil
 	}
 	_, svc, cleanup, err := openManagerService(ctx, opt)
 	if err != nil {
@@ -340,6 +391,66 @@ func managerCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return err
 		}
 		return emit(res)
+	case "manager providers", "manager providers status":
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		view, err := svc.ListProviders(ctx, nil, false)
+		if err != nil {
+			return err
+		}
+		// Clearly distinguish offline config inspection from live daemon probes (M8).
+		return emit(map[string]any{
+			"source":              "offline_config_only",
+			"ai_enabled":          view.AIEnabled,
+			"config_revision":     view.ConfigRevision,
+			"dolgorae_configured": view.DolgoraeConfigured,
+			"dolgorae_ready":      view.DolgoraeReady,
+			"defaults":            view.Defaults,
+			"items":               view.Items,
+		})
+	case "manager runs list":
+		var limit int
+		if raw := opt.flags["limit"]; raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil || v < 1 || v > domain.ManagerMaxLimit {
+				return invalid("invalid --limit")
+			}
+			limit = v
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		page, err := svc.ListManagerRuns(ctx, limit)
+		if err != nil {
+			return err
+		}
+		return emit(page)
+	case "manager audit":
+		attemptID := opt.flags["attempt-id"]
+		if attemptID == "" {
+			return invalid("manager audit requires --attempt-id")
+		}
+		_, svc, cleanup, err := openManagerService(ctx, opt)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		audit, err := svc.GetAttemptAudit(ctx, attemptID)
+		if err != nil {
+			if errors.Is(err, domain.ErrNotFound) {
+				return commandError{4, err}
+			}
+			if errors.Is(err, domain.ErrInvalidTarget) {
+				return commandError{2, err}
+			}
+			return err
+		}
+		return emit(audit)
 	case "manager proposals list":
 		var limit int
 		if raw := opt.flags["limit"]; raw != "" {

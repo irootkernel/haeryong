@@ -22,6 +22,23 @@ type handler struct {
 	core          *appmanager.Service
 	auth          *appauth.Service
 	runsAvailable bool
+	providerHook  appmanager.ProviderStatusHook
+	dolgoraeReady func() bool
+}
+
+// ProviderStatusConfigurer attaches optional live provider status probes to
+// the manager HTTP handler returned by NewWithRuns.
+type ProviderStatusConfigurer interface {
+	http.Handler
+	SetProviderStatus(hook appmanager.ProviderStatusHook, ready func() bool)
+}
+
+func (h *handler) SetProviderStatus(hook appmanager.ProviderStatusHook, ready func() bool) {
+	if h == nil {
+		return
+	}
+	h.providerHook = hook
+	h.dolgoraeReady = ready
 }
 
 type missingHeader string
@@ -66,6 +83,15 @@ func (h *handler) Handles(r *http.Request) bool {
 		return true
 	}
 	if len(p) == 4 && p[0] == "manager" && p[1] == "attempts" && p[2] != "" && p[3] == "tool-calls" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 4 && p[0] == "manager" && p[1] == "attempts" && p[2] != "" && p[3] == "audit" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 2 && p[0] == "manager" && p[1] == "providers" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return true
+	}
+	if len(p) == 2 && p[0] == "manager" && p[1] == "runs" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		return true
 	}
 	if len(p) == 2 && p[0] == "manager" && p[1] == "notes" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
@@ -258,6 +284,40 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			limit = v
 		}
 		page, err := h.core.ListToolCalls(r.Context(), p[2], afterSeq, limit)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, page)
+	case len(p) == 4 && p[0] == "manager" && p[1] == "attempts" && p[3] == "audit" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		audit, err := h.core.GetAttemptAudit(r.Context(), p[2])
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, audit)
+	case len(p) == 2 && p[0] == "manager" && p[1] == "providers" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		ready := false
+		if h.dolgoraeReady != nil {
+			ready = h.dolgoraeReady()
+		}
+		view, err := h.core.ListProviders(r.Context(), h.providerHook, ready)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		writeJSON(w, r, http.StatusOK, view)
+	case len(p) == 2 && p[0] == "manager" && p[1] == "runs" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		var limit int
+		if raw := r.URL.Query().Get("limit"); raw != "" {
+			v, err := strconv.Atoi(raw)
+			if err != nil {
+				writeErr(w, r, domain.ErrInvalidTarget)
+				return
+			}
+			limit = v
+		}
+		page, err := h.core.ListManagerRunsPage(r.Context(), r.URL.Query().Get("cursor"), limit)
 		if err != nil {
 			writeErr(w, r, err)
 			return

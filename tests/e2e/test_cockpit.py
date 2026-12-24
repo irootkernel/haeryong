@@ -26,8 +26,8 @@ PRINCIPAL_END = "/api/v1/render-delivery/principal-end"
 CONFIGURATION = "/api/v1/configuration"
 PLANS = CONFIGURATION + "/plans"
 READER_ROUTE = "/cockpit/library/route/{document_id}/{version_id}"
-SCHEMA_PIN = "7020db7a762c7e66ea843e615b089adbacbd2f4eefdf99b7a8413610e6109d6b"
-MANIFEST_PIN = "0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0"
+SCHEMA_PIN = "7ed7e3a166e51951c48f0f2fc1baad0cf1d136a6343cb3525cfdf14df13cd573"
+MANIFEST_PIN = "5d165efd4e0d42688557bfbacdb6a25afd4443282b87c16e44978f2ff91c9c90"
 I2 = {
     "Aquarium-Client": "gul/1.4.0", "Aquarium-Actor": "user", "Aquarium-Actor-Via": "gul",
     "Aquarium-Principal-Ref": "gul:syntheticCockpit123",

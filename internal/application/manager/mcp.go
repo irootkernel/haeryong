@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -363,6 +364,155 @@ func toolJSONResult(v any) mcpCallResult {
 func toolErrResult(code, message string) mcpCallResult {
 	b, _ := json.Marshal(map[string]any{"error": map[string]any{"code": code, "message": message}})
 	return mcpCallResult{Content: []mcpContent{{Type: "text", Text: string(b)}}, IsError: true}
+}
+
+// AuthenticateCredential validates a parsed ManagerCredentialFile against the
+// durable DB row and expectedAttemptID (reused by localcontrol relay, H2).
+func (s *Service) AuthenticateCredential(ctx context.Context, cf domain.ManagerCredentialFile, expectedAttemptID string) (domain.ManagerCredential, error) {
+	var zero domain.ManagerCredential
+	if cf.Version != domain.ManagerCredentialVersion ||
+		cf.CredentialID == "" ||
+		!domain.ValidManagerAttemptID(cf.AttemptID) ||
+		!domain.ValidProviderID(cf.ProviderID) ||
+		len(cf.Token) < 32 ||
+		cf.ExpiresAt == "" {
+		return zero, domain.ErrManagerAuth
+	}
+	if expectedAttemptID != "" && cf.AttemptID != expectedAttemptID {
+		return zero, domain.ErrManagerMismatch
+	}
+	tokenHash := domain.HashManagerToken(cf.Token)
+	var stored domain.ManagerCredential
+	if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		var e error
+		stored, e = tx.ManagerCredentialByHash(tokenHash)
+		return e
+	}); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return zero, domain.ErrManagerAuth
+		}
+		return zero, err
+	}
+	if stored.ID != cf.CredentialID || stored.AttemptID != cf.AttemptID || stored.ProviderID != cf.ProviderID {
+		return zero, domain.ErrManagerMismatch
+	}
+	if stored.Revoked {
+		return zero, domain.ErrManagerRevoked
+	}
+	expires, err := time.Parse(time.RFC3339Nano, stored.ExpiresAt)
+	if err != nil || !s.nowTime().Before(expires) {
+		return zero, domain.ErrManagerExpired
+	}
+	return stored, nil
+}
+
+// ExecuteMCPTool dispatches and audits one manager MCP tool call using an
+// already-authenticated credential (reused by localcontrol relay, H2).
+func (s *Service) ExecuteMCPTool(ctx context.Context, cred domain.ManagerCredential, toolName string, rawArgs json.RawMessage) ([]byte, error) {
+	res, audited, callErr := s.dispatchTool(ctx, cred, toolName, rawArgs)
+	if !audited {
+		outcome, code := classifyToolErr(callErr)
+		if auditErr := s.RecordToolCall(ctx, cred, toolName, rawArgs, outcome, code); auditErr != nil {
+			return nil, auditErr
+		}
+	}
+	if callErr != nil {
+		_, code := classifyToolErr(callErr)
+		res = toolErrResult(code, callErr.Error())
+	}
+	return json.Marshal(res)
+}
+
+// ServeMCPRelay runs the stdio JSON-RPC 2.0 MCP server proxying every
+// tools/call through relayFn so the child process never competes for writer.lock
+// with the running Haeryong daemon (H2).
+func ServeMCPRelay(ctx context.Context, credPath, attemptID string, relayFn func(context.Context, domain.ManagerCredentialFile, string, string, json.RawMessage) ([]byte, error), in io.Reader, out io.Writer) error {
+	cf, err := ReadCredentialFile(credPath)
+	if err != nil {
+		return err
+	}
+	if attemptID != "" && cf.AttemptID != attemptID {
+		return domain.ErrManagerMismatch
+	}
+	br := bufio.NewReaderSize(in, 64*1024)
+	enc := json.NewEncoder(out)
+	enc.SetEscapeHTML(false)
+	writeResp := func(resp rpcResponse) error {
+		resp.JSONRPC = "2.0"
+		if len(resp.ID) == 0 {
+			resp.ID = json.RawMessage("null")
+		}
+		return enc.Encode(resp)
+	}
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		line, err := readBoundedLine(br, maxMCPMessageBytes)
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var req rpcRequest
+		if err := json.Unmarshal(line, &req); err != nil || req.JSONRPC != "2.0" || req.Method == "" {
+			if wErr := writeResp(rpcResponse{Error: &rpcError{Code: -32700, Message: "parse error"}}); wErr != nil {
+				return wErr
+			}
+			continue
+		}
+		if len(req.ID) == 0 {
+			continue
+		}
+		switch req.Method {
+		case "initialize":
+			if err := writeResp(rpcResponse{
+				ID: req.ID,
+				Result: map[string]any{
+					"protocolVersion": mcpProtocolVersion,
+					"capabilities":    map[string]any{"tools": map[string]any{}},
+					"serverInfo":      map[string]any{"name": "haeryong-manager-mcp", "version": "1.0"},
+				},
+			}); err != nil {
+				return err
+			}
+		case "ping":
+			if err := writeResp(rpcResponse{ID: req.ID, Result: map[string]any{}}); err != nil {
+				return err
+			}
+		case "tools/list":
+			if err := writeResp(rpcResponse{ID: req.ID, Result: map[string]any{"tools": ManagerTools()}}); err != nil {
+				return err
+			}
+		case "tools/call":
+			var params mcpCallParams
+			if err := json.Unmarshal(req.Params, &params); err != nil || params.Name == "" {
+				if wErr := writeResp(rpcResponse{ID: req.ID, Error: &rpcError{Code: -32602, Message: "invalid params"}}); wErr != nil {
+					return wErr
+				}
+				continue
+			}
+			rawRes, callErr := relayFn(ctx, cf, attemptID, params.Name, params.Arguments)
+			if callErr != nil {
+				if wErr := writeResp(rpcResponse{ID: req.ID, Error: &rpcError{Code: -32001, Message: callErr.Error()}}); wErr != nil {
+					return wErr
+				}
+				continue
+			}
+			if err := writeResp(rpcResponse{ID: req.ID, Result: json.RawMessage(rawRes)}); err != nil {
+				return err
+			}
+		default:
+			if err := writeResp(rpcResponse{ID: req.ID, Error: &rpcError{Code: -32601, Message: "method not found"}}); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // ServeMCP runs a zero-dependency JSON-RPC 2.0 MCP server over in/out for one

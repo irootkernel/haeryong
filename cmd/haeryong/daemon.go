@@ -205,6 +205,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 		var managementOrigin string
 		var externalOrigin string
 		var dolgoraeSupervisor *dolgorae.Supervisor
+		var scanWorker *scan.Worker
 		renderFacade := newRenderFacade(store, core, store, func() string { return managementOrigin }, &endedRenderPrincipals)
 		runCtx, cancelRun := context.WithCancel(daemonCtx)
 		sourceCore.Lifetime = runCtx
@@ -277,6 +278,17 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 
 				readerHTTP := httpv1.New(queries, renderFacade, func() (string, string) { return managementOrigin, externalOrigin })
 				managerCore := appmanager.New(store, store, gitreader.New(), sourceCore.Files, providerDeclarations)
+				endpoint.ManagerMCPTool = func(rCtx context.Context, cf domain.ManagerCredentialFile, attID, toolName string, rawArgs json.RawMessage) (int, []byte, error) {
+					cred, authErr := managerCore.AuthenticateCredential(rCtx, cf, attID)
+					if authErr != nil {
+						return http.StatusUnauthorized, nil, authErr
+					}
+					body, callErr := managerCore.ExecuteMCPTool(rCtx, cred, toolName, rawArgs)
+					if callErr != nil {
+						return http.StatusInternalServerError, nil, callErr
+					}
+					return http.StatusOK, body, nil
+				}
 				if !aiEnabled {
 					queries.ProviderStatus = nil
 					queries.ProviderStatuses = nil
@@ -336,12 +348,153 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					}
 					dolgoraeSupervisor = sup
 					legacyDecl := codex.Declaration()
+					selfBin := opt.selectedBinary
+					if selfBin == "" {
+						selfBin, _ = os.Executable()
+					}
+					credRoot := filepath.Join(profile.DataDir, "dolgorae", "mcp-credentials")
 					providerRegistry = dolgorae.NewRegistry(dolgorae.RegistryOptions{
 						Supervisor:          sup,
 						Client:              sup.Client(),
 						Store:               store,
+						Bytes:               store,
 						WorkspaceRoot:       filepath.Join(profile.DataDir, "dolgorae", "workspaces"),
 						LegacyCodexFallback: &legacyDecl,
+						CallerMCPFor:        dolgorae.NewManagerMCPHookWithEndpoint(managerCore, selfBin, credRoot, 0, func() string { return managementOrigin }),
+						NotesFor: func(nCtx context.Context, _ domain.ProviderAttempt, inv domain.ProviderInvocation) ([]dolgorae.NoteMessage, error) {
+							if inv.Session == nil || len(inv.Session.NoteIDs) == 0 {
+								return nil, nil
+							}
+							out := make([]dolgorae.NoteMessage, 0, len(inv.Session.NoteIDs))
+							for _, nid := range inv.Session.NoteIDs {
+								note, nErr := managerCore.GetNote(nCtx, nid)
+								if nErr != nil {
+									return nil, nErr
+								}
+								out = append(out, dolgorae.NoteMessage{Subject: note.Kind, Body: note.Body})
+							}
+							return out, nil
+						},
+						OnMailboxNotes: func(nCtx context.Context, att domain.ProviderAttempt, notes []dolgorae.CollectedNote) error {
+							var scopeKind string
+							var targets []string
+							// Refuse saving if the parent job/run scope cannot be verified (N6).
+							if err := store.Write(nCtx, func(tx appstorage.WriteTx) error {
+								j, jErr := tx.Job(att.JobID)
+								if jErr != nil {
+									return jErr
+								}
+								var sc struct {
+									ScopeKind  string   `json:"scope_kind"`
+									ProjectIDs []string `json:"project_ids"`
+								}
+								if uErr := json.Unmarshal(j.Scope, &sc); uErr != nil {
+									return uErr
+								}
+								scopeKind = sc.ScopeKind
+								targets = sc.ProjectIDs
+								if len(targets) == 0 && j.ParentID != "" {
+									sr, srErr := tx.ScanRun(j.ParentID)
+									if srErr != nil {
+										return srErr
+									}
+									targets = sr.RequestedScope.ProjectIDs
+									if sr.RequestedScope.Scope == "all_allowed_projects" {
+										scopeKind = domain.NoteScopeLibrary
+									}
+								} else if len(targets) == 0 {
+									sr, srErr := tx.ScanRun(j.ID)
+									if srErr != nil {
+										return srErr
+									}
+									targets = sr.RequestedScope.ProjectIDs
+									if sr.RequestedScope.Scope == "all_allowed_projects" {
+										scopeKind = domain.NoteScopeLibrary
+									}
+								}
+								return nil
+							}); err != nil {
+								return err
+							}
+							switch {
+							case scopeKind == domain.NoteScopeLibrary:
+								targets = []string{}
+							case len(targets) == 1:
+								scopeKind = domain.NoteScopeProject
+							case len(targets) >= 2:
+								scopeKind = domain.NoteScopeProjects
+							default:
+								return domain.ErrInvalidTarget
+							}
+							for _, cn := range notes {
+								kind := cn.Subject
+								if kind == "" {
+									kind = "handoff"
+								}
+								if _, err := managerCore.CreateNote(nCtx, domain.ManagerNote{
+									ScopeKind:       scopeKind,
+									ScopeTargets:    targets,
+									Kind:            kind,
+									Body:            cn.Body,
+									OriginAttemptID: att.ID,
+								}); err != nil {
+									return err
+								}
+							}
+							return nil
+						},
+						OnWorkspaceCaptured: func(wCtx context.Context, att domain.ProviderAttempt, resultDir string, removedPaths []string, exitProof *domain.DolgoraeExitProof) (string, error) {
+							var ownerID, projID, docID, baseVerID string
+							if err := store.Write(wCtx, func(tx appstorage.WriteTx) error {
+								st, err := tx.AuthState()
+								if err != nil {
+									return err
+								}
+								ownerID = st.OwnerID
+								j, err := tx.Job(att.JobID)
+								if err != nil {
+									return err
+								}
+								var sc struct {
+									ProjectID  string `json:"project_id"`
+									Invocation *struct {
+										Session *domain.ManagerSessionBinding `json:"session"`
+									} `json:"invocation"`
+								}
+								if json.Unmarshal(j.Scope, &sc) == nil {
+									projID = sc.ProjectID
+									if sc.Invocation != nil && sc.Invocation.Session != nil {
+										if sc.Invocation.Session.ProjectID != "" {
+											projID = sc.Invocation.Session.ProjectID
+										}
+										docID = sc.Invocation.Session.DocumentID
+										baseVerID = sc.Invocation.Session.BaseVersionID
+									}
+								}
+								return nil
+							}); err != nil {
+								return "", err
+							}
+							if projID == "" {
+								return "", domain.ErrInvalidTarget
+							}
+							dv, _, err := dolgorae.BuildWorkspaceDraft(wCtx, store, store, ownerID, projID, docID, baseVerID, "", resultDir, removedPaths, exitProof, clock.WallNow())
+							if err != nil {
+								return "", err
+							}
+							return dv.ID, nil
+						},
+						OnAttemptFacts: func(fCtx context.Context, att domain.ProviderAttempt, facts domain.ManagerAttemptFacts) error {
+							if err := managerCore.RecordAttemptFacts(fCtx, att.ID, facts); err != nil {
+								return err
+							}
+							if facts.EndedWithoutOutput {
+								_, err := managerCore.HoldAttemptFindings(fCtx, att.ID)
+								return err
+							}
+							_, err := managerCore.SettleAttemptFindings(fCtx, att.ID)
+							return err
+						},
 						ConfigFunc: func() (domain.DolgoraeConfig, error) {
 							cur, e := store.Configuration(runCtx)
 							if e != nil {
@@ -379,7 +532,7 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				}
 				scanCore := scan.New(store, core, store, nil)
 				scanCore.OnManagerScheduleDue = managerCore.AdmitScheduledManagerRun
-				scanWorker := scan.NewWorker(store, store)
+				scanWorker = scan.NewWorker(store, store)
 				scanWorker.Sources = sourceCore
 				scanWorker.Scheduler = scanCore
 				scanWorker.Identity = defaultIdentity
@@ -403,6 +556,41 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					return authoringGeneration(ctx, authoringCore, generationCore, token, key, local)
 				}
 				scanWorker.AutoDraft = generationCore.StartScanDraft
+				mgrRunner := &appmanager.ManagerRunner{
+					Service: managerCore,
+					Executor: func(eCtx context.Context, att domain.ProviderAttempt, inv domain.ProviderInvocation, _ []domain.ManagerNote) (appmanager.SessionRunOutcome, error) {
+						drv, ok := providerRegistry.Driver(att.Provider)
+						if !ok {
+							return appmanager.SessionRunOutcome{State: "failed", Reason: "provider_unavailable"}, nil
+						}
+						out, err := drv.Execute(eCtx, att, nil, nil, nil)
+						res := appmanager.SessionRunOutcome{
+							State:     out.State,
+							Reason:    out.Reason,
+							RequestID: out.RequestID,
+							SessionID: out.SessionID,
+						}
+						if out.Body != nil {
+							_ = out.Body.Close()
+						}
+						if out.AfterSave != nil && out.State == "result_saved" {
+							tr, afterErr := out.AfterSave(eCtx)
+							if afterErr != nil {
+								err = errors.Join(err, afterErr)
+							}
+							if tr != nil {
+								out.Transport = tr
+							}
+						}
+						if out.Transport != nil && out.Transport.Dolgorae != nil {
+							res.EndedWithoutOutput = out.Transport.Dolgorae.DenialNoOutput
+							res.WebSearchRecorded = (out.Transport.Dolgorae.WebSearchActivity != nil && out.Transport.Dolgorae.WebSearchActivity.Used) || inv.Session != nil && inv.Session.WebSearch
+						}
+						res.HasFinalOutput = out.State == "result_saved" && !res.EndedWithoutOutput
+						return res, err
+					},
+				}
+				scanWorker.ManagerRunner = mgrRunner.Run
 				queries.GenerationAvailable = true
 				queries.QuestionsAvailable = true
 				configurationCore.ProviderTransportAvailable = true
@@ -457,10 +645,16 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 				} else {
 					dispatcher.Scans = scanWorker
 				}
+				managerHTTP := httpmanager.NewWithRuns(managerCore, core, true)
+				if cfgd, ok := managerHTTP.(httpmanager.ProviderStatusConfigurer); ok {
+					cfgd.SetProviderStatus(providerRegistry.StatusList, func() bool {
+						return dolgoraeSupervisor != nil && dolgoraeSupervisor.Ready()
+					})
+				}
 				return productHandlerWithLog(core, origin, configuration.Value, sharedLog, productRoutes{
 					httpsource.New(sourceCore),
 					httpscans.New(scanCore),
-					httpmanager.NewWithRuns(managerCore, core, true),
+					managerHTTP,
 					httpimports.NewQuestions(imports, generationCore, questionCore, readerHTTP.DraftPreviewHandler(imports)),
 					readerHTTP,
 					httpconfig.New(configurationCore),
@@ -475,6 +669,10 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 			Endpoint:  endpoint,
 			Work:      func(workCtx context.Context) error { return dispatcher.Run(workCtx) },
 			CloseDependents: func() error {
+				cancelRun()
+				if scanWorker != nil {
+					scanWorker.WaitManagerJobs()
+				}
 				var stopErr error
 				if dolgoraeSupervisor != nil {
 					stopErr = dolgoraeSupervisor.Stop(context.Background())

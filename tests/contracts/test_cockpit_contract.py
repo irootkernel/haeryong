@@ -168,9 +168,9 @@ def test_gul_manifest_wire_compatibility():
     raw = (CONTRACTS / "operation-manifest.json").read_bytes()
     manifest = check_manifest(raw)
     live_routes = set(manifest_routes(manifest["operations"]))
-    assert len(manifest["operations"]) == 216
-    assert sum(1 for _, p in live_routes if p.startswith("/api/v1/")) == 206
-    assert sum(1 for _, p in live_routes if p.startswith("/local/v1/")) == 10
+    assert len(manifest["operations"]) == 223
+    assert sum(1 for _, p in live_routes if p.startswith("/api/v1/")) == 212
+    assert sum(1 for _, p in live_routes if p.startswith("/local/v1/")) == 11
     assert ("PUT", "/api/v1/versions/{id}/review") in live_routes
     forbidden_head = {
         ("HEAD", "/api/v1/auth/pairings"),

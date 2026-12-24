@@ -2,9 +2,12 @@ package dolgorae
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -39,6 +42,7 @@ type Adapter struct {
 	Client               *Client
 	Supervisor           *Supervisor
 	Store                app.Store
+	Bytes                ObjectReader
 	Clock                Clock
 	FS                   FileSystem
 	WorkspaceRoot        string
@@ -47,11 +51,17 @@ type Adapter struct {
 	InterruptWaitTimeout time.Duration
 	InterruptWaitPolls   int
 	Secrets              []string
+	EnableMailboxTools   bool
 
 	// Optional hooks for manager/workspace-writing flows (TASK-012-06).
-	CallerMCP    func(sessionKind string) *McpServerInjection
-	NotesFor     func(ctx context.Context, a domain.ProviderAttempt, inv domain.ProviderInvocation) ([]NoteMessage, error)
-	ReadRootsFor func(sessionKind string) []string
+	CallerMCP           func(sessionKind string) *McpServerInjection
+	CallerMCPFor        func(ctx context.Context, att domain.ProviderAttempt, sessionKind string) (*McpServerInjection, func(), error)
+	ComposeInstructions func(ctx context.Context, inv domain.ProviderInvocation) (name, text string, err error)
+	NotesFor            func(ctx context.Context, a domain.ProviderAttempt, inv domain.ProviderInvocation) ([]NoteMessage, error)
+	OnMailboxNotes      func(ctx context.Context, att domain.ProviderAttempt, notes []CollectedNote) error
+	OnAttemptFacts      func(ctx context.Context, att domain.ProviderAttempt, facts domain.ManagerAttemptFacts) error
+	OnWorkspaceCaptured func(ctx context.Context, att domain.ProviderAttempt, resultDir string, removedPaths []string, exitProof *domain.DolgoraeExitProof) (string, error)
+	ReadRootsFor        func(sessionKind string) []string
 
 	mu     sync.Mutex
 	active map[string]activeSession
@@ -222,9 +232,12 @@ func (a *Adapter) Execute(
 		out.Reason = "source_unavailable"
 		return out, nil
 	}
-	// TASK-012-06 owns full typed generation/question/captured-input delivery over
-	// Dolgorae. Refuse unsupported shapes cleanly before sending any turn (F2, F5).
-	if inv.Generation != nil || inv.Question != nil || inv.PromptRef != nil || len(inputs) > 0 {
+	// Refuse unsupported or unwired payload shapes before sending any turn.
+	if inv.PromptRef != nil && inv.Question == nil && inv.Generation == nil {
+		out.Reason = "provider_unavailable"
+		return out, nil
+	}
+	if (inv.Question != nil || inv.Generation != nil || len(inputs) > 0) && (a.Bytes == nil || a.Store == nil) {
 		out.Reason = "provider_unavailable"
 		return out, nil
 	}
@@ -236,11 +249,156 @@ func (a *Adapter) Execute(
 		return out, nil
 	}
 
+	// Load persona metadata (instructions + web_search toggle) when referenced.
+	personaInstr := ""
+	personaWebSearch := false
+	if inv.Session != nil && inv.Session.PersonaID != "" && a.Store != nil {
+		if storedCfg, cErr := a.Store.Configuration(ctx); cErr == nil {
+			var parsed struct {
+				Personas domain.PersonasConfig `json:"personas"`
+			}
+			if json.Unmarshal(storedCfg.Value, &parsed) == nil {
+				if p, ok := parsed.Personas.Items[inv.Session.PersonaID]; ok {
+					personaInstr = p.Instructions
+					if p.WebSearch != nil && *p.WebSearch {
+						personaWebSearch = true
+					}
+				}
+			}
+		}
+	}
+	requestWebSearch := personaWebSearch || (inv.Session != nil && inv.Session.WebSearch)
+
+	// Prepare typed prompt text, observed inputs, and transport metadata BEFORE
+	// creating the session so bad local inputs fail cleanly without opening a session.
+	turnText := inv.Prompt
+	frameSHA := ""
+	var observedInputs []domain.ProviderInput
+	var questionTR *domain.QuestionTransport
+	var generationTR *domain.GenerationTransport
+	var reorgBaseVersionID string
+	var reorgDocumentID string
+	if inv.Session != nil {
+		reorgBaseVersionID = inv.Session.BaseVersionID
+		reorgDocumentID = inv.Session.DocumentID
+	}
+
+	switch {
+	case inv.Question != nil:
+		promptText, sha, obs, qErr := buildQuestionPrompt(ctx, a.Store, a.Bytes, att, inv, inputs)
+		if qErr != nil {
+			out.Reason = "source_unavailable"
+			return out, nil
+		}
+		turnText = promptText
+		frameSHA = sha
+		observedInputs = obs
+		q := inv.Question
+		questionTR = &domain.QuestionTransport{
+			QuestionID:  q.QuestionID,
+			Text:        *inv.PromptRef,
+			Context:     q.Context,
+			Explanation: q.Explanation,
+			SourceMode:  q.SourceMode,
+		}
+	case inv.Generation != nil:
+		// Check base currency for reorganization before populating workspace.
+		if baseVerID, docID := generationBaseVersion(ctx, a.Store, att.JobID); baseVerID != "" {
+			reorgBaseVersionID = baseVerID
+			reorgDocumentID = docID
+			if _, pErr := PopulateBaseVersion(ctx, a.Store, a.Bytes, docID, baseVerID, filepath.Join(cwd, "result")); pErr != nil {
+				if errors.Is(pErr, domain.ErrManagerStaleBase) {
+					out.Reason = "result_unavailable"
+				} else {
+					out.Reason = "source_unavailable"
+				}
+				return out, nil
+			}
+		}
+		promptText, gt, obs, gErr := buildGenerationPrompt(ctx, a.Store, a.Bytes, att, cwd, inv, inputs)
+		if gErr != nil {
+			out.Reason = "source_unavailable"
+			return out, nil
+		}
+		turnText = promptText
+		generationTR = gt
+		observedInputs = obs
+	case inv.Maintenance != nil:
+		promptText, obs, mErr := buildMaintenancePrompt(ctx, a.Store, a.Bytes, att, inv, inputs)
+		if mErr != nil {
+			out.Reason = "source_unavailable"
+			return out, nil
+		}
+		turnText = promptText
+		observedInputs = obs
+	case sessionKind == domain.SessionKindWorkspaceWriting && reorgBaseVersionID != "":
+		if _, pErr := PopulateBaseVersion(ctx, a.Store, a.Bytes, reorgDocumentID, reorgBaseVersionID, filepath.Join(cwd, "result")); pErr != nil {
+			if errors.Is(pErr, domain.ErrManagerStaleBase) {
+				out.Reason = "result_unavailable"
+			} else {
+				out.Reason = "source_unavailable"
+			}
+			return out, nil
+		}
+		if len(inputs) > 0 {
+			extra, obs, iErr := buildCapturedInputBlocks(ctx, a.Store, a.Bytes, att, inputs)
+			if iErr != nil {
+				out.Reason = "source_unavailable"
+				return out, nil
+			}
+			turnText += extra
+			observedInputs = obs
+		}
+	case sessionKind == domain.SessionKindWorkspaceWriting:
+		if err := a.fsys().MkdirAll(filepath.Join(cwd, "result"), 0o700); err != nil {
+			out.Reason = "provider_unavailable"
+			return out, nil
+		}
+		if len(inputs) > 0 {
+			extra, obs, iErr := buildCapturedInputBlocks(ctx, a.Store, a.Bytes, att, inputs)
+			if iErr != nil {
+				out.Reason = "source_unavailable"
+				return out, nil
+			}
+			turnText += extra
+			observedInputs = obs
+		}
+	default:
+		if len(inputs) > 0 {
+			extra, obs, iErr := buildCapturedInputBlocks(ctx, a.Store, a.Bytes, att, inputs)
+			if iErr != nil {
+				out.Reason = "source_unavailable"
+				return out, nil
+			}
+			turnText += extra
+			observedInputs = obs
+		}
+	}
+
 	var mcpInjection *McpServerInjection
+	var mcpCleanup func()
 	var secretList []string
 	useCallerMCP := sessionKind == domain.SessionKindManager
 	callerMCPName := ""
-	if a.CallerMCP != nil {
+	if a.CallerMCPFor != nil && (sessionKind == domain.SessionKindManager || sessionKind == domain.SessionKindWorkspaceWriting) {
+		srv, cleanup, mErr := a.CallerMCPFor(ctx, att, sessionKind)
+		if mErr != nil {
+			out.Reason = "provider_unavailable"
+			return out, nil
+		}
+		if cleanup != nil {
+			mcpCleanup = cleanup
+			defer mcpCleanup()
+		}
+		if srv != nil {
+			mcpInjection = srv
+			useCallerMCP = true
+			callerMCPName = srv.Name
+			for _, v := range srv.Env {
+				secretList = append(secretList, v)
+			}
+		}
+	} else if a.CallerMCP != nil {
 		if srv := a.CallerMCP(sessionKind); srv != nil {
 			mcpInjection = srv
 			useCallerMCP = true
@@ -261,12 +419,13 @@ func (a *Adapter) Execute(
 	}
 
 	gateIn := GateInput{
-		ProviderID:      a.ProviderID,
-		SessionKind:     sessionKind,
-		UseCallerMCP:    useCallerMCP,
-		CallerMCPServer: callerMCPName,
-		ReadRoots:       readRoots,
-		Approvals:       cfg.ApprovalMap(a.ProviderID),
+		ProviderID:       a.ProviderID,
+		SessionKind:      sessionKind,
+		RequestWebSearch: requestWebSearch,
+		UseCallerMCP:     useCallerMCP,
+		CallerMCPServer:  callerMCPName,
+		ReadRoots:        readRoots,
+		Approvals:        cfg.ApprovalMap(a.ProviderID),
 	}
 	constraints, requireMCPVerify := BuildSessionConstraints(gateIn)
 
@@ -281,6 +440,12 @@ func (a *Adapter) Execute(
 		Constraints:    constraints,
 		MCPServers:     []McpServerInjection{},
 	}
+	if sessionKind == domain.SessionKindWorkspaceWriting {
+		createReq.OutputSchema = WorkspaceOutputSchema()
+	}
+	if sessionKind == domain.SessionKindManager && (a.EnableMailboxTools || a.OnMailboxNotes != nil) && mcpInjection != nil {
+		createReq.MailboxTools = "self_only"
+	}
 	if inv.Model != "" {
 		m := inv.Model
 		createReq.Model = &m
@@ -294,8 +459,16 @@ func (a *Adapter) Execute(
 		reqVerify := requireMCPVerify
 		createReq.RequireMCPAttachVerification = &reqVerify
 	}
-	if inv.Session != nil && inv.Session.SessionKind != "" {
-		text, _, composeErr := domain.ComposeSessionInstructions(inv.Session.SessionKind, "")
+	if a.ComposeInstructions != nil {
+		name, text, cErr := a.ComposeInstructions(ctx, inv)
+		if cErr == nil && text != "" {
+			if name == "" {
+				name = "haeryong-" + sessionKind
+			}
+			createReq.InlineInstructions = &InlineInstructions{Name: name, Text: text}
+		}
+	} else if inv.Session != nil && inv.Session.SessionKind != "" {
+		text, _, composeErr := domain.ComposeSessionInstructions(inv.Session.SessionKind, personaInstr)
 		if composeErr == nil && text != "" {
 			createReq.InlineInstructions = &InlineInstructions{
 				Name: "haeryong-" + inv.Session.SessionKind,
@@ -346,8 +519,22 @@ func (a *Adapter) Execute(
 	if snap.InstructionSHA256 != nil {
 		audit.InstructionSHA256 = *snap.InstructionSHA256
 	}
+	if snap.EffectiveSettings.WebSearch.Value != nil && *snap.EffectiveSettings.WebSearch.Value {
+		audit.WebSearchPresent = true
+	}
 
 	baseTR := a.buildTransport(preparedAt, cwd, inv, disclosure, audit)
+	if frameSHA != "" {
+		baseTR.FrameSHA = frameSHA
+	}
+	if questionTR != nil {
+		qt := *questionTR
+		baseTR.Question = &qt
+	}
+	if generationTR != nil {
+		gt := *generationTR
+		baseTR.Generation = &gt
+	}
 	if snap.EffectiveSettings.AuthMode.Value != "" {
 		baseTR.AuthMode = snap.EffectiveSettings.AuthMode.Value
 	}
@@ -359,13 +546,17 @@ func (a *Adapter) Execute(
 	}
 	baseTR.SetupThread = snap.SessionID
 
-	// Helper for terminal outcomes: closes session, evaluates exit_proof, purges,
-	// and surfaces any transport-persistence error (F2, F4, N3).
+	// Helper for terminal outcomes: closes session (unless already closed),
+	// evaluates exit_proof, purges, and surfaces any transport-persistence error.
+	sessionClosed := false
 	buildClosedTransport := func(closeCtx context.Context) (*domain.ProviderTransport, error) {
-		if closed, closeErr := cli.CloseSession(closeCtx, snap.SessionID); closeErr == nil {
-			audit.ExitProof = EvaluateExitProof(closed.ExitProof)
-		} else {
-			audit.ExitProof = EvaluateExitProof(nil)
+		if !sessionClosed {
+			sessionClosed = true
+			if closed, closeErr := cli.CloseSession(closeCtx, snap.SessionID); closeErr == nil {
+				audit.ExitProof = EvaluateExitProof(closed.ExitProof)
+			} else {
+				audit.ExitProof = EvaluateExitProof(nil)
+			}
 		}
 		audit.Purge = a.purgeSession(closeCtx, cli, snap.SessionID, secrets)
 		tr := baseTR
@@ -375,6 +566,9 @@ func (a *Adapter) Execute(
 		tr.LocalClosed = true
 		if audit.Purge != nil && audit.Purge.Confirmed {
 			tr.CleanupState = "drained"
+			if tr.Generation != nil && tr.Generation.CapturedAt == "" && tr.Generation.PublicFinalSHA != "" {
+				tr.Generation.CapturedAt = a.now().UTC().Format(time.RFC3339Nano)
+			}
 		} else {
 			tr.CleanupState = "purge_unconfirmed"
 			if audit.Purge != nil {
@@ -416,7 +610,8 @@ func (a *Adapter) Execute(
 		return out, finishSession()
 	}
 
-	// Deliver optional scoped notes via mailbox before turn 1 (N8).
+	// Deliver optional scoped notes via mailbox before turn 1 (N8, T-012-06-01).
+	// Note bodies are NEVER embedded in SubmitTurnRequest.Text.
 	if a.NotesFor != nil {
 		notes, nErr := a.NotesFor(ctx, att, inv)
 		if nErr != nil {
@@ -424,16 +619,27 @@ func (a *Adapter) Execute(
 			out.Reason = "source_unavailable"
 			return out, finishSession()
 		}
+		if len(notes) > MaxMailboxMessagesPerSession {
+			out.State = "failed"
+			out.Reason = "provider_failed"
+			return out, finishSession()
+		}
 		for _, n := range notes {
+			if len(n.Body) > MaxMailboxMessageBytes {
+				out.State = "failed"
+				out.Reason = "provider_context_limit"
+				return out, finishSession()
+			}
 			var subj *string
 			if n.Subject != "" {
 				s := n.Subject
 				subj = &s
 			}
 			if _, pErr := cli.PostMailbox(ctx, snap.SessionID, PostMailboxRequest{
-				Kind:    "note",
-				Subject: subj,
-				Body:    n.Body,
+				Kind:        "note",
+				Subject:     subj,
+				Body:        n.Body,
+				ArtifactIDs: []string{},
 			}); pErr != nil {
 				reason, nativeCode := mapError(pErr)
 				audit.NativeErrorCode = nativeCode
@@ -458,7 +664,7 @@ func (a *Adapter) Execute(
 		}
 	}
 
-	accepted, err := cli.SubmitTurn(ctx, snap.SessionID, SubmitTurnRequest{Text: inv.Prompt})
+	accepted, err := cli.SubmitTurn(ctx, snap.SessionID, SubmitTurnRequest{Text: turnText})
 	if err != nil {
 		// Response may have been lost after server acceptance: mark unknown and
 		// leave session open so Reconcile discovers it without duplicating turns (F4).
@@ -473,10 +679,27 @@ func (a *Adapter) Execute(
 	a.registerActive(att.ID, snap.SessionID, accepted.TurnID)
 	defer a.unregisterActive(att.ID)
 
+	// Record input/skill acknowledgements strictly AFTER turn 1 is accepted (M9).
+	acceptedAt := a.now().UTC().Format(time.RFC3339Nano)
+	if baseTR.AcceptedAt == "" {
+		baseTR.AcceptedAt = acceptedAt
+	}
+	if baseTR.Question != nil {
+		baseTR.Question.PromptInputAcknowledged = true
+		baseTR.Question.ExplanationInputAcknowledged = true
+		baseTR.Question.ContextInputAcknowledged = baseTR.Question.Context != nil
+	}
+	if baseTR.Generation != nil {
+		baseTR.Generation.SkillInputAcknowledged = true
+		baseTR.Generation.PromptInputAcknowledged = baseTR.Generation.Prompt != nil
+		baseTR.Generation.ReferencesAcknowledged = len(baseTR.Generation.References) > 0
+	}
+
 	if ack != nil {
 		if err := ack(work.ProviderProgress{
 			RequestID: accepted.TurnID,
 			SessionID: snap.SessionID,
+			Observed:  observedInputs,
 		}); err != nil {
 			out.State = "outcome_unknown"
 			out.Reason = "transport_unknown"
@@ -490,6 +713,9 @@ func (a *Adapter) Execute(
 		out.Reason = "transport_unknown"
 		return out, leaveOpen()
 	}
+
+	// Record delivered mailbox message IDs from turn 1 (T-012-06-01).
+	deliveredIDs := append([]string(nil), turnRec.DeliveredMailboxMessageIDs...)
 
 	// Handle completed_after_denial with EXACTLY ONE follow-up turn (T-012-05-05, F11).
 	finalTurn := turnRec
@@ -514,19 +740,62 @@ func (a *Adapter) Execute(
 			out.Reason = "transport_unknown"
 			return out, leaveOpen()
 		}
+		deliveredIDs = append(deliveredIDs, followUpRec.DeliveredMailboxMessageIDs...)
 		finalTurn = followUpRec
+	}
+	audit.DeliveredMailboxMessageIDs = dedupStrings(deliveredIDs)
+
+	// Collect web search tool-activity events and session-authored mailbox notes
+	// BEFORE purging the session (T-012-06-01, T-012-06-04, M3, M5).
+	timelineItems, timelineComplete := a.collectTimeline(ctx, cli, snap.SessionID)
+	if wsAct := ExtractWebSearchActivity(timelineItems, timelineComplete); wsAct != nil {
+		audit.WebSearchActivity = wsAct
+	}
+	webSearchUsed := requestWebSearch || (audit.WebSearchActivity != nil && audit.WebSearchActivity.Used)
+
+	if sessionKind == domain.SessionKindManager && a.OnMailboxNotes != nil {
+		collected, mErr := a.collectSelfNotes(ctx, cli, snap.SessionID)
+		if mErr != nil {
+			out.State = "failed"
+			out.Reason = "result_unavailable"
+			return out, errors.Join(mErr, finishSession())
+		}
+		if len(collected) > 0 {
+			if persistErr := a.OnMailboxNotes(ctx, att, collected); persistErr != nil {
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				return out, errors.Join(persistErr, finishSession())
+			}
+			noteIDs := make([]string, 0, len(collected))
+			for _, cn := range collected {
+				noteIDs = append(noteIDs, cn.MessageID)
+			}
+			audit.CollectedNoteIDs = dedupStrings(noteIDs)
+		}
 	}
 
 	leaveSessionOpen := false
+	var zipTempPath string
 	switch finalTurn.Status {
 	case "completed", "completed_after_denial":
 		if finalTurn.Status == "completed_after_denial" {
 			audit.DenialNoOutput = true
+			if a.OnAttemptFacts != nil {
+				if fErr := a.OnAttemptFacts(ctx, att, domain.ManagerAttemptFacts{
+					AttemptID:          att.ID,
+					WebSearchRecorded:  webSearchUsed,
+					EndedWithoutOutput: true,
+				}); fErr != nil {
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					return out, errors.Join(fErr, finishSession())
+				}
+			}
 			out.State = "failed"
 			out.Reason = "result_unavailable"
 			break
 		}
-		text, fetchErr := a.fetchTurnOutputText(ctx, cli, snap.SessionID, finalTurn.TurnID)
+		text, assistantMsg, fetchErr := a.fetchTurnResult(ctx, cli, snap.SessionID, finalTurn.TurnID)
 		if fetchErr != nil {
 			out.CompletionObserved = true
 			out.State = "outcome_unknown"
@@ -534,14 +803,167 @@ func (a *Adapter) Execute(
 			leaveSessionOpen = true
 			break
 		}
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" && (assistantMsg == nil || len(assistantMsg.StructuredOutput) == 0) {
 			if audit.DenialFollowUp {
 				audit.DenialNoOutput = true
+			}
+			if a.OnAttemptFacts != nil {
+				if fErr := a.OnAttemptFacts(ctx, att, domain.ManagerAttemptFacts{
+					AttemptID:          att.ID,
+					WebSearchRecorded:  webSearchUsed,
+					EndedWithoutOutput: true,
+				}); fErr != nil {
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					return out, errors.Join(fErr, finishSession())
+				}
 			}
 			out.State = "failed"
 			out.Reason = "result_unavailable"
 			break
 		}
+		if text == "" && assistantMsg != nil && len(assistantMsg.StructuredOutput) > 0 {
+			text = string(assistantMsg.StructuredOutput)
+		}
+
+		// Workspace-writing capture requires confirmed exit proof (leader exit
+		// AND pgid_empty == "empty") BEFORE reading or archiving workspace files.
+		if sessionKind == domain.SessionKindWorkspaceWriting {
+			wsOut, parseErr := ParseWorkspaceOutput(assistantMsg)
+			if parseErr != nil {
+				audit.WorkspaceCaptureError = parseErr.Error()
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				break
+			}
+			audit.ChangedPaths = wsOut.ChangedPaths
+			audit.RemovedPaths = wsOut.RemovedPaths
+
+			// Close session NOW so exit_proof is evaluated BEFORE capture.
+			sessionClosed = true
+			if closed, closeErr := cli.CloseSession(context.WithoutCancel(ctx), snap.SessionID); closeErr == nil {
+				audit.ExitProof = EvaluateExitProof(closed.ExitProof)
+			} else {
+				audit.ExitProof = EvaluateExitProof(nil)
+			}
+			if audit.ExitProof == nil || !audit.ExitProof.WorkspaceCaptureAllowed {
+				if audit.ExitProof != nil {
+					audit.WorkspaceCaptureError = audit.ExitProof.Reason
+				} else {
+					audit.WorkspaceCaptureError = "exit_proof_missing"
+				}
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				break
+			}
+			// Re-verify base version currency AND removed_paths against base (M1, M2).
+			if reorgBaseVersionID != "" && a.Store != nil {
+				stale := false
+				baseFiles := map[string]bool{}
+				_ = a.Store.Write(ctx, func(tx app.WriteTx) error {
+					v, vErr := tx.PublishedVersion(reorgBaseVersionID)
+					if vErr != nil {
+						stale = true
+						return nil
+					}
+					doc, dErr := tx.Document(v.DocumentID)
+					if dErr != nil || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" || doc.LatestVersionID != v.ID {
+						stale = true
+						return nil
+					}
+					after := ""
+					for {
+						rows, eErr := tx.Entries(v.ContentSetID, after, 128)
+						if eErr != nil || len(rows) == 0 {
+							break
+						}
+						for _, row := range rows {
+							after = row.Path
+							baseFiles[row.Path] = true
+						}
+						if len(rows) < 128 {
+							break
+						}
+					}
+					return nil
+				})
+				if stale {
+					// Use allowed ObserveProviderAttempt reason (M2).
+					audit.WorkspaceCaptureError = "stale_base_version"
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					break
+				}
+				if rErr := ValidateRemovedPathsAgainstBase(wsOut.RemovedPaths, baseFiles); rErr != nil {
+					audit.WorkspaceCaptureError = rErr.Error()
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					break
+				}
+			}
+
+			if inv.Generation != nil {
+				finalSum := sha256.Sum256([]byte(text))
+				baseTR.Generation.PublicFinalSHA = hex.EncodeToString(finalSum[:])
+				baseTR.Generation.PublicFinalSize = int64(len(text))
+
+				resultDir := filepath.Join(cwd, "result")
+				tmpFile, tErr := os.CreateTemp(cwd, ".capture-*.zip")
+				if tErr != nil {
+					audit.WorkspaceCaptureError = tErr.Error()
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					break
+				}
+				zipTempPath = tmpFile.Name()
+				_, _, _, archErr := ArchiveWorkspaceResult(resultDir, wsOut.RemovedPaths, tmpFile, nil)
+				syncErr := tmpFile.Sync()
+				_, seekErr := tmpFile.Seek(0, io.SeekStart)
+				if archErr != nil || syncErr != nil || seekErr != nil {
+					_ = tmpFile.Close()
+					_ = os.Remove(zipTempPath)
+					zipTempPath = ""
+					if archErr != nil {
+						audit.WorkspaceCaptureError = archErr.Error()
+					} else {
+						audit.WorkspaceCaptureError = "workspace_archive_failed"
+					}
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					break
+				}
+				out.CompletionObserved = true
+				out.State = "result_saved"
+				out.Reason = ""
+				out.Body = &tempFileReadCloser{File: tmpFile, path: zipTempPath}
+				break
+			}
+
+			if a.OnWorkspaceCaptured != nil {
+				draftID, capErr := a.OnWorkspaceCaptured(ctx, att, filepath.Join(cwd, "result"), wsOut.RemovedPaths, audit.ExitProof)
+				if capErr != nil {
+					audit.WorkspaceCaptureError = capErr.Error()
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					break
+				}
+				audit.DraftID = draftID
+			}
+		}
+
+		// Feed sticky safety facts (has_final_output, web_search_recorded) into manager settlement.
+		if a.OnAttemptFacts != nil {
+			if fErr := a.OnAttemptFacts(ctx, att, domain.ManagerAttemptFacts{
+				AttemptID:         att.ID,
+				WebSearchRecorded: webSearchUsed,
+				HasFinalOutput:    true,
+			}); fErr != nil {
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				return out, errors.Join(fErr, finishSession())
+			}
+		}
+
 		// Must be "result_saved" so ProviderCoordinator saves out.Body (F3).
 		out.CompletionObserved = true
 		out.State = "result_saved"
@@ -658,18 +1080,25 @@ func (a *Adapter) Reconcile(ctx context.Context, att domain.ProviderAttempt, out
 	if targetIdx != firstTurnIdx {
 		followUpTurnID = target.TurnID
 	}
+	var reconciledExitProof *domain.DolgoraeExitProof
 	attachReconcileAfterSave := func(trBase *domain.ProviderTransport) func(context.Context) (*domain.ProviderTransport, error) {
 		if !outputAllowed {
 			return nil
 		}
 		return func(saveCtx context.Context) (*domain.ProviderTransport, error) {
 			closeCtx := context.WithoutCancel(saveCtx)
-			closed, closeErr := cli.CloseSession(closeCtx, sessionID)
-			var ep *domain.DolgoraeExitProof
-			if closeErr == nil {
-				ep = EvaluateExitProof(closed.ExitProof)
-			} else {
-				ep = EvaluateExitProof(nil)
+			// Reuse first CloseSession exit_proof when already closed during
+			// workspace capture — Dolgorae returns ExitProof::unknown() on a
+			// second close (N7).
+			ep := reconciledExitProof
+			if ep == nil {
+				closed, closeErr := cli.CloseSession(closeCtx, sessionID)
+				if closeErr == nil {
+					ep = EvaluateExitProof(closed.ExitProof)
+				} else {
+					ep = EvaluateExitProof(nil)
+				}
+				reconciledExitProof = ep
 			}
 			purge := a.purgeSession(closeCtx, cli, sessionID, a.collectSecrets())
 			if trBase == nil || trBase.Dolgorae == nil {
@@ -719,15 +1148,154 @@ func (a *Adapter) Reconcile(ctx context.Context, att domain.ProviderAttempt, out
 			out.Reason = "result_unavailable"
 			return out, nil
 		}
-		text, rErr := a.fetchTurnOutputText(ctx, cli, sessionID, target.TurnID)
+		text, assistantMsg, rErr := a.fetchTurnResult(ctx, cli, sessionID, target.TurnID)
 		if rErr != nil {
 			out.State = "outcome_unknown"
 			out.Reason = "result_retrieval_pending"
 			return out, nil
 		}
-		if strings.TrimSpace(text) == "" {
+		if strings.TrimSpace(text) == "" && (assistantMsg == nil || len(assistantMsg.StructuredOutput) == 0) {
 			out.State = "failed"
 			out.Reason = "result_unavailable"
+			out.AfterSave = attachReconcileAfterSave(att.Transport)
+			return out, nil
+		}
+		// Collect self-authored mailbox notes before AfterSave purges the session.
+		// On collection or persistence failure, leave the session OPEN (no purge)
+		// and return outcome_unknown so notes are never silently lost (N6).
+		reconcileKind := ""
+		if att.Transport != nil && att.Transport.Dolgorae != nil {
+			reconcileKind = att.Transport.Dolgorae.SessionKind
+		}
+		if reconcileKind == domain.SessionKindManager && a.OnMailboxNotes != nil {
+			collected, mErr := a.collectSelfNotes(ctx, cli, sessionID)
+			if mErr != nil {
+				out.State = "outcome_unknown"
+				out.Reason = "result_retrieval_pending"
+				out.LocalClosed = false
+				return out, mErr
+			}
+			if len(collected) > 0 {
+				if pErr := a.OnMailboxNotes(ctx, att, collected); pErr != nil {
+					out.State = "outcome_unknown"
+					out.Reason = "result_retrieval_pending"
+					out.LocalClosed = false
+					return out, pErr
+				}
+				if att.Transport != nil && att.Transport.Dolgorae != nil {
+					ids := make([]string, 0, len(collected))
+					for _, cn := range collected {
+						ids = append(ids, cn.MessageID)
+					}
+					att.Transport.Dolgorae.CollectedNoteIDs = dedupStrings(ids)
+				}
+			}
+		}
+		// Reconciling a generation/workspace-writing attempt must capture a ZIP
+		// only after confirmed exit_proof — never save summary text as result_saved (H5).
+		if reconcileKind == domain.SessionKindWorkspaceWriting && att.Transport != nil && att.Transport.Generation != nil {
+			wsOut, parseErr := ParseWorkspaceOutput(assistantMsg)
+			if parseErr != nil {
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				out.AfterSave = attachReconcileAfterSave(att.Transport)
+				return out, nil
+			}
+			closed, closeErr := cli.CloseSession(context.WithoutCancel(ctx), sessionID)
+			if closeErr == nil {
+				reconciledExitProof = EvaluateExitProof(closed.ExitProof)
+			} else {
+				reconciledExitProof = EvaluateExitProof(nil)
+			}
+			if reconciledExitProof == nil || !reconciledExitProof.WorkspaceCaptureAllowed {
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				out.AfterSave = attachReconcileAfterSave(att.Transport)
+				return out, nil
+			}
+			// Validate removed_paths against base version identically to Execute (N7).
+			reorgBaseVersionID, _ := generationBaseVersion(ctx, a.Store, att.JobID)
+			if reorgBaseVersionID != "" && a.Store != nil {
+				stale := false
+				baseFiles := map[string]bool{}
+				_ = a.Store.Write(ctx, func(tx app.WriteTx) error {
+					v, vErr := tx.PublishedVersion(reorgBaseVersionID)
+					if vErr != nil {
+						stale = true
+						return nil
+					}
+					doc, dErr := tx.Document(v.DocumentID)
+					if dErr != nil || doc.Lifecycle == "trash" || doc.Lifecycle == "purged" || doc.LatestVersionID != v.ID {
+						stale = true
+						return nil
+					}
+					after := ""
+					for {
+						rows, eErr := tx.Entries(v.ContentSetID, after, 128)
+						if eErr != nil || len(rows) == 0 {
+							break
+						}
+						for _, row := range rows {
+							after = row.Path
+							baseFiles[row.Path] = true
+						}
+						if len(rows) < 128 {
+							break
+						}
+					}
+					return nil
+				})
+				if stale || ValidateRemovedPathsAgainstBase(wsOut.RemovedPaths, baseFiles) != nil {
+					out.State = "failed"
+					out.Reason = "result_unavailable"
+					out.AfterSave = attachReconcileAfterSave(att.Transport)
+					return out, nil
+				}
+			}
+			cwd := att.Transport.CWD
+			if cwd == "" {
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				out.AfterSave = attachReconcileAfterSave(att.Transport)
+				return out, nil
+			}
+			tmpFile, tErr := os.CreateTemp(cwd, ".capture-reconcile-*.zip")
+			if tErr != nil {
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				out.AfterSave = attachReconcileAfterSave(att.Transport)
+				return out, nil
+			}
+			_, _, _, archErr := ArchiveWorkspaceResult(filepath.Join(cwd, "result"), wsOut.RemovedPaths, tmpFile, nil)
+			syncErr := tmpFile.Sync()
+			_, seekErr := tmpFile.Seek(0, io.SeekStart)
+			if archErr != nil || syncErr != nil || seekErr != nil {
+				_ = tmpFile.Close()
+				_ = os.Remove(tmpFile.Name())
+				out.State = "failed"
+				out.Reason = "result_unavailable"
+				out.AfterSave = attachReconcileAfterSave(att.Transport)
+				return out, nil
+			}
+			if text == "" && assistantMsg != nil && len(assistantMsg.StructuredOutput) > 0 {
+				text = string(assistantMsg.StructuredOutput)
+			}
+			// When reconciling a pre-ack generation attempt whose turn 1 is now
+			// confirmed on Dolgorae, populate AcceptedAt and ack flags alongside
+			// PublicFinalSHA so RecordProviderTransport passes (N4).
+			if att.Transport.AcceptedAt == "" {
+				att.Transport.AcceptedAt = now
+			}
+			att.Transport.Generation.SkillInputAcknowledged = true
+			if att.Transport.Generation.Prompt != nil {
+				att.Transport.Generation.PromptInputAcknowledged = true
+			}
+			sum := sha256.Sum256([]byte(text))
+			att.Transport.Generation.PublicFinalSHA = hex.EncodeToString(sum[:])
+			att.Transport.Generation.PublicFinalSize = int64(len(text))
+			out.State = "result_saved"
+			out.Reason = ""
+			out.Body = &tempFileReadCloser{File: tmpFile, path: tmpFile.Name()}
 			out.AfterSave = attachReconcileAfterSave(att.Transport)
 			return out, nil
 		}
@@ -753,25 +1321,125 @@ func (a *Adapter) Reconcile(ctx context.Context, att domain.ProviderAttempt, out
 	return out, nil
 }
 
-func (a *Adapter) fetchTurnOutputText(ctx context.Context, cli *Client, sessionID, turnID string) (string, error) {
+type tempFileReadCloser struct {
+	*os.File
+	path string
+}
+
+func (f *tempFileReadCloser) Close() error {
+	err := f.File.Close()
+	if f.path != "" {
+		_ = os.Remove(f.path)
+	}
+	return err
+}
+
+func generationBaseVersion(ctx context.Context, store app.Store, jobID string) (baseVersionID, documentID string) {
+	if store == nil || jobID == "" {
+		return "", ""
+	}
+	_ = store.Write(ctx, func(tx app.WriteTx) error {
+		gi, err := tx.GenerationIntent(jobID)
+		if err != nil {
+			return nil
+		}
+		if gi.BaseVersionID != nil && *gi.BaseVersionID != "" {
+			baseVersionID = *gi.BaseVersionID
+		}
+		if gi.DocumentID != nil && *gi.DocumentID != "" {
+			documentID = *gi.DocumentID
+		}
+		return nil
+	})
+	return baseVersionID, documentID
+}
+
+func (a *Adapter) fetchTurnResult(ctx context.Context, cli *Client, sessionID, turnID string) (string, *TurnAssistantOutput, error) {
 	result, err := cli.GetTurnResult(ctx, sessionID, turnID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if result.AssistantMessage == nil {
-		return "", nil
+		return "", nil, nil
 	}
 	if result.AssistantMessage.InlineText != nil && strings.TrimSpace(*result.AssistantMessage.InlineText) != "" {
-		return *result.AssistantMessage.InlineText, nil
+		return *result.AssistantMessage.InlineText, result.AssistantMessage, nil
 	}
 	if result.AssistantMessage.Artifact != nil && result.AssistantMessage.Artifact.ArtifactID != "" {
 		data, artErr := cli.GetArtifact(ctx, *result.AssistantMessage.Artifact)
 		if artErr != nil {
-			return "", artErr
+			return "", nil, artErr
 		}
-		return string(data), nil
+		return string(data), result.AssistantMessage, nil
 	}
-	return "", nil
+	return "", result.AssistantMessage, nil
+}
+
+func (a *Adapter) fetchTurnOutputText(ctx context.Context, cli *Client, sessionID, turnID string) (string, error) {
+	text, _, err := a.fetchTurnResult(ctx, cli, sessionID, turnID)
+	return text, err
+}
+
+// collectTimeline fetches up to 20 pages (2,000 items) of Dolgorae timeline
+// items. It returns complete=false on any error or when pagination is truncated
+// so callers can fail closed on web-search detection (M3).
+func (a *Adapter) collectTimeline(ctx context.Context, cli *Client, sessionID string) ([]TimelineItem, bool) {
+	var all []TimelineItem
+	pageToken := ""
+	for i := 0; i < 20; i++ {
+		page, err := cli.ListTimeline(ctx, sessionID, pageToken, 100)
+		if err != nil {
+			return all, false
+		}
+		all = append(all, page.Items...)
+		if page.NextPageToken == nil || *page.NextPageToken == "" {
+			return all, true
+		}
+		pageToken = *page.NextPageToken
+	}
+	return all, false
+}
+
+func (a *Adapter) collectSelfNotes(ctx context.Context, cli *Client, sessionID string) ([]CollectedNote, error) {
+	var out []CollectedNote
+	pageToken := ""
+	for i := 0; i < 20; i++ {
+		page, err := cli.ListMailboxPage(ctx, sessionID, pageToken, 100)
+		if err != nil {
+			return out, err
+		}
+		for _, msg := range page.Messages {
+			if msg.SenderKind != "self" || msg.Kind != "note" {
+				continue
+			}
+			body := ""
+			if msg.InlineBody != nil {
+				body = *msg.InlineBody
+			} else if msg.Artifact != nil && msg.Artifact.ArtifactID != "" {
+				data, aErr := cli.GetArtifact(ctx, *msg.Artifact)
+				if aErr != nil {
+					continue
+				}
+				body = string(data)
+			}
+			subj := ""
+			if msg.Subject != nil {
+				subj = *msg.Subject
+			}
+			out = append(out, CollectedNote{
+				MessageID: msg.MessageID,
+				Kind:      msg.Kind,
+				Subject:   subj,
+				Body:      body,
+				CreatedAt: msg.CreatedAt,
+			})
+		}
+		if page.NextPageToken == nil || *page.NextPageToken == "" {
+			break
+		}
+		pageToken = *page.NextPageToken
+	}
+	return out, nil
 }
 
 func (a *Adapter) waitTurn(ctx context.Context, cli *Client, attemptID, sessionID, turnID string) (TurnRecord, error) {

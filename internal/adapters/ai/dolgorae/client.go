@@ -289,12 +289,32 @@ type ArtifactRef struct {
 }
 
 type TurnAssistantOutput struct {
-	Cursor           string          `json:"cursor"`
-	CreatedAt        string          `json:"created_at"`
-	ItemID           *string         `json:"item_id,omitempty"`
-	InlineText       *string         `json:"inline_text,omitempty"`
-	Artifact         *ArtifactRef    `json:"artifact,omitempty"`
-	StructuredOutput json.RawMessage `json:"structured_output,omitempty"`
+	Cursor                  string          `json:"cursor"`
+	CreatedAt               string          `json:"created_at"`
+	ItemID                  *string         `json:"item_id,omitempty"`
+	InlineText              *string         `json:"inline_text,omitempty"`
+	Artifact                *ArtifactRef    `json:"artifact,omitempty"`
+	StructuredOutput        json.RawMessage `json:"structured_output,omitempty"`
+	StructuredOutputOmitted bool            `json:"structured_output_omitted,omitempty"`
+}
+
+type TimelineItem struct {
+	Cursor     string          `json:"cursor"`
+	TurnID     *string         `json:"turn_id,omitempty"`
+	Kind       string          `json:"kind"`
+	CreatedAt  string          `json:"created_at"`
+	InlineText *string         `json:"inline_text,omitempty"`
+	Payload    json.RawMessage `json:"payload,omitempty"`
+	Artifact   *ArtifactRef    `json:"artifact,omitempty"`
+}
+
+type TimelinePage struct {
+	SessionID     string         `json:"session_id"`
+	Revision      uint64         `json:"revision"`
+	HeadCursor    string         `json:"head_cursor"`
+	HighestCursor string         `json:"highest_cursor"`
+	NextPageToken *string        `json:"next_page_token,omitempty"`
+	Items         []TimelineItem `json:"items"`
 }
 
 type TurnResult struct {
@@ -307,22 +327,25 @@ type TurnResult struct {
 }
 
 type PostMailboxRequest struct {
-	FromSessionID *string `json:"from_session_id,omitempty"`
-	Kind          string  `json:"kind"`
-	Subject       *string `json:"subject,omitempty"`
-	Body          string  `json:"body"`
+	FromSessionID *string  `json:"from_session_id,omitempty"`
+	Kind          string   `json:"kind"`
+	Subject       *string  `json:"subject,omitempty"`
+	Body          string   `json:"body"`
+	ArtifactIDs   []string `json:"artifact_ids"`
 }
 
 type MailboxMessage struct {
-	MessageID         string  `json:"message_id"`
-	Cursor            string  `json:"cursor"`
-	SessionID         string  `json:"session_id"`
-	Kind              string  `json:"kind"`
-	SenderKind        string  `json:"sender_kind"`
-	Subject           *string `json:"subject,omitempty"`
-	InlineBody        *string `json:"inline_body,omitempty"`
-	DeliveredInTurnID *string `json:"delivered_in_turn_id,omitempty"`
-	CreatedAt         string  `json:"created_at"`
+	MessageID         string       `json:"message_id"`
+	Cursor            string       `json:"cursor"`
+	SessionID         string       `json:"session_id"`
+	FromSessionID     *string      `json:"from_session_id,omitempty"`
+	Kind              string       `json:"kind"`
+	SenderKind        string       `json:"sender_kind"`
+	Subject           *string      `json:"subject,omitempty"`
+	InlineBody        *string      `json:"inline_body,omitempty"`
+	Artifact          *ArtifactRef `json:"artifact,omitempty"`
+	DeliveredInTurnID *string      `json:"delivered_in_turn_id,omitempty"`
+	CreatedAt         string       `json:"created_at"`
 }
 
 type MailboxPage struct {
@@ -575,14 +598,49 @@ func (c *Client) InterruptTurn(ctx context.Context, sessionID, turnID string) er
 }
 
 func (c *Client) PostMailbox(ctx context.Context, sessionID string, req PostMailboxRequest) (MailboxMessage, error) {
+	if req.ArtifactIDs == nil {
+		req.ArtifactIDs = []string{}
+	}
 	var out MailboxMessage
 	err := c.doJSON(ctx, http.MethodPost, "/v2/sessions/"+url.PathEscape(sessionID)+"/mailbox", req, &out)
 	return out, err
 }
 
 func (c *Client) ListMailbox(ctx context.Context, sessionID string) (MailboxPage, error) {
+	return c.ListMailboxPage(ctx, sessionID, "", 100)
+}
+
+func (c *Client) ListMailboxPage(ctx context.Context, sessionID, pageToken string, limit int) (MailboxPage, error) {
+	q := url.Values{}
+	if pageToken != "" {
+		q.Set("page_token", pageToken)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v2/sessions/" + url.PathEscape(sessionID) + "/mailbox"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
 	var out MailboxPage
-	err := c.doJSON(ctx, http.MethodGet, "/v2/sessions/"+url.PathEscape(sessionID)+"/mailbox", nil, &out)
+	err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
+	return out, err
+}
+
+func (c *Client) ListTimeline(ctx context.Context, sessionID, pageToken string, limit int) (TimelinePage, error) {
+	q := url.Values{}
+	if pageToken != "" {
+		q.Set("page_token", pageToken)
+	}
+	if limit > 0 {
+		q.Set("limit", strconv.Itoa(limit))
+	}
+	path := "/v2/sessions/" + url.PathEscape(sessionID) + "/timeline"
+	if encoded := q.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	var out TimelinePage
+	err := c.doJSON(ctx, http.MethodGet, path, nil, &out)
 	return out, err
 }
 

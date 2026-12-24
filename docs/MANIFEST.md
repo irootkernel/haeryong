@@ -29,16 +29,16 @@ This inventory covers 308 other files: all Markdown documents and Python documen
 | `changes/2026-10-11-opus-follow-up.md` | 8858 | `ce2c66f3ef2b495d5e80ec3ccee9396eeee6a09172fe0d3f59fb886bb91d1b18` |
 | `changes/2026-10-11-opus-review-reconciliation.md` | 12831 | `c9bc971dd8ccccc0c8149a8b7934c80503a7be489ff832a3f49b3732d67b7ee7` |
 | `contracts/README.md` | 5569 | `00d0a17fa66ee4dff10a0fe5f5d9b939995750148d750f479159def8ee0b5a45` |
-| `contracts/ai-adapter.md` | 55698 | `942c96590ee53e0c584c50cf9c20fc958551f457cea325b9fd9d8c8010a08c40` |
+| `contracts/ai-adapter.md` | 59052 | `8446bd87c997b43c1829c20983708772da71a3dbd332369bc15e39f5d7818bc8` |
 | `contracts/authentication.md` | 38266 | `8ceccf17fc41f91cfd7de2be2f7810af3e1583c2637f509e8f8ea1b39c9acd59` |
-| `contracts/cli.md` | 79590 | `c181c4ebbaea5de95e07ea0c9ee84b7dca8827db9dbaf52a21c02385d50ccbb0` |
+| `contracts/cli.md` | 80643 | `3cba2dccc92414162bf9c4c2704d22dc4fef10fc740c81dc10d874a9031bb304` |
 | `contracts/configuration.md` | 60228 | `2e188bd6188bc0d96aa143778c7d9e0365cb4f59906da3b7ac059c628f72d10d` |
-| `contracts/http-api.md` | 174138 | `9c0ac6d05c7e281d0d35c7817500aca30f0638fc0477509a23542252d8f1b75b` |
+| `contracts/http-api.md` | 176194 | `8aca44624876e667ea885869b25c8a7b8d656a2399f14c2e1bc4ca14b1f42dff` |
 | `contracts/import-workflow.md` | 28481 | `dcd3e47cc47bff9c2aba590cc01b0e651ee3face0eab87231dfe428dfd6117ff` |
 | `contracts/jobs-events.md` | 103183 | `5844e53721373aaa34f730e8fcb140b86f9ff3f22aa23d0f06755bec8f1e0fb6` |
 | `contracts/local-authoring.md` | 16206 | `d5a66cd7fa67bace21d5c6ebbbfada5d8bc332bc1cee5beac9464390895b5587` |
 | `contracts/package.md` | 41265 | `9d4ee8c444e5d086c96df039e469faa2851126631e51cb17d489ed6cda68da21` |
-| `contracts/schema-registry.md` | 178258 | `03110794037fb7b598aa9d9cacecafe395d75e19b1cd84eac685c7244290fff7` |
+| `contracts/schema-registry.md` | 179317 | `7c022bf7a104310959db3a4712c10b22684296685994d28855ebcc8569acc61f` |
 | `contracts/source-access.md` | 39603 | `4714e606b714c4b08ed470b70cd5193d9641c284d80224202d05938474363731` |
 | `contracts/viewer-protocol.md` | 52354 | `297a1022a27911e0ee12129cd70adb7ef43edf1d8d45851b8ebc8d4b9f05cd41` |
 | `data-model.md` | 104547 | `4326f7895e38dbd9fc728e2456911259ff6986020d05f6544b4029fe568864b7` |
@@ -156,7 +156,7 @@ This inventory covers 308 other files: all Markdown documents and Python documen
 | `tasks/EPIC-012/TASK-012-03.md` | 4357 | `bcb1ef5a1a39519cc916e307827d9783d502c664637142001497ab9ec1a229b2` |
 | `tasks/EPIC-012/TASK-012-04.md` | 5560 | `851bd27ed1c63973fca70578c88bfb695858e2144355b6310a050aca0ef0aed0` |
 | `tasks/EPIC-012/TASK-012-05.md` | 6958 | `031f4b8ad790833483d81998a55473180681f961cd19f71da6d2ff3b4643d698` |
-| `tasks/EPIC-012/TASK-012-06.md` | 5359 | `54471901966a93441ab63f1a7e8af2beaa38bdfefb1ef3913f78ac6af6b4f941` |
+| `tasks/EPIC-012/TASK-012-06.md` | 5356 | `c113a8af681f837fce77cb58e87d618d8fc169e25469c80945e447ccfc3b1ddd` |
 | `tasks/EPIC-012/TASK-012-07.md` | 3528 | `1dec5633a28733da932032a655cfff415d8b2e9496a8e0ab7865e1fd98cd532f` |
 | `tasks/EPIC-013/TASK-013-01.md` | 7443 | `4b984b512c28a9d7e8e8ab526ee8d2f446e6c2083e4aeb486d6562dd81c77c58` |
 | `tasks/EPIC-013/TASK-013-02.md` | 7987 | `b9ba8ee110ae55b123b231b1c5276d24a6d802c0e56ac6b0826b36531da6e5b7` |
@@ -224,6 +224,7 @@ This inventory covers 308 other files: all Markdown documents and Python documen
 | `testing/document-lifecycle.md` | 12169 | `e0a3f5e27970e54a0c47bd71c6ae0bec2353570066a4f9a26a3dd268143a9157` |
 | `testing/document-purpose.md` | 21983 | `bb371c7313c68a27bfbee08d19b9726d54327b522f6e17dff8de96b4d1ac4d2c` |
 | `testing/dolgorae-adapter.md` | 8375 | `26c4eb01473a45335afe5f5b140b037d8ed63b4433de8d898fe20949e2ca0241` |
+| `testing/session-flows.md` | 8179 | `a1d554f50fffe4e672afec45d228747d1249c9d18a409d3e6cd26767c9df2799` |
 | `testing/epic-002-foundation-gate.md` | 4875 | `cdcbc0aa872cb81e6858db2c2e3937f15008aec72872a2441e7657bb349cdfab` |
 | `testing/epic-003-reader-gate.md` | 6725 | `581e35add82127c3f809e94d92b0193a7f171de54b773cf2e81afa40fb8b7c78` |
 | `testing/epic-004-connected-wiki-gate.md` | 6130 | `b864c6deab78d0d7ee124a90d10b3d73b72f57f3bf0c5d07177b533355f6e75c` |

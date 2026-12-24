@@ -325,9 +325,9 @@ and [current renderer check scope](../../docs/testing/cockpit-renderer.md).
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
 | [`config-default.json`](config-default.json) | 1406 | `87f45319addad7a83fa634d6a0150a1b8f60448d167896ed5b0a70ee0022f58b` |
-| [`schema.json`](schema.json) | 297738 | `7020db7a762c7e66ea843e615b089adbacbd2f4eefdf99b7a8413610e6109d6b` |
-| [`operation-manifest.json`](operation-manifest.json) | 76087 | `0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0` |
-| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 28761 | `02ee15f28e0ba2e4e603b377d90af145cee5f871d70ed67b912c793610870043` |
+| [`schema.json`](schema.json) | 298382 | `7ed7e3a166e51951c48f0f2fc1baad0cf1d136a6343cb3525cfdf14df13cd573` |
+| [`operation-manifest.json`](operation-manifest.json) | 77744 | `5d165efd4e0d42688557bfbacdb6a25afd4443282b87c16e44978f2ff91c9c90` |
+| [`test_cockpit_contract.py`](test_cockpit_contract.py) | 28761 | `36dad5d9fd0fe604fa145db9568ed6340e7ece1505d291ff748a42d5def2e1a4` |
 | [`response-sensitivity.json`](response-sensitivity.json) | 34819 | `0925edb704cc6ae680b008ddf93ba22c900173c50bfd1976194215d173abe288` |
 
 ## Single-port opaque-sandbox contract revision (TASK-017-01)

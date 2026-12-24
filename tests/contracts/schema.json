@@ -2471,6 +2471,16 @@
               "type": "null"
             }
           ]
+        },
+        "web_search": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
@@ -10666,6 +10676,27 @@
         },
         "output_format": {
           "type": "string"
+        },
+        "driver_id": {
+          "type": "string"
+        },
+        "minimum_version": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "approvals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "web_search_present": {
+          "type": "boolean"
+        },
+        "workspace_file_deletion": {
+          "type": "boolean"
         }
       }
     },

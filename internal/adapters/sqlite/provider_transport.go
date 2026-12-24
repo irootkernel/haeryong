@@ -310,12 +310,24 @@ func mergeDolgoraeAudit(old, next *domain.DolgoraeSessionAudit) (*domain.Dolgora
 	}
 	baseOld := *old
 	baseNext := *next
-	baseOld.DenialFollowUp, baseNext.DenialFollowUp = false, false
-	baseOld.DenialNoOutput, baseNext.DenialNoOutput = false, false
-	baseOld.FollowUpTurnID, baseNext.FollowUpTurnID = "", ""
-	baseOld.NativeErrorCode, baseNext.NativeErrorCode = "", ""
-	baseOld.ExitProof, baseNext.ExitProof = nil, nil
-	baseOld.Purge, baseNext.Purge = nil, nil
+	clearMutable := func(a *domain.DolgoraeSessionAudit) {
+		a.DenialFollowUp = false
+		a.DenialNoOutput = false
+		a.FollowUpTurnID = ""
+		a.NativeErrorCode = ""
+		a.ExitProof = nil
+		a.Purge = nil
+		a.DeliveredMailboxMessageIDs = nil
+		a.CollectedNoteIDs = nil
+		a.WebSearchPresent = false
+		a.WebSearchActivity = nil
+		a.ChangedPaths = nil
+		a.RemovedPaths = nil
+		a.DraftID = ""
+		a.WorkspaceCaptureError = ""
+	}
+	clearMutable(&baseOld)
+	clearMutable(&baseNext)
 	if !canonicalJSONEqual(baseOld, baseNext) {
 		return nil, false
 	}
@@ -331,6 +343,31 @@ func mergeDolgoraeAudit(old, next *domain.DolgoraeSessionAudit) (*domain.Dolgora
 	}
 	if merged.NativeErrorCode == "" && next.NativeErrorCode != "" {
 		merged.NativeErrorCode = next.NativeErrorCode
+	}
+	if len(next.DeliveredMailboxMessageIDs) > 0 {
+		merged.DeliveredMailboxMessageIDs = next.DeliveredMailboxMessageIDs
+	}
+	if len(next.CollectedNoteIDs) > 0 {
+		merged.CollectedNoteIDs = next.CollectedNoteIDs
+	}
+	if next.WebSearchPresent {
+		merged.WebSearchPresent = true
+	}
+	if next.WebSearchActivity != nil {
+		ws := *next.WebSearchActivity
+		merged.WebSearchActivity = &ws
+	}
+	if len(next.ChangedPaths) > 0 {
+		merged.ChangedPaths = next.ChangedPaths
+	}
+	if len(next.RemovedPaths) > 0 {
+		merged.RemovedPaths = next.RemovedPaths
+	}
+	if merged.DraftID == "" && next.DraftID != "" {
+		merged.DraftID = next.DraftID
+	}
+	if merged.WorkspaceCaptureError == "" && next.WorkspaceCaptureError != "" {
+		merged.WorkspaceCaptureError = next.WorkspaceCaptureError
 	}
 	if next.ExitProof != nil {
 		if merged.ExitProof != nil && merged.ExitProof.WorkspaceCaptureAllowed != next.ExitProof.WorkspaceCaptureAllowed {

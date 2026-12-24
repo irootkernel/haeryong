@@ -288,6 +288,11 @@ func (p *ProviderCoordinator) settleProvider(ctx context.Context, a domain.Provi
 		if afterErr != nil {
 			callErr = errors.Join(callErr, afterErr)
 		}
+		// Recompute localClosed after AfterSave purge so automatic slots are
+		// released promptly instead of being stranded as undrained (H6).
+		if phase != nil && phase.driverInvoked {
+			phase.localClosed = providerLocalDrainConfirmed(out)
+		}
 	}
 	if e := p.Store.Write(accounting, func(tx app.WriteTx) error {
 		if out.Transport != nil {

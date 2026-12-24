@@ -18,21 +18,77 @@ import (
 )
 
 type Worker struct {
-	Store              app.Store
-	Bytes              search.ObjectReader
-	Sources            *source.Service
-	Scheduler          *Service
-	Identity           func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
-	Providers          *domain.ProviderRegistry
-	IdentityByProvider func(string) (func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error), bool)
-	Now                func() time.Time
-	StepHook           func(jobID, stage string)
-	AutoDraft          func(context.Context, string, string) error
-	schedOnce          sync.Once
-	autoSched          *Service
-	deadlineCursorMu   sync.Mutex
-	deadlineCursor     string
-	handoffCursor      string
+	Store                    app.Store
+	Bytes                    search.ObjectReader
+	Sources                  *source.Service
+	Scheduler                *Service
+	Identity                 func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error)
+	Providers                *domain.ProviderRegistry
+	IdentityByProvider       func(string) (func(string, json.RawMessage, domain.ProviderInvocation, []domain.CapturedRead) (string, error), bool)
+	Now                      func() time.Time
+	StepHook                 func(jobID, stage string)
+	AutoDraft                func(context.Context, string, string) error
+	ManagerRunner            func(context.Context, string) error
+	MaxConcurrentManagerJobs int
+	schedOnce                sync.Once
+	autoSched                *Service
+	deadlineCursorMu         sync.Mutex
+	deadlineCursor           string
+	handoffCursor            string
+	managerMu                sync.Mutex
+	managerActive            map[string]context.CancelFunc
+	managerWG                sync.WaitGroup
+}
+
+// WaitManagerJobs cancels nothing and waits for any in-flight asynchronous
+// manager session goroutines to exit cleanly during daemon shutdown (N2).
+func (w *Worker) WaitManagerJobs() {
+	w.managerWG.Wait()
+}
+
+// CancelManagerJob cancels an active asynchronous manager session by job ID (N2).
+func (w *Worker) CancelManagerJob(jobID string) bool {
+	w.managerMu.Lock()
+	cancel := w.managerActive[jobID]
+	w.managerMu.Unlock()
+	if cancel == nil {
+		return false
+	}
+	cancel()
+	return true
+}
+
+func (w *Worker) launchManagerAsync(parentCtx context.Context, jobID string) {
+	if w.ManagerRunner == nil {
+		return
+	}
+	capN := w.MaxConcurrentManagerJobs
+	if capN <= 0 {
+		capN = 1
+	}
+	w.managerMu.Lock()
+	if w.managerActive == nil {
+		w.managerActive = map[string]context.CancelFunc{}
+	}
+	if _, exists := w.managerActive[jobID]; exists || len(w.managerActive) >= capN {
+		w.managerMu.Unlock()
+		return
+	}
+	jobCtx, cancel := context.WithCancel(parentCtx)
+	w.managerActive[jobID] = cancel
+	w.managerWG.Add(1)
+	w.managerMu.Unlock()
+
+	go func() {
+		defer func() {
+			cancel()
+			w.managerMu.Lock()
+			delete(w.managerActive, jobID)
+			w.managerMu.Unlock()
+			w.managerWG.Done()
+		}()
+		_ = w.ManagerRunner(jobCtx, jobID)
+	}()
 }
 
 func (w *Worker) schedulerService() *Service {
@@ -299,6 +355,7 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 	var run domain.ScanRun
 	var budgetExhausted bool
 	var authorityRevoked bool
+	var runManager bool
 
 	err := w.Store.Write(ctx, func(tx app.WriteTx) error {
 		var err error
@@ -321,13 +378,23 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		fencedInProgress := preErr == nil && app.IsScanDeadlineFenced(preRun) && preRun.Stage != "complete"
 		stopInProgress := preErr == nil && stopFenced && preRun.Stage != "complete"
 		asyncCleanupInProgress := fencedInProgress || stopInProgress
+		// Manager session jobs are executed asynchronously by ManagerRunner (N2),
+		// never blocking the single dispatcher loop. Forward cancellation if active;
+		// only ConfirmStop once no async goroutine is running.
+		if preErr == nil && preRun.RequestedScope.RunKind == "manager" {
+			if j.CancelRequested {
+				if w.CancelManagerJob(jobID) {
+					return nil
+				}
+				return tx.ConfirmStop(jobID, j.AttemptGeneration)
+			}
+			if j.State == "queued" {
+				runManager = true
+			}
+			return nil
+		}
 		if !asyncCleanupInProgress && j.CancelRequested {
 			return tx.ConfirmStop(jobID, j.AttemptGeneration)
-		}
-		// Manager session jobs are executed by the manager session runner (EPIC-012),
-		// never by the legacy scan deterministic/maintenance worker.
-		if preErr == nil && preRun.RequestedScope.RunKind == "manager" {
-			return nil
 		}
 		if j.State == "paused" || j.State == "completed" || j.State == "failed" || j.State == "cancelled" {
 			return nil
@@ -420,8 +487,15 @@ func (w *Worker) Process(ctx context.Context, jobID string) error {
 		}
 		return nil
 	})
-	if err != nil || j.CancelRequested || j.State != "running" || budgetExhausted || authorityRevoked {
+	if err != nil {
 		return err
+	}
+	if runManager {
+		w.launchManagerAsync(ctx, jobID)
+		return nil
+	}
+	if j.CancelRequested || j.State != "running" || budgetExhausted || authorityRevoked {
+		return nil
 	}
 
 	if w.StepHook != nil {

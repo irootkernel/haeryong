@@ -123,7 +123,7 @@ var _ = It("T-019-03-02 dispatches all 10 /local/v1 operations in operation-mani
 		n, _ := resp.Body.Read(buf)
 		_ = resp.Body.Close()
 		body := string(buf[:n])
-		if op.Path != authoringPath {
+		if op.Path != authoringPath && op.Path != managerMCPToolPath {
 			Expect(resp.StatusCode).NotTo(Equal(http.StatusUnauthorized), "local op %s (%s %s) failed auth with 401", op.ID, op.Method, concrete)
 		}
 		if resp.StatusCode == http.StatusNotFound {
@@ -138,7 +138,7 @@ var _ = It("T-019-03-02 dispatches all 10 /local/v1 operations in operation-mani
 			Expect(resp.StatusCode).To(Equal(http.StatusOK), "%s %s", op.Method, concrete)
 		}
 	}
-	Expect(localCount).To(Equal(10))
+	Expect(localCount).To(Equal(11))
 
 	invalid := []struct {
 		method string

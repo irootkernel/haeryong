@@ -32,11 +32,13 @@ import (
 const livePath = "/health/live"
 const identityPath = "/local/v1/identity"
 const stopPath = "/local/v1/stop"
+const managerMCPToolPath = "/local/v1/manager/mcp-tool"
 
 // HTTP implements service.Endpoint. Its lifetime is independent of any desktop.
 type HTTP struct {
 	Authoring         *importer.Authoring
 	AuthoringGenerate func(context.Context, string, string, AuthoringInvocation) (domain.Response, error)
+	ManagerMCPTool    func(context.Context, domain.ManagerCredentialFile, string, string, json.RawMessage) (int, []byte, error)
 	Auth              *appauth.Service
 	Copies            *recovery.Service
 	Product           func(string) (http.Handler, error)
@@ -136,6 +138,53 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 		if h.Copies != nil {
 			mux.HandleFunc(copiesPath, func(w http.ResponseWriter, r *http.Request) { h.copyRequest(w, r, p, id) })
 		}
+		mux.HandleFunc(managerMCPToolPath, func(w http.ResponseWriter, r *http.Request) {
+			if err := http.NewResponseController(w).SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"error":{"code":"INTERNAL_ERROR","message":"write deadline error"}}`)
+				return
+			}
+			if r.Method != http.MethodPost {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if h.ManagerMCPTool == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = io.WriteString(w, `{"error":{"code":"FEATURE_NOT_READY","message":"manager mcp relay unavailable"}}`)
+				return
+			}
+			var req struct {
+				Credential domain.ManagerCredentialFile `json:"credential"`
+				AttemptID  string                       `json:"attempt_id"`
+				ToolName   string                       `json:"tool_name"`
+				Arguments  json.RawMessage              `json:"arguments"`
+			}
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4*1024*1024))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil || req.ToolName == "" || !domain.ValidManagerAttemptID(req.AttemptID) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":"INVALID_REQUEST","message":"invalid manager mcp relay payload"}}`)
+				return
+			}
+			status, body, err := h.ManagerMCPTool(r.Context(), req.Credential, req.AttemptID, req.ToolName, req.Arguments)
+			w.Header().Set("Content-Type", "application/json")
+			if err != nil {
+				if status < 400 {
+					status = http.StatusUnauthorized
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"unauthorized"}}`)
+				return
+			}
+			if status == 0 {
+				status = http.StatusOK
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write(body)
+		})
 	}
 	var product http.Handler
 	if id.Storage.Ready && h.Product != nil {

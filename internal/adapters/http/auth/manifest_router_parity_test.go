@@ -113,7 +113,7 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 
 	BeforeEach(func() {
 		Expect(json.Unmarshal([]byte(contracts.OperationManifest), &manifest)).To(Succeed())
-		Expect(manifest.Operations).To(HaveLen(216))
+		Expect(manifest.Operations).To(HaveLen(223))
 
 		ctx := context.Background()
 		store = storagetest.New()
@@ -203,7 +203,7 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("dispatches all 206 /api/v1 operations through the real authenticated httpauth handler and enforces CockpitAllows parity", func() {
+	It("dispatches all 212 /api/v1 operations through the real authenticated httpauth handler and enforces CockpitAllows parity", func() {
 		seen := make(map[string]struct{}, len(manifest.Operations))
 		apiCount := 0
 		localCount := 0
@@ -313,9 +313,9 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 			}
 		}
 
-		Expect(apiCount).To(Equal(206))
-		Expect(localCount).To(Equal(10))
-		Expect(apiCount + localCount).To(Equal(216))
+		Expect(apiCount).To(Equal(212))
+		Expect(localCount).To(Equal(11))
+		Expect(apiCount + localCount).To(Equal(223))
 	})
 
 	It("rejects representative unregistered paths and disallowed HTTP methods on both cockpit and authenticated product handler", func() {

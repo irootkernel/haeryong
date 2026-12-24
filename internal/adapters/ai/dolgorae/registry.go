@@ -87,12 +87,19 @@ type RegistryOptions struct {
 	Supervisor          *Supervisor
 	Client              *Client
 	Store               app.Store
+	Bytes               ObjectReader
 	Clock               Clock
 	FS                  FileSystem
 	WorkspaceRoot       string
 	Secrets             []string
 	LegacyCodexFallback *domain.ProviderDeclaration
 	ConfigFunc          func() (domain.DolgoraeConfig, error)
+	EnableMailboxTools  bool
+	CallerMCPFor        func(ctx context.Context, att domain.ProviderAttempt, sessionKind string) (*McpServerInjection, func(), error)
+	NotesFor            func(ctx context.Context, a domain.ProviderAttempt, inv domain.ProviderInvocation) ([]NoteMessage, error)
+	OnMailboxNotes      func(ctx context.Context, att domain.ProviderAttempt, notes []CollectedNote) error
+	OnAttemptFacts      func(ctx context.Context, att domain.ProviderAttempt, facts domain.ManagerAttemptFacts) error
+	OnWorkspaceCaptured func(ctx context.Context, att domain.ProviderAttempt, resultDir string, removedPaths []string, exitProof *domain.DolgoraeExitProof) (string, error)
 }
 
 // NewRegistry registers one Dolgorae-backed ProviderEntry per final model
@@ -103,8 +110,15 @@ func NewRegistry(opts RegistryOptions) *work.ProviderRegistry {
 		pid := pid
 		adapter := NewAdapter(pid, opts.Client, opts.Supervisor)
 		adapter.Store = opts.Store
+		adapter.Bytes = opts.Bytes
 		adapter.ConfigFunc = opts.ConfigFunc
 		adapter.WorkspaceRoot = opts.WorkspaceRoot
+		adapter.EnableMailboxTools = opts.EnableMailboxTools
+		adapter.CallerMCPFor = opts.CallerMCPFor
+		adapter.NotesFor = opts.NotesFor
+		adapter.OnMailboxNotes = opts.OnMailboxNotes
+		adapter.OnAttemptFacts = opts.OnAttemptFacts
+		adapter.OnWorkspaceCaptured = opts.OnWorkspaceCaptured
 		if opts.FS != nil {
 			adapter.FS = opts.FS
 		}
@@ -135,9 +149,12 @@ func NewRegistry(opts RegistryOptions) *work.ProviderRegistry {
 }
 
 func probeProviderStatus(ctx context.Context, opts RegistryOptions, providerID, driverID string) domain.ProviderStatus {
+	_, fallbackMin, _ := domain.DolgoraeDriverForProvider(providerID)
 	status := domain.ProviderStatus{
 		Provider:       providerID,
 		TransportID:    domain.TransportDolgorae,
+		DriverID:       driverID,
+		MinimumVersion: fallbackMin,
 		InputFormats:   []string{"utf8_text"},
 		OutputFormat:   "public_final_text",
 		State:          "provider_error",
@@ -149,10 +166,17 @@ func probeProviderStatus(ctx context.Context, opts RegistryOptions, providerID, 
 		Cancellation:   true,
 	}
 	if opts.ConfigFunc != nil {
-		if cfg, err := opts.ConfigFunc(); err == nil && !cfg.ProviderEnabled(providerID) {
-			status.State = "paused"
-			status.Reason = "provider_disabled"
-			return status
+		if cfg, err := opts.ConfigFunc(); err == nil {
+			en := cfg.ProviderEnabled(providerID)
+			status.Enabled = &en
+			if approvals := cfg.GateApprovals[providerID]; len(approvals) > 0 {
+				status.Approvals = append([]string(nil), approvals...)
+			}
+			if !en {
+				status.State = "paused"
+				status.Reason = "provider_disabled"
+				return status
+			}
 		}
 	}
 	if opts.Supervisor != nil && !opts.Supervisor.Ready() {
@@ -181,6 +205,28 @@ func probeProviderStatus(ctx context.Context, opts RegistryOptions, providerID, 
 		}
 		if drv.CLIVersion != nil {
 			status.Version = *drv.CLIVersion
+		}
+		if drv.MinimumVersion != nil && *drv.MinimumVersion != "" {
+			status.MinimumVersion = *drv.MinimumVersion
+		}
+		if drv.Features.WorkspaceFileDeletion != nil {
+			v := *drv.Features.WorkspaceFileDeletion
+			status.WorkspaceFileDeletion = &v
+		}
+		// Match Dolgorae's actual WebToolMode enum: search_only, search_and_fetch, none, unknown.
+		// Agy's web search tool cannot be removed; codex/claude are toggleable (off by default).
+		switch drv.Features.WebToolMode {
+		case "none":
+			f := false
+			status.WebSearchPresent = &f
+		case "search_only", "search_and_fetch":
+			present := providerID == domain.ProviderAgy
+			status.WebSearchPresent = &present
+		default:
+			if providerID == domain.ProviderAgy {
+				t := true
+				status.WebSearchPresent = &t
+			}
 		}
 		for _, m := range drv.Models {
 			status.Models = append(status.Models, m.ID)

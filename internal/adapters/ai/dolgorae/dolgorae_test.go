@@ -915,4 +915,25 @@ var _ = Describe("Dolgorae supervisor, client, gates, and adapter (TASK-012-05)"
 		Expect(events[1].ID).To(BeEmpty())
 		Expect(events[1].Event).To(Equal("heartbeat"))
 	})
+
+	It("N3: emits shared default maintenance rules and closed schema verbatim matching codex", func() {
+		inv := domain.ProviderInvocation{
+			Prompt: `{"focal_unit":"u01"}`,
+			Maintenance: &domain.MaintenanceInvocation{
+				UnitKind:   "version",
+				ProjectID:  "p1",
+				DocumentID: "d1",
+				VersionID:  "v1",
+				SourceMode: "explanation_only",
+			},
+		}
+		prompt, obs, err := buildMaintenancePrompt(context.Background(), nil, nil, domain.ProviderAttempt{ID: "a1", JobID: "j1"}, inv, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(obs).To(BeEmpty())
+		Expect(prompt).To(ContainSubstring(domain.DefaultMaintenanceRules()))
+		Expect(prompt).To(ContainSubstring(string(domain.DefaultMaintenanceSchema())))
+		Expect(prompt).To(ContainSubstring(`"target_version_id"`))
+		Expect(prompt).To(ContainSubstring(`"relation_type"`))
+		Expect(prompt).To(ContainSubstring(`"content_gaps"`))
+	})
 })

@@ -416,13 +416,13 @@ For R1-19 the contract kind is `json-schema-2020-12`, logical root
 `tests/contracts`, entrypoint `schema.json`, with zero external `$ref`.
 The SHA-256 digest covers the original entrypoint bytes, including
 whitespace and the final newline. The current digest is
-`sha256:7020db7a762c7e66ea843e615b089adbacbd2f4eefdf99b7a8413610e6109d6b`.
+`sha256:7ed7e3a166e51951c48f0f2fc1baad0cf1d136a6343cb3525cfdf14df13cd573`.
 Gul §9.1 uses an `AQCB` frame (magic `41 51 43 42 01`, big-endian
 64-bit lengths/count and UTF-8 path ordering) for an explicitly declared
 bundle, including a one-file bundle. Haeryong selects the single-file
 form. `operation-manifest.json`, including its `errors[]`, gets its own
 SHA-256 pin over original bytes. The current manifest digest is
-`sha256:0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0`.
+`sha256:5d165efd4e0d42688557bfbacdb6a25afd4443282b87c16e44978f2ff91c9c90`.
 The selected-fixture manifest records
 individual file digests and remains separate from both describe pins.
 
@@ -1905,3 +1905,20 @@ remain unchanged while updating the selected contract vectors:
 - `tests/contracts/operation-manifest.json`: `0d9dda6574fb25d587759872d35991d298020140436fb61e76a23c40c85214e0`.
 - Design decisions and verification scope are recorded in
   `docs/testing/manager-runs-and-proposals.md`.
+
+## TASK-012-06 session flows revision
+
+- Adds optional nullable `web_search` boolean to `$defs.persona` in both
+  `tests/contracts/schema.json` and
+  `internal/application/configuration/schema.json`, and 6 optional fields
+  (`driver_id`, `minimum_version`, `enabled`, `approvals`, `web_search_present`,
+  `workspace_file_deletion`) to `$defs.provider_status` in
+  `tests/contracts/schema.json` (no SQLite schema revision bump; remains `35`).
+- Adds 6 non-AI-gated read routes (`GET/HEAD /api/v1/manager/providers`,
+  `GET/HEAD /api/v1/manager/runs`, `GET/HEAD /api/v1/manager/attempts/{id}/audit`)
+  and 1 local-only relay route (`POST /local/v1/manager/mcp-tool`) to
+  `tests/contracts/operation-manifest.json` (`223` total routes: `212`
+  `/api/v1/` + `11` `/local/v1/`).
+- `tests/contracts/schema.json`: `7ed7e3a166e51951c48f0f2fc1baad0cf1d136a6343cb3525cfdf14df13cd573`.
+- `tests/contracts/operation-manifest.json`: `5d165efd4e0d42688557bfbacdb6a25afd4443282b87c16e44978f2ff91c9c90`.
+- Evidence and scope are recorded in `docs/testing/session-flows.md`.

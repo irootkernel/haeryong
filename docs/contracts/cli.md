@@ -841,13 +841,15 @@ the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
 
 ## Manager MCP tool server (TASK-012-02)
 
-- `haeryong manager-mcp --credential-file <private-0600-path> --attempt-id <id> [--profile <name> | --data-dir <dir>]`
+- `haeryong manager-mcp --credential-file <private-0600-path> --attempt-id <id> [--daemon-endpoint <loopback-url>] [--profile <name> | --data-dir <dir>]`
   runs the zero-dependency JSON-RPC 2.0 stdio MCP server for a single manager
   attempt. It refuses missing, symlinked, wrong-mode, malformed, expired,
   revoked, or other-attempt credentials and never accepts raw tokens in argv.
-  Standalone `manager-mcp` holds the single-writer profile lock while running;
-  stop `manager-mcp` before running `manager credential revoke` or starting the
-  daemon against the same profile.
+  When `--daemon-endpoint` is provided by a running daemon, tool calls relay
+  through `POST /local/v1/manager/mcp-tool` without competing for `writer.lock`.
+  Standalone `manager-mcp` (without `--daemon-endpoint`) holds the single-writer
+  profile lock while running; stop it before running `manager credential revoke`
+  or starting the daemon against the same profile.
 - `haeryong manager credential issue --attempt-id <id> --provider-id <id> --output <abs-path> [--ttl-seconds N]`
   writes a new `0600` regular credential file and stores only its SHA-256 hash.
 - `haeryong manager credential revoke --attempt-id <id>` revokes the attempt's credential.
@@ -883,3 +885,17 @@ the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
   a text correction (unpublished draft only, refusing stale base) or a
   lifecycle proposal (through its lifecycle impact plan, optionally bound to
   the displayed document revision and impact digest).
+
+## Manager provider status, runs, and attempt audit (TASK-012-06)
+
+- `haeryong manager providers [status]` prints per-provider status,
+  `driver_id`, `minimum_version`, enablement, active owner approvals (including
+  standing Agy approvals), capability flags, and session-kind defaults, tagged
+  with `"source": "offline_config_only"` when inspecting local config directly.
+  Works under both `ai.enabled: false` and `ai.enabled: true`.
+- `haeryong manager runs list [--limit N]` lists admitted manager runs with
+  selected `provider_id`, `persona_id`, `web_search`, state, and latest gate
+  verdict.
+- `haeryong manager audit --attempt-id <id>` prints one attempt's gate outcomes,
+  evidence levels, refusal reasons, active approvals, delivered mailbox message
+  IDs, collected note IDs, web search activity, exit proof, and purge result.

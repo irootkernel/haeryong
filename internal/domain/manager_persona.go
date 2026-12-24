@@ -89,6 +89,7 @@ type Persona struct {
 	Driver       *string `json:"driver,omitempty"`
 	Model        *string `json:"model,omitempty"`
 	Effort       *string `json:"effort,omitempty"`
+	WebSearch    *bool   `json:"web_search,omitempty"`
 }
 
 // PersonasConfig is the library-level persona library in effective configuration.
@@ -111,6 +112,7 @@ type ResolvedPersona struct {
 	Driver       *string `json:"driver,omitempty"`
 	Model        *string `json:"model,omitempty"`
 	Effort       *string `json:"effort,omitempty"`
+	WebSearch    *bool   `json:"web_search,omitempty"`
 	Source       string  `json:"source"` // "explicit", "project_default", "library_default", or "none"
 }
 
@@ -138,6 +140,7 @@ func ResolvePersona(lib PersonasConfig, proj ProjectPersonasConfig, explicitID s
 			Driver:       p.Driver,
 			Model:        p.Model,
 			Effort:       p.Effort,
+			WebSearch:    p.WebSearch,
 			Source:       source,
 		}, nil
 	}
@@ -203,4 +206,8 @@ type ManagerSessionBinding struct {
 	InstructionDigest string   `json:"instruction_digest"`
 	NoteIDs           []string `json:"note_ids,omitempty"`
 	NoteIDsDigest     string   `json:"note_ids_digest"`
+	WebSearch         bool     `json:"web_search,omitempty"`
+	BaseVersionID     string   `json:"base_version_id,omitempty"`
+	DocumentID        string   `json:"document_id,omitempty"`
+	ProjectID         string   `json:"project_id,omitempty"`
 }

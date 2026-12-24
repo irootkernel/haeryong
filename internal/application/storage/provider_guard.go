@@ -36,8 +36,17 @@ func GuardProvider(tx WriteTx, a domain.ProviderAttempt) error {
 	if e != nil {
 		return e
 	}
-	if !domain.ProviderJob(j.Kind) || j.State != "running" || j.CancelRequested || j.AttemptGeneration != providerApplyGeneration(a) {
+	if j.State != "running" || j.CancelRequested || j.AttemptGeneration != providerApplyGeneration(a) {
 		return domain.ErrStaleWorker
+	}
+	if !domain.ProviderJob(j.Kind) {
+		if j.Kind != "scan" {
+			return domain.ErrStaleWorker
+		}
+		sr, srErr := tx.ScanRun(j.ID)
+		if srErr != nil || sr.RequestedScope.RunKind != "manager" {
+			return domain.ErrStaleWorker
+		}
 	}
 	return guardProviderAuthority(tx, j, a)
 }

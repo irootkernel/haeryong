@@ -2686,6 +2686,16 @@
       "response": "json"
     },
     {
+      "id": "post-local-v1-manager-mcp-tool",
+      "method": "POST",
+      "path": "/local/v1/manager/mcp-tool",
+      "class": "local_only",
+      "remote": false,
+      "actor": "either",
+      "body": "json",
+      "response": "json"
+    },
+    {
       "id": "post-local-v1-workflow-grants",
       "method": "POST",
       "path": "/local/v1/workflow-grants",
@@ -2783,6 +2793,66 @@
       "id": "head-manager-personas",
       "method": "HEAD",
       "path": "/api/v1/manager/personas",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-manager-providers",
+      "method": "GET",
+      "path": "/api/v1/manager/providers",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-providers",
+      "method": "HEAD",
+      "path": "/api/v1/manager/providers",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-manager-runs",
+      "method": "GET",
+      "path": "/api/v1/manager/runs",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-runs",
+      "method": "HEAD",
+      "path": "/api/v1/manager/runs",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "none"
+    },
+    {
+      "id": "get-manager-attempt-audit",
+      "method": "GET",
+      "path": "/api/v1/manager/attempts/{id}/audit",
+      "class": "read",
+      "remote": false,
+      "actor": "user",
+      "body": "none",
+      "response": "json"
+    },
+    {
+      "id": "head-manager-attempt-audit",
+      "method": "HEAD",
+      "path": "/api/v1/manager/attempts/{id}/audit",
       "class": "read",
       "remote": false,
       "actor": "user",

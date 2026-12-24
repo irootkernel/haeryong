@@ -174,29 +174,48 @@ type DolgoraePurgeResult struct {
 	Error     string `json:"error,omitempty"`
 }
 
+// DolgoraeWebSearchActivity records provider web search usage reported by
+// Dolgorae tool-activity events (T-012-06-04). When Used is true and neither
+// Queries nor URLs were reported, Note is set to "none reported".
+type DolgoraeWebSearchActivity struct {
+	Used    bool     `json:"used"`
+	Queries []string `json:"queries,omitempty"`
+	URLs    []string `json:"urls,omitempty"`
+	Note    string   `json:"note,omitempty"`
+}
+
 // DolgoraeSessionAudit is stored inside ProviderTransport.Dolgorae to record
 // every effective setting, evidence level, binary identity, gate outcome,
-// denial follow-up, purge confirmation, exit proof, and native error code.
+// denial follow-up, mailbox delivery, web search usage, workspace capture,
+// purge confirmation, exit proof, and native error code.
 // It never stores secrets, credentials, tool server env values, or raw prompts.
 type DolgoraeSessionAudit struct {
-	TransportID       string                            `json:"transport_id"`
-	DriverID          string                            `json:"driver_id"`
-	SessionKind       string                            `json:"session_kind"`
-	CallerRef         string                            `json:"caller_ref,omitempty"`
-	DaemonBinary      DolgoraeBinaryIdentity            `json:"daemon_binary"`
-	DriverBinary      DolgoraeBinaryIdentity            `json:"driver_binary"`
-	InstructionName   string                            `json:"instruction_name,omitempty"`
-	InstructionSHA256 string                            `json:"instruction_sha256,omitempty"`
-	EffectiveSettings map[string]DolgoraeEffectiveValue `json:"effective_settings,omitempty"`
-	Gates             []DolgoraeGateOutcome             `json:"gates,omitempty"`
-	GatesPassed       bool                              `json:"gates_passed"`
-	RefusalReason     string                            `json:"refusal_reason,omitempty"`
-	DenialFollowUp    bool                              `json:"denial_follow_up,omitempty"`
-	DenialNoOutput    bool                              `json:"denial_no_output,omitempty"`
-	FollowUpTurnID    string                            `json:"follow_up_turn_id,omitempty"`
-	NativeErrorCode   string                            `json:"native_error_code,omitempty"`
-	ExitProof         *DolgoraeExitProof                `json:"exit_proof,omitempty"`
-	Purge             *DolgoraePurgeResult              `json:"purge,omitempty"`
+	TransportID                string                            `json:"transport_id"`
+	DriverID                   string                            `json:"driver_id"`
+	SessionKind                string                            `json:"session_kind"`
+	CallerRef                  string                            `json:"caller_ref,omitempty"`
+	DaemonBinary               DolgoraeBinaryIdentity            `json:"daemon_binary"`
+	DriverBinary               DolgoraeBinaryIdentity            `json:"driver_binary"`
+	InstructionName            string                            `json:"instruction_name,omitempty"`
+	InstructionSHA256          string                            `json:"instruction_sha256,omitempty"`
+	EffectiveSettings          map[string]DolgoraeEffectiveValue `json:"effective_settings,omitempty"`
+	Gates                      []DolgoraeGateOutcome             `json:"gates,omitempty"`
+	GatesPassed                bool                              `json:"gates_passed"`
+	RefusalReason              string                            `json:"refusal_reason,omitempty"`
+	DeliveredMailboxMessageIDs []string                          `json:"delivered_mailbox_message_ids,omitempty"`
+	CollectedNoteIDs           []string                          `json:"collected_note_ids,omitempty"`
+	WebSearchPresent           bool                              `json:"web_search_present,omitempty"`
+	WebSearchActivity          *DolgoraeWebSearchActivity        `json:"web_search_activity,omitempty"`
+	ChangedPaths               []string                          `json:"changed_paths,omitempty"`
+	RemovedPaths               []string                          `json:"removed_paths,omitempty"`
+	DraftID                    string                            `json:"draft_id,omitempty"`
+	WorkspaceCaptureError      string                            `json:"workspace_capture_error,omitempty"`
+	DenialFollowUp             bool                              `json:"denial_follow_up,omitempty"`
+	DenialNoOutput             bool                              `json:"denial_no_output,omitempty"`
+	FollowUpTurnID             string                            `json:"follow_up_turn_id,omitempty"`
+	NativeErrorCode            string                            `json:"native_error_code,omitempty"`
+	ExitProof                  *DolgoraeExitProof                `json:"exit_proof,omitempty"`
+	Purge                      *DolgoraePurgeResult              `json:"purge,omitempty"`
 }
 
 // DolgoraeConfig holds the validated runtime configuration for Haeryong's owned

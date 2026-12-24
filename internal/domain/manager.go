@@ -248,10 +248,83 @@ type ManagerRunJobResult struct {
 	ProjectID  string   `json:"project_id,omitempty"`
 	ProjectIDs []string `json:"project_ids"`
 	PersonaID  string   `json:"persona_id,omitempty"`
+	ProviderID string   `json:"provider_id,omitempty"`
 	WebSearch  bool     `json:"web_search"`
 	State      string   `json:"state"`
 	Coalesced  bool     `json:"coalesced"`
 	ScopeHash  string   `json:"scope_hash"`
+}
+
+// ManagerProviderStatusView exposes owner-visible status, approvals, defaults,
+// and latest capability observations for one final model provider.
+type ManagerProviderStatusView struct {
+	ProviderID            string   `json:"provider_id"`
+	DriverID              string   `json:"driver_id"`
+	TransportID           string   `json:"transport_id"`
+	MinimumVersion        string   `json:"minimum_version"`
+	Enabled               bool     `json:"enabled"`
+	State                 string   `json:"state"`
+	Reason                string   `json:"reason,omitempty"`
+	Version               string   `json:"version,omitempty"`
+	AuthenticationMode    string   `json:"authentication_mode"`
+	Approvals             []string `json:"approvals"`
+	StandingAgyApplied    bool     `json:"standing_agy_applied,omitempty"`
+	WebSearchPresent      *bool    `json:"web_search_present,omitempty"`
+	WorkspaceFileDeletion *bool    `json:"workspace_file_deletion,omitempty"`
+}
+
+// ManagerProvidersView is returned by GET /api/v1/manager/providers and
+// `haeryong manager providers`. Available under both ai.enabled: false and true.
+type ManagerProvidersView struct {
+	AIEnabled          bool                        `json:"ai_enabled"`
+	ConfigRevision     int64                       `json:"config_revision"`
+	DolgoraeConfigured bool                        `json:"dolgorae_configured"`
+	DolgoraeReady      bool                        `json:"dolgorae_ready"`
+	Defaults           map[string]string           `json:"defaults"`
+	Items              []ManagerProviderStatusView `json:"items"`
+}
+
+// ManagerRunSummary describes one admitted manager run with its selected
+// provider, persona, web_search flag, lifecycle state, and attempt count.
+type ManagerRunSummary struct {
+	JobID       string   `json:"job_id"`
+	ScopeKind   string   `json:"scope_kind"`
+	ProjectIDs  []string `json:"project_ids"`
+	PersonaID   string   `json:"persona_id,omitempty"`
+	ProviderID  string   `json:"provider_id,omitempty"`
+	WebSearch   bool     `json:"web_search"`
+	Origin      string   `json:"origin,omitempty"`
+	State       string   `json:"state"`
+	Stage       string   `json:"stage,omitempty"`
+	AttemptIDs  []string `json:"attempt_ids"`
+	GatesPassed *bool    `json:"gates_passed,omitempty"`
+	Refusal     string   `json:"refusal_reason,omitempty"`
+	CreatedAt   string   `json:"created_at"`
+	UpdatedAt   string   `json:"updated_at"`
+}
+
+// ManagerRunListPage is returned by GET /api/v1/manager/runs.
+type ManagerRunListPage struct {
+	Items      []ManagerRunSummary `json:"items"`
+	NextCursor *string             `json:"next_cursor"`
+}
+
+// ManagerAttemptAuditView exposes the owner-visible gate outcomes, evidence
+// levels, refusal reasons, approvals context, mailbox delivery, web search
+// usage, exit proof, and purge result for one provider attempt.
+type ManagerAttemptAuditView struct {
+	AttemptID    string                `json:"attempt_id"`
+	JobID        string                `json:"job_id"`
+	ProviderID   string                `json:"provider_id,omitempty"`
+	PersonaID    string                `json:"persona_id,omitempty"`
+	WebSearch    bool                  `json:"web_search"`
+	State        string                `json:"state"`
+	Reason       string                `json:"reason,omitempty"`
+	RequestID    string                `json:"provider_request_id,omitempty"`
+	SessionID    string                `json:"provider_session_id,omitempty"`
+	Approvals    []string              `json:"active_approvals"`
+	AttemptFacts *ManagerAttemptFacts  `json:"attempt_facts,omitempty"`
+	Dolgorae     *DolgoraeSessionAudit `json:"dolgorae,omitempty"`
 }
 
 // ManagerRunResult is returned when a manager run is admitted.

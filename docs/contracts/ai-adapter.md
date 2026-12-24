@@ -599,3 +599,50 @@ final model provider (`codex` -> `codex-app`, `claude` -> `claude-wire`,
   compatibility on pre-existing attempts and is not used for new dispatch when
   `ai.dolgorae.binary_path` is configured. See
   [Dolgorae adapter record](../testing/dolgorae-adapter.md).
+
+## Session flows on three providers (TASK-012-06)
+
+- **Manager sessions (`manager`)**: `ManagerRunner` executes admitted
+  `run_kind == "manager"` jobs by composing inline `role_contract + persona`
+  instructions with recorded digest, delivering scoped notes through Dolgorae
+  mailbox (`POST /v2/sessions/{id}/mailbox`, `kind: "note"`, `artifact_ids: []`)
+  and never in turn text, attaching Haeryong's caller MCP server via
+  `haeryong manager-mcp --daemon-endpoint <loopback>` (relaying through
+  `POST /local/v1/manager/mcp-tool` without competing for `writer.lock`;
+  standalone mode keeps `writer.lock`) with an attempt-scoped `0600` credential
+  revoked on exit, `mailbox_tools: "self_only"` when collecting session-authored
+  notes into `manager_notes` (including during `Reconcile`), propagating
+  `CreateNote`/`GetNote`/`OnAttemptFacts` errors, recording
+  `delivered_mailbox_message_ids` in `DolgoraeSessionAudit`, feeding sticky
+  safety facts into `manager_attempt_facts`, and purging via `AfterSave` (with
+  `phase.localClosed` recomputed after purge so automatic slots never stall).
+- **Judgment sessions (`judgment`)**: saved Q&A (`inv.Question`) and bounded
+  maintenance checks (`inv.Maintenance`) route through Dolgorae with zero tools
+  (`allowed_mcp_servers: []`, `sandbox: "read-only"`). Whole-version Q&A and
+  references enumerate and send actual file bytes with the 8-key
+  `citation_candidate` object; maintenance prompts include claim text,
+  evaluation rules, and closed JSON output schemas for `freshness`, `relation`,
+  and `semantic_nomination`. Input acknowledgements emit only after turn 1 is
+  accepted, with actually-sent inputs marked `observed_origin: "daemon_supplied"`,
+  preserving saved-result reuse and `ProviderSemanticRequestSHA` identity.
+- **Workspace-writing sessions (`workspace_writing`)**: new-document sessions
+  use an empty private `<cwd>/result`; reorganization sessions populate exact
+  base bytes (preserving empty directories, refusing base symlinks) and refuse
+  stale bases (`ErrManagerStaleBase`, recorded as allowed attempt reason
+  `result_unavailable` with `workspace_capture_error: "stale_base_version"`).
+  Dolgorae receives explicit `WorkspaceOutputSchema()`; `ParseWorkspaceOutput`
+  fails closed on `structured_output_omitted: true` or invalid JSON, and
+  `ValidateRemovedPathsAgainstBase` refuses unmatched `removed_paths`. Capture
+  requires confirmed exit proof (`leader_exit` and `pgid_empty == "empty"`),
+  rejects symlinks and escaping paths, archives ZIPs during `Reconcile` (never
+  saving assistant text as `result_saved`), and builds unpublished `ready` draft
+  candidates via `importer.WriteCandidateManifest`.
+- **Web search**: off by default unless requested per run or per persona
+  (`personas.items.<id>.web_search`). Status probes map Dolgorae's actual
+  `web_tool_mode` enum (`search_only`, `search_and_fetch`, `none`, `unknown`);
+  unremovable web search (such as `agy`) reports `web_search_present: true`.
+  Tool-activity matching identifies real web-search/fetch names (including Agy
+  titles such as `"Searching the web"`) without misclassifying local tools such
+  as Claude `Grep`, and fails closed (`web_search_recorded: true`,
+  `"none reported"`) if timeline pagination is incomplete or hits the cap.
+  See [session flows record](../testing/session-flows.md).

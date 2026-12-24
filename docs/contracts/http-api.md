@@ -1789,3 +1789,33 @@ in `tests/contracts/operation-manifest.json` (`210` total routes: `200`
   the existing lifecycle impact plan path (`lifecycle_plans` + `CommitLifecycle`).
   Explicit owner approval and rejection also apply to findings held with
   `status: "blocked"` and `reason: "attempt_no_final_output"`.
+
+## Manager provider status, runs, and attempt audit (TASK-012-06)
+
+- `GET/HEAD /api/v1/manager/providers` — non-AI-gated owner read returning
+  `ManagerProvidersView` (`ai_enabled`, `config_revision`,
+  `dolgorae_configured`, `dolgorae_ready`, session-kind `defaults`, and per-provider
+  `provider_id`, `driver_id`, `transport_id`, `minimum_version`, `enabled`,
+  `state`, `reason`, `version`, `authentication_mode`, active `approvals`,
+  `standing_agy_applied`, `web_search_present`, and `workspace_file_deletion`).
+- `GET/HEAD /api/v1/manager/runs` — non-AI-gated owner list of admitted manager
+  runs (`job_id`, `scope_kind`, `project_ids`, `persona_id`, `provider_id`,
+  `web_search`, `origin`, `state`, `stage`, `attempt_ids`, `gates_passed`,
+  `refusal_reason`), supporting `?cursor=` / `?limit=` pagination with
+  `next_cursor` when truncated.
+- `POST /local/v1/manager/mcp-tool` — loopback-only local-control relay route
+  (`class: "local_only"`, `remote: false`) authenticated by the attempt-scoped
+  manager credential file so daemon-spawned `haeryong manager-mcp` processes
+  execute tools through the running daemon without contending for `writer.lock`.
+- `GET/HEAD /api/v1/manager/attempts/{id}/audit` — non-AI-gated owner read of
+  one attempt's `DolgoraeSessionAudit` (`gates` with `outcome` and `evidence`,
+  `refusal_reason`, `delivered_mailbox_message_ids`, `collected_note_ids`,
+  `web_search_present`, `web_search_activity`, `changed_paths`, `removed_paths`,
+  `draft_id`, `workspace_capture_error`, `exit_proof`, `purge`, `denial_follow_up`,
+  `denial_no_output`) plus `active_approvals` and `attempt_facts`.
+- `POST /api/v1/manager/runs` includes `provider_id` alongside `persona_id` on
+  each returned job item.
+- `GET/HEAD /api/v1/providers` (when `ai.enabled: true`) includes optional
+  Dolgorae fields (`driver_id`, `minimum_version`, `enabled`, `approvals`,
+  `web_search_present`, `workspace_file_deletion`). No Haeryong web or Companion
+  UI screens are added. See [session flows record](../testing/session-flows.md).
