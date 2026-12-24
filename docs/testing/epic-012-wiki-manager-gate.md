@@ -2,7 +2,7 @@
 
 **Epic:** `EPIC-012`
 **Profile:** [`vp-8`](epic-019-verification-profile.md)
-**Decision:** `pending_master_acceptance` (member Tasks `TASK-012-01`..`06` done; `TASK-012-07` live observations, independent quality grading, fault/recovery checks, and canonical pipelines recorded below; Whole-Epic Validation v3 and explicit Master overall acceptance follow)
+**Decision:** `pass` (Master overall acceptance `2026-12-25`, commit `04bc3b0d06f2ee2e94d308385c540d77565c9ee0`; member Tasks `TASK-012-01`..`07`, Validation v3 `B1`/`B2` remediation, `2026-12-25` follow-up + live v2 + R4 remediation complete with accepted non-blocking qualifications below)
 **Base commit:** `3a70651553958a2f15459647577c094672058c47` (`2026-12-24` owner amendment)
 **Live-tested Haeryong binary (v2, default standing config):** SHA-256 `d480e563630b8e39a40a035f57c99126b2d1243d23dddc72992118e51a26303a` *(v1 prior live-tested commit `cce258688b8ff9aa773e3aa0bcd33caeea79eccf`, binary SHA-256 `d8aa8f5826a262c2ed5967c93cfe47acb9b66b24996a4a8c556c3e94a69f19ea`)*
 **Pinned Dolgorae build:** `/Volumes/RootKernel/tmp/epic-012-dolgorae-da6c8a62/dolgorae` (`dolgorae v0.2.0`, commit `da6c8a62611ebc54e81fd93601f9765982258c22`, SHA-256 `f44c0af30ad8af565f4b8c1822cdeb0abf388616f20334cc79778f372efb72f1`; sibling repository unmodified, zero global installation)

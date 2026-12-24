@@ -2,7 +2,7 @@
 id: "EPIC-012"
 type: "epic"
 title: "Provider-neutral wiki manager through Dolgorae"
-status: "planned"
+status: "done"
 depends_on: ["EPIC-019"]
 completion_requires: ["TASK-012-01","TASK-012-02","TASK-012-03","TASK-012-04","TASK-012-05","TASK-012-06","TASK-012-07"]
 ---
@@ -18,16 +18,28 @@ documents and surfaces insight across projects. Haeryong runs these sessions on
 Codex, Claude and Agy through its own Dolgorae instance, and every change the
 manager makes passes through Haeryong's existing proposal and policy path.
 
-This is an adopted implementation plan, not a delivered capability. All member
-assertions are unexecuted. Registration changes no runtime feature, provider
-selection, configuration schema, owned-skill version or personal Review. AI
-remains off by default.
+## Canonical Outcomes
+
+- **Status:** `done` (Master overall acceptance `2026-12-25`, closeout follows commit `04bc3b0d06f2ee2e94d308385c540d77565c9ee0`).
+- **Ordered member commits & remediation:**
+  - `TASK-012-01` (`4ef5f2572761737b2ccfa58eab3f43eb40b5d6ce`): provider-neutral registry, rev-32 `provider_attempts.provider_id`, final-provider disclosure, status list.
+  - `TASK-012-02` (`9c214baeb5eac5d15d9b4d867569c4b6058331dc`): zero-dependency stdio MCP server, cross-project non-Trash reads, proposal intake, draft builder, rev-33 tool-call audit.
+  - `TASK-012-03` (`df9485f2f0e278d3563d5c2a6505a454574ad0e1`): revisioned owner personas, embedded fixed role contracts, rev-34 scoped `manager_notes`, HTTP/CLI/manifest routes under AI-OFF.
+  - `TASK-012-04` (`15ebde1ed6f06fded8a7638b6737b26b34b1e6ef`): manual/scheduled manager runs, rev-35 `lifecycle_proposal` findings, policy categories (`propose` default, no auto-publish/auto-Trash), deferred settlement hard guards.
+  - `TASK-012-05` (`3d8fa420b78057c8756ee08c70c7a77a1513a9ef`): owned Dolgorae supervisor, scrubbed env, `/v2` gated adapter, `minimum_version` floors, `2026-12-24` standing Agy approvals, `Pass` entry preflight.
+  - `TASK-012-06` (`cce258688b8ff9aa773e3aa0bcd33caeea79eccf`): async `ManagerRunner`, loopback MCP daemon relay (`/local/v1/manager/mcp-tool`), mailbox notes, judgment/workspace-writing flows, web-search toggle, `223` operation-manifest routes.
+  - `TASK-012-07` (`1e8b4ec5861e83c065087d341e8e02acebaf8b59`): real 3-provider v1 observations, independent quality grading, fault/recovery composition (incl. pending-proposal protected restore), `ExecuteManagerAttempt`, `make test` + `make test-deploy`.
+  - Validation v3 `B1`/`B2` remediation (`0ea69aee731f230beb72a51df151f8945e8b908f`): active cancel forwarding to `drv.Cancel`, own-attempt `Unknown` accounting, `interrupted` restart recovery.
+  - `2026-12-25` follow-up, live v2 & R4 remediation (`04bc3b0d06f2ee2e94d308385c540d77565c9ee0`): standing `codex.read_scope` approval (revocable via explicit `ai.gate_approvals.codex: []`), MCP `search` 0-hit bug fix (`complete`/`partial`), `6s` post-interrupt grace timer, closed **15-tool** MCP server (`list_proposals` + `evidence.items` schema + `decodeStrict` field diagnostics), DB-first `outcome_unknown` `kind="scan"` reconciliation (preserving `interrupted_unknown`/`unknown`) and `ErrReconciliation` pause, primary manager job `result.findings`/`overlays`/`JobFindings` aggregation, and macOS 104-byte Unix socket path fallback.
+- **Exit gate (`Decision: pass`):** [epic-012-wiki-manager-gate.md](../testing/epic-012-wiki-manager-gate.md) records default-config 3-provider live v2 observations on binary SHA-256 `d480e563630b8e39a40a035f57c99126b2d1243d23dddc72992118e51a26303a` against pinned scratch `dolgorae v0.2.0` (`da6c8a62`, `3m8s`, zero temporary `gate_approvals`, all 3 providers `completed` + `result_saved` + `purge.confirmed: true`, `codex` cold `3/3` proposals + `job_result_findings: {total: 3, proposed: 3}`, `claude` & `agy` `0` duplicates via `list_proposals`), `make test` (`13m47s`, `0` `DATA RACE`: `unit` `1188` Go + `266` pytest, `int` `497` Go + `137` pytest, `e2e-system` `32/32`, `e2e-ui` `4/4`), `make test-deploy` (`40m2s`, `0` `DATA RACE`, 5 valid workload JSONs on preceding tree prior to AI-enabled-only changes), and R4 remediation `-race` verification (`manager`, `sqlite`, `tests/integration/manager` `28/28`).
+- **Whole-Epic Validation v3:** `EE.EPIC-012.continuous` returned `PASS_WITH_QUALIFICATIONS` (`0` genuine blockers); `herdr-rev-epic-012-r4` (`claude --model opus --effort high --permission-mode plan`) findings (`High 1`, `Low 4`, doc sync) were all resolved and committed in `04bc3b0d`.
+- **Accepted non-blocking qualifications:** Sequential live v2 execution yielded `quality-grade-v2.json` `overall: "partial"` (`codex-default-live` cold `pass`; `claude` cold `pass` verified in v1; `claude`/`agy` verified deduplication in v2); Agy exits with `leader_exit_kind: "signal"` (`pgid_empty: "empty"`, `purge.confirmed: true`), reports `tool_count: 0` (`unverified`) despite 28–31 successful MCP calls, and runs under `2026-12-24` standing ACP approvals; Codex runs under `2026-12-25` standing `read_scope` approval with `config_isolation_group_2.isolated: false` (record-only); `ProviderCoordinator` linked-retry approval for `kind="scan"` remains outside scope; initial cancel/`SIGKILL` live fault drills ran with `0` active attempts (mid-turn cancel/restart verified offline).
+- **Preserved invariants:** `ai.enabled: false` remains default (`config-default.json` and `defaults.json` unchanged); zero edits to sibling `dolgorae` repository; zero global `dolgorae` install; zero new Haeryong web UI or frozen Companion screens.
+- **Downstream handoff:** [EPIC-015](EPIC-015.md) opens next (`EPIC-012 -> EPIC-015`).
 
 ## Detailed SOT
 
-[Wiki-manager execution dossier](../todo/TODO-EPIC-012-wiki-manager.md)
-links the canonical owners, original Task assertions, open design decisions and
-the external Dolgorae dependency.
+See [Canonical Outcomes](#canonical-outcomes) and [epic-012-wiki-manager-gate.md](../testing/epic-012-wiki-manager-gate.md) (sole-consumer execution dossier retired on closeout).
 
 ## Entry gate and execution order
 

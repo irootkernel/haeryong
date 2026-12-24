@@ -816,26 +816,9 @@ Common; `TASK-009-06`'s local completion commit and native handoff follow
 pending Stage C whole-Epic integration/audit, Master overall `EPIC-009`
 acceptance, closeout/dossier retirement, and `EPIC-010` release/physical work.
 
-## EPIC-012 provider-neutral wiki manager (planned)
+## EPIC-012 provider-neutral wiki manager (completed)
 
-The preceding records retain their historical timing and evidence limits. The
-[2026-11-28](docs/decisions.md#owner-amendment-2026-11-28-provider-neutral-wiki-manager-through-dolgorae)
-and [2026-12-24](docs/decisions.md#owner-amendment-2026-12-24-epic-012-pinned-local-dolgorae-revision-binding-expanded-standing-agy-gate-approvals-and-minimum-version-qualification)
-owner amendments register [EPIC-012](docs/epics/EPIC-012.md) and seven planned Tasks after
-completed EPIC-010 (sequenced after `EPIC-019` under subsequent amendments:
-`EPIC-010 -> EPIC-013 -> EPIC-014 -> EPIC-016 -> EPIC-017 -> EPIC-018 -> EPIC-019 -> EPIC-012`).
-The Epic owns the session contract, the gate rule (including expanded standing Agy approvals for Agy's five unverified ACP gates alongside the two observed-value exceptions) and the
-interface Haeryong needs from Dolgorae (`minimum_version` qualification floors); its
-[execution dossier](docs/todo/TODO-EPIC-012-wiki-manager.md) links the owners
-and open design decisions. Registration is planning only: no member has
-started, no provider, setting, schema or route is added, and AI stays off by
-default. Tasks 01 through 04 change Haeryong alone. `TASK-012-05` starts only
-after the Epic's recorded read-only preflight shows Dolgorae's Codex, Claude
-and Agy drivers verified under a contract that provides the required interface
-(binding to an explicit configured `dolgorae` binary built from a pinned local
-`dolgorae` repository commit revision without global host installation or an
-interim release). Real-provider calls and service startup each need their own
-scoped authorization. Dolgorae's repository owns its implementation and schedule.
+[EPIC-012](docs/epics/EPIC-012.md#canonical-outcomes) is **Completed** after Master overall acceptance on `2026-12-25` (closeout follows commit `04bc3b0d06f2ee2e94d308385c540d77565c9ee0`), delivering schema revisions `32`–`35`, the closed 15-tool MCP server (`list_proposals`, `evidence.items` schema, `search` fix), owner personas & fixed role contracts, scoped `manager_notes`, manual/scheduled manager runs, `lifecycle_proposal` findings, the owned Dolgorae supervisor and `/v2` gated adapter (`2026-12-24` standing Agy and `2026-12-25` standing `codex.read_scope` approvals), DB-first `outcome_unknown` `kind="scan"` reconciliation, `223` operation-manifest routes, and default-config 3-provider live v2 evidence recorded in [epic-012-wiki-manager-gate.md](docs/testing/epic-012-wiki-manager-gate.md). Sole-consumer `docs/todo/TODO-EPIC-012-wiki-manager.md` is retired; AI remains off by default, and `EPIC-015` opens next.
 
 ## EPIC-013 companion stack-diagram authoring guidance and release metadata (completed)
 

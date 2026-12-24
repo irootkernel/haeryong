@@ -7,8 +7,9 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [EPIC-012 wiki manager](TODO-EPIC-012-wiki-manager.md): temporary execution integration map; sole consumer EPIC-012.
 - [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
+
+[EPIC-012 Canonical Outcomes](../epics/EPIC-012.md#canonical-outcomes) retain the promoted provider-neutral wiki-manager delivery through owned Dolgorae, schema revisions `32`–`35`, closed 15-tool MCP contract, `223` operation-manifest routes, gate receipts (`epic-012-wiki-manager-gate.md`), accepted non-blocking qualifications, and downstream handoff map to `EPIC-015` after Master overall acceptance (`2026-12-25`) and approved sole-consumer retirement.
 
 [EPIC-019 Canonical Outcomes](../epics/EPIC-019.md#canonical-outcomes) retain the promoted testability seams, behavioral test migration, two-pipeline verification contract (`vp-8`), gate receipts (`epic-019-test-optimization-gate.md`), accepted non-blocking residuals (`M1`, `L1`–`L3`), and downstream handoff map to `EPIC-012` after Master overall acceptance (`2026-12-23`) and approved sole-consumer retirement.
 
