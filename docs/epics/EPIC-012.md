@@ -152,6 +152,10 @@ the owner's standing Agy approval covers both of those observed-value items and
 Agy's five unverified ACP driver gates (`network_access`, `write_scope`,
 `tool_surface`, `config_isolation` Group 1 under `evidence: "unverified"`, and
 `caller MCP server attached` via `require_mcp_attach_verification: false`).
+Under the [2026-12-25 owner amendment](../decisions.md#owner-amendment-2026-12-25-standing-codex-read_scope-gate-approval),
+the owner's standing Codex approval covers `read_scope` only (revocable via
+explicit `ai.gate_approvals.codex: []`), while all other 8 gates remain strictly
+enforced on Codex.
 
 Each reported value carries one of three evidence levels: the provider reported
 it, Dolgorae enforces it without a provider report, or neither (`unverified`).

@@ -133,6 +133,13 @@ func StandingAgyGateApprovals() []string {
 	return out
 }
 
+// StandingCodexGateApprovals returns Master's 2026-12-25 standing Codex
+// approval set (`read_scope` only, because codex-app reports read_scope as
+// unverified while satisfying all other 8 gates natively).
+func StandingCodexGateApprovals() []string {
+	return []string{GateReadScope}
+}
+
 // DolgoraeBinaryIdentity records the observed Dolgorae or provider CLI binary identity.
 type DolgoraeBinaryIdentity struct {
 	Path      string `json:"path,omitempty"`
@@ -338,6 +345,9 @@ func ExtractDolgoraeConfig(raw []byte) (DolgoraeConfig, error) {
 	if _, explicitAgy := parsed.AI.GateApprovals[ProviderAgy]; !explicitAgy {
 		out.GateApprovals[ProviderAgy] = StandingAgyGateApprovals()
 		out.StandingAgyApplied = true
+	}
+	if _, explicitCodex := parsed.AI.GateApprovals[ProviderCodex]; !explicitCodex {
+		out.GateApprovals[ProviderCodex] = StandingCodexGateApprovals()
 	}
 	return out, nil
 }

@@ -357,7 +357,7 @@ func (s *Service) Search(ctx context.Context, args SearchArgs) (SearchResult, er
 				return err
 			}
 			for _, vs := range vSlice.Versions {
-				if vs.IndexState != "ready" {
+				if vs.IndexState != "complete" && vs.IndexState != "partial" {
 					continue
 				}
 				if _, dErr := checkVisibleDocument(tx, vs.DocumentID); dErr != nil {
@@ -377,12 +377,12 @@ func (s *Service) Search(ctx context.Context, args SearchArgs) (SearchResult, er
 		}
 		sel.VersionSet = allowedVersions
 		var afterUnit int64
-		needle := strings.ToLower(q.Normalized)
+		needle := strings.ToLower(q.Clauses[0].Literal)
 		usedBytes := 0
 		need := cur.Offset + limit + 1
 	outer:
 		for len(hits) < need {
-			slice, err := tx.SearchCandidates(sel, args.Query, afterUnit, highWater)
+			slice, err := tx.SearchCandidates(sel, q.Clauses[0].Literal, afterUnit, highWater)
 			if err != nil {
 				return err
 			}
@@ -403,7 +403,15 @@ func (s *Service) Search(ctx context.Context, args SearchArgs) (SearchResult, er
 				if text == "" {
 					text = cand.Chunk.Body
 				}
-				if needle != "" && !strings.Contains(strings.ToLower(text), needle) && !strings.Contains(strings.ToLower(u.Title), needle) && !strings.Contains(strings.ToLower(cand.Chunk.Title), needle) {
+				haystack := strings.ToLower(text + "\n" + u.Title + "\n" + cand.Chunk.Title + "\n" + cand.Chunk.Path + "\n" + cand.Chunk.Terms)
+				matched := true
+				for _, clause := range q.Clauses {
+					if !strings.Contains(haystack, strings.ToLower(clause.Literal)) {
+						matched = false
+						break
+					}
+				}
+				if !matched {
 					continue
 				}
 				snippet := boundedSnippet(text, needle, 320)

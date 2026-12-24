@@ -640,3 +640,7 @@ unchanged with `ai.enabled: false`):
   (including `[]`) overrides that standing set. Adding or removing any gate
   approval sets `requires_confirmation: true` and lists each item's exact
   consequence in `impact.dolgorae.gate_approval_changes`.
+- **Standing Codex approval (2026-12-25)**: when `ai.gate_approvals.codex` is
+  omitted, `read_scope` is standing-approved automatically. Explicitly setting
+  `ai.gate_approvals.codex` (including `[]`) overrides and revokes that standing
+  approval.

@@ -160,7 +160,8 @@ func (a *Adapter) config() (domain.DolgoraeConfig, error) {
 			domain.SessionKindWorkspaceWriting: domain.ProviderCodex,
 		},
 		GateApprovals: map[string][]string{
-			domain.ProviderAgy: domain.StandingAgyGateApprovals(),
+			domain.ProviderCodex: domain.StandingCodexGateApprovals(),
+			domain.ProviderAgy:   domain.StandingAgyGateApprovals(),
 		},
 		StandingAgyApplied: true,
 	}, nil

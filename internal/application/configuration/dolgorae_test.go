@@ -23,15 +23,16 @@ var _ = Describe("Dolgorae configuration, standing Agy approval, and provider se
 		cfgSvc.Now = func() time.Time { return time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC) }
 		token, _ := store.AddOwnerSession("owner", cfgSvc.Now())
 
-		// Default config applies standing Agy approval automatically (all 7 items).
+		// Default config applies standing Agy (all 7 items) and Codex (read_scope) approvals automatically.
 		initialView, err := cfgSvc.Read(ctx, token)
 		Expect(err).NotTo(HaveOccurred())
 		initialCfg, err := appconfig.ExtractDolgoraeConfig(initialView.Value)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(initialCfg.StandingAgyApplied).To(BeTrue())
 		Expect(initialCfg.GateApprovals[domain.ProviderAgy]).To(Equal(domain.StandingAgyGateApprovals()))
+		Expect(initialCfg.GateApprovals[domain.ProviderCodex]).To(Equal(domain.StandingCodexGateApprovals()))
 
-		// Adding codex approval and setting binary_path shows consequences & requires restart.
+		// Adding codex web_search_present approval and setting binary_path shows consequences & requires restart.
 		planResp, err := cfgSvc.Plan(ctx, token, "", appconfig.PlanRequest{
 			Scope:            appconfig.Scope{Kind: "library"},
 			ExpectedRevision: 1,
@@ -52,7 +53,7 @@ var _ = Describe("Dolgorae configuration, standing Agy approval, and provider se
 						"workspace_writing": "codex",
 					},
 					"gate_approvals": map[string]any{
-						"codex": []any{"read_scope"},
+						"codex": []any{"read_scope", "web_search_present"},
 					},
 				},
 			},
@@ -72,7 +73,7 @@ var _ = Describe("Dolgorae configuration, standing Agy approval, and provider se
 		Expect(ok).To(BeTrue())
 		Expect(changes).To(HaveLen(1))
 		Expect(changes[0].(map[string]any)["action"]).To(Equal("added"))
-		Expect(changes[0].(map[string]any)["consequence"]).To(ContainSubstring("read_scope"))
+		Expect(changes[0].(map[string]any)["consequence"]).To(ContainSubstring("web_search_present"))
 
 		_, err = cfgSvc.Commit(ctx, token, plan.ID, "", appconfig.CommitRequest{ExpectedRevision: 1, Confirmed: true})
 		Expect(err).NotTo(HaveOccurred())
@@ -96,14 +97,15 @@ var _ = Describe("Dolgorae configuration, standing Agy approval, and provider se
 		_, err = appconfig.ResolveProviderForSession(updatedCfg, domain.SessionKindManager, &claudeDriver)
 		Expect(err).To(MatchError(domain.ErrDenied))
 
-		// Removing standing Agy approvals reports all 7 removals with consequences.
+		// Removing standing Agy and Codex approvals reports all removals with consequences.
 		rmPlanResp, err := cfgSvc.Plan(ctx, token, "", appconfig.PlanRequest{
 			Scope:            appconfig.Scope{Kind: "library"},
 			ExpectedRevision: 2,
 			Changes: map[string]any{
 				"ai": map[string]any{
 					"gate_approvals": map[string]any{
-						"agy": []any{},
+						"agy":   []any{},
+						"codex": []any{},
 					},
 				},
 			},
@@ -114,7 +116,7 @@ var _ = Describe("Dolgorae configuration, standing Agy approval, and provider se
 		var rmImpact map[string]any
 		Expect(json.Unmarshal(rmPlan.Impact, &rmImpact)).To(Succeed())
 		rmChanges := rmImpact["dolgorae"].(map[string]any)["gate_approval_changes"].([]any)
-		Expect(rmChanges).To(HaveLen(7))
+		Expect(rmChanges).To(HaveLen(9))
 		Expect(rmChanges[0].(map[string]any)["action"]).To(Equal("removed"))
 
 		// Non-overridable approvals MUST be rejected by schema & validator (T-012-05-08).

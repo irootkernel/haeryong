@@ -564,6 +564,22 @@ var _ = Describe("Dolgorae supervisor, client, gates, and adapter (TASK-012-05)"
 		Expect(err.Error()).To(ContainSubstring("PID mismatch"))
 	})
 
+	It("falls back to a deterministic short Unix socket path when ProfileDataDir exceeds macOS socket limit", func() {
+		shortSup := NewSupervisor(SupervisorConfig{ProfileDataDir: "/profiles/p1"}, nil, nil, nil, nil)
+		Expect(shortSup.SocketPath()).To(Equal("/profiles/p1/dolgorae/run/dolgorae.sock"))
+
+		deepA := "/very/deep/profile/path/" + strings.Repeat("nested-dir/", 10) + "profile-a"
+		deepB := "/very/deep/profile/path/" + strings.Repeat("nested-dir/", 10) + "profile-b"
+		supA1 := NewSupervisor(SupervisorConfig{ProfileDataDir: deepA}, nil, nil, nil, nil)
+		supA2 := NewSupervisor(SupervisorConfig{ProfileDataDir: deepA}, nil, nil, nil, nil)
+		supB := NewSupervisor(SupervisorConfig{ProfileDataDir: deepB}, nil, nil, nil, nil)
+
+		Expect(len(supA1.SocketPath())).To(BeNumerically("<=", 100))
+		Expect(supA1.SocketPath()).To(Equal(supA2.SocketPath()))
+		Expect(supA1.SocketPath()).NotTo(Equal(supB.SocketPath()))
+		Expect(supA1.SocketPath()).NotTo(HavePrefix(deepA))
+	})
+
 	It("evaluates every gate, rejects usage_billed and unqualified binaries, and passes required=false only when approved (T-012-05-02, T-012-05-07)", func() {
 		for _, kind := range []string{domain.SessionKindJudgment, domain.SessionKindManager, domain.SessionKindWorkspaceWriting} {
 			s := satisfiedSettings(kind)

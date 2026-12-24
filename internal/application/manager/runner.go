@@ -235,6 +235,11 @@ func (r *ManagerRunner) Run(ctx context.Context, jobID string) error {
 		att = prepared
 		return nil
 	}); err != nil {
+		if errors.Is(err, domain.ErrReconciliation) {
+			return r.Service.Store.Write(context.WithoutCancel(ctx), func(tx app.WriteTx) error {
+				return tx.PauseProviderJob(jobID, "outcome_unknown")
+			})
+		}
 		return err
 	}
 	if job.ID == "" {

@@ -76,6 +76,15 @@ func ExecuteManagerAttempt(eCtx context.Context, store app.Store, bytes work.Pro
 			cErr := drv.Cancel(cCtx, att)
 			cCancel()
 			if cErr == nil {
+				// Bound post-interrupt wait slightly past Dolgorae's 5s F15
+				// waitTurn limit so a hung GetTurn cannot block WaitManagerJobs.
+				grace := time.NewTimer(6 * time.Second)
+				defer grace.Stop()
+				select {
+				case <-watchDone:
+				case <-grace.C:
+					cancelCall()
+				}
 				return
 			}
 			if !errors.Is(cErr, domain.ErrReconciliation) || !time.Now().Before(deadline) {

@@ -207,12 +207,14 @@ type ManagerProposalView struct {
 
 // ManagerProposalFilter filters owner-facing manager proposal list queries.
 type ManagerProposalFilter struct {
-	ProjectID string
-	Kind      string
-	Status    string
-	AttemptID string
-	Limit     int
-	Cursor    string
+	ProjectID      string
+	DocumentID     string
+	Kind           string
+	Status         string
+	AttemptID      string
+	ExcludeTrashed bool
+	Limit          int
+	Cursor         string
 }
 
 // ManagerProposalPage is a paginated list of owner-facing manager proposals.

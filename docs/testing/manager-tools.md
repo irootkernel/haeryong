@@ -13,11 +13,11 @@ No Dolgorae process, provider session, or AI call is exercised here;
 
 ## Design Decisions
 
-### 1. Closed MCP Tool Set (13 tools)
+### 1. Closed MCP Tool Set (15 tools)
 
-**Read tools (10):**
+**Read tools (11):**
 
-1. `search` — paginated text/region search across non-Trash projects.
+1. `search` — paginated text/region search across non-Trash projects (checks `search_indexes.state` in `"complete"` or `"partial"`).
 2. `list_documents` — list non-Trash documents by project, topic, purpose, and lifecycle.
 3. `list_versions` — list immutable versions of a non-Trash document.
 4. `list_pages` — list indexed pages (with optional `include_regions`) or directory entries (`scope: "files"`).
@@ -27,12 +27,16 @@ No Dolgorae process, provider session, or AI call is exercised here;
 8. `list_backlinks` — read canonical incoming references (`authored_edges`) excluding Trash sources.
 9. `get_freshness` — read freshness assessments and reassessment triggers (metadata only; no source or AI I/O).
 10. `read_source` — optional guarded source read enforcing per-source `provider_ids` against the attempt's final `provider_id` resolved via `ProviderRegistry.ResolveDisclosure`.
+11. `list_proposals` — list existing non-Trash pending/decided manager proposals across projects (optional `project_id`, `document_id`, `kind`, `status`, `limit`, `cursor`) to prevent duplicate proposals across sessions.
 
-**Proposal tools (3):**
+**Proposal tools (4):**
 
-11. `propose_relation` — records a `related_explanation` finding through `scan.RecordProposalFinding`.
-12. `propose_topic` — records a `topic_assignment` finding through `scan.RecordProposalFinding` (pinned topics preserved via `owner_decision_conflict`).
-13. `propose_text_correction` — records a `new_version_proposal` finding containing `{origin_unit, correction: {page_path, old_text, new_text}}` (always recorded with mode `propose`; never auto-applies or auto-publishes).
+12. `propose_relation` — records a `related_explanation` finding through `scan.RecordProposalFinding`.
+13. `propose_topic` — records a `topic_assignment` finding through `scan.RecordProposalFinding` (pinned topics preserved via `owner_decision_conflict`).
+14. `propose_text_correction` — records a `new_version_proposal` finding containing `{origin_unit, correction: {page_path, old_text, new_text}}` (always recorded with mode `propose`; never auto-applies or auto-publishes).
+15. `propose_lifecycle` — records a `lifecycle_proposal` finding (`archive` or `trash`, `reason_class`) added in `TASK-012-04`.
+
+*(All four `propose_*` tools publish the full `domain.FindingEvidence` `items` JSON schema with `additionalProperties: false` and `required: ["kind", "version_id"]`, and `decodeStrict` surfaces JSON decode error details on `INVALID_ARGUMENT`.)*
 
 ### 2. Result Bounds
 

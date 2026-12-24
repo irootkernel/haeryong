@@ -67,6 +67,17 @@ func (t *writeTx) ListManagerProposals(filter domain.ManagerProposalFilter, afte
 		conds = append(conds, `f.project_id=?`)
 		args = append(args, filter.ProjectID)
 	}
+	if filter.DocumentID != "" {
+		conds = append(conds, `f.document_id=?`)
+		args = append(args, filter.DocumentID)
+	}
+	if filter.ExcludeTrashed {
+		conds = append(conds, `NOT EXISTS(SELECT 1 FROM documents d WHERE d.document_id=f.document_id AND d.lifecycle IN ('trash','purged'))`)
+		conds = append(conds, `NOT EXISTS(SELECT 1 FROM projects p WHERE p.project_id=f.project_id AND p.lifecycle!='active')`)
+		conds = append(conds, `NOT EXISTS(SELECT 1 FROM documents td WHERE td.document_id=json_extract(f.proposal_json,'$.target_document_id') AND td.lifecycle IN ('trash','purged'))`)
+		conds = append(conds, `NOT EXISTS(SELECT 1 FROM projects tp WHERE tp.project_id=json_extract(f.proposal_json,'$.target_project_id') AND tp.lifecycle!='active')`)
+		conds = append(conds, `NOT EXISTS(SELECT 1 FROM documents rd WHERE rd.document_id=json_extract(f.proposal_json,'$.replacing_document_id') AND rd.lifecycle IN ('trash','purged'))`)
+	}
 	if filter.Kind != "" {
 		conds = append(conds, `f.kind=?`)
 		args = append(args, filter.Kind)

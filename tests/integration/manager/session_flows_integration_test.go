@@ -1387,6 +1387,9 @@ var _ = Describe("TASK-012-06 session flows on all three providers", Label("inte
 		Expect(json.Unmarshal(rec.Body.Bytes(), &pResp)).To(Succeed())
 		Expect(pResp.Data.AIEnabled).To(BeFalse())
 		Expect(pResp.Data.Items).To(HaveLen(3))
+		codex := pResp.Data.Items[0]
+		Expect(codex.ProviderID).To(Equal(domain.ProviderCodex))
+		Expect(codex.Approvals).To(ConsistOf(domain.StandingCodexGateApprovals()))
 		agy := pResp.Data.Items[2]
 		Expect(agy.ProviderID).To(Equal(domain.ProviderAgy))
 		Expect(agy.StandingAgyApplied).To(BeTrue())

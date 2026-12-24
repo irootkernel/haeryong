@@ -1,7 +1,10 @@
 package manager_integration_test
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"path/filepath"
@@ -15,6 +18,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/foundation"
 	"haeryong.local/haeryong/internal/adapters/gitreader"
 	sourcefiles "haeryong.local/haeryong/internal/adapters/source"
+	importer "haeryong.local/haeryong/internal/application/import"
 	appmanager "haeryong.local/haeryong/internal/application/manager"
 	"haeryong.local/haeryong/internal/application/scan"
 	"haeryong.local/haeryong/internal/application/service"
@@ -787,4 +791,254 @@ var _ = Describe("ExecuteManagerAttempt real-SQLite state transitions", Label("i
 		Expect(jC.Error).To(Equal("outcome_unknown"))
 		Expect(launchedC).NotTo(Receive())
 	})
+
+	It("pauses manager jobs on ErrReconciliation, settles non-running remote sessions, and aggregates manager_mcp findings into primary job result", func() {
+		f := newManagerExecFixture()
+		mgr := f.newManagerService()
+
+		// 1. Seed a completed prior manager job whose attempt recorded a finding on a synthetic manager_mcp job.
+		projID, docID, verID := seedExecDoc(f)
+		primaryJob, primaryAtt := f.prepareJobAndAttempt(strings.Repeat("a", 64))
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			return tx.DispatchProviderAttempt(primaryAtt.ID)
+		})).To(Succeed())
+		_, putErr := f.store.Put(f.ctx, strings.NewReader(`{"summary":"ok"}`), func(tx app.WriteTx, o domain.Object) error {
+			return tx.SaveProviderResult(primaryAtt.ID, o)
+		})
+		Expect(putErr).NotTo(HaveOccurred())
+		credPath := filepath.Join(GinkgoT().TempDir(), "agg-cred.json")
+		cred, err := mgr.IssueCredential(f.ctx, primaryAtt.ID, "claude", time.Minute, credPath)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = mgr.ProposeTextCorrection(f.ctx, cred, appmanager.ProposeTextCorrectionArgs{
+			DocumentID: docID, BaseVersionID: verID, PagePath: "index.html",
+			OldText: "alpha", NewText: "beta", Rationale: "aggregate check",
+			Evidence: []domain.FindingEvidence{{Kind: "explanation_text", VersionID: verID, PagePath: "index.html"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			sr, err := tx.ScanRun(primaryJob.ID)
+			if err != nil {
+				return err
+			}
+			sr.Stage = "complete"
+			if err := tx.UpdateScanRun(sr); err != nil {
+				return err
+			}
+			return tx.FinishJob(primaryJob.ID, primaryJob.AttemptGeneration, "", nil)
+		})).To(Succeed())
+		jAgg, err := f.store.Job(f.ctx, primaryJob.ID)
+		Expect(err).NotTo(HaveOccurred())
+		var rep domain.ScanReport
+		Expect(json.Unmarshal(jAgg.Result, &rep)).To(Succeed())
+		Expect(rep.Findings.Total).To(Equal(1))
+		Expect(rep.Findings.Proposed).To(Equal(1))
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			listed, lErr := tx.JobFindings(domain.FindingFilter{JobID: primaryJob.ID, Limit: 10}, "", "")
+			Expect(lErr).NotTo(HaveOccurred())
+			Expect(listed).To(HaveLen(1))
+			return nil
+		})).To(Succeed())
+		_ = projID
+
+		// 2. ReconcileOpenDolgoraeSessions settles terminal non-running manager outcome_unknown
+		// attempts (DB first, then close/purge) while keeping interrupted_unknown open so
+		// Worker.Process pauses instead of relaunching a duplicate paid session.
+		_, attFailed := f.prepareJobAndAttempt(strings.Repeat("b", 64))
+		_, attCompleted := f.prepareJobAndAttempt(strings.Repeat("c", 64))
+		_, attDenial := f.prepareJobAndAttempt(strings.Repeat("d", 64))
+		jobUnknown, attUnknown := f.prepareJobAndAttempt(strings.Repeat("e", 64))
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			for _, aID := range []string{attFailed.ID, attCompleted.ID, attDenial.ID, attUnknown.ID} {
+				if err := tx.DispatchProviderAttempt(aID); err != nil {
+					return err
+				}
+				if err := tx.ObserveProviderAttempt(aID, "outcome_unknown", "", "", "transport_unknown"); err != nil {
+					return err
+				}
+			}
+			return nil
+		})).To(Succeed())
+		fakeCli := &fakeReconcileClient{
+			turns: map[string][]appmanager.DolgoraeTurnStatus{
+				"s-fail":   {{Status: "failed"}},
+				"s-done":   {{Status: "completed"}},
+				"s-denial": {{Status: "completed_after_denial"}},
+				"s-unk":    {{Status: "interrupted_unknown"}},
+			},
+		}
+		Expect(appmanager.ReconcileOpenDolgoraeSessions(
+			f.ctx,
+			f.store,
+			fakeCli,
+			[]appmanager.OpenDolgoraeSession{
+				{SessionID: "s-fail", ContextRefs: []string{"haeryong:attempt:" + attFailed.ID}},
+				{SessionID: "s-done", ContextRefs: []string{"haeryong:attempt:" + attCompleted.ID}},
+				{SessionID: "s-denial", ContextRefs: []string{"haeryong:attempt:" + attDenial.ID}},
+				{SessionID: "s-unk", ContextRefs: []string{"haeryong:attempt:" + attUnknown.ID}},
+			},
+			func(ref string) (string, bool) {
+				if strings.HasPrefix(ref, "haeryong:attempt:") {
+					return strings.TrimPrefix(ref, "haeryong:attempt:"), true
+				}
+				return "", false
+			},
+		)).To(Succeed())
+		Expect(fakeCli.closed).To(ConsistOf("s-fail", "s-done", "s-denial"))
+		Expect(fakeCli.purged).To(ConsistOf("s-fail", "s-done", "s-denial"))
+		Expect(f.readAttempt(attFailed.ID).State).To(Equal("failed"))
+		Expect(f.readAttempt(attFailed.ID).Reason).To(Equal("provider_failed"))
+		Expect(f.readAttempt(attCompleted.ID).State).To(Equal("failed"))
+		Expect(f.readAttempt(attCompleted.ID).Reason).To(Equal("result_unavailable"))
+		Expect(f.readAttempt(attDenial.ID).State).To(Equal("failed"))
+		Expect(f.readAttempt(attDenial.ID).Reason).To(Equal("result_unavailable"))
+		Expect(f.readAttempt(attUnknown.ID).State).To(Equal("outcome_unknown"))
+
+		// Restart after interrupted_unknown: Worker.Process must pause, NEVER relaunch.
+		f.restart()
+		wUnk := scan.NewWorker(f.store, f.store)
+		launchedUnk := make(chan string, 1)
+		wUnk.ManagerRunner = func(_ context.Context, id string) error {
+			launchedUnk <- id
+			return nil
+		}
+		Expect(wUnk.Process(f.ctx, jobUnknown.ID)).To(Succeed())
+		jUnk, err := f.store.Job(f.ctx, jobUnknown.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jUnk.State).To(Equal("paused"))
+		Expect(jUnk.Error).To(Equal("outcome_unknown"))
+		Expect(launchedUnk).NotTo(Receive())
+		mgr = f.newManagerService()
+
+		// 3. ManagerRunner hitting ErrReconciliation pauses the job instead of leaving it queued.
+		resolved, _, instrDigest, err := mgr.ResolveProjectPersona(f.ctx, "", "", domain.SessionKindManager)
+		Expect(err).NotTo(HaveOccurred())
+		brief := "Inspect wiki scope (library: ) using Haeryong tools, record justified proposals, and leave any handoff notes via mailbox."
+		var ownerID string
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			st, err := tx.AuthState()
+			if err != nil {
+				return err
+			}
+			ownerID = st.OwnerID
+			return nil
+		})).To(Succeed())
+		inv := domain.ProviderInvocation{
+			Prompt: brief,
+			Session: &domain.ManagerSessionBinding{
+				SessionKind:       domain.SessionKindManager,
+				PersonaID:         resolved.PersonaID,
+				InstructionDigest: instrDigest,
+				NoteIDs:           []string{},
+				NoteIDsDigest:     domain.ManagementDigest([]string{}),
+			},
+		}
+		dupSHA, err := domain.ProviderSemanticRequestSHA("claude", ownerID, json.RawMessage(`{}`), inv, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, dupPrior := f.prepareJobAndAttempt(dupSHA)
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			if err := tx.DispatchProviderAttempt(dupPrior.ID); err != nil {
+				return err
+			}
+			return tx.ObserveProviderAttempt(dupPrior.ID, "outcome_unknown", "", "", "transport_unknown")
+		})).To(Succeed())
+		dupJobID := f.seedQueuedManagerJob(dupSHA)
+		runner := &appmanager.ManagerRunner{
+			Service: mgr,
+			Executor: func(context.Context, domain.ProviderAttempt, domain.ProviderInvocation, []domain.ManagerNote) (appmanager.SessionRunOutcome, error) {
+				Fail("executor must not run when ErrReconciliation blocks PrepareProviderAttempt")
+				return appmanager.SessionRunOutcome{}, nil
+			},
+		}
+		Expect(runner.Run(f.ctx, dupJobID)).To(Succeed())
+		jDup, err := f.store.Job(f.ctx, dupJobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(jDup.State).To(Equal("paused"))
+		Expect(jDup.Error).To(Equal("outcome_unknown"))
+	})
 })
+
+type fakeReconcileClient struct {
+	turns  map[string][]appmanager.DolgoraeTurnStatus
+	closed []string
+	purged []string
+}
+
+func (c *fakeReconcileClient) ListTurns(_ context.Context, sid string) ([]appmanager.DolgoraeTurnStatus, error) {
+	return c.turns[sid], nil
+}
+
+func (c *fakeReconcileClient) CloseSession(_ context.Context, sid string) error {
+	c.closed = append(c.closed, sid)
+	return nil
+}
+
+func (c *fakeReconcileClient) PurgeSession(_ context.Context, sid string) error {
+	c.purged = append(c.purged, sid)
+	return nil
+}
+
+func seedExecDoc(f *managerExecFixture) (projID, docID, verID string) {
+	projID = mustID()
+	docID = mustID()
+	verID = mustID()
+	setID := mustID()
+	nowStamp := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)
+	content := "<html><body><p>alpha value</p></body></html>"
+	var obj domain.Object
+	_, err := f.store.Put(f.ctx, strings.NewReader(content), func(tx app.WriteTx, o domain.Object) error {
+		obj = o
+		return tx.AcquirePin(domain.Pin{ID: "seed:" + verID + ":index.html", Kind: "import", OwnerID: verID, Hash: o.Hash})
+	})
+	Expect(err).NotTo(HaveOccurred())
+	entry := domain.Entry{ContentSetID: setID, Path: "index.html", Kind: "file", Hash: obj.Hash, Size: obj.Size}
+	line, err := importer.InventoryLine(entry)
+	Expect(err).NotTo(HaveOccurred())
+	sum := sha256.Sum256(line)
+	payloadSHA := hex.EncodeToString(sum[:])
+	defaultPage := "index.html"
+	metaBytes, _ := json.Marshal(map[string]any{
+		"schema_version": "1.0",
+		"viewer_profile": "html_js_v1",
+		"source_basis":   "unverified",
+		"document":       map[string]any{"id": docID, "project_id": projID, "title": "Exec Doc", "purpose": "explanation"},
+		"version":        map[string]any{"id": verID, "base_version_id": nil, "source_intent": nil, "created_at": nowStamp},
+		"content":        map[string]any{"default_page": defaultPage, "inventory": "/api/v1/versions/" + verID + "/files", "payload_sha256": payloadSHA},
+	})
+	var manifestObj domain.Object
+	_, err = f.store.Put(f.ctx, bytes.NewReader(metaBytes), func(tx app.WriteTx, o domain.Object) error {
+		manifestObj = o
+		return tx.AcquirePin(domain.Pin{ID: "seed-manifest:" + verID, Kind: "import", OwnerID: verID, Hash: o.Hash})
+	})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+		if err := tx.CreateProject(domain.Project{ID: projID, Name: "Exec Proj", Lifecycle: "active", Revision: 1, PermissionsRevision: 1}); err != nil {
+			return err
+		}
+		if err := tx.CreateContentSet(setID, app.EmptyInventorySHA256); err != nil {
+			return err
+		}
+		if err := tx.StageEntry(entry); err != nil {
+			return err
+		}
+		if err := tx.SealContentSetDigest(setID, payloadSHA); err != nil {
+			return err
+		}
+		intent := domain.ImportIntent{
+			JobID: mustID(), ProjectID: projID, DocumentID: docID, VersionID: verID,
+			NewDocument: true, DocumentRevision: 1, ContentSetID: setID, PayloadSHA: payloadSHA,
+			Title: "Exec Doc", DocumentPurpose: "explanation", CreatedAt: nowStamp,
+		}
+		v := domain.Version{
+			ID: verID, DocumentID: docID, ContentSetID: setID, Title: "Exec Doc",
+			DefaultPage: &defaultPage, ViewerProfile: "default", SourceBasis: "unverified",
+			Metadata: metaBytes, PayloadSHA: payloadSHA, ManifestSHA: manifestObj.Hash, DocumentPurpose: "explanation",
+		}
+		if err := tx.FinalizeImport(intent, v); err != nil {
+			return err
+		}
+		_ = tx.ReleasePin("seed:" + verID + ":index.html")
+		_ = tx.ReleasePin("seed-manifest:" + verID)
+		return nil
+	})).To(Succeed())
+	return projID, docID, verID
+}

@@ -1872,8 +1872,10 @@ remain unchanged while updating the selected contract vectors:
   `GET /api/v1/manager/attempts/{attempt_id}/tool-calls` without altering
   existing response shapes or `tests/contracts/schema.json` /
   `tests/contracts/operation-manifest.json`.
-- Closed 13-tool list, result bounds, and credential file schema are documented
-  in `docs/testing/manager-tools.md`.
+- Closed 15-tool list (initially 13 in `TASK-012-02`, expanded with
+  `propose_lifecycle` in `TASK-012-04` and `list_proposals` post-`TASK-012-07`),
+  result bounds, and credential file schema are documented in
+  `docs/testing/manager-tools.md`.
 
 ### TASK-012-03 personas and scoped notes contract
 

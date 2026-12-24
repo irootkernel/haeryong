@@ -59,6 +59,34 @@ type mcpCallResult struct {
 	IsError bool         `json:"isError,omitempty"`
 }
 
+// evidenceArraySchema exposes the exact FindingEvidence item shape so manager
+// models do not guess unsupported fields like line/excerpt and hit INVALID_ARGUMENT.
+func evidenceArraySchema() map[string]any {
+	return map[string]any{
+		"type":     "array",
+		"minItems": 1,
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"kind":            map[string]any{"type": "string", "description": "Evidence kind, e.g. explanation_text."},
+				"basis":           map[string]any{"type": "string"},
+				"read_id":         map[string]any{"type": "string"},
+				"input_origin":    map[string]any{"type": "string"},
+				"target_set_id":   map[string]any{"type": "string"},
+				"source_id":       map[string]any{"type": "string"},
+				"version_id":      map[string]any{"type": "string"},
+				"page_path":       map[string]any{"type": "string"},
+				"region_id":       map[string]any{"type": "string"},
+				"path":            map[string]any{"type": "string"},
+				"snapshot_sha256": map[string]any{"type": "string"},
+				"byte_size":       map[string]any{"type": "integer"},
+			},
+			"required":             []string{"kind", "version_id"},
+			"additionalProperties": false,
+		},
+	}
+}
+
 // ManagerTools returns the closed, bounded tool list served by the manager MCP server.
 func ManagerTools() []mcpTool {
 	return []mcpTool{
@@ -245,7 +273,7 @@ func ManagerTools() []mcpTool {
 					"evidence_basis":     map[string]any{"type": "string"},
 					"rationale":          map[string]any{"type": "string"},
 					"uncertainty":        map[string]any{"type": "string"},
-					"evidence":           map[string]any{"type": "array"},
+					"evidence":           evidenceArraySchema(),
 				},
 				"required":             []string{"document_id", "version_id", "target_document_id", "target_version_id", "relation_type", "mechanism_key", "rationale", "evidence"},
 				"additionalProperties": false,
@@ -265,7 +293,7 @@ func ManagerTools() []mcpTool {
 					"evidence_basis": map[string]any{"type": "string", "enum": []string{"explanation_text", "source_verified"}},
 					"rationale":      map[string]any{"type": "string"},
 					"uncertainty":    map[string]any{"type": "string"},
-					"evidence":       map[string]any{"type": "array"},
+					"evidence":       evidenceArraySchema(),
 				},
 				"required":             []string{"document_id", "version_id", "topic", "rationale", "evidence"},
 				"additionalProperties": false,
@@ -284,9 +312,25 @@ func ManagerTools() []mcpTool {
 					"new_text":        map[string]any{"type": "string"},
 					"rationale":       map[string]any{"type": "string"},
 					"uncertainty":     map[string]any{"type": "string"},
-					"evidence":        map[string]any{"type": "array"},
+					"evidence":        evidenceArraySchema(),
 				},
 				"required":             []string{"document_id", "base_version_id", "page_path", "old_text", "new_text", "rationale", "evidence"},
+				"additionalProperties": false,
+			},
+		},
+		{
+			Name:        "list_proposals",
+			Description: "List existing non-Trash manager proposals (pending or decided) across projects to avoid duplicate proposals.",
+			InputSchema: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project_id":  map[string]any{"type": "string"},
+					"document_id": map[string]any{"type": "string"},
+					"kind":        map[string]any{"type": "string", "enum": []string{"related_explanation", "topic_assignment", "freshness_assessment", "new_version_proposal", "new_document_proposal", "lifecycle_proposal"}},
+					"status":      map[string]any{"type": "string", "enum": []string{"proposed", "applied", "rejected", "stale", "blocked", "undone"}},
+					"limit":       map[string]any{"type": "integer", "minimum": 1, "maximum": domain.ManagerMaxLimit},
+					"cursor":      map[string]any{"type": "string"},
+				},
 				"additionalProperties": false,
 			},
 		},
@@ -303,7 +347,7 @@ func ManagerTools() []mcpTool {
 					"replacing_document_id": map[string]any{"type": "string"},
 					"rationale":             map[string]any{"type": "string"},
 					"uncertainty":           map[string]any{"type": "string"},
-					"evidence":              map[string]any{"type": "array"},
+					"evidence":              evidenceArraySchema(),
 				},
 				"required":             []string{"document_id", "version_id", "operation", "reason_class", "rationale", "evidence"},
 				"additionalProperties": false,
@@ -320,7 +364,7 @@ func decodeStrict(raw json.RawMessage, out any) error {
 	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
-		return fmt.Errorf("%w: invalid arguments", domain.ErrInvalidTarget)
+		return fmt.Errorf("%w: invalid arguments: %v", domain.ErrInvalidTarget, err)
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
@@ -812,6 +856,31 @@ func (s *Service) dispatchTool(ctx context.Context, cred domain.ManagerCredentia
 			return mcpCallResult{}, false, err
 		}
 		return toolJSONResult(res), audited, nil
+	case "list_proposals":
+		var args struct {
+			ProjectID  string `json:"project_id"`
+			DocumentID string `json:"document_id"`
+			Kind       string `json:"kind"`
+			Status     string `json:"status"`
+			Limit      int    `json:"limit"`
+			Cursor     string `json:"cursor"`
+		}
+		if err := decodeStrict(rawArgs, &args); err != nil {
+			return mcpCallResult{}, false, err
+		}
+		res, err := s.ListProposals(ctx, domain.ManagerProposalFilter{
+			ProjectID:      args.ProjectID,
+			DocumentID:     args.DocumentID,
+			Kind:           args.Kind,
+			Status:         args.Status,
+			ExcludeTrashed: true,
+			Limit:          args.Limit,
+			Cursor:         args.Cursor,
+		})
+		if err != nil {
+			return mcpCallResult{}, false, err
+		}
+		return toolJSONResult(res), false, nil
 	case "propose_lifecycle":
 		var args ProposeLifecycleArgs
 		if err := decodeStrict(rawArgs, &args); err != nil {

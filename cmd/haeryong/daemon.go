@@ -725,65 +725,43 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 	}
 }
 
-// reconcileOpenDolgoraeSessions runs status-only inspection of open Dolgorae
-// sessions on daemon startup or restart (F6). Terminal or unowned orphaned
-// sessions are closed and purged; active/running attempts are left intact for
-// normal coordinator reconciliation. Zero output bodies are read.
+type dolgoraeReconcileAdapter struct{ cli *dolgorae.Client }
+
+func (a dolgoraeReconcileAdapter) ListTurns(ctx context.Context, sessionID string) ([]appmanager.DolgoraeTurnStatus, error) {
+	page, err := a.cli.ListTurns(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]appmanager.DolgoraeTurnStatus, 0, len(page.Turns))
+	for _, t := range page.Turns {
+		out = append(out, appmanager.DolgoraeTurnStatus{Status: t.Status})
+	}
+	return out, nil
+}
+
+func (a dolgoraeReconcileAdapter) CloseSession(ctx context.Context, sessionID string) error {
+	_, err := a.cli.CloseSession(ctx, sessionID)
+	return err
+}
+
+func (a dolgoraeReconcileAdapter) PurgeSession(ctx context.Context, sessionID string) error {
+	_, err := a.cli.PurgeSession(ctx, sessionID)
+	return err
+}
+
+// reconcileOpenDolgoraeSessions delegates status-only reconciliation to
+// appmanager.ReconcileOpenDolgoraeSessions so manager scan attempts with no
+// running turn are cleaned up and settled instead of stranded.
 func reconcileOpenDolgoraeSessions(ctx context.Context, store *foundation.Store, cli *dolgorae.Client, open []dolgorae.SessionSnapshot) error {
 	if cli == nil {
 		return nil
 	}
+	snaps := make([]appmanager.OpenDolgoraeSession, 0, len(open))
 	for _, snap := range open {
-		attemptID := ""
-		for _, ref := range snap.ContextRefs {
-			if id, ok := dolgorae.AttemptIDFromCallerRef(ref); ok {
-				attemptID = id
-				break
-			}
-		}
-		if attemptID == "" {
-			continue
-		}
-		var state string
-		var found bool
-		var lookupErr error
-		_ = store.Write(ctx, func(tx appstorage.WriteTx) error {
-			att, err := tx.ProviderAttempt(attemptID)
-			if err != nil {
-				lookupErr = err
-				return nil
-			}
-			found = true
-			state = att.State
-			return nil
+		snaps = append(snaps, appmanager.OpenDolgoraeSession{
+			SessionID:   snap.SessionID,
+			ContextRefs: snap.ContextRefs,
 		})
-		// Treat ONLY domain.ErrNotFound as an unowned orphan; on transient DB
-		// errors leave the session open without closing or purging (N5).
-		if lookupErr != nil && !errors.Is(lookupErr, domain.ErrNotFound) {
-			continue
-		}
-		if found && (state == "dispatching" || state == "running" || state == "outcome_unknown") {
-			// Still awaiting coordinator reconciliation; leave session open (F4).
-			continue
-		}
-		// Status-only turn check before closing/purging unowned or settled session.
-		turns, err := cli.ListTurns(ctx, snap.SessionID)
-		if err != nil {
-			continue
-		}
-		hasRunning := false
-		for _, t := range turns.Turns {
-			if t.Status == "running" {
-				hasRunning = true
-				break
-			}
-		}
-		if hasRunning && found {
-			continue
-		}
-		closeCtx := context.WithoutCancel(ctx)
-		_, _ = cli.CloseSession(closeCtx, snap.SessionID)
-		_, _ = cli.PurgeSession(closeCtx, snap.SessionID)
 	}
-	return nil
+	return appmanager.ReconcileOpenDolgoraeSessions(ctx, store, dolgoraeReconcileAdapter{cli: cli}, snaps, dolgorae.AttemptIDFromCallerRef)
 }

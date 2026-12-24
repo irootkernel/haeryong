@@ -962,6 +962,167 @@ var _ = Describe("manager tool server integration", Label("integration"), func()
 		Expect(p200.Items).To(HaveLen(200))
 		Expect(p200.NextCursor).NotTo(BeNil())
 	})
+
+	It("returns hits from mgr.Search on search_indexes.state='complete' for single/mixed-case/multi-word queries and excludes trash", func() {
+		f := newFixture()
+		proj := f.createProject("Search Proj")
+		docActive, verActive := f.seedDoc(proj, "Retry Policy", "active", map[string]string{
+			"index.html": "<html><body><p>Retry re-runs only failed roles.</p></body></html>",
+		})
+		_, verTrash := f.seedDoc(proj, "Trashed Retry", "trash", map[string]string{
+			"index.html": "<html><body><p>Retry secret in trash.</p></body></html>",
+		})
+
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			for _, v := range []struct {
+				id, title, body, disp string
+			}{
+				{verActive, "Retry Policy", "retry re-runs only failed roles.", "Retry re-runs only failed roles."},
+				{verTrash, "Trashed Retry", "retry secret in trash.", "Retry secret in trash."},
+			} {
+				if err := tx.PutSearchIndex(domain.SearchIndex{
+					VersionID: v.id, ExtractorRevision: 2, Revision: 1, DiscoveryComplete: true, State: "complete",
+				}); err != nil {
+					return err
+				}
+				uid, err := tx.PutSearchUnit(domain.SearchUnit{
+					VersionID: v.id, Kind: "page", PagePath: "index.html", Title: v.title,
+					State: "ready", BodyState: "complete", AnchorState: "not_applicable",
+				})
+				if err != nil {
+					return err
+				}
+				if err := tx.PutSearchChunk(domain.SearchChunk{
+					UnitID: uid, Part: "body", Ordinal: 0,
+					Title: v.title, Path: "index.html", Body: v.body, DisplayBody: v.disp,
+				}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})).To(Succeed())
+
+		for _, q := range []string{"retry", "Retry", "failed roles"} {
+			res, err := f.mgr.Search(f.ctx, appmanager.SearchArgs{Query: q})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Items).To(HaveLen(1), "query=%q", q)
+			Expect(res.Items[0].DocumentID).To(Equal(docActive))
+			Expect(res.Items[0].VersionID).To(Equal(verActive))
+		}
+		empty, err := f.mgr.Search(f.ctx, appmanager.SearchArgs{Query: "nonexistentterm"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(empty.Items).To(BeEmpty())
+	})
+
+	It("exposes MCP list_proposals returning non-Trash proposals with filters and auditing", func() {
+		f := newFixture()
+		proj := f.createProject("List Proposals Proj")
+		docActive, verActive := f.seedDoc(proj, "Active Doc", "active", map[string]string{
+			"index.html": "<html><body><p>old-text here</p></body></html>",
+		})
+		docTrash, verTrash := f.seedDoc(proj, "Trash Doc", "active", map[string]string{
+			"index.html": "<html><body><p>trash-old here</p></body></html>",
+		})
+		credPath := filepath.Join(f.tmpDir, "list-prop-cred.json")
+		cred, err := f.mgr.IssueCredential(f.ctx, "attempt-list-prop", "claude", time.Minute, credPath)
+		Expect(err).NotTo(HaveOccurred())
+
+		evActive := []domain.FindingEvidence{{Kind: "explanation_text", VersionID: verActive, PagePath: "index.html"}}
+		evTrash := []domain.FindingEvidence{{Kind: "explanation_text", VersionID: verTrash, PagePath: "index.html"}}
+		fCorr, err := f.mgr.ProposeTextCorrection(f.ctx, cred, appmanager.ProposeTextCorrectionArgs{
+			DocumentID: docActive, BaseVersionID: verActive, PagePath: "index.html",
+			OldText: "old-text", NewText: "new-text", Rationale: "active fix", Evidence: evActive,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		fTrash, err := f.mgr.ProposeTextCorrection(f.ctx, cred, appmanager.ProposeTextCorrectionArgs{
+			DocumentID: docTrash, BaseVersionID: verTrash, PagePath: "index.html",
+			OldText: "trash-old", NewText: "trash-new", Rationale: "trash fix", Evidence: evTrash,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fTrash.ID).NotTo(BeEmpty())
+		fRelTrash, err := f.mgr.ProposeRelation(f.ctx, cred, appmanager.ProposeRelationArgs{
+			DocumentID: docActive, VersionID: verActive,
+			TargetDocumentID: docTrash, TargetVersionID: verTrash,
+			RelationType: "related", MechanismKey: "trash-target",
+			Rationale: "links to doc later trashed", Evidence: evActive,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fRelTrash.ID).NotTo(BeEmpty())
+
+		// Trash docTrash so MCP list_proposals must exclude its proposal.
+		nowStamp := f.now.Format(time.RFC3339Nano)
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			d, err := tx.Document(docTrash)
+			if err != nil {
+				return err
+			}
+			planID := mustID()
+			plan := domain.LifecyclePlan{
+				ID:                  planID,
+				OwnerID:             f.ownerID,
+				DocumentID:          docTrash,
+				Operation:           "trash",
+				State:               "open",
+				From:                "active",
+				To:                  "trash",
+				ExpectedRevision:    d.Revision,
+				ConfigRevision:      1,
+				PermissionsRevision: 1,
+				ExpiresAt:           f.now.Add(time.Hour).Format(time.RFC3339Nano),
+				Digest:              domain.ManagementDigest([]string{planID}),
+				Impact:              map[string]int{},
+			}
+			if err := tx.PutLifecyclePlan(plan, nil); err != nil {
+				return err
+			}
+			return tx.CommitLifecycle(plan, domain.LifecycleResult{
+				OperationID: mustID(),
+				PlanID:      planID,
+				DocumentID:  docTrash,
+				Lifecycle:   "trash",
+				Revision:    d.Revision + 1,
+				Changed:     true,
+			}, nowStamp)
+		})).To(Succeed())
+
+		resps := f.mcpRoundTrip(credPath, cred.AttemptID,
+			map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+			map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": map[string]any{
+				"name":      "list_proposals",
+				"arguments": map[string]any{"document_id": docActive, "kind": "new_version_proposal", "status": "proposed"},
+			}},
+		)
+		Expect(resps).To(HaveLen(2))
+		toolList := resps[0]["result"].(map[string]any)["tools"].([]any)
+		Expect(toolList).To(HaveLen(15))
+
+		callRes := resps[1]["result"].(map[string]any)
+		Expect(callRes["isError"]).To(BeNil())
+		txt := callRes["content"].([]any)[0].(map[string]any)["text"].(string)
+		var page domain.ManagerProposalPage
+		Expect(json.Unmarshal([]byte(txt), &page)).To(Succeed())
+		Expect(page.Items).To(HaveLen(1))
+		Expect(page.Items[0].FindingID).To(Equal(fCorr.ID))
+
+		// Unfiltered call still omits the Trashed document's proposal.
+		respsAll := f.mcpRoundTrip(credPath, cred.AttemptID,
+			map[string]any{"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": map[string]any{
+				"name":      "list_proposals",
+				"arguments": map[string]any{},
+			}},
+		)
+		txtAll := respsAll[0]["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+		var pageAll domain.ManagerProposalPage
+		Expect(json.Unmarshal([]byte(txtAll), &pageAll)).To(Succeed())
+		Expect(pageAll.Items).To(HaveLen(1))
+		Expect(pageAll.Items[0].FindingID).To(Equal(fCorr.ID))
+
+		calls, err := f.mgr.ListToolCalls(f.ctx, cred.AttemptID, 0, 20)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(calls.Items).To(HaveLen(2))
+		Expect(calls.Items[0].ToolName).To(Equal("list_proposals"))
+		Expect(calls.Items[0].Outcome).To(Equal("ok"))
+	})
 })
 
 func ptr(s string) *string { return &s }

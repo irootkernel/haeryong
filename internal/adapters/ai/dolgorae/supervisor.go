@@ -163,6 +163,26 @@ type Supervisor struct {
 	stopRequested   bool
 }
 
+// maxUnixSocketPathBytes stays safely below macOS's 104-byte sockaddr_un limit.
+const maxUnixSocketPathBytes = 100
+
+// defaultDolgoraeSocketPath keeps the socket inside ProfileDataDir when it fits
+// under macOS's Unix domain socket limit, and falls back to a deterministic
+// short directory under os.TempDir() (or /tmp) for deep profile paths.
+func defaultDolgoraeSocketPath(profileDataDir string) string {
+	candidate := filepath.Join(profileDataDir, "dolgorae", "run", "dolgorae.sock")
+	if len(candidate) <= maxUnixSocketPathBytes {
+		return candidate
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(profileDataDir)))
+	tag := hex.EncodeToString(sum[:8])
+	tmpCandidate := filepath.Join(os.TempDir(), "haeryong-dolgorae-"+tag, "d.sock")
+	if len(tmpCandidate) <= maxUnixSocketPathBytes {
+		return tmpCandidate
+	}
+	return filepath.Join("/tmp", "hd-"+tag, "d.sock")
+}
+
 // NewSupervisor creates a Supervisor wired with production OS defaults unless
 // custom seams (Launcher, FileSystem, Clock, Client) are supplied.
 func NewSupervisor(cfg SupervisorConfig, launcher Launcher, fs FileSystem, clock Clock, client *Client) *Supervisor {
@@ -170,7 +190,7 @@ func NewSupervisor(cfg SupervisorConfig, launcher Launcher, fs FileSystem, clock
 		cfg.HomeDir = filepath.Join(cfg.ProfileDataDir, "dolgorae", "home")
 	}
 	if cfg.SocketPath == "" && cfg.ProfileDataDir != "" {
-		cfg.SocketPath = filepath.Join(cfg.ProfileDataDir, "dolgorae", "run", "dolgorae.sock")
+		cfg.SocketPath = defaultDolgoraeSocketPath(cfg.ProfileDataDir)
 	}
 	if cfg.HealthTimeout <= 0 {
 		cfg.HealthTimeout = 10 * time.Second

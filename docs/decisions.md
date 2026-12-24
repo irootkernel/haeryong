@@ -743,3 +743,11 @@ To resolve the release-and-installation dependency cycle between [EPIC-012](epic
 3. **Minimum-version qualification (`N15` alignment).** `N15 Binary identity` aligns with Dolgorae's `DriverCapabilities.minimum_version` (`MAJOR.MINOR.PATCH` floor; currently `codex-app` `"0.179.0"`, `claude-wire` `"2.1.356"`, `agy-acp` `"1.6.2"`) and per-session `driver_binary.{path, sha256, version, qualified}` (`version >= minimum_version`, rejecting pre-release and build suffixes) in place of historical multi-version lists.
 
 Registration is planning only: no member has started, no runtime/test/build file changes in this amendment pass, and AI remains off by default.
+
+## Owner amendment 2026-12-25: Standing Codex `read_scope` gate approval
+
+During `EPIC-012` Master acceptance review, Master explicitly granted standing approval for `codex`'s `read_scope` gate (`gate_approvals.codex: ["read_scope"]`, `2026-12-25`):
+
+1. **Rationale:** Dolgorae's `codex-app` driver reports `read_scope` as `{ value: null, evidence: "unverified" }` because Codex's `read-only` sandbox does not attest workspace-only read confinement, while `codex-app` natively satisfies all other 8 mandatory gates (subscription auth, network off, web search off, write scope none, tool surface contained/`auto_deny`, Group 1 config isolation, MCP attach verification — 14 tools at `TASK-012-07`, 15 tools post-`list_proposals` — and qualified CLI version).
+2. **Default & revocation:** `ExtractDolgoraeConfig` (and the adapter default config fallback) applies `StandingCodexGateApprovals()` (`["read_scope"]`) when `ai.gate_approvals.codex` is omitted, matching the pattern established for Agy's standing approval. Owners can still revoke it per profile with explicit `ai.gate_approvals.codex: []`.
+3. **Preserved non-overridable gates:** Subscription authentication (`usage_billed` always refused), qualified provider CLI version, observed violations on other gates, and post-session `exit_proof` remain strictly enforced. `ai.enabled: false` remains the default.
