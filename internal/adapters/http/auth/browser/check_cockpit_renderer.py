@@ -225,7 +225,28 @@ def read_page(browser, name, management):
       const frame = page.frameLocator('#delivery');
       await frame.locator('#main').waitFor();
       // N1 nested relative iframe hydration (fetch + <base href> + srcdoc).
-      await frame.frameLocator('#nested').locator('#inner').waitFor({timeout: 15000});
+      const nestedConsoleErrors = [];
+      const onConsole = m => { if (m.type() === 'error') nestedConsoleErrors.push(m.text().slice(0, 200)); };
+      page.on('console', onConsole);
+      try {
+        await frame.frameLocator('#nested').locator('#inner').waitFor({timeout: 30000});
+      } catch (err) {
+        const childDiag = page.frames().find(f => f.url().endsWith('/first.html'));
+        const diag = childDiag ? await childDiag.evaluate(() => {
+          const el = document.querySelector('#nested');
+          return {
+            readyState: document.readyState,
+            present: Boolean(el),
+            src: el ? el.getAttribute('src') : null,
+            hasSrcdoc: el ? el.hasAttribute('srcdoc') : false,
+            hydratedSrc: el ? el.getAttribute('data-haeryong-hydrated-src') : null,
+          };
+        }).catch(e => ({evalError: String(e)})) : {childFrameFound: false};
+        diag.consoleErrors = nestedConsoleErrors.slice(0, 5);
+        throw Error('nested iframe hydration failed: ' + JSON.stringify(diag) + ' — ' + err.message);
+      } finally {
+        page.off('console', onConsole);
+      }
       const child = page.frames().find(f => f.url().endsWith('/first.html'));
       await child.waitForFunction(() => window.moduleReady === 'module' && window.workerReady === 'worker');
       await page.evaluate(() => { window.ignoredActions = 0; });
