@@ -2,7 +2,7 @@
 id: "EPIC-015"
 type: "epic"
 title: "Trusted web UI and Browser Connect pairing retirement"
-status: "planned"
+status: "in_progress"
 depends_on: ["EPIC-014","EPIC-012"]
 completion_requires: ["TASK-015-05","TASK-015-01","TASK-015-02","TASK-015-03","TASK-015-04"]
 ---
@@ -24,11 +24,7 @@ browser on the management listener. It first verifies the assembled cockpit
 profile against a real Gul shell, and it removes nothing before Gul reaches
 parity.
 
-This is an adopted implementation plan, not a delivered capability. All member
-assertions are unexecuted. Registration removes nothing: the trusted web UI,
-pairing and the Companion remain current behavior until the implementing Tasks
-deliver. The Companion is frozen from registration onward and receives no new
-feature work.
+This Epic is in progress: [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) has completed its real-Gul cockpit verification against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)). Nothing has been removed yet: the trusted web UI, pairing, `EPIC-017` Tailscale switch, and the frozen Companion remain current behavior until `TASK-015-01` through `TASK-015-04` clear the Gul parity preflight and deliver. The Companion remains frozen and receives no new feature work.
 
 ## Detailed SOT
 
@@ -44,7 +40,8 @@ predecessors and source at execution entry.
 Apply the [execution protocol](../execution-protocol.md), the
 [2026-11-29 owner amendment](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement),
 the [2026-12-17 Gul single-UI and single-gateway amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness),
-and the [2026-12-22 test-optimization amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline).
+the [2026-12-22 test-optimization amendment](../decisions.md#owner-amendment-2026-12-22-testability-seams-behavioral-test-migration-and-two-tier-verification-pipeline),
+and the [2026-12-25 INIT-08 Rev 1.7.0 pin](../decisions.md#owner-amendment-2026-12-25-init-08-adoption-of-aquarium-interface-set-v1-rev-170-for-epic-015).
 
 The approved order places this Epic last, after [EPIC-012](EPIC-012.md), whose
 owner-facing surfaces must exist in Gul before Haeryong's own screens are
@@ -57,7 +54,12 @@ Before starting it, perform a read-only preflight against that release and
 record the result:
 
 - The release states which interface set version it implements, and that version
-  is the one cited in [EPIC-014](EPIC-014.md#shared-specification).
+  matches the `"Aquarium interface set v1"` revision `1.7.0` (`I6 v2`) pin
+  adopted for this Epic in the
+  [2026-12-25 INIT-08 owner amendment](../decisions.md#owner-amendment-2026-12-25-init-08-adoption-of-aquarium-interface-set-v1-rev-170-for-epic-015)
+  (building on the [2026-12-17 amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness)
+  while preserving [EPIC-014](EPIC-014.md#shared-specification)'s historical
+  revision `1.4.0` citation untouched).
 - It names the Haeryong delivery it was built against: the post-[EPIC-018](EPIC-018.md)
   and post-[EPIC-012](EPIC-012.md) API, schema, and operation-manifest producer
   delivery, with Gul's native UI covering the `EPIC-012` surfaces (no Haeryong
