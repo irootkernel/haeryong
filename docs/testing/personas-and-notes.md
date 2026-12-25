@@ -13,8 +13,9 @@ No Dolgorae process, provider session, or AI call is exercised here;
 
 ### 1. Personas Stored in Revisioned Effective Configuration
 
-Resolves the TASK-012-03 open design decision in
-`docs/todo/TODO-EPIC-012-wiki-manager.md`: personas live in the existing
+Resolves the TASK-012-03 open design decision (see
+[EPIC-012 Canonical Outcomes](../epics/EPIC-012.md#canonical-outcomes),
+sole-consumer dossier retired on closeout): personas live in the existing
 validated, revisioned configuration authority (`config_revisions`) rather than
 a second resource table.
 
@@ -36,8 +37,9 @@ a second resource table.
 
 ### 3. Scoped Notes Store (`SchemaRevision = 34`)
 
-Resolves the TASK-012-03 open design decision in
-`docs/todo/TODO-EPIC-012-wiki-manager.md`:
+Resolves the TASK-012-03 open design decision (see
+[EPIC-012 Canonical Outcomes](../epics/EPIC-012.md#canonical-outcomes),
+sole-consumer dossier retired on closeout):
 
 - **Scope vocabulary:**
   - `library`: empty `scope_targets`; matches every session.

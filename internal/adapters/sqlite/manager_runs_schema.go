@@ -62,7 +62,7 @@ func (t *writeTx) ListManagerProposals(filter domain.ManagerProposalFilter, afte
 	conds = append(conds, `f.reason!='document_purged'`)
 	conds = append(conds, `NOT EXISTS(SELECT 1 FROM documents d WHERE d.document_id=f.document_id AND d.lifecycle='purged')`)
 	conds = append(conds, `NOT EXISTS(SELECT 1 FROM purged_versions pv WHERE pv.version_id=f.version_id)`)
-	conds = append(conds, `EXISTS(SELECT 1 FROM jobs j WHERE j.job_id=f.job_id AND (json_extract(j.scope,'$.origin') IN ('manager_mcp','manager_run') OR json_extract(j.scope,'$.run_kind')='manager' OR f.kind='lifecycle_proposal'))`)
+	conds = append(conds, `(EXISTS(SELECT 1 FROM jobs j WHERE j.job_id=f.job_id AND (json_extract(j.scope,'$.origin') IN ('manager_mcp','manager_run') OR json_extract(j.scope,'$.run_kind')='manager' OR f.kind='lifecycle_proposal')) OR EXISTS(SELECT 1 FROM scan_runs sr WHERE sr.job_id=f.job_id AND json_extract(sr.requested_scope,'$.run_kind')='manager'))`)
 	if filter.ProjectID != "" {
 		conds = append(conds, `f.project_id=?`)
 		args = append(args, filter.ProjectID)

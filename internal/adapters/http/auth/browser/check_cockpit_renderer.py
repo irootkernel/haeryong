@@ -220,15 +220,16 @@ def load_delivery(browser, name, delivery, base_origin=None, page_path="first.ht
 
 
 def read_page(browser, name, management):
-    return browser.run(name, """async page => {
+    return browser.run(name, r"""async page => {
       const management = FIXTURE_INPUT;
       const frame = page.frameLocator('#delivery');
-      await frame.locator('#main').waitFor();
-      // N1 nested relative iframe hydration (fetch + <base href> + srcdoc).
       const nestedConsoleErrors = [];
-      const onConsole = m => { if (m.type() === 'error') nestedConsoleErrors.push(m.text().slice(0, 200)); };
+      const redact = s => String(s || '').replace(/\/(r|rd)\/[^/\s"'`]+/g, '/$1/[redacted]');
+      const onConsole = m => { if (m.type() === 'error') nestedConsoleErrors.push(redact(m.text()).slice(0, 200)); };
       page.on('console', onConsole);
       try {
+        await frame.locator('#main').waitFor();
+        // N1 nested relative iframe hydration (fetch + <base href> + srcdoc).
         await frame.frameLocator('#nested').locator('#inner').waitFor({timeout: 30000});
       } catch (err) {
         const childDiag = page.frames().find(f => f.url().endsWith('/first.html'));
@@ -237,13 +238,13 @@ def read_page(browser, name, management):
           return {
             readyState: document.readyState,
             present: Boolean(el),
-            src: el ? el.getAttribute('src') : null,
+            src: el ? (el.getAttribute('src') || '').replace(/\/(r|rd)\/[^/\s"'`]+/g, '/$1/[redacted]') : null,
             hasSrcdoc: el ? el.hasAttribute('srcdoc') : false,
-            hydratedSrc: el ? el.getAttribute('data-haeryong-hydrated-src') : null,
+            hasHydratedSrc: el ? el.hasAttribute('data-haeryong-hydrated-src') : false,
           };
         }).catch(e => ({evalError: String(e)})) : {childFrameFound: false};
         diag.consoleErrors = nestedConsoleErrors.slice(0, 5);
-        throw Error('nested iframe hydration failed: ' + JSON.stringify(diag) + ' — ' + err.message);
+        throw Error('nested iframe hydration failed: ' + JSON.stringify(diag) + ' — ' + redact(err.message));
       } finally {
         page.off('console', onConsole);
       }

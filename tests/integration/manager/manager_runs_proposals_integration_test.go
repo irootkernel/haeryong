@@ -659,6 +659,202 @@ var _ = Describe("manager runs, lifecycle proposals, policy categories, and hard
 		Expect(vArchStale.Status).To(Equal("blocked"))
 		Expect(vArchStale.Reason).To(Equal("document_updated"))
 	})
+
+	It("persists insert-only missing cross-project permissions_revisions via UpdateScanRun so owner approves A->B relation from a project-A manager run (R6 N1)", func() {
+		f := newFixture()
+		projA := f.createProject("ProjA-Cross")
+		projB := f.createProject("ProjB-Cross")
+		docA, verA := f.seedDoc(projA, "DocA", "active", map[string]string{"index.html": "<html><body><p>Doc A body.</p></body></html>"})
+		docB, verB := f.seedDoc(projB, "DocB", "active", map[string]string{"index.html": "<html><body><p>Doc B body.</p></body></html>"})
+
+		jobID := mustID()
+		attID := mustID()
+		nowStr := f.now.Format(time.RFC3339Nano)
+		var origRevA int64
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			scA, err := tx.Scope(projA)
+			if err != nil {
+				return err
+			}
+			origRevA = scA.Project.PermissionsRevision
+			lib, err := tx.Library()
+			if err != nil {
+				return err
+			}
+			authSt, err := tx.AuthState()
+			if err != nil {
+				return err
+			}
+			scopeRaw, _ := json.Marshal(map[string]any{
+				"scope_kind": "project", "project_ids": []string{projA},
+				"provider_id": "codex", "principal_id": authSt.OwnerID,
+				"auth_epoch":       authSt.AuthEpoch,
+				"credential_scope": domain.CredentialScope{Kind: "owner"},
+				"purpose":          "body",
+				"target":           json.RawMessage(`{}`),
+				"request_sha256":   strings.Repeat("9", 64),
+				"invocation":       domain.ProviderInvocation{Prompt: "inspect"},
+			})
+			if err := tx.CreateJob(domain.Job{ID: jobID, Kind: "scan", ConfigRevision: 1, Scope: scopeRaw, Permissions: map[string]int64{projA: origRevA}}); err != nil {
+				return err
+			}
+			reqScope := domain.ScanRequestedScope{RunKind: "manager", Scope: "project", ProjectIDs: []string{projA}}
+			reqScopeRaw, _ := json.Marshal(reqScope)
+			if err := tx.CreateScanRun(domain.ScanRun{
+				JobID: jobID, PrincipalID: f.ownerID, AuthKind: "owner",
+				ScopeHash:          domain.ManagementDigest([]string{jobID}),
+				RequestedScopeJSON: reqScopeRaw, RequestedScope: reqScope,
+				ConfigRevision: 1, PermissionsRevisions: map[string]int64{projA: origRevA},
+				CapturedAt: nowStr, UpdatedAt: nowStr,
+			}, nil); err != nil {
+				return err
+			}
+			claimed, err := tx.ClaimJob(jobID)
+			if err != nil {
+				return err
+			}
+			if err := tx.PrepareProviderAttempt(domain.ProviderAttempt{
+				ID: attID, JobID: claimed.ID, Provider: "codex", Generation: claimed.AttemptGeneration,
+				State: "prepared", Runtime: lib.RuntimeGeneration, RequestSHA: strings.Repeat("9", 64),
+			}, nil); err != nil {
+				return err
+			}
+			return tx.DispatchProviderAttempt(attID)
+		})).To(Succeed())
+
+		cred, err := f.mgr.IssueCredential(f.ctx, attID, "codex", time.Hour, f.tmpDir+"/cred-r6-n1.json")
+		Expect(err).NotTo(HaveOccurred())
+		fRel, err := f.mgr.ProposeRelation(f.ctx, cred, ProposeRelationArgsSample(docA, verA, docB, verB))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fRel.JobID).To(Equal(jobID))
+
+		// Verify both projA and projB persisted and UpdateScanRun never overwrites origRevA.
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			sr, err := tx.ScanRun(jobID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sr.PermissionsRevisions).To(HaveKeyWithValue(projA, origRevA))
+			Expect(sr.PermissionsRevisions).To(HaveKey(projB))
+			sr.PermissionsRevisions[projA] = origRevA + 99
+			sr.Stage = "complete"
+			sr.UpdatedAt = nowStr
+			Expect(tx.UpdateScanRun(sr)).To(Succeed())
+			reloaded, err := tx.ScanRun(jobID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reloaded.PermissionsRevisions[projA]).To(Equal(origRevA))
+			Expect(reloaded.PermissionsRevisions).To(HaveKey(projB))
+			j, err := tx.JobRow(jobID)
+			Expect(err).NotTo(HaveOccurred())
+			return tx.FinishJob(jobID, j.AttemptGeneration, "", nil)
+		})).To(Succeed())
+
+		// Owner approves cross-project relation A -> B without 409 owner_basis_unverified.
+		scanSvc := scan.New(f.store, f.auth, f.store, nil)
+		scanSvc.Now = func() time.Time { return f.now }
+		view, err := f.mgr.GetProposal(f.ctx, fRel.ID)
+		Expect(err).NotTo(HaveOccurred())
+		approveResp, err := scanSvc.FindingAction(f.ctx, f.ownerTok, mustID(), view.FindingID, view.ETag, "approve", []byte(`{"decision":"approve"}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(approveResp.Status).To(Equal(200))
+		after, err := f.mgr.GetProposal(f.ctx, fRel.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after.Status).To(Equal("applied"))
+	})
+
+	It("persists cited cross-project evidence permissions_revisions on project-scoped manager runs so owner approval succeeds (R7 F1)", func() {
+		f := newFixture()
+		projA := f.createProject("ProjA-Ev")
+		projB := f.createProject("ProjB-Ev")
+		docA, verA := f.seedDoc(projA, "DocA-Ev", "active", map[string]string{"index.html": "<html><body><p>Doc A body.</p></body></html>"})
+		_, verB := f.seedDoc(projB, "DocB-Ev", "active", map[string]string{"index.html": "<html><body><p>Doc B body.</p></body></html>"})
+
+		jobID := mustID()
+		attID := mustID()
+		nowStr := f.now.Format(time.RFC3339Nano)
+		var origRevA int64
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			scA, err := tx.Scope(projA)
+			if err != nil {
+				return err
+			}
+			origRevA = scA.Project.PermissionsRevision
+			lib, err := tx.Library()
+			if err != nil {
+				return err
+			}
+			authSt, err := tx.AuthState()
+			if err != nil {
+				return err
+			}
+			scopeRaw, _ := json.Marshal(map[string]any{
+				"scope_kind": "project", "project_ids": []string{projA},
+				"provider_id": "codex", "principal_id": authSt.OwnerID,
+				"auth_epoch":       authSt.AuthEpoch,
+				"credential_scope": domain.CredentialScope{Kind: "owner"},
+				"purpose":          "body",
+				"target":           json.RawMessage(`{}`),
+				"request_sha256":   strings.Repeat("8", 64),
+				"invocation":       domain.ProviderInvocation{Prompt: "inspect"},
+			})
+			if err := tx.CreateJob(domain.Job{ID: jobID, Kind: "scan", ConfigRevision: 1, Scope: scopeRaw, Permissions: map[string]int64{projA: origRevA}}); err != nil {
+				return err
+			}
+			reqScope := domain.ScanRequestedScope{RunKind: "manager", Scope: "project", ProjectIDs: []string{projA}}
+			reqScopeRaw, _ := json.Marshal(reqScope)
+			if err := tx.CreateScanRun(domain.ScanRun{
+				JobID: jobID, PrincipalID: f.ownerID, AuthKind: "owner",
+				ScopeHash:          domain.ManagementDigest([]string{jobID}),
+				RequestedScopeJSON: reqScopeRaw, RequestedScope: reqScope,
+				ConfigRevision: 1, PermissionsRevisions: map[string]int64{projA: origRevA},
+				CapturedAt: nowStr, UpdatedAt: nowStr,
+			}, nil); err != nil {
+				return err
+			}
+			claimed, err := tx.ClaimJob(jobID)
+			if err != nil {
+				return err
+			}
+			if err := tx.PrepareProviderAttempt(domain.ProviderAttempt{
+				ID: attID, JobID: claimed.ID, Provider: "codex", Generation: claimed.AttemptGeneration,
+				State: "prepared", Runtime: lib.RuntimeGeneration, RequestSHA: strings.Repeat("8", 64),
+			}, nil); err != nil {
+				return err
+			}
+			return tx.DispatchProviderAttempt(attID)
+		})).To(Succeed())
+
+		cred, err := f.mgr.IssueCredential(f.ctx, attID, "codex", time.Hour, f.tmpDir+"/cred-r7-f1.json")
+		Expect(err).NotTo(HaveOccurred())
+		fTopic, err := f.mgr.ProposeTopic(f.ctx, cred, appmanager.ProposeTopicArgs{
+			DocumentID: docA,
+			VersionID:  verA,
+			Topic:      "cross-project-evidence-topic",
+			Rationale:  "cites project B evidence version",
+			Evidence:   []domain.FindingEvidence{{Kind: "explanation", VersionID: verB}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fTopic.JobID).To(Equal(jobID))
+
+		Expect(f.store.Write(f.ctx, func(tx app.WriteTx) error {
+			sr, err := tx.ScanRun(jobID)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sr.PermissionsRevisions).To(HaveKeyWithValue(projA, origRevA))
+			Expect(sr.PermissionsRevisions).To(HaveKey(projB))
+			j, err := tx.JobRow(jobID)
+			Expect(err).NotTo(HaveOccurred())
+			return tx.FinishJob(jobID, j.AttemptGeneration, "", nil)
+		})).To(Succeed())
+
+		scanSvc := scan.New(f.store, f.auth, f.store, nil)
+		scanSvc.Now = func() time.Time { return f.now }
+		view, err := f.mgr.GetProposal(f.ctx, fTopic.ID)
+		Expect(err).NotTo(HaveOccurred())
+		approveResp, err := scanSvc.FindingAction(f.ctx, f.ownerTok, mustID(), view.FindingID, view.ETag, "approve", []byte(`{"decision":"approve"}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(approveResp.Status).To(Equal(200))
+		after, err := f.mgr.GetProposal(f.ctx, fTopic.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after.Status).To(Equal("applied"))
+	})
 })
 
 func jsonNumber(v int64) string {

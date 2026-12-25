@@ -998,6 +998,13 @@ var _ = Describe("manager tool server integration", Label("integration"), func()
 				}); err != nil {
 					return err
 				}
+				// Mirror search/worker.go dual even/odd chunks so mgr.Search must dedup by Unit.ID.
+				if err := tx.PutSearchChunk(domain.SearchChunk{
+					UnitID: uid, Part: "body", Ordinal: 1,
+					Title: v.title, Path: "index.html", Body: v.body, DisplayBody: v.disp,
+				}); err != nil {
+					return err
+				}
 			}
 			return nil
 		})).To(Succeed())

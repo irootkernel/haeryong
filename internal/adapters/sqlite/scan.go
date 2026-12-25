@@ -240,9 +240,26 @@ func (t *writeTx) UpdateScanRun(run domain.ScanRun) error {
 	if run.UpdatedAt == "" {
 		run.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	if err := t.exec(`UPDATE scan_runs SET stage=?,enum_version_ordinal=?,enum_after_path=?,enum_after_region=?,enumeration_complete=?,next_item_ordinal=?,denominator=?,report=?,started_at=?,elapsed_ms=?,updated_at=? WHERE job_id=?`,
+	// Insert-only merge for permissions_revisions so newly discovered cross-project
+	// targets (e.g. manager ProposeRelation A->B) persist without ever overwriting
+	// already-captured project revisions.
+	mergedPerms := make(map[string]int64, len(stored.PermissionsRevisions)+len(run.PermissionsRevisions))
+	for k, v := range stored.PermissionsRevisions {
+		mergedPerms[k] = v
+	}
+	for k, v := range run.PermissionsRevisions {
+		if k == "" || v <= 0 {
+			continue
+		}
+		if _, exists := mergedPerms[k]; !exists {
+			mergedPerms[k] = v
+		}
+	}
+	run.PermissionsRevisions = mergedPerms
+	if err := t.exec(`UPDATE scan_runs SET stage=?,enum_version_ordinal=?,enum_after_path=?,enum_after_region=?,enumeration_complete=?,next_item_ordinal=?,denominator=?,report=?,permissions_revisions=?,started_at=?,elapsed_ms=?,updated_at=? WHERE job_id=?`,
 		run.Stage, run.EnumVersionOrdinal, run.EnumAfterPath, run.EnumAfterRegion,
 		boolInt(run.EnumerationComplete), run.NextItemOrdinal, run.DenominatorJSON, run.ReportJSON,
+		jsonBytes(mergedPerms),
 		nullablePtr(run.StartedAt), run.ElapsedMs, run.UpdatedAt, run.JobID,
 	); err != nil {
 		return err
@@ -937,7 +954,7 @@ func (t *writeTx) refreshScanReportCounts(run *domain.ScanRun) error {
 	run.Report.Structural = st
 	run.Report.Findings = fSummary
 	// Content proposals and structural findings are not management overlays.
-	if err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(sum(status='applied'),0),coalesce(sum(status='proposed'),0),coalesce(sum(status='rejected'),0) FROM findings WHERE (job_id=? OR job_id IN (SELECT j.job_id FROM jobs j JOIN provider_attempts pa ON pa.attempt_id=json_extract(j.scope,'$.attempt_id') WHERE pa.job_id=? AND json_extract(j.scope,'$.origin')='manager_mcp')) AND kind IN ('related_explanation','topic_assignment','freshness_assessment')`, run.JobID, run.JobID).Scan(&run.Report.Overlays.Applied, &run.Report.Overlays.Proposed, &run.Report.Overlays.Rejected); err != nil {
+	if err := t.tx.QueryRowContext(t.ctx, `SELECT coalesce(sum(status='applied'),0),coalesce(sum(status='proposed'),0),coalesce(sum(status='rejected'),0) FROM findings WHERE job_id=? AND kind IN ('related_explanation','topic_assignment','freshness_assessment')`, run.JobID).Scan(&run.Report.Overlays.Applied, &run.Report.Overlays.Proposed, &run.Report.Overlays.Rejected); err != nil {
 		return err
 	}
 	run.Report.IncompleteReferenceRepairs = incompleteRepairs
@@ -1140,8 +1157,8 @@ func (t *writeTx) JobFindings(filter domain.FindingFilter, afterCreatedAt, after
 	if limit > 201 {
 		limit = 201
 	}
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT `+findingColumns+` FROM findings WHERE (job_id=? OR job_id IN (SELECT j.job_id FROM jobs j JOIN provider_attempts pa ON pa.attempt_id=json_extract(j.scope,'$.attempt_id') WHERE pa.job_id=? AND json_extract(j.scope,'$.origin')='manager_mcp')) AND (?='' OR kind=?) AND (?='' OR status=?) AND reason!='document_purged' AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.document_id=findings.document_id AND d.lifecycle IN ('trash','purged')) AND NOT EXISTS(SELECT 1 FROM purged_versions pv WHERE pv.version_id=findings.version_id) AND NOT EXISTS(SELECT 1 FROM documents td WHERE td.document_id=json_extract(findings.proposal_json,'$.target_document_id') AND td.lifecycle IN ('trash','purged')) AND NOT EXISTS(SELECT 1 FROM purged_versions tpv WHERE tpv.version_id=json_extract(findings.proposal_json,'$.target_version_id')) AND NOT EXISTS(SELECT 1 FROM projects tp WHERE tp.project_id=json_extract(findings.proposal_json,'$.target_project_id') AND tp.lifecycle!='active') AND NOT EXISTS(SELECT 1 FROM documents od WHERE (od.document_id=json_extract(findings.proposal_json,'$.origin_unit.document_id') OR od.document_id IN(SELECT dv.document_id FROM document_versions dv WHERE dv.version_id=json_extract(findings.proposal_json,'$.origin_unit.version_id'))) AND od.lifecycle IN ('trash','purged')) AND NOT EXISTS(SELECT 1 FROM purged_versions opv WHERE opv.version_id=json_extract(findings.proposal_json,'$.origin_unit.version_id')) AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(findings.evidence_json)='array' THEN findings.evidence_json ELSE '[]' END) ev WHERE json_extract(ev.value,'$.version_id') IN(SELECT pv.version_id FROM purged_versions pv UNION SELECT dv.version_id FROM document_versions dv JOIN documents d ON d.document_id=dv.document_id WHERE d.lifecycle IN ('trash','purged'))) AND (created_at>? OR (created_at=? AND finding_id>?)) ORDER BY created_at,finding_id LIMIT ?`,
-		filter.JobID, filter.JobID, filter.Kind, filter.Kind, filter.Status, filter.Status, afterCreatedAt, afterCreatedAt, afterID, limit,
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT `+findingColumns+` FROM findings WHERE job_id=? AND (?='' OR kind=?) AND (?='' OR status=?) AND reason!='document_purged' AND NOT EXISTS(SELECT 1 FROM documents d WHERE d.document_id=findings.document_id AND d.lifecycle IN ('trash','purged')) AND NOT EXISTS(SELECT 1 FROM purged_versions pv WHERE pv.version_id=findings.version_id) AND NOT EXISTS(SELECT 1 FROM documents td WHERE td.document_id=json_extract(findings.proposal_json,'$.target_document_id') AND td.lifecycle IN ('trash','purged')) AND NOT EXISTS(SELECT 1 FROM purged_versions tpv WHERE tpv.version_id=json_extract(findings.proposal_json,'$.target_version_id')) AND NOT EXISTS(SELECT 1 FROM projects tp WHERE tp.project_id=json_extract(findings.proposal_json,'$.target_project_id') AND tp.lifecycle!='active') AND NOT EXISTS(SELECT 1 FROM documents od WHERE (od.document_id=json_extract(findings.proposal_json,'$.origin_unit.document_id') OR od.document_id IN(SELECT dv.document_id FROM document_versions dv WHERE dv.version_id=json_extract(findings.proposal_json,'$.origin_unit.version_id'))) AND od.lifecycle IN ('trash','purged')) AND NOT EXISTS(SELECT 1 FROM purged_versions opv WHERE opv.version_id=json_extract(findings.proposal_json,'$.origin_unit.version_id')) AND NOT EXISTS(SELECT 1 FROM json_each(CASE WHEN json_type(findings.evidence_json)='array' THEN findings.evidence_json ELSE '[]' END) ev WHERE json_extract(ev.value,'$.version_id') IN(SELECT pv.version_id FROM purged_versions pv UNION SELECT dv.version_id FROM document_versions dv JOIN documents d ON d.document_id=dv.document_id WHERE d.lifecycle IN ('trash','purged'))) AND (created_at>? OR (created_at=? AND finding_id>?)) ORDER BY created_at,finding_id LIMIT ?`,
+		filter.JobID, filter.Kind, filter.Kind, filter.Status, filter.Status, afterCreatedAt, afterCreatedAt, afterID, limit,
 	)
 	if err != nil {
 		return nil, err
@@ -1160,7 +1177,7 @@ func (t *writeTx) JobFindings(filter domain.FindingFilter, afterCreatedAt, after
 
 func (t *writeTx) ScanFindingSummary(jobID string) (domain.ScanFindingSummary, error) {
 	var s domain.ScanFindingSummary
-	rows, err := t.tx.QueryContext(t.ctx, `SELECT status,count(*) FROM findings WHERE job_id=? OR job_id IN (SELECT j.job_id FROM jobs j JOIN provider_attempts pa ON pa.attempt_id=json_extract(j.scope,'$.attempt_id') WHERE pa.job_id=? AND json_extract(j.scope,'$.origin')='manager_mcp') GROUP BY status`, jobID, jobID)
+	rows, err := t.tx.QueryContext(t.ctx, `SELECT status,count(*) FROM findings WHERE job_id=? GROUP BY status`, jobID)
 	if err != nil {
 		return s, err
 	}

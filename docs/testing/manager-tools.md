@@ -3,7 +3,8 @@
 This record documents the offline implementation and verification of the
 attempt-scoped stdio MCP manager tool server, private credential file contract,
 closed tool set and result bounds (resolving the TASK-012-02 open design
-decision in `docs/todo/TODO-EPIC-012-wiki-manager.md`), schema revision 33
+decision; see [EPIC-012 Canonical Outcomes](../epics/EPIC-012.md#canonical-outcomes),
+sole-consumer dossier retired on closeout), schema revision 33
 audit storage, proposal intake through existing maintenance policy and owner
 decisions, and exact text correction draft materialization through the
 existing `local_authoring` draft engine.

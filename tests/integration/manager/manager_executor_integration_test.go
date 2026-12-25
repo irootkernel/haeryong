@@ -836,8 +836,13 @@ var _ = Describe("ExecuteManagerAttempt real-SQLite state transitions", Label("i
 			listed, lErr := tx.JobFindings(domain.FindingFilter{JobID: primaryJob.ID, Limit: 10}, "", "")
 			Expect(lErr).NotTo(HaveOccurred())
 			Expect(listed).To(HaveLen(1))
+			Expect(listed[0].JobID).To(Equal(primaryJob.ID))
 			return nil
 		})).To(Succeed())
+		props, pErr := mgr.ListProposals(f.ctx, domain.ManagerProposalFilter{AttemptID: primaryAtt.ID, Limit: 10})
+		Expect(pErr).NotTo(HaveOccurred())
+		Expect(props.Items).To(HaveLen(1))
+		Expect(props.Items[0].JobID).To(Equal(primaryJob.ID))
 		_ = projID
 
 		// 2. ReconcileOpenDolgoraeSessions settles terminal non-running manager outcome_unknown

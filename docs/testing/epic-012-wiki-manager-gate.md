@@ -82,25 +82,37 @@ Following `herdr-rev-epic-012` Whole-Epic Validation v3 findings on `3a706515..1
   - **Independent Quality Grader v2 (`quality-grade-v2.json`):** `codex-default-live` **`pass`** (`QC-01`..`QC-05` all `pass`, cold discovery); `claude-default-live` honestly marked `partial` on v2 alone because it ran sequentially on the shared DB after Codex to verify `list_proposals` deduplication (`0` duplicates; v1 already proved cold `claude-live` `pass`); `agy-default-live` honestly marked `partial` both because it ran sequentially after Codex/Claude (`QC-03`) and because `exit_proof.leader_exit_kind` was `"signal"` (`QC-05`, though `pgid_empty: "empty"` and `purge.confirmed: true`). All 3 documents remained `active` (`revision: 2`) under `policy=propose`.
   - *(Note: prior intermediate v2 sweep with default config before `evidenceArraySchema()` also verified `claude-default-live` `job_result_findings: {total: 3, proposed: 3}` and `codex`/`claude`/`agy` all `completed` + `result_saved`, while exposing the `evidence.items` schema gap fixed in `d480e563`.)*
 
+- **`2026-12-25` R5 root-cause remediation (shared UI compatibility, search dedup, retired refs, token redaction):**
+  - Replaced the `scan.go` `manager_mcp` subqueries (which returned synthetic `job_id` rows rejected by `frontend/src/app/screens/maintenance-state.ts:206`) with direct binding in `ensureAttemptScanRun` (`internal/application/manager/service.go`) to the parent `run_kind == "manager"` `scan_runs` job, reverting all three `sqlite/scan.go` queries (`Overlays`, `JobFindings`, `ScanFindingSummary`) to plain `WHERE job_id=?` and extending `ListManagerProposals` (`sqlite/manager_runs_schema.go`) to include `scan_runs.requested_scope.run_kind='manager'`. Verified zero `frontend/` or `internal/webassets/` edits.
+  - Added `Unit.ID` deduplication in `manager.Service.Search` (`internal/application/manager/service.go`) with dual even/odd chunk test coverage in `tests/integration/manager/manager_integration_test.go`.
+  - Replaced retired `TODO-EPIC-012-wiki-manager.md` prose citations in `docs/testing/manager-tools.md` and `docs/testing/personas-and-notes.md` with links to `EPIC-012 Canonical Outcomes`.
+  - Hardened `check_cockpit_renderer.py` failure diagnostics (`page.on('console', ...)` moved before `#main` wait; `/r/` and `/rd/` capability tokens redacted; `hasHydratedSrc` boolean emitted instead of raw URL; raw string `r"""` to avoid Python 3.14 invalid-escape `SyntaxWarning`).
+- **`2026-12-25` R6 remediation (cross-project `permissions_revisions` persistence & behavior note):**
+  - Fixed `UpdateScanRun` (`internal/adapters/sqlite/scan.go`) to perform an insert-only merge of `permissions_revisions` (persisting newly discovered cross-project targets such as `A -> B` from project-`A`-scoped manager runs without ever overwriting already-captured revisions), verified with a real-SQLite `FindingAction("approve")` test in `tests/integration/manager/manager_runs_proposals_integration_test.go`.
+  - Behavior note: because parent-bound manager findings now belong directly to the parent `run_kind == "manager"` scan job, cancelling a manager run blocks approving its relation/topic proposals with `scan_cancelled` (`scan/decisions.go:344`), matching ordinary scans.
+
 ## Canonical verification pipelines (`T-012-07-04`, `vp-8`)
 
 | Pipeline | Status | Duration | Stage Results |
 | --- | --- | --- | --- |
-| `make test` *(final 2026-12-25 tree, binary `d480e563`)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `13m47s` | `prepare` passed (`gofmt`, `checklayers`, `docs`, `go mod verify`, `go vet ./...`, cross-OS builds); `unit`: `1188` Go specs + `266` pytest passed; `int`: `497` Go specs + `137` pytest passed; `e2e-system`: `32/32` passed; `e2e-ui`: `4/4` passed |
+| `make test` *(post-R6 N1/N4 fix tree)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `~14m` *(15m39s incl. standalone `cockpit-renderer --race`)* | `prepare` passed (`gofmt`, `checklayers`, `docs`, `go mod verify`, `go vet ./...`, cross-OS builds); `unit`: `1188` Go specs + `266` pytest passed; `int`: `498` Go specs + `137` pytest passed; `e2e-system`: `32/32` passed; `e2e-ui`: `4/4` passed; standalone `check_cockpit_renderer.py --race` (`-W error py_compile` clean): `passed: true` |
+| `make test` *(post-R5 root-cause fix tree, pre-R6 N1)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `13m25s` | `prepare` passed (`gofmt`, `checklayers`, `docs`, `go mod verify`, `go vet ./...`, cross-OS builds); `unit`: `1188` Go specs + `266` pytest passed; `int`: `497` Go specs + `137` pytest passed; `e2e-system`: `32/32` passed; `e2e-ui`: `4/4` passed |
+| `make test-deploy` *(post-R5 root-cause fix tree, pre-R6 N1)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `40m27s` | `deploy-prepare` passed; `deploy-unit` passed (`0` enrolled); `deploy-int`: `19` Go specs passed; `deploy-e2e-system`: `3/3` passed (`f12` response loss `1834.1s`, `f12` streamed HTTP `141.8s`, `sc16` large unique `312.2s`); `deploy-e2e-ui`: `0` enrolled, `desktop/readerfacade -race` exit `0`, `check_cockpit_renderer.py --race` exit `0` |
+| `make test` *(pre-R4 tree, binary `d480e563`)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `13m47s` | `prepare` passed (`gofmt`, `checklayers`, `docs`, `go mod verify`, `go vet ./...`, cross-OS builds); `unit`: `1188` Go specs + `266` pytest passed; `int`: `497` Go specs + `137` pytest passed; `e2e-system`: `32/32` passed; `e2e-ui`: `4/4` passed |
 | `make test` *(post-B1/B2 remediation `0ea69aee`)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `14m1s` | `prepare` passed (`gofmt`, `checklayers`, `docs`, `go mod verify`, `go vet ./...`, cross-OS builds); `unit`: `1187` Go specs + `266` pytest passed; `int`: `494` Go specs + `137` pytest passed; `e2e-system`: `32/32` passed; `e2e-ui`: `4/4` passed |
 | `make test` *(prior `1e8b4ec5` tree)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `13m29s` | `prepare` passed (`gofmt`, `checklayers`, `docs`, `go mod verify`, `go vet ./...`, cross-OS builds); `unit`: `1187` Go specs + `266` pytest passed; `int`: `491` Go specs + `137` pytest passed; `e2e-system`: `32/32` passed; `e2e-ui`: `4/4` passed |
-| `make test-deploy` *(preceding `TASK-012-07` tree, prior to AI-enabled manager executor/cancel/restart fixes)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `40m2s` | `deploy-prepare` passed; `deploy-unit` passed; `deploy-int`: `19` Go specs passed; `deploy-e2e-system`: `3/3` passed (`f12` response loss `1801.3s`, `f12` streamed HTTP `120.9s`, `sc16` large unique `336.7s`); `deploy-e2e-ui`: `0` enrolled, `desktop/readerfacade -race` exit `0`, `check_cockpit_renderer.py --race` exit `0` |
+| `make test-deploy` *(preceding `TASK-012-07` tree)* | **`pass`** (exit `0`, `0` `DATA RACE`) | `40m2s` | `deploy-prepare` passed; `deploy-unit` passed; `deploy-int`: `19` Go specs passed; `deploy-e2e-system`: `3/3` passed (`f12` response loss `1801.3s`, `f12` streamed HTTP `120.9s`, `sc16` large unique `336.7s`); `deploy-e2e-ui`: `0` enrolled, `desktop/readerfacade -race` exit `0`, `check_cockpit_renderer.py --race` exit `0` |
 
-*(Note: `make test-deploy` ran on the immediately preceding `TASK-012-07` tree before the AI-enabled-only `ExecuteManagerAttempt` and `B1`/`B2` fixes, which are unreachable under `ai.enabled: false` deploy suites; it was not re-run solely for those fixes. One earlier `make test` attempt on `1e8b4ec5` hit a transient unrelated flake in `internal/testutil/fakeexec/fakeexec_test.go:176` and passed cleanly on rerun.)*
+*(Note: one earlier `make test` attempt on `1e8b4ec5` hit a transient unrelated flake in `internal/testutil/fakeexec/fakeexec_test.go:176` and passed cleanly on rerun. One earlier `make test-deploy` run on `0b7a39f` hit a transient 15s headless Chrome nested-iframe timeout in `check_cockpit_renderer.py`, which passed standalone and after raising the wait to `30s` with failure diagnostics in `37da864` (redacted in the R5 remediation) and the post-R5 `make test-deploy` run above.)*
 
-### `deploy-e2e-system` workload JSON artifacts
+### `deploy-e2e-system` workload JSON artifacts (post-R5 `make test-deploy`)
 
-All 5 required workload JSON artifacts were emitted in the disposable `make test-deploy` run directory:
+All 5 required workload JSON artifacts were emitted in the disposable post-R5 `make test-deploy` run directory (`/Volumes/RootKernel/tmp/haeryong-tests-hkbdos3u/deploy-e2e-system/`):
 
 | Artifact | Size (bytes) | Status |
 | --- | --- | --- |
 | `f12.json` | `122477` | Present, non-empty |
 | `f12-http.json` | `122369` | Present, non-empty |
-| `sc20.json` | `833` | Present, non-empty |
+| `sc20.json` | `830` | Present, non-empty |
 | `rf07-f12.json` | `432` | Present, non-empty |
 | `sc16.json` | `539` | Present, non-empty |

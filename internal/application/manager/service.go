@@ -378,6 +378,7 @@ func (s *Service) Search(ctx context.Context, args SearchArgs) (SearchResult, er
 		sel.VersionSet = allowedVersions
 		var afterUnit int64
 		needle := strings.ToLower(q.Clauses[0].Literal)
+		seenUnits := map[int64]bool{}
 		usedBytes := 0
 		need := cur.Offset + limit + 1
 	outer:
@@ -391,6 +392,9 @@ func (s *Service) Search(ctx context.Context, args SearchArgs) (SearchResult, er
 			}
 			for _, cand := range slice.Candidates {
 				u := cand.Unit
+				if seenUnits[u.ID] {
+					continue
+				}
 				docID, ok := versionDoc[u.VersionID]
 				if !ok {
 					continue
@@ -414,6 +418,7 @@ func (s *Service) Search(ctx context.Context, args SearchArgs) (SearchResult, er
 				if !matched {
 					continue
 				}
+				seenUnits[u.ID] = true
 				snippet := boundedSnippet(text, needle, 320)
 				truncated := len(snippet) < len(text)
 				if len(hits) >= cur.Offset && len(hits) < cur.Offset+limit {
@@ -1603,6 +1608,35 @@ func (s *Service) ensureAttemptScanRun(tx app.WriteTx, cred domain.ManagerCreden
 		}
 		return existingJobID, policy, perms, nil
 	}
+	// Bind directly to the real parent manager scan job when this attempt belongs
+	// to one so findings.job_id matches the primary job across ScanFindingSummary,
+	// JobFindings, and shared UI validation (row.job_id === jobId). Standalone
+	// manager-mcp calls/tests without a parent manager scan job keep the synthetic
+	// completed manager_mcp fallback below.
+	if att, aErr := tx.ProviderAttempt(cred.AttemptID); aErr == nil && att.JobID != "" {
+		if run, rErr := tx.ScanRun(att.JobID); rErr == nil && run.RequestedScope.RunKind == "manager" {
+			changed := false
+			if run.PermissionsRevisions == nil {
+				run.PermissionsRevisions = map[string]int64{}
+			}
+			for pid, rev := range perms {
+				if _, ok := run.PermissionsRevisions[pid]; !ok {
+					run.PermissionsRevisions[pid] = rev
+					changed = true
+				}
+			}
+			if changed {
+				run.UpdatedAt = s.now()
+				if err := tx.UpdateScanRun(run); err != nil {
+					return "", domain.ScanPolicySnapshot{}, nil, err
+				}
+			}
+			if err := tx.BindManagerCredentialScanJob(cred.ID, att.JobID); err != nil {
+				return "", domain.ScanPolicySnapshot{}, nil, err
+			}
+			return att.JobID, policy, perms, nil
+		}
+	}
 	jobID, err := service.NewID()
 	if err != nil {
 		return "", domain.ScanPolicySnapshot{}, nil, err
@@ -1686,21 +1720,24 @@ type ProposeRelationArgs struct {
 	Evidence         []domain.FindingEvidence `json:"evidence"`
 }
 
-func validateProposalEvidence(tx app.WriteTx, evs []domain.FindingEvidence) error {
+func validateProposalEvidence(tx app.WriteTx, evs []domain.FindingEvidence) ([]string, error) {
+	var projectIDs []string
 	for _, ev := range evs {
 		if ev.VersionID != "" {
-			if _, _, err := checkVisibleVersion(tx, ev.VersionID); err != nil {
-				return domain.ErrInvalidTarget
+			_, d, err := checkVisibleVersion(tx, ev.VersionID)
+			if err != nil {
+				return nil, domain.ErrInvalidTarget
 			}
+			projectIDs = append(projectIDs, d.ProjectID)
 		}
 		if ev.PagePath != "" && domain.ValidatePayloadPath(ev.PagePath) != nil {
-			return domain.ErrInvalidTarget
+			return nil, domain.ErrInvalidTarget
 		}
 		if ev.RegionID != "" && ev.PagePath == "" {
-			return domain.ErrInvalidTarget
+			return nil, domain.ErrInvalidTarget
 		}
 	}
-	return nil
+	return projectIDs, nil
 }
 
 func validateProposalAnchor(tx app.WriteTx, versionID string, pagePath, regionID *string) error {
@@ -1771,7 +1808,8 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 		if err := validateProposalAnchor(tx, targetV.ID, args.TargetPagePath, args.TargetRegionID); err != nil {
 			return err
 		}
-		if err := validateProposalEvidence(tx, args.Evidence); err != nil {
+		evProjects, err := validateProposalEvidence(tx, args.Evidence)
+		if err != nil {
 			return err
 		}
 		cfg, err := tx.Configuration()
@@ -1796,7 +1834,7 @@ func (s *Service) proposeRelationWithAudit(ctx context.Context, cred domain.Mana
 		if policy.AutoApply.RelatedExplanation == "disabled" {
 			return fmt.Errorf("%w: related_explanation policy is disabled", domain.ErrDenied)
 		}
-		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, []string{fromD.ProjectID, targetD.ProjectID})
+		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, append([]string{fromD.ProjectID, targetD.ProjectID}, evProjects...))
 		if err != nil {
 			return err
 		}
@@ -1925,7 +1963,8 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 		if err := validateProposalAnchor(tx, v.ID, args.PagePath, args.RegionID); err != nil {
 			return err
 		}
-		if err := validateProposalEvidence(tx, args.Evidence); err != nil {
+		evProjects, err := validateProposalEvidence(tx, args.Evidence)
+		if err != nil {
 			return err
 		}
 		cfg, err := tx.Configuration()
@@ -1950,7 +1989,7 @@ func (s *Service) proposeTopicWithAudit(ctx context.Context, cred domain.Manager
 		if policy.AutoApply.TopicAssignment == "disabled" {
 			return fmt.Errorf("%w: topic_assignment policy is disabled", domain.ErrDenied)
 		}
-		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, []string{d.ProjectID})
+		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, append([]string{d.ProjectID}, evProjects...))
 		if err != nil {
 			return err
 		}
@@ -2066,7 +2105,8 @@ func (s *Service) proposeTextCorrectionWithAudit(ctx context.Context, cred domai
 		if entry.Kind != "file" {
 			return domain.ErrInvalidTarget
 		}
-		if err := validateProposalEvidence(tx, args.Evidence); err != nil {
+		evProjects, err := validateProposalEvidence(tx, args.Evidence)
+		if err != nil {
 			return err
 		}
 		cfg, err := tx.Configuration()
@@ -2090,7 +2130,7 @@ func (s *Service) proposeTextCorrectionWithAudit(ctx context.Context, cred domai
 		if policy.TextCorrection == "disabled" {
 			return fmt.Errorf("%w: text_correction policy is disabled", domain.ErrDenied)
 		}
-		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, []string{d.ProjectID})
+		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, append([]string{d.ProjectID}, evProjects...))
 		if err != nil {
 			return err
 		}

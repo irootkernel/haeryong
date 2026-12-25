@@ -190,7 +190,8 @@ func (s *Service) proposeLifecycleWithAudit(ctx context.Context, cred domain.Man
 				return domain.ErrInvalidTarget
 			}
 		}
-		if err := validateProposalEvidence(tx, args.Evidence); err != nil {
+		evProjects, err := validateProposalEvidence(tx, args.Evidence)
+		if err != nil {
 			return err
 		}
 		cfg, err := tx.Configuration()
@@ -225,7 +226,7 @@ func (s *Service) proposeLifecycleWithAudit(ctx context.Context, cred domain.Man
 		if mode == "disabled" {
 			return fmt.Errorf("%w: lifecycle %s policy is disabled", domain.ErrDenied, args.Operation)
 		}
-		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, []string{d.ProjectID})
+		scanJobID, _, perms, err := s.ensureAttemptScanRun(tx, cred, cfg, append([]string{d.ProjectID}, evProjects...))
 		if err != nil {
 			return err
 		}
