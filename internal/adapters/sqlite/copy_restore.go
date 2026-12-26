@@ -132,10 +132,14 @@ func protectRestoredDatabaseDB(ctx context.Context, db *sql.DB, p service.Profil
 	}
 	network := value["network"].(map[string]any)
 	listener := network["listener"].(map[string]any)
-	network["remote_enabled"] = false
-	network["external_base_url"] = nil
+	delete(network, "remote_enabled")
+	delete(network, "external_base_url")
+	delete(network, "allowed_origins")
 	listener["bind"] = "127.0.0.1"
-	network["allowed_origins"] = []any{"http://127.0.0.1:" + fmt.Sprint(listener["port"])}
+	if security, ok := value["security"].(map[string]any); ok {
+		delete(security, "remember_device_default")
+		delete(security, "pairing_expiry_seconds")
+	}
 	value["retention"].(map[string]any)["auto_purge_enabled"] = false
 	schedule := value["maintenance"].(map[string]any)["schedule"].(map[string]any)
 	schedule["mode"] = "manual"

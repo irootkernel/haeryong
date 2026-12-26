@@ -12,8 +12,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/query"
-	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
@@ -74,15 +74,7 @@ func newValidationUnitHandler() (*Handler, string) {
 	})).To(Succeed())
 	auth := appauth.New(store)
 	auth.Now = func() time.Time { return time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC) }
-	pairing, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "unit owner", "unit")
-	Expect(err).NotTo(HaveOccurred())
-	op, err := service.NewID()
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(ctx, domain.PairingDecision{
-		ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op,
-	})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := auth.Poll(ctx, pairing.ID, pairing.PollingSecret, pairing.Origin)
+	poll, err := authtest.IssueOwner(ctx, auth, "http://127.0.0.1:9270", "unit owner")
 	Expect(err).NotTo(HaveOccurred())
 	return New(query.New(store, auth, store), nil, nil), poll.Token
 }

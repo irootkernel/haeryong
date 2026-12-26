@@ -146,21 +146,18 @@ func (job launchdProfile) apply(ctx context.Context, command string, opt options
 		}
 		var portOverride any
 		portSource := "persisted_config"
-		portToken := "<port>"
 		if pinned, ok := installedAgent.pinnedPort(job); ok {
 			portOverride = pinned
 			portSource = "launchd_override"
-			portToken = strconv.Itoa(pinned)
 		}
 		return emit(map[string]any{
-			"installed":            true,
-			"label":                job.label,
-			"profile_id":           job.profile.ProfileID,
-			"port_override":        portOverride,
-			"port_source":          portSource,
-			"precedence":           "foreground --port > launchd --port > network.listener.port",
-			"log_paths":            map[string]string{"stdout": job.stdoutLogPath(), "stderr": job.stderrLogPath()},
-			"tailscale_serve_hint": fmt.Sprintf("Use `tailscale serve --bg --https=%s http://127.0.0.1:%s` for persistent background routing (foreground `tailscale serve` exits when the terminal closes). Changing port requires re-authentication on the new origin.", portToken, portToken),
+			"installed":     true,
+			"label":         job.label,
+			"profile_id":    job.profile.ProfileID,
+			"port_override": portOverride,
+			"port_source":   portSource,
+			"precedence":    "foreground --port > launchd --port > network.listener.port",
+			"log_paths":     map[string]string{"stdout": job.stdoutLogPath(), "stderr": job.stderrLogPath()},
 		})
 	case "service start":
 		if installed == nil {
@@ -531,7 +528,7 @@ func (job launchdProfile) install(ctx context.Context, installed *launchAgent, s
 				oldIndex := slices.Index(previousOptions, flag)
 				if oldIndex < 0 || requestedOptions[index+1] != previousOptions[oldIndex+1] {
 					if flag == "--port" {
-						return launchAgent{}, commandError{4, fmt.Errorf("reinstall preserves %s. Stop the verified service, run service uninstall, then run service install (omit --port to follow persisted network.listener.port or pass an unreserved --port); changing port requires re-authentication and Tailscale Serve cutover (`tailscale serve --bg --https=<port> http://127.0.0.1:<port>`)", flag)}
+						return launchAgent{}, commandError{4, fmt.Errorf("reinstall preserves %s. Stop the verified service, run service uninstall, then run service install (omit --port to follow persisted network.listener.port or pass an unreserved --port); changing port requires local CLI re-authentication via `haeryong auth connect`", flag)}
 					}
 					return launchAgent{}, commandError{4, fmt.Errorf("reinstall preserves %s. Uninstall first to change it", flag)}
 				}

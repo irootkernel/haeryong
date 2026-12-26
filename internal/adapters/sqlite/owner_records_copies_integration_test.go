@@ -86,7 +86,7 @@ var _ = Describe("sqlite owner records, copy sets, and retention confirmation be
 		ctx := context.Background()
 
 		f.exec("INSERT INTO config_revisions(config_revision,validated_json,actor,created_at) VALUES(2,?,?,'2026-12-08T14:00:00Z')",
-			`{"security":{"pairing_expiry_seconds":300},"retention":{"auto_purge_enabled":true}}`, f.ownerID)
+			`{"security":{"session_idle_seconds":null,"session_absolute_seconds":null},"retention":{"auto_purge_enabled":true}}`, f.ownerID)
 		f.exec("INSERT INTO configuration_plans(plan_id,principal_id,base_revision,expires_at,value) VALUES('plan-1',?,1,'2026-12-09T00:00:00Z',?)", f.ownerID, []byte("{}"))
 		Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 			return tx.RecordRetentionConfirmation(domain.RetentionConfirmation{

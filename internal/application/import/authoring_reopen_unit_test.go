@@ -13,6 +13,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
@@ -282,13 +283,7 @@ var _ = Describe("Task01102 authoring reopen, reconciliation, runtime, and error
 		retained := "/mem/prior-tree-" + key(t)
 		Expect(f.fsys.Rename(old.AbsolutePath, retained)).To(Succeed())
 		f.store.Auth.Library.RuntimeGeneration = key(t)
-		pairing, err := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "fresh runtime owner", "test")
-		Expect(err).To(Succeed())
-		_, err = f.auth.Decide(ctx, f.token, domain.PairingDecision{
-			ID: pairing.ID, Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: key(t), Action: "approve",
-		})
-		Expect(err).To(Succeed())
-		polled, err := f.auth.Poll(ctx, pairing.ID, pairing.PollingSecret, pairing.Origin)
+		polled, err := authtest.IssueOwner(ctx, f.auth, "http://127.0.0.1:9270", "fresh runtime owner")
 		Expect(err).To(Succeed())
 		f.token = polled.Token
 		before := f.binding(old.WorkID)

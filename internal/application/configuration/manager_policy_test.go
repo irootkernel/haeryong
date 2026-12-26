@@ -10,6 +10,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
@@ -95,14 +96,7 @@ var _ = Describe("manager policy categories (T-012-04-02, T-012-04-07)", Label("
 		authSvc := appauth.New(store)
 		authSvc.Now = func() time.Time { return time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC) }
 		ctx := context.Background()
-		created, err := authSvc.CreatePairing(ctx, "http://127.0.0.1:9270", "owner", "127.0.0.1")
-		Expect(err).NotTo(HaveOccurred())
-		_, err = authSvc.BootstrapDecide(ctx, domain.PairingDecision{
-			ID: created.ID, Code: created.Code, Origin: "http://127.0.0.1:9270", ETag: created.ETag,
-			OperationID: "11111111-1111-4111-8111-111111111111", Action: "approve",
-		})
-		Expect(err).NotTo(HaveOccurred())
-		polled, err := authSvc.Poll(ctx, created.ID, created.PollingSecret, "http://127.0.0.1:9270")
+		polled, err := authtest.IssueOwner(ctx, authSvc, "http://127.0.0.1:9270", "owner")
 		Expect(err).NotTo(HaveOccurred())
 		cfgSvc := appconfig.New(store, authSvc, nil)
 		cfgSvc.Now = authSvc.Now

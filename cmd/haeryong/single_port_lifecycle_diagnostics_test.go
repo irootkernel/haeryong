@@ -20,6 +20,7 @@ import (
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/origins"
 	"haeryong.local/haeryong/internal/application/query"
@@ -90,20 +91,14 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		Expect(json.Unmarshal(out, &listed)).To(Succeed())
 		Expect(listed.Data.Items).NotTo(BeEmpty())
 
-		// Pair a second owner session and revoke it via CLI.
+		// Issue a second owner session via local-control and revoke it via CLI.
 		ctx := context.Background()
-		pair, err := f.auth.CreatePairing(ctx, f.base, "second-device", "fixture")
-		Expect(err).NotTo(HaveOccurred())
-		opID, err := service.NewID()
-		Expect(err).NotTo(HaveOccurred())
-		_, err = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: opID, Action: "approve"})
-		Expect(err).NotTo(HaveOccurred())
-		polled, err := f.auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+		polled, err := authtest.IssueOwner(ctx, f.auth, f.base, "second-device")
 		Expect(err).NotTo(HaveOccurred())
 		wCLI(f.w, 0, append([]string{"auth", "sessions", "revoke", polled.Session.ID}, flags...)...)
 	})
 
-	It("T-017-03-01 and T-017-03-02 auto-reconcile port/Tailscale changes, reject reserved ports/mismatches with exact field+reason across HTTP and CLI, and enforce re-auth on origin change", Label("integration"), func() {
+	It("T-017-03-01 and T-017-03-02 apply local port changes, reject reserved/retired keys with exact field+reason across HTTP and CLI, and enforce re-auth on origin change", Label("integration"), func() {
 		f := newCommandFixture(GinkgoT())
 		f.configuration.OriginRecords = func() ([]origins.Record, error) {
 			return []origins.Record{{
@@ -116,17 +111,11 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		f.configuration.Restart = func() { restarts.Add(1) }
 		_, flags := f.w.CallerProfile(f.selection, f.session, f.token, f.base)
 
-		// 1. Port change 9270 -> 9370 + Tailscale ON auto-reconciles allowed_origins without manual allowed_origins.
+		// 1. Port change 9270 -> 9370 succeeds cleanly and projects local endpoint exposure.
 		view, err := f.configuration.Read(context.Background(), f.token)
 		Expect(err).NotTo(HaveOccurred())
-		planFile := path.Join(f.w.MemDir(), "port-and-tailscale-on.json")
-		Expect(f.w.fs.WriteFile(planFile, []byte(`{
-			"network": {
-				"listener": {"port": 9370},
-				"remote_enabled": true,
-				"external_base_url": "https://Node.Private.TS.Net:9370"
-			}
-		}`), 0o600)).To(Succeed())
+		planFile := path.Join(f.w.MemDir(), "port-change.json")
+		Expect(f.w.fs.WriteFile(planFile, []byte(`{"network":{"listener":{"port":9370}}}`), 0o600)).To(Succeed())
 
 		out := wCLI(f.w, 0, append([]string{"config", "plan", planFile, "--expected-config-revision", strconv.FormatInt(view.ConfigRevision, 10)}, flags...)...)
 		var planned struct {
@@ -139,47 +128,21 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			Exposure struct {
 				Changed bool `json:"changed"`
 				After   struct {
-					RemoteEnabled    bool   `json:"remote_enabled"`
-					ManagementOrigin string `json:"management_origin"`
+					Configured string `json:"configured_local_endpoint"`
 				} `json:"after"`
 			} `json:"exposure"`
 		}
 		Expect(json.Unmarshal(planned.Data.Result.Impact, &impact)).To(Succeed())
 		Expect(impact.Exposure.Changed).To(BeTrue())
-		Expect(impact.Exposure.After.RemoteEnabled).To(BeTrue())
-		Expect(impact.Exposure.After.ManagementOrigin).To(Equal("https://node.private.ts.net:9370"))
+		Expect(impact.Exposure.After.Configured).To(Equal("http://127.0.0.1:9370"))
 
 		wCLI(f.w, 0, append([]string{"config", "apply", planned.Data.Result.ID, "--expected-config-revision", strconv.FormatInt(view.ConfigRevision, 10), "--confirmed"}, flags...)...)
 		Expect(restarts.Load()).To(Equal(int64(1)))
 
-		viewAfterOn, err := f.configuration.Read(context.Background(), f.token)
+		view2, err := f.configuration.Read(context.Background(), f.token)
 		Expect(err).NotTo(HaveOccurred())
-		var eff map[string]any
-		Expect(json.Unmarshal(viewAfterOn.Value, &eff)).To(Succeed())
-		effNet := eff["network"].(map[string]any)
-		Expect(effNet["external_base_url"]).To(Equal("https://node.private.ts.net:9370"))
-		Expect(effNet["allowed_origins"]).To(Equal([]any{"http://127.0.0.1:9370", "https://node.private.ts.net:9370"}))
 
-		// 2. Toggle Tailscale OFF -> auto-reconciles allowed_origins back to loopback only.
-		view2 := viewAfterOn
-		offFile := path.Join(f.w.MemDir(), "tailscale-off.json")
-		Expect(f.w.fs.WriteFile(offFile, []byte(`{"network":{"remote_enabled":false,"external_base_url":null}}`), 0o600)).To(Succeed())
-		outOff := wCLI(f.w, 0, append([]string{"config", "plan", offFile, "--expected-config-revision", strconv.FormatInt(view2.ConfigRevision, 10)}, flags...)...)
-		var plannedOff struct {
-			Data struct {
-				Result domain.ConfigurationPlan `json:"result"`
-			} `json:"data"`
-		}
-		Expect(json.Unmarshal(outOff, &plannedOff)).To(Succeed())
-		wCLI(f.w, 0, append([]string{"config", "apply", plannedOff.Data.Result.ID, "--expected-config-revision", strconv.FormatInt(view2.ConfigRevision, 10), "--confirmed"}, flags...)...)
-		viewAfterOff, err := f.configuration.Read(context.Background(), f.token)
-		Expect(err).NotTo(HaveOccurred())
-		var effOff map[string]any
-		Expect(json.Unmarshal(viewAfterOff.Value, &effOff)).To(Succeed())
-		Expect(effOff["network"].(map[string]any)["allowed_origins"]).To(Equal([]any{"http://127.0.0.1:9370"}))
-		view2 = viewAfterOff
-
-		// 3. Field-level CLI + HTTP diagnostics for reserved port, ledger port, mismatched port, and bad URL.
+		// 2. Field-level CLI + HTTP diagnostics for reserved ports, ledger port, and retired browser/Tailscale keys.
 		badCases := []struct {
 			name       string
 			payload    string
@@ -189,8 +152,8 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			{"companion_9271", `{"network":{"listener":{"port":9271}}}`, "/network/listener/port", "port 9271 is permanently reserved for the frozen local Companion origin (http://127.0.0.1:9271); choose an alternate non-privileged port"},
 			{"legacy_9272", `{"network":{"listener":{"port":9272}}}`, "/network/listener/port", "port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate non-privileged port"},
 			{"ledger_9388", `{"network":{"listener":{"port":9388}}}`, "/network/listener/port", "port 9388 is permanently reserved in origin-state/ledger.json as a historical renderer origin; recover or inspect origin-state/ledger.json or choose an unreserved alternate non-privileged port"},
-			{"port_mismatch", `{"network":{"listener":{"port":9370},"remote_enabled":true,"external_base_url":"https://node.private.ts.net:9443"}}`, "/network/external_base_url", "single-port Tailscale external_base_url port (9443) must match network.listener.port (9370)"},
-			{"shorthand_ipv4", `{"network":{"listener":{"port":9370},"remote_enabled":true,"external_base_url":"https://100.64.1:9370"}}`, "/network/external_base_url", ""},
+			{"retired_remote_enabled", `{"network":{"remote_enabled":true}}`, "/network/remote_enabled", ""},
+			{"retired_pairing_expiry", `{"security":{"pairing_expiry_seconds":180}}`, "/security/pairing_expiry_seconds", ""},
 		}
 		for _, tc := range badCases {
 			badPath := path.Join(f.w.MemDir(), tc.name+".json")
@@ -214,7 +177,7 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			Expect(string(stderr)).To(ContainSubstring(tc.wantField), "lossy stderr drop for case=%s", tc.name)
 		}
 
-		// 4. HTTP schema validation error (unknown top-level key) preserves exact field + reason.
+		// 3. HTTP schema validation error (unknown top-level key) preserves exact field + reason.
 		statusCode, raw := f.w.AuthRequest(f.base, http.MethodPost, "/api/v1/configuration/plans", f.token, []byte(`{"scope":{"kind":"library"},"expected_config_revision":1,"changes":{},"bogus_field":true}`))
 		Expect(statusCode).To(Equal(http.StatusBadRequest))
 		var httpErr struct {
@@ -228,7 +191,7 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		Expect(httpErr.Error.Details["field"]).To(Equal("/bogus_field"))
 		Expect(httpErr.Error.Details["reason"]).To(ContainSubstring("unknown"))
 
-		// 5. Mandatory CLI re-authentication on origin change: credential bound to old origin refuses new origin without sending bearer token.
+		// 4. Mandatory CLI re-authentication on origin change: credential bound to old origin refuses new origin without sending bearer token.
 		credPath := path.Join(f.w.MemDir(), "old-origin-cred.json")
 		Expect(f.w.Env().SaveCredential(credPath, client.Credential{
 			Endpoint:  "http://127.0.0.1:9270",
@@ -262,21 +225,12 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		}
 	})
 
-	It("T-017-03-03 evaluates all 5 doctor states and detects OFF+stale Serve, ON+missing Serve, wrong upstream, Funnel, legacy keys, and port mismatch", Label("integration"), func() {
-		makeDoctorEnv := func(remote bool, extURL string, runtimeEndpoint string, addLegacy bool, serveJSON []byte, serveErr error) doctorEndpoints {
+	It("T-015-02-04 evaluates headless doctor states including legacy keys, port mismatch, ledger reservation, and migration notices without Tailscale Serve probes", Label("integration"), func() {
+		makeDoctorEnv := func(runtimeEndpoint string, addLegacy bool, notices []map[string]any) doctorEndpoints {
 			w := newMemWorld()
-			w.tailscaleServeStatus = func(context.Context) ([]byte, error) { return serveJSON, serveErr }
 			value, err := config.Decode(bytes.NewReader(app.DefaultConfiguration()), "json")
 			Expect(err).NotTo(HaveOccurred())
 			netCfg := value["network"].(map[string]any)
-			netCfg["remote_enabled"] = remote
-			if extURL != "" {
-				netCfg["external_base_url"] = extURL
-				netCfg["allowed_origins"] = []any{"http://127.0.0.1:9270", extURL}
-			} else {
-				netCfg["external_base_url"] = nil
-				netCfg["allowed_origins"] = []any{"http://127.0.0.1:9270"}
-			}
 			if addLegacy {
 				netCfg["renderer_mappings"] = []any{map[string]any{
 					"version_id":   "00000000-0000-0000-0000-000000000001",
@@ -307,10 +261,14 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 				case "/api/v1/session":
 					_, _ = rw.Write([]byte(`{"data":{"library_id":"doc-lib","principal_id":"owner","scope":{"kind":"owner"}}}`))
 				case "/api/v1/status":
+					listener := map[string]any{"endpoint": runtimeEndpoint, "ephemeral_override": ephemeral}
+					if len(notices) > 0 {
+						listener["migration_notices"] = notices
+					}
 					_ = json.NewEncoder(rw).Encode(map[string]any{
 						"data": map[string]any{
 							"config_revision": 3,
-							"listener":        map[string]any{"endpoint": runtimeEndpoint, "ephemeral_override": ephemeral},
+							"listener":        listener,
 						},
 					})
 				case "/api/v1/configuration":
@@ -341,95 +299,32 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 			return false
 		}
 
-		// Case 1: Tailscale OFF + clean Serve -> remote_verified=not_tested, configured/bound/local_delivery=pass.
-		offClean := makeDoctorEnv(false, "", "http://127.0.0.1:9270", false, []byte(`{"Web":{}}`), nil)
-		Expect(offClean.States.Configured.Status).To(Equal("pass"))
-		Expect(offClean.States.Bound.Status).To(Equal("pass"))
-		Expect(offClean.States.LocalDelivery.Status).To(Equal("pass"))
-		Expect(offClean.States.RemoteVerified.Status).To(Equal("not_tested"))
-		Expect(offClean.States.NotTested).To(ContainElement("remote_verified"))
+		// Clean loopback -> configured/bound/local_delivery=pass.
+		clean := makeDoctorEnv("http://127.0.0.1:9270", false, nil)
+		Expect(clean.States.Configured.Status).To(Equal("pass"))
+		Expect(clean.States.Bound.Status).To(Equal("pass"))
+		Expect(clean.States.LocalDelivery.Status).To(Equal("pass"))
 
-		// Case 2: Tailscale OFF + stale Serve (including trailing ?/# or subpath or IPv6 loopback proxy) -> off_stale_serve fail.
-		for _, staleProxy := range []string{
-			"http://127.0.0.1:9270",
-			"http://127.0.0.1:9270?",
-			"http://127.0.0.1:9270#",
-			"http://127.0.0.1:9270/sub",
-			"http://[::1]:9270",
-		} {
-			staleServe := []byte(`{"Web":{"node.private.ts.net:9270":{"Handlers":{"/":{"Proxy":"` + staleProxy + `"}}}}}`)
-			offStale := makeDoctorEnv(false, "", "http://127.0.0.1:9270", false, staleServe, nil)
-			Expect(offStale.States.RemoteVerified.Status).To(Equal("fail"), "staleProxy=%s", staleProxy)
-			Expect(hasAnomaly(offStale, "off_stale_serve")).To(BeTrue(), "staleProxy=%s", staleProxy)
-		}
+		// Legacy renderer_mappings + migration_notices surfaced clearly.
+		withNotices := makeDoctorEnv("http://127.0.0.1:9270", true, []map[string]any{
+			{"id": "epic-015-headless-config", "removed_keys": []string{"network.remote_enabled"}},
+		})
+		Expect(withNotices.RendererMappings).To(HaveLen(1))
+		Expect(withNotices.RendererMappings[0].Supported).To(BeFalse())
+		Expect(hasAnomaly(withNotices, "legacy_deprecated_keys")).To(BeTrue())
+		Expect(hasAnomaly(withNotices, "retired_keys_migrated")).To(BeTrue())
+		Expect(withNotices.MigrationNotices).To(HaveLen(1))
 
-		// Case 3: Tailscale ON + missing Serve -> on_missing_serve anomaly + persistent --bg command.
-		onMissing := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", false, []byte(`{"Web":{}}`), nil)
-		Expect(onMissing.States.RemoteVerified.Status).To(Equal("fail"))
-		Expect(onMissing.States.RemoteVerified.Reason).To(Equal("serve_https_listener_disabled"))
-		Expect(hasAnomaly(onMissing, "on_missing_serve")).To(BeTrue())
-		Expect(onMissing.TailscaleGuidance.PersistentCommand).To(Equal("tailscale serve --bg --https=9270 http://127.0.0.1:9270"))
-		Expect(onMissing.TailscaleGuidance.ForegroundWarning).NotTo(BeEmpty())
-
-		// Case 4: Tailscale ON + wrong upstream target (wrong port, IPv6 ::1, extra path/query, empty trailing ?/#, sensitive userinfo/query) -> wrong_upstream_target fail without echoing raw unvalidated upstream.
-		for _, badProxy := range []string{
-			"http://127.0.0.1:9999",
-			"http://[::1]:9270",
-			"http://127.0.0.1:9270/extra",
-			"http://127.0.0.1:9270?foo=bar",
-			"http://127.0.0.1:9270?",
-			"http://127.0.0.1:9270#",
-			"http://user:secretpass@127.0.0.1:9270/?token=secret123",
-		} {
-			wrongUpstream := []byte(`{"TCP":{"9270":{"HTTPS":true}},"Web":{"node.private.ts.net:9270":{"Handlers":{"/":{"Proxy":"` + badProxy + `"}}}}}`)
-			onWrong := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", false, wrongUpstream, nil)
-			Expect(onWrong.States.RemoteVerified.Status).To(Equal("fail"), "proxy=%s", badProxy)
-			Expect(hasAnomaly(onWrong, "wrong_upstream_target")).To(BeTrue(), "proxy=%s", badProxy)
-			rawDoctor, _ := json.Marshal(onWrong)
-			Expect(string(rawDoctor)).NotTo(ContainSubstring("secretpass"))
-			Expect(string(rawDoctor)).NotTo(ContainSubstring("secret123"))
-			Expect(string(rawDoctor)).NotTo(ContainSubstring("foo=bar"))
-		}
-
-		// Case 4b (F3): Tailscale ON + missing/false TCP.<port>.HTTPS -> serve_https_listener_disabled fail.
-		noTCP := []byte(`{"TCP":{"9270":{"HTTPS":false}},"Web":{"node.private.ts.net:9270":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9270"}}}}}`)
-		onNoTCP := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", false, noTCP, nil)
-		Expect(onNoTCP.States.RemoteVerified.Status).To(Equal("fail"))
-		Expect(onNoTCP.States.RemoteVerified.Reason).To(Equal("serve_https_listener_disabled"))
-
-		// Case 4c (F3): Tailscale ON + external port != effective listener port -> remote_verified fail even with matching Serve JSON!
-		extMismatchServe := []byte(`{"TCP":{"9443":{"HTTPS":true}},"Web":{"node.private.ts.net:9443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9270"}}}}}`)
-		onExtMismatch := makeDoctorEnv(true, "https://node.private.ts.net:9443", "http://127.0.0.1:9270", false, extMismatchServe, nil)
-		Expect(onExtMismatch.States.RemoteVerified.Status).To(Equal("fail"))
-		Expect(onExtMismatch.States.RemoteVerified.Reason).To(Equal("external_port_mismatch"))
-
-		// Case 5: Tailscale ON + Funnel enabled -> funnel_enabled fail.
-		funnelServe := []byte(`{"TCP":{"9270":{"HTTPS":true}},"AllowFunnel":{"node.private.ts.net:9270":true},"Web":{"node.private.ts.net:9270":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9270"}}}}}`)
-		onFunnel := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", false, funnelServe, nil)
-		Expect(onFunnel.States.RemoteVerified.Status).To(Equal("fail"))
-		Expect(hasAnomaly(onFunnel, "funnel_enabled")).To(BeTrue())
-
-		// Case 6: Tailscale ON + matching Serve (with TCP.<port>.HTTPS=true) + legacy renderer_mappings -> remote_verified=pass, not_tested includes remote_tailnet_reachability, supported=false, legacy_deprecated_keys.
-		matchingServe := []byte(`{"TCP":{"9270":{"HTTPS":true}},"Web":{"node.private.ts.net:9270":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:9270"}}}}}`)
-		onMatch := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9270", true, matchingServe, nil)
-		Expect(onMatch.States.RemoteVerified.Status).To(Equal("pass"))
-		Expect(onMatch.States.NotTested).To(ContainElement("remote_tailnet_reachability"))
-		Expect(onMatch.RendererMappings).To(HaveLen(1))
-		Expect(onMatch.RendererMappings[0].Supported).To(BeFalse())
-		Expect(hasAnomaly(onMatch, "legacy_deprecated_keys")).To(BeTrue())
-
-		// Case 7: Port mismatch (configured 9270 vs runtime 9490) + external port mismatch.
-		portMismatch := makeDoctorEnv(true, "https://node.private.ts.net:9270", "http://127.0.0.1:9490", false, nil, errors.New("not_tested"))
+		// Port mismatch (configured 9270 vs runtime 9490).
+		portMismatch := makeDoctorEnv("http://127.0.0.1:9490", false, nil)
 		Expect(portMismatch.States.Bound.MatchesConfigured).To(BeFalse())
 		Expect(hasAnomaly(portMismatch, "port_mismatch")).To(BeTrue())
-		Expect(hasAnomaly(portMismatch, "external_port_mismatch")).To(BeTrue())
 
-		// Case 8 (TE Polish #2): Ephemeral --port override active while persisted configuredPort is reserved in ledger -> configured fail.
+		// Ephemeral --port override active while persisted configuredPort is reserved in ledger -> configured fail.
 		wPol := newMemWorld()
 		wPol.originRecords = func() ([]origins.Record, error) {
 			return []origins.Record{{VersionID: "00000000-0000-0000-0000-000000000001", Port: 9270}}, nil
 		}
-		wPol.tailscaleServeStatus = func(context.Context) ([]byte, error) { return []byte(`{"Web":{}}`), nil }
 		valPol, err := config.Decode(bytes.NewReader(app.DefaultConfiguration()), "json")
 		Expect(err).NotTo(HaveOccurred())
 		tokPol, err := sec.Secret()
@@ -465,23 +360,15 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		Expect(parsedPol.Data.EndpointChecks.States.Configured.Reason).To(Equal("reserved_origin_port"))
 	})
 
-	It("F4 remote HTTPS doctor skips CLI-host ledger and Tailscale Serve reads and reports remote_target_host_unverified", Label("integration"), func() {
+	It("F4 remote HTTPS doctor skips CLI-host ledger reads and reports ledger binding mismatch from status", Label("integration"), func() {
 		w := newMemWorld()
-		var localLedgerCalls, localServeCalls atomic.Int64
+		var localLedgerCalls atomic.Int64
 		w.originRecords = func() ([]origins.Record, error) {
 			localLedgerCalls.Add(1)
 			return nil, errors.New("cli host ledger must not be read for remote target")
 		}
-		w.tailscaleServeStatus = func(context.Context) ([]byte, error) {
-			localServeCalls.Add(1)
-			return nil, errors.New("cli host serve must not be read for remote target")
-		}
 		val, err := config.Decode(bytes.NewReader(app.DefaultConfiguration()), "json")
 		Expect(err).NotTo(HaveOccurred())
-		netCfg := val["network"].(map[string]any)
-		netCfg["remote_enabled"] = true
-		netCfg["external_base_url"] = "https://remote.tailnet.ts.net:9270"
-		netCfg["allowed_origins"] = []any{"http://127.0.0.1:9270", "https://remote.tailnet.ts.net:9270"}
 		token, err := sec.Secret()
 		Expect(err).NotTo(HaveOccurred())
 
@@ -504,7 +391,6 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		Expect(w.Env().SaveCredential(cred, client.Credential{Endpoint: remoteOrigin, Profile: "rem", LibraryID: "rem-lib", Token: token})).To(Succeed())
 		out := wCLI(w, 0, "doctor", "--profile", "rem", "--client-dir", root, "--credential", cred, "--json")
 		Expect(localLedgerCalls.Load()).To(BeZero())
-		Expect(localServeCalls.Load()).To(BeZero())
 		var parsed struct {
 			Data struct {
 				EndpointChecks doctorEndpoints `json:"endpoint_checks"`
@@ -515,40 +401,12 @@ var _ = Describe("TASK-017-03 single-port lifecycle, field diagnostics, 5-state 
 		Expect(checks.States.Configured.Status).To(Equal("fail"))
 		Expect(checks.States.Configured.Reason).To(Equal("origin_ledger_binding_mismatch"))
 		Expect(checks.States.LocalDelivery.Status).To(Equal("not_tested"))
-		Expect(checks.States.RemoteVerified.Status).To(Equal("not_tested"))
-		Expect(checks.States.RemoteVerified.Reason).To(Equal("remote_target_host_unverified"))
 		Expect(checks.Reachability["connected_endpoint"]).To(Equal("verified"))
 	})
 
-	It("F2 F7 F9 F5 F6 verifies mixed-case explicit allowed_origins startup, RFC 6901 schema pointers, Origin header count/empty-first rejection, composed single-line cockpit logging, localcontrol early rejection, and non-replayed fresh source errors", Label("integration"), func() {
+	It("F7 F9 F5 F6 verifies RFC 6901 schema pointers, Origin header count/empty-first rejection, composed single-line cockpit logging, localcontrol early rejection, and non-replayed fresh source errors", Label("integration"), func() {
 		f := newCommandFixture(GinkgoT())
 		ctx := context.Background()
-
-		// F2: Plan + Commit mixed-case external_base_url + explicit mixed-case allowed_origins -> productHandlerWithLog starts cleanly!
-		view, err := f.configuration.Read(ctx, f.token)
-		Expect(err).NotTo(HaveOccurred())
-		planResp, err := f.configuration.Plan(ctx, f.token, "", config.PlanRequest{
-			Scope:            config.Scope{Kind: "library"},
-			ExpectedRevision: view.ConfigRevision,
-			Changes: map[string]any{
-				"network": map[string]any{
-					"remote_enabled":    true,
-					"external_base_url": "https://MixedCase.Private.TS.Net:9270",
-					"allowed_origins":   []any{"http://127.0.0.1:9270", "https://MixedCase.Private.TS.Net:9270"},
-				},
-			},
-		})
-		Expect(err).NotTo(HaveOccurred())
-		var p struct {
-			ID string `json:"plan_id"`
-		}
-		Expect(json.Unmarshal(planResp.Body, &p)).To(Succeed())
-		_, err = f.configuration.Commit(ctx, f.token, p.ID, "", config.CommitRequest{ExpectedRevision: view.ConfigRevision, Confirmed: true})
-		Expect(err).NotTo(HaveOccurred())
-		updatedCfg, err := f.store.Configuration(ctx)
-		Expect(err).NotTo(HaveOccurred())
-		_, err = productHandlerWithLog(f.auth, "http://127.0.0.1:9270", updatedCfg.Value, nil)
-		Expect(err).NotTo(HaveOccurred())
 
 		// F7: Exact RFC 6901 JSON Pointers + strict integer / scope.kind / library project_id validation over HTTP.
 		f7Cases := []struct {

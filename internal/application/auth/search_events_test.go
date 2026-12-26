@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -22,11 +23,7 @@ var _ = It("SC07 masks replay/live search events exactly like Check and keeps ma
 	store := storagetest.New()
 	id := func() string { v, e := service.NewID(); Expect(e).NotTo(HaveOccurred()); return v }
 	auth := appauth.New(store)
-	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "search events", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Action: "approve", Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id()})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, err := authtest.IssueOwner(ctx, auth, "http://127.0.0.1:9270", "search events")
 	Expect(err).NotTo(HaveOccurred())
 	h, err := store.Health(ctx)
 	Expect(err).NotTo(HaveOccurred())

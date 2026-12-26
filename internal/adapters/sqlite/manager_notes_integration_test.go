@@ -26,7 +26,7 @@ var _ = Describe("sqlite manager notes rev 34 migration, backup/restore, and sea
 		health, err := store.Health(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(health.Library.SchemaRevision).To(Equal(SchemaRevision))
-		Expect(health.Library.SchemaRevision).To(Equal(35))
+		Expect(health.Library.SchemaRevision).To(Equal(36))
 
 		now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 		future := now.Add(24 * time.Hour).Format(time.RFC3339Nano)
@@ -85,7 +85,7 @@ var _ = Describe("sqlite manager notes rev 34 migration, backup/restore, and sea
 		Expect(UpgradeStagedCopyDatabase(ctx, dbPath, prof.LibraryID, prof.ProfileID)).To(Succeed())
 		lib, err := CopyLibrary(ctx, dbPath)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(lib.SchemaRevision).To(Equal(35))
+		Expect(lib.SchemaRevision).To(Equal(36))
 	})
 
 	It("persists and reloads Invocation.Session (instruction_digest, note_ids, note_ids_digest) via jobs.scope linked to provider_attempts (T-012-03-01, T-012-03-03)", func() {

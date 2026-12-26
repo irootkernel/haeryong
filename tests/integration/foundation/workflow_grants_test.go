@@ -22,6 +22,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -96,11 +97,7 @@ func workflowFixture() (context.Context, *storagetest.MemoryStore, *localcontrol
 	store.SetProviderRegistry(domain.NewProviderRegistry(codex.Declaration()))
 	core := appauth.New(store)
 	baseCtx := context.Background()
-	pair, e := core.CreatePairing(baseCtx, "http://127.0.0.1:9270", "owner workflow fixture", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	_, e = core.BootstrapDecide(baseCtx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: workflowTestID(), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	redeemed, e := core.Poll(baseCtx, pair.ID, pair.PollingSecret, pair.Origin)
+	redeemed, e := authtest.IssueOwner(baseCtx, core, "http://127.0.0.1:9270", "owner workflow fixture")
 	Expect(e).NotTo(HaveOccurred())
 	health, e := store.Health(baseCtx)
 	Expect(e).NotTo(HaveOccurred())

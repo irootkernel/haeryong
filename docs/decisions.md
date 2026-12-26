@@ -330,14 +330,14 @@ codebase preserved behind explicit owner opt-in. Inherited directions
    (`features.drafts`), add optional `document_purpose` selection to web
    `ImportControl`, and keep `/settings/ai` strictly zero-probe while AI is off
    (providing opt-in through the normal confirmed configuration plan/commit flow).
-4. **Headless + LaunchAgent + local browser primary release path (Decision 4-A):**
+4. **Headless + LaunchAgent + local browser primary release path (Decision 4-A; local-browser path superseded by TASK-015-02):**
    Declare the macOS ARM64 headless `haeryong` binary managed by a per-user
-   LaunchAgent and accessed via the local browser at `http://127.0.0.1:9270` as
-   the primary release path. Keep `Haeryong Companion.app` bundled in the
-   companion archive with an explicit disclosure that initial first-device UI
-   pairing through the Companion remains unverified (pair first through Browser
-   Connect and protected local approval; typed native approval and remembered
-   attach remain exercised).
+   LaunchAgent as the primary release path. *(Amended in `TASK-015-02`: the
+   Haeryong-served local browser UI at `http://127.0.0.1:9270` and Browser
+   Connect pairing are retired; Gul owns interactive UI access via the Cockpit
+   Unix-domain socket, while CLI callers connect via HMAC loopback
+   `haeryong auth connect [new]`. Frozen `Haeryong Companion.app` retirement
+   remains owned by `TASK-015-03`.)*
 5. **Portable bundled `use-haeryong` v1.2.0 skill without global edits (Decision 5):**
    Upgrade `skills/use-haeryong/SKILL.md` to version `1.2.0`, prioritizing
    default AI-OFF local drafting (`features.drafts`, `authoring`) and direct
@@ -774,5 +774,13 @@ Following completion of [TASK-015-05](tasks/EPIC-015/TASK-015-05.md) against cle
    - **Settings (`sessions`, `sources`, `backup_status`, `ai_switch`):** Gul provides retention settings; Haeryong retains sessions (`haeryong auth sessions`), approved sources (`haeryong sources approve|status|observe`), backup status and creation (`haeryong status`, `GET /api/v1/status`, `haeryong backup create|verify`), and the `ai.enabled` switch (`haeryong config plan|apply`, `/api/v1/configuration/plans`).
    - **Lifecycle (`restore`, `archive`):** Gul provides trash/purge impact plans; Haeryong retains document archive and restore via CLI (`haeryong lifecycle plan --action archive|restore` and `haeryong lifecycle commit` — distinct from `haeryong restore`, which is offline backup restore) and `/api/v1/documents/{id}/lifecycle-plans` / `/api/v1/lifecycle-plans/{id}/commit`.
 3. **Satisfaction of `live_ai_populated_manager_records`:** Gul's offline AI-OFF `E32-T2` preflight recorded `live_ai_populated_manager_records` as `Indeterminate`; Master accepts that live AI wiki-manager execution and populated record semantics are satisfied by Haeryong's completed [EPIC-012](epics/EPIC-012.md#canonical-outcomes) (`d480e563` / `04bc3b0d`) 3-provider live LLM gate (`codex`, `claude`, and `agy` all `completed` + `result_saved` + `purge.confirmed: true`; `codex` cold `3/3` proposals; see [epic-012-wiki-manager-gate.md](testing/epic-012-wiki-manager-gate.md)).
-4. **Unmentioned E32-T2 disclosures kept explicitly unexercised / pending confirmation:** Master's `2026-12-26` disposition did not separately rule on three unexercised/absent items from Gul's `E32-T2` preflight (Reader Context stage, local `NativeReplaceDraft`, and maintenance schedule/policy settings UI), nor on `E32-T2`'s `working_tree_dirty: true` execution state. All remain honestly disclosed as unexercised / pending confirmation in the canonical [R2-04 Gul parity-for-retirement record](testing/gul-parity-record.md) rather than relabelled as verified or pre-waived, while Haeryong's corresponding API/CLI surfaces (`POST /api/v1/contexts`, `PATCH /api/v1/drafts/{id}` with `action: "replace"` / `haeryong drafts replace`, and `haeryong config plan/apply` / `/api/v1/configuration/plans`) remain intact.
+4. **Unmentioned E32-T2 disclosures kept explicitly unexercised / pending confirmation:** Master's `2026-12-26` six-item `E32-T2` disposition list did not separately rule on three unexercised/absent items from Gul's `E32-T2` preflight (Reader Context stage, local `NativeReplaceDraft`, and maintenance schedule/policy settings UI), nor on `E32-T2`'s `working_tree_dirty: true` execution state. All remain honestly disclosed as unexercised / pending confirmation in the canonical [R2-04 Gul parity-for-retirement record](testing/gul-parity-record.md) rather than relabelled as verified or pre-waived. Haeryong's corresponding API/CLI surfaces (`POST /api/v1/contexts`, `PATCH /api/v1/drafts/{id}` with `action: "replace"` / `haeryong drafts replace`, and `haeryong config plan/apply` / `/api/v1/configuration/plans`) remain available, and Master's `2026-12-26` `INIT-08` execution authorization directed proceeding sequentially with `TASK-015-01..04` under the adopted Gul `5624be70` release.
 5. **Scope boundary:** `TASK-015-01` removes zero product surfaces and leaves `ai.enabled: false`, schema revision `35`, the trusted web UI, Browser Connect pairing, `EPIC-017` Tailscale switch, and the frozen Companion untouched. Surface removals proceed only in ordered downstream `TASK-015-02` and `TASK-015-03`.
+
+## Implementation checkpoint 2026-12-26: TASK-015-02 headless retirement and Option A contract pin
+
+`TASK-015-02` (`status: "done"`, [trusted-ui-retirement.md](testing/trusted-ui-retirement.md)) retires trusted web UI serving, Browser Connect pairing, browser-only configuration keys (`network.allowed_origins`, `security.remember_device_default`, `security.pairing_expiry_seconds`), and Haeryong's `EPIC-017` Tailscale management exposure switch (`network.remote_enabled`, `network.external_base_url`, Tailscale Serve `doctor`/`launchd` hooks) at SQLite schema revision `36`, replacing browser pairing with HMAC-signed loopback local-control CLI issuance (`POST /local/v1/owner-sessions` -> `haeryong auth connect [new]`). Under Coordinator Option A, `tests/contracts/{schema,operation-manifest,response-sensitivity}.json` remain byte-identical through `TASK-015-04` to preserve Gul `E32-T3` (`5624be70`) digest pins, with three explicit transitional deltas until post-cutover Gul `E33-T1` refreshes the contract pin:
+
+1. **Eight retired pairing operations** (`5` under `/api/v1/auth/pairings*` and `3` under `/local/v1/pairings*`) remain listed in frozen `tests/contracts/operation-manifest.json` while returning typed `404 NOT_FOUND` (TCP) / `403 FORBIDDEN` (Cockpit UDS) at runtime.
+2. **New `POST /local/v1/owner-sessions`** is absent from frozen `tests/contracts/operation-manifest.json` until post-cutover refresh.
+3. **Retired configuration keys** (`network.remote_enabled`, `network.external_base_url`, `network.allowed_origins`, `security.remember_device_default`, `security.pairing_expiry_seconds`) are omitted from headless configuration responses and rejected by runtime validation (`internal/application/configuration/schema.json`) while remaining listed as `required` in frozen public `tests/contracts/schema.json`.

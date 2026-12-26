@@ -2771,27 +2771,6 @@
               ],
               "additionalProperties": false
             },
-            "remote_enabled": {
-              "type": "boolean"
-            },
-            "external_base_url": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "https-origin"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "allowed_origins": {
-              "type": "array",
-              "items": {
-                "type": "string",
-                "format": "origin"
-              }
-            },
             "renderer_pool": {
               "type": "object",
               "properties": {
@@ -2820,19 +2799,13 @@
             }
           },
           "required": [
-            "listener",
-            "remote_enabled",
-            "external_base_url",
-            "allowed_origins"
+            "listener"
           ],
           "additionalProperties": false
         },
         "security": {
           "type": "object",
           "properties": {
-            "remember_device_default": {
-              "type": "boolean"
-            },
             "session_idle_seconds": {
               "anyOf": [
                 {
@@ -2854,17 +2827,11 @@
                   "type": "null"
                 }
               ]
-            },
-            "pairing_expiry_seconds": {
-              "type": "integer",
-              "minimum": 1
             }
           },
           "required": [
-            "remember_device_default",
             "session_idle_seconds",
-            "session_absolute_seconds",
-            "pairing_expiry_seconds"
+            "session_absolute_seconds"
           ],
           "additionalProperties": false
         },

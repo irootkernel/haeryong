@@ -152,15 +152,19 @@ var _ = It("TestProductionScopedCredentialDraftWriteAndAcceptedWork", Label("uni
 	for _, c := range []struct {
 		method, path string
 		body         any
-	}{{"POST", "/api/v1/imports", map[string]any{"upload_id": envelope.Data.ID, "document_id": nil}}, {"GET", "/api/v1/sessions", nil}, {"POST", "/api/v1/auth/pairings/" + key(t) + "/approve", map[string]string{"code": "00000000", "origin": "http://127.0.0.1:9270"}}} {
+	}{{"POST", "/api/v1/imports", map[string]any{"upload_id": envelope.Data.ID, "document_id": nil}}, {"GET", "/api/v1/sessions", nil}, {"DELETE", "/api/v1/sessions/" + key(t), nil}} {
 		var b []byte
 		if c.body != nil {
 			b = encodedTest(c.body)
 		}
-		got := request(c.method, c.path, b, key(t), map[string]string{"If-Match": "\"pairing-" + key(t) + "-r1\""})
+		got := request(c.method, c.path, b, key(t), nil)
 		Expect(got.Code != 403).To(BeFalse(), func() string { return fmt.Sprintf("scoped %s %s: %d", c.method, c.path, got.Code) })
 
 	}
+	// Retired browser pairing route returns typed JSON 404 NOT_FOUND even for scoped callers.
+	retired := request("POST", "/api/v1/auth/pairings/"+key(t)+"/approve", encodedTest(map[string]string{"code": "00000000", "origin": "http://127.0.0.1:9270"}), key(t), map[string]string{"If-Match": "\"pairing-" + key(t) + "-r1\""})
+	Expect(retired.Code).To(Equal(404))
+	Expect(retired.Body.String()).To(ContainSubstring("browser_pairing_retired"))
 	for _, target := range []string{"/api/v1/configuration", "/api/v1/personal/review"} {
 		e := f.store.Write(ctx, func(tx app.WriteTx) error {
 			return f.auth.Authority(token).AuthorizeWrite(ctx, tx, domain.Request{Key: domain.OperationKey{PrincipalID: principal}, Method: http.MethodPost, Target: target})

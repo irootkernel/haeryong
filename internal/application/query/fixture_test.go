@@ -11,11 +11,11 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	auth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
-	"haeryong.local/haeryong/internal/domain"
 )
 
 var ctx = context.Background()
@@ -38,11 +38,7 @@ func newFixture(t GinkgoTInterface) *fixture {
 	h, e := f.store.Health(ctx)
 	Expect(e != nil).To(BeFalse())
 	f.project = h.Library.UnfiledProjectID
-	p, e := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "personal fixture", "test")
-	Expect(e != nil).To(BeFalse())
-	_, e = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(t), Action: "approve"})
-	Expect(e != nil).To(BeFalse())
-	poll, e := f.auth.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, e := authtest.IssueOwner(ctx, f.auth, "http://127.0.0.1:9270", "personal fixture")
 	Expect(e != nil).To(BeFalse())
 	f.token = poll.Token
 	f.publishVersion(t, map[string]string{

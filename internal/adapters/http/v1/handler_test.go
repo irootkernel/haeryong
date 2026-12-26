@@ -27,6 +27,7 @@ import (
 	httpconfiguration "haeryong.local/haeryong/internal/adapters/http/configuration"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	appconfiguration "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/origins"
@@ -187,15 +188,7 @@ func newFixture(t GinkgoTInterface) *fixture {
 
 	f.open()
 	DeferCleanup(f.close)
-	p, err := f.auth.CreatePairing(context.Background(), f.server.URL, "synthetic query owner", "query-fixture")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	{
-
-		_, err := f.auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: id(t), Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	poll, err := f.auth.Poll(context.Background(), p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(context.Background(), f.auth, f.server.URL, "synthetic query owner")
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
 	f.token = poll.Token
@@ -1032,7 +1025,6 @@ var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOpe
 		"expected_config_revision": 1,
 		"changes": map[string]any{
 			"security": map[string]any{
-				"remember_device_default":  false,
 				"session_idle_seconds":     300,
 				"session_absolute_seconds": nil,
 			},
@@ -1106,7 +1098,6 @@ var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOpe
 		"expected_config_revision": 2,
 		"changes": map[string]any{
 			"security": map[string]any{
-				"remember_device_default":  false,
 				"session_idle_seconds":     300,
 				"session_absolute_seconds": 1,
 			},
@@ -1145,18 +1136,7 @@ var _ = It("TestPolicyCommitDurableBeforePostCommitGuard503And401ReconcileViaOpe
 
 	// Issue a replacement same-owner session at current clock (age 0s < 1s) and
 	// reconcile the original operation receipt via GET /api/v1/operations/{plan_id}.
-	replacementPair, err := f.auth.CreatePairing(context.Background(), f.server.URL, "replacement owner", "query-fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = f.auth.BootstrapDecide(context.Background(), domain.PairingDecision{
-		ID:          replacementPair.ID,
-		Code:        replacementPair.Code,
-		Origin:      replacementPair.Origin,
-		ETag:        replacementPair.ETag,
-		OperationID: id(t),
-		Action:      "approve",
-	})
-	Expect(err).NotTo(HaveOccurred())
-	replacementPoll, err := f.auth.Poll(context.Background(), replacementPair.ID, replacementPair.PollingSecret, replacementPair.Origin)
+	replacementPoll, err := authtest.IssueOwner(context.Background(), f.auth, f.server.URL, "replacement owner")
 	Expect(err).NotTo(HaveOccurred())
 	f.token = replacementPoll.Token
 

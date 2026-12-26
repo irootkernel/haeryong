@@ -713,15 +713,7 @@ def run_campaign(args: argparse.Namespace) -> dict[str, object]:
     def pair_owner(cred_path: Path) -> dict[str, str]:
         if cred_path.exists():
             cred_path.unlink()
-        pair = hr_cli(["auth", "connect", "new"], cred_path=cred_path)["data"]
-        approve_body = json.dumps({
-            "code": pair["code"],
-            "origin": pair["origin"],
-            "etag": pair["etag"],
-            "operation_id": str(uuid.uuid4()),
-        })
-        hr_cli(["auth", "approve", pair["pairing_id"]], stdin_text=approve_body)
-        hr_cli(["auth", "connect"], cred_path=cred_path)
+        hr_cli(["auth", "connect", "new"], cred_path=cred_path)
         cred = json.loads(cred_path.read_text(encoding="utf-8"))
         secrets_set.add(cred["token"])
         return cred
@@ -784,7 +776,7 @@ def run_campaign(args: argparse.Namespace) -> dict[str, object]:
         st_cfg, cfg_body, _ = hr_owner_http(owner_cred, "GET", "/api/v1/configuration")
         assert st_cfg == 200
         cfg_obj = cfg_body["data"]["configuration"]
-        assert cfg_obj["network"]["remote_enabled"] is False, cfg_obj["network"]
+        assert "remote_enabled" not in cfg_obj["network"], cfg_obj["network"]
         assert cfg_obj["ai"]["enabled"] is False, cfg_obj["ai"]
         assert not cfg_obj.get("renderer_mappings"), cfg_obj.get("renderer_mappings")
 

@@ -18,22 +18,20 @@ import (
 	"haeryong.local/haeryong/internal/domain"
 )
 
-func privateIngressChanges() map[string]any {
+func localEndpointChanges() map[string]any {
 	return map[string]any{"network": map[string]any{
-		"remote_enabled": true, "external_base_url": "https://node.private:9270",
-		"allowed_origins":   []any{"http://127.0.0.1:9270", "https://node.private:9270"},
-		"renderer_mappings": []any{map[string]any{"version_id": "00000000-0000-0000-0000-000000000001", "origin": "https://node.private:9291", "upstream": "http://127.0.0.1:9291", "reassignable": false}},
+		"listener": map[string]any{"port": json.Number("9370")},
 	}}
 }
 
-var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Label("integration"), func() {
+var _ = It("TestActualCLILocalEndpointExposurePreviewRequiresConfirmation", Label("integration"), func() {
 	t := GinkgoT()
 	f := newCommandFixture(t)
 	var restarts atomic.Int64
 	f.configuration.Restart = func() { restarts.Add(1) }
 	_, flags := f.w.CallerProfile(f.selection, f.session, f.token, f.base)
-	input := path.Join(f.w.MemDir(), "private-route.json")
-	changes, e := json.Marshal(privateIngressChanges())
+	input := path.Join(f.w.MemDir(), "local-port.json")
+	changes, e := json.Marshal(localEndpointChanges())
 	Expect(e).NotTo(HaveOccurred())
 	Expect(f.w.fs.WriteFile(input, changes, 0o600)).To(Succeed())
 	view, e := f.configuration.Read(context.Background(), f.token)
@@ -50,12 +48,12 @@ var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Lab
 		Exposure struct {
 			Changed bool `json:"changed"`
 			Before  struct {
-				Remote bool `json:"remote_enabled"`
+				Configured string `json:"configured_local_endpoint"`
+				Forwarding string `json:"local_forwarding_endpoint"`
 			} `json:"before"`
 			After struct {
-				Remote   bool                     `json:"remote_enabled"`
-				Origin   string                   `json:"management_origin"`
-				Mappings []config.RendererMapping `json:"renderer_mappings"`
+				Configured string `json:"configured_local_endpoint"`
+				Forwarding string `json:"local_forwarding_endpoint"`
 			} `json:"after"`
 			ProxyChanged bool   `json:"proxy_configuration_changed_by_commit"`
 			Action       string `json:"private_proxy_action"`
@@ -63,12 +61,11 @@ var _ = It("TestActualCLIPrivateIngressExposurePreviewRequiresConfirmation", Lab
 	}
 	Expect(json.Unmarshal(plan.Impact, &impact)).To(Succeed())
 	Expect(impact.Exposure.Changed).To(BeTrue())
-	Expect(impact.Exposure.Before.Remote).To(BeFalse())
-	Expect(impact.Exposure.After.Remote).To(BeTrue())
-	Expect(impact.Exposure.After.Origin).To(Equal("https://node.private:9270"))
-	Expect(impact.Exposure.After.Mappings).To(HaveLen(1))
+	Expect(impact.Exposure.Before.Configured).To(Equal("http://127.0.0.1:9270"))
+	Expect(impact.Exposure.After.Configured).To(Equal("http://127.0.0.1:9370"))
+	Expect(impact.Exposure.After.Forwarding).To(Equal("http://127.0.0.1:9370"))
 	Expect(impact.Exposure.ProxyChanged).To(BeFalse())
-	Expect(impact.Exposure.Action).To(Equal("inspect_apply_and_verify_private_proxy_separately"))
+	Expect(impact.Exposure.Action).To(Equal("reauthenticate_local_cli_on_new_port"))
 	apply := []string{"config", "apply", plan.ID, "--expected-config-revision", strconv.FormatInt(plan.BaseRevision, 10)}
 	wCLI(f.w, 2, append(append([]string(nil), apply...), flags...)...)
 	after, e := f.configuration.Read(context.Background(), f.token)
@@ -119,7 +116,7 @@ func legacyExposurePlan(f commandFixture, changes map[string]any) domain.Configu
 var _ = It("TestConfigurationExposureLegacyFreshPlansRequireNewExposurePreview", Label("integration"), func() {
 	for _, exposure := range []bool{true, false} {
 		f := newCommandFixture(GinkgoT())
-		changes := privateIngressChanges()
+		changes := localEndpointChanges()
 		if !exposure {
 			changes = map[string]any{"security": map[string]any{"session_absolute_seconds": json.Number("3600")}}
 		}
@@ -144,7 +141,7 @@ var _ = It("TestConfigurationExposureLegacyFreshPlansRequireNewExposurePreview",
 
 var _ = It("TestConfigurationExposureLegacyCompletedNaturalAndAliasReceiptsReplayExactly", Label("integration"), func() {
 	f := newCommandFixture(GinkgoT())
-	plan := legacyExposurePlan(f, privateIngressChanges())
+	plan := legacyExposurePlan(f, localEndpointChanges())
 	plan.ExpiresAt = time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
 	input := config.CommitRequest{ExpectedRevision: plan.BaseRevision, Confirmed: true}
 	body, e := json.Marshal(input)

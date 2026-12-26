@@ -73,6 +73,29 @@ func signature(key, domain, nonce string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// forbiddenLoopbackHeaderReason returns a non-empty rejection reason whenever a
+// local-control request carries any Origin, Forwarded, or X-Forwarded-* header
+// key (even with an empty value, and regardless of header-name casing).
+func forbiddenLoopbackHeaderReason(h http.Header) string {
+	hasOrigin := false
+	hasForwarded := false
+	for name := range h {
+		lower := strings.ToLower(name)
+		if lower == "origin" {
+			hasOrigin = true
+		} else if lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") {
+			hasForwarded = true
+		}
+	}
+	if hasOrigin {
+		return "origin_rejected"
+	}
+	if hasForwarded {
+		return "forwarded_header_rejected"
+	}
+	return ""
+}
+
 func requestProof(key, nonce, method, path, instance string) string {
 	return signature(key, "request", nonce, []byte(method+"\n"+path+"\n"+instance))
 }
@@ -226,12 +249,13 @@ func (h *HTTP) Start(ctx context.Context, p service.Profile, id service.Identity
 			product.ServeHTTP(w, r)
 			return
 		}
-		if r.Host != expectedHost || r.Header.Get("Origin") != "" {
-			if r.Header.Get("Origin") != "" {
-				requestmeta.SetReason(r, "origin_rejected")
-			} else {
-				requestmeta.SetReason(r, "host_rejected")
-			}
+		if reason := forbiddenLoopbackHeaderReason(r.Header); reason != "" {
+			requestmeta.SetReason(r, reason)
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		if r.Host != expectedHost {
+			requestmeta.SetReason(r, "host_rejected")
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}

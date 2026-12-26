@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	storage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
 	"haeryong.local/haeryong/internal/domain"
@@ -34,10 +35,7 @@ func (*httpProviderDriver) Reconcile(context.Context, domain.ProviderAttempt, bo
 var _ = It("PA44 actual HTTP provider resume survives requesting-client exit and session revocation with authorized event replay and protected projection", Label("integration"), func() {
 	f := newFixture(GinkgoT())
 	token, owner := f.owner(GinkgoT())
-	peer := f.pairing(GinkgoT(), "observer")
-	_, e := f.core.Decide(context.Background(), token, domain.PairingDecision{ID: peer.ID, Code: peer.Code, Origin: peer.Origin, ETag: peer.ETag, OperationID: newOperation(GinkgoT()), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := f.core.Poll(context.Background(), peer.ID, peer.PollingSecret, peer.Origin)
+	poll, e := authtest.IssueOwner(context.Background(), f.core, f.server.URL, "observer")
 	Expect(e).NotTo(HaveOccurred())
 	jobID, document := newOperation(GinkgoT()), newOperation(GinkgoT())
 	var epoch, project string

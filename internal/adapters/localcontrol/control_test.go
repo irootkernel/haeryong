@@ -1,6 +1,7 @@
 package localcontrol
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,7 +14,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 )
 
 var _ = It("TestReplayAndIdentityMismatchRejected", Label("unit"), func() {
@@ -131,4 +134,93 @@ var _ = It("T-016-03 GET /health/live returns 200 live JSON and rejects non-GET 
 	Expect(err).NotTo(HaveOccurred())
 	postResp.Body.Close()
 	Expect(postResp.StatusCode).To(Equal(http.StatusMethodNotAllowed))
+})
+
+var _ = It("TestLocalControlRejectsPresentEmptyOriginAndAnyForwardedHeader", Label("unit"), func() {
+	store := storagetest.New()
+	health, err := store.Health(context.Background())
+	Expect(err).NotTo(HaveOccurred())
+	ln := newLoopbackPipeListener(0)
+	p := service.Profile{
+		Name:         "header-guard",
+		LibraryID:    health.Library.ID,
+		ProfileID:    health.Library.ProfileID,
+		ControlKey:   strings.Repeat("ab", 32),
+		StorageState: "ready",
+	}
+	id := service.Identity{
+		LibraryID:  p.LibraryID,
+		ProfileID:  p.ProfileID,
+		InstanceID: "instance-header-guard",
+		API:        service.APIVersion,
+		Storage:    service.StorageState{Ready: true, State: "ready"},
+	}
+	srv := &HTTP{
+		Auth:   appauth.New(store),
+		Listen: func(string, string) (net.Listener, error) { return ln, nil },
+	}
+	started, err := srv.Start(context.Background(), p, id, 0, func() {})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { Expect(srv.Close(context.Background())).To(Succeed()) })
+
+	client := ln.HTTPClient()
+	nonce := strings.Repeat("ef", 32)
+	op, err := service.NewID()
+	Expect(err).NotTo(HaveOccurred())
+	body, err := json.Marshal(map[string]string{"device_label": "cli-guard", "origin": started.Endpoint})
+	Expect(err).NotTo(HaveOccurred())
+	ownerProof := ownerSessionRequestProof(p, started, nonce, http.MethodPost, ownerSessionsPath, op, body)
+	idProof := requestProof(p.ControlKey, nonce, http.MethodGet, identityPath, started.InstanceID)
+
+	forbiddenCases := []struct {
+		name  string
+		key   string
+		value string
+	}{
+		{name: "empty Origin", key: "Origin", value: ""},
+		{name: "non-empty Origin", key: "Origin", value: started.Endpoint},
+		{name: "X-Forwarded-Port", key: "X-Forwarded-Port", value: "443"},
+		{name: "empty X-Forwarded-For", key: "X-Forwarded-For", value: ""},
+		{name: "empty Forwarded", key: "Forwarded", value: ""},
+		{name: "non-empty Forwarded", key: "Forwarded", value: "for=127.0.0.1"},
+		{name: "custom X-Forwarded-Prefix", key: "X-Forwarded-Prefix", value: "/proxy"},
+	}
+
+	for _, tc := range forbiddenCases {
+		// Control middleware rejects before handler dispatch on /local/v1/owner-sessions.
+		req, err := http.NewRequest(http.MethodPost, started.Endpoint+ownerSessionsPath, bytes.NewReader(body))
+		Expect(err).NotTo(HaveOccurred())
+		req.Header["Content-Type"] = []string{"application/json"}
+		req.Header["X-Haeryong-Nonce"] = []string{nonce}
+		req.Header["X-Haeryong-Proof"] = []string{ownerProof}
+		req.Header["Idempotency-Key"] = []string{op}
+		req.Header[tc.key] = []string{tc.value}
+		resp, err := client.Do(req)
+		Expect(err).NotTo(HaveOccurred(), tc.name)
+		resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusForbidden), "owner-sessions must reject %s", tc.name)
+
+		// Control middleware also rejects on /local/v1/identity.
+		idReq, err := http.NewRequest(http.MethodGet, started.Endpoint+identityPath, nil)
+		Expect(err).NotTo(HaveOccurred())
+		idReq.Header["X-Haeryong-Nonce"] = []string{nonce}
+		idReq.Header["X-Haeryong-Proof"] = []string{idProof}
+		idReq.Header[tc.key] = []string{tc.value}
+		idResp, err := client.Do(idReq)
+		Expect(err).NotTo(HaveOccurred(), tc.name)
+		idResp.Body.Close()
+		Expect(idResp.StatusCode).To(Equal(http.StatusForbidden), "identity must reject %s", tc.name)
+	}
+
+	// Clean signed loopback request without Origin or Forwarded/X-Forwarded-* succeeds (201).
+	cleanReq, err := http.NewRequest(http.MethodPost, started.Endpoint+ownerSessionsPath, bytes.NewReader(body))
+	Expect(err).NotTo(HaveOccurred())
+	cleanReq.Header.Set("Content-Type", "application/json")
+	cleanReq.Header.Set("X-Haeryong-Nonce", nonce)
+	cleanReq.Header.Set("X-Haeryong-Proof", ownerProof)
+	cleanReq.Header.Set("Idempotency-Key", op)
+	cleanResp, err := client.Do(cleanReq)
+	Expect(err).NotTo(HaveOccurred())
+	cleanResp.Body.Close()
+	Expect(cleanResp.StatusCode).To(Equal(http.StatusCreated))
 })

@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -81,12 +82,7 @@ func newVerificationFixture(t GinkgoTInterface) *vFixture {
 	clock := &atomic.Int64{}
 	clock.Store(time.Now().UnixMilli())
 	auth.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
-	pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
-	Expect(e != nil).To(BeFalse())
-	op, _ := service.NewID()
-	_, e = auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op})
-	Expect(e != nil).To(BeFalse())
-	redeemed, e := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
+	redeemed, e := authtest.IssueOwner(context.Background(), auth, "http://127.0.0.1:9270", "owner")
 	Expect(e != nil || redeemed.Token == "").To(BeFalse(), func() string { return fmt.Sprint(e) })
 	reader := &fakeReader{blobs: map[string]string{}, missing: map[string]bool{}}
 	core := source.New(store, auth, store, reader)
@@ -137,7 +133,7 @@ func (f *vFixture) configure(mappings string) {
 }
 
 func defaultConfiguration() []byte {
-	return []byte(`{"schema_version":"1.0","network":{"listener":{"bind":"127.0.0.1","port":9270},"remote_enabled":false,"external_base_url":null,"allowed_origins":["http://127.0.0.1:9270"]},"security":{"remember_device_default":true,"session_idle_seconds":null,"session_absolute_seconds":null,"pairing_expiry_seconds":300},"maintenance":{"schedule":{"mode":"manual","interval_seconds":null,"cron":null,"timezone":"Asia/Seoul"},"scope":"selected_projects","project_ids":[],"depth":"change_focused","missed_runs":"coalesce_one","max_concurrent_ai_jobs":1,"max_provider_attempts_per_run":20,"max_run_seconds":1800,"auto_apply":{"backlink_index_repair":"auto","related_explanation":"propose","topic_assignment":"propose","freshness_assessment":"propose"},"content_generation":"propose"},"retention":{"trash":"indefinite","backups":"indefinite","completed_job_detail":"indefinite","diagnostic_data":"indefinite","auto_purge_enabled":false},"source":{"default_retention":"reference_only"},"projects":{}}`)
+	return []byte(`{"schema_version":"1.0","network":{"listener":{"bind":"127.0.0.1","port":9270}},"security":{"session_idle_seconds":null,"session_absolute_seconds":null},"maintenance":{"schedule":{"mode":"manual","interval_seconds":null,"cron":null,"timezone":"Asia/Seoul"},"scope":"selected_projects","project_ids":[],"depth":"change_focused","missed_runs":"coalesce_one","max_concurrent_ai_jobs":1,"max_provider_attempts_per_run":20,"max_run_seconds":1800,"auto_apply":{"backlink_index_repair":"auto","related_explanation":"propose","topic_assignment":"propose","freshness_assessment":"propose"},"content_generation":"propose"},"retention":{"trash":"indefinite","backups":"indefinite","completed_job_detail":"indefinite","diagnostic_data":"indefinite","auto_purge_enabled":false},"source":{"default_retention":"reference_only"},"projects":{}}`)
 }
 
 // buildVersion creates a published version with supplied source/evidence

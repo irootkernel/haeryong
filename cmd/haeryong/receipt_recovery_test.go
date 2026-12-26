@@ -19,6 +19,7 @@ import (
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	"haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
@@ -57,12 +58,7 @@ var _ = It("TestActualCLIRecoveryDistinguishesPendingReconcilingAndCommitted", L
 				}
 			}))
 
-			pair, e := auth.CreatePairing(ctx, base, "typed receipt fixture", "fixture")
-			Expect(e).NotTo(HaveOccurred())
-			approval, _ := service.NewID()
-			_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: approval, Action: "approve"})
-			Expect(e).NotTo(HaveOccurred())
-			poll, e := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+			poll, e := authtest.IssueOwner(ctx, auth, base, "typed receipt fixture")
 			Expect(e).NotTo(HaveOccurred())
 			session, e := auth.Authenticate(ctx, poll.Token)
 			Expect(e).NotTo(HaveOccurred())

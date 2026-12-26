@@ -26,9 +26,6 @@ var _ = It("TestActualCLIPrivateIngressDoctorUsesCapturedOriginAndHonestSnapshot
 	value, e := config.Decode(bytes.NewReader(app.DefaultConfiguration()), "json")
 	Expect(e).NotTo(HaveOccurred())
 	network := value["network"].(map[string]any)
-	network["remote_enabled"] = true
-	network["external_base_url"] = "https://unprobed.invalid:9271"
-	network["allowed_origins"] = []any{"http://127.0.0.1:9270", "https://unprobed.invalid:9271"}
 	network["renderer_mappings"] = []any{map[string]any{"version_id": "00000000-0000-0000-0000-000000000001", "origin": "https://unprobed.invalid:9291", "upstream": trapURL, "reassignable": false}}
 	Expect(config.Validate(value)).To(Succeed())
 	token, e := sec.Secret()
@@ -89,7 +86,6 @@ var _ = It("TestActualCLIPrivateIngressDoctorUsesCapturedOriginAndHonestSnapshot
 	Expect(checks.States.Configured.Status).To(Equal("pass"))
 	Expect(checks.States.Bound.Status).To(Equal("pass"))
 	Expect(checks.States.LocalDelivery.Status).To(Equal("pass"))
-	Expect(checks.States.RemoteVerified.Status).To(Equal("not_tested"))
 	Expect(checks.Reachability).To(Equal(map[string]string{"connected_endpoint": "verified", "other_endpoints": "not_tested"}))
 	Expect(trapRequests.Load()).To(BeZero())
 	mu.Lock()

@@ -5,12 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/url"
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"haeryong.local/haeryong/internal/adapters/client"
 	config "haeryong.local/haeryong/internal/application/configuration"
@@ -51,20 +49,11 @@ type doctorLocalDeliveryState struct {
 	Detail           string `json:"detail,omitempty"`
 }
 
-type doctorRemoteState struct {
-	Status       string `json:"status"`
-	OK           *bool  `json:"ok"`
-	ServeChecked bool   `json:"serve_checked"`
-	Reason       string `json:"reason,omitempty"`
-	Detail       string `json:"detail,omitempty"`
-}
-
 type doctorStates struct {
-	Configured     doctorState              `json:"configured"`
-	Bound          doctorBoundState         `json:"bound"`
-	LocalDelivery  doctorLocalDeliveryState `json:"local_delivery"`
-	RemoteVerified doctorRemoteState        `json:"remote_verified"`
-	NotTested      []string                 `json:"not_tested"`
+	Configured    doctorState              `json:"configured"`
+	Bound         doctorBoundState         `json:"bound"`
+	LocalDelivery doctorLocalDeliveryState `json:"local_delivery"`
+	NotTested     []string                 `json:"not_tested"`
 }
 
 type doctorAnomaly struct {
@@ -75,26 +64,19 @@ type doctorAnomaly struct {
 	Guidance string `json:"guidance"`
 }
 
-type doctorTailscaleGuidance struct {
-	PersistentCommand string `json:"persistent_command"`
-	ForegroundWarning string `json:"foreground_warning"`
-}
-
 type doctorEndpoints struct {
-	DeliveryMode            string                  `json:"delivery_mode"`
-	ConnectedEndpoint       string                  `json:"connected_endpoint"`
-	ConfiguredLocalEndpoint string                  `json:"configured_local_endpoint"`
-	RuntimeLocalEndpoint    string                  `json:"runtime_local_endpoint"`
-	EphemeralOverride       bool                    `json:"ephemeral_override"`
-	RemoteEnabled           bool                    `json:"remote_enabled"`
-	ExternalBaseURL         any                     `json:"external_base_url"`
-	States                  doctorStates            `json:"states"`
-	Anomalies               []doctorAnomaly         `json:"anomalies"`
-	LegacyDeprecatedKeys    []string                `json:"legacy_deprecated_keys"`
-	TailscaleGuidance       doctorTailscaleGuidance `json:"tailscale_guidance"`
-	RendererMappings        []doctorMapping         `json:"renderer_mappings"`
-	Reachability            map[string]string       `json:"reachability"`
-	LocalRecovery           map[string]string       `json:"local_recovery"`
+	DeliveryMode            string            `json:"delivery_mode"`
+	ConnectedEndpoint       string            `json:"connected_endpoint"`
+	ConfiguredLocalEndpoint string            `json:"configured_local_endpoint"`
+	RuntimeLocalEndpoint    string            `json:"runtime_local_endpoint"`
+	EphemeralOverride       bool              `json:"ephemeral_override"`
+	States                  doctorStates      `json:"states"`
+	Anomalies               []doctorAnomaly   `json:"anomalies"`
+	LegacyDeprecatedKeys    []string          `json:"legacy_deprecated_keys"`
+	MigrationNotices        []map[string]any  `json:"migration_notices,omitempty"`
+	RendererMappings        []doctorMapping   `json:"renderer_mappings"`
+	Reachability            map[string]string `json:"reachability"`
+	LocalRecovery           map[string]string `json:"local_recovery"`
 }
 
 type doctorProbeInput struct {
@@ -102,24 +84,9 @@ type doctorProbeInput struct {
 	HealthLiveOK      bool
 	AuthenticatedAPI  bool
 	Features          map[string]bool
-	ServeStatusJSON   []byte
-	ServeStatusErr    error
-	ServeChecked      bool
 	OriginRecords     []origins.Record
 	OriginRecordsErr  error
 	OriginRecordsRead bool
-}
-
-type tailscaleServeDocument struct {
-	TCP map[string]struct {
-		HTTPS bool `json:"HTTPS"`
-	} `json:"TCP"`
-	Web map[string]struct {
-		Handlers map[string]struct {
-			Proxy string `json:"Proxy"`
-		} `json:"Handlers"`
-	} `json:"Web"`
-	AllowFunnel map[string]bool `json:"AllowFunnel"`
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -131,72 +98,6 @@ func isLoopbackOriginURL(raw string) bool {
 	}
 	host := u.Hostname()
 	return host == "127.0.0.1" || host == "::1" || strings.EqualFold(host, "localhost")
-}
-
-func normalizeServeHostPort(key string) (string, int, bool) {
-	if _, _, auth, ok := config.CanonicalOrigin("https://" + key); ok {
-		_, portStr, err := net.SplitHostPort(auth)
-		if err == nil {
-			if p, err := strconv.Atoi(portStr); err == nil {
-				return auth, p, true
-			}
-		}
-	}
-	return "", 0, false
-}
-
-func normalizeLoopbackProxy(proxy string) (string, int, bool) {
-	trimmed := strings.TrimSpace(proxy)
-	if strings.ContainsAny(trimmed, "?#") {
-		return "", 0, false
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme != "http" || u.Host == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return "", 0, false
-	}
-	host := strings.ToLower(u.Hostname())
-	// localcontrol listens on IPv4-only tcp4 127.0.0.1; reject IPv6 ::1 upstreams.
-	if host != "127.0.0.1" && host != "localhost" {
-		return "", 0, false
-	}
-	p, err := strconv.Atoi(u.Port())
-	if err != nil || p < 1 || p > 65535 {
-		return "", 0, false
-	}
-	return fmt.Sprintf("http://127.0.0.1:%d", p), p, true
-}
-
-// proxyTargetsLoopbackPort identifies whether a Tailscale Serve proxy string targets
-// a loopback port for OFF-state stale-Serve detection, including malformed/extra-query/
-// fragment/subpath/IPv6 loopback targets that ON-state strict verification would reject.
-func proxyTargetsLoopbackPort(proxy string) (int, bool) {
-	u, err := url.Parse(strings.TrimSpace(proxy))
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return 0, false
-	}
-	host := strings.ToLower(u.Hostname())
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		return 0, false
-	}
-	p, err := strconv.Atoi(u.Port())
-	if err != nil || p < 1 || p > 65535 {
-		return 0, false
-	}
-	return p, true
-}
-
-func readTailscaleServeStatus(ctx context.Context) ([]byte, error) {
-	if env := envFrom(ctx); env != nil && env.TailscaleServeStatus != nil {
-		return env.TailscaleServeStatus(ctx)
-	}
-	// Strictly read-only status inspection; never mutates Tailscale Serve.
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	res := runCommandCtx(probeCtx, "", nil, nil, "tailscale", "serve", "status", "--json")
-	if res.Err != nil {
-		return nil, res.Err
-	}
-	return res.Stdout, nil
 }
 
 func endpointChecks(connected string, status map[string]json.RawMessage, view config.View) (doctorEndpoints, error) {
@@ -215,6 +116,7 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 		Endpoint          string                     `json:"endpoint"`
 		EphemeralOverride bool                       `json:"ephemeral_override"`
 		OriginLedger      *config.OriginLedgerStatus `json:"origin_ledger"`
+		MigrationNotices  []map[string]any           `json:"migration_notices"`
 	}
 	if e := json.Unmarshal(status["listener"], &listener); e != nil {
 		return doctorEndpoints{}, fmt.Errorf("invalid status listener: %w", e)
@@ -228,8 +130,6 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 	configuredPortStr := fmt.Sprint(configured["port"])
 	configuredPort, _ := strconv.Atoi(configuredPortStr)
 	local := "http://" + configured["bind"].(string) + ":" + configuredPortStr
-	parent, _ := network["external_base_url"].(string)
-	remoteEnabled := network["remote_enabled"] == true
 
 	effectivePort := configuredPort
 	if runtimePort, ok := config.EffectiveOriginPort(listener.Endpoint); ok {
@@ -243,7 +143,7 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 	legacyKeys := []string{}
 	notTestedSet := map[string]bool{}
 
-	// 1. Configured state: valid config + daemon origin_ledger_binding + unreserved ports/origins.
+	// 1. Configured state: valid headless config + daemon origin_ledger_binding + unreserved ports/origins.
 	cfgState := doctorState{Status: "pass", OK: boolPtr(true)}
 	if err := config.Validate(value); err != nil {
 		cfgState = doctorState{Status: "fail", OK: boolPtr(false), Reason: "invalid_configuration", Detail: err.Error()}
@@ -278,10 +178,9 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 				Severity: "error",
 				Field:    "/network/listener/port",
 				Reason:   "origin-state/ledger.json missing, corrupt, or mismatched",
-				Guidance: "Recover origin-state/ledger.json or select an unreserved alternate non-privileged port before changing listener/remote endpoints.",
+				Guidance: "Recover origin-state/ledger.json or select an unreserved alternate non-privileged port before changing listener endpoints.",
 			})
 		} else {
-			// Check both the active runtime port AND persisted configured port against the ledger.
 			portsToCheck := []int{effectivePort}
 			if configuredPort != 0 && configuredPort != effectivePort {
 				portsToCheck = append(portsToCheck, configuredPort)
@@ -321,20 +220,32 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 			Guidance: "New single-port deliveries ignore renderer_mappings and renderer_pool. Existing profiles stay loadable without data loss.",
 		})
 	}
+	for _, notice := range listener.MigrationNotices {
+		if removed, ok := notice["removed_keys"].([]any); ok && len(removed) > 0 {
+			names := make([]string, 0, len(removed))
+			for _, item := range removed {
+				if s, ok := item.(string); ok {
+					names = append(names, s)
+				}
+			}
+			anomalies = append(anomalies, doctorAnomaly{
+				Code:     "retired_keys_migrated",
+				Severity: "info",
+				Field:    "/network",
+				Reason:   "EPIC-015 retired browser-only/Tailscale keys removed during migration (" + strings.Join(names, ", ") + ")",
+				Guidance: "Gul is the sole interactive UI and external gateway. Use `haeryong auth connect` for local CLI authentication.",
+			})
+		}
+	}
 
-	// Legacy renderer_mappings report: NEVER report supported: true from static config syntax alone.
 	mappings := []doctorMapping{}
 	for _, mapping := range rawMappings {
-		reason := "legacy_deprecated_single_port_active"
-		if !remoteEnabled {
-			reason = "renderer_remote_ingress"
-		}
 		mappings = append(mappings, doctorMapping{
 			RendererMapping: mapping,
 			Configured:      true,
 			Supported:       false,
 			Deprecated:      true,
-			Reason:          reason,
+			Reason:          "legacy_deprecated_single_port_active",
 		})
 	}
 
@@ -363,19 +274,6 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 			Reason:   "configured_vs_runtime_port_mismatch",
 			Guidance: fmt.Sprintf("Runtime is bound to %s while persisted network.listener.port is %d (precedence: foreground --port > LaunchAgent --port > network.listener.port). Reconcile persisted config or reinstall LaunchAgent without --port.", listener.Endpoint, configuredPort),
 		})
-	}
-
-	// Detect external_base_url port mismatch against effective single port.
-	if remoteEnabled && parent != "" {
-		if extPort, ok := config.EffectiveOriginPort(parent); ok && extPort != effectivePort {
-			anomalies = append(anomalies, doctorAnomaly{
-				Code:     "external_port_mismatch",
-				Severity: "warning",
-				Field:    "/network/external_base_url",
-				Reason:   fmt.Sprintf("external_base_url port (%d) does not match effective listener port (%d)", extPort, effectivePort),
-				Guidance: fmt.Sprintf("Align network.external_base_url to port %d and run `tailscale serve --bg --https=%d http://127.0.0.1:%d`.", effectivePort, effectivePort, effectivePort),
-			})
-		}
 	}
 
 	// 3. Local delivery state: /health/live + authenticated API + single-port renderer readiness.
@@ -429,21 +327,11 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 		}
 	}
 
-	// 4. Remote verified state: inspect read-only tailscale serve status --json.
-	remoteState := evaluateTailscaleServeState(remoteEnabled, parent, configuredPort, effectivePort, connected, probe, &anomalies, notTestedSet)
-
-	// 5. Explicit sorted not_tested list.
 	notTested := make([]string, 0, len(notTestedSet))
 	for k := range notTestedSet {
 		notTested = append(notTested, k)
 	}
 	sort.Strings(notTested)
-
-	persistentCmd := fmt.Sprintf("tailscale serve --bg --https=%d http://127.0.0.1:%d", effectivePort, effectivePort)
-	guidance := doctorTailscaleGuidance{
-		PersistentCommand: persistentCmd,
-		ForegroundWarning: fmt.Sprintf("Use `%s` for persistent background Tailscale Serve routing; foreground `tailscale serve` stops when the terminal closes. Preserve unrelated Serve routes and never enable Funnel.", persistentCmd),
-	}
 
 	return doctorEndpoints{
 		DeliveryMode:            "single_port_opaque_sandbox",
@@ -451,18 +339,15 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 		ConfiguredLocalEndpoint: local,
 		RuntimeLocalEndpoint:    listener.Endpoint,
 		EphemeralOverride:       listener.EphemeralOverride,
-		RemoteEnabled:           remoteEnabled,
-		ExternalBaseURL:         network["external_base_url"],
 		States: doctorStates{
-			Configured:     cfgState,
-			Bound:          boundState,
-			LocalDelivery:  localDelivery,
-			RemoteVerified: remoteState,
-			NotTested:      notTested,
+			Configured:    cfgState,
+			Bound:         boundState,
+			LocalDelivery: localDelivery,
+			NotTested:     notTested,
 		},
 		Anomalies:            anomalies,
 		LegacyDeprecatedKeys: legacyKeys,
-		TailscaleGuidance:    guidance,
+		MigrationNotices:     listener.MigrationNotices,
 		RendererMappings:     mappings,
 		Reachability:         map[string]string{"connected_endpoint": "verified", "other_endpoints": "not_tested"},
 		LocalRecovery: map[string]string{
@@ -473,234 +358,9 @@ func endpointChecksWithProbes(connected string, status map[string]json.RawMessag
 	}, nil
 }
 
-func evaluateTailscaleServeState(
-	remoteEnabled bool,
-	externalBaseURL string,
-	configuredPort int,
-	effectivePort int,
-	connected string,
-	probe doctorProbeInput,
-	anomalies *[]doctorAnomaly,
-	notTestedSet map[string]bool,
-) doctorRemoteState {
-	persistentCmd := fmt.Sprintf("tailscale serve --bg --https=%d http://127.0.0.1:%d", effectivePort, effectivePort)
-	expectedUpstream := fmt.Sprintf("http://127.0.0.1:%d", effectivePort)
-
-	if !probe.ServeChecked || probe.ServeStatusErr != nil {
-		notTestedSet["remote_verified"] = true
-		reason := "not_tested"
-		detail := ""
-		if !isLoopbackOriginURL(connected) && !probe.ServeChecked {
-			reason = "remote_target_host_unverified"
-			detail = "remote target host identity cannot be verified locally; run haeryong doctor on the daemon host to inspect Tailscale Serve and origin-state/ledger.json"
-		} else if probe.ServeChecked && probe.ServeStatusErr != nil {
-			reason = "tailscale_serve_status_unavailable"
-		} else if !remoteEnabled {
-			reason = "remote_disabled"
-		}
-		return doctorRemoteState{
-			Status:       "not_tested",
-			OK:           nil,
-			ServeChecked: false,
-			Reason:       reason,
-			Detail:       detail,
-		}
-	}
-
-	var doc tailscaleServeDocument
-	if len(bytes.TrimSpace(probe.ServeStatusJSON)) > 0 {
-		if err := json.Unmarshal(probe.ServeStatusJSON, &doc); err != nil {
-			notTestedSet["remote_verified"] = true
-			return doctorRemoteState{
-				Status:       "not_tested",
-				OK:           nil,
-				ServeChecked: true,
-				Reason:       "tailscale_serve_status_unparseable",
-			}
-		}
-	}
-
-	var expectedExtAuth string
-	if externalBaseURL != "" {
-		if _, _, auth, ok := config.CanonicalOrigin(externalBaseURL); ok {
-			expectedExtAuth = auth
-		}
-	}
-
-	if !remoteEnabled {
-		// Check for stale Serve route still targeting this Haeryong port or remembered external origin.
-		for webKey, webCfg := range doc.Web {
-			normKey, servePort, _ := normalizeServeHostPort(webKey)
-			matchedExternal := expectedExtAuth != "" && normKey == expectedExtAuth
-			matchedProxy := false
-			for _, h := range webCfg.Handlers {
-				if proxyPort, ok := proxyTargetsLoopbackPort(h.Proxy); ok && (proxyPort == effectivePort || proxyPort == configuredPort) {
-					matchedProxy = true
-					break
-				}
-			}
-			if matchedExternal || matchedProxy {
-				offPort := effectivePort
-				if servePort != 0 {
-					offPort = servePort
-				}
-				*anomalies = append(*anomalies, doctorAnomaly{
-					Code:     "off_stale_serve",
-					Severity: "warning",
-					Field:    "/network/remote_enabled",
-					Reason:   "tailscale_off_stale_serve",
-					Guidance: fmt.Sprintf("Tailscale remote access is OFF, but a stale Serve route remains active on port %d. Remove only that route (`tailscale serve --https=%d off`) while preserving unrelated Serve routes, or re-enable network.remote_enabled.", offPort, offPort),
-				})
-				return doctorRemoteState{
-					Status:       "fail",
-					OK:           boolPtr(false),
-					ServeChecked: true,
-					Reason:       "tailscale_off_stale_serve",
-					Detail:       fmt.Sprintf("remote_enabled is false, but Tailscale Serve still routes port %d to Haeryong", offPort),
-				}
-			}
-		}
-		notTestedSet["remote_verified"] = true
-		return doctorRemoteState{
-			Status:       "not_tested",
-			OK:           nil,
-			ServeChecked: true,
-			Reason:       "remote_disabled",
-		}
-	}
-
-	// remote_enabled == true: verify single-port alignment, active TCP.<port>.HTTPS
-	// listener, exact Web authority + root '/' IPv4 loopback upstream, and no Funnel.
-	if expectedExtAuth == "" {
-		*anomalies = append(*anomalies, doctorAnomaly{
-			Code:     "missing_external_base_url",
-			Severity: "error",
-			Field:    "/network/external_base_url",
-			Reason:   "remote_enabled_without_valid_external_base_url",
-			Guidance: "Configure a valid HTTPS network.external_base_url matching network.listener.port.",
-		})
-		return doctorRemoteState{
-			Status:       "fail",
-			OK:           boolPtr(false),
-			ServeChecked: true,
-			Reason:       "missing_external_base_url",
-		}
-	}
-	extPort, extPortOK := config.EffectiveOriginPort(externalBaseURL)
-	if !extPortOK || extPort != effectivePort {
-		return doctorRemoteState{
-			Status:       "fail",
-			OK:           boolPtr(false),
-			ServeChecked: true,
-			Reason:       "external_port_mismatch",
-			Detail:       fmt.Sprintf("external_base_url port (%d) does not match effective listener port (%d)", extPort, effectivePort),
-		}
-	}
-	if tcpCfg, ok := doc.TCP[strconv.Itoa(extPort)]; !ok || !tcpCfg.HTTPS {
-		*anomalies = append(*anomalies, doctorAnomaly{
-			Code:     "on_missing_serve",
-			Severity: "error",
-			Field:    "/network/external_base_url",
-			Reason:   "serve_https_listener_disabled",
-			Guidance: fmt.Sprintf("Tailscale Serve TCP HTTPS listener for port %d is not active. Run `%s` (persistent `--bg` survives terminal exit; foreground `tailscale serve` does not).", extPort, persistentCmd),
-		})
-		return doctorRemoteState{
-			Status:       "fail",
-			OK:           boolPtr(false),
-			ServeChecked: true,
-			Reason:       "serve_https_listener_disabled",
-			Detail:       fmt.Sprintf("Tailscale Serve TCP[%d].HTTPS is not enabled", extPort),
-		}
-	}
-
-	found := false
-	var observedProxy string
-	funnelOn := false
-	for webKey, webCfg := range doc.Web {
-		normKey, _, ok := normalizeServeHostPort(webKey)
-		if !ok || normKey != expectedExtAuth {
-			continue
-		}
-		found = true
-		if doc.AllowFunnel[webKey] || doc.AllowFunnel[normKey] {
-			funnelOn = true
-		}
-		if root, ok := webCfg.Handlers["/"]; ok {
-			observedProxy = strings.TrimSpace(root.Proxy)
-		}
-		break
-	}
-
-	if !found {
-		*anomalies = append(*anomalies, doctorAnomaly{
-			Code:     "on_missing_serve",
-			Severity: "error",
-			Field:    "/network/external_base_url",
-			Reason:   "missing_serve_route",
-			Guidance: fmt.Sprintf("Tailscale remote access is ON, but no matching Tailscale Serve route exists. Run `%s` (persistent `--bg` survives terminal exit; foreground `tailscale serve` does not).", persistentCmd),
-		})
-		return doctorRemoteState{
-			Status:       "fail",
-			OK:           boolPtr(false),
-			ServeChecked: true,
-			Reason:       "missing_serve_route",
-			Detail:       fmt.Sprintf("no active Tailscale Serve route matches configured external origin for port %d", effectivePort),
-		}
-	}
-
-	if funnelOn {
-		*anomalies = append(*anomalies, doctorAnomaly{
-			Code:     "funnel_enabled",
-			Severity: "error",
-			Field:    "/network/external_base_url",
-			Reason:   "funnel_enabled_prohibited",
-			Guidance: "Disable Tailscale Funnel immediately; Haeryong allows private tailnet Serve only, never public Funnel exposure.",
-		})
-		return doctorRemoteState{
-			Status:       "fail",
-			OK:           boolPtr(false),
-			ServeChecked: true,
-			Reason:       "funnel_enabled_prohibited",
-		}
-	}
-
-	normProxy, _, proxyOK := normalizeLoopbackProxy(observedProxy)
-	if !proxyOK || normProxy != expectedUpstream {
-		safeObserved := "an invalid or non-IPv4-loopback upstream target"
-		if proxyOK {
-			safeObserved = normProxy
-		}
-		*anomalies = append(*anomalies, doctorAnomaly{
-			Code:     "wrong_upstream_target",
-			Severity: "error",
-			Field:    "/network/listener/port",
-			Reason:   "wrong_upstream_target",
-			Guidance: fmt.Sprintf("Tailscale Serve points to %s instead of %s. Re-point persistently with `%s` (avoid foreground `tailscale serve`).", safeObserved, expectedUpstream, persistentCmd),
-		})
-		return doctorRemoteState{
-			Status:       "fail",
-			OK:           boolPtr(false),
-			ServeChecked: true,
-			Reason:       "wrong_upstream_target",
-			Detail:       fmt.Sprintf("Tailscale Serve upstream (%s) does not match expected %s", safeObserved, expectedUpstream),
-		}
-	}
-
-	if isLoopbackOriginURL(connected) {
-		notTestedSet["remote_tailnet_reachability"] = true
-	}
-	return doctorRemoteState{
-		Status:       "pass",
-		OK:           boolPtr(true),
-		ServeChecked: true,
-		Reason:       "serve_mapping_verified",
-	}
-}
-
 // selectedClient has already verified the captured endpoint/library credential.
-// Doctor verifies only the captured endpoint plus read-only local Tailscale
-// Serve status; it never probes arbitrary configured secondary URLs or mutates
-// Tailscale Serve.
+// Doctor verifies only the captured local loopback endpoint and host-local
+// origin-state/ledger.json; external Tailscale gateway checks belong to Gul.
 func doctorCommand(ctx context.Context, api *client.Client, emit func(any) error) error {
 	var status map[string]json.RawMessage
 	if _, e := api.JSON(ctx, "GET", "/api/v1/status", "", nil, &status); e != nil {
@@ -715,10 +375,6 @@ func doctorCommand(ctx context.Context, api *client.Client, emit func(any) error
 		AuthenticatedAPI: true,
 		Features:         api.Features(),
 	}
-	// Host-local probes (loopback /health/live, CLI host's origin-state/ledger.json,
-	// and CLI host's `tailscale serve status --json`) apply ONLY when connected to a
-	// local loopback daemon. Remote targets never attribute the CLI machine's local
-	// ledger or Serve state to the remote host.
 	if isLoopbackOriginURL(api.Endpoint()) {
 		liveOK, liveErr := api.HealthLive(ctx)
 		probe.HealthLiveChecked = true
@@ -728,11 +384,6 @@ func doctorCommand(ctx context.Context, api *client.Client, emit func(any) error
 		probe.OriginRecordsRead = true
 		probe.OriginRecords = records
 		probe.OriginRecordsErr = recErr
-
-		serveOut, serveErr := readTailscaleServeStatus(ctx)
-		probe.ServeChecked = true
-		probe.ServeStatusJSON = serveOut
-		probe.ServeStatusErr = serveErr
 	}
 
 	checks, e := endpointChecksWithProbes(api.Endpoint(), status, view, probe)
@@ -743,7 +394,6 @@ func doctorCommand(ctx context.Context, api *client.Client, emit func(any) error
 	if e != nil {
 		return e
 	}
-	// Retain the original status values verbatim, including large JSON integers.
 	status["endpoint_checks"] = encoded
 	return emit(status)
 }

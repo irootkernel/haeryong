@@ -691,29 +691,13 @@ class TestContracts:
             bad = deepcopy(default)
             bad['maintenance']['schedule'].update(mode=mode, interval_seconds=interval, cron=cron)
             self.error('INVALID_REQUEST', c.configuration, bad)
-        for bad_origin in ['https://*.example', 'https://user:pass@example', 'https://example/path', 'http://example', 'https://example#x']:
-            bad = deepcopy(default)
-            bad['network'].update(remote_enabled=True, external_base_url=bad_origin, allowed_origins=['http://127.0.0.1:9270', bad_origin])
-            self.error('INVALID_REQUEST', c.configuration, bad)
-        remote_valid = deepcopy(default)
-        remote_valid['network'].update(
-            remote_enabled=True,
-            external_base_url='https://node.tailnet.ts.net',
-            allowed_origins=['http://127.0.0.1:9270', 'https://node.tailnet.ts.net'],
-            renderer_mappings=[
-                {'version_id': V, 'origin': 'https://node.tailnet.ts.net:444', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False},
-                {'version_id': R, 'origin': 'https://node.tailnet.ts.net:9292', 'upstream': 'http://127.0.0.1:9292', 'reassignable': False},
-            ],
-        )
-        c.configuration(remote_valid, allow_legacy_port_mismatch=True)
         for bad_mappings, field in [
-            ([{'version_id': V, 'origin': 'https://Node.Tailnet.ts.net:443', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False}], '/network/renderer_mappings/0/origin'),
             ([{'version_id': V, 'origin': 'https://node.tailnet.ts.net:9291', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False}, {'version_id': V, 'origin': 'https://node.tailnet.ts.net:9292', 'upstream': 'http://127.0.0.1:9292', 'reassignable': False}], '/network/renderer_mappings/1/version_id'),
             ([{'version_id': V, 'origin': 'https://node.tailnet.ts.net:9291', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False}, {'version_id': R, 'origin': 'https://node.tailnet.ts.net:9292', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False}], '/network/renderer_mappings/1/upstream'),
         ]:
-            bad = deepcopy(remote_valid)
+            bad = deepcopy(default)
             bad['network']['renderer_mappings'] = bad_mappings
-            self.error('INVALID_REQUEST', c.configuration, bad, field=field, allow_legacy_port_mismatch=True)
+            self.error('INVALID_REQUEST', c.configuration, bad, field=field)
         self.model.policy = deepcopy(default)
         first = self.model.commit_config(P, 1, default, True)
         assert first == {'config_revision': 2, 'permissions_revision': 1}
@@ -756,13 +740,17 @@ class TestContracts:
         del incomplete['maintenance']['auto_apply']['topic_assignment']
         self.error('INVALID_REQUEST', c.configuration, incomplete, field='/maintenance/auto_apply/topic_assignment')
         self.error('OPERATION_CONFLICT', self.model.commit_config, OTHER, 4, {}, True, alias=P)
-        unknown = deepcopy(default)
-        unknown['network']['allowed_origins'] += ['https://unknown.example']
-        self.error('INVALID_REQUEST', c.configuration, unknown, field='/network/allowed_origins')
+        for section, key_name, val in [
+            ('network', 'remote_enabled', True),
+            ('network', 'external_base_url', 'https://unknown.example:9270'),
+            ('network', 'allowed_origins', ['http://127.0.0.1:9270']),
+            ('security', 'remember_device_default', False),
+            ('security', 'pairing_expiry_seconds', 300),
+        ]:
+            retired = deepcopy(default)
+            retired[section][key_name] = val
+            self.error('INVALID_REQUEST', c.configuration, retired, field=f'/{section}/{key_name}')
         self.error('UNSUPPORTED_SCHEMA', c.configuration, {**default, 'schema_version': '2.0'}, field='/schema_version')
-        wrong = deepcopy(default)
-        wrong['security']['pairing_expiry_seconds'] = True
-        self.error('INVALID_REQUEST', c.configuration, wrong, field='/security/pairing_expiry_seconds')
         self._receipt_family_regression(default)
 
     def test_SUP_CITATION_attempt_later_unavailable_partial_explanation(self):
@@ -988,172 +976,51 @@ class TestContracts:
         default = json.loads(Path(__file__).with_name('config-default.json').read_text())
         assert default['ai'] == {'enabled': False}
 
-        # Clean single-port local & Tailscale configs without renderer_pool or renderer_mappings.
+        # Clean local-only headless config with custom loopback port.
         single_local = deepcopy(default)
         del single_local['network']['renderer_pool']
         single_local['network']['listener']['port'] = 9443
-        single_local['network']['allowed_origins'] = c.reconcile_allowed_origins(single_local['network'])
-        assert single_local['network']['allowed_origins'] == ['http://127.0.0.1:9443']
         c.configuration(single_local)
-
-        single_tailscale = deepcopy(single_local)
-        single_tailscale['network']['remote_enabled'] = True
-        single_tailscale['network']['external_base_url'] = 'https://mac.tailnet.ts.net:9443'
-        single_tailscale['network']['allowed_origins'] = c.reconcile_allowed_origins(single_tailscale['network'])
-        assert single_tailscale['network']['allowed_origins'] == [
-            'http://127.0.0.1:9443', 'https://mac.tailnet.ts.net:9443',
-        ]
-        c.configuration(single_tailscale)
-
-        # Tailscale OFF keeps remembered external_base_url while reconciling allowed_origins back to local only.
-        tailscale_off = deepcopy(single_tailscale)
-        tailscale_off['network']['remote_enabled'] = False
-        tailscale_off['network']['allowed_origins'] = c.reconcile_allowed_origins(tailscale_off['network'])
-        assert tailscale_off['network']['allowed_origins'] == ['http://127.0.0.1:9443']
-        c.configuration(tailscale_off)
-
-        # Legacy profiles (:443 + :9270, renderer_pool, stale/restored renderer_mappings) stay loadable.
-        legacy_443 = deepcopy(default)
-        legacy_443['network'].update(
-            remote_enabled=True,
-            external_base_url='https://mac.tailnet.ts.net',
-            allowed_origins=['http://127.0.0.1:9270', 'https://mac.tailnet.ts.net'],
-            renderer_mappings=[
-                {'version_id': V, 'origin': 'https://mac.tailnet.ts.net:9291', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False},
-            ],
-        )
-        c.configuration(legacy_443, allow_legacy_port_mismatch=True)
-        restored_stale = deepcopy(legacy_443)
-        restored_stale['network']['remote_enabled'] = False
-        restored_stale['network']['allowed_origins'] = ['http://127.0.0.1:9270']
-        c.configuration(restored_stale)
 
         # Permanent historical renderer-origin & frozen Companion reservation (9271, 9272..9273, ledger).
         bad_companion = deepcopy(single_local)
         bad_companion['network']['listener']['port'] = 9271
-        bad_companion['network']['allowed_origins'] = ['http://127.0.0.1:9271']
         err = self.error('INVALID_REQUEST', c.configuration, bad_companion, field='/network/listener/port')
         assert '9271' in err.reason
 
         for reserved_port in (9272, 9273):
             bad_local = deepcopy(single_local)
             bad_local['network']['listener']['port'] = reserved_port
-            bad_local['network']['allowed_origins'] = [f'http://127.0.0.1:{reserved_port}']
             err = self.error('INVALID_REQUEST', c.configuration, bad_local, field='/network/listener/port')
             assert '9272-9273' in err.reason
 
-            bad_ext = deepcopy(single_tailscale)
-            bad_ext['network']['external_base_url'] = f'https://mac.tailnet.ts.net:{reserved_port}'
-            bad_ext['network']['allowed_origins'] = c.reconcile_allowed_origins(bad_ext['network'])
-            err = self.error('INVALID_REQUEST', c.configuration, bad_ext, field='/network/external_base_url')
-            assert '9272-9273' in err.reason
-
         ledger_origins = ['http://127.0.0.1:9281', 'https://mac.tailnet.ts.net:9291']
-        c.configuration(single_tailscale, reserved_renderer_origins=ledger_origins)
+        c.configuration(single_local, reserved_renderer_origins=ledger_origins)
 
         bad_ledger_port = deepcopy(single_local)
         bad_ledger_port['network']['listener']['port'] = 9281
-        bad_ledger_port['network']['allowed_origins'] = ['http://127.0.0.1:9281']
         err = self.error('INVALID_REQUEST', c.configuration, bad_ledger_port, field='/network/listener/port',
                          reserved_renderer_origins=ledger_origins)
         assert 'origin-state/ledger.json' in err.reason
 
-        bad_ledger_ext = deepcopy(single_tailscale)
-        bad_ledger_ext['network']['external_base_url'] = 'https://mac.tailnet.ts.net:9291'
-        bad_ledger_ext['network']['allowed_origins'] = c.reconcile_allowed_origins(bad_ledger_ext['network'])
-        err = self.error('INVALID_REQUEST', c.configuration, bad_ledger_ext, field='/network/external_base_url',
-                         reserved_renderer_origins=ledger_origins)
-        assert 'origin-state/ledger.json' in err.reason
-
-        # Uppercase origin normalization, IPv6 compression, and strict port-alignment policy.
-        legacy_443_only = deepcopy(single_local)
-        legacy_443_only['network'].update(
-            listener={'bind': '127.0.0.1', 'port': 9270},
-            remote_enabled=True,
-            external_base_url='https://Mac.Tailnet.ts.net:443',
-            allowed_origins=['http://127.0.0.1:9270', 'https://mac.tailnet.ts.net'],
-        )
-        c.configuration(legacy_443_only, allow_legacy_port_mismatch=True)
-        # Without explicit legacy-load flag, :443 vs :9270 is rejected for new/changed configs.
-        err = self.error('INVALID_REQUEST', c.configuration, legacy_443_only, field='/network/external_base_url')
-        assert 'must match' in err.reason
-
-        # Canonical IPv6 compression in normalize_origin, canonical_authority, and ledger reservation.
+        # Canonical IPv6 compression in normalize_origin and canonical_authority.
         assert c.normalize_origin('https://[fd00:0:0:0:0:0:0:1]:9443') == 'https://[fd00::1]:9443'
         assert c.normalize_origin('https://[fd00:0:0:0:0:0:0:1]:443') == 'https://[fd00::1]'
         assert c.canonical_authority('https://[fd00:0:0:0:0:0:0:1]:9443') == '[fd00::1]:9443'
-        ipv6_reserved = ['https://[fd00::1]:9443']
-        bad_ipv6 = deepcopy(single_local)
-        bad_ipv6['network'].update(
-            remote_enabled=True,
-            external_base_url='https://[fd00:0:0:0:0:0:0:1]:9443',
-            allowed_origins=['http://127.0.0.1:9443', 'https://[fd00::1]:9443'],
-        )
-        err = self.error('INVALID_REQUEST', c.configuration, bad_ipv6, field='/network/external_base_url',
-                         reserved_renderer_origins=ipv6_reserved)
-        assert 'origin-state/ledger.json' in err.reason
 
-        upper_merged = c.merge_configuration(single_local, {
-            'network': {
-                'remote_enabled': True,
-                'external_base_url': 'https://Mac.Tailnet.ts.net:9443',
-            },
-        })
-        assert upper_merged['network']['external_base_url'] == 'https://mac.tailnet.ts.net:9443'
-        assert upper_merged['network']['allowed_origins'] == [
-            'http://127.0.0.1:9443', 'https://mac.tailnet.ts.net:9443',
-        ]
-        c.configuration(upper_merged)
-
-        port_mismatch = deepcopy(single_local)
-        port_mismatch['network'].update(
-            remote_enabled=True,
-            external_base_url='https://mac.tailnet.ts.net:9555',
-            allowed_origins=['http://127.0.0.1:9443', 'https://mac.tailnet.ts.net:9555'],
-        )
-        err = self.error('INVALID_REQUEST', c.configuration, port_mismatch, field='/network/external_base_url')
-        assert 'must match' in err.reason
-
-        # Mutation path: commit_config auto-reconciles allowed_origins, enforces strict port alignment,
-        # and revalidates IPv4/IPv6 ledger & Companion reservations at commit time.
+        # Mutation path: commit_config updates loopback port and enforces ledger/Companion reservations.
         self.model.policy = deepcopy(default)
         del self.model.policy['network']['renderer_pool']
-        self.model.reserved_renderer_origins = list(ledger_origins) + ipv6_reserved
-
-        # New 9270 OFF -> ON with :443 mismatch must be rejected with state unchanged.
-        before_legacy_try = deepcopy(self.model.policy)
-        err = self.error(
-            'INVALID_REQUEST',
-            self.model.commit_config,
-            self.newkey(), 1, {'network': {'remote_enabled': True, 'external_base_url': 'https://mac.tailnet.ts.net'}}, True,
-            field='/network/external_base_url',
-        )
-        assert 'must match' in err.reason
-        assert self.model.policy == before_legacy_try
+        self.model.reserved_renderer_origins = list(ledger_origins)
 
         self.model.commit_config(self.newkey(), 1, {'network': {'listener': {'port': 9443}}}, True)
         assert self.model.policy['network']['listener']['port'] == 9443
-        assert self.model.policy['network']['allowed_origins'] == ['http://127.0.0.1:9443']
-
-        self.model.commit_config(self.newkey(), 2, {
-            'network': {
-                'remote_enabled': True,
-                'external_base_url': 'https://Mac.Tailnet.ts.net:9443',
-            },
-        }, True)
-        assert self.model.policy['network']['external_base_url'] == 'https://mac.tailnet.ts.net:9443'
-        assert self.model.policy['network']['allowed_origins'] == [
-            'http://127.0.0.1:9443', 'https://mac.tailnet.ts.net:9443',
-        ]
-
-        self.model.commit_config(self.newkey(), 3, {'network': {'remote_enabled': False}}, True)
-        assert self.model.policy['network']['allowed_origins'] == ['http://127.0.0.1:9443']
 
         before_commit = deepcopy(self.model.policy)
         err = self.error(
             'INVALID_REQUEST',
             self.model.commit_config,
-            self.newkey(), 4, {'network': {'listener': {'port': 9281}}}, True,
+            self.newkey(), 2, {'network': {'listener': {'port': 9281}}}, True,
             field='/network/listener/port',
         )
         assert 'origin-state/ledger.json' in err.reason
@@ -1162,98 +1029,34 @@ class TestContracts:
         err = self.error(
             'INVALID_REQUEST',
             self.model.commit_config,
-            self.newkey(), 4, {'network': {'listener': {'port': 9271}}}, True,
+            self.newkey(), 2, {'network': {'listener': {'port': 9271}}}, True,
             field='/network/listener/port',
         )
         assert '9271' in err.reason
         assert self.model.policy == before_commit
 
-        # Expanded IPv6 against compressed IPv6 ledger entry must be rejected at commit_config.
-        err = self.error(
-            'INVALID_REQUEST',
-            self.model.commit_config,
-            self.newkey(), 4, {
-                'network': {
-                    'remote_enabled': True,
-                    'external_base_url': 'https://[fd00:0:0:0:0:0:0:1]:9443',
-                },
-            }, True,
-            field='/network/external_base_url',
-        )
-        assert 'origin-state/ledger.json' in err.reason
-        assert self.model.policy == before_commit
-
-        # Existing legacy :443 + :9270 profile AND legacy renderer_mappings profile (9270 + :9443)
-        # permit unrelated edits, while changing to a mismatched endpoint (9443 vs 9555) is rejected.
-        legacy_model = c.Model()
-        legacy_model.policy = deepcopy(legacy_443)
-        legacy_model.commit_config(self.newkey(), 1, {'retention': {'trash': '30d'}}, True)
-        assert legacy_model.policy['retention']['trash'] == '30d'
-        before_legacy_mismatch = deepcopy(legacy_model.policy)
-        err = self.error(
-            'INVALID_REQUEST',
-            legacy_model.commit_config,
-            self.newkey(), 2, {
-                'network': {
-                    'listener': {'port': 9443},
-                    'remote_enabled': True,
-                    'external_base_url': 'https://mac.tailnet.ts.net:9555',
-                },
-            }, True,
-            field='/network/external_base_url',
-        )
-        assert 'must match' in err.reason
-        assert legacy_model.policy == before_legacy_mismatch
-
-        legacy_mapped_9443 = deepcopy(default)
-        legacy_mapped_9443['network'].update(
-            remote_enabled=True,
-            external_base_url='https://node.private:9443',
-            allowed_origins=['http://127.0.0.1:9270', 'https://node.private:9443'],
-            renderer_mappings=[
-                {'version_id': V, 'origin': 'https://node.private:9444', 'upstream': 'http://127.0.0.1:9291', 'reassignable': False},
-            ],
-        )
-        c.configuration(legacy_mapped_9443, allow_legacy_port_mismatch=True)
-        mapped_model = c.Model()
-        mapped_model.policy = deepcopy(legacy_mapped_9443)
-        mapped_model.commit_config(self.newkey(), 1, {'retention': {'trash': '30d'}}, True)
-        assert mapped_model.policy['retention']['trash'] == '30d'
-        before_mapped_mutation = deepcopy(mapped_model.policy)
-        err = self.error(
-            'INVALID_REQUEST',
-            mapped_model.commit_config,
-            self.newkey(), 2, {'network': {'external_base_url': 'https://node.private:9555'}}, True,
-            field='/network/external_base_url',
-        )
-        assert 'must match' in err.reason
-        assert mapped_model.policy == before_mapped_mutation
-
-        # Non-dict network patch raises INVALID_REQUEST on /network (never AttributeError).
-        err = self.error('INVALID_REQUEST', mapped_model.commit_config, self.newkey(), 2, {'network': None}, True, field='/network')
-        assert err.reason
-
-        # Ambiguous WHATWG shorthand/numeric IPv4 hostnames (including bare 0x/0X) rejected in configuration() and commit_config().
-        shorthand_model = c.Model()
-        shorthand_model.policy = deepcopy(single_local)
-        shorthand_model.reserved_renderer_origins = ['https://100.64.0.1:9443', 'https://100.64.1.0:9443']
-        before_shorthand = deepcopy(shorthand_model.policy)
-        for bad_shorthand in ('https://100.64.1:9443', 'https://100.64.1.0x:9443', 'https://100.64.1.0X:9443'):
+        # Retired keys rejected at commit_config without mutating policy.
+        for section, key_name, val in [
+            ('network', 'remote_enabled', True),
+            ('network', 'external_base_url', 'https://mac.tailnet.ts.net:9443'),
+            ('network', 'allowed_origins', ['http://127.0.0.1:9443']),
+            ('security', 'remember_device_default', False),
+            ('security', 'pairing_expiry_seconds', 300),
+        ]:
             err = self.error(
                 'INVALID_REQUEST',
-                shorthand_model.commit_config,
-                self.newkey(), 1, {
-                    'network': {
-                        'remote_enabled': True,
-                        'external_base_url': bad_shorthand,
-                    },
-                }, True,
-                field='/network/external_base_url',
+                self.model.commit_config,
+                self.newkey(), 2, {section: {key_name: val}}, True,
+                field=f'/{section}/{key_name}',
             )
-            assert err.reason
-            assert shorthand_model.policy == before_shorthand
+            assert 'retired' in err.reason
+            assert self.model.policy == before_commit
 
-        # Field-level validation errors for invalid/conflicting ports and malformed Tailscale endpoints.
+        # Non-dict network patch raises INVALID_REQUEST on /network (never AttributeError).
+        err = self.error('INVALID_REQUEST', self.model.commit_config, self.newkey(), 2, {'network': None}, True, field='/network')
+        assert err.reason
+
+        # Field-level validation errors for invalid/conflicting ports.
         for bad_port in (0, 80, 1023, 65536, True, '9270'):
             bad = deepcopy(single_local)
             bad['network']['listener']['port'] = bad_port
@@ -1262,36 +1065,8 @@ class TestContracts:
 
         pool_conflict = deepcopy(default)
         pool_conflict['network']['listener']['port'] = 9282
-        pool_conflict['network']['allowed_origins'] = ['http://127.0.0.1:9282']
         err = self.error('INVALID_REQUEST', c.configuration, pool_conflict, field='/network/renderer_pool')
         assert 'management listener' in err.reason
-
-        missing_ext = deepcopy(single_local)
-        missing_ext['network']['remote_enabled'] = True
-        err = self.error('INVALID_REQUEST', c.configuration, missing_ext, field='/network/external_base_url')
-        assert err.reason
-
-        for bad_tailscale in (
-            'http://mac.tailnet.ts.net:9443',
-            'https://*.tailnet.ts.net:9443',
-            'https://mac bad.tailnet.ts.net:9443',
-            'https://mac_bad.tailnet.ts.net:9443',
-            'https://100.64.1:9443',
-            'https://100.64.1.0x:9443',
-            'https://100.64.1.0X:9443',
-            'https://127.1:9443',
-            'https://0x7f000001:9443',
-            'https://mac.tailnet.ts.net:9443/haeryong',
-            'https://user:secret@mac.tailnet.ts.net:9443',
-            'https://mac.tailnet.ts.net:9443?x=1',
-            'https://127.0.0.1:9443',
-        ):
-            bad = deepcopy(single_local)
-            bad['network']['remote_enabled'] = True
-            bad['network']['external_base_url'] = bad_tailscale
-            bad['network']['allowed_origins'] = ['http://127.0.0.1:9443', bad_tailscale]
-            err = self.error('INVALID_REQUEST', c.configuration, bad, field='/network/external_base_url')
-            assert err.reason
 
         # Gul remote permission & error.details projection ceilings remain intact.
         ops = {(op['method'], op['path']): op for op in json.loads(Path(__file__).with_name('operation-manifest.json').read_text())['operations']}

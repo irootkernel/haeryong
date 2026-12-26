@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,13 +18,13 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	storage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/internal/testutil/memnet"
-	"haeryong.local/haeryong/internal/webassets"
 )
 
 type memServer struct {
@@ -108,13 +107,6 @@ func dataAs[T any](t GinkgoTInterface, data []byte) T {
 
 	return envelope.Data
 }
-func (f *fixture) pairing(t GinkgoTInterface, label string) domain.PairingCreated {
-	GinkgoHelper()
-	status, _, data := f.request(t, "POST", "/api/v1/auth/pairings", "", map[string]string{"device_label": label}, nil)
-	Expect(status != 201).To(BeFalse(), func() string { return fmt.Sprintf("pairing create HTTP%d", status) })
-
-	return dataAs[domain.PairingCreated](t, data)
-}
 func newOperation(t GinkgoTInterface) string {
 	GinkgoHelper()
 	id, err := service.NewID()
@@ -124,19 +116,11 @@ func newOperation(t GinkgoTInterface) string {
 }
 func (f *fixture) owner(t GinkgoTInterface) (string, domain.Session) {
 	GinkgoHelper()
-	p := f.pairing(t, "owner")
-	{
-		_, err := f.core.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: newOperation(t), Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
+	issued, err := authtest.IssueOwner(context.Background(), f.core, f.server.URL, "owner")
+	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	Expect(issued.Token == "" || issued.Session.ID == "").To(BeFalse(), func() string { return fmt.Sprint("owner session not issued") })
 
-	status, _, data := f.request(t, "POST", "/api/v1/auth/pairings/"+p.ID+"/poll", "", map[string]string{"polling_secret": p.PollingSecret}, nil)
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("owner poll HTTP%d", status) })
-
-	poll := dataAs[domain.PairingPoll](t, data)
-	Expect(poll.Token == "" || poll.Session == nil).To(BeFalse(), func() string { return fmt.Sprint("owner session not issued") })
-
-	return poll.Token, *poll.Session
+	return issued.Token, issued.Session
 }
 
 var _ = It("TestProductionHostOriginAndHeaderBearerBoundary", Label("integration"), func() {
@@ -168,104 +152,47 @@ var _ = It("TestProductionHostOriginAndHeaderBearerBoundary", Label("integration
 
 		}()
 	}
-	status, _, _ := f.request(t, "POST", "/api/v1/auth/pairings", "", map[string]string{"device_label": "no origin"}, map[string]string{"Origin": ""})
-	Expect(status != 403).To(BeFalse(), func() string { return fmt.Sprintf("originless browser pairing HTTP%d", status) })
-
+	status, headers, data := f.request(t, "POST", "/api/v1/auth/pairings", "", map[string]string{"device_label": "no origin"}, map[string]string{"Origin": ""})
+	Expect(status).To(Equal(404))
+	Expect(headers.Get("Content-Type")).To(Equal("application/json; charset=utf-8"))
+	Expect(string(data)).To(ContainSubstring(`"browser_pairing_retired"`))
 })
-var _ = It("TestProductionPairingDecisionCASAndAuthFirstReplay", Label("integration"), func() {
+var _ = It("TestProductionRetiredPairingRoutesAndRevokedSessionDenial", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
 	token, owner := f.owner(t)
-	pending := f.pairing(t, "peer")
-	key := newOperation(t)
-	path := "/api/v1/auth/pairings/" + pending.ID + "/approve"
-	body := map[string]string{"code": pending.Code, "origin": pending.Origin}
-	headers := map[string]string{"If-Match": pending.ETag, "Idempotency-Key": key}
-	status, response, data := f.request(t, "POST", path, token, body, headers)
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("approve HTTP%d", status) })
-
-	approved := dataAs[domain.Pairing](t, data)
-	Expect(response.Get("ETag") != approved.ETag || approved.ETag == pending.ETag).To(BeFalse(), func() string { return fmt.Sprint("individual strong validator missing") })
-
-	status, _, _ = f.request(t, "POST", path, token, body, headers)
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("matching old-ETag receipt replay HTTP%d", status) })
-
-	status, _, _ = f.request(t, "POST", "/api/v1/auth/pairings/"+pending.ID+"/reject", token, body, map[string]string{"If-Match": pending.ETag, "Idempotency-Key": newOperation(t)})
-	Expect(status != 412).To(BeFalse(), func() string { return fmt.Sprintf("concurrent stale decision HTTP%d", status) })
-
-	status, _, _ = f.request(t, "POST", "/api/v1/auth/pairings/"+pending.ID+"/reject", token, body, map[string]string{"If-Match": approved.ETag, "Idempotency-Key": newOperation(t)})
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("intentional current-ETag later reject HTTP%d", status) })
-
-	status, _, pollBytes := f.request(t, "POST", "/api/v1/auth/pairings/"+pending.ID+"/poll", "", map[string]string{"polling_secret": pending.PollingSecret}, nil)
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("rejected poll HTTP%d", status) })
-
-	poll := dataAs[domain.PairingPoll](t, pollBytes)
-	Expect(poll.State != "rejected" || poll.Token != "").To(BeFalse(), func() string { return fmt.Sprint("rejected request issued bearer") })
-	{
-
-		_, err := f.core.Revoke(context.Background(), token, owner.ID)
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
+	id := newOperation(t)
+	for _, route := range []struct{ method, path string }{
+		{"POST", "/api/v1/auth/pairings"},
+		{"GET", "/api/v1/auth/pairings"},
+		{"POST", "/api/v1/auth/pairings/" + id + "/poll"},
+		{"POST", "/api/v1/auth/pairings/" + id + "/approve"},
+		{"POST", "/api/v1/auth/pairings/" + id + "/reject"},
+	} {
+		status, headers, data := f.request(t, route.method, route.path, token, map[string]string{}, nil)
+		Expect(status).To(Equal(404), "%s %s", route.method, route.path)
+		Expect(headers.Get("Content-Type")).To(Equal("application/json; charset=utf-8"))
+		Expect(headers.Get("Cache-Control")).To(Equal("no-store"))
+		Expect(string(data)).To(ContainSubstring(`"NOT_FOUND"`))
+		Expect(string(data)).To(ContainSubstring(`"browser_pairing_retired"`))
 	}
 
-	for _, target := range []string{path, "/api/v1/operations/" + key, "/api/v1/private/assets", "/api/v1/jobs", "/api/v1/events"} {
-		method, payload, requestHeaders := "GET", any(nil), map[string]string(nil)
-		if target == path {
-			method, payload, requestHeaders = "POST", body, headers
-		}
-		status, _, _ = f.request(t, method, target, token, payload, requestHeaders)
-		Expect(status != 401).To(BeFalse(), func() string { return fmt.Sprintf("revoked credential accessed %s HTTP%d", target, status) })
+	_, err := f.core.Revoke(context.Background(), token, owner.ID)
+	Expect(err).NotTo(HaveOccurred())
 
+	for _, target := range []string{"/api/v1/operations/" + newOperation(t), "/api/v1/private/assets", "/api/v1/jobs", "/api/v1/events", "/api/v1/sessions"} {
+		status, _, _ := f.request(t, "GET", target, token, nil, nil)
+		Expect(status).To(Equal(401), "revoked credential accessed %s HTTP%d", target, status)
 	}
 })
-var _ = It("TestProductionApproveRejectRaceOneWinner", Label("integration"), func() {
-	t := GinkgoT()
-
-	f := newFixture(t)
-	token, _ := f.owner(t)
-	pending := f.pairing(t, "racing peer")
-	start := make(chan struct{})
-	results := make(chan int, 2)
-	for _, action := range []string{"approve", "reject"} {
-		go func(action string) {
-			defer GinkgoRecover()
-			<-start
-			status, _, _ := f.request(t, "POST", "/api/v1/auth/pairings/"+pending.ID+"/"+action, token, map[string]string{"code": pending.Code, "origin": pending.Origin}, map[string]string{"If-Match": pending.ETag, "Idempotency-Key": newOperation(t)})
-			results <- status
-		}(action)
-	}
-	close(start)
-	a, b := <-results, <-results
-	Expect(!((a == 200 && b == 412) || (a == 412 && b == 200))).To(BeFalse(), func() string { return fmt.Sprintf("decision race statuses%d,%d", a, b) })
-
-})
-var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("integration"), func() {
+var _ = It("TestProductionRevokedActiveStreamStopsImmediately", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
 	token, owner := f.owner(t)
-	pending := f.pairing(t, "single use")
-	{
-		_, err := f.core.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pending.ID, Code: pending.Code, Origin: pending.Origin, ETag: pending.ETag, OperationID: newOperation(t), Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
 
-	start, results := make(chan struct{}), make(chan int, 2)
-	for range 2 {
-		go func() {
-			defer GinkgoRecover()
-			<-start
-			status, _, _ := f.request(t, "POST", "/api/v1/auth/pairings/"+pending.ID+"/poll", "", map[string]string{"polling_secret": pending.PollingSecret}, nil)
-			results <- status
-		}()
-	}
-	close(start)
-	a, b := <-results, <-results
-	Expect(!((a == 200 && b == 409) || (a == 409 && b == 200))).To(BeFalse(), func() string { return fmt.Sprintf("single-use poll statuses%d,%d", a, b) })
-
-	// Anchor the active-stream cursor at the pre-revocation event head so
-	// BootstrapDecide's earlier pairing event (#1) is skipped deterministically
-	// instead of racing SQLite vs in-memory FilterEvent delivery speed before Revoke.
+	// Anchor the active-stream cursor at the pre-revocation event head.
 	epoch, head, err := f.core.EventHead(context.Background(), token)
 	Expect(err).NotTo(HaveOccurred())
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -318,63 +245,32 @@ var _ = It("TestProductionSingleUsePollAndRevokedActiveStream", Label("integrati
 	Expect(strings.Contains(string(freshBytes), "data:")).To(BeFalse(), "cursorless revoked stream delivered private event payload")
 
 })
-var _ = It("TestTrustedShellContainsNoPrivateAuthority", Label("integration"), func() {
+var _ = It("TestRetiredShellRoutesReturnTypedJSONNotFoundNeverHTML", Label("integration"), func() {
 	t := GinkgoT()
 
 	f := newFixture(t)
-	index, err := webassets.Index()
-	Expect(err).To(BeNil())
-	asset := ""
-	for _, line := range strings.Split(string(index), "\n") {
-		if match := regexp.MustCompile(`src="(/assets/[^"]+)"`).FindStringSubmatch(line); match != nil {
-			asset = match[1]
-			break
-		}
-	}
-	Expect(asset).NotTo(BeEmpty(), "compiled shell references no asset")
-	for _, path := range []string{"/", "/connect", asset} {
-		status, headers, data := f.request(t, "GET", path, "", nil, nil)
-		Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("public shell%s HTTP%d", path, status) })
-		Expect(headers.Get("Referrer-Policy") != "no-referrer" || !strings.Contains(headers.Get("Content-Security-Policy"), "frame-ancestors 'none'")).To(BeFalse(), func() string { return fmt.Sprint("trusted host policy missing") })
-		Expect(headers.Get("Cache-Control")).To(Equal("no-store"))
-
-		for _, secret := range []string{"control_key", "polling_secret\":\"", "Authorization: Bearer"} {
-			Expect(strings.Contains(string(data), secret)).To(BeFalse(), func() string { return fmt.Sprintf("public asset contains secret material marker %s", secret) })
-
-		}
-	}
-})
-
-var _ = It("TestShellServesCompiledAppOnRegistryRoutesWithDefaultsInjection", Label("integration"), func() {
-	t := GinkgoT()
-
-	f := newFixture(t)
-	routes := []string{"/", "/connect", "/library", "/projects", "/maintenance", "/trash", "/settings",
+	routes := []string{
+		"/", "/connect", "/library", "/projects", "/maintenance", "/trash", "/settings",
 		"/projects/11111111-1111-4111-8111-111111111111/sources",
 		"/documents/11111111-1111-4111-8111-111111111111/versions/22222222-2222-4222-8222-222222222222?page=nested%2Fguide.html",
 		"/maintenance/jobs/33333333-3333-4333-8333-333333333333",
-		"/settings/sessions"}
+		"/settings/sessions",
+		"/assets/index.js",
+		"/assets/missing.js",
+		"/assets/../index.html",
+		"/assets/",
+	}
 	for _, route := range routes {
 		status, headers, data := f.request(t, "GET", route, "", nil, nil)
-		Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("shell route %s HTTP%d", route, status) })
-		Expect(headers.Get("Content-Type")).To(Equal("text/html; charset=utf-8"))
-		Expect(strings.Contains(string(data), `name="haeryong-session-defaults" content="remember-device=true"`)).To(BeTrue(), func() string { return "default remember injection missing on " + route })
-		Expect(strings.Contains(string(data), `id="root"`)).To(BeTrue())
-	}
-	status, _, _ := f.request(t, "GET", "/settings/not-a-section", "", nil, nil)
-	Expect(status).To(Equal(404), "unregistered shell path must not serve the app")
-
-	index, err := webassets.Index()
-	Expect(err).To(BeNil())
-	css := regexp.MustCompile(`href="(/assets/[^"]+\.css)"`).FindStringSubmatch(string(index))
-	Expect(css).NotTo(BeNil(), "compiled stylesheet reference missing")
-	status, headers, _ := f.request(t, "GET", css[1], "", nil, nil)
-	Expect(status).To(Equal(200))
-	Expect(headers.Get("Content-Type")).To(Equal("text/css; charset=utf-8"))
-	Expect(headers.Get("Cache-Control")).To(Equal("no-store"))
-	for _, unknown := range []string{"/assets/missing.js", "/assets/../index.html", "/assets/"} {
-		status, _, _ := f.request(t, "GET", unknown, "", nil, nil)
-		Expect(status).To(Equal(404), func() string { return "unknown asset served: " + unknown })
+		Expect(status).To(Equal(404), "retired shell route %s", route)
+		Expect(headers.Get("Content-Type")).To(Equal("application/json; charset=utf-8"))
+		Expect(headers.Get("Referrer-Policy")).To(Equal("no-referrer"))
+		Expect(headers.Get("Content-Security-Policy")).To(Equal("default-src 'none'; frame-ancestors 'none'"))
+		Expect(headers.Get("Cache-Control")).To(Equal("no-store"))
+		Expect(string(data)).To(ContainSubstring(`"NOT_FOUND"`))
+		Expect(string(data)).To(ContainSubstring(`"trusted_ui_retired"`))
+		Expect(strings.ToLower(string(data))).NotTo(ContainSubstring("<html"))
+		Expect(string(data)).NotTo(ContainSubstring(`id="root"`))
 	}
 })
 var _ = It("TestStrictAuthenticationControlObjectsAndMutationHeaders", Label("integration"), func() {
@@ -382,24 +278,24 @@ var _ = It("TestStrictAuthenticationControlObjectsAndMutationHeaders", Label("in
 
 	f := newFixture(t)
 	token, _ := f.owner(t)
-	pending := f.pairing(t, "strict peer")
-	for _, body := range []string{`null`, `{}`, `{"device_label":null}`, `{"device_label":1}`, `{"device_label":"one","device_label":"two"}`, `{"device_label":"one","extra":true}`, `[]`, `{"device_label":"one"} {}`} {
-		r := httptest.NewRequest("POST", f.server.URL+"/api/v1/auth/pairings", strings.NewReader(body))
-		r.Header.Set("Origin", f.server.URL)
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		f.server.Config.Handler.ServeHTTP(w, r)
-		Expect(w.Code != 400).To(BeFalse(), func() string { return fmt.Sprintf("ambiguous control object accepted: HTTP%d", w.Code) })
-
-	}
+	jobID := newOperation(t)
+	Expect(f.store.Write(context.Background(), func(tx storage.WriteTx) error {
+		if err := tx.CreateJob(domain.Job{ID: jobID, Kind: "question"}); err != nil {
+			return err
+		}
+		return tx.PauseProviderJob(jobID, "provider_unavailable")
+	})).To(Succeed())
+	_, headers, _ := f.request(t, "GET", "/api/v1/jobs/"+jobID, token, nil, nil)
+	etag := headers.Get("ETag")
+	path := "/api/v1/jobs/" + jobID + "/resume"
 	for _, kind := range []string{"missing_key", "quoted_key", "multiple_key", "missing_match", "weak_match", "multiple_match"} {
-		body, _ := json.Marshal(map[string]string{"code": pending.Code, "origin": pending.Origin})
-		r := httptest.NewRequest("POST", f.server.URL+"/api/v1/auth/pairings/"+pending.ID+"/approve", bytes.NewReader(body))
+		body, _ := json.Marshal(map[string]any{"decision": "continue", "expected_attempt_generation": 0})
+		r := httptest.NewRequest("POST", f.server.URL+path, bytes.NewReader(body))
 		r.Header.Set("Origin", f.server.URL)
 		r.Header.Set("Authorization", "Bearer "+token)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("Idempotency-Key", newOperation(t))
-		r.Header.Set("If-Match", pending.ETag)
+		r.Header.Set("If-Match", etag)
 		want := 400
 		switch kind {
 		case "missing_key":
@@ -413,34 +309,19 @@ var _ = It("TestStrictAuthenticationControlObjectsAndMutationHeaders", Label("in
 			r.Header.Del("If-Match")
 			want = 428
 		case "weak_match":
-			r.Header.Set("If-Match", "W/"+pending.ETag)
+			r.Header.Set("If-Match", "W/"+etag)
 		case "multiple_match":
-			r.Header.Add("If-Match", pending.ETag)
+			r.Header.Add("If-Match", etag)
 		}
 		w := httptest.NewRecorder()
 		f.server.Config.Handler.ServeHTTP(w, r)
 		Expect(w.Code != want).To(BeFalse(), func() string { return fmt.Sprintf("%s HTTP%d want%d", kind, w.Code, want) })
 		Expect(want == 428 && !strings.Contains(w.Body.String(), `"missing"`)).To(BeFalse(), func() string { return fmt.Sprint("missing precondition details absent") })
-
 	}
-	status, _, _ := f.request(t, "POST", "/api/v1/auth/pairings/"+pending.ID+"/approve", "", map[string]string{}, nil)
+	status, _, _ := f.request(t, "POST", path, "", map[string]string{}, nil)
 	Expect(status != 401).To(BeFalse(), func() string {
 		return fmt.Sprintf("malformed private request parsed before authentication: %d", status)
 	})
-
-	rows, err := f.core.Pairings(context.Background(), token)
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	found := false
-	for _, row := range rows {
-		if row.ID == pending.ID {
-			found = true
-			Expect(row.ETag != pending.ETag || row.State != "pending").To(BeFalse(), func() string { return fmt.Sprint("rejected control input mutated pairing") })
-
-		}
-	}
-	Expect(!found).To(BeFalse(), func() string { return fmt.Sprint("pending request lost after malformed controls") })
-
 })
 var _ = It("TestProductionReceiptReplayRechecksCurrentVisibility", Label("integration"), func() {
 	t := GinkgoT()
@@ -1024,7 +905,6 @@ var _ = It("TestCommonListEnvelopesPreserveItemsAndValidators", Label("integrati
 
 	f := newFixture(t)
 	token, owner := f.owner(t)
-	pending := f.pairing(t, "listed peer")
 	jobID := newOperation(t)
 	{
 		err := f.store.Write(context.Background(), func(tx storage.WriteTx) error {
@@ -1037,7 +917,6 @@ var _ = It("TestCommonListEnvelopesPreserveItemsAndValidators", Label("integrati
 		path, idKey, id string
 		validator       bool
 	}{
-		{"/api/v1/auth/pairings", "pairing_id", pending.ID, true},
 		{"/api/v1/sessions", "session_id", owner.ID, true},
 		{"/api/v1/jobs", "job_id", jobID, true},
 	} {
@@ -1108,17 +987,9 @@ var _ = It("TestSessionValidatorsTrackTouchRevocationAndDerivedExpiry", Label("i
 
 	f := newFixture(t)
 	token, owner := f.owner(t)
-	pairing := f.pairing(t, "expiry peer")
-	{
-		_, err := f.core.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: newOperation(t), Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	status, _, body := f.request(t, "POST", "/api/v1/auth/pairings/"+pairing.ID+"/poll", "", map[string]string{"polling_secret": pairing.PollingSecret}, nil)
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("peer issuance HTTP%d", status) })
-
-	peer := dataAs[domain.PairingPoll](t, body)
-	Expect(peer.Session == nil).To(BeFalse(), func() string { return fmt.Sprint("peer session missing") })
+	peer, err := authtest.IssueOwner(context.Background(), f.core, f.server.URL, "expiry peer")
+	Expect(err).NotTo(HaveOccurred())
+	Expect(peer.Session.ID == "").To(BeFalse(), func() string { return fmt.Sprint("peer session missing") })
 
 	status, headers, body := f.request(t, "GET", "/api/v1/session", token, nil, nil)
 	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("current session HTTP%d", status) })
@@ -1146,8 +1017,8 @@ var _ = It("TestSessionValidatorsTrackTouchRevocationAndDerivedExpiry", Label("i
 		return fmt.Sprint("passive GET /api/v1/session unexpectedly advanced durable revision/validator")
 	})
 
-	status, _, _ = f.request(t, "GET", "/api/v1/auth/pairings", token, nil, nil)
-	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("active pairings read HTTP%d", status) })
+	status, _, _ = f.request(t, "GET", "/api/v1/sessions", token, nil, nil)
+	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("active sessions read HTTP%d", status) })
 
 	status, headers, body = f.request(t, "GET", "/api/v1/session", token, nil, nil)
 	Expect(status != 200).To(BeFalse(), func() string { return fmt.Sprintf("touched session HTTP%d", status) })
@@ -1286,7 +1157,7 @@ var _ = It("TestCORSRequestBindingAllowedResponseVerifiedExposedForFreshProof", 
 	Expect(rejected != 403).To(BeFalse(), func() string { return fmt.Sprintf("response marker accepted as request header HTTP%d", rejected) })
 })
 
-var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit443Policy", Label("integration"), func() {
+var _ = It("TestHeadlessPolicyNormalizedHostOriginAndStrictNoneCSP", Label("integration"), func() {
 	t := GinkgoT()
 	f := newFixture(t)
 	token, _ := f.owner(t)
@@ -1296,56 +1167,38 @@ var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit4
 		{Hosts: []string{"127.0.0.1:80"}, Origins: []string{"http://127.0.0.1:80"}},
 		{Hosts: []string{"127.0.0.1:443"}, Origins: []string{"http://127.0.0.1:443"}},
 		{Hosts: []string{"localhost:80"}, Origins: []string{"http://localhost:80"}},
-		{
-			Hosts:           []string{"127.0.0.1:9270", "Node.Tailnet.ts.net:443"},
-			Origins:         []string{"http://127.0.0.1:9270", "https://Node.Tailnet.ts.net:443"},
-			RendererOrigins: []string{"https://node.tailnet.ts.net"},
-		},
-		{
-			Hosts:           []string{"127.0.0.1:9270", "node.tailnet.ts.net:9271"},
-			Origins:         []string{"http://127.0.0.1:9270", "https://node.tailnet.ts.net:9271"},
-			RendererOrigins: []string{"https://NODE.tailnet.ts.net:09271"},
-		},
 	} {
 		_, err := New(f.core, invalidPolicy, nil)
 		Expect(err).To(HaveOccurred())
 	}
 
-	// Explicit external HTTPS 443 (including 127.0.0.1:443 and IP literal) and
-	// normalized browser Host/Origin are accepted while keeping per-endpoint
-	// Host/Origin separation.
+	// Headless listener enforces exact Host/Origin separation and emits strict
+	// default-src 'none'; frame-ancestors 'none' CSP.
 	for _, ext := range []struct {
-		host, canonicalHost, origin, canonicalOrigin, rendererOrigin, canonicalRenderer string
+		host, canonicalHost, origin, canonicalOrigin string
 	}{
 		{
-			host:              "127.0.0.1:443",
-			canonicalHost:     "127.0.0.1",
-			origin:            "https://127.0.0.1:443",
-			canonicalOrigin:   "https://127.0.0.1",
-			rendererOrigin:    "https://127.0.0.1:09291",
-			canonicalRenderer: "https://127.0.0.1:9291",
+			host:            "127.0.0.1:443",
+			canonicalHost:   "127.0.0.1",
+			origin:          "https://127.0.0.1:443",
+			canonicalOrigin: "https://127.0.0.1",
 		},
 		{
-			host:              "100.64.0.1:443",
-			canonicalHost:     "100.64.0.1",
-			origin:            "https://100.64.0.1:443",
-			canonicalOrigin:   "https://100.64.0.1",
-			rendererOrigin:    "https://100.64.0.1:9291",
-			canonicalRenderer: "https://100.64.0.1:9291",
+			host:            "100.64.0.1:443",
+			canonicalHost:   "100.64.0.1",
+			origin:          "https://100.64.0.1:443",
+			canonicalOrigin: "https://100.64.0.1",
 		},
 		{
-			host:              "Node.Tailnet.ts.net:443",
-			canonicalHost:     "node.tailnet.ts.net",
-			origin:            "https://Node.Tailnet.ts.net:443",
-			canonicalOrigin:   "https://node.tailnet.ts.net",
-			rendererOrigin:    "https://Node.Tailnet.ts.net:09291",
-			canonicalRenderer: "https://node.tailnet.ts.net:9291",
+			host:            "Node.Tailnet.ts.net:443",
+			canonicalHost:   "node.tailnet.ts.net",
+			origin:          "https://Node.Tailnet.ts.net:443",
+			canonicalOrigin: "https://node.tailnet.ts.net",
 		},
 	} {
 		h, err := New(f.core, Policy{
-			Hosts:           []string{"127.0.0.1:9270", ext.host},
-			Origins:         []string{"http://127.0.0.1:9270", ext.origin},
-			RendererOrigins: []string{ext.rendererOrigin},
+			Hosts:   []string{"127.0.0.1:9270", ext.host},
+			Origins: []string{"http://127.0.0.1:9270", ext.origin},
 		}, nil)
 		Expect(err).NotTo(HaveOccurred(), ext.origin)
 
@@ -1361,8 +1214,7 @@ var _ = It("TestPrivateIngressRendererOriginsCSPNormalizedHostOriginAndExplicit4
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
 			Expect(w.Code).To(Equal(http.StatusOK), fmt.Sprintf("%+v", valid))
-			Expect(w.Header().Get("Content-Security-Policy")).To(ContainSubstring("form-action 'self' http://127.0.0.1:* https://127.0.0.1:* " + ext.canonicalRenderer))
-			Expect(w.Header().Get("Content-Security-Policy")).To(ContainSubstring("frame-src 'self' http://127.0.0.1:* https://127.0.0.1:* " + ext.canonicalRenderer))
+			Expect(w.Header().Get("Content-Security-Policy")).To(Equal("default-src 'none'; frame-ancestors 'none'"))
 		}
 
 		for _, mismatched := range []struct{ host, origin string }{
@@ -1396,7 +1248,6 @@ var _ = It("TestPassiveReadHeaderPreservesIdleActivityAndRejectsInvalidUsage", L
 		"/api/v1/session",
 		"/api/v1/capabilities",
 		"/api/v1/sessions",
-		"/api/v1/auth/pairings",
 		"/api/v1/status",
 		"/api/v1/events?transport=poll",
 	} {

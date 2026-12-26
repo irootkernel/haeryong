@@ -2,9 +2,7 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"io"
-	"net/http"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -51,37 +49,15 @@ func wInitProfile(w *memWorld, s service.Selection) service.Profile {
 
 func wBootstrapOwner(w *memWorld, s service.Selection, base, label string) (domain.Session, string) {
 	GinkgoHelper()
-	httpClient := w.HTTPClient(base)
-	doReq := func(method, target string, body any) (int, json.RawMessage) {
-		raw, _ := json.Marshal(body)
-		req, err := http.NewRequest(method, base+target, bytes.NewReader(raw))
-		Expect(err).NotTo(HaveOccurred())
-		req.Header.Set("Origin", base)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := httpClient.Do(req)
-		Expect(err).NotTo(HaveOccurred())
-		defer resp.Body.Close()
-		var out struct {
-			Data json.RawMessage `json:"data"`
-		}
-		_ = json.NewDecoder(resp.Body).Decode(&out)
-		return resp.StatusCode, out.Data
-	}
-	status, data := doReq("POST", "/api/v1/auth/pairings", map[string]string{"device_label": label})
-	Expect(status).To(Equal(201), "pair create HTTP %d", status)
-	var pairing domain.PairingCreated
-	Expect(json.Unmarshal(data, &pairing)).To(Succeed())
-
-	wCLI(w, 0, append([]string{"auth", "pairings"}, profileArgs(s)...)...)
-	op, _ := service.NewID()
-	intent, _ := json.Marshal(map[string]string{"code": pairing.Code, "origin": pairing.Origin, "etag": pairing.ETag, "operation_id": op})
-	wCLIWithStdin(w, bytes.NewReader(intent), 0, append([]string{"auth", "approve", pairing.ID}, profileArgs(s)...)...)
-
-	status, data = doReq("POST", "/api/v1/auth/pairings/"+pairing.ID+"/poll", map[string]string{"polling_secret": pairing.PollingSecret})
-	Expect(status).To(Equal(200))
-	var poll domain.PairingPoll
-	Expect(json.Unmarshal(data, &poll)).To(Succeed())
-	Expect(poll.Session).NotTo(BeNil())
-	Expect(poll.Token).NotTo(BeEmpty())
-	return *poll.Session, poll.Token
+	op, err := service.NewID()
+	Expect(err).NotTo(HaveOccurred())
+	s.FS = memServiceFS{w.fs}
+	prof, err := service.Load(s)
+	Expect(err).NotTo(HaveOccurred())
+	id := service.Identity{Endpoint: base, LibraryID: prof.LibraryID, ProfileID: prof.ProfileID, API: service.APIVersion, ControlReady: true}
+	issued, err := w.Env().IssueOwnerSession(w.Context(), prof, id, op, label)
+	Expect(err).NotTo(HaveOccurred())
+	Expect(issued.Session.ID).NotTo(BeEmpty())
+	Expect(issued.Token).NotTo(BeEmpty())
+	return issued.Session, issued.Token
 }

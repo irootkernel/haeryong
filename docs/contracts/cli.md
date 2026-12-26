@@ -21,6 +21,10 @@ The [operator guide](../user/operator-guide.md) covers installation and daily us
 
 TASK-002-01 through TASK-002-05 established local lifecycle, real storage preparation, protected pairing and authenticated transfer/configuration. Later feature sections below add the current Reader, owner state, provider, source, local authoring and scheduled maintenance commands. See [profile lifecycle](../testing/profile-lifecycle.md), [authenticated sessions](../testing/authenticated-sessions.md) and [query and CLI evidence](../testing/query-cli-configuration.md) for the exact historical deliveries.
 
+## Headless CLI authentication and doctor amendment (TASK-015-02)
+
+In [TASK-015-02](../testing/trusted-ui-retirement.md), `haeryong auth pairings`, `auth approve`, `auth reject`, and `auth pair` are retired and fail locally with exit code `2` (`INVALID_INPUT`). `haeryong auth connect [new]` authenticates local CLI callers directly via HMAC-signed loopback `POST /local/v1/owner-sessions` (preserving `--no-input` credential reuse and zero raw-token output). `haeryong auth sessions list|revoke` and `haeryong auth grant create|rotate|show|revoke` remain active. `haeryong doctor` and `haeryong service install` no longer invoke `tailscale serve status --json` or emit Tailscale Serve guidance; `doctor` reports `migration_notices` and the `retired_keys_migrated` anomaly when rev `35 -> 36` stripped retired keys.
+
 ## Global behavior
 
 TASK-011-03 adds authenticated `documents list` with optional `--project`,

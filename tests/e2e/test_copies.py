@@ -51,13 +51,11 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert reserved_err['error']['code'] == 'INVALID_INPUT'
     assert reserved_err['error']['details']['field'] == '/network/listener/port'
     assert reserved_err['error']['details']['reason']
-    # Omit allowed_origins to verify automatic single-port allowed_origins reconciliation.
+    # Configure loopback listener port and auto-purge retention policy before backup.
     private_policy = tmp_path / 'private-network.json'
     private_policy.write_text(json.dumps(dict(
         network=dict(
             listener=dict(bind='127.0.0.1', port=product.address),
-            remote_enabled=True,
-            external_base_url=ext_origin,
         ),
         retention=dict(auto_purge_enabled=True),
     )))
@@ -69,15 +67,10 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert pre_doctor['configured_local_endpoint'] == product.endpoint
     assert pre_doctor['runtime_local_endpoint'] == product.endpoint
     assert pre_doctor['ephemeral_override'] is False
-    assert pre_doctor['remote_enabled'] is True
-    assert pre_doctor['external_base_url'] == ext_origin
     assert pre_doctor['renderer_mappings'] == []
     assert pre_doctor['states']['configured']['status'] == 'pass'
     assert pre_doctor['states']['bound']['status'] == 'pass'
     assert pre_doctor['states']['local_delivery']['status'] == 'pass'
-    assert pre_doctor['states']['remote_verified']['status'] in ('not_tested', 'fail')
-    assert pre_doctor['tailscale_guidance']['persistent_command'] == f'tailscale serve --bg --https={product.address} {product.endpoint}'
-    assert pre_doctor['tailscale_guidance']['foreground_warning']
     remembered = product.owner('remembered device')
     assert product.data('GET', '/api/v1/session', client=remembered)['session_id'] == remembered['session']['session_id']
     before = product.data('GET', '/api/v1/capabilities', client=owner)
@@ -113,7 +106,7 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     product.cli(['auth', 'sessions', 'revoke', remembered['session']['session_id']], client=owner)
     assert product.request('GET', '/api/v1/session', client=remembered)[0] == 401
     current_policy = tmp_path / 'current-before-restore.json'
-    current_policy.write_text(json.dumps(dict(security=dict(pairing_expiry_seconds=180))))
+    current_policy.write_text(json.dumps(dict(security=dict(session_idle_seconds=180))))
     cur_plan = product.cli(['config', 'plan', str(current_policy)], client=owner)['data']['result']
     product.cli(['config', 'apply', cur_plan['plan_id'], '--expected-config-revision', str(cur_plan['base_config_revision']), '--confirmed'], client=owner)
 
@@ -140,23 +133,21 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     assert product.data('GET', '/api/v1/capabilities', client=fresh)['runtime_generation'] == after['runtime_generation']
     configuration = product.data('GET', '/api/v1/configuration', client=fresh)
     net_cfg = configuration['configuration']['network']
-    assert net_cfg['remote_enabled'] is False
-    assert net_cfg['external_base_url'] is None
+    assert 'remote_enabled' not in net_cfg
+    assert 'external_base_url' not in net_cfg
+    assert 'allowed_origins' not in net_cfg
     assert net_cfg['listener'] == dict(bind='127.0.0.1', port=product.address)
-    assert net_cfg['allowed_origins'] == [product.endpoint]
     assert net_cfg.get('renderer_mappings', []) == []
     assert configuration['configuration']['retention']['auto_purge_enabled'] is False
     post_doctor = product.cli(['doctor'], client=fresh)['data']['endpoint_checks']
     assert post_doctor['configured_local_endpoint'] == product.endpoint
     assert post_doctor['runtime_local_endpoint'] == product.endpoint
     assert post_doctor['ephemeral_override'] is False
-    assert post_doctor['remote_enabled'] is False
-    assert post_doctor['external_base_url'] is None
     assert post_doctor['renderer_mappings'] == []
     assert post_doctor['states']['configured']['status'] == 'pass'
     assert post_doctor['states']['bound']['status'] == 'pass'
     assert post_doctor['states']['local_delivery']['status'] == 'pass'
-    assert post_doctor['states']['remote_verified']['status'] == 'not_tested'
+    assert 'remote_verified' not in post_doctor['states']
     probe_cookie = 'haeryong_session=e2e-cookie-secret-999111'
     rej_status, rej_body, rej_headers = product.request(
         'GET', '/api/v1/session?secret_e2e_probe=should_never_log',
@@ -194,11 +185,13 @@ def test_local_backup_status_replay_corruption_and_protected_restore(product, ow
     product.stop()
     preview = copy_cli(product, fresh, ['restore', 'review'])['data']
     assert preview['state'] == 'pending_review'
-    assert preview['original_configuration']['network']['remote_enabled'] is True
-    assert preview['original_configuration']['network']['external_base_url'] == ext_origin
-    assert preview['original_configuration']['network']['allowed_origins'] == [product.endpoint, ext_origin]
+    assert 'remote_enabled' not in preview['original_configuration']['network']
+    assert 'external_base_url' not in preview['original_configuration']['network']
+    assert 'allowed_origins' not in preview['original_configuration']['network']
+    assert preview['original_configuration']['network']['listener'] == dict(bind='127.0.0.1', port=product.address)
     assert preview['original_configuration']['network'].get('renderer_mappings', []) == []
-    assert preview['current_configuration']['security']['pairing_expiry_seconds'] == 180
+    assert preview['original_configuration']['retention']['auto_purge_enabled'] is True
+    assert preview['current_configuration']['security']['session_idle_seconds'] == 180
     assert copy_cli(product, fresh, ['restore', 'review', '--choices', str(choices), '--confirm'])['data']['state'] == 'reviewed'
     product.start(configured=True)
     assert product.data('GET', '/api/v1/capabilities', client=fresh)['runtime_generation'] == after['runtime_generation']

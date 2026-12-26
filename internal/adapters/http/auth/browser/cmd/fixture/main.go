@@ -293,28 +293,9 @@ fetch('/api/v1/auth/pairings/arbitrary/approve',{method:'POST',mode:'no-cors',he
 				case "advance":
 					offset.Add(int64(time.Duration(input.Seconds) * time.Second))
 				case "approve":
-					rows, e := core.BootstrapPairings(context.Background())
-					err = e
-					found := false
-					for _, p := range rows {
-						if p.ID == input.ID {
-							found = true
-							id, e := service.NewID()
-							if e != nil {
-								err = e
-								break
-							}
-							_, err = core.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: input.Code, Origin: p.Origin, ETag: p.ETag, OperationID: id, Action: "approve"})
-							break
-						}
-					}
-					if err == nil && !found {
-						err = domain.ErrNotFound
-					}
-					if err != nil {
-						reason = redactedControlError(err)
-					}
-				case "expiry", "remember_default":
+					err = errors.New("browser pairing retired in EPIC-015")
+					reason = "retired"
+				case "expiry":
 					reason = "configuration"
 					config, e := store.Configuration(context.Background())
 					err = e
@@ -323,13 +304,7 @@ fetch('/api/v1/auth/pairings/arbitrary/approve',{method:'POST',mode:'no-cors',he
 						err = json.Unmarshal(config.Value, &data)
 						if err == nil {
 							security := data["security"].(map[string]any)
-							if input.Action == "remember_default" {
-								if input.Remember == nil {
-									err = errors.New("remember bool required")
-								} else {
-									security["remember_device_default"] = *input.Remember
-								}
-							} else if input.Seconds == 0 {
+							if input.Seconds == 0 {
 								security["session_absolute_seconds"] = nil
 							} else {
 								security["session_absolute_seconds"] = input.Seconds

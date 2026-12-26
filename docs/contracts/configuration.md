@@ -2,6 +2,10 @@
 
 **Selected schema v1, documentation baseline 1.6.2; bounded production authority is implemented by TASK-002-05.** The selected machine field authority and strict executable fixtures are [tests/contracts](../../tests/contracts/README.md). One daemon-owned validated effective configuration is stored as a revisioned record. Human-readable import/export uses strict YAML; HTTP uses JSON. Repository/package files cannot override it. Reject unknown fields, duplicate keys, unsafe YAML tags and expansion features. Shared enums are in the [wire registry](schema-registry.md).
 
+## Headless configuration amendment (TASK-015-02)
+
+[TASK-015-02](../testing/trusted-ui-retirement.md) retires the five browser-only and `EPIC-017` Tailscale management exposure keys at SQLite schema revision `36`: `network.remote_enabled`, `network.external_base_url`, `network.allowed_origins`, `security.remember_device_default`, and `security.pairing_expiry_seconds`. They are removed from `internal/application/storage/defaults.json`, `tests/contracts/config-default.json`, and `internal/application/configuration/schema.json`, and any new plan or validation supplying them fails with `400 INVALID_REQUEST` and an exact JSON Pointer `field` + `reason`. Existing rev-35 profiles containing any of the five keys are migrated atomically into a new `config_revisions` row (preserving all other settings and carrying forward active owner `retention_policy_confirmations` & owner `actor` in the same transaction) and record a visible `config_migration_notice` surfaced in startup logs, `GET /api/v1/status` (`listener.migration_notices`), and `haeryong doctor` (`retired_keys_migrated`). `network.listener.port`, permanent historical origin-ledger reservations (`9271`, `9272-9273`, `origin-state/ledger.json`), `renderer_pool`/`renderer_mappings` conflict checks, and the Gul `shell_origins` registry remain preserved.
+
 ## Proposed initial configuration
 
 Values below are proposed operational defaults to validate, not content-size limits. Haeryong is a personal developer tool: owner choices are remembered and reused, and ordinary work does not require repeated permission prompts.

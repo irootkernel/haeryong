@@ -7,7 +7,6 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
@@ -23,14 +22,7 @@ var _ = Describe("scoped route authorization for source operations", Label("unit
 	BeforeEach(func() {
 		store = storagetest.New()
 		auth = New(store)
-		pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
-		Expect(e).NotTo(HaveOccurred())
-		op, _ := service.NewID()
-		_, e = auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op})
-		Expect(e).NotTo(HaveOccurred())
-		redeemed, e := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
-		Expect(e).NotTo(HaveOccurred())
-		token = redeemed.Token
+		token, _ = store.AddOwnerSession("owner", time.Now().UTC())
 		project, version = "21111111-1111-4111-8111-111111111111", "23131313-1313-4131-8131-131313131313"
 		Expect(store.Write(context.Background(), func(tx app.WriteTx) error {
 			if e := tx.CreateProject(domain.Project{ID: project, Name: "P"}); e != nil {

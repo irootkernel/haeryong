@@ -747,20 +747,19 @@ func TestTask06ControlledUILauncher(t *testing.T) {
 	}
 	setupCtx, stopSetup := context.WithTimeout(ctx, 60*time.Second)
 	defer stopSetup()
-	pair, _, e := a.call(setupCtx, "POST", "/api/v1/auth/pairings", map[string]any{"device_label": "controlled-owner"}, "")
+	issuedResp, e := a.auth.IssueLocalOwnerSession(setupCtx, domain.LocalOwnerSessionRequest{
+		OperationID: controlledID(t),
+		DeviceLabel: "controlled-owner",
+		Origin:      a.endpoint,
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = a.auth.BootstrapDecide(setupCtx, domain.PairingDecision{ID: pair["pairing_id"].(string), Code: pair["code"].(string), Origin: a.endpoint, ETag: pair["etag"].(string), OperationID: controlledID(t), Action: "approve"})
-	// BootstrapDecide returns the normal application response, not a seeded session.
-	if e != nil {
+	var issued domain.LocalOwnerSessionResult
+	if e = json.Unmarshal(issuedResp.Body, &issued); e != nil {
 		t.Fatal(e)
 	}
-	poll, _, e := a.call(setupCtx, "POST", "/api/v1/auth/pairings/"+pair["pairing_id"].(string)+"/poll", map[string]any{"polling_secret": pair["polling_secret"]}, "")
-	if e != nil {
-		t.Fatal(e)
-	}
-	a.token = poll["token"].(string)
+	a.token = issued.Token
 	identity, _, e := a.call(setupCtx, "GET", "/api/v1/capabilities", nil, "")
 	if e != nil {
 		t.Fatal(e)
@@ -1389,26 +1388,19 @@ func TestTask09BudgetControlledUILauncher(t *testing.T) {
 	credential := filepath.Join(root, "owner-credential.json")
 
 	if mode == "fresh" {
-		pair, _, err := a.call(setupCtx, "POST", "/api/v1/auth/pairings", map[string]any{"device_label": "controlled-task09-owner"}, "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = a.auth.BootstrapDecide(setupCtx, domain.PairingDecision{
-			ID:          pair["pairing_id"].(string),
-			Code:        pair["code"].(string),
-			Origin:      a.endpoint,
-			ETag:        pair["etag"].(string),
+		issuedResp, err := a.auth.IssueLocalOwnerSession(setupCtx, domain.LocalOwnerSessionRequest{
 			OperationID: controlledID(t),
-			Action:      "approve",
+			DeviceLabel: "controlled-task09-owner",
+			Origin:      a.endpoint,
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		poll, _, err := a.call(setupCtx, "POST", "/api/v1/auth/pairings/"+pair["pairing_id"].(string)+"/poll", map[string]any{"polling_secret": pair["polling_secret"]}, "")
-		if err != nil {
+		var issued domain.LocalOwnerSessionResult
+		if err = json.Unmarshal(issuedResp.Body, &issued); err != nil {
 			t.Fatal(err)
 		}
-		a.token = poll["token"].(string)
+		a.token = issued.Token
 		caps, _, err := a.call(setupCtx, "GET", "/api/v1/capabilities", nil, "")
 		if err != nil {
 			t.Fatal(err)

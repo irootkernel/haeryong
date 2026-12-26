@@ -17,8 +17,8 @@ import (
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/query"
-	"haeryong.local/haeryong/internal/application/service"
 	appsource "haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
@@ -43,12 +43,7 @@ func newHTTPFixture(t GinkgoTInterface) *httpFixture {
 	store := storagetest.New()
 	auth := appauth.New(store)
 	auth.Now = func() time.Time { return time.Now() }
-	pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
-	Expect(e).NotTo(HaveOccurred())
-	op, _ := service.NewID()
-	_, e = auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op})
-	Expect(e).NotTo(HaveOccurred())
-	redeemed, e := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
+	redeemed, e := authtest.IssueOwner(context.Background(), auth, "http://127.0.0.1:9270", "owner")
 	Expect(e).NotTo(HaveOccurred())
 	reader := &httpReader{blobs: map[string]string{}, heads: map[string]string{}}
 	core := appsource.New(store, auth, store, reader)

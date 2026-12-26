@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -302,11 +303,7 @@ func newRecoveryFixture() *recoveryFixture {
 
 	h, err := s.Health(recoveryCtx)
 	Expect(err).NotTo(HaveOccurred())
-	p, err := a.CreatePairing(recoveryCtx, "http://127.0.0.1:9270", "recovery unit", "test")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = a.BootstrapDecide(recoveryCtx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: recKey(), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := a.Poll(recoveryCtx, p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(recoveryCtx, a, "http://127.0.0.1:9270", "recovery unit")
 	Expect(err).NotTo(HaveOccurred())
 
 	f := &recoveryFixture{

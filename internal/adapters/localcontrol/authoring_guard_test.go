@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -66,18 +67,7 @@ var _ = It("S2AuthoringGuard returns 503 FEATURE_NOT_READY on generate when Auth
 
 	store := storagetest.New()
 	core := appauth.New(store)
-	pair, err := core.CreatePairing(ctx, "http://127.0.0.1:9270", "authoring guard owner", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = core.BootstrapDecide(ctx, domain.PairingDecision{
-		ID:          pair.ID,
-		Code:        pair.Code,
-		Origin:      pair.Origin,
-		ETag:        pair.ETag,
-		OperationID: workflowTestID(),
-		Action:      "approve",
-	})
-	Expect(err).NotTo(HaveOccurred())
-	redeemed, err := core.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	redeemed, err := authtest.IssueOwner(ctx, core, "http://127.0.0.1:9270", "authoring guard owner")
 	Expect(err).NotTo(HaveOccurred())
 	owner := redeemed.Token
 	health, err := store.Health(ctx)

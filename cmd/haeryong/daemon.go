@@ -263,7 +263,14 @@ func runDaemon(ctx context.Context, opt daemonRunOptions, deps daemonDeps, emit 
 					return nil, err
 				}
 
-				externalOrigin = configuredExternalOrigin(configuration.Value)
+				externalOrigin = ""
+				if notices, nErr := configurationCore.MigrationNotices(runCtx); nErr == nil && len(notices) > 0 && sharedLog != nil {
+					for _, notice := range notices {
+						if encodedNotice, mErr := json.Marshal(map[string]any{"event": "config_migration_notice", "notice": notice}); mErr == nil {
+							_, _ = sharedLog.Write(append(encodedNotice, '\n'))
+						}
+					}
+				}
 				aiEnabled := appconfig.AIEnabled(parsedConfig)
 
 				core.AIDisabled = !aiEnabled

@@ -26,7 +26,7 @@ var _ = Describe("sqlite manager runs rev 35 migration (T-012-04-02)", Label("in
 		health, err := store.Health(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(health.Library.SchemaRevision).To(Equal(SchemaRevision))
-		Expect(health.Library.SchemaRevision).To(Equal(35))
+		Expect(health.Library.SchemaRevision).To(Equal(36))
 
 		// Insert a lifecycle_proposal finding + verify foreign-key integrity and listing queries.
 		now := time.Date(2026, 12, 24, 15, 0, 0, 0, time.UTC).Format(time.RFC3339Nano)

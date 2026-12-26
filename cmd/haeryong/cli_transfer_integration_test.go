@@ -26,6 +26,7 @@ import (
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -86,13 +87,7 @@ func newTransferLoopbackFixture(t GinkgoTInterface) *transferLoopbackFixture {
 func (f *transferLoopbackFixture) newOwner(t GinkgoTInterface, label string) (domain.Session, string) {
 	GinkgoHelper()
 	ctx := context.Background()
-	pair, err := f.auth.CreatePairing(ctx, f.base, label, "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	op, err := service.NewID()
-	Expect(err).NotTo(HaveOccurred())
-	_, err = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: op, Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := f.auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, err := authtest.IssueOwner(ctx, f.auth, f.base, label)
 	Expect(err).NotTo(HaveOccurred())
 	session, err := f.auth.Authenticate(ctx, poll.Token)
 	Expect(err).NotTo(HaveOccurred())
@@ -349,7 +344,7 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 			t := GinkgoT()
 			f := newTransferLoopbackFixture(t)
 			policyPath := path.Join(f.w.MemDir(), "policy.yaml")
-			Expect(f.w.fs.WriteFile(policyPath, []byte("security:\n  remember_device_default: false\n"), 0o600)).To(Succeed())
+			Expect(f.w.fs.WriteFile(policyPath, []byte("security:\n  session_idle_seconds: 1800\n"), 0o600)).To(Succeed())
 
 			proxy := &dropAndRecordTransport{
 				inner: f.handler,
@@ -382,7 +377,7 @@ var _ = Describe("T-016-04 CLI transfer, manifest prefix, config plan loss, and 
 
 			// Competing config plan and apply advances effective revision.
 			otherPath := path.Join(f.w.MemDir(), "other.yaml")
-			Expect(f.w.fs.WriteFile(otherPath, []byte("security:\n  pairing_expiry_seconds: 121\n"), 0o600)).To(Succeed())
+			Expect(f.w.fs.WriteFile(otherPath, []byte("security:\n  session_idle_seconds: 3600\n"), 0o600)).To(Succeed())
 			compOut := wCLI(f.w, 0, append([]string{"config", "plan", otherPath}, ownerFlags...)...)
 			var comp struct {
 				Data struct {

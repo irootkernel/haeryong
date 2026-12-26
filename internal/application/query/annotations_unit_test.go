@@ -12,6 +12,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -80,11 +81,7 @@ func annotationBoundContext(f *fixture, page, render string) string {
 
 func noteOwnerSession(f *fixture) string {
 	GinkgoHelper()
-	p, e := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "another note owner", "test")
-	Expect(e).NotTo(HaveOccurred())
-	_, e = f.auth.Decide(ctx, f.token, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(GinkgoT()), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := f.auth.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, e := authtest.IssueOwner(ctx, f.auth, "http://127.0.0.1:9270", "another note owner")
 	Expect(e).NotTo(HaveOccurred())
 	return poll.Token
 }

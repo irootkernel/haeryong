@@ -25,8 +25,43 @@ var _ = It("TestSchemaClosureMatchesSelectedMachineAuthority", Label("unit"), fu
 	}
 
 	for name, v := range definitions {
-		Expect(!reflect.DeepEqual(v, schema.Defs[name])).To(BeFalse(), func() string { return fmt.Sprintf("embedded selected definition changed: %s", name) })
-
+		want := schema.Defs[name]
+		if name == "config" {
+			// Option A (EPIC-015): tests/contracts/schema.json remains frozen for the Gul
+			// E32-T3 SHA-256 pin; embedded configuration schema strips only the 5 retired
+			// browser/Tailscale keys.
+			raw, err := json.Marshal(want)
+			Expect(err).NotTo(HaveOccurred())
+			var projected map[string]any
+			Expect(json.Unmarshal(raw, &projected)).To(Succeed())
+			filterRequired := func(obj map[string]any, drop ...string) {
+				dropped := map[string]bool{}
+				for _, k := range drop {
+					dropped[k] = true
+				}
+				var kept []any
+				for _, item := range obj["required"].([]any) {
+					if !dropped[item.(string)] {
+						kept = append(kept, item)
+					}
+				}
+				obj["required"] = kept
+			}
+			props := projected["properties"].(map[string]any)
+			netObj := props["network"].(map[string]any)
+			netProps := netObj["properties"].(map[string]any)
+			delete(netProps, "remote_enabled")
+			delete(netProps, "external_base_url")
+			delete(netProps, "allowed_origins")
+			filterRequired(netObj, "remote_enabled", "external_base_url", "allowed_origins")
+			secObj := props["security"].(map[string]any)
+			secProps := secObj["properties"].(map[string]any)
+			delete(secProps, "remember_device_default")
+			delete(secProps, "pairing_expiry_seconds")
+			filterRequired(secObj, "remember_device_default", "pairing_expiry_seconds")
+			want = projected
+		}
+		Expect(!reflect.DeepEqual(v, want)).To(BeFalse(), func() string { return fmt.Sprintf("embedded selected definition changed: %s", name) })
 	}
 })
 var _ = It("TestJSONYAMLShareStrictEffectiveValidator", Label("unit"), func() {
@@ -63,14 +98,25 @@ var _ = It("TestJSONYAMLShareStrictEffectiveValidator", Label("unit"), func() {
 		Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprint("duplicate JSON accepted") })
 	}
 
-	for _, change := range []map[string]any{{"size_limit": json.Number("1")}, {"security": map[string]any{"session_idle_seconds": json.Number("0")}}, {"network": map[string]any{"listener": map[string]any{"port": json.Number("1023")}}}, {"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "99 * * * *"}}}, {"retention": map[string]any{"trash": "0d"}}} {
+	for _, change := range []map[string]any{
+		{"size_limit": json.Number("1")},
+		{"security": map[string]any{"session_idle_seconds": json.Number("0")}},
+		{"security": map[string]any{"remember_device_default": false}},
+		{"security": map[string]any{"pairing_expiry_seconds": json.Number("300")}},
+		{"network": map[string]any{"remote_enabled": true}},
+		{"network": map[string]any{"external_base_url": "https://node.private:9270"}},
+		{"network": map[string]any{"allowed_origins": []any{"http://127.0.0.1:9270"}}},
+		{"network": map[string]any{"listener": map[string]any{"port": json.Number("1023")}}},
+		{"maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "99 * * * *"}}},
+		{"retention": map[string]any{"trash": "0d"}},
+	} {
 		{
 			e = Validate(Merge(original, change))
 			Expect(e == nil).To(BeFalse(), func() string { return fmt.Sprintf("invalid change accepted: %v", change) })
 		}
 
 	}
-	valid := Merge(original, map[string]any{"security": map[string]any{"remember_device_default": false}, "maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "*/5 0-23 * * 0,6"}}})
+	valid := Merge(original, map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("1800")}, "maintenance": map[string]any{"schedule": map[string]any{"mode": "calendar", "cron": "*/5 0-23 * * 0,6"}}})
 	{
 		e = Validate(valid)
 		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })

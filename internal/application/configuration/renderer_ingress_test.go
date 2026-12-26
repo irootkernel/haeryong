@@ -69,12 +69,6 @@ var _ = It("TestPrivateIngressRejectsAmbiguousMappingsAndInvalidUpstreams", Labe
 		func(n map[string]any) {
 			n["renderer_mappings"].([]any)[0].(map[string]any)["upstream"] = "http://127.0.0.1:80"
 		},
-		func(n map[string]any) {
-			n["renderer_mappings"].([]any)[0].(map[string]any)["origin"] = "https://127.0.0.1:9291"
-		},
-		func(n map[string]any) {
-			n["renderer_mappings"].([]any)[0].(map[string]any)["origin"] = "https://node.private:09271"
-		},
 	} {
 		candidate := ingressValue()
 		mutate(candidate["network"].(map[string]any))
@@ -92,8 +86,6 @@ var _ = It("TestPrivateIngressRejectsAmbiguousMappingsAndInvalidUpstreams", Labe
 	} {
 		validExplicit443 := ingressValue()
 		netCfg := validExplicit443["network"].(map[string]any)
-		netCfg["external_base_url"] = external.base
-		netCfg["allowed_origins"] = []any{"http://127.0.0.1:9270", external.base}
 		mapping := netCfg["renderer_mappings"].([]any)[0].(map[string]any)
 		mapping["origin"] = external.rendererOrigin
 		mapping["upstream"] = external.upstream

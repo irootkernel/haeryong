@@ -23,6 +23,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/foundation"
 	adapter "haeryong.local/haeryong/internal/adapters/source"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -66,12 +67,7 @@ func newLiveSourceFixture(t GinkgoTInterface) *liveSourceFixture {
 	clock := &atomic.Int64{}
 	clock.Store(time.Now().UnixMilli())
 	auth.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
-	pairing, e := auth.CreatePairing(context.Background(), "http://127.0.0.1:9270", "owner", "client")
-	Expect(e).NotTo(HaveOccurred())
-	op, _ := service.NewID()
-	_, e = auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: pairing.ID, Action: "approve", Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: op})
-	Expect(e).NotTo(HaveOccurred())
-	redeemed, e := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
+	redeemed, e := authtest.IssueOwner(context.Background(), auth, "http://127.0.0.1:9270", "owner")
 	Expect(e != nil || redeemed.Token == "").To(BeFalse(), func() string { return fmt.Sprint(e) })
 	core := source.New(store, auth, store, nil)
 	return &liveSourceFixture{store: store, auth: auth, core: core, token: redeemed.Token, dataDir: selection.DataDir}

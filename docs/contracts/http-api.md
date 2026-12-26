@@ -27,6 +27,15 @@ lookups only and cannot dispatch/apply again.
 
 **Proposed contract, documentation baseline 1.6.1.** Common prefix `/api/v1`. JSON is UTF-8. The [shared registry](schema-registry.md) defines shared enums, errors, resource validators and browser routes; it delegates exact upload/import fields and composite-command semantics to [import workflow](import-workflow.md). Private responses use `Cache-Control: no-store`; trusted content-hashed UI assets may be cached, but private result pages/assets/source excerpts may not.
 
+## Headless retirement amendment (TASK-015-02)
+
+[TASK-015-02](../testing/trusted-ui-retirement.md) removes trusted web UI shell/asset serving from the management listener and retires Browser Connect pairing at SQLite schema revision `36`:
+
+- Any non-`/api/v1/` and non-`/health/live` route (including former shell routes `/`, `/connect`, `/library`, `/projects`, `/maintenance`, `/trash`, `/settings`, and `/assets/*`) returns typed JSON `404 NOT_FOUND` with `details.reason = "trusted_ui_retired"`, `Content-Type: application/json; charset=utf-8`, `Cache-Control: no-store`, and `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`.
+- All five `/api/v1/auth/pairings*` routes return typed JSON `404 NOT_FOUND` (`details.reason = "browser_pairing_retired"`) on TCP and `403 FORBIDDEN` on the Cockpit UDS. Under Option A, those five entries stay in frozen `tests/contracts/operation-manifest.json` until post-cutover Gul `E33-T1` retires the `E32-T3` (`5624be70`) digest pin.
+- `GET/DELETE /api/v1/session`, `GET/DELETE /api/v1/sessions/{id}`, and all non-pairing `/api/v1/*` routes remain live; local-control `POST /local/v1/owner-sessions` replaces `/local/v1/pairings*`.
+- `GET /api/v1/status` emits `listener.migration_notices` (inside the Mac-only `listener` object) when rev `35 -> 36` retired-key migration notices are recorded.
+
 ## Principal model
 
 The owner is one person across devices; principal identity is distinct from a session. Scoped agents receive only approved projects/actions, including an explicit `scan.request` grant when post-work scans are authorized. They cannot modify personal review, sessions, security/deletion policy or grant themselves publication/disclosure authority. Workers are job-bound and submit only captured-scope results.

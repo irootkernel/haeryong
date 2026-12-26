@@ -491,9 +491,9 @@ def check_remote(browser, proof, product, owner, published, shell, unregistered,
     assert_refusal(call(product, "POST", route,
                         headers=render_headers(unregistered, ref) | {"Idempotency-Key": operation()}),
                    403, "FORBIDDEN", "shell_origin_unregistered")
-    # Registered remote Gul shell succeeds independently of Haeryong network.remote_enabled == False and zero renderer_mappings!
+    # Registered remote Gul shell succeeds independently of retired Haeryong remote_enabled and zero renderer_mappings!
     cfg = product.data("GET", "/api/v1/configuration", client=owner)["configuration"]
-    assert cfg["network"]["remote_enabled"] is False
+    assert "remote_enabled" not in cfg["network"]
     assert cfg["network"].get("renderer_mappings", []) == []
 
     delivery = open_delivery(product, published, shell, ref)

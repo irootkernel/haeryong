@@ -237,6 +237,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if originLedger.Status != "not_configured" {
 				listenerMap["origin_ledger"] = originLedger
 			}
+			if notices, nErr := h.Core.MigrationNotices(r.Context()); nErr == nil && len(notices) > 0 {
+				listenerMap["migration_notices"] = notices
+			}
 			writeJSON(http.StatusOK, map[string]any{"data": map[string]any{"library_id": health.Library.ID, "schema_revision": health.Library.SchemaRevision, "runtime_generation": health.Library.RuntimeGeneration, "storage": map[string]any{"state": "ready", "journal": health.Journal, "foreign_keys": health.ForeignKeys, "staging_bytes": staging.Bytes, "pending_upload_count": staging.PendingUploads, "pending_uploads_url": staging.PendingUploadsURL}, "source": source, "config_revision": view.ConfigRevision, "listener": listenerMap, "provider": provider, "scheduler": scheduler, "backup": backup, "retention": retentionStatus}, "request_id": requestID})
 			return nil
 		})

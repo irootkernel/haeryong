@@ -482,21 +482,21 @@ class Product:
         return value.get("data") if isinstance(value, dict) else value
 
     def owner(self, label="test owner"):
-        pairing = self.data("POST", "/api/v1/auth/pairings", body={"device_label": label})
-        self.cli(["auth", "pairings"])
-        self.cli(["auth", "approve", pairing["pairing_id"]], stdin={
-            "code": pairing["code"], "origin": pairing["origin"],
-            "etag": pairing["etag"], "operation_id": operation(),
-        })
-        poll = self.data("POST", f"/api/v1/auth/pairings/{pairing['pairing_id']}/poll",
-                         body={"polling_secret": pairing["polling_secret"]})
-        assert poll["token"] and poll["session"]["session_id"]
+        del label
         caller = self.root / ("caller-" + uuid.uuid4().hex)
         caller.mkdir(mode=0o700)
         credential = caller / "credential.json"
-        write_json(credential, {"endpoint": self.endpoint, "profile": self.profile,
-                               "library_id": poll["session"]["library_id"], "token": poll["token"]})
-        client = PrivateClient({"token": poll["token"], "session": poll["session"],
+        self.cli([
+            "auth", "connect", "new",
+            "--endpoint", self.endpoint,
+            "--client-dir", str(caller),
+            "--credential", str(credential),
+        ])
+        saved = json.loads(credential.read_text(encoding="utf-8"))
+        assert saved["token"]
+        session = self.data("GET", "/api/v1/session", client={"token": saved["token"]})
+        assert session["session_id"]
+        client = PrivateClient({"token": saved["token"], "session": session,
                   "caller": caller, "credential": credential,
                   "flags": ["--profile", self.profile, "--client-dir", str(caller),
                             "--credential", str(credential), "--json"]})

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/domain"
 )
 
@@ -102,15 +103,7 @@ var _ = It("TestOwnerDiscoversAndAbandonsAfterOriginatingSessionRevocation", Lab
 	identity, err := f.auth.Authenticate(context.Background(), old)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
-	p, err := f.auth.CreatePairing(context.Background(), f.server.URL, "replacement owner", "second-fixture")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	{
-
-		_, err = f.auth.Decide(context.Background(), old, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: operation(t), Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	poll, err := f.auth.Poll(context.Background(), p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(context.Background(), f.auth, f.server.URL, "replacement owner")
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	{
 

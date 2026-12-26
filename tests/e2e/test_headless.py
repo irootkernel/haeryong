@@ -34,17 +34,32 @@ def tree(root):
 
 def test_bootstrap_remembered_session_stop_restart_and_all_revoked_recovery(product, tmp_path, monkeypatch):
     monkeypatch.delenv("AQUARIUM_CONTEXT", raising=False)
-    # Committed shell served with strict self CSP on root before authentication.
-    shell_status, shell_body, shell_headers = product.request("GET", "/", raw=True)
-    assert shell_status == 200
-    assert "script-src 'self'" in shell_headers["Content-Security-Policy"]
-    assert b'id="root"' in shell_body
+    # Former trusted shell & asset routes return typed JSON 404 (trusted_ui_retired), never HTML.
+    for retired_shell in ("/", "/connect", "/library", "/settings", "/assets/index.js"):
+        shell_status, shell_body, shell_headers = product.request("GET", retired_shell, raw=True)
+        assert shell_status == 404, retired_shell
+        assert shell_headers.get("Content-Type") == "application/json; charset=utf-8"
+        assert shell_headers.get("Content-Security-Policy") == "default-src 'none'; frame-ancestors 'none'"
+        assert b"<html" not in shell_body.lower()
+        parsed_shell = json.loads(shell_body)
+        assert parsed_shell["error"]["code"] == "NOT_FOUND"
+        assert parsed_shell["error"]["details"]["reason"] == "trusted_ui_retired"
+
+    # Former Browser Connect pairing routes return typed JSON 404 (browser_pairing_retired).
+    pair_status, pair_body, _ = product.request("POST", "/api/v1/auth/pairings", body={"device_label": "retired"})
+    assert pair_status == 404
+    assert pair_body["error"]["code"] == "NOT_FOUND"
+    assert pair_body["error"]["details"]["reason"] == "browser_pairing_retired"
 
     for path in ["/api/v1/session", "/api/v1/sessions", "/api/v1/operations/unknown",
                  "/api/v1/jobs", "/api/v1/events", "/api/v1/versions/unknown/file"]:
         assert product.request("GET", path)[0] == 401
-    assert product.request("GET", "/local/v1/pairings")[0] == 401
-    assert product.request("GET", "/local/v1/pairings", headers={"Origin": product.endpoint})[0] == 403
+    # Retired local pairing route returns 404; local owner-sessions enforces loopback HMAC/Origin/Forwarded boundaries.
+    assert product.request("GET", "/local/v1/pairings")[0] == 404
+    assert product.request("POST", "/local/v1/owner-sessions", body={})[0] == 401
+    assert product.request("POST", "/local/v1/owner-sessions", body={}, headers={"Origin": product.endpoint})[0] == 403
+    assert product.request("POST", "/local/v1/owner-sessions", body={}, headers={"X-Forwarded-For": "127.0.0.1"})[0] == 403
+    assert product.request("POST", "/local/v1/owner-sessions", body={}, headers={"Host": "evil.example:9270"})[0] == 403
     owner = product.owner("original owner")
     stream = http.client.HTTPConnection("127.0.0.1", product.address, timeout=5)
     stream.request("GET", "/api/v1/events", headers={"Authorization": "Bearer " + owner["token"]})
@@ -305,18 +320,18 @@ def test_configuration_runtime_restart_and_protected_connect(product, owner, tmp
     initial = product.data("GET", "/api/v1/configuration", client=owner)
     selected_plan = product.data("POST", "/api/v1/configuration/plans", client=owner, body={
         "scope": {"kind": "library"}, "expected_config_revision": initial["config_revision"],
-        "changes": {"network": {"listener": {"port": product.address}, "allowed_origins": [product.endpoint]}},
+        "changes": {"network": {"listener": {"port": product.address}}},
     })
     product.data("POST", "/api/v1/configuration/plans/" + selected_plan["plan_id"] + "/commit", client=owner,
                  body={"expected_config_revision": selected_plan["base_config_revision"], "confirmed": True})
     product.stop(kill=True)
     product.start(configured=True)
     policy = tmp_path / "security.yaml"
-    policy.write_text("security:\n  remember_device_default: false\n  session_idle_seconds: 30\n  pairing_expiry_seconds: 120\n")
+    policy.write_text("security:\n  session_idle_seconds: 30\n")
     plan = product.cli(["config", "plan", str(policy)], client=owner)["data"]["result"]
     product.cli(["config", "apply", plan["plan_id"], "--expected-config-revision", str(plan["base_config_revision"]), "--confirmed"], client=owner)
-    status, html, _ = product.request("GET", "/", raw=True)
-    assert status == 200 and b'type="checkbox" checked' not in html
+    status, root_body, _ = product.request("GET", "/", raw=True)
+    assert status == 404 and b"trusted_ui_retired" in root_body
     current = product.data("GET", "/api/v1/configuration", client=owner)
     old_address, old_endpoint = product.address, product.endpoint
     selected = port()
@@ -325,7 +340,7 @@ def test_configuration_runtime_restart_and_protected_connect(product, owner, tmp
     endpoint = f"http://127.0.0.1:{selected}"
     network = product.data("POST", "/api/v1/configuration/plans", client=owner, body={
         "scope": {"kind": "library"}, "expected_config_revision": current["config_revision"],
-        "changes": {"network": {"listener": {"port": selected}, "allowed_origins": [endpoint]}},
+        "changes": {"network": {"listener": {"port": selected}}},
     })
     try:
         product.request("POST", "/api/v1/configuration/plans/" + network["plan_id"] + "/commit", client=owner,
@@ -362,7 +377,7 @@ def test_configuration_runtime_restart_and_protected_connect(product, owner, tmp
 
 
 def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and_preserves_data(product, owner, tmp_path):
-    """Real SQLite populated rev-30 -> rev-31 upgrade exercises pre-migration VACUUM INTO snapshot and lossless preservation."""
+    """Real SQLite populated rev-35 -> rev-36 upgrade exercises pre-migration snapshot, legacy session revocation, config strip, and lossless preservation."""
     source, bodies = tree(tmp_path)
     key = operation()
     accepted = product.cli(["import", str(source), "--operation-id", key], client=owner)["data"]
@@ -377,55 +392,38 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     db_file = storage_dir / "library.sqlite"
     assert list(storage_dir.glob("pre-migration-*.sqlite")) == []
 
-    # Roll the populated database back from rev 35 to rev 33 (pre-manager_notes and
-    # pre-lifecycle_proposal CHECK constraint) so the real binary executes store.go's
-    # pre-migration VACUUM INTO snapshot and live upgrade path through rev 34 and 35.
+    # Roll the populated database back from rev 36 to rev 35 (pre-headless retirement),
+    # seeding legacy retired config keys so the real binary executes store.go's
+    # pre-migration VACUUM INTO snapshot and live rev 35 -> 36 migration.
     conn = sqlite3.connect(str(db_file))
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 35
-        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 35
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 36
+        assert conn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 36
+        latest_rev, latest_cfg_raw = conn.execute(
+            "SELECT config_revision, validated_json FROM config_revisions ORDER BY config_revision DESC LIMIT 1"
+        ).fetchone()
+        legacy_cfg = json.loads(latest_cfg_raw)
+        legacy_cfg["network"]["remote_enabled"] = True
+        legacy_cfg["network"]["external_base_url"] = "https://legacy.private.ts.net:9270"
+        legacy_cfg["network"]["allowed_origins"] = ["http://127.0.0.1:9270", "https://legacy.private.ts.net:9270"]
+        legacy_cfg["security"]["remember_device_default"] = True
+        legacy_cfg["security"]["pairing_expiry_seconds"] = 300
+        conn.execute(
+            "UPDATE config_revisions SET validated_json = ? WHERE config_revision = ?",
+            (json.dumps(legacy_cfg), latest_rev),
+        )
         conn.executescript(
             """
-            DROP TABLE manager_notes;
-            ALTER TABLE finding_effects RENAME TO rb_fe;
-            ALTER TABLE finding_decision_bases RENAME TO rb_fdb;
-            ALTER TABLE management_link_states RENAME TO rb_mls;
-            ALTER TABLE finding_generations RENAME TO rb_fg;
-            ALTER TABLE findings RENAME TO rb_findings;
-            DROP INDEX IF EXISTS findings_by_job_order;
-            DROP INDEX IF EXISTS findings_by_version_status;
-            DROP INDEX IF EXISTS findings_by_project_status;
-            DROP INDEX IF EXISTS findings_by_fingerprint;
-            DROP INDEX IF EXISTS finding_effects_effect;
-            DROP INDEX IF EXISTS management_link_states_effect;
-            DROP INDEX IF EXISTS finding_generations_root;
-            DROP INDEX IF EXISTS finding_generations_scan;
-            CREATE TABLE findings(finding_id TEXT PRIMARY KEY,job_id TEXT NOT NULL REFERENCES jobs(job_id) ON DELETE CASCADE,project_id TEXT NOT NULL REFERENCES projects(project_id),document_id TEXT,version_id TEXT,page_path TEXT,region_id TEXT,kind TEXT NOT NULL CHECK(kind IN ('backlink_index_repair','related_explanation','topic_assignment','freshness_assessment','new_version_proposal','new_document_proposal')),origin TEXT NOT NULL CHECK(origin IN ('deterministic','ai')),target_set_id TEXT,evidence_json BLOB NOT NULL DEFAULT '[]' CHECK(json_valid(evidence_json)),evidence_fingerprint TEXT NOT NULL,rationale TEXT NOT NULL DEFAULT '',uncertainty TEXT NOT NULL DEFAULT '',proposal_json BLOB NOT NULL DEFAULT '{}' CHECK(json_valid(proposal_json)),status TEXT NOT NULL CHECK(status IN ('proposed','applied','rejected','stale','blocked','undone')),approval_required INTEGER NOT NULL CHECK(approval_required IN (0,1)),reason TEXT NOT NULL DEFAULT '',config_revision INTEGER NOT NULL CHECK(config_revision>=1),permissions_revision INTEGER NOT NULL CHECK(permissions_revision>=1),applied_ref_json BLOB CHECK(applied_ref_json IS NULL OR json_valid(applied_ref_json)),decided_by TEXT,decided_at TEXT,revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1),created_at TEXT NOT NULL,updated_at TEXT NOT NULL,CHECK(region_id IS NULL OR page_path IS NOT NULL),CHECK(kind='new_document_proposal' OR (document_id IS NOT NULL AND document_id!='' AND version_id IS NOT NULL AND version_id!='')));
-            CREATE INDEX findings_by_job_order ON findings(job_id,created_at,finding_id);
-            CREATE INDEX findings_by_version_status ON findings(version_id,status,finding_id);
-            CREATE INDEX findings_by_project_status ON findings(project_id,status,created_at,finding_id);
-            CREATE INDEX findings_by_fingerprint ON findings(project_id,kind,evidence_fingerprint);
-            CREATE TABLE finding_effects(finding_id TEXT PRIMARY KEY REFERENCES findings(finding_id) ON DELETE CASCADE,effect_id TEXT NOT NULL,kind TEXT NOT NULL,effect_revision INTEGER NOT NULL CHECK(effect_revision>=1));
-            CREATE INDEX finding_effects_effect ON finding_effects(effect_id,finding_id);
-            CREATE TABLE finding_decision_bases(finding_id TEXT PRIMARY KEY REFERENCES findings(finding_id) ON DELETE CASCADE,value BLOB NOT NULL CHECK(json_valid(value)));
-            CREATE TABLE management_link_states(finding_id TEXT PRIMARY KEY REFERENCES findings(finding_id) ON DELETE CASCADE,effect_id TEXT NOT NULL,finding_revision INTEGER NOT NULL CHECK(finding_revision>=1),active INTEGER NOT NULL CHECK(active IN (0,1)));
-            CREATE INDEX management_link_states_effect ON management_link_states(effect_id,finding_id);
-            CREATE TABLE finding_generations(job_id TEXT PRIMARY KEY REFERENCES generation_intents(job_id),draft_id TEXT NOT NULL UNIQUE REFERENCES drafts(draft_id),finding_id TEXT NOT NULL REFERENCES findings(finding_id) ON DELETE CASCADE,scan_job_id TEXT NOT NULL REFERENCES scan_runs(job_id),admission_kind TEXT NOT NULL CHECK(admission_kind IN ('scan_policy','owner_selected','owner_retry')),predecessor_draft_id TEXT UNIQUE REFERENCES drafts(draft_id),value BLOB NOT NULL CHECK(json_valid(value)));
-            CREATE UNIQUE INDEX finding_generations_root ON finding_generations(finding_id) WHERE predecessor_draft_id IS NULL;
-            CREATE INDEX finding_generations_scan ON finding_generations(scan_job_id,draft_id);
-            INSERT INTO findings SELECT * FROM rb_findings;
-            INSERT INTO finding_effects SELECT * FROM rb_fe;
-            INSERT INTO finding_decision_bases SELECT * FROM rb_fdb;
-            INSERT INTO management_link_states SELECT * FROM rb_mls;
-            INSERT INTO finding_generations SELECT * FROM rb_fg;
-            DROP TABLE rb_fg;
-            DROP TABLE rb_mls;
-            DROP TABLE rb_fdb;
-            DROP TABLE rb_fe;
-            DROP TABLE rb_findings;
-            DELETE FROM schema_migrations WHERE revision >= 34;
-            UPDATE libraries SET schema_revision = 33;
-            PRAGMA user_version = 33;
+            PRAGMA foreign_keys = OFF;
+            CREATE TABLE rb_device_sessions(session_id TEXT PRIMARY KEY,principal_id TEXT NOT NULL REFERENCES auth_owner(principal_id),library_id TEXT NOT NULL,auth_epoch TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,device_label TEXT NOT NULL,origin TEXT NOT NULL,created_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL,revoked INTEGER NOT NULL CHECK(revoked IN (0,1)),revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>=1));
+            INSERT INTO rb_device_sessions SELECT session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked,revision FROM device_sessions;
+            DROP TABLE device_sessions;
+            ALTER TABLE rb_device_sessions RENAME TO device_sessions;
+            DELETE FROM resource_revisions WHERE resource_kind = 'config_migration_notice';
+            DELETE FROM schema_migrations WHERE revision >= 36;
+            UPDATE libraries SET schema_revision = 35;
+            PRAGMA user_version = 35;
+            PRAGMA foreign_keys = ON;
             PRAGMA wal_checkpoint(TRUNCATE);
             """
         )
@@ -441,31 +439,47 @@ def test_populated_prior_schema_revision_upgrades_with_premigration_snapshot_and
     try:
         assert sconn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         assert sconn.execute("PRAGMA foreign_key_check").fetchall() == []
-        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 33)
+        assert sconn.execute("SELECT library_id, schema_revision FROM libraries").fetchone() == (library_id, 35)
         assert sconn.execute("SELECT document_id FROM document_versions WHERE version_id = ?", (version_id,)).fetchone() == (doc_id,)
     finally:
         sconn.close()
 
     uconn = sqlite3.connect(f"file:{db_file}?mode=ro", uri=True)
     try:
-        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 35
-        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 35
+        assert uconn.execute("PRAGMA user_version").fetchone()[0] == 36
+        assert uconn.execute("SELECT schema_revision FROM libraries").fetchone()[0] == 36
         assert uconn.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
         assert uconn.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {row[0] for row in uconn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert {"manager_credentials", "manager_tool_calls", "manager_notes"} <= tables
+        revoked_row = uconn.execute(
+            "SELECT revoked, session_kind, revocation_reason FROM device_sessions WHERE session_id = ?",
+            (owner["session"]["session_id"],),
+        ).fetchone()
+        assert revoked_row == (1, "legacy_paired", "retired_legacy_paired_session_epic_015")
     finally:
         uconn.close()
 
-    receipt_after = product.data("GET", f"/api/v1/operations/{key}", client=owner)
+    # Pre-upgrade legacy session is revoked (401); fresh CLI connect succeeds and sees all retained data + migration notice.
+    assert product.request("GET", "/api/v1/session", client=owner)[0] == 401
+    fresh_owner = product.owner("post-upgrade owner")
+    upgraded_cfg = product.data("GET", "/api/v1/configuration", client=fresh_owner)["configuration"]
+    for retired_net in ("remote_enabled", "external_base_url", "allowed_origins"):
+        assert retired_net not in upgraded_cfg["network"]
+    for retired_sec in ("remember_device_default", "pairing_expiry_seconds"):
+        assert retired_sec not in upgraded_cfg["security"]
+    upgraded_status = product.data("GET", "/api/v1/status", client=fresh_owner)
+    assert upgraded_status["listener"].get("migration_notices")
+
+    receipt_after = product.data("GET", f"/api/v1/operations/{key}", client=fresh_owner)
     assert receipt_after["original_status"] == receipt_before["original_status"]
     assert receipt_after["result_metadata"] == receipt_before["result_metadata"]
-    shown = product.cli(["documents", "show", doc_id, "--version", version_id], client=owner)["data"]
-    assert shown == product.data("GET", f"/api/v1/versions/{version_id}", client=owner)
+    shown = product.cli(["documents", "show", doc_id, "--version", version_id], client=fresh_owner)["data"]
+    assert shown == product.data("GET", f"/api/v1/versions/{version_id}", client=fresh_owner)
     assert shown["document_id"] == doc_id and shown["version_id"] == version_id
     for name, expected_body in bodies.items():
         status, actual_body, _ = product.request(
-            "GET", f"/api/v1/versions/{version_id}/file?" + urllib.parse.urlencode({"path": name}), client=owner, raw=True
+            "GET", f"/api/v1/versions/{version_id}/file?" + urllib.parse.urlencode({"path": name}), client=fresh_owner, raw=True
         )
         assert status == 200 and actual_body == expected_body
 

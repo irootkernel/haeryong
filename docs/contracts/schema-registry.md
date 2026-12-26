@@ -16,6 +16,10 @@ reconcile-only mutation and its receipt use that limited recovery projection.
 
 **Normative v1 registry; selected initial freeze recorded by [G-CONTRACT](../testing/contract-freeze.md).** This Markdown registry owns semantic meanings and delegates selected typed fields, enums, defaults and error mappings to the single [machine contract](../../tests/contracts/schema.json), with [executable behavioral fixtures](../../tests/contracts/README.md). The same validator serves package, API/config examples and fixture client/models; no parallel client type definition is authoritative. Unselected future responses remain provisional. These files are not an executed migration or evidence of an implemented production capability. Runtime `schema_version: "1.0"` and API `/api/v1` identify the selected evidence-backed baseline; documentation baseline 1.6.2 incorporates the Grok contract reconciliation and D-10 private-renderer-port approval. Shared enums stay here; [import and transfer workflow](import-workflow.md) is the delegated normative definition of purpose/target fields, action authority, import requests, multi-request key mapping, seal cancellation and list/detail shapes. Normal author JavaScript and one remembered owner-session model remain unchanged.
 
+## Headless retirement transitional Option A note (TASK-015-02)
+
+In [TASK-015-02](../testing/trusted-ui-retirement.md), `tests/contracts/schema.json`, `tests/contracts/operation-manifest.json`, and `tests/contracts/response-sensitivity.json` remain byte-identical to preserve rebuilt Gul `E32-T3` (`5624be70`) SHA-256 digest pins through `TASK-015-04`, while the live headless configuration schema (`internal/application/configuration/schema.json`) and `tests/contracts/config-default.json` enforce the removal of the five retired browser/Tailscale keys and runtime pairing routes return typed JSON `404 NOT_FOUND` (`details.reason = "browser_pairing_retired"`). Post-cutover Gul `E33-T1` owns retiring the five transitional pairing manifest entries and retired config-schema definitions once the old pin is removed.
+
 ## Identity and common fields
 
 | Name | Wire rule |

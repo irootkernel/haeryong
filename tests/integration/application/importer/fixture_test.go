@@ -28,6 +28,7 @@ import (
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	auth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	generation "haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
@@ -429,13 +430,7 @@ func newFixture(t GinkgoTInterface) *fixture {
 	c := importer.New(store, a, store, staging.New())
 	h, err := store.Health(ctx)
 	Expect(err).NotTo(HaveOccurred())
-	p, err := a.CreatePairing(ctx, "http://127.0.0.1:9270", "pure importer fixture", "test")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = a.BootstrapDecide(ctx, domain.PairingDecision{
-		ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(t), Action: "approve",
-	})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := a.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(ctx, a, "http://127.0.0.1:9270", "pure importer fixture")
 	Expect(err).NotTo(HaveOccurred())
 	return &fixture{store: store, core: c, auth: a, token: poll.Token, project: h.Library.UnfiledProjectID}
 }

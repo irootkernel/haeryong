@@ -16,6 +16,7 @@ import (
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -214,13 +215,7 @@ func providerCommandFixture() sourceCommandFixture {
 	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, v1.New(q, nil, nil))
 	Expect(e).NotTo(HaveOccurred())
 	w.BindHandler(base, handler)
-	pair, e := auth.CreatePairing(ctx, base, "provider command owner", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	operation, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: operation, Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, e := authtest.IssueOwner(ctx, auth, base, "provider command owner")
 	Expect(e).NotTo(HaveOccurred())
 	session, e := auth.Authenticate(ctx, poll.Token)
 	Expect(e).NotTo(HaveOccurred())
@@ -461,11 +456,7 @@ func restartProviderDiagnostic(cleanup bool) error {
 	ctx := context.Background()
 	backing := storagetest.New()
 	auth := appauth.New(backing)
-	pair, e := auth.CreatePairing(ctx, "http://127.0.0.1:9481", "offline restart owner", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	operation, e := service.NewID()
-	Expect(e).NotTo(HaveOccurred())
-	_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: operation, Action: "approve"})
+	_, e := authtest.IssueOwner(ctx, auth, "http://127.0.0.1:9481", "offline restart owner")
 	Expect(e).NotTo(HaveOccurred())
 	f := struct{ store *storagetest.MemoryStore }{backing}
 	job, e := service.NewID()

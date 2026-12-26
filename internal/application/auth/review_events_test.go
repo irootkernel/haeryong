@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
@@ -17,13 +18,9 @@ import (
 var _ = It("C1 Review mixed event batches equal individual filtering for owner and scoped readers", Label("unit"), func() {
 	ctx := context.Background()
 	store := storagetest.New()
-	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
 	auth := appauth.New(store)
-	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "review events", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Action: "approve", Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id()})
-	Expect(err).NotTo(HaveOccurred())
-	owner, err := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
+	owner, err := authtest.IssueOwner(ctx, auth, "http://127.0.0.1:9270", "review events")
 	Expect(err).NotTo(HaveOccurred())
 	health, err := store.Health(ctx)
 	Expect(err).NotTo(HaveOccurred())
@@ -112,15 +109,10 @@ var _ = It("C1 Review mixed event batches equal individual filtering for owner a
 var _ = It("TestPassiveAuthenticateAndEventHeadDoNotTouchLastSeenAt", Label("unit"), func() {
 	ctx := context.Background()
 	store := storagetest.New()
-	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
 	auth := appauth.New(store)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	auth.Now = func() time.Time { return now }
-	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "passive owner", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Action: "approve", Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id()})
-	Expect(err).NotTo(HaveOccurred())
-	owner, err := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	owner, err := authtest.IssueOwner(ctx, auth, "http://127.0.0.1:9270", "passive owner")
 	Expect(err).NotTo(HaveOccurred())
 	initial, err := auth.AuthenticatePassive(ctx, owner.Token)
 	Expect(err).NotTo(HaveOccurred())

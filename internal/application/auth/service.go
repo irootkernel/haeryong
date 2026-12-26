@@ -6,11 +6,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"haeryong.local/haeryong/internal/contextrefs"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -42,57 +42,105 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error { a, e := tx.AuthState(); out = a.Settings; return e })
 	return out, err
 }
-func validOrigin(origin string) bool {
+func validLoopbackOrigin(origin string) bool {
 	u, e := url.Parse(origin)
-	return e == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" && u.Opaque == "" && origin == u.Scheme+"://"+u.Host && !strings.ContainsAny(origin, "\r\n\t ")
+	if e != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || origin != u.Scheme+"://"+u.Host || strings.ContainsAny(origin, "\r\n\t ") {
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	return err == nil && port >= 1024 && port <= 65535
 }
-func pairingETag(p domain.Pairing) string { return fmt.Sprintf("\"pairing-%s-r%d\"", p.ID, p.Revision) }
-func (s *Service) CreatePairing(ctx context.Context, origin, label, client string) (domain.PairingCreated, error) {
-	var out domain.PairingCreated
-	if !validOrigin(origin) || !utf8.ValidString(label) || strings.TrimSpace(label) == "" || utf8.RuneCountInString(label) > 128 {
-		return out, sec.ErrInvalid
+
+// IssueLocalOwnerSession issues a revocable cli_local owner session through the
+// protected local-control bootstrap boundary (zero browser pairing, works even
+// when 0 active sessions exist). Preserves C-05a invariants: one-time raw token
+// is returned only on the initial 201 creation and never stored in receipts;
+// same-key replay returns non-secret session metadata (200) without minting a
+// second session; mutated-body replay conflicts with 409 OPERATION_CONFLICT.
+func (s *Service) IssueLocalOwnerSession(ctx context.Context, req domain.LocalOwnerSessionRequest) (domain.Response, error) {
+	if req.OperationID == "" {
+		return domain.Response{}, sec.ErrMissing
 	}
-	id, err := service.NewID()
-	if err != nil {
-		return out, err
+	if !canonicalID.MatchString(req.OperationID) || !validLoopbackOrigin(req.Origin) || !utf8.ValidString(req.DeviceLabel) || strings.TrimSpace(req.DeviceLabel) == "" || utf8.RuneCountInString(req.DeviceLabel) > 128 {
+		return domain.Response{}, sec.ErrInvalid
 	}
-	secret, err := sec.Secret()
-	if err != nil {
-		return out, err
+	var owner string
+	if err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		a, e := tx.AuthState()
+		owner = a.OwnerID
+		return e
+	}); err != nil {
+		return domain.Response{}, err
 	}
-	code, err := sec.Code()
-	if err != nil {
-		return out, err
+	body, _ := json.Marshal(map[string]string{
+		"device_label": req.DeviceLabel,
+		"origin":       req.Origin,
+	})
+	request := domain.Request{
+		Key:    domain.OperationKey{PrincipalID: owner, OperationID: req.OperationID},
+		Method: "POST",
+		Target: "/local/v1/owner-sessions",
+		Body:   body,
 	}
-	now := s.now()
-	err = s.Store.Write(ctx, func(tx app.WriteTx) error {
+	authority := &Authority{Service: s, Bootstrap: true, Principal: owner}
+	var freshToken string
+	var freshSession domain.Session
+	fresh := false
+	resp, err := app.Execute(ctx, s.Store, authority, request, nil, func(tx app.WriteTx, _ domain.Receipt) (domain.Response, error) {
 		state, err := tx.AuthState()
 		if err != nil {
-			return err
+			return domain.Response{}, err
 		}
-		clientHash := sec.Verifier("client", client)
-		pending, created, err := tx.PairingStats(state.AuthEpoch, now.UnixMilli(), clientHash)
+		token, err := sec.Secret()
 		if err != nil {
-			return err
+			return domain.Response{}, err
 		}
-		if client == "" {
-			created = 0
+		sid, err := service.NewID()
+		if err != nil {
+			return domain.Response{}, err
 		}
-		if pending >= 5 || created >= 2 {
-			return sec.ErrLimited
+		now := s.now()
+		record := domain.Session{
+			ID:          sid,
+			PrincipalID: state.OwnerID,
+			LibraryID:   state.LibraryID,
+			AuthEpoch:   state.AuthEpoch,
+			TokenHash:   sec.Verifier("session", token),
+			DeviceLabel: req.DeviceLabel,
+			Origin:      req.Origin,
+			CreatedAt:   now,
+			LastSeenAt:  now,
+			SessionKind: "cli_local",
 		}
-		p := domain.Pairing{ID: id, DeviceLabel: label, Origin: origin, CreatedAt: now, ExpiresAt: time.Unix(now.Unix()+state.Settings.PairingExpirySeconds, int64(now.Nanosecond())).UTC(), State: "pending", Revision: 1, SecretHash: sec.Verifier("pairing", secret), CodeHash: sec.Verifier("code:"+id, code), ClientHash: clientHash, AuthEpoch: state.AuthEpoch, PollAfter: now}
-		p.ETag = pairingETag(p)
-		if err := tx.PutPairing(p); err != nil {
-			return err
+		if err := tx.PutSession(record); err != nil {
+			return domain.Response{}, err
 		}
-		out = domain.PairingCreated{Pairing: p, Code: code, PollingSecret: secret}
-		return nil
+		record, err = tx.SessionByID(record.ID)
+		if err != nil {
+			return domain.Response{}, err
+		}
+		record, err = sec.Check(record, state, now)
+		if err != nil {
+			return domain.Response{}, err
+		}
+		if err := tx.AuthAudit(state.OwnerID, sid, "session_issued"); err != nil {
+			return domain.Response{}, err
+		}
+		// Never persist the raw bearer token in operation_receipts.
+		storedBody, _ := json.Marshal(domain.LocalOwnerSessionResult{Session: record})
+		fresh = true
+		freshToken = token
+		freshSession = record
+		return domain.Response{Status: 201, Body: storedBody}, nil
 	})
 	if err != nil {
-		return domain.PairingCreated{}, err
+		return domain.Response{}, err
 	}
-	return out, nil
+	if fresh {
+		liveBody, _ := json.Marshal(domain.LocalOwnerSessionResult{Session: freshSession, Token: freshToken})
+		return domain.Response{Status: 201, Body: liveBody}, nil
+	}
+	return domain.Response{Status: 200, Body: resp.Body}, nil
 }
 func (s *Service) authenticateTx(ctx context.Context, tx app.WriteTx, token string, touch bool) (domain.Session, error) {
 	if binding, ok := ctx.Value(cockpitKey{}).(cockpitBinding); ok {
@@ -169,189 +217,6 @@ func (s *Service) checkSession(ctx context.Context, token string, touch bool) (d
 	var record domain.Session
 	err := s.Store.Write(ctx, func(tx app.WriteTx) error { var e error; record, e = s.authenticateTx(ctx, tx, token, touch); return e })
 	return record, err
-}
-func (s *Service) Poll(ctx context.Context, id, secret, origin string) (domain.PairingPoll, error) {
-	var out domain.PairingPoll
-	if !sec.ValidSecret(secret) || !validOrigin(origin) {
-		return out, sec.ErrRequired
-	}
-	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		state, err := tx.AuthState()
-		if err != nil {
-			return err
-		}
-		p, err := tx.Pairing(id)
-		if errors.Is(err, domain.ErrNotFound) {
-			return sec.ErrRequired
-		}
-		if err != nil {
-			return err
-		}
-		if p.Origin != origin || !sec.Equal(p.SecretHash, sec.Verifier("pairing", secret)) {
-			return sec.ErrRequired
-		}
-		now := s.now()
-		if !now.Before(p.ExpiresAt) || p.AuthEpoch != state.AuthEpoch {
-			out.State = "expired"
-			return nil
-		}
-		if p.Consumed {
-			return domain.ErrTransition
-		}
-		if p.State == "rejected" {
-			out.State = p.State
-			return nil
-		}
-		if now.Before(p.PollAfter) {
-			return sec.ErrLimited
-		}
-		p.PollAfter = now.Add(2 * time.Second)
-		out.State = p.State
-		if p.State == "approved" {
-			token, err := sec.Secret()
-			if err != nil {
-				return err
-			}
-			sid, err := service.NewID()
-			if err != nil {
-				return err
-			}
-			record := domain.Session{ID: sid, PrincipalID: state.OwnerID, LibraryID: state.LibraryID, AuthEpoch: state.AuthEpoch, TokenHash: sec.Verifier("session", token), DeviceLabel: p.DeviceLabel, Origin: p.Origin, CreatedAt: now, LastSeenAt: now}
-			if err := tx.PutSession(record); err != nil {
-				return err
-			}
-			p.Consumed = true
-			p.Revision++
-			record, err = tx.SessionByID(record.ID)
-			if err != nil {
-				return err
-			}
-			record, err = sec.Check(record, state, now)
-			if err != nil {
-				return err
-			}
-			out.Session = &record
-			out.Token = token
-			if err := tx.AuthAudit(state.OwnerID, sid, "session_issued"); err != nil {
-				return err
-			}
-		}
-		return tx.PutPairing(p)
-	})
-	if err != nil {
-		return domain.PairingPoll{}, err
-	}
-	return out, nil
-}
-func (s *Service) Pairings(ctx context.Context, token string) ([]domain.Pairing, error) {
-	return s.pairings(ctx, token, false)
-}
-func (s *Service) BootstrapPairings(ctx context.Context) ([]domain.Pairing, error) {
-	return s.pairings(ctx, "", true)
-}
-func (s *Service) pairings(ctx context.Context, token string, bootstrap bool) ([]domain.Pairing, error) {
-	out := []domain.Pairing{}
-	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
-		if !bootstrap {
-			if record, e := s.authenticateTx(ctx, tx, token, !IsPassiveRead(ctx)); e != nil {
-				return e
-			} else if record.Scope.Kind != "owner" {
-				return domain.ErrDenied
-			}
-		}
-		state, e := tx.AuthState()
-		if e != nil {
-			return e
-		}
-		rows, e := tx.Pairings(true)
-		if e != nil {
-			return e
-		}
-		for _, p := range rows {
-			if p.AuthEpoch == state.AuthEpoch && s.now().Before(p.ExpiresAt) {
-				out = append(out, p)
-			}
-		}
-		return nil
-	})
-	return out, err
-}
-func (s *Service) Decide(ctx context.Context, token string, d domain.PairingDecision) (domain.Response, error) {
-	return s.decide(ctx, token, d, false)
-}
-func (s *Service) BootstrapDecide(ctx context.Context, d domain.PairingDecision) (domain.Response, error) {
-	return s.decide(ctx, "", d, true)
-}
-func (s *Service) decide(ctx context.Context, token string, d domain.PairingDecision, bootstrap bool) (domain.Response, error) {
-	if d.Action != "approve" && d.Action != "reject" {
-		return domain.Response{}, sec.ErrInvalid
-	}
-	var owner string
-	if bootstrap {
-		err := s.Store.Write(ctx, func(tx app.WriteTx) error { a, e := tx.AuthState(); owner = a.OwnerID; return e })
-		if err != nil {
-			return domain.Response{}, err
-		}
-	} else {
-		record, err := s.Authenticate(ctx, token)
-		if err != nil {
-			return domain.Response{}, err
-		}
-		owner = record.PrincipalID
-	}
-	if d.OperationID == "" || d.ETag == "" {
-		return domain.Response{}, sec.ErrMissing
-	}
-	if !canonicalID.MatchString(d.OperationID) || !canonicalID.MatchString(d.ID) || !pairingValidator.MatchString(d.ETag) {
-		return domain.Response{}, sec.ErrInvalid
-	}
-	body, _ := json.Marshal(map[string]string{"code_verifier": sec.Verifier("code:"+d.ID, d.Code), "origin": d.Origin})
-	request := domain.Request{Key: domain.OperationKey{PrincipalID: owner, OperationID: d.OperationID}, Method: "POST", Target: "/api/v1/auth/pairings/" + d.ID + "/" + d.Action, Body: body, Preconditions: map[string]string{"If-Match": d.ETag}}
-	authority := &Authority{Service: s, Token: token, Bootstrap: bootstrap, Principal: owner}
-	return app.Execute(ctx, s.Store, authority, request, nil, func(tx app.WriteTx, _ domain.Receipt) (domain.Response, error) {
-		if d.ETag == "" {
-			return domain.Response{}, sec.ErrMissing
-		}
-		p, err := tx.Pairing(d.ID)
-		if err != nil {
-			return domain.Response{}, err
-		}
-		if p.ETag != d.ETag {
-			return domain.Response{}, domain.ErrPrecondition
-		}
-		state, err := tx.AuthState()
-		if err != nil {
-			return domain.Response{}, err
-		}
-		if p.AuthEpoch != state.AuthEpoch || !s.now().Before(p.ExpiresAt) || p.Consumed {
-			return domain.Response{}, domain.ErrTransition
-		}
-		if d.Origin != p.Origin || !sec.Equal(p.CodeHash, sec.Verifier("code:"+p.ID, d.Code)) {
-			return domain.Response{}, sec.ErrInvalid
-		}
-		if (d.Action == "approve" && p.State != "pending") || (d.Action == "reject" && p.State != "pending" && p.State != "approved") {
-			return domain.Response{}, domain.ErrTransition
-		}
-		if d.Action == "approve" {
-			p.State = "approved"
-		} else {
-			p.State = "rejected"
-		}
-		p.Revision++
-		p.ETag = pairingETag(p)
-		if err := tx.PutPairing(p); err != nil {
-			return domain.Response{}, err
-		}
-		actor := owner
-		if bootstrap {
-			actor = "bootstrap"
-		}
-		if err := tx.AuthAudit(actor, p.ID, "pairing_"+p.State); err != nil {
-			return domain.Response{}, err
-		}
-		data, _ := json.Marshal(p)
-		return domain.Response{Status: 200, Body: data, Headers: map[string]string{"ETag": p.ETag}}, nil
-	})
 }
 func (s *Service) Sessions(ctx context.Context, token string) ([]domain.Session, error) {
 	out := []domain.Session{}
@@ -698,7 +563,7 @@ type Authority struct {
 func (s *Service) Authority(token string) app.Authority { return &Authority{Service: s, Token: token} }
 func (a *Authority) Authorize(ctx context.Context, r domain.Request) error {
 	if a.Bootstrap {
-		if !strings.HasPrefix(r.Target, "/api/v1/auth/pairings/") || (!strings.HasSuffix(r.Target, "/approve") && !strings.HasSuffix(r.Target, "/reject")) {
+		if r.Target != "/local/v1/owner-sessions" {
 			return domain.ErrDenied
 		}
 		return nil
@@ -1130,8 +995,6 @@ func (s *Service) FilterEvent(ctx context.Context, token string, event domain.Ev
 	})
 	return event, err
 }
-
-var pairingValidator = regexp.MustCompile(`^"pairing-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-r[1-9][0-9]*"$`)
 
 // AuthenticateWrite supplies current bearer checks inside a caller-owned typed
 // writer transaction without recursively acquiring the Store mutex.

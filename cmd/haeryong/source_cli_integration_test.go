@@ -27,6 +27,7 @@ import (
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -218,12 +219,7 @@ func newSourceCommandFixture(t GinkgoTInterface) sourceCommandFixture {
 	handler, e := httpauth.New(auth, httpauth.Policy{Hosts: []string{endpoint.Host}, Origins: []string{base}}, productRoutes{httpsource.New(sourceCore), httpconfig.New(configuration), v1.New(query.New(store, auth, store), nil, nil), httpimports.New(imports)})
 	Expect(e).NotTo(HaveOccurred())
 	w.BindHandler(base, handler)
-	pair, e := auth.CreatePairing(ctx, base, "source command owner", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	id, _ := service.NewID()
-	_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id, Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, e := authtest.IssueOwner(ctx, auth, base, "source command owner")
 	Expect(e).NotTo(HaveOccurred())
 	session, e := auth.Authenticate(ctx, poll.Token)
 	Expect(e).NotTo(HaveOccurred())

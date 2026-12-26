@@ -161,10 +161,12 @@ def test_ai_off_default_startup_capabilities_status_zero_spawn_and_fail_closed_r
     assert scheduler_status["available"] is False
     assert scheduler_status["reason"] == "ai_disabled"
 
-    # GET / returns 200 serving built SPA shell HTML.
-    root_status, root_html, _ = product.request("GET", "/", raw=True)
-    assert root_status == 200
-    assert b"<html" in root_html.lower()
+    # GET / returns typed JSON 404 (trusted_ui_retired), never HTML.
+    root_status, root_body, root_headers = product.request("GET", "/", raw=True)
+    assert root_status == 404
+    assert root_headers.get("Content-Type") == "application/json; charset=utf-8"
+    assert b"<html" not in root_body.lower()
+    assert json.loads(root_body)["error"]["details"]["reason"] == "trusted_ui_retired"
 
     # Every AI HTTP route family fails closed with 503 FEATURE_NOT_READY (reason: ai_disabled), no Retry-After.
     sample_id = str(uuid.uuid4())

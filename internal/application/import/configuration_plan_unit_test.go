@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	auth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
@@ -43,11 +44,7 @@ func newPureImportFixture(t GinkgoTInterface) *pureImportFixture {
 	f.profile.ProfileID = h.Library.ProfileID
 	f.profile.LibraryID = h.Library.ID
 	f.project = h.Library.UnfiledProjectID
-	p, e := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "pure importer fixture", "test")
-	Expect(e).NotTo(HaveOccurred())
-	_, e = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(t), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := f.auth.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, e := authtest.IssueOwner(ctx, f.auth, "http://127.0.0.1:9270", "pure importer fixture")
 	Expect(e).NotTo(HaveOccurred())
 	f.token = poll.Token
 	return f
@@ -129,7 +126,7 @@ var _ = It("TestActualConfigurationPlanNaturalReplayAliasAndRollback", Label("un
 	baseline, e := core.Read(ctx, f.token)
 	Expect(e).NotTo(HaveOccurred())
 
-	request := config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: map[string]any{"security": map[string]any{"remember_device_default": false}}}
+	request := config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("1800")}}}
 	response, e := core.Plan(ctx, f.token, key(t), request)
 	Expect(e).NotTo(HaveOccurred())
 
@@ -145,7 +142,7 @@ var _ = It("TestActualConfigurationPlanNaturalReplayAliasAndRollback", Label("un
 	Expect(e).NotTo(HaveOccurred())
 	Expect(current.ConfigRevision).To(Equal(baseline.ConfigRevision + 1))
 	Expect(current.ETag).NotTo(Equal(baseline.ETag))
-	Expect(bytes.Contains(current.Value, []byte(`"remember_device_default":false`))).To(BeTrue())
+	Expect(bytes.Contains(current.Value, []byte(`"session_idle_seconds":1800`))).To(BeTrue())
 
 	now = now.Add(time.Hour)
 	same, e := core.Commit(ctx, f.token, plan.ID, "", commit)
@@ -161,7 +158,7 @@ var _ = It("TestActualConfigurationPlanNaturalReplayAliasAndRollback", Label("un
 	Expect(errors.Is(e, domain.ErrConflict)).To(BeTrue())
 
 	request.ExpectedRevision = current.ConfigRevision
-	request.Changes = map[string]any{"security": map[string]any{"pairing_expiry_seconds": json.Number("200")}}
+	request.Changes = map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("3600")}}
 	response, e = core.Plan(ctx, f.token, "", request)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(json.Unmarshal(response.Body, &plan)).To(Succeed())

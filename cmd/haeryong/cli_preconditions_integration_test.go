@@ -61,7 +61,7 @@ var _ = Describe("T-016-04 CLI preconditions, flags, ports, and service guards",
 			s := w.Selection()
 			wCLI(w, code, append(args, profileArgs(s)...)...)
 		},
-		Entry("auth pair exits 5", []string{"auth", "pair"}, 5),
+		Entry("auth pair exits 2", []string{"auth", "pair"}, 2),
 		Entry("init --endpoint exits 2", []string{"init", "--endpoint", "https://example.invalid"}, 2),
 	)
 

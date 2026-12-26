@@ -107,13 +107,6 @@ func (s *Service) validateEffectiveEndpoint(candidate map[string]any) error {
 		return nil
 	}
 	localHost := originAuthority(local)
-	if network["remote_enabled"] == true {
-		external, _ := network["external_base_url"].(string)
-		remote, err := url.Parse(external)
-		if err == nil && remote.Host != "" && originAuthority(remote) == localHost {
-			return invalid("/network/external_base_url", "external host must differ from the effective local management host")
-		}
-	}
 	for _, mapping := range RendererMappings(candidate) {
 		for _, endpoint := range []string{mapping.Origin, mapping.Upstream} {
 			parsed, err := url.Parse(endpoint)
@@ -123,6 +116,30 @@ func (s *Service) validateEffectiveEndpoint(candidate map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// MigrationNotices reads any persisted configuration/session migration notices
+// recorded during schema upgrades (e.g., EPIC-015 rev 35 -> 36).
+func (s *Service) MigrationNotices(ctx context.Context) ([]map[string]any, error) {
+	if s.Store == nil {
+		return nil, nil
+	}
+	var out []map[string]any
+	err := s.Store.Write(ctx, func(tx app.WriteTx) error {
+		row, e := tx.ResourceRow("config_migration_notice", "epic-015-task-02")
+		if errors.Is(e, domain.ErrNotFound) {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		var notice map[string]any
+		if uErr := json.Unmarshal(row.Value, &notice); uErr == nil && len(notice) > 0 {
+			out = append(out, notice)
+		}
+		return nil
+	})
+	return out, err
 }
 func encoded(v any) []byte { b, _ := json.Marshal(v); return b }
 func (s *Service) owner(ctx context.Context, tx app.WriteTx, token string) (domain.Session, error) {
@@ -417,23 +434,7 @@ func networkEndpointChanged(old, next map[string]any) bool {
 	nextListener, _ := nextNet["listener"].(map[string]any)
 	oldPort, _ := integerValue(oldListener["port"], "")
 	nextPort, _ := integerValue(nextListener["port"], "")
-	if oldPort != nextPort {
-		return true
-	}
-	if (oldNet["remote_enabled"] == true) != (nextNet["remote_enabled"] == true) {
-		return true
-	}
-	normExt := func(raw any) string {
-		s, ok := raw.(string)
-		if !ok || s == "" {
-			return ""
-		}
-		if norm, _, _, ok := CanonicalOrigin(s); ok {
-			return norm
-		}
-		return s
-	}
-	return normExt(oldNet["external_base_url"]) != normExt(nextNet["external_base_url"])
+	return oldPort != nextPort
 }
 
 func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest) (domain.Response, error) {
@@ -525,9 +526,6 @@ func (s *Service) Plan(ctx context.Context, token, key string, input PlanRequest
 	}
 	next := Merge(old, changes)
 	if e = Validate(next); e != nil {
-		return domain.Response{}, e
-	}
-	if e = ValidateSinglePortAlignment(next, !networkEndpointChanged(old, next)); e != nil {
 		return domain.Response{}, e
 	}
 	if e = s.validateRuntimeOriginChange(old, next); e != nil {
@@ -715,9 +713,6 @@ func (s *Service) Commit(ctx context.Context, token, id, alias string, input Com
 			// original response and never repeat this switch or its restart.
 			if s.exposureImpact(old, next).Changed && !hasExposurePreview(plan.Impact) {
 				return ErrStalePlan
-			}
-			if e = ValidateSinglePortAlignment(next, !networkEndpointChanged(old, next)); e != nil {
-				return e
 			}
 			if e = s.validateRuntimeOriginChangeTx(tx, old, next); e != nil {
 				return e

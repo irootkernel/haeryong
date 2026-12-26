@@ -859,34 +859,32 @@ func (s *memCallerState) Open(snapshot transfer.Snapshot, entry transfer.Entry) 
 // memWorld provides a complete isolated in-memory runtime for cmd/haeryong tests:
 // memfs, memnet, fakeexec, in-memory callerState, and in-memory service.FS.
 type memWorld struct {
-	fs                   *memCmdFS
-	runner               *fakeexec.FakeRunner
-	mu                   sync.Mutex
-	states               map[string]*memCallerState
-	transports           map[string]http.RoundTripper
-	dials                map[string]func(context.Context, string, string) (net.Conn, error)
-	auths                map[string]*appauth.Service
-	stdin                io.Reader
-	executable           string
-	originRecords        func() ([]origins.Record, error)
-	originBindingMatch   func([]byte) error
-	tailscaleServeStatus func(context.Context) ([]byte, error)
-	nextPort             atomic.Int32
-	nextDir              atomic.Int32
+	fs                 *memCmdFS
+	runner             *fakeexec.FakeRunner
+	mu                 sync.Mutex
+	states             map[string]*memCallerState
+	transports         map[string]http.RoundTripper
+	dials              map[string]func(context.Context, string, string) (net.Conn, error)
+	auths              map[string]*appauth.Service
+	stdin              io.Reader
+	executable         string
+	originRecords      func() ([]origins.Record, error)
+	originBindingMatch func([]byte) error
+	nextPort           atomic.Int32
+	nextDir            atomic.Int32
 }
 
 func newMemWorld() *memWorld {
 	w := &memWorld{
-		fs:                   newMemCmdFS(),
-		runner:               fakeexec.NewFakeRunner(),
-		states:               map[string]*memCallerState{},
-		transports:           map[string]http.RoundTripper{},
-		dials:                map[string]func(context.Context, string, string) (net.Conn, error){},
-		auths:                map[string]*appauth.Service{},
-		executable:           "/mem/bin/haeryong",
-		originRecords:        func() ([]origins.Record, error) { return nil, nil },
-		originBindingMatch:   func([]byte) error { return nil },
-		tailscaleServeStatus: func(context.Context) ([]byte, error) { return nil, errors.New("tailscale not mocked") },
+		fs:                 newMemCmdFS(),
+		runner:             fakeexec.NewFakeRunner(),
+		states:             map[string]*memCallerState{},
+		transports:         map[string]http.RoundTripper{},
+		dials:              map[string]func(context.Context, string, string) (net.Conn, error){},
+		auths:              map[string]*appauth.Service{},
+		executable:         "/mem/bin/haeryong",
+		originRecords:      func() ([]origins.Record, error) { return nil, nil },
+		originBindingMatch: func([]byte) error { return nil },
 	}
 	w.nextPort.Store(19300)
 	// Default fake plutil converting JSON <-> XML-tagged JSON for launchd tests.
@@ -1128,29 +1126,24 @@ func (w *memWorld) Env() *cmdEnv {
 			}
 			return nil
 		},
-		BootstrapPairings: func(ctx context.Context, _ service.Profile, id service.Identity) ([]domain.Pairing, error) {
+		IssueOwnerSession: func(ctx context.Context, _ service.Profile, id service.Identity, operationID, deviceLabel string) (domain.LocalOwnerSessionResult, error) {
 			w.mu.Lock()
 			a := w.auths[id.Endpoint]
 			w.mu.Unlock()
 			if a == nil {
-				return nil, fmt.Errorf("memWorld: no auth service bound for %s", id.Endpoint)
+				return domain.LocalOwnerSessionResult{}, fmt.Errorf("memWorld: no auth service bound for %s", id.Endpoint)
 			}
-			return a.BootstrapPairings(ctx)
-		},
-		BootstrapDecision: func(ctx context.Context, _ service.Profile, id service.Identity, d domain.PairingDecision) (domain.Pairing, error) {
-			w.mu.Lock()
-			a := w.auths[id.Endpoint]
-			w.mu.Unlock()
-			if a == nil {
-				return domain.Pairing{}, fmt.Errorf("memWorld: no auth service bound for %s", id.Endpoint)
-			}
-			r, err := a.BootstrapDecide(ctx, d)
+			resp, err := a.IssueLocalOwnerSession(ctx, domain.LocalOwnerSessionRequest{
+				OperationID: operationID,
+				DeviceLabel: deviceLabel,
+				Origin:      id.Endpoint,
+			})
 			if err != nil {
-				return domain.Pairing{}, err
+				return domain.LocalOwnerSessionResult{}, err
 			}
-			var out domain.Pairing
-			if err := json.Unmarshal(r.Body, &out); err != nil {
-				return out, err
+			var out domain.LocalOwnerSessionResult
+			if err := json.Unmarshal(resp.Body, &out); err != nil {
+				return domain.LocalOwnerSessionResult{}, err
 			}
 			return out, nil
 		},
@@ -1172,15 +1165,6 @@ func (w *memWorld) Env() *cmdEnv {
 				return fn(binding)
 			}
 			return nil
-		},
-		TailscaleServeStatus: func(ctx context.Context) ([]byte, error) {
-			w.mu.Lock()
-			fn := w.tailscaleServeStatus
-			w.mu.Unlock()
-			if fn != nil {
-				return fn(ctx)
-			}
-			return nil, errors.New("tailscale not mocked")
 		},
 	}
 }

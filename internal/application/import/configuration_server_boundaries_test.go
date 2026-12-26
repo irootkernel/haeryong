@@ -6,13 +6,13 @@ import (
 	"errors"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpconfig "haeryong.local/haeryong/internal/adapters/http/configuration"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/domain"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/internal/testutil/memnet"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	"fmt"
 	. "github.com/onsi/ginkgo/v2"
@@ -57,7 +57,7 @@ var _ = It("TestConfigurationPlanCannotUseFutureRevisionToApproveStaleSnapshot",
 	case <-time.After(5 * time.Second):
 		Fail(fmt.Sprint("plan did not reach validation/revision boundary"))
 	}
-	other, e := baseCore.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: map[string]any{"security": map[string]any{"remember_device_default": false}}})
+	other, e := baseCore.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("1800")}}})
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
 	var plan domain.ConfigurationPlan
@@ -91,12 +91,12 @@ var _ = It("TestConfigurationPlanCannotUseFutureRevisionToApproveStaleSnapshot",
 
 		_, e = staleCore.Commit(ctx, f.token, stale.ID, "", config.CommitRequest{ExpectedRevision: baseline.ConfigRevision + 1, Confirmed: true})
 		actual, readError := baseCore.Read(ctx, f.token)
-		Fail(fmt.Sprintf("future expected revision approved stale effective snapshot: commit_error=%v current_read_error=%v unrelated_change_retained=%v", e, readError, bytes.Contains(actual.Value, []byte(`"remember_device_default":false`))))
+		Fail(fmt.Sprintf("future expected revision approved stale effective snapshot: commit_error=%v current_read_error=%v unrelated_change_retained=%v", e, readError, bytes.Contains(actual.Value, []byte(`"session_idle_seconds":1800`))))
 	}
 	Expect(!errors.Is(result.err, domain.ErrPrecondition)).To(BeFalse(), func() string { return fmt.Sprint("unexpected stale snapshot rejection", result.err) })
 
 	current, e := baseCore.Read(ctx, f.token)
-	Expect(e != nil || current.ConfigRevision != baseline.ConfigRevision+1 || !bytes.Contains(current.Value, []byte(`"remember_device_default":false`))).To(BeFalse(), func() string { return fmt.Sprint("competing configuration was changed", e) })
+	Expect(e != nil || current.ConfigRevision != baseline.ConfigRevision+1 || !bytes.Contains(current.Value, []byte(`"session_idle_seconds":1800`))).To(BeFalse(), func() string { return fmt.Sprint("competing configuration was changed", e) })
 
 })
 var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks", Label("unit"), func() {
@@ -137,7 +137,7 @@ var _ = It("TestActualHTTPConfigurationEmptyOptionalKeyIsInvalidAndAbsentWorks",
 	view, e := core.Read(ctx, f.token)
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
-	request := config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: view.ConfigRevision, Changes: map[string]any{"security": map[string]any{"remember_device_default": false}}}
+	request := config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: view.ConfigRevision, Changes: map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("1800")}}}
 	status, _ := send("/api/v1/configuration/plans", request, true)
 	Expect(status != 400).To(BeFalse(), func() string { return fmt.Sprintf("supplied empty plan key HTTP%d want400", status) })
 
@@ -203,15 +203,7 @@ var _ = It("TestConfigurationExpiryAppliesAfterDurableCommitAndKeepsOriginalRece
 	events, e := f.store.Events(ctx, epoch, head, 64)
 	Expect(e != nil || len(events) != 1 || events[0].Kind != "configuration.changed" || events[0].Revision != baseline.ConfigRevision+1).To(BeFalse(), func() string { return fmt.Sprint("configuration outcome and atomic policy event diverged", events, e) })
 
-	pair, e := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "fresh owner after expiry", "fixture-fresh")
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	{
-
-		_, e = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: key(t), Action: "approve"})
-		Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	}
-
-	fresh, e := f.auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	fresh, e := authtest.IssueOwner(ctx, f.auth, "http://127.0.0.1:9270", "fresh owner after expiry")
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 
 	replay, e := core.Commit(ctx, fresh.Token, plan.ID, "", commit)
@@ -231,31 +223,22 @@ var _ = It("TestConfigurationEffectiveEndpointCollisionFailsPlanAndCommit", Labe
 	plain := config.New(f.store, f.auth, nil)
 	baseline, e := plain.Read(ctx, f.token)
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-	var current struct {
-		Network struct {
-			Listener struct {
-				Port int `json:"port"`
-			} `json:"listener"`
-		} `json:"network"`
-	}
-	Expect(json.Unmarshal(baseline.Value, &current) != nil).To(BeFalse())
-	port := current.Network.Listener.Port
-	changes := func(external string) map[string]any {
-		return map[string]any{"network": map[string]any{
-			"remote_enabled":    true,
-			"external_base_url": external,
-			"allowed_origins":   []any{"http://127.0.0.1:" + strconv.Itoa(port), external},
-		}}
-	}
 
-	// A fresh proposal whose external host equals the configured listener
-	// host fails the static rule before any plan is persisted.
-	_, e = plain.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: changes("https://127.0.0.1:" + strconv.Itoa(port))})
-	Expect(e == nil).To(BeFalse(), func() string { return "static collision accepted at plan time" })
+	// Retired remote_enabled/external_base_url/allowed_origins keys are rejected at plan time.
+	_, e = plain.Plan(ctx, f.token, key(t), config.PlanRequest{
+		Scope:            config.Scope{Kind: "library"},
+		ExpectedRevision: baseline.ConfigRevision,
+		Changes:          map[string]any{"network": map[string]any{"remote_enabled": true}},
+	})
+	Expect(e == nil).To(BeFalse(), func() string { return "retired remote_enabled accepted at plan time" })
 
-	// A noncolliding external plan commits and advances the revision, even
-	// while the daemon runs under a CLI listener override on another port.
-	committed, e := plain.Plan(ctx, f.token, key(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: baseline.ConfigRevision, Changes: changes("https://haeryong.private:" + strconv.Itoa(port))})
+	// A noncolliding local listener port change commits and advances the revision,
+	// even while the daemon runs under a CLI listener override on another port.
+	committed, e := plain.Plan(ctx, f.token, key(t), config.PlanRequest{
+		Scope:            config.Scope{Kind: "library"},
+		ExpectedRevision: baseline.ConfigRevision,
+		Changes:          map[string]any{"network": map[string]any{"listener": map[string]any{"port": json.Number("9370")}}},
+	})
 	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
 	var plan struct {
 		ID string `json:"plan_id"`

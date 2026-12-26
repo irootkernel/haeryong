@@ -67,19 +67,14 @@ var _ = It("T-019-03-02 dispatches all 10 /local/v1 operations in operation-mani
 	client := &http.Client{Transport: &http.Transport{DialContext: pipe.DialContext}}
 	nonce := strings.Repeat("01", 32)
 
-	// Create a real owner session before dispatching so pairing and workflow-grant
-	// requests pass authentication and reach route/method dispatch.
+	// Create a real owner session via headless local-control issuance before
+	// dispatching so workflow-grant and copy requests pass authentication.
 	ctx := context.Background()
-	created, err := core.CreatePairing(ctx, "http://127.0.0.1:9270", "lc-owner", "127.0.0.1")
-	Expect(err).NotTo(HaveOccurred())
 	opID, err := service.NewID()
 	Expect(err).NotTo(HaveOccurred())
-	_, err = core.BootstrapDecide(ctx, domain.PairingDecision{
-		ID: created.ID, Code: created.Code, Origin: "http://127.0.0.1:9270", ETag: created.ETag, OperationID: opID, Action: "approve",
-	})
+	issued, err := IssueOwnerSession(WithDialContext(ctx, pipe.DialContext), profile, started, opID, "lc-owner")
 	Expect(err).NotTo(HaveOccurred())
-	polled, err := core.Poll(ctx, created.ID, created.PollingSecret, "http://127.0.0.1:9270")
-	Expect(err).NotTo(HaveOccurred())
+	Expect(issued.Token).NotTo(BeEmpty())
 
 	localCount := 0
 	for _, op := range manifest.Operations {
@@ -94,28 +89,28 @@ var _ = It("T-019-03-02 dispatches all 10 /local/v1 operations in operation-mani
 			req.Header.Set("X-Haeryong-Nonce", nonce)
 			req.Header.Set("X-Haeryong-Proof", requestProof(profile.ControlKey, nonce, op.Method, concrete, id.InstanceID))
 		} else if op.Path == pairingsPath || strings.HasPrefix(op.Path, pairingsPath+"/") {
-			key := ""
-			etag := ""
-			if op.Method == http.MethodPost {
-				key = "88888888-8888-4888-8888-888888888888"
-				etag = `"etag-parity"`
-				req.Header.Set("Idempotency-Key", key)
-				req.Header.Set("If-Match", etag)
-			}
-			req.Header.Set("X-Haeryong-Nonce", nonce)
-			req.Header.Set("X-Haeryong-Proof", bootstrapProof(profile.ControlKey, nonce, id.InstanceID, op.Method, concrete, key, etag, nil))
+			// Option A (EPIC-015): retired local_only pairing routes remain in the frozen
+			// Gul 5624be70 manifest and return typed 404 NOT_FOUND at runtime.
+			resp, err := client.Do(req)
+			Expect(err).NotTo(HaveOccurred(), "%s %s", op.Method, concrete)
+			buf := make([]byte, 2048)
+			n, _ := resp.Body.Read(buf)
+			_ = resp.Body.Close()
+			Expect(resp.StatusCode).To(Equal(http.StatusNotFound), "retired pairing op %s (%s %s)", op.ID, op.Method, concrete)
+			Expect(string(buf[:n])).To(ContainSubstring(`"code":"NOT_FOUND"`))
+			continue
 		} else if op.Path == workflowGrantsPath || strings.HasPrefix(op.Path, workflowGrantsPath+"/") {
 			key := "99999999-9999-4999-8999-999999999999"
-			req.Header.Set("Authorization", "Bearer "+polled.Token)
+			req.Header.Set("Authorization", "Bearer "+issued.Token)
 			req.Header.Set("Idempotency-Key", key)
 			req.Header.Set("X-Haeryong-Nonce", nonce)
-			req.Header.Set("X-Haeryong-Proof", workflowRequestProof(profile, id, nonce, op.Method, concrete, key, polled.Token, nil))
+			req.Header.Set("X-Haeryong-Proof", workflowRequestProof(profile, id, nonce, op.Method, concrete, key, issued.Token, nil))
 		} else if op.Path == copiesPath {
 			key := "77777777-7777-4777-8777-777777777777"
-			req.Header.Set("Authorization", "Bearer "+polled.Token)
+			req.Header.Set("Authorization", "Bearer "+issued.Token)
 			req.Header.Set("Idempotency-Key", key)
 			req.Header.Set("X-Haeryong-Nonce", nonce)
-			req.Header.Set("X-Haeryong-Proof", copyRequestProof(profile, id, nonce, key, polled.Token, nil))
+			req.Header.Set("X-Haeryong-Proof", copyRequestProof(profile, id, nonce, key, issued.Token, nil))
 		}
 		resp, err := client.Do(req)
 		Expect(err).NotTo(HaveOccurred(), "%s %s", op.Method, concrete)
@@ -157,10 +152,10 @@ var _ = It("T-019-03-02 dispatches all 10 /local/v1 operations in operation-mani
 		Expect(err).NotTo(HaveOccurred())
 		if tc.sign {
 			key := "99999999-9999-4999-8999-999999999999"
-			req.Header.Set("Authorization", "Bearer "+polled.Token)
+			req.Header.Set("Authorization", "Bearer "+issued.Token)
 			req.Header.Set("Idempotency-Key", key)
 			req.Header.Set("X-Haeryong-Nonce", nonce)
-			req.Header.Set("X-Haeryong-Proof", workflowRequestProof(profile, id, nonce, tc.method, tc.path, key, polled.Token, nil))
+			req.Header.Set("X-Haeryong-Proof", workflowRequestProof(profile, id, nonce, tc.method, tc.path, key, issued.Token, nil))
 		}
 		resp, err := client.Do(req)
 		Expect(err).NotTo(HaveOccurred(), "%s %s", tc.method, tc.path)

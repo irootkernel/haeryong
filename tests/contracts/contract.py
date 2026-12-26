@@ -23,6 +23,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import yaml
 
 SCHEMA = json.loads(Path(__file__).with_name('schema.json').read_text())
+CONFIG_SCHEMA = json.loads(
+    (Path(__file__).resolve().parents[2] / 'internal' / 'application' / 'configuration' / 'schema.json').read_text()
+)
 UUID = re.compile(r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
 KEY = re.compile(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
 ERROR_HTTP = SCHEMA['error_http']
@@ -288,7 +291,8 @@ def validate(name, value, code='INVALID_REQUEST'):
         if type(data) is int:
             if data < rule.get('minimum', data) or data > rule.get('maximum', data):
                 fail(code, at, 'number outside typed range')
-    walk(SCHEMA['$defs'][name], value, '')
+    schema_root = CONFIG_SCHEMA if name == 'config' else SCHEMA
+    walk(schema_root['$defs'][name], value, '')
     if name in ('generation_request', 'draft_retry_request'):
         if ('prompt' in value) == ('body_ref' in value):
             fail(code, '/prompt', 'exactly one prompt selector is required')
@@ -443,6 +447,19 @@ def _normalize_reserved_origins(entries):
 
 
 def configuration(value, *, reserved_renderer_origins=None, allow_legacy_port_mismatch=False):
+    if isinstance(value, dict):
+        net = value.get('network')
+        if isinstance(net, dict):
+            for retired in ('remote_enabled', 'external_base_url', 'allowed_origins'):
+                if retired in net:
+                    fail(field='/network/' + retired,
+                         reason='key retired in EPIC-015 headless profile; trusted web UI and Tailscale exposure are removed')
+        sec = value.get('security')
+        if isinstance(sec, dict):
+            for retired in ('remember_device_default', 'pairing_expiry_seconds'):
+                if retired in sec:
+                    fail(field='/security/' + retired,
+                         reason='key retired in EPIC-015 headless profile; trusted web UI and Browser Connect pairing are removed')
     validate('config', value)
     schedule = value['maintenance']['schedule']
     try:
@@ -482,41 +499,11 @@ def configuration(value, *, reserved_renderer_origins=None, allow_legacy_port_mi
     if listener_port in reserved_ports or local_auth in reserved_authorities:
         fail(field='/network/listener/port',
              reason='port is permanently reserved in origin-state/ledger.json as a historical renderer origin; choose an alternate non-privileged port')
-    if network['remote_enabled'] and network['external_base_url'] is None:
-        fail(field='/network/external_base_url', reason='remote HTTPS origin required')
-    ext_normalized = None
-    if network['external_base_url'] is not None:
-        ext_parts = urlsplit(network['external_base_url'])
-        ext_auth = canonical_authority(network['external_base_url'])
-        ext_normalized = normalize_origin(network['external_base_url'])
-        if ext_parts.port in FROZEN_RENDERER_PORTS:
-            fail(field='/network/external_base_url',
-                 reason='origin port is permanently reserved as a historical renderer origin (9272-9273); choose an alternate origin/port')
-        if ext_auth in reserved_authorities:
-            fail(field='/network/external_base_url',
-                 reason='origin is permanently reserved in origin-state/ledger.json as a historical renderer origin; choose an alternate origin/port')
-    trusted = {normalize_origin(item) for item in network['allowed_origins']}
-    expected_trusted = {local} | ({ext_normalized} if network['remote_enabled'] else set())
-    if len(trusted) != len(network['allowed_origins']) or trusted != expected_trusted:
-        fail(field='/network/allowed_origins', reason='exact configured management endpoints only')
     mappings = network.get('renderer_mappings', [])
     origins = [m['origin'] for m in mappings]
-    if len(set(origins)) != len(origins) or set(origins) & set(network['allowed_origins']):
+    if len(set(origins)) != len(origins):
         fail(field='/network/renderer_mappings', reason='unique separate quarantined origins required')
     management_auth = {local_auth}
-    if network['remote_enabled'] and network['external_base_url'] is not None:
-        ext_parts = urlsplit(network['external_base_url'])
-        ext_auth = canonical_authority(network['external_base_url'])
-        if ext_auth in management_auth:
-            fail(field='/network/external_base_url', reason='external base URL host must differ from the local management listener host')
-        ext_port = ext_parts.port if ext_parts.port is not None else 443
-        legacy_mismatch_profile = allow_legacy_port_mismatch and (
-            (listener_port == 9270 and ext_port == 443) or bool(mappings)
-        )
-        if ext_port != listener_port and not legacy_mismatch_profile:
-            fail(field='/network/external_base_url',
-                 reason=f'single-port Tailscale external_base_url port ({ext_port}) must match network.listener.port ({listener_port})')
-        management_auth.add(ext_auth)
     seen_versions, seen_origins, seen_upstreams = set(), set(), set()
     for i, mapping in enumerate(mappings):
         at = f'/network/renderer_mappings/{i}'
@@ -572,24 +559,7 @@ def _deep_merge(current, changes):
 
 
 def merge_configuration(current, changes):
-    result = _deep_merge(current, changes)
-    net_changes = changes.get('network') if isinstance(changes, dict) else None
-    network = result.get('network') if isinstance(result, dict) else None
-    if isinstance(net_changes, dict) and isinstance(network, dict):
-        ext = network.get('external_base_url')
-        if isinstance(ext, str) and origin(ext, 'https-origin'):
-            network['external_base_url'] = normalize_origin(ext)
-        if ('allowed_origins' not in net_changes
-                and any(k in net_changes for k in ('listener', 'remote_enabled', 'external_base_url'))):
-            listener = network.get('listener')
-            port = listener.get('port') if isinstance(listener, dict) else None
-            remote_enabled = network.get('remote_enabled')
-            if type(port) is int and isinstance(remote_enabled, bool):
-                if not remote_enabled:
-                    network['allowed_origins'] = reconcile_allowed_origins(network)
-                elif isinstance(network.get('external_base_url'), str) and origin(network['external_base_url'], 'https-origin'):
-                    network['allowed_origins'] = reconcile_allowed_origins(network)
-    return result
+    return _deep_merge(current, changes)
 
 
 def access_projection(policy):

@@ -88,9 +88,6 @@ func (t *memoryTx) AuthState() (domain.AuthState, error) {
 		return s, err
 	}
 	s.Settings = v.Security
-	if s.Settings.PairingExpirySeconds < 1 {
-		return s, fmt.Errorf("invalid pairing policy")
-	}
 	for _, p := range []*int64{s.Settings.SessionIdleSeconds, s.Settings.SessionAbsoluteSeconds} {
 		if p != nil && *p < 1 {
 			return s, fmt.Errorf("invalid session expiry policy")
@@ -145,9 +142,18 @@ func (t *memoryTx) PutSession(s domain.Session) error {
 		}
 		if s.Revoked {
 			existing.Revoked = true
+			if existing.RevocationReason == "" && s.RevocationReason != "" {
+				existing.RevocationReason = s.RevocationReason
+			}
+			if existing.RevokedAt == nil && s.RevokedAt != nil {
+				existing.RevokedAt = s.RevokedAt
+			}
 		}
 		t.s.Auth.Sessions[s.ID] = existing
 		return nil
+	}
+	if s.SessionKind == "" {
+		s.SessionKind = "cli_local"
 	}
 	if s.Revision == 0 {
 		s.Revision = 1
@@ -441,6 +447,7 @@ func (s *MemoryStore) AddOwnerSession(label string, now time.Time) (string, doma
 		Scope:       domain.CredentialScope{Kind: "owner"},
 		State:       "active",
 		Revision:    1,
+		SessionKind: "cli_local",
 	}
 	s.Auth.Sessions[sess.ID] = sess
 	s.Auth.SessionByHash[sess.TokenHash] = sess.ID

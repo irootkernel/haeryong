@@ -250,8 +250,8 @@ var _ = It("fences only changed shell registrations and never revives a re-regis
 var _ = It("checks socket shell scope and allows Gul remote published and draft delivery independently of Haeryong remote_enabled", Label("unit"), func() {
 	shell := appconfig.ShellOrigin{Origin: "https://fixture.test", Scope: "remote", ReaderRouteTemplate: "/reader/{version_id}"}
 	service, tx, ctx := cockpitUnitService(shell)
-	// Confirm network.remote_enabled is false (default) yet Gul remote published works.
-	Expect(tx.config["network"].(map[string]any)["remote_enabled"]).To(Equal(false))
+	// Confirm network.remote_enabled is retired/absent (default) yet Gul remote published works.
+	Expect(tx.config["network"].(map[string]any)).NotTo(HaveKey("remote_enabled"))
 
 	ingress := Ingress{Remote: true, ParentOrigin: shell.Origin, ShellScope: shell.Scope}
 	_, err := service.RenewWithIngress(ctx, "", testVersion, "unknown", Ingress{ParentOrigin: shell.Origin, ShellScope: "local"})

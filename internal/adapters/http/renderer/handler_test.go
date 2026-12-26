@@ -24,6 +24,7 @@ import (
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
@@ -109,11 +110,7 @@ func newFixture() *fixture {
 		allowedHosts: []string{"127.0.0.1:9270"},
 	}
 	f.auth = auth.New(f.store)
-	p, err := f.auth.CreatePairing(ctx, "http://127.0.0.1:9270", "renderer fixture", "test")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := f.auth.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(ctx, f.auth, "http://127.0.0.1:9270", "renderer fixture")
 	Expect(err).NotTo(HaveOccurred())
 	f.token = poll.Token
 	health, err := f.store.Health(ctx)

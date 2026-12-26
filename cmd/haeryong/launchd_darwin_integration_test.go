@@ -299,7 +299,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 			Expect(ce.code).To(Equal(2))
 		}
 
-		// Valid install wires StandardOutPath/StandardErrorPath under profile DataDir/runtime and reports precedence + tailscale --bg hint.
+		// Valid install wires StandardOutPath/StandardErrorPath under profile DataDir/runtime and reports precedence.
 		var emitted map[string]any
 		Expect(job.apply(w.Context(), "service install", options{portSelected: true, port: 9370}, "", func(data any) error {
 			emitted = data.(map[string]any)
@@ -311,7 +311,7 @@ var _ = Describe("macOS user service decisions", Label("integration"), func() {
 		Expect(agent.StandardOutPath).To(Equal(path.Join(job.profile.DataDir, "runtime", "daemon.stdout.log")))
 		Expect(agent.StandardErrorPath).To(Equal(path.Join(job.profile.DataDir, "runtime", "daemon.stderr.log")))
 		Expect(emitted["port_source"]).To(Equal("launchd_override"))
-		Expect(emitted["tailscale_serve_hint"]).To(ContainSubstring("tailscale serve --bg --https=9370 http://127.0.0.1:9370"))
+		Expect(emitted).NotTo(HaveKey("tailscale_serve_hint"))
 
 		// Attempting to reinstall with a conflicting --port without uninstalling fails with exit code 4.
 		err = job.apply(w.Context(), "service install", options{portSelected: true, port: 9371}, "", func(any) error {

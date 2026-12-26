@@ -136,19 +136,11 @@ func shellAuthorities(value map[string]any, runtimeEndpoint string, records []or
 	network := value["network"].(map[string]any)
 	listener := network["listener"].(map[string]any)
 	localEndpoints := []string{origins.Origin(mustPort(listener["port"])), runtimeEndpoint}
-	externalEndpoint, _ := network["external_base_url"].(string)
 	reserved := map[string]bool{}
 	localManaged := map[string]bool{}
-	externalManaged := map[string]bool{}
 	for _, endpoint := range localEndpoints {
 		if _, _, authority, ok := CanonicalOrigin(endpoint); ok {
 			localManaged[authority] = true
-			reserved[authority] = true
-		}
-	}
-	if externalEndpoint != "" {
-		if _, _, authority, ok := CanonicalOrigin(externalEndpoint); ok {
-			externalManaged[authority] = true
 			reserved[authority] = true
 		}
 	}
@@ -167,9 +159,6 @@ func shellAuthorities(value map[string]any, runtimeEndpoint string, records []or
 			}
 			if localManaged[authority] {
 				return invalid("/network/listener/port", fmt.Sprintf("port %d is permanently reserved in origin-state/ledger.json as a historical renderer origin; recover or inspect origin-state/ledger.json or choose an unreserved alternate non-privileged port", record.Port))
-			}
-			if externalManaged[authority] {
-				return invalid("/network/external_base_url", "origin is permanently reserved in origin-state/ledger.json as a historical renderer origin; choose an unreserved alternate origin/port")
 			}
 			reserved[authority] = true
 		}
@@ -307,9 +296,7 @@ func (s *Service) ValidateRuntimeOrigins(value map[string]any) error {
 	base, count := RendererPool(value)
 	network, _ := value["network"].(map[string]any)
 	listenerPort := 9270
-	remoteEnabled := false
 	if network != nil {
-		remoteEnabled = network["remote_enabled"] == true
 		if listener, ok := network["listener"].(map[string]any); ok {
 			listenerPort = mustPort(listener["port"])
 		}
@@ -336,7 +323,7 @@ func (s *Service) ValidateRuntimeOrigins(value map[string]any) error {
 	}
 	required := len(ShellOrigins(value)) != 0 || len(RendererMappings(value)) != 0 ||
 		base != DefaultRendererPoolBase || count != DefaultRendererPoolCount ||
-		listenerPort != 9270 || effectivePort != 9270 || overrideActive || remoteEnabled
+		listenerPort != 9270 || effectivePort != 9270 || overrideActive
 	return s.validateRuntimeOrigins(value, true, required)
 }
 
@@ -349,8 +336,7 @@ func (s *Service) validateRuntimeOriginChangeTx(tx app.WriteTx, old, next map[st
 	after := next["network"].(map[string]any)
 	changed := !slices.Equal(ShellOrigins(old), ShellOrigins(next)) ||
 		!slices.Equal(RendererMappings(old), RendererMappings(next)) || networkPool(old) != networkPool(next) ||
-		!reflect.DeepEqual(before["listener"], after["listener"]) ||
-		before["remote_enabled"] != after["remote_enabled"] || before["external_base_url"] != after["external_base_url"]
+		!reflect.DeepEqual(before["listener"], after["listener"])
 	hasBinding, err := s.verifyOriginBindingTx(tx)
 	if err != nil {
 		return err
@@ -373,7 +359,7 @@ func (s *Service) validateRuntimeOrigins(value map[string]any, readLedger, requi
 			field := "/network/listener/port"
 			if len(ShellOrigins(value)) > 0 {
 				if network, ok := value["network"].(map[string]any); ok {
-					if listener, ok := network["listener"].(map[string]any); ok && mustPort(listener["port"]) == 9270 && network["remote_enabled"] != true && !s.ListenerOverride {
+					if listener, ok := network["listener"].(map[string]any); ok && mustPort(listener["port"]) == 9270 && !s.ListenerOverride {
 						field = "/shell_origins"
 					}
 				}

@@ -139,35 +139,33 @@ type cmdExecResult struct {
 // cmdEnv carries optional per-context test doubles for cmd/haeryong.
 // When absent (all production calls), every helper uses the real OS/network implementation.
 type cmdEnv struct {
-	Transport            func(origin string) http.RoundTripper
-	OpenState            func(root string, readOnly bool) (callerState, error)
-	LoadCredential       func(path string) (client.Credential, error)
-	SaveCredential       func(path string, c client.Credential) error
-	FS                   cmdFS
-	ServiceFS            service.FS
-	Stdin                io.Reader
-	RunCommand           func(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) cmdExecResult
-	Realpath             func(path string) (string, error)
-	AuthoringDigest      func(ctx context.Context, root string) (string, error)
-	BootstrapPairings    func(ctx context.Context, p service.Profile, id service.Identity) ([]domain.Pairing, error)
-	BootstrapDecision    func(ctx context.Context, p service.Profile, id service.Identity, d domain.PairingDecision) (domain.Pairing, error)
-	InitProfile          func(s service.Selection) (service.Profile, error)
-	LoadProfile          func(s service.Selection) (service.Profile, error)
-	ReadDiscovery        func(p service.Profile) (service.Identity, error)
-	ReadDiscoveryProc    func(p service.Profile, pid int) (service.Identity, error)
-	WaitStopped          func(ctx context.Context, p service.Profile) error
-	OpenWriter           func(s service.Selection) (io.Closer, error)
-	VerifyLocal          func(ctx context.Context, p service.Profile, expected service.Identity) (service.Identity, error)
-	StopLocal            func(ctx context.Context, p service.Profile, expected service.Identity) error
-	Executable           func() (string, error)
-	OriginRecords        func() ([]origins.Record, error)
-	OriginBindingMatch   func([]byte) error
-	TailscaleServeStatus func(ctx context.Context) ([]byte, error)
-	EnvLookup            func(string) (string, bool)
-	Environ              func() []string
-	UserHomeDir          func() (string, error)
-	UserConfigDir        func() (string, error)
-	TempRoot             func() string
+	Transport          func(origin string) http.RoundTripper
+	OpenState          func(root string, readOnly bool) (callerState, error)
+	LoadCredential     func(path string) (client.Credential, error)
+	SaveCredential     func(path string, c client.Credential) error
+	FS                 cmdFS
+	ServiceFS          service.FS
+	Stdin              io.Reader
+	RunCommand         func(ctx context.Context, dir string, env []string, stdin io.Reader, name string, args ...string) cmdExecResult
+	Realpath           func(path string) (string, error)
+	AuthoringDigest    func(ctx context.Context, root string) (string, error)
+	IssueOwnerSession  func(ctx context.Context, p service.Profile, id service.Identity, operationID, deviceLabel string) (domain.LocalOwnerSessionResult, error)
+	InitProfile        func(s service.Selection) (service.Profile, error)
+	LoadProfile        func(s service.Selection) (service.Profile, error)
+	ReadDiscovery      func(p service.Profile) (service.Identity, error)
+	ReadDiscoveryProc  func(p service.Profile, pid int) (service.Identity, error)
+	WaitStopped        func(ctx context.Context, p service.Profile) error
+	OpenWriter         func(s service.Selection) (io.Closer, error)
+	VerifyLocal        func(ctx context.Context, p service.Profile, expected service.Identity) (service.Identity, error)
+	StopLocal          func(ctx context.Context, p service.Profile, expected service.Identity) error
+	Executable         func() (string, error)
+	OriginRecords      func() ([]origins.Record, error)
+	OriginBindingMatch func([]byte) error
+	EnvLookup          func(string) (string, bool)
+	Environ            func() []string
+	UserHomeDir        func() (string, error)
+	UserConfigDir      func() (string, error)
+	TempRoot           func() string
 }
 
 type cmdEnvKey struct{}
@@ -379,16 +377,9 @@ func stopLocalCtx(ctx context.Context, p service.Profile, expected service.Ident
 	return localcontrol.Stop(ctx, p, expected)
 }
 
-func bootstrapPairingsCtx(ctx context.Context, p service.Profile, id service.Identity) ([]domain.Pairing, error) {
-	if env := envFrom(ctx); env != nil && env.BootstrapPairings != nil {
-		return env.BootstrapPairings(ctx, p, id)
+func issueOwnerSessionCtx(ctx context.Context, p service.Profile, id service.Identity, operationID, deviceLabel string) (domain.LocalOwnerSessionResult, error) {
+	if env := envFrom(ctx); env != nil && env.IssueOwnerSession != nil {
+		return env.IssueOwnerSession(ctx, p, id, operationID, deviceLabel)
 	}
-	return localcontrol.BootstrapPairings(ctx, p, id)
-}
-
-func bootstrapDecisionCtx(ctx context.Context, p service.Profile, id service.Identity, d domain.PairingDecision) (domain.Pairing, error) {
-	if env := envFrom(ctx); env != nil && env.BootstrapDecision != nil {
-		return env.BootstrapDecision(ctx, p, id, d)
-	}
-	return localcontrol.BootstrapDecision(ctx, p, id, d)
+	return localcontrol.IssueOwnerSession(ctx, p, id, operationID, deviceLabel)
 }

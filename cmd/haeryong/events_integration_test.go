@@ -25,6 +25,7 @@ import (
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -70,11 +71,7 @@ func newEventsLoopbackFixture(t GinkgoTInterface) *eventsLoopbackFixture {
 	}))
 
 	auth := appauth.New(store)
-	pair, err := auth.CreatePairing(ctx, f.base, "synthetic events owner", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: eventID(t), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, err := authtest.IssueOwner(ctx, auth, f.base, "synthetic events owner")
 	Expect(err).NotTo(HaveOccurred())
 	session, err := auth.Authenticate(ctx, poll.Token)
 	Expect(err).NotTo(HaveOccurred())
@@ -220,7 +217,7 @@ var _ = It("TestActualCLIEventsResyncFreshStateReplayPreservesPendingIntent", La
 	Expect(err).NotTo(HaveOccurred())
 
 	var plan domain.ConfigurationPlan
-	_, err = direct.JSON(ctx, "POST", "/api/v1/configuration/plans", eventID(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: current.ConfigRevision, Changes: map[string]any{"security": map[string]any{"remember_device_default": false}}}, &plan)
+	_, err = direct.JSON(ctx, "POST", "/api/v1/configuration/plans", eventID(t), config.PlanRequest{Scope: config.Scope{Kind: "library"}, ExpectedRevision: current.ConfigRevision, Changes: map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("1800")}}}, &plan)
 	Expect(err).NotTo(HaveOccurred())
 	_, err = direct.JSON(ctx, "POST", "/api/v1/configuration/plans/"+plan.ID+"/commit", eventID(t), config.CommitRequest{ExpectedRevision: plan.BaseRevision, Confirmed: true}, nil)
 	Expect(err).NotTo(HaveOccurred())

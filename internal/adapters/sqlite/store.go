@@ -26,7 +26,7 @@ import (
 	driverSQLite "modernc.org/sqlite"
 )
 
-const SchemaRevision = 35
+const SchemaRevision = 36
 
 type Boundary string
 
@@ -409,6 +409,11 @@ func (s *Store) migrate(ctx context.Context, p service.Profile) error {
 		}
 		if i == 28 {
 			if err := backfillLegacyRetentionConfirmations(ctx, tx); err != nil {
+				return err
+			}
+		}
+		if i == 35 {
+			if err := migrateHeadlessRetirement(ctx, tx); err != nil {
 				return err
 			}
 		}
@@ -821,7 +826,12 @@ func (s *Store) validateTables(ctx context.Context, revision int) error {
 		}
 	}
 	if revision >= 34 {
-		return s.validateManagerNotesDeclarations(ctx)
+		if err := s.validateManagerNotesDeclarations(ctx); err != nil {
+			return err
+		}
+	}
+	if revision >= 36 {
+		return s.validateHeadlessRetirementDeclarations(ctx)
 	}
 	return nil
 }

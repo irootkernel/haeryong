@@ -25,6 +25,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/ai/codex"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
@@ -266,11 +267,7 @@ func freshWorldWithSkill(admitted *domain.GenerationInvocation) *world {
 }
 
 func (w *world) bootstrap() {
-	p, e := w.auth.CreatePairing(w.ctx, "http://127.0.0.1:9270", "controlled composition owner", "test")
-	Expect(e).NotTo(HaveOccurred())
-	_, e = w.auth.BootstrapDecide(w.ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: id(), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	v, e := w.auth.Poll(w.ctx, p.ID, p.PollingSecret, p.Origin)
+	v, e := authtest.IssueOwner(w.ctx, w.auth, "http://127.0.0.1:9270", "controlled composition owner")
 	Expect(e).NotTo(HaveOccurred())
 	w.owner = v.Token
 }
@@ -1647,11 +1644,7 @@ var _ = It("AIWF06P actual active source-read ownership survives concurrent GC a
 
 var _ = It("AIWF07P Task04 Ask and Generation lost-ACK and client-absence recovery reconcile via original operation receipts with Execute count one", Label("integration"), func() {
 	w := freshWorld()
-	pair2, e := w.auth.CreatePairing(w.ctx, "http://127.0.0.1:9270", "reconnected peer session", "test-peer")
-	Expect(e).NotTo(HaveOccurred())
-	_, e = w.auth.BootstrapDecide(w.ctx, domain.PairingDecision{ID: pair2.ID, Code: pair2.Code, Origin: pair2.Origin, ETag: pair2.ETag, OperationID: id(), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll2, e := w.auth.Poll(w.ctx, pair2.ID, pair2.PollingSecret, pair2.Origin)
+	poll2, e := authtest.IssueOwner(w.ctx, w.auth, "http://127.0.0.1:9270", "reconnected peer session")
 	Expect(e).NotTo(HaveOccurred())
 
 	for _, kind := range []string{"generation", "question"} {

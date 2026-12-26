@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -26,11 +27,7 @@ var _ = It("delivers project source scope events after a committed plan while ma
 	store := storagetest.New()
 	id := func() string { value, err := service.NewID(); Expect(err).NotTo(HaveOccurred()); return value }
 	auth := appauth.New(store)
-	pair, err := auth.CreatePairing(ctx, "http://127.0.0.1:9270", "event owner", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Action: "approve", Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id()})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, err := authtest.IssueOwner(ctx, auth, "http://127.0.0.1:9270", "event owner")
 	Expect(err).NotTo(HaveOccurred())
 	project := id()
 	Expect(store.Write(ctx, func(tx app.WriteTx) error { return tx.CreateProject(domain.Project{ID: project, Name: "Events"}) })).To(Succeed())

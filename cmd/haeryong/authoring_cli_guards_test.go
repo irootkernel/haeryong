@@ -16,10 +16,10 @@ import (
 	v1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	"haeryong.local/haeryong/internal/adapters/localcontrol"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
-	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/testutil/fakeexec"
 )
 
@@ -80,15 +80,7 @@ func startAuthoringGuardApp(w *memWorld) (service.Selection, service.Profile, se
 	loaded, err := service.Load(s)
 	Expect(err).NotTo(HaveOccurred())
 
-	pairing, err := auth.CreatePairing(context.Background(), id.Endpoint, "authoring guard owner", "cli")
-	Expect(err).NotTo(HaveOccurred())
-	opID, err := service.NewID()
-	Expect(err).NotTo(HaveOccurred())
-	_, err = auth.BootstrapDecide(context.Background(), domain.PairingDecision{
-		ID: pairing.ID, Code: pairing.Code, Origin: pairing.Origin, ETag: pairing.ETag, OperationID: opID, Action: "approve",
-	})
-	Expect(err).NotTo(HaveOccurred())
-	polled, err := auth.Poll(context.Background(), pairing.ID, pairing.PollingSecret, pairing.Origin)
+	polled, err := authtest.IssueOwner(context.Background(), auth, id.Endpoint, "authoring guard owner")
 	Expect(err).NotTo(HaveOccurred())
 
 	callerDir := path.Join(w.MemDir(), "caller")

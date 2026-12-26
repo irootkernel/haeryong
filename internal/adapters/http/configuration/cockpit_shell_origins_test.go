@@ -98,7 +98,7 @@ var _ = It("T-016-03 refuses shell_origins plans and commits over Cockpit withou
 	ordinaryBody := map[string]any{
 		"scope":                    map[string]any{"kind": "library"},
 		"expected_config_revision": cur["config_revision"],
-		"changes":                  map[string]any{"security": map[string]any{"remember_device_default": false}},
+		"changes":                  map[string]any{"security": map[string]any{"session_idle_seconds": 1800}},
 	}
 	code, ordPlanEnv := callCockpit(http.MethodPost, "/api/v1/configuration/plans", ordinaryBody, map[string]string{"Idempotency-Key": newID()})
 	Expect(code).To(Equal(http.StatusOK), fmt.Sprint(ordPlanEnv))
@@ -127,7 +127,7 @@ var _ = It("T-016-03 refuses shell_origins plans and commits over Cockpit withou
 		"expected_config_revision": before["config_revision"],
 		"changes": map[string]any{
 			"shell_origins": []any{shell},
-			"security":      map[string]any{"remember_device_default": true},
+			"security":      map[string]any{"session_idle_seconds": 3600},
 		},
 	}
 	planKey, commitAlias := newID(), newID()

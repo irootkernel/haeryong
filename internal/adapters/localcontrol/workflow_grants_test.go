@@ -12,6 +12,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
@@ -25,11 +26,7 @@ func workflowMemoryFixture() (*storagetest.MemoryStore, *HTTP, *loopbackPipeList
 	ctx := context.Background()
 	store := storagetest.New()
 	core := appauth.New(store)
-	pair, e := core.CreatePairing(ctx, "http://127.0.0.1:9270", "owner workflow fixture", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	_, e = core.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: workflowTestID(), Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	redeemed, e := core.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	redeemed, e := authtest.IssueOwner(ctx, core, "http://127.0.0.1:9270", "owner workflow fixture")
 	Expect(e).NotTo(HaveOccurred())
 	health, e := store.Health(ctx)
 	Expect(e).NotTo(HaveOccurred())

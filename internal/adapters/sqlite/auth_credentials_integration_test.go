@@ -17,26 +17,19 @@ var _ = Describe("sqlite auth and scoped credential behavior", Label("integratio
 		f := newRealSQLiteStore()
 		ctx := context.Background()
 
-		// Invalid pairing expiry (<1)
-		f.exec("INSERT INTO config_revisions(config_revision,validated_json,actor,created_at) VALUES(2,?,'test','2026-12-08T00:00:00Z')", `{"security":{"pairing_expiry_seconds":0}}`)
-		Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
-			_, err := tx.AuthState()
-			return err
-		})).To(MatchError("invalid pairing policy"))
-
 		// Invalid session idle expiry (<1)
-		f.exec("INSERT INTO config_revisions(config_revision,validated_json,actor,created_at) VALUES(3,?,'test','2026-12-08T00:00:00Z')", `{"security":{"pairing_expiry_seconds":300,"session_idle_seconds":0}}`)
+		f.exec("INSERT INTO config_revisions(config_revision,validated_json,actor,created_at) VALUES(2,?,'test','2026-12-08T00:00:00Z')", `{"security":{"session_idle_seconds":0}}`)
 		Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
 			_, err := tx.AuthState()
 			return err
 		})).To(MatchError("invalid session expiry policy"))
 
-		// Valid config + persisted session + pairing + audit event
-		f.exec("INSERT INTO config_revisions(config_revision,validated_json,actor,created_at) VALUES(4,?,'test','2026-12-08T00:00:00Z')", `{"security":{"pairing_expiry_seconds":300}}`)
+		// Valid headless config + persisted session + pairing + audit event
+		f.exec("INSERT INTO config_revisions(config_revision,validated_json,actor,created_at) VALUES(3,?,'test','2026-12-08T00:00:00Z')", `{"security":{"session_idle_seconds":null,"session_absolute_seconds":null}}`)
 		created := time.Date(2026, 12, 8, 1, 2, 3, 0, time.UTC)
 		seen := created.Add(5 * time.Minute)
 		f.exec(
-			"INSERT INTO device_sessions(session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked,revision) VALUES(?,?,?,?,?,?,?,?,?,0,3)",
+			"INSERT INTO device_sessions(session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked,revision,session_kind) VALUES(?,?,?,?,?,?,?,?,?,0,3,'cli_local')",
 			"sess-1", f.ownerID, f.lib.ID, f.lib.AuthEpoch, "tok-hash", "Mac", "http://127.0.0.1", created.UnixMilli(), seen.UnixMilli(),
 		)
 		f.exec(
@@ -48,12 +41,12 @@ var _ = Describe("sqlite auth and scoped credential behavior", Label("integratio
 			st, err := tx.AuthState()
 			Expect(err).NotTo(HaveOccurred())
 			Expect(st.OwnerID).To(Equal(f.ownerID))
-			Expect(st.Settings.PairingExpirySeconds).To(Equal(int64(300)))
 
 			sess, err := tx.SessionByHash("tok-hash")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(sess.CreatedAt).To(Equal(created))
 			Expect(sess.LastSeenAt).To(Equal(seen))
+			Expect(sess.SessionKind).To(Equal("cli_local"))
 
 			pair, err := tx.Pairing("pair-1")
 			Expect(err).NotTo(HaveOccurred())

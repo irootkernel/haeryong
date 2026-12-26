@@ -15,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	auth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
@@ -366,11 +367,7 @@ func newFixture(t GinkgoTInterface) *fixture {
 		store: newFoundationStore(),
 	}
 	f.wireServices(t)
-	p, err := f.auth.CreatePairing(f.ctx, "http://127.0.0.1:9270", "synthetic foundation fixture", "test")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	_, err = f.auth.BootstrapDecide(f.ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(t), Action: "approve"})
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	poll, err := f.auth.Poll(f.ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(f.ctx, f.auth, "http://127.0.0.1:9270", "synthetic foundation fixture")
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 	f.token = poll.Token
 	return f

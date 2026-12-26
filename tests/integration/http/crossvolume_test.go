@@ -17,6 +17,7 @@ import (
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
@@ -51,11 +52,7 @@ func newCrossVolumeFixture(t GinkgoTInterface) *crossVolumeFixture {
 		store: storagetest.New(),
 	}
 	f.open()
-	p, err := f.auth.CreatePairing(context.Background(), inMemoryHTTPOrigin, "synthetic HTTP owner", "fixture")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = f.auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: newID(t), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := f.auth.Poll(context.Background(), p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(context.Background(), f.auth, inMemoryHTTPOrigin, "synthetic HTTP owner")
 	Expect(err).NotTo(HaveOccurred())
 	Expect(poll.Token).NotTo(BeEmpty())
 	f.token = poll.Token

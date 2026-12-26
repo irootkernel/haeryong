@@ -4,15 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"sort"
 )
 
+// exposureSnapshot preserves the local endpoint fields expected by Gul's
+// safeConfigurationImpact URL allowlist (exposure/{before,after}/{configured_local_endpoint,local_forwarding_endpoint})
+// after EPIC-015 retired Haeryong-hosted remote management exposure.
 type exposureSnapshot struct {
-	RemoteEnabled           bool              `json:"remote_enabled"`
-	ManagementOrigin        any               `json:"management_origin"`
-	ConfiguredLocalEndpoint string            `json:"configured_local_endpoint"`
-	LocalForwardingEndpoint string            `json:"local_forwarding_endpoint"`
-	RendererMappings        []RendererMapping `json:"renderer_mappings"`
+	ConfiguredLocalEndpoint string `json:"configured_local_endpoint"`
+	LocalForwardingEndpoint string `json:"local_forwarding_endpoint"`
 }
 
 type exposureImpact struct {
@@ -31,20 +30,9 @@ func (s *Service) exposureSnapshot(value map[string]any) exposureSnapshot {
 	if s.ListenerOverride && s.RuntimeEndpoint != "" {
 		forwarding = s.RuntimeEndpoint
 	}
-	mappings := RendererMappings(value)
-	sort.Slice(mappings, func(i, j int) bool {
-		left, right := mappings[i], mappings[j]
-		if left.VersionID != right.VersionID {
-			return left.VersionID < right.VersionID
-		}
-		if left.Origin != right.Origin {
-			return left.Origin < right.Origin
-		}
-		return left.Upstream < right.Upstream
-	})
 	return exposureSnapshot{
-		RemoteEnabled: network["remote_enabled"] == true, ManagementOrigin: network["external_base_url"],
-		ConfiguredLocalEndpoint: endpoint, LocalForwardingEndpoint: forwarding, RendererMappings: mappings,
+		ConfiguredLocalEndpoint: endpoint,
+		LocalForwardingEndpoint: forwarding,
 	}
 }
 
@@ -53,7 +41,7 @@ func (s *Service) exposureImpact(old, next map[string]any) exposureImpact {
 	changed := !reflect.DeepEqual(before, after)
 	action := "none"
 	if changed {
-		action = "inspect_apply_and_verify_private_proxy_separately"
+		action = "reauthenticate_local_cli_on_new_port"
 	}
 	return exposureImpact{Changed: changed, Before: before, After: after, PrivateProxyAction: action}
 }

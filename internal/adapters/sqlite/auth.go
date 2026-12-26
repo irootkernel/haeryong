@@ -25,9 +25,6 @@ func (t *writeTx) AuthState() (domain.AuthState, error) {
 		return s, err
 	}
 	s.Settings = v.Security
-	if s.Settings.PairingExpirySeconds < 1 {
-		return s, fmt.Errorf("invalid pairing policy")
-	}
 	for _, p := range []*int64{s.Settings.SessionIdleSeconds, s.Settings.SessionAbsoluteSeconds} {
 		if p != nil && (*p < 1) {
 			return s, fmt.Errorf("invalid session expiry policy")
@@ -36,14 +33,20 @@ func (t *writeTx) AuthState() (domain.AuthState, error) {
 	return s, nil
 }
 
-const sessionColumns = "session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked,revision"
+const sessionColumns = "session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked,revision,session_kind,revocation_reason,coalesce(revoked_at,'')"
 
 func scanSession(row interface{ Scan(...any) error }) (domain.Session, error) {
 	var s domain.Session
 	var created, seen int64
-	err := row.Scan(&s.ID, &s.PrincipalID, &s.LibraryID, &s.AuthEpoch, &s.TokenHash, &s.DeviceLabel, &s.Origin, &created, &seen, &s.Revoked, &s.Revision)
+	var revokedAt string
+	err := row.Scan(&s.ID, &s.PrincipalID, &s.LibraryID, &s.AuthEpoch, &s.TokenHash, &s.DeviceLabel, &s.Origin, &created, &seen, &s.Revoked, &s.Revision, &s.SessionKind, &s.RevocationReason, &revokedAt)
 	s.CreatedAt = time.UnixMilli(created).UTC()
 	s.LastSeenAt = time.UnixMilli(seen).UTC()
+	if revokedAt != "" {
+		if parsed, pErr := time.Parse(time.RFC3339Nano, revokedAt); pErr == nil {
+			s.RevokedAt = &parsed
+		}
+	}
 	return s, notFound(err)
 }
 func (t *writeTx) SessionByHash(hash string) (domain.Session, error) {
@@ -70,7 +73,15 @@ func (t *writeTx) Sessions() ([]domain.Session, error) {
 }
 func (t *writeTx) PutSession(s domain.Session) error {
 	// Identity/verifier/creation provenance are immutable on a touch or revocation.
-	return t.exec("INSERT INTO device_sessions(session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=device_sessions.revision+CASE WHEN excluded.last_seen_at>device_sessions.last_seen_at OR excluded.revoked>device_sessions.revoked THEN 1 ELSE 0 END,last_seen_at=max(device_sessions.last_seen_at,excluded.last_seen_at),revoked=max(device_sessions.revoked,excluded.revoked)", s.ID, s.PrincipalID, s.LibraryID, s.AuthEpoch, s.TokenHash, s.DeviceLabel, s.Origin, s.CreatedAt.UnixMilli(), s.LastSeenAt.UnixMilli(), s.Revoked)
+	kind := s.SessionKind
+	if kind == "" {
+		kind = CLILocalSessionKind
+	}
+	var revokedAt any
+	if s.RevokedAt != nil {
+		revokedAt = s.RevokedAt.UTC().Format(time.RFC3339Nano)
+	}
+	return t.exec("INSERT INTO device_sessions(session_id,principal_id,library_id,auth_epoch,token_hash,device_label,origin,created_at,last_seen_at,revoked,session_kind,revocation_reason,revoked_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=device_sessions.revision+CASE WHEN excluded.last_seen_at>device_sessions.last_seen_at OR excluded.revoked>device_sessions.revoked THEN 1 ELSE 0 END,last_seen_at=max(device_sessions.last_seen_at,excluded.last_seen_at),revoked=max(device_sessions.revoked,excluded.revoked),revocation_reason=CASE WHEN device_sessions.revocation_reason='' AND excluded.revocation_reason<>'' THEN excluded.revocation_reason ELSE device_sessions.revocation_reason END,revoked_at=COALESCE(device_sessions.revoked_at,excluded.revoked_at)", s.ID, s.PrincipalID, s.LibraryID, s.AuthEpoch, s.TokenHash, s.DeviceLabel, s.Origin, s.CreatedAt.UnixMilli(), s.LastSeenAt.UnixMilli(), s.Revoked, kind, s.RevocationReason, revokedAt)
 }
 
 const pairingColumns = "pairing_id,device_label,origin,created_at,expires_at,state,revision,secret_hash,code_hash,client_hash,auth_epoch,poll_after,consumed"

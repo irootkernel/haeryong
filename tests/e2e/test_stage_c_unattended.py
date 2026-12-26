@@ -113,44 +113,24 @@ def _commit_cfg(app, owner, scope, changes):
 
 
 def _pair_owner(app, work_dir, label, tag):
-    pairing = app.data("POST", "/api/v1/auth/pairings", body={"device_label": label})
-    decision = json.dumps({
-        "code": pairing["code"],
-        "origin": pairing["origin"],
-        "etag": pairing["etag"],
-        "operation_id": operation(),
-    })
+    del label
+    caller = Path(work_dir) / f"caller-{tag}"
+    caller.mkdir(mode=0o700, exist_ok=True)
+    cred_path = caller / "credential.json"
     res = subprocess.run(
-        [app.binary, "auth", "approve", pairing["pairing_id"], "--profile", app.profile,
-         "--data-dir", str(app.data_dir), "--json"],
-        input=decision,
+        [app.binary, "auth", "connect", "new", "--profile", app.profile,
+         "--data-dir", str(app.data_dir), "--endpoint", app.endpoint,
+         "--client-dir", str(caller), "--credential", str(cred_path), "--json"],
         text=True,
         capture_output=True,
         timeout=90,
     )
     assert res.returncode == 0, res.stderr or res.stdout
-    polled = app.data(
-        "POST",
-        f"/api/v1/auth/pairings/{pairing['pairing_id']}/poll",
-        body={"polling_secret": pairing["polling_secret"]},
-    )
-    caller = Path(work_dir) / f"caller-{tag}"
-    caller.mkdir(mode=0o700, exist_ok=True)
-    cred_path = caller / "credential.json"
-    caps = app.data("GET", "/api/v1/capabilities", client={"token": polled["token"]})
-    cred_path.write_text(
-        json.dumps({
-            "endpoint": app.endpoint,
-            "profile": app.profile,
-            "library_id": caps["library_id"],
-            "token": polled["token"],
-        }),
-        encoding="utf-8",
-    )
-    os.chmod(cred_path, 0o600)
+    saved = json.loads(cred_path.read_text(encoding="utf-8"))
+    session = app.data("GET", "/api/v1/session", client={"token": saved["token"]})
     return PrivateClient({
-        "token": polled["token"],
-        "session": polled["session"],
+        "token": saved["token"],
+        "session": session,
         "credential": cred_path,
         "caller": caller,
         "flags": [
@@ -312,15 +292,13 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         doc_trash = imp_trash["document_id"]
         doc_skip = imp_skip["document_id"]
 
-        # Configure synthetic single-port private exposure + long 3600s library
+        # Configure loopback listener + long 3600s library
         # schedule + owner-confirmed retention (trash=75s) BEFORE B_old.
         ext_host = f"node.private.ts.net:{app.address}"
         ext_origin = "https://" + ext_host
         _commit_cfg(app, owner, {"kind": "library"}, {
             "network": {
                 "listener": {"bind": "127.0.0.1", "port": app.address},
-                "remote_enabled": True,
-                "external_base_url": ext_origin,
             },
             "maintenance": {
                 "schedule": {"mode": "interval", "interval_seconds": 3600, "timezone": "UTC"},
@@ -373,19 +351,15 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         assert pre_doctor["configured_local_endpoint"] == app.endpoint
         assert pre_doctor["runtime_local_endpoint"] == app.endpoint
         assert pre_doctor["ephemeral_override"] is True
-        assert pre_doctor["remote_enabled"] is True
-        assert pre_doctor["external_base_url"] == ext_origin
         assert pre_doctor["renderer_mappings"] == []
         assert pre_doctor["states"]["configured"]["status"] == "pass"
         assert pre_doctor["states"]["bound"]["status"] == "pass"
         assert pre_doctor["states"]["local_delivery"]["status"] == "pass"
-        assert pre_doctor["states"]["remote_verified"]["status"] in ("not_tested", "fail")
-        assert pre_doctor["tailscale_guidance"]["persistent_command"] == f"tailscale serve --bg --https={app.address} {app.endpoint}"
         pre_ext_status, _, _ = app.request(
             "GET", "/api/v1/session", client=owner,
             headers={"Host": ext_host, "Origin": ext_origin},
         )
-        assert pre_ext_status == 200, f"expected active pre-restore private exposure 200, got {pre_ext_status}"
+        assert pre_ext_status == 403, f"expected local-only listener to reject external host, got {pre_ext_status}"
 
         # Pair second device peer_owner BEFORE B_old so its session exists inside B_old.
         peer_owner = _pair_owner(app, tmp_path, "Stage C Peer Device", "peer")
@@ -454,7 +428,7 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         sse_conn, sse_resp = _open_sse(app.endpoint, peer_owner["token"], timeout=6.0, last_event_id=pre_sse_cursor)
         # Emit one real config change and drain its exact complete policy.changed SSE frame BEFORE revocation.
         _, post_b_old_op_id, pre_revoke_cfg_rev = _commit_cfg(app, owner, {"kind": "library"}, {
-            "security": {"pairing_expiry_seconds": 240},
+            "security": {"session_idle_seconds": 240},
         })
         pre_revoke_seq = None
         cur_event = None
@@ -489,7 +463,7 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         rev_status, _, _ = app.request("DELETE", f"/api/v1/sessions/{peer_session_id}", client=owner)
         assert rev_status in {200, 204}, f"expected 200/204 on session revoke, got {rev_status}"
         # Trigger a new event after revocation (seq > pre_revoke_seq) and require bounded EOF with zero delivery.
-        _commit_cfg(app, owner, {"kind": "library"}, {"security": {"pairing_expiry_seconds": 300}})
+        _commit_cfg(app, owner, {"kind": "library"}, {"security": {"session_idle_seconds": 300}})
         eof_observed = False
         deadline_sse = time.monotonic() + 5.0
         while time.monotonic() < deadline_sse:
@@ -790,22 +764,19 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
             assert app.request("GET", f"/api/v1/jobs/{post_jid}", client=fresh)[0] == 404
         assert app.request("GET", f"/api/v1/operations/{post_b_old_op_id}", client=fresh)[0] == 404
 
-        # Held private exposure & doctor (test_copies.py:121-138).
+        # Held local-only configuration & doctor (test_copies.py:121-138).
         cfg_restored = app.data("GET", "/api/v1/configuration", client=fresh)
         net_cfg = cfg_restored["configuration"]["network"]
-        assert net_cfg["remote_enabled"] is False
-        assert net_cfg["external_base_url"] is None
-        assert net_cfg["allowed_origins"] == [app.endpoint]
+        assert "remote_enabled" not in net_cfg
+        assert "external_base_url" not in net_cfg
+        assert "allowed_origins" not in net_cfg
         assert net_cfg.get("renderer_mappings", []) == []
         post_doctor = app.cli(["doctor"], client=fresh)["data"]["endpoint_checks"]
         save("ph4-doctor-held", post_doctor)
-        assert post_doctor["remote_enabled"] is False
-        assert post_doctor["external_base_url"] is None
         assert post_doctor["renderer_mappings"] == []
         assert post_doctor["states"]["configured"]["status"] == "pass"
         assert post_doctor["states"]["bound"]["status"] == "pass"
         assert post_doctor["states"]["local_delivery"]["status"] == "pass"
-        assert post_doctor["states"]["remote_verified"]["status"] == "not_tested"
         rej_status, rej_body, rej_headers = app.request("GET", "/api/v1/session", client=fresh, headers={"Host": ext_host, "Origin": ext_origin})
         assert rej_status == 403
         assert rej_headers.get("Haeryong-Request-Id")
@@ -870,8 +841,7 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         preview = _local_cli(app, fresh, ["restore", "review"], cwd=tmp_path)["data"]
         save("ph4-restore-review-preview", preview)
         assert preview["state"] == "pending_review"
-        assert preview["original_configuration"]["network"]["remote_enabled"] is True
-        assert preview["original_configuration"]["network"]["external_base_url"] == ext_origin
+        assert preview["original_configuration"]["network"]["listener"]["port"] == app.address
         assert preview["original_configuration"]["network"].get("renderer_mappings", []) == []
 
         reviewed = _local_cli(
@@ -894,7 +864,7 @@ def test_stage_c_unattended_operation_and_older_backup_recovery(
         assert any(row["document_id"] == doc_trash for row in app.data("GET", "/api/v1/trash", client=fresh)["items"])
         assert app.request("GET", "/api/v1/capabilities", client=peer_owner)[0] == 401
         rev_doctor = app.cli(["doctor"], client=fresh)["data"]["endpoint_checks"]
-        assert rev_doctor["remote_enabled"] is False
+        assert rev_doctor["states"]["bound"]["status"] == "pass"
         assert app.request("GET", "/api/v1/session", client=fresh, headers={"Host": ext_host, "Origin": ext_origin})[0] == 403
 
         # Safe post-review action: explicit local draft publication (zero provider Execute/sent across ALL IDs).

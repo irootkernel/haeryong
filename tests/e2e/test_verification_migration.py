@@ -722,12 +722,12 @@ def test_moved_single_port_renderer_delivery_protocol_without_trusted_ui(rendere
     )[1]["data"]
     assert boot_second["selected_page"] == "second.html"
 
-    # 2. Register local & remote Gul shell origins while network.remote_enabled stays False.
+    # 2. Register local & remote Gul shell origins under the headless local-only network config.
     local_shell = shell_entry(f"http://127.0.0.1:{port(exclude=(product.address,))}")
     remote_shell = shell_entry("https://gul-m05.invalid:18443", scope="remote")
     configure(product, owner, {"shell_origins": [local_shell, remote_shell]})
     cfg = product.data("GET", "/api/v1/configuration", client=owner)["configuration"]
-    assert cfg["network"]["remote_enabled"] is False
+    assert "remote_enabled" not in cfg["network"]
 
     # 3. Open published /r/{token}/... via cockpit UDS, verify HTTP delivery headers, dual CSP, Range, loader, and top-level deflection.
     ref_a = "gul:m05PrincipalAlpha01"

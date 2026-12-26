@@ -8,12 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
-	"path"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -26,10 +23,9 @@ import (
 	"haeryong.local/haeryong/internal/application/render"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
-	"haeryong.local/haeryong/internal/webassets"
 )
 
-type Policy struct{ Hosts, Origins, RendererOrigins []string }
+type Policy struct{ Hosts, Origins []string }
 type identityKey struct{}
 
 func SessionFromContext(ctx context.Context) (domain.Session, bool) {
@@ -110,34 +106,7 @@ func New(core *appauth.Service, policy Policy, protected http.Handler) (http.Han
 			h.hostOrigins[hostKey][canonicalOrigin] = true
 		}
 	}
-	formAction := "form-action 'self' http://127.0.0.1:* https://127.0.0.1:*"
-	frameSrc := "frame-src 'self' http://127.0.0.1:* https://127.0.0.1:*"
-	seenRenderer := map[string]bool{}
-	for _, origin := range policy.RendererOrigins {
-		u, err := url.Parse(origin)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.String() != origin || strings.ContainsAny(origin, "*\\\r\n\t ;'") {
-			return nil, errors.New("invalid exact renderer Origin")
-		}
-		if port := u.Port(); port != "" {
-			number, err := strconv.Atoi(port)
-			if err != nil || number < 1 || number > 65535 {
-				return nil, errors.New("invalid exact renderer Origin port")
-			}
-		}
-		canonicalOrigin, canonicalHost, authKey, ok := appconfig.CanonicalOrigin(origin)
-		if !ok || !strings.HasPrefix(canonicalOrigin, "https://") {
-			return nil, errors.New("invalid exact renderer Origin")
-		}
-		if managementAuth[authKey] || h.hosts[u.Host] || h.hosts[canonicalHost] || h.origins[origin] || h.origins[canonicalOrigin] || seenRenderer[origin] || seenRenderer[canonicalOrigin] || seenRenderer[authKey] {
-			return nil, errors.New("renderer Origin conflicts with management endpoint")
-		}
-		seenRenderer[origin] = true
-		seenRenderer[canonicalOrigin] = true
-		seenRenderer[authKey] = true
-		formAction += " " + canonicalOrigin
-		frameSrc += " " + canonicalOrigin
-	}
-	h.csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; " + formAction + "; " + frameSrc
+	h.csp = "default-src 'none'; frame-ancestors 'none'"
 	return h, nil
 }
 
@@ -223,60 +192,25 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.Method == http.MethodGet && (shellPath(r.URL.Path) || strings.HasPrefix(r.URL.Path, "/assets/")) {
-		// The committed compiled shell is served by this Go binary; there is no
-		// development server and no private caching layer.
-		dist := webassets.Dist()
-		if strings.HasPrefix(r.URL.Path, "/assets/") {
-			// Clean rejects traversal before any embedded read.
-			name := path.Clean("/" + strings.TrimPrefix(r.URL.Path, "/assets/"))
-			if name == "/" || strings.Contains(name, "..") {
-				fail(w, r, domain.ErrNotFound)
-				return
-			}
-			body, err := fs.ReadFile(dist, "assets"+name)
-			if err != nil {
-				fail(w, r, domain.ErrNotFound)
-				return
-			}
-			media := mime.TypeByExtension(path.Ext(name))
-			if media == "" {
-				media = "application/octet-stream"
-			}
-			w.Header().Set("Content-Type", media)
-			w.Write(body)
-			return
-		}
-		body, err := webassets.Index()
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		settings, err := h.core.Settings(r.Context())
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		defaults := "remember-device=true"
-		if !settings.RememberDeviceDefault {
-			defaults = "remember-device=false"
-		}
-		body = []byte(strings.Replace(string(body), `content="remember-device"`, `content="`+defaults+`"`, 1))
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(body)
-		return
-	}
 	h.serveAPI(w, r, origin)
 }
 
+type retiredRouteError struct{ reason string }
+
+func (e retiredRouteError) Error() string        { return e.reason }
+func (e retiredRouteError) Is(target error) bool { return target == domain.ErrNotFound }
+
 func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, origin string) {
 	if !strings.HasPrefix(r.URL.Path, "/api/v1/") {
-		fail(w, r, domain.ErrNotFound)
+		fail(w, r, retiredRouteError{reason: "trusted_ui_retired"})
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/")
 	parts := strings.Split(path, "/")
-	public := r.Method == http.MethodPost && (path == "auth/pairings" || (len(parts) == 4 && parts[0] == "auth" && parts[1] == "pairings" && parts[3] == "poll"))
+	if len(parts) >= 2 && parts[0] == "auth" && parts[1] == "pairings" {
+		fail(w, r, retiredRouteError{reason: "browser_pairing_retired"})
+		return
+	}
 	if ctx, err := appauth.ValidatePassiveRead(r.Context(), r.Method, r.Header.Values("Haeryong-Passive-Read")); err != nil {
 		fail(w, r, err)
 		return
@@ -284,70 +218,21 @@ func (h *handler) serveAPI(w http.ResponseWriter, r *http.Request, origin string
 		r = r.WithContext(ctx)
 	}
 	token := bearer(r)
-	if public {
-		if origin == "" {
-			fail(w, r, session.ErrOrigin)
-			return
-		}
-	} else {
-		authenticate := h.core.Authenticate
-		if passiveAuthRoute(r.Method, path) || appauth.IsPassiveRead(r.Context()) {
-			authenticate = h.core.AuthenticatePassive
-		}
-		identity, err := authenticate(r.Context(), token)
-		if err != nil {
-			fail(w, r, err)
-			return
-		}
-		r = r.WithContext(context.WithValue(r.Context(), identityKey{}, identity))
+	authenticate := h.core.Authenticate
+	if passiveAuthRoute(r.Method, path) || appauth.IsPassiveRead(r.Context()) {
+		authenticate = h.core.AuthenticatePassive
 	}
+	identity, err := authenticate(r.Context(), token)
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	r = r.WithContext(context.WithValue(r.Context(), identityKey{}, identity))
 	if !appauth.IsCockpit(r.Context()) && r.Method != http.MethodGet && r.Method != http.MethodHead && origin == "" && r.Header.Get("Sec-Fetch-Site") != "" {
 		fail(w, r, session.ErrOrigin)
 		return
 	}
 	switch {
-	case path == "auth/pairings" && r.Method == http.MethodPost:
-		var input struct {
-			Label string `json:"device_label"`
-		}
-		if err := decode(w, r, &input); err != nil {
-			fail(w, r, err)
-			return
-		}
-		client, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil {
-			client = "unattributed"
-		}
-		value, err := h.core.CreatePairing(r.Context(), origin, input.Label, client)
-		respond(w, r, 201, value, err)
-	case path == "auth/pairings" && r.Method == http.MethodGet:
-		value, err := h.core.Pairings(r.Context(), token)
-		h.private(w, r, token, func() { respond(w, r, 200, commonList(value), err) })
-	case len(parts) == 4 && parts[0] == "auth" && parts[1] == "pairings" && parts[3] == "poll" && r.Method == http.MethodPost:
-		var input struct {
-			Secret string `json:"polling_secret"`
-		}
-		if err := decode(w, r, &input); err != nil {
-			fail(w, r, err)
-			return
-		}
-		value, err := h.core.Poll(r.Context(), parts[2], input.Secret, origin)
-		respond(w, r, 200, value, err)
-	case len(parts) == 4 && parts[0] == "auth" && parts[1] == "pairings" && (parts[3] == "approve" || parts[3] == "reject") && r.Method == http.MethodPost:
-		if err := mutationHeaders(r, true); err != nil {
-			fail(w, r, err)
-			return
-		}
-		var input struct {
-			Code   string `json:"code"`
-			Origin string `json:"origin"`
-		}
-		if err := decode(w, r, &input); err != nil {
-			fail(w, r, err)
-			return
-		}
-		value, err := h.core.Decide(r.Context(), token, domain.PairingDecision{ID: parts[2], Code: input.Code, Origin: input.Origin, ETag: r.Header.Get("If-Match"), OperationID: r.Header.Get("Idempotency-Key"), Action: parts[3]})
-		durable(w, r, value, err)
 	case path == "session" && r.Method == http.MethodGet:
 		value, err := h.core.AuthenticatePassive(r.Context(), token)
 		h.private(w, r, token, func() {
@@ -687,45 +572,17 @@ func decode(w http.ResponseWriter, r *http.Request, value any) error {
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-var logicalShell = regexp.MustCompile(`^/(?:projects/[0-9a-f-]{36}(?:/sources)?|documents/[0-9a-f-]{36}/versions(?:/[0-9a-f-]{36})?|maintenance/jobs/[0-9a-f-]{36}|settings/(?:general|connection|sessions|projects|ai|maintenance|storage|retention|backup|about))$`)
-
-func shellPath(path string) bool {
-	switch path {
-	case "/", "/connect", "/reader", "/library", "/projects", "/maintenance", "/trash", "/settings":
-		return true
-	}
-	if !logicalShell.MatchString(path) {
-		return false
-	}
-	for _, part := range strings.Split(path, "/") {
-		if len(part) == 36 && !uuidPattern.MatchString(part) {
-			return false
-		}
-	}
-	return true
-}
-
-var pairingValidator = regexp.MustCompile(`^"pairing-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-r[1-9][0-9]*"$`)
-
 type missingHeader string
 
 func (e missingHeader) Error() string        { return "missing precondition" }
 func (e missingHeader) Is(target error) bool { return target == session.ErrMissing }
-func mutationHeaders(r *http.Request, validator bool) error {
-	for _, name := range []string{"Idempotency-Key", "If-Match"} {
-		if name == "If-Match" && !validator {
-			continue
-		}
-		values := r.Header.Values(name)
-		if len(values) == 0 {
-			return missingHeader(name)
-		}
-		if len(values) != 1 {
-			return session.ErrInvalid
-		}
-		if (name == "Idempotency-Key" && !uuidPattern.MatchString(values[0])) || (name == "If-Match" && !pairingValidator.MatchString(values[0])) {
-			return session.ErrInvalid
-		}
+func mutationHeaders(r *http.Request, _ bool) error {
+	values := r.Header.Values("Idempotency-Key")
+	if len(values) == 0 {
+		return missingHeader("Idempotency-Key")
+	}
+	if len(values) != 1 || !uuidPattern.MatchString(values[0]) {
+		return session.ErrInvalid
 	}
 	return nil
 }
@@ -836,6 +693,10 @@ func failWithAI(w http.ResponseWriter, r *http.Request, err error, aiDisabled bo
 	var missing missingHeader
 	if errors.As(err, &missing) {
 		details["missing"] = string(missing)
+	}
+	var retired retiredRouteError
+	if errors.As(err, &retired) {
+		details["reason"] = retired.reason
 	}
 	if isReferenceRead(r) && status == 503 && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
 		details["reason"] = "query_timeout"

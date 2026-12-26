@@ -37,6 +37,9 @@ def test_reference_RF01_optional_fields_closed_from_and_legacy():
 
 def test_reference_RF01_embedded_definitions_equal_selected_contract():
     # RV-SCHEMA-PARITY: an embedded-only or machine-only field breaks equality.
+    # Under Option A (EPIC-015), tests/contracts/schema.json stays frozen for the
+    # Gul E32-T3 SHA-256 pin while embedded configuration/schema.json strips only
+    # the five retired browser/Tailscale configuration keys.
     repo = Path(__file__).resolve().parents[2]
     machine = json.loads((repo / 'tests/contracts/schema.json').read_text())['$defs']
     for source in ('internal/application/import/metadata-schema.json',
@@ -44,7 +47,18 @@ def test_reference_RF01_embedded_definitions_equal_selected_contract():
         embedded = json.loads((repo / source).read_text())
         definitions = embedded.get('$defs', embedded)
         for name, definition in definitions.items():
-            assert definition == machine[name], (source, name)
+            expected = machine[name]
+            if source == 'internal/application/configuration/schema.json' and name == 'config':
+                expected = deepcopy(expected)
+                net = expected['properties']['network']
+                for k in ('remote_enabled', 'external_base_url', 'allowed_origins'):
+                    net['properties'].pop(k, None)
+                net['required'] = [r for r in net['required'] if r not in ('remote_enabled', 'external_base_url', 'allowed_origins')]
+                sec = expected['properties']['security']
+                for k in ('remember_device_default', 'pairing_expiry_seconds'):
+                    sec['properties'].pop(k, None)
+                sec['required'] = [r for r in sec['required'] if r not in ('remember_device_default', 'pairing_expiry_seconds')]
+            assert definition == expected, (source, name)
 
 
 def test_reference_RF08_provisional_response_shapes_never_validate_hidden_edges():

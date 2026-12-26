@@ -20,7 +20,7 @@ var _ = It("keeps unreadable renderer ownership out of default startup and unrel
 	old := decodeDefault()
 	Expect(core.ValidateRuntimeOrigins(old)).To(Succeed())
 
-	next := Merge(old, map[string]any{"security": map[string]any{"remember_device_default": false}})
+	next := Merge(old, map[string]any{"security": map[string]any{"session_idle_seconds": json.Number("1800")}})
 	calls = 0
 	Expect(core.validateRuntimeOriginChange(old, next)).To(Succeed())
 	Expect(calls).To(BeZero())
@@ -31,7 +31,7 @@ var _ = It("keeps unreadable renderer ownership out of default startup and unrel
 	Expect(core.ValidateRuntimeOrigins(registered)).To(MatchError(ledgerError))
 	Expect(core.validateRuntimeOriginChange(old, registered)).To(MatchError(ledgerError))
 	Expect(core.validateRuntimeOriginChange(registered, Merge(registered, map[string]any{
-		"security": map[string]any{"remember_device_default": false},
+		"security": map[string]any{"session_idle_seconds": json.Number("1800")},
 	}))).To(Succeed())
 	reconfigured := Merge(old, map[string]any{"network": map[string]any{
 		"renderer_pool": map[string]any{"base_port": json.Number("18300"), "count": json.Number("2")},

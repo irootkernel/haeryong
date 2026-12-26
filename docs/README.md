@@ -62,6 +62,20 @@ recovery, lifecycle safety and complete original-directory export/reimport.
 [the Epic handoff](testing/epic-005-owner-gate.md) separates Task delivery from
 assembled Epic review and Master's overall acceptance.
 
+`TASK-015-02` (`EPIC-015`, [trusted-ui-retirement.md](testing/trusted-ui-retirement.md))
+retires trusted web UI serving on the management listener, Browser Connect pairing
+(`/api/v1/auth/pairings*`, `/local/v1/pairings*`, CLI `auth pairings/approve/reject`),
+browser-only configuration (`network.allowed_origins`, `security.remember_device_default`,
+`security.pairing_expiry_seconds`), and Haeryong's `EPIC-017` Tailscale management
+exposure switch (`network.remote_enabled`, `network.external_base_url`, Tailscale Serve
+`doctor`/`launchd` hooks) at SQLite schema revision `36`, adding HMAC-signed loopback
+CLI owner issuance (`POST /local/v1/owner-sessions` -> `haeryong auth connect [new]`),
+revoking active legacy paired sessions with full history retention, carrying forward
+active owner `retention_policy_confirmations` across the rev `35 -> 36` config strip,
+and keeping `tests/contracts/{schema,operation-manifest,response-sensitivity}.json`
+byte-identical under Option A for Gul `E32-T3` (`5624be70`) compatibility through
+`TASK-015-04`. Companion and screen-source retirement belong to `TASK-015-03`.
+
 ## Start here
 
 TASK-006-01, TASK-006-02 and TASK-006-03 are complete within their bounded

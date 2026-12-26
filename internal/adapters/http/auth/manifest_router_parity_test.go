@@ -19,6 +19,7 @@ import (
 	httpsource "haeryong.local/haeryong/internal/adapters/http/source"
 	httpv1 "haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/generation"
 	importer "haeryong.local/haeryong/internal/application/import"
@@ -26,7 +27,6 @@ import (
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/questions"
 	"haeryong.local/haeryong/internal/application/scan"
-	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/application/source"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
@@ -120,18 +120,10 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 		core = appauth.New(store)
 		core.Now = func() time.Time { return time.Date(2026, 12, 22, 0, 0, 0, 0, time.UTC) }
 
-		// Create a real owner session inside the in-memory store.
-		created, err := core.CreatePairing(ctx, parityOrigin, "parity-owner", "127.0.0.1")
+		// Create a real owner session inside the in-memory store via local-control issuance.
+		issued, err := authtest.IssueOwner(ctx, core, parityOrigin, "parity-owner")
 		Expect(err).NotTo(HaveOccurred())
-		opID, err := service.NewID()
-		Expect(err).NotTo(HaveOccurred())
-		_, err = core.BootstrapDecide(ctx, domain.PairingDecision{
-			ID: created.ID, Code: created.Code, Origin: parityOrigin, ETag: created.ETag, OperationID: opID, Action: "approve",
-		})
-		Expect(err).NotTo(HaveOccurred())
-		polled, err := core.Poll(ctx, created.ID, created.PollingSecret, parityOrigin)
-		Expect(err).NotTo(HaveOccurred())
-		token = polled.Token
+		token = issued.Token
 
 		// Seed minimal records so valid /api/v1/{jobs,operations,uploads} dispatch returns non-404.
 		Expect(store.Write(ctx, func(tx appstorage.WriteTx) error {
@@ -245,6 +237,16 @@ var _ = Describe("T-019-03-02 operation-manifest.json router dispatch parity", L
 
 			Expect(rec.Body.String()).NotTo(ContainSubstring("FEATURE_NOT_READY"),
 				"manifest operation %s (%s %s) hit FEATURE_NOT_READY fallback", op.ID, op.Method, concrete)
+			if strings.HasPrefix(op.Path, "/api/v1/auth/pairings") {
+				// Option A (EPIC-015): the 5 browser-pairing entries stay in frozen
+				// operation-manifest.json until Gul E33-T1, while runtime explicitly
+				// returns typed JSON 404 NOT_FOUND (browser_pairing_retired).
+				Expect(rec.Code).To(Equal(http.StatusNotFound), "retired pairing %s (%s %s)", op.ID, op.Method, concrete)
+				Expect(rec.Body.String()).To(ContainSubstring("browser_pairing_retired"))
+				Expect(core.CockpitAllows(op.Method, concrete)).To(BeFalse())
+				Expect(core.CockpitAllowsRemote(op.Method, concrete)).To(BeFalse())
+				continue
+			}
 			if rec.Header().Get("X-Parity-Dispatched") == "" {
 				// Handled directly by httpauth.serveAPI: must not fall through as 404/405
 				// or empty-body 503 FEATURE_NOT_READY (HEAD suppresses response body).

@@ -29,6 +29,23 @@ type Session struct {
 	MutationProjectID string          `json:"-"`
 	Cockpit           bool            `json:"-"`
 	Revoked           bool            `json:"-"`
+	SessionKind       string          `json:"-"`
+	RevocationReason  string          `json:"-"`
+	RevokedAt         *time.Time      `json:"-"`
+}
+
+// LocalOwnerSessionRequest requests a headless local-control CLI owner session.
+type LocalOwnerSessionRequest struct {
+	DeviceLabel string `json:"device_label"`
+	Origin      string `json:"origin"`
+	OperationID string `json:"-"`
+}
+
+// LocalOwnerSessionResult returns the newly issued owner session and, only on
+// the initial non-replayed 201 creation response, the one-time raw bearer token.
+type LocalOwnerSessionResult struct {
+	Session Session `json:"session"`
+	Token   string  `json:"token,omitempty"`
 }
 type Pairing struct {
 	ID          string    `json:"pairing_id"`

@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	storage "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
@@ -32,11 +33,7 @@ func newAuthHTTPFixture(t GinkgoTInterface) (*authHTTPFixture, string) {
 	handler, err := httpauth.New(core, httpauth.Policy{Hosts: []string{inMemoryHTTPHost}, Origins: []string{inMemoryHTTPOrigin}}, http.NotFoundHandler())
 	Expect(err).NotTo(HaveOccurred())
 
-	p, err := core.CreatePairing(context.Background(), inMemoryHTTPOrigin, "owner", "client")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = core.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: newID(t), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := core.Poll(context.Background(), p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(context.Background(), core, inMemoryHTTPOrigin, "owner")
 	Expect(err).NotTo(HaveOccurred())
 	return &authHTTPFixture{
 		store: store,

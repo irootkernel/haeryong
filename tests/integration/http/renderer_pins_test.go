@@ -17,6 +17,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	httprenderer "haeryong.local/haeryong/internal/adapters/http/renderer"
 	"haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
@@ -67,11 +68,7 @@ var _ = It("drains an active verified read and releases its durable pin before r
 	store := storagetest.New()
 
 	authCore := auth.New(store)
-	p, err := authCore.CreatePairing(ctx, inMemoryHTTPOrigin, "renderer fixture", "test")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = authCore.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: newID(t), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := authCore.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(ctx, authCore, inMemoryHTTPOrigin, "renderer fixture")
 	Expect(err).NotTo(HaveOccurred())
 	token := poll.Token
 

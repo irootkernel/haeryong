@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	auth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/service"
@@ -153,11 +154,7 @@ var _ = Describe("T6 two-project composition", Ordered, Label("integration"), fu
 	BeforeAll(func() {
 		w = &world{ctx: context.Background(), store: newKnowledgeStore()}
 		w.open()
-		pair, e := w.auth.CreatePairing(w.ctx, "http://127.0.0.1:9270", "knowledge owner", "test")
-		Expect(e).NotTo(HaveOccurred())
-		_, e = w.auth.BootstrapDecide(w.ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id(), Action: "approve"})
-		Expect(e).NotTo(HaveOccurred())
-		poll, e := w.auth.Poll(w.ctx, pair.ID, pair.PollingSecret, pair.Origin)
+		poll, e := authtest.IssueOwner(w.ctx, w.auth, "http://127.0.0.1:9270", "knowledge owner")
 		Expect(e).NotTo(HaveOccurred())
 		w.token = poll.Token
 		projects := []string{id(), id()}

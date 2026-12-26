@@ -23,6 +23,7 @@ import (
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/service"
 	appstorage "haeryong.local/haeryong/internal/application/storage"
@@ -77,16 +78,8 @@ func newHTTPFixture(t GinkgoTInterface) *httpFixture {
 
 	f.open()
 	DeferCleanup(f.close)
-	p, err := f.auth.CreatePairing(context.Background(), f.server.URL, "synthetic HTTP owner", "fixture")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	{
-
-		_, err := f.auth.BootstrapDecide(context.Background(), domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: operation(t), Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	poll, err := f.auth.Poll(context.Background(), p.ID, p.PollingSecret, p.Origin)
-	Expect(err != nil || poll.Token == "").To(BeFalse(), func() string { return fmt.Sprint("owner fixture not authenticated") })
+	poll, err := authtest.IssueOwner(context.Background(), f.auth, f.server.URL, "synthetic HTTP owner")
+	Expect(err != nil || poll.Token == "").To(BeFalse(), func() string { return fmt.Sprint("owner fixture not authenticated", err) })
 
 	f.token = poll.Token
 	return f

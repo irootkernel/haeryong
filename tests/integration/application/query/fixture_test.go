@@ -16,6 +16,7 @@ import (
 	. "github.com/onsi/gomega"
 	"haeryong.local/haeryong/internal/adapters/content/staging"
 	"haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/recovery"
@@ -390,11 +391,7 @@ func newIntFixture() *intFixture {
 
 	h, err := s.Health(ctx)
 	Expect(err).NotTo(HaveOccurred())
-	p, err := a.CreatePairing(ctx, "http://127.0.0.1:9270", "integration fixture", "test")
-	Expect(err).NotTo(HaveOccurred())
-	_, err = a.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: key(), Action: "approve"})
-	Expect(err).NotTo(HaveOccurred())
-	poll, err := a.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	poll, err := authtest.IssueOwner(ctx, a, "http://127.0.0.1:9270", "integration fixture")
 	Expect(err).NotTo(HaveOccurred())
 
 	f := &intFixture{

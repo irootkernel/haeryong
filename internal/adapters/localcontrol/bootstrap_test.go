@@ -16,7 +16,7 @@ import (
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 )
 
-var _ = It("TestBootstrapHMACBindsExactDecisionIntent", Label("integration"), func() {
+var _ = It("TestLocalControlOwnerSessionHMACBindsExactIntentAndRetiresPairings", Label("integration"), func() {
 	store := storagetest.New()
 	health, e := store.Health(context.Background())
 	Expect(e).NotTo(HaveOccurred())
@@ -28,50 +28,99 @@ var _ = It("TestBootstrapHMACBindsExactDecisionIntent", Label("integration"), fu
 		StorageState: "ready",
 	}
 	core := appauth.New(store)
-	p, e := core.CreatePairing(context.Background(), "http://127.0.0.1:9270", "exact", "reliable-client")
-	Expect(e != nil).To(BeFalse(), func() string { return fmt.Sprint(e) })
-
-	id := service.Identity{InstanceID: "test-instance"}
+	id := service.Identity{InstanceID: "test-instance", Endpoint: "http://127.0.0.1:9270"}
 	endpoint := &HTTP{Auth: core}
 	mux := http.NewServeMux()
 	endpoint.mountBootstrap(mux, profile, id)
+
+	// Retired /local/v1/pairings routes return typed 404 NOT_FOUND.
+	for _, retired := range []struct{ method, path string }{
+		{"GET", pairingsPath},
+		{"POST", pairingsPath + "/11111111-1111-4111-8111-111111111111/approve"},
+		{"POST", pairingsPath + "/11111111-1111-4111-8111-111111111111/reject"},
+	} {
+		req := httptest.NewRequest(retired.method, retired.path, nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusNotFound))
+		Expect(w.Body.String()).To(ContainSubstring(`"NOT_FOUND"`))
+	}
+
 	op, _ := service.NewID()
-	path := pairingsPath + "/" + p.ID + "/approve"
-	body, _ := json.Marshal(map[string]string{"code": p.Code, "origin": p.Origin})
+	body, _ := json.Marshal(map[string]string{"device_label": "exact-cli", "origin": id.Endpoint})
 	nonce := strings.Repeat("ab", 32)
-	proof := bootstrapProof(profile.ControlKey, nonce, id.InstanceID, "POST", path, op, p.ETag, body)
-	for _, change := range []string{"body", "path", "operation", "etag", "lifecycle-proof", "instance"} {
-		actualPath, actualBody, actualOp, actualETag, actualProof := path, body, op, p.ETag, proof
+	proof := ownerSessionRequestProof(profile, id, nonce, "POST", ownerSessionsPath, op, body)
+	for _, change := range []string{"body", "operation", "lifecycle-proof", "instance", "profile", "library"} {
+		actualBody, actualOp, actualProof := body, op, proof
 		switch change {
 		case "body":
 			actualBody = append(append([]byte{}, body...), byte(' '))
-		case "path":
-			actualPath = strings.TrimSuffix(path, "approve") + "reject"
 		case "operation":
 			actualOp, _ = service.NewID()
-		case "etag":
-			actualETag = "\"another\""
 		case "lifecycle-proof":
-			actualProof = requestProof(profile.ControlKey, nonce, "POST", path, id.InstanceID)
+			actualProof = requestProof(profile.ControlKey, nonce, "POST", ownerSessionsPath, id.InstanceID)
 		case "instance":
-			actualProof = bootstrapProof(profile.ControlKey, nonce, "previous-instance", "POST", path, op, p.ETag, body)
+			other := id
+			other.InstanceID = "previous-instance"
+			actualProof = ownerSessionRequestProof(profile, other, nonce, "POST", ownerSessionsPath, op, body)
+		case "profile":
+			otherP := profile
+			otherP.ProfileID = "other-profile"
+			actualProof = ownerSessionRequestProof(otherP, id, nonce, "POST", ownerSessionsPath, op, body)
+		case "library":
+			otherP := profile
+			otherP.LibraryID = "other-library"
+			actualProof = ownerSessionRequestProof(otherP, id, nonce, "POST", ownerSessionsPath, op, body)
 		}
-		r := httptest.NewRequest("POST", actualPath, bytes.NewReader(actualBody))
+		r := httptest.NewRequest("POST", ownerSessionsPath, bytes.NewReader(actualBody))
+		r.RemoteAddr = "127.0.0.1:41234"
 		r.Header.Set("X-Haeryong-Nonce", nonce)
 		r.Header.Set("X-Haeryong-Proof", actualProof)
 		r.Header.Set("Idempotency-Key", actualOp)
-		r.Header.Set("If-Match", actualETag)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
-		Expect(w.Code != 401).To(BeFalse(), func() string { return fmt.Sprintf("%s intent substitution HTTP %d", change, w.Code) })
+		Expect(w.Code).To(Equal(http.StatusUnauthorized), fmt.Sprintf("%s intent substitution HTTP %d", change, w.Code))
 	}
-	r := httptest.NewRequest("POST", path, bytes.NewReader(body))
+
+	// Presence of Origin, Forwarded, or any X-Forwarded-* header (even empty) is refused (403) even with valid HMAC.
+	for _, tc := range []struct{ key, value string }{
+		{"Origin", ""},
+		{"Origin", id.Endpoint},
+		{"Forwarded", ""},
+		{"Forwarded", "for=127.0.0.1"},
+		{"X-Forwarded-For", ""},
+		{"X-Forwarded-Port", "443"},
+		{"x-forwarded-custom", "1"},
+	} {
+		fwd := httptest.NewRequest("POST", ownerSessionsPath, bytes.NewReader(body))
+		fwd.RemoteAddr = "127.0.0.1:41234"
+		fwd.Header[tc.key] = []string{tc.value}
+		fwd.Header.Set("X-Haeryong-Nonce", nonce)
+		fwd.Header.Set("X-Haeryong-Proof", proof)
+		fwd.Header.Set("Idempotency-Key", op)
+		wFwd := httptest.NewRecorder()
+		mux.ServeHTTP(wFwd, fwd)
+		Expect(wFwd.Code).To(Equal(http.StatusForbidden), fmt.Sprintf("header %s=%q must be rejected", tc.key, tc.value))
+	}
+
+	// Exact signed intent succeeds (201) with signed response and raw token; replay returns 200 without raw token.
+	r := httptest.NewRequest("POST", ownerSessionsPath, bytes.NewReader(body))
+	r.RemoteAddr = "127.0.0.1:41234"
 	r.Header.Set("X-Haeryong-Nonce", nonce)
 	r.Header.Set("X-Haeryong-Proof", proof)
 	r.Header.Set("Idempotency-Key", op)
-	r.Header.Set("If-Match", p.ETag)
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
-	Expect(w.Code != 200).To(BeFalse(), func() string { return fmt.Sprintf("exact intent HTTP %d", w.Code) })
-	Expect(w.Header().Get("X-Haeryong-Proof") != bootstrapResponseProof(profile.ControlKey, nonce, w.Code, w.Body.Bytes())).To(BeFalse(), func() string { return fmt.Sprint("response not proved") })
+	Expect(w.Code).To(Equal(http.StatusCreated))
+	Expect(w.Header().Get("X-Haeryong-Proof")).To(Equal(ownerSessionResponseProof(profile, nonce, w.Code, w.Body.Bytes())))
+
+	rReplay := httptest.NewRequest("POST", ownerSessionsPath, bytes.NewReader(body))
+	rReplay.RemoteAddr = "127.0.0.1:41234"
+	rReplay.Header.Set("X-Haeryong-Nonce", nonce)
+	rReplay.Header.Set("X-Haeryong-Proof", proof)
+	rReplay.Header.Set("Idempotency-Key", op)
+	wReplay := httptest.NewRecorder()
+	mux.ServeHTTP(wReplay, rReplay)
+	Expect(wReplay.Code).To(Equal(http.StatusOK))
+	Expect(wReplay.Body.String()).NotTo(ContainSubstring(`"token"`))
 })

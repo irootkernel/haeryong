@@ -11,199 +11,214 @@ import (
 	"errors"
 	sec "haeryong.local/haeryong/internal/security/session"
 	"io"
+	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	"haeryong.local/haeryong/internal/application/service"
 	"haeryong.local/haeryong/internal/domain"
 )
 
-const pairingsPath = "/local/v1/pairings"
+const (
+	pairingsPath      = "/local/v1/pairings"
+	ownerSessionsPath = "/local/v1/owner-sessions"
+)
 
-// This separate domain binds every enrollment intent field. Lifecycle proofs
-// cannot be reused as pairing proofs, nor can a signed body/header be substituted.
-func bootstrapProof(key, nonce, instance, method, path, operation, etag string, body []byte) string {
+// Dedicated HMAC domains bind every headless CLI owner-session request and
+// response field to the exact profile, library, daemon instance, key and body.
+func ownerSessionRequestProof(p service.Profile, id service.Identity, nonce, method, path, key string, body []byte) string {
 	digest := sha256.Sum256(body)
-	return signature(key, "bootstrap-request", nonce, []byte(method+"\n"+path+"\n"+instance+"\n"+operation+"\n"+etag+"\n"+hex.EncodeToString(digest[:])))
+	return signature(p.ControlKey, "cli-session-request-v1", nonce, []byte(method+"\n"+path+"\n"+id.InstanceID+"\n"+p.ProfileID+"\n"+p.LibraryID+"\n"+key+"\n"+hex.EncodeToString(digest[:])))
 }
+
+func ownerSessionResponseProof(p service.Profile, nonce string, status int, body []byte) string {
+	return signature(p.ControlKey, "cli-session-response-v1", nonce, append([]byte(strconv.Itoa(status)+"\n"), body...))
+}
+
 func (h *HTTP) mountBootstrap(mux *http.ServeMux, p service.Profile, id service.Identity) {
-	mux.HandleFunc(pairingsPath, func(w http.ResponseWriter, r *http.Request) { h.bootstrap(w, r, p, id) })
-	mux.HandleFunc(pairingsPath+"/", func(w http.ResponseWriter, r *http.Request) { h.bootstrap(w, r, p, id) })
+	retiredPairing := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"browser pairing retired; use local-control owner-sessions"}}`)
+	}
+	mux.HandleFunc(pairingsPath, retiredPairing)
+	mux.HandleFunc(pairingsPath+"/", retiredPairing)
+	mux.HandleFunc(ownerSessionsPath, func(w http.ResponseWriter, r *http.Request) { h.issueOwnerSession(w, r, p, id) })
 }
-func (h *HTTP) bootstrap(w http.ResponseWriter, r *http.Request, p service.Profile, id service.Identity) {
+
+func (h *HTTP) issueOwnerSession(w http.ResponseWriter, r *http.Request, p service.Profile, id service.Identity) {
+	if reason := forbiddenLoopbackHeaderReason(r.Header); reason != "" {
+		requestmeta.SetReason(r, reason)
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	peer, _, e := net.SplitHostPort(r.RemoteAddr)
+	if e != nil || net.ParseIP(peer) == nil || !net.ParseIP(peer).IsLoopback() {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, 16385))
 	if err != nil || len(body) > 16384 {
-		w.WriteHeader(400)
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 	nonce := r.Header.Get("X-Haeryong-Nonce")
-	b, e := hex.DecodeString(nonce)
-	if e != nil || len(b) != 32 || !hmac.Equal([]byte(r.Header.Get("X-Haeryong-Proof")), []byte(bootstrapProof(p.ControlKey, nonce, id.InstanceID, r.Method, r.URL.Path, r.Header.Get("Idempotency-Key"), r.Header.Get("If-Match"), body))) {
-		w.WriteHeader(401)
+	key := r.Header.Get("Idempotency-Key")
+	decoded, e := hex.DecodeString(nonce)
+	if e != nil || len(decoded) != 32 || len(r.Header.Values("X-Haeryong-Nonce")) != 1 || len(r.Header.Values("X-Haeryong-Proof")) != 1 || len(r.Header.Values("Idempotency-Key")) > 1 || !hmac.Equal([]byte(r.Header.Get("X-Haeryong-Proof")), []byte(ownerSessionRequestProof(p, id, nonce, r.Method, r.URL.Path, key, body))) {
+		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	status := 200
-	var data any
-	if r.Method == "GET" && r.URL.Path == pairingsPath && len(body) == 0 {
-		data, err = h.Auth.BootstrapPairings(r.Context())
-	} else if r.Method == "POST" {
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, pairingsPath+"/"), "/")
-		if len(parts) != 2 || (parts[1] != "approve" && parts[1] != "reject") {
-			w.WriteHeader(404)
-			return
-		}
-		var request struct {
-			Code   string `json:"code"`
-			Origin string `json:"origin"`
-		}
-		// Only exact control envelopes are accepted. Duplicate fields are rejected.
-		fields := map[string]json.RawMessage{}
-		decoder := json.NewDecoder(bytes.NewReader(body))
-		start, e := decoder.Token()
-		if e != nil || start != json.Delim('{') {
-			w.WriteHeader(400)
-			return
-		}
-		valid := true
-		for decoder.More() {
-			k, e := decoder.Token()
-			if e != nil {
-				valid = false
-				break
-			}
-			name, ok := k.(string)
-			if !ok || fields[name] != nil {
-				valid = false
-				break
-			}
-			var value json.RawMessage
-			if decoder.Decode(&value) != nil {
-				valid = false
-				break
-			}
-			fields[name] = value
-		}
-		if _, e := decoder.Token(); e != nil {
-			valid = false
-		}
-		if _, e := decoder.Token(); e != io.EOF {
-			valid = false
-		}
-		if !valid || len(fields) != 2 || fields["code"] == nil || fields["origin"] == nil || json.Unmarshal(body, &request) != nil || request.Code == "" || request.Origin == "" {
-			w.WriteHeader(400)
-			return
-		}
-		var result domain.Response
-		result, err = h.Auth.BootstrapDecide(r.Context(), domain.PairingDecision{ID: parts[0], Action: parts[1], Code: request.Code, Origin: request.Origin, ETag: r.Header.Get("If-Match"), OperationID: r.Header.Get("Idempotency-Key")})
-		if err == nil {
-			status = result.Status
-			data = json.RawMessage(result.Body)
-			for k, v := range result.Headers {
-				w.Header().Set(k, v)
-			}
-		}
-	} else {
-		w.WriteHeader(405)
+	writeSigned := func(status int, payload []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Haeryong-Proof", ownerSessionResponseProof(p, nonce, status, payload))
+		w.WriteHeader(status)
+		_, _ = w.Write(payload)
+	}
+	var req domain.LocalOwnerSessionRequest
+	if err := decodeOwnerSessionRequest(body, &req); err != nil {
+		payload, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "INVALID_REQUEST", "message": "invalid local owner-session request"}})
+		writeSigned(http.StatusBadRequest, payload)
 		return
 	}
+	if req.Origin != id.Endpoint {
+		payload, _ := json.Marshal(map[string]any{"error": map[string]string{"code": "ORIGIN_REJECTED", "message": "local owner-session origin must match daemon loopback endpoint"}})
+		writeSigned(http.StatusForbidden, payload)
+		return
+	}
+	req.OperationID = key
+	result, err := h.Auth.IssueLocalOwnerSession(r.Context(), req)
 	if err != nil {
-		status = 503
+		status := http.StatusServiceUnavailable
 		code := "SERVICE_RECOVERING"
 		switch {
 		case errors.Is(err, sec.ErrMissing):
-			status = 428
+			status = http.StatusPreconditionRequired
 			code = "PRECONDITION_REQUIRED"
 		case errors.Is(err, sec.ErrInvalid):
-			status = 400
+			status = http.StatusBadRequest
 			code = "INVALID_REQUEST"
-		case errors.Is(err, domain.ErrPrecondition):
-			status = 412
-			code = "PRECONDITION_FAILED"
 		case errors.Is(err, domain.ErrConflict):
-			status = 409
+			status = http.StatusConflict
 			code = "OPERATION_CONFLICT"
-		case errors.Is(err, domain.ErrTransition):
-			status = 409
-			code = "INVALID_TRANSITION"
-		case errors.Is(err, domain.ErrNotFound):
-			status = 404
-			code = "NOT_FOUND"
+		case errors.Is(err, domain.ErrReconciliation):
+			status = http.StatusConflict
+			code = "OPERATION_RECONCILIATION_REQUIRED"
+		case errors.Is(err, domain.ErrDenied):
+			status = http.StatusForbidden
+			code = "FORBIDDEN"
 		}
-		data = map[string]any{"error": map[string]string{"code": code, "message": "local bootstrap request not accepted"}}
+		payload, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code, "message": "local owner-session request not accepted"}})
+		writeSigned(status, payload)
+		return
 	}
-	response, _ := json.Marshal(data)
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("X-Haeryong-Proof", bootstrapResponseProof(p.ControlKey, nonce, status, response))
-	w.WriteHeader(status)
-	w.Write(response)
+	writeSigned(result.Status, result.Body)
 }
-func BootstrapPairings(ctx context.Context, p service.Profile, id service.Identity) ([]domain.Pairing, error) {
-	body, err := bootstrapCall(ctx, p, id, "GET", pairingsPath, "", "", nil)
-	if err != nil {
-		return nil, err
+
+func decodeOwnerSessionRequest(body []byte, out *domain.LocalOwnerSessionRequest) error {
+	fields := map[string]json.RawMessage{}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	start, err := decoder.Token()
+	if err != nil || start != json.Delim('{') {
+		return sec.ErrInvalid
 	}
-	var rows []domain.Pairing
-	err = json.Unmarshal(body, &rows)
-	return rows, err
-}
-func BootstrapDecision(ctx context.Context, p service.Profile, id service.Identity, d domain.PairingDecision) (domain.Pairing, error) {
-	body, _ := json.Marshal(map[string]string{"code": d.Code, "origin": d.Origin})
-	result, err := bootstrapCall(ctx, p, id, "POST", pairingsPath+"/"+d.ID+"/"+d.Action, d.OperationID, d.ETag, body)
-	if err != nil {
-		return domain.Pairing{}, err
+	for decoder.More() {
+		k, err := decoder.Token()
+		if err != nil {
+			return sec.ErrInvalid
+		}
+		name, ok := k.(string)
+		if !ok || fields[name] != nil {
+			return sec.ErrInvalid
+		}
+		var value json.RawMessage
+		if decoder.Decode(&value) != nil || bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
+			return sec.ErrInvalid
+		}
+		fields[name] = value
 	}
-	var out domain.Pairing
-	err = json.Unmarshal(result, &out)
-	return out, err
+	if _, err := decoder.Token(); err != nil {
+		return sec.ErrInvalid
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return sec.ErrInvalid
+	}
+	if len(fields) != 2 || fields["device_label"] == nil || fields["origin"] == nil {
+		return sec.ErrInvalid
+	}
+	if err := json.Unmarshal(body, out); err != nil || out.DeviceLabel == "" || out.Origin == "" {
+		return sec.ErrInvalid
+	}
+	return nil
 }
-func bootstrapCall(ctx context.Context, p service.Profile, id service.Identity, method, path, operation, etag string, body []byte) ([]byte, error) {
+
+// IssueOwnerSession issues a revocable cli_local owner session over HMAC-signed
+// loopback local control without any browser pairing protocol.
+func IssueOwnerSession(ctx context.Context, p service.Profile, id service.Identity, operationID, deviceLabel string) (domain.LocalOwnerSessionResult, error) {
 	if _, err := Verify(ctx, p, id); err != nil {
-		return nil, err
+		return domain.LocalOwnerSessionResult{}, err
 	}
 	u, err := endpointURL(id.Endpoint)
 	if err != nil {
-		return nil, err
+		return domain.LocalOwnerSessionResult{}, err
+	}
+	body, err := json.Marshal(map[string]string{
+		"device_label": deviceLabel,
+		"origin":       id.Endpoint,
+	})
+	if err != nil {
+		return domain.LocalOwnerSessionResult{}, err
 	}
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
-		return nil, err
+		return domain.LocalOwnerSessionResult{}, err
 	}
 	nonce := hex.EncodeToString(b)
-	request, err := http.NewRequestWithContext(ctx, method, u.String()+path, bytes.NewReader(body))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String()+ownerSessionsPath, bytes.NewReader(body))
 	if err != nil {
-		return nil, err
+		return domain.LocalOwnerSessionResult{}, err
 	}
+	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Haeryong-Nonce", nonce)
-	request.Header.Set("Idempotency-Key", operation)
-	request.Header.Set("If-Match", etag)
-	request.Header.Set("X-Haeryong-Proof", bootstrapProof(p.ControlKey, nonce, id.InstanceID, method, path, operation, etag, body))
+	if operationID != "" {
+		request.Header.Set("Idempotency-Key", operationID)
+	}
+	request.Header.Set("X-Haeryong-Proof", ownerSessionRequestProof(p, id, nonce, http.MethodPost, ownerSessionsPath, operationID, body))
 	transport := &http.Transport{Proxy: nil, DialContext: dialContextFor(ctx)}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, err
+		return domain.LocalOwnerSessionResult{}, err
 	}
 	defer response.Body.Close()
 	result, err := io.ReadAll(io.LimitReader(response.Body, 16385))
 	if err != nil {
-		return nil, err
+		return domain.LocalOwnerSessionResult{}, err
 	}
-	if len(result) > 16384 || !hmac.Equal([]byte(response.Header.Get("X-Haeryong-Proof")), []byte(bootstrapResponseProof(p.ControlKey, nonce, response.StatusCode, result))) {
-		return nil, errors.New("local bootstrap response not verified")
+	if len(result) > 16384 || len(response.Header.Values("X-Haeryong-Proof")) != 1 || !hmac.Equal([]byte(response.Header.Get("X-Haeryong-Proof")), []byte(ownerSessionResponseProof(p, nonce, response.StatusCode, result))) {
+		return domain.LocalOwnerSessionResult{}, errors.New("local owner-session response not verified")
 	}
-	if response.StatusCode != 200 {
+	if response.StatusCode != http.StatusCreated && response.StatusCode != http.StatusOK {
 		var failure struct {
 			Error struct {
 				Code string `json:"code"`
 			} `json:"error"`
 		}
 		_ = json.Unmarshal(result, &failure)
-		return nil, &BootstrapError{Status: response.StatusCode, Code: failure.Error.Code}
+		return domain.LocalOwnerSessionResult{}, &BootstrapError{Status: response.StatusCode, Code: failure.Error.Code}
 	}
-	return result, nil
+	var out domain.LocalOwnerSessionResult
+	if err := json.Unmarshal(result, &out); err != nil {
+		return domain.LocalOwnerSessionResult{}, err
+	}
+	return out, nil
 }
 
 type BootstrapError struct {
@@ -212,6 +227,7 @@ type BootstrapError struct {
 }
 
 func (e *BootstrapError) Error() string { return "local bootstrap request failed: " + e.Code }
+
 func bootstrapResponseProof(key, nonce string, status int, body []byte) string {
 	return signature(key, "bootstrap-response", nonce, append([]byte(strconv.Itoa(status)+"\n"), body...))
 }

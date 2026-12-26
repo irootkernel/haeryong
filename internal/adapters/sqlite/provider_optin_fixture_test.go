@@ -16,6 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	"haeryong.local/haeryong/internal/application/service"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/work"
@@ -73,17 +74,12 @@ func authFixture(t GinkgoTInterface) (*Store, *appauth.Service, *service.LockedP
 	return s, core, w, clock
 }
 
-func pairOwner(t GinkgoTInterface, core *appauth.Service, label string) (domain.PairingCreated, domain.PairingPoll) {
+func pairOwner(t GinkgoTInterface, core *appauth.Service, label string) (domain.Session, domain.LocalOwnerSessionResult) {
 	GinkgoHelper()
-	p, e := core.CreatePairing(ctx, "http://127.0.0.1:9270", label, label)
-	Expect(e).NotTo(HaveOccurred())
-	op, _ := service.NewID()
-	_, e = core.BootstrapDecide(ctx, domain.PairingDecision{ID: p.ID, Action: "approve", Code: p.Code, Origin: p.Origin, ETag: p.ETag, OperationID: op})
-	Expect(e).NotTo(HaveOccurred())
-	redeemed, e := core.Poll(ctx, p.ID, p.PollingSecret, p.Origin)
+	redeemed, e := authtest.IssueOwner(ctx, core, "http://127.0.0.1:9270", label)
 	Expect(e).NotTo(HaveOccurred())
 	Expect(redeemed.Token).NotTo(BeEmpty())
-	return p, redeemed
+	return redeemed.Session, redeemed
 }
 
 func providerFixture(prepare ...bool) (s *Store, a domain.ProviderAttempt) {

@@ -10,7 +10,7 @@ import (
 
 	httpauth "haeryong.local/haeryong/internal/adapters/http/auth"
 	appauth "haeryong.local/haeryong/internal/application/auth"
-	"haeryong.local/haeryong/internal/application/service"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/domain"
@@ -26,18 +26,8 @@ var _ = It("TestPollEventsTraversesActualAuthenticatedBatchesWithNumericSequence
 	handler, err := httpauth.New(core, httpauth.Policy{Hosts: []string{host}, Origins: []string{origin}}, nil)
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
 
-	pairing, err := core.CreatePairing(ctx, origin, "synthetic event client", "event-client-fixture")
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-
-	operation, err := service.NewID()
-	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	{
-		_, err := core.BootstrapDecide(ctx, domain.PairingDecision{ID: pairing.ID, Code: pairing.Code, Origin: origin, ETag: pairing.ETag, OperationID: operation, Action: "approve"})
-		Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })
-	}
-
-	poll, err := core.Poll(ctx, pairing.ID, pairing.PollingSecret, origin)
-	Expect(err != nil || poll.Session == nil).To(BeFalse(), func() string { return fmt.Sprint("actual single-use session issuance failed", err) })
+	poll, err := authtest.IssueOwner(ctx, core, origin, "synthetic event client")
+	Expect(err != nil || poll.Session.ID == "").To(BeFalse(), func() string { return fmt.Sprint("actual owner session issuance failed", err) })
 
 	api, err := New(origin, "event-client", Credential{Endpoint: origin, Profile: "event-client", LibraryID: poll.Session.LibraryID, Token: poll.Token}, WithTransport(memnet.HandlerRoundTripper(handler)))
 	Expect(err != nil).To(BeFalse(), func() string { return fmt.Sprint(err) })

@@ -23,6 +23,7 @@ import (
 	httpimports "haeryong.local/haeryong/internal/adapters/http/imports"
 	"haeryong.local/haeryong/internal/adapters/http/v1"
 	appauth "haeryong.local/haeryong/internal/application/auth"
+	"haeryong.local/haeryong/internal/application/auth/authtest"
 	config "haeryong.local/haeryong/internal/application/configuration"
 	importer "haeryong.local/haeryong/internal/application/import"
 	"haeryong.local/haeryong/internal/application/query"
@@ -73,12 +74,7 @@ func newCommandFixture(t GinkgoTInterface) commandFixture {
 	Expect(e).NotTo(HaveOccurred())
 	w.BindHandler(base, handler)
 
-	pair, e := auth.CreatePairing(ctx, base, "command boundary owner", "fixture")
-	Expect(e).NotTo(HaveOccurred())
-	id, _ := service.NewID()
-	_, e = auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: id, Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, e := authtest.IssueOwner(ctx, auth, base, "command boundary owner")
 	Expect(e).NotTo(HaveOccurred())
 	session, e := auth.Authenticate(ctx, poll.Token)
 	Expect(e).NotTo(HaveOccurred())
@@ -114,12 +110,7 @@ var _ = It("TestActualCLIConfigurationPostcommitExpiryRetainsPendingUntilOrigina
 	Expect(e).NotTo(HaveOccurred())
 	Expect(current.Revision).To(Equal(plan.Data.Result.BaseRevision + 1))
 
-	pair, e := f.auth.CreatePairing(ctx, f.base, "new valid owner", "fresh")
-	Expect(e).NotTo(HaveOccurred())
-	i, _ := service.NewID()
-	_, e = f.auth.BootstrapDecide(ctx, domain.PairingDecision{ID: pair.ID, Code: pair.Code, Origin: pair.Origin, ETag: pair.ETag, OperationID: i, Action: "approve"})
-	Expect(e).NotTo(HaveOccurred())
-	poll, e := f.auth.Poll(ctx, pair.ID, pair.PollingSecret, pair.Origin)
+	poll, e := authtest.IssueOwner(ctx, f.auth, f.base, "new valid owner")
 	Expect(e).NotTo(HaveOccurred())
 	Expect(f.w.Env().SaveCredential(path.Join(root, "credential.json"), client.Credential{Endpoint: f.base, Profile: f.selection.Profile, LibraryID: f.session.LibraryID, Token: poll.Token})).To(Succeed())
 
