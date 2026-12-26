@@ -139,9 +139,64 @@ func parse(args []string) (options, error) {
 		}
 	}
 	if len(opt.command) == 0 {
-		return opt, invalid("command required: init, daemon run, service install/start/status/stop/uninstall, doctor, status or version")
+		return opt, invalid(`command required (run "haeryong --help" for all commands): init, daemon run, service, doctor, status, version, auth, projects, documents, drafts, authoring, import, search, config, context refs, manager`)
 	}
 	return opt, nil
+}
+
+const cliHelpText = `Haeryong — headless local library daemon and CLI (managed through Gul cockpit)
+
+Usage:
+  haeryong <command> [args...] [flags]
+
+Lifecycle & diagnostics:
+  init                                    Initialize a profile data directory
+  daemon run                              Run the headless daemon foreground loop
+  service install|start|status|stop|uninstall  Manage macOS LaunchAgent service
+  status | doctor | version               Inspect daemon status, health, or binary/skill identity
+
+Authentication & projects:
+  auth connect                            Create/verify local owner credential for the selected profile
+  auth grant ...                          Manage scoped workflow grants
+  projects list                           List projects
+  projects register --name NAME           Register a project (optional --operation-id UUID)
+
+Authoring, drafts & documents:
+  authoring open --project ID --operation-id UUID [--document ID]
+  authoring submit --input FILE --name TITLE [--document-purpose PURPOSE] [--context-ref REF] --operation-id UUID
+  authoring release --input FILE --operation-id UUID
+  drafts list | drafts show ID            Inspect unpublished drafts
+  drafts publish ID --if-match ETAG --operation-id UUID
+  drafts replace ID --input DIR --if-match ETAG --operation-id UUID [--metadata FILE]
+  import DIR --project ID (--new-document | --document ID --base-version VER) --operation-id UUID
+  documents list | documents show ID      List or inspect published documents
+  search --query Q                        Search library documents
+
+Review, lifecycle, backup & manager:
+  review | revisit | lifecycle | trash | retention
+  sources | evidence | assessments | config | backup | restore | export
+  manager ... | manager-mcp               Wiki Manager (EPIC-012) commands & MCP server
+  context refs                            Emit Git repo/worktree correlation refs (no --profile/--data-dir)
+
+Common flags:
+  --profile NAME      Profile name (default: "default")
+  --data-dir PATH     Explicit profile data directory
+  --port PORT         Daemon loopback port
+  --json              Emit structured JSON envelope
+  --no-input          Fail closed instead of prompting
+  -h, --help          Show this help text
+`
+
+func isHelpRequest(args []string) bool {
+	if len(args) > 0 && args[0] == "help" {
+		return true
+	}
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			return true
+		}
+	}
+	return false
 }
 
 func execute(ctx context.Context, opt options, emit func(any) error) error {
@@ -361,6 +416,10 @@ func daemonRestartResult(ctx context.Context, requested bool, runErr, outputErr 
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	if isHelpRequest(args) {
+		_, _ = io.WriteString(stdout, cliHelpText)
+		return 0
+	}
 	requestID, err := service.NewID()
 	if err != nil {
 		fmt.Fprintln(stderr, err)

@@ -334,7 +334,7 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 			return call("GET", "/api/v1/documents?"+values.Encode(), nil)
 		}
 		if len(args) != 3 || args[1] != "show" {
-			return invalid("use documents show ID")
+			return invalid("use documents list or documents show ID")
 		}
 		if opt.flags["version"] != "" {
 			var version json.RawMessage
@@ -366,6 +366,7 @@ func productCommand(ctx context.Context, opt options, emit func(any) error) erro
 			}
 			return call("GET", "/api/v1/projects?"+values.Encode(), nil)
 		}
+		return invalid("use projects list or projects register --name NAME")
 	case "sources", "evidence", "assessments":
 		return sourceCommand(ctx, opt, api, state, emit)
 	case "operations":
