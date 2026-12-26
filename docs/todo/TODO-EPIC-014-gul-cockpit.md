@@ -10,7 +10,7 @@ Follow the [execution protocol](../execution-protocol.md), the
 [owner direction](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement)
 and the [requirements](../requirements.md#planned-gul-cockpit-service-profile-and-trusted-ui-retirement).
 
-[EPIC-014](../epics/EPIC-014.md#canonical-outcomes) is completed (`93391df`) and its durable outcomes are promoted; this dossier stays retained for [EPIC-015](../epics/EPIC-015.md), which is `in_progress` with [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) verified against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)) and `TASK-015-01` through `TASK-015-04` remaining planned pending the Gul parity preflight. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
+[EPIC-014](../epics/EPIC-014.md#canonical-outcomes) is completed (`93391df`) and its durable outcomes are promoted; this dossier stays retained for [EPIC-015](../epics/EPIC-015.md), which is `in_progress` with [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) verified against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)) and [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) completed under Master's `2026-12-26` parity disposition (see [gul-parity-record.md](../testing/gul-parity-record.md) and [verification-migration.md](../testing/verification-migration.md)), with `TASK-015-02` through `TASK-015-04` remaining planned. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
 retain their original qualifications. Execution rechecks each predecessor at
 its committed revision.
 
@@ -75,7 +75,7 @@ adds no second acceptance engine.
 | [TASK-014-05](../tasks/EPIC-014/TASK-014-05.md) | Context refs on imports, versions and jobs, CLI and skill inputs, and the Epic's assembled offline evidence, gate record and producer delivery record; [CLI](../contracts/cli.md), [import workflow](../contracts/import-workflow.md), [schemas](../contracts/schema-registry.md), [data model](../data-model.md), [common test contract](../../TESTING.md) | T-014-05-01 through T-014-05-09 |
 | [EPIC-014 exit](../epics/EPIC-014.md#exit-gate) | Complete member assertions and integration seams, independent original-goal assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
 | [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) | First EPIC-015 Task (done; [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)): real Gul shell observation against cleanly rebuilt Gul E32-T3 (`5624be70`), boundary checks, regression set, gate record; [testing profile](../testing/epic-019-verification-profile.md), [common test contract](../../TESTING.md) | T-015-05-01 through T-015-05-06 |
-| [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | Inventory and move of browser-driven checks, restated common test contract; [common test contract](../../TESTING.md) | T-015-01-01 through T-015-01-05 |
+| [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | Inventory and move of browser-driven checks, `R2-04` parity-for-retirement record, restated common test contract (done; [verification-migration.md](../testing/verification-migration.md), [gul-parity-record.md](../testing/gul-parity-record.md)); [common test contract](../../TESTING.md) | T-015-01-01 through T-015-01-05 |
 | [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | Removal of shell serving, browser pairing, browser-only configuration, and `EPIC-017` Tailscale switch retirement, with migration; [requirements](../requirements.md), [authentication](../contracts/authentication.md), [HTTP](../contracts/http-api.md), [configuration](../contracts/configuration.md) | T-015-02-01 through T-015-02-08 |
 | [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Companion and Haeryong web screen retirement after Gul native UI parity (no screen handover under `2026-12-17` amendment), retained opaque-sandbox renderer/loader protocol; [deployment](../operations/deployment.md), [release checklist](../operations/release-checklist.md), [operator guide](../user/operator-guide.md) | T-015-03-01 through T-015-03-05 |
 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | Migrated-profile proof, Gul-only walkthrough, service-side and fault sets, Epic gate record; [backup and recovery](../operations/backup-recovery.md), [known limitations](../operations/known-limitations.md) | T-015-04-01 through T-015-04-05 |
@@ -196,7 +196,7 @@ before acting. An open Master question is recorded and not decided here.
 | R3-10 | `SERVICE_RECOVERING` is returned both as retryable and as not retryable today. One static table row cannot equal both bodies while no existing response changes. Inventory the code, status and retry combinations by branch and reconcile them before publishing the table. | TASK-014-01 | None |
 | R3-15, R2-12, R1-10 | The interim paired bearer is a full owner credential. Nothing records its revocation and local removal when Gul moves to the socket, or forbids falling back to it after a socket failure. | TASK-014-02, with Gul's E21-T1 | None |
 | R1-26, R1-28 | Sixteen refs of 256 bytes exceed the 4,096-byte carrier bound, and the precedence between the client-context header and the request field is unstated. Follow the shared specification's rule once it is fixed, and test both cases. | TASK-014-05 | None |
-| R2-04 | Parity for retirement needs one record tied to the Gul release, the screen build digest and the capabilities observed. Gul's E32-T2 parity preflight and the TASK-015-05 record are inputs to it, not that record. *(Amended 2026-12-17: ties to the verified Gul-native UI release and post-`EPIC-018`/`EPIC-012` Haeryong API/manifest digests rather than a Haeryong screen build digest.)* | TASK-015-01 | None |
+| R2-04 | Parity for retirement needs one record tied to the Gul release, the screen build digest and the capabilities observed. Gul's E32-T2 parity preflight and the TASK-015-05 record are inputs to it, not that record. *(Amended 2026-12-17: ties to the verified Gul-native UI release and post-`EPIC-018`/`EPIC-012` Haeryong API/manifest digests rather than a Haeryong screen build digest. Resolved 2026-12-26 in [gul-parity-record.md](../testing/gul-parity-record.md) under Master's [2026-12-26 Owner amendment](../decisions.md#owner-amendment-2026-12-26-gul-e32-t2-parity-disposition-and-adopted-e32-t3-release-for-epic-015-cutover).)* | TASK-015-01 (resolved) | None |
 | R3-22 | Remote renderer delivery is gated today by `network.remote_enabled` and `network.external_base_url`, which are private-proxy settings that EPIC-015 removes. Name the setting that authorizes remote delivery afterwards, preserve the owner's exposure choice in migration, and observe a mapped remote render with renewal and an unmapped fallback on the migrated profile. *(Resolved 2026-12-16/17: `EPIC-017` removed per-version `renderer_mappings` and made remote Gul delivery independent of `network.remote_enabled`, authorized solely by registered remote `shell_origins` under Gul's single external gateway; `TASK-015-02` retires `EPIC-017`'s Tailscale switch while preserving `shell_origins`.)* | TASK-015-02 and TASK-015-04; TASK-014-03 adds no new dependency on those settings | None |
 | R2-05, R3-05 | TASK-015-03 hands the screen source to a receiving Gul revision, and no Gul Task owns receiving it. *(Resolved 2026-12-17: screen-source handover retired under Master's single-UI-owner decision; Gul owns its native UI independently and `TASK-015-03` retires Haeryong screens directly after Gul parity.)* | TASK-015-03 (closed by 2026-12-17 amendment) | Resolved |
 
@@ -233,6 +233,26 @@ before acting. An open Master question is recorded and not decided here.
   registry is local-only through plan, commit and stored receipt replay.
   Current exact contract pins and the offline fixture-shell scope are linked
   from [the C1 evidence record](../testing/cockpit-renderer.md).
+
+### TASK-015-01 resolutions
+
+- **R2-04:** [gul-parity-record.md](../testing/gul-parity-record.md) binds rebuilt
+  Gul E32-T3 (`5624be70`, `Gul.app/Contents/MacOS/gul` `c32a0c7a...`,
+  `package-manifest.json` `45458495...`, `"Aquarium interface set v1"` Rev
+  `1.7.0`), the verified `efee198..5624be70` Gul commit lineage, post-`EPIC-018`/
+  `EPIC-012` Haeryong contract digests (`777ff85`), Master's `2026-12-26`
+  6-item CLI/API disposition and `EPIC-012` `d480e563` live-AI satisfaction,
+  and all preserved unexercised/`Indeterminate` disclosures.
+- **Verification migration & downstream handoff:**
+  [verification-migration.md](../testing/verification-migration.md) inventories
+  all shell, pairing, `EPIC-017` exposure, Companion, and `EPIC-012` checks with
+  one classification per row, delivers UI-free moved checks (`M-01`–`M-07`) with
+  10 individual deliberate-break proofs (`DB-01`–`DB-10`), restates
+  [TESTING.md](../../TESTING.md#epic-015-restated-common-test-contract-task-015-01),
+  hands off headless local-control CLI owner token issuance and `check_purpose.py`
+  unit-test coupling to `TASK-015-02`, and defers top-level `/r/` fallback
+  (`renderer/handler.go:400-414`) to `TASK-015-03` (preserving `TASK-015-02`'s
+  no-renderer-change scope).
 
 ## Verification and downstream handoff
 

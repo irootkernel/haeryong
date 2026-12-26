@@ -24,7 +24,7 @@ browser on the management listener. It first verifies the assembled cockpit
 profile against a real Gul shell, and it removes nothing before Gul reaches
 parity.
 
-This Epic is in progress: [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) has completed its real-Gul cockpit verification against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)). Nothing has been removed yet: the trusted web UI, pairing, `EPIC-017` Tailscale switch, and the frozen Companion remain current behavior until `TASK-015-01` through `TASK-015-04` clear the Gul parity preflight and deliver. The Companion remains frozen and receives no new feature work.
+This Epic is in progress: [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) has completed its real-Gul cockpit verification against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)), and [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) has completed the `R2-04` parity-for-retirement record ([gul-parity-record.md](../testing/gul-parity-record.md)), exhaustive verification inventory, UI-free moved checks with deliberate-break proofs, and restated common test contract ([verification-migration.md](../testing/verification-migration.md)) under Master's [2026-12-26 Owner amendment](../decisions.md#owner-amendment-2026-12-26-gul-e32-t2-parity-disposition-and-adopted-e32-t3-release-for-epic-015-cutover). Nothing has been removed yet: the trusted web UI, pairing, `EPIC-017` Tailscale switch, and the frozen Companion remain current behavior until `TASK-015-02` through `TASK-015-04` deliver. The Companion remains frozen and receives no new feature work.
 
 ## Detailed SOT
 

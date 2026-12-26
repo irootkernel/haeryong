@@ -314,3 +314,12 @@ suite:
 4. **Historical preservation:** Earlier verification profiles (`vp-6` and
    `vp-7`) and all `EPIC-001` through `EPIC-018` gate records remain unmodified
    historical authorities for the revisions they qualified.
+5. **`EPIC-015` migration contract (`TASK-015-01`):** Before any trusted web UI,
+   Browser Connect pairing, `EPIC-017` exposure, or Companion surface is removed
+   in `TASK-015-02`/`03`, the restated common test contract in
+   [TESTING.md](../../TESTING.md#epic-015-restated-common-test-contract-task-015-01),
+   the exhaustive inventory and deliberate-break proofs in
+   [verification-migration.md](verification-migration.md), and the bound `R2-04`
+   parity-for-retirement record in [gul-parity-record.md](gul-parity-record.md)
+   govern which checks move, stay permanent (`check_cockpit_renderer.py --race`),
+   or retire with a record.

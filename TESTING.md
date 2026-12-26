@@ -601,3 +601,58 @@ under delegated authority and its local completion commit and native handoff
 follow (neither is asserted as already performed); `TASK-009-06`, Stage C,
 Master overall Epic acceptance, and release/physical work keep their original
 ownership.
+
+## EPIC-015 Restated Common Test Contract (TASK-015-01)
+
+`TASK-015-01` moves every service-level invariant previously observed only via
+trusted-web-UI browser drivers into UI-free Go and Python checks before any
+surface is removed, and restates the canonical `make test` and `make test-deploy`
+membership under [`vp-8`](docs/testing/epic-019-verification-profile.md). The
+complete file-by-file inventory, single-classification table, deliberate-break
+proofs (`DB-01`–`DB-10`), and composed old+new receipts live in
+[docs/testing/verification-migration.md](docs/testing/verification-migration.md),
+and the bound `R2-04` parity-for-retirement record lives in
+[docs/testing/gul-parity-record.md](docs/testing/gul-parity-record.md).
+
+### Required Common Gate Members and Post-TASK-015-01 Counts
+
+*(Note: line 212 above historically cited `29` `e2e-system` cases from `EPIC-019`;
+HEAD `777ff85` prior to `TASK-015-01` collected `32` `e2e-system` and `4` `e2e-ui`
+cases after `EPIC-012` added 3 manager E2E cases.)*
+
+| Pipeline / Stage | Required members | Count before `TASK-015-01` (HEAD `777ff85`) | Count after `TASK-015-01` | Notes |
+| --- | --- | ---: | ---: | --- |
+| `make test` -> `prepare` | `gofmt`, Python syntax, Guards 1–3 (`layers-dryrun`, `layers-ast`, `layers-ast-tests`, `layers-deps-*`), `docs/testing/validate_docs.py`, contract digests (`tests/contracts/manifest.json`), `go mod verify`, `go vet ./...`, domain/app import boundaries, 4 cross-builds (`darwin/linux` × `arm64/amd64`) | 16 checks | 16 checks | Unchanged; enforces zero external components across `unit` and `int` (outside `1-B` local-SQLite files) |
+| `make test` -> `unit` (Go) | `go tool ginkgo --race --label-filter="unit && !deploy"` across all unit-bearing packages (incl. new `internal/application/auth/issuance_invariants_test.go` `C-05a` spec) | 1,188 specs | 1,189 specs (+1) | Adds `T-015-01-03` `C-05a` service-layer issuance invariants (binding, race, single-use, reject/expiry) |
+| `make test` -> `unit` (Python) | `pytest tests/unit docs/testing/test_validate_docs.py -m "not deploy"` | 266 cases | 266 cases | Unchanged |
+| `make test` -> `int` (Go) | `go tool ginkgo --race --label-filter="integration && !deploy"` across all integration-bearing packages (incl. new `internal/adapters/http/v1/preconditions_integration_test.go` `M-06` 2 specs) | 499 specs | 501 specs (+2) | Adds `T-015-01-03` non-pairing `401`/`428`/`400`/`412` preconditions, concurrent CAS, and replay/revocation specs |
+| `make test` -> `int` (Python) | `pytest tests/contracts -m "not deploy"` | 137 cases | 137 cases | `test_pinned_gul_consumer_when_checkout_is_selected` remains opt-in (`HAERYONG_GUL_CONTRACT_SOURCE`) |
+| `make test` -> `e2e-system` | `pytest tests/e2e -m "e2e_system and not deploy"` (xdist; incl. new `tests/e2e/test_verification_migration.py` `M-01`..`M-04`) | 32 cases | 36 cases (+4) | Adds UI-free dropped-ack/lost-`201` receipts (`M-01`), cockpit UDS preconditions & `EPIC-012` manager (`M-02`), SSE/poll/resync/revocation (`M-03`), resumable transfer `422 HASH_MISMATCH`/Range & `source_evidence` (`M-04`) |
+| `make test` -> `e2e-ui` | `pytest tests/e2e -m "e2e_ui and not deploy"` (incl. new `tests/e2e/test_verification_migration.py` `M-05`) | 4 cases | 5 cases (+1) | Adds UI-free single-port `/r/`, `/rd/`, `/__haeryong/loader.js` dual CSP/deflection/`principal-end` (`M-05`); `test_pinned_gul_reads_live_discovery` remains opt-in (`HAERYONG_GUL_CONTRACT_SOURCE`) |
+| `make test-deploy` -> `deploy-unit` | `unit && deploy` | 0 enrolled | 0 enrolled | Clean `0 enrolled` pass |
+| `make test-deploy` -> `deploy-int` | `integration && deploy` (`internal/adapters/sqlite/migration_integration_test.go`) | 19 specs | 19 specs | Multi-era populated SQLite migration soak |
+| `make test-deploy` -> `deploy-e2e-system` | `pytest tests/e2e -m "e2e_system and deploy"` (serial; `test_f12` × 2 + `test_search::SC16`) + 5 workload reports (`f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, `sc16.json`) | 3 cases | 3 cases | Unchanged |
+| `make test-deploy` -> `deploy-e2e-ui` | `e2e_ui and deploy` (0 enrolled), `desktop/readerfacade` (`-race`, 122 tests), `internal/adapters/http/auth/browser/check_cockpit_renderer.py --race` | 2 external runners | 2 external runners | `check_cockpit_renderer.py` stays permanent; `desktop/readerfacade` leaves at `TASK-015-03` |
+
+### Cases Scheduled to Leave or Retarget in Downstream `EPIC-015` Tasks
+
+Zero cases or product surfaces are removed in `TASK-015-01`; all enrolled
+common-gate tests (`make test`, including `M-01`–`M-07`) and all five current
+legacy/Companion/frontend checks (`check_cockpit_screens.py`,
+`check_reader.py --cockpit-compatibility-only`, `check_cockpit_renderer.py --race`,
+`desktop/readerfacade -race`, `frontend/check_build.py`) pass on the unchanged
+product, while two historical pre-`EPIC-007`/pre-`EPIC-017` manual browser
+drivers (`check_transfer.py`, `check_reader_recovery.py`) failed on legacy UI
+locator/superseded `consumed-handoff` drift (honestly recorded in
+[docs/testing/verification-migration.md](docs/testing/verification-migration.md#41-legacy-drivers-executed-alongside-moved-checks),
+with their underlying service behaviors now covered UI-free by `M-01`, `M-04`,
+and `M-05`). Downstream removals follow the exact record in
+[docs/testing/verification-migration.md](docs/testing/verification-migration.md):
+
+- **Leaving or retargeting at `TASK-015-02` (trusted web UI shell, Browser Connect pairing, browser-only & `EPIC-017` Tailscale exposure removal):**
+  - *Retiring shell-serving assertions (subject removed):* `GET /` trusted-shell HTML blocks in `tests/e2e/test_ai_off_viewer.py:164-167`, `tests/e2e/test_headless.py:37-41,318-319` (replaced by typed refusal checks); `internal/adapters/http/auth/handler_test.go:321-379` (2 specs); `internal/adapters/http/auth/shell_assets_integration_test.go` (1 spec); shell portion of `internal/webassets/webassets_test.go` (retaining `renderer/loader.js` integrity check).
+  - *Retiring browser-origin pairing & `EPIC-017` exposure assertions (subject removed):* browser-origin pairing UI/route tests (`test_contracts.py` `pairing_*` schemas, `operation-manifest.json` browser pairing routes, `internal/adapters/http/auth/handler_test.go` browser-pairing route cases while keeping service-layer `C-05a` invariants in `internal/application/auth/issuance_invariants_test.go`), `network.remote_enabled`/`external_base_url`/`allowed_origins`/`tailscale_guidance` segments in `tests/e2e/test_copies.py`, `tests/e2e/test_stage_c_unattended.py`, `cmd/haeryong/config_exposure_test.go`, `cmd/haeryong/doctor_*_test.go`, `cmd/haeryong/single_port_lifecycle_diagnostics_test.go`, `internal/application/configuration/{exposure,single_port_lifecycle,renderer_ingress,renderer_pool}_test.go`, and `remember_device_default`/`pairing_expiry_seconds` assertions (retaining permanent `origin-state/ledger.json` historical renderer-origin reservation tests and `shell_origins` tests).
+  - *Retargeting credential-issuance fixtures (behavior retained):* `tests/e2e/harness.py:484-504 Product.owner()`, `tests/e2e/test_stage_c_unattended.py:115`, `cmd/haeryong/controlled_ui_launcher_test.go` (`TestTask09BudgetControlledUILauncher`, actively used by `tests/e2e/test_maintenance_workflow.py:277`), `tests/manual/check_real_gul_cockpit.py:714-726`, and the 38 Go pairing-mint helpers across 109 test files (`396` leaf specs) retarget to `TASK-015-02`'s pairing-free headless local-control CLI owner token issuance / `storagetest.AddOwnerSession`.
+  - *Retiring opt-in trusted-shell browser drivers (subject removed / presentation owned by Gul):* 33 non-enrolled files under `internal/adapters/http/auth/browser/` (excluding retained permanent `check_cockpit_renderer.py`), with service-side coverage already preserved by `M-01`–`M-07` and presentation owned by Gul `5624be70` + `R2-04`.
+- **Leaving at `TASK-015-03` (Companion & Haeryong web screen bundle retirement):**
+  - `desktop/readerfacade` (`-race`, 122 tests) exits `make test-deploy`'s `deploy-e2e-ui` stage (`check_cockpit_renderer.py --race` remains permanently enrolled); `desktop/onboarding` (25 tests), `desktop/cmd/companion` (12 tests), `spikes/viewer/` native Wails drivers, `frontend/consumable` screen bundle and Haeryong web-screen `frontend/src/app` tests, `TestTask06ControlledUILauncher`, and `tests/contracts/test_repo_drift_contracts.py` screen-bundle assertions retire (splitting out retained `haeryong-loader-v3` / `/__haeryong/loader.js` integrity verification).
