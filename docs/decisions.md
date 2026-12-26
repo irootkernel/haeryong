@@ -565,8 +565,10 @@ where this amendment says otherwise.
 15. **Review of the registration.** Master decided to apply the independent
     review of the cockpit registrations by amending each registration (D31 in
     Appendix A of the shared specification). The corrections are in the Epics
-    and Tasks, and the items left to first Tasks are listed in the
-    [execution dossier](todo/TODO-EPIC-014-gul-cockpit.md#review-items-for-first-tasks).
+    and Tasks, and the items left to first Tasks were listed in the execution
+    dossier `docs/todo/TODO-EPIC-014-gul-cockpit.md` (retired upon `EPIC-015`
+    closeout into [EPIC-014 Canonical Outcomes](epics/EPIC-014.md#canonical-outcomes)
+    and [EPIC-015 Canonical Outcomes](epics/EPIC-015.md#canonical-outcomes)).
     D33 narrows Gul's lifecycle rule to process management: Gul never spawns,
     signals, kills or supervises a Haeryong process, and it may forward a
     user-confirmed, stepped-up configuration plan and commit from the Mac that
@@ -788,3 +790,11 @@ Following completion of [TASK-015-05](tasks/EPIC-015/TASK-015-05.md) against cle
 ## Implementation checkpoint 2026-12-26: TASK-015-03 Companion and web screen retirement
 
 `TASK-015-03` (`status: "done"`, [companion-screen-retirement.md](testing/companion-screen-retirement.md)) retires the Wails Companion (`desktop/`), native reader facade, Companion origin/handoff allowances (`Haeryong-Companion-Origin`, `http://127.0.0.1:9271`, `wails://`, `wails.localhost`), unconfigured-shell top-level `/r/` redirects to retired `/documents/...` routes, Haeryong's React web screen sources, `frontend/consumable/`, and 33 legacy trusted-UI browser drivers after Gul `E32-T3` (`5624be70`) native UI parity (zero React screen-source handover under D53). Headless macOS packaging (`packaging/build_macos.py`) emits only `haeryong-<version>-darwin-arm64.tar.gz` with zero Wails/desktop/Node/Xcode dependencies, `deploy-e2e-ui` retains `check_cockpit_renderer.py --race` without `desktop/readerfacade`, port `9271` stays permanently reserved against listener/shell reuse, Option A contract pins remain byte-identical, and Haeryong retains only the single-port opaque-sandbox renderer and reproducible `haeryong-loader-v3` (`/__haeryong/loader.js`, SHA-256 `d310fd58b634eb69cff6bde91f21d364b18e3c0cd6932a8f304c9e0b2bc7f955`) verified under Node-free canonical gates and real Gul `5624be70`.
+
+## Closeout disposition 2026-12-26: EPIC-015 overall acceptance and final closeout
+
+Following local commits for all five ordered members of [EPIC-015](epics/EPIC-015.md#canonical-outcomes) (`777ff850`, `894529a1`, `30c3f669`, `2ccda545`, `07772043`), clean `git archive` binary build `0.2.0-epic015` (`d3fa9887ba419d8ba49bfc9bb07d060e7526e65c6a3f21a80bb2dc5902ad0adf`, SQLite schema rev `36`, `ZERO_WAILS_DESKTOP_DEPS`), uninterrupted `make test` (`17m56s`, `0 DATA RACE`) and `make test-deploy` (`52m29s`, `0 DATA RACE`), and independent Whole-Epic Validation (`e15-ee`: `PASS_WITH_QUALIFICATIONS`), Master approved `EPIC-015` closeout with three explicit dispositions:
+
+1. **Three non-`E32-T2` surfaces confirmed CLI/API-only:** `Reader Context` (`POST /api/v1/contexts`, `GET /api/v1/contexts/{ref}`), local `NativeReplaceDraft` (`haeryong drafts replace` / `PATCH /api/v1/drafts/{id}`), and maintenance schedule/policy UI (`haeryong config plan|apply` / `/api/v1/configuration/plans`) remain Haeryong CLI/API-only alongside the six `E32-T2` CLI/API-retained items under the `2026-12-26` Owner Disposition.
+2. **Headless `gul serve` AppKit-only directory import boundary accepted as disclosed limit (`T-015-04-02`):** Accepted for `EPIC-015` closeout (proved from Gul `5624be70` source + live `403` probes alongside CLI import reflection in Gul and Gul `E32-T2` injected-picker `NativeImport`); `Gul.app` AppKit directory import & file download without Companion will be verified directly in Gul `E33-T1` Scenario 4 alongside post-cutover Option A contract pin refresh.
+3. **Overall `EPIC-015` closeout & sole-consumer dossier retirement:** `EPIC-015` transitions to `done`, durable outcomes promote into [EPIC-015 Canonical Outcomes](epics/EPIC-015.md#canonical-outcomes), sole-consumer `docs/todo/TODO-EPIC-014-gul-cockpit.md` is retired, `ai.enabled: false` stays default, and `git push`, Git tagging, GitHub Release publication, and global host installation remain excluded and separately authorized.

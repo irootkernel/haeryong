@@ -2,7 +2,7 @@
 
 **Owning Task:** [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md)
 **Epic:** [EPIC-015](../epics/EPIC-015.md#entry-gate-and-execution-order)
-**Resolves review item:** `R2-04` in [TODO-EPIC-014-gul-cockpit.md](../todo/TODO-EPIC-014-gul-cockpit.md#review-items-for-first-tasks) (as amended `2026-12-17` to bind the verified Gul-native UI release and post-`EPIC-018`/`EPIC-012` Haeryong API/manifest digests rather than a Haeryong screen build digest)
+**Resolves review item:** `R2-04` in historical `docs/todo/TODO-EPIC-014-gul-cockpit.md#review-items-for-first-tasks` (retired at `EPIC-015` closeout; as amended `2026-12-17` to bind the verified Gul-native UI release and post-`EPIC-018`/`EPIC-012` Haeryong API/manifest digests rather than a Haeryong screen build digest)
 **Owner authority:** [2026-12-26 Owner amendment](../decisions.md#owner-amendment-2026-12-26-gul-e32-t2-parity-disposition-and-adopted-e32-t3-release-for-epic-015-cutover)
 **Verdict:** `Pass (with Master 2026-12-26 Owner Disposition and preserved unexercised/Indeterminate disclosures)`
 

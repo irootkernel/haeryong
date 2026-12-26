@@ -1,10 +1,10 @@
 # EPIC-015 Assembled Headless Retirement & Release Qualification Gate
 
-**Epic:** [EPIC-015](../epics/EPIC-015.md) (`status: "in_progress"` — all five ordered member Tasks delivered; Epic closeout awaits independent Whole-Epic Validation and Master overall acceptance)
-**Owning Task:** [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) (`status: "done"`)
-**Decision:** `pass` *(qualified member/qualification gate on the frozen candidate: directory import **through Gul** was NOT observed on the migrated profile because headless `gul serve` exposes no non-AppKit directory import, proved by Gul `5624be70` source + live `403` probes, and awaits Master's closeout disposition alongside CLI import reflection in Gul + Gul `E32-T2` injected-picker `NativeImport`; overall Epic acceptance and release publication remain Master decisions)*
-**Reviewed revision/environment:** Base commit `2ccda54584bd772ab0688d99336094a5eda4332d` (`TASK-015-03`) + `TASK-015-04` qualification harness & release docs; `macOS 27.0.1` (`26A434`, `arm64`), Go `go1.27.5` (candidate build) / `go1.27.1` (pinned `go.mod` toolchain), Python `3.14.6` (`.venv`), `Google Chrome 159.0.8154.113` via `playwright-cli`
-**Independent reviewer:** pending Epic-level Whole-Epic Validation / Master closeout
+**Epic:** [EPIC-015](../epics/EPIC-015.md#canonical-outcomes) (`status: "done"` — Completed under actual Master overall acceptance on `2026-12-26`)
+**Owning Task:** [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) (`status: "done"`, committed `077720435e8b6bbd68694443603d644e3a2c12d7`)
+**Decision:** `pass` *(accepted with qualifications on `2026-12-26`: Master confirmed the three non-`E32-T2` surfaces remain Haeryong CLI/API-only and accepted the headless `gul serve` AppKit-only directory import boundary as a disclosed qualification limit for `EPIC-015`, with `Gul.app` AppKit directory import & file download without Companion verified directly in Gul `E33-T1` Scenario 4; public release publication, tagging, and installation remain separately authorized)*
+**Reviewed revision/environment:** Committed `TASK-015-04` tree `077720435e8b6bbd68694443603d644e3a2c12d7` (Go/canonical-test tree identical to `2ccda54584bd772ab0688d99336094a5eda4332d`); `macOS 27.0.1` (`26A434`, `arm64`), Go `go1.27.5` (candidate build) / `go1.27.1` (pinned `go.mod` toolchain), Python `3.14.6` (`.venv`), `Google Chrome 159.0.8154.113` via `playwright-cli`
+**Independent reviewer:** `e15-ee` (Whole-Epic Validation Round 2: `PASS_WITH_QUALIFICATIONS`, `0` product defects, `0` data loss); `e15-te-04` (Round 2 wording precision settlements applied before commit `07772043`)
 **Verification profile:** `vp-8` ([epic-019-verification-profile.md](epic-019-verification-profile.md))
 
 ## 1. Bound Candidate, Gul Release, Predecessor, and Contract Identities
@@ -13,8 +13,9 @@
 
 | Field | Exact value |
 | --- | --- |
-| Candidate binary path (qualification run) | `/Volumes/RootKernel/tmp/haeryong-epic015/receipts-04/bin/haeryong` *(CO performs final clean `git archive` build after `TASK-015-04` commit)* |
-| Candidate binary SHA-256 | `ad9b913f859dd59cbb3663bf280292aff60327e7f4296dec84886d230c3311f2` |
+| Candidate binary path (qualification run) | `/Volumes/RootKernel/tmp/haeryong-epic015/receipts-04/bin/haeryong` (SHA-256 `ad9b913f859dd59cbb3663bf280292aff60327e7f4296dec84886d230c3311f2`, `source_revision: 2ccda54584bd772ab0688d99336094a5eda4332d`; executed in `headless-release-gate.json`) |
+| Final clean `git archive` pinned binary | `/Volumes/RootKernel/RootKernel/aquarium-tools/.producer-packets/init08-bins/haeryong-epic015/haeryong` (SHA-256 `d3fa9887ba419d8ba49bfc9bb07d060e7526e65c6a3f21a80bb2dc5902ad0adf`, `binary: "0.2.0-epic015"`, `source_revision: "077720435e8b6bbd68694443603d644e3a2c12d7"`, `sqlite_schema_revision: "36"`, `ZERO_WAILS_DESKTOP_DEPS`, smoke-checked `version --json`) |
+| Candidate binary SHA-256 (qualification run) | `ad9b913f859dd59cbb3663bf280292aff60327e7f4296dec84886d230c3311f2` |
 | Candidate `version --json` | `binary: "0.2.0-epic015"`, `source_revision: "2ccda54584bd772ab0688d99336094a5eda4332d"`, `target: "darwin/arm64"`, `go: "go1.27.5"`, `product_api: "1.0"`, `local_control_api: "local-control-v1"`, `package: "1.0"` |
 | SQLite schema revision | `36` (upgraded atomically from `v0.1.0` rev `29`, `EPIC-018` rev `31`, and `EPIC-012` rev `35` with `0600` pre-migration `VACUUM INTO` snapshots) |
 | Default AI state | `ai.enabled: false` (zero live AI provider calls in this gate) |
@@ -51,7 +52,7 @@
 | 2 | [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | `894529a1` | [gul-parity-record.md](gul-parity-record.md) & [verification-migration.md](verification-migration.md) | `pass` | `done` (reviewed & committed) |
 | 3 | [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | `30c3f669` | [trusted-ui-retirement.md](trusted-ui-retirement.md) | `pass` | `done` (reviewed & committed) |
 | 4 | [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | `2ccda545` | [companion-screen-retirement.md](companion-screen-retirement.md) | `pass` | `done` (reviewed & committed) |
-| 5 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | candidate (over `2ccda545`) | This record & `headless-release-gate.json` | `pass` | `done` (awaiting `TASK-015-04` review/commit & Epic Validation) |
+| 5 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | `07772043` | This record & `headless-release-gate.json` | `pass` | `done` (reviewed & committed; clean-archive binary `d3fa9887...`) |
 
 ## 3. Required Verification Receipts (`vp-8` Blocking Gates — `T-015-04-05`)
 
@@ -107,4 +108,4 @@ Under the [2026-12-26 Gul parity disposition amendment](../decisions.md#owner-am
 ## 6. Decision
 
 - **`TASK-015-04` qualification decision:** **`pass`** *(with qualification)* on `2026-12-26` (Round 2) — all five assertions (`T-015-04-01`..`T-015-04-05`), triple-predecessor migrations (`v0.1.0` rev `29` cleanly rebuilt from Git tag `4677c3e0`, `EPIC-018` rev `31`, and `EPIC-012` rev `35` -> rev `36`), real Gul `5624be70` walkthrough (**qualification:** directory import **through Gul** was NOT observed on the migrated profile because headless `gul serve` exposes no non-AppKit directory import, proved by Gul `5624be70` source + live `403` probes, and awaits Master's closeout disposition alongside CLI import reflection in Gul + Gul `E32-T2` injected-picker `NativeImport`), service-side + protected-restore (`RecoveryHold` + `restore review`) + live open-page stop/restart (`5/5` exact document-ID set equality + row-text title substring confirmation) + removed-route/Companion refusal faults, release/operator/limitation docs, recycled sequential `make test` (`exit 0`, `17m56s`) + `make test-deploy` (`exit 0`, `52m29s`) on unchanged Go/canonical-test tree `2ccda545`, and Round 2 `validate_docs.py` + `make test-prepare` (`16/16`) passed with `0 DATA RACE` and `0/0/0` cleanup residue.
-- **`EPIC-015` overall Epic closeout:** Remains `in_progress` pending `TASK-015-04` review/commit, clean `git archive` binary build by CO, independent Whole-Epic Validation, and Master overall acceptance (including Master disposition on headless `gul serve` AppKit-only directory import).
+- **`EPIC-015` overall Epic closeout:** **`done`** under actual Master overall acceptance (`2026-12-26`, [decisions.md](../decisions.md#closeout-disposition-2026-12-26-epic-015-overall-acceptance-and-final-closeout)) after `TASK-015-04` commit `077720435e8b6bbd68694443603d644e3a2c12d7`, clean `git archive` headless binary pin `d3fa9887...` (`0.2.0-epic015`, rev `36`, `ZERO_WAILS_DESKTOP_DEPS`), and `e15-ee` Whole-Epic Validation (`PASS_WITH_QUALIFICATIONS`). Master confirmed that the three non-`E32-T2` surfaces (`Reader Context`, local `NativeReplaceDraft`, maintenance schedule/policy UI) remain Haeryong CLI/API-only, accepted the headless `gul serve` AppKit-only directory import boundary as a disclosed qualification limit (with `Gul.app` AppKit directory import & file download without Companion verified directly in Gul `E33-T1` Scenario 4), and approved sole-consumer retirement of `docs/todo/TODO-EPIC-014-gul-cockpit.md` into [EPIC-015 Canonical Outcomes](../epics/EPIC-015.md#canonical-outcomes). Public release publication, tagging, pushing, and global installation remain excluded and separately authorized.

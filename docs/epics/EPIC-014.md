@@ -32,14 +32,16 @@ consumable screen/viewer build `1.0.0` at `frontend/consumable/`, pure-Go §7.3
 Git/path ref derivation, exact-match context-ref filters, owned skill `1.4.0`,
 and the assembled offline Epic gate and Gul Gate K2 producer delivery record).
 This closeout is completed under actual Master overall acceptance on 2026-12-03; AI remains off
-by default and the shared [execution dossier](../todo/TODO-EPIC-014-gul-cockpit.md)
-is retained for [EPIC-015](EPIC-015.md).
+by default and the shared execution dossier `docs/todo/TODO-EPIC-014-gul-cockpit.md`
+was retained for [EPIC-015](EPIC-015.md#canonical-outcomes) and retired upon its closeout.
 
 ## Detailed SOT
 
-[Gul cockpit execution dossier](../todo/TODO-EPIC-014-gul-cockpit.md) links the
+Historical execution dossier `docs/todo/TODO-EPIC-014-gul-cockpit.md` linked the
 canonical owners, original Task assertions, open design decisions and the
-external Gul dependency for this Epic and for EPIC-015.
+external Gul dependency for this Epic and for EPIC-015; it was retired at
+`EPIC-015` closeout into [Canonical Outcomes](#canonical-outcomes) and
+[EPIC-015 Canonical Outcomes](EPIC-015.md#canonical-outcomes).
 
 ## Shared specification
 
@@ -421,4 +423,4 @@ outside this Epic.
   - R1-19 machine contract digest (`tests/contracts/schema.json`): `sha256:d1123e440f7d380ed75114e5de1ed77ecc53314c0887bd4706f9498f900af03f`
   - Operation manifest & static error table digest (`tests/contracts/operation-manifest.json`): `sha256:cc9dfc8a3bbbeb0c784b2165828277b5689ad09e49fe97183bebbb92c9ba996c`
   - Consumable screen & viewer build: `frontend/consumable/`, version `1.0.0`, `build_sha256` `sha256:c299906fed2f448ed40a9fbd5bdfc72de2d1f58e35a22b815caf55327fca5a03`, `interface_sha256` `sha256:3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736`
-- **Retained boundaries**: Trusted web UI, Browser Connect pairing, CLI, owned skill `1.4.0` and frozen Companion remain additive and regression-free; AI remains off by default; Node-free canonical gates remain preserved; actual Gul observation remains outside `EPIC-014` under [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md); and [TODO-EPIC-014-gul-cockpit.md](../todo/TODO-EPIC-014-gul-cockpit.md) is retained for [EPIC-015](EPIC-015.md).
+- **Retained boundaries**: Trusted web UI, Browser Connect pairing, CLI, owned skill `1.4.0` and frozen Companion remain additive and regression-free; AI remains off by default; Node-free canonical gates remain preserved; actual Gul observation remains outside `EPIC-014` under [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md); and `docs/todo/TODO-EPIC-014-gul-cockpit.md` was retained for [EPIC-015](EPIC-015.md#canonical-outcomes) and retired at `EPIC-015` closeout.

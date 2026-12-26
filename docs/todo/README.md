@@ -7,7 +7,9 @@ authority. Accepted durable content moves to its canonical owner before a dossie
 
 ## Active dossiers
 
-- [Gul cockpit](TODO-EPIC-014-gul-cockpit.md): temporary execution integration map; consumers EPIC-014 and EPIC-015.
+None active.
+
+[EPIC-015 Canonical Outcomes](../epics/EPIC-015.md#canonical-outcomes) and [EPIC-014 Canonical Outcomes](../epics/EPIC-014.md#canonical-outcomes) retain the promoted Gul cockpit service profile, trusted web UI/Browser Connect/Companion/web-screen retirement, Option A contract pins, clean-archive headless binary `0.2.0-epic015` (`d3fa9887...`), gate receipts (`epic-015-headless-retirement-gate.md`), accepted closeout dispositions, and downstream handoff map to Gul Gate K9 (`E33-T1`) after Master overall acceptance (`2026-12-26`) and approved sole-consumer retirement of `TODO-EPIC-014-gul-cockpit.md`.
 
 [EPIC-012 Canonical Outcomes](../epics/EPIC-012.md#canonical-outcomes) retain the promoted provider-neutral wiki-manager delivery through owned Dolgorae, schema revisions `32`–`35`, closed 15-tool MCP contract, `223` operation-manifest routes, gate receipts (`epic-012-wiki-manager-gate.md`), accepted non-blocking qualifications, and downstream handoff map to `EPIC-015` after Master overall acceptance (`2026-12-25`) and approved sole-consumer retirement.
 
