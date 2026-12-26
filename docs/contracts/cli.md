@@ -17,7 +17,7 @@ Permanent saved-result supersession is INVALID_TRANSITION (exit 4); the normal
 definitive-response journal acknowledgement applies, rather than a transient
 service-recovery retry. Replayed accepted decisions still use their original key.
 
-The [operator guide](../user/operator-guide.md) covers installation and daily use of the selected release. The headless executable provides CLI and daemon mode. The Wails companion connects to the same ready library. Protected local control uses the operating-system owner's profile authority. Public commands use the selected remembered owner or explicitly scoped workflow credential. The [registry](schema-registry.md) and [HTTP API](http-api.md) define shared wire fields, enums and errors.
+The [operator guide](../user/operator-guide.md) covers installation and daily use of the headless release. The headless executable provides CLI and daemon mode, while **Gul** owns the interactive desktop and remote UI over Haeryong's owner-only Cockpit Unix-domain socket (the former Wails Companion and Haeryong trusted web UI were retired in `EPIC-015`). Protected local control uses the operating-system owner's profile authority (`haeryong auth connect` via HMAC loopback `POST /local/v1/owner-sessions`). Public commands use the selected remembered owner or explicitly scoped workflow credential. The [registry](schema-registry.md) and [HTTP API](http-api.md) define shared wire fields, enums and errors.
 
 TASK-002-01 through TASK-002-05 established local lifecycle, real storage preparation, protected pairing and authenticated transfer/configuration. Later feature sections below add the current Reader, owner state, provider, source, local authoring and scheduled maintenance commands. See [profile lifecycle](../testing/profile-lifecycle.md), [authenticated sessions](../testing/authenticated-sessions.md) and [query and CLI evidence](../testing/query-cli-configuration.md) for the exact historical deliveries.
 
@@ -471,11 +471,7 @@ the remaining actual login and no-GUI verification scope.
 Managed start matches protected process discovery to the launchd process
 before confirming the authenticated instance.
 
-The companion's explicit Start action spawns its sibling `haeryong daemon
-run` with the companion's selected settings. It does not apply the installed
-LaunchAgent's port or provider override. When switching to launchd management,
-verify and stop the same-profile foreground instance through local control,
-then run `service start` with the same selection.
+*(Historical note — retired in `TASK-015-03`: the former Wails Companion's Start action previously spawned a sibling foreground `haeryong daemon run` instance. Haeryong now runs exclusively as the headless binary/LaunchAgent; when switching between a manual foreground `haeryong daemon run` instance and launchd management, verify and stop the same-profile foreground instance through local control, then run `service start` with the same selection.)*
 
 To use a new executable, verify a backup, stop the managed instance, and
 invoke `service install` from the new executable before starting it. Reinstall

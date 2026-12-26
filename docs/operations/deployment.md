@@ -55,7 +55,21 @@ where compatible, and removal. The [CLI contract](../contracts/cli.md#local-rele
 owns accepted flags and service semantics. The first release support target is
 macOS ARM64 per the [owner release baseline](../decisions.md#owner-amendment-2026-11-24-selected-macos-arm64-release-baseline-for-epic-010).
 
+## Headless network baseline (post-`EPIC-015`)
+
+Under [EPIC-015](../epics/EPIC-015.md) (`TASK-015-02`, `TASK-015-03`, `TASK-015-04`) and the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness), Haeryong runs strictly loopback-only on `127.0.0.1` and serves **no** HTML UI shell and **no** direct external Tailscale listener:
+
+| Endpoint | Binding | Purpose |
+| --- | --- | --- |
+| Loopback management & renderer listener | `127.0.0.1:<port>` (default `9270`) | Authenticated `/api/v1/*` for CLI/owned skill, `/local/v1/*` HMAC local control (`POST /local/v1/owner-sessions`), `/health/live`, and single-port opaque-sandbox renderer (`/r/{token}/...`, `/rd/{token}/...`, `/__haeryong/loader.js`). All other routes return typed JSON `404` (`trusted_ui_retired`); `/api/v1/auth/pairings*` returns typed JSON `404` (`details.reason = "browser_pairing_retired"`) and `/local/v1/pairings*` returns typed JSON `404 NOT_FOUND`; former Companion origin `http://127.0.0.1:9271` and `Haeryong-Companion-Origin` return `403`. |
+| Owner-only Cockpit Unix-domain socket | `<data-dir>/cockpit/api.sock` (`0600`, same-UID) | Local IPC transport between **Gul** (sole interactive UI and single external Tailscale gateway; registered via `kind: root` profile data dir + profile name) and Haeryong, with `Aquarium-Origin` (`local` vs `remote`) and generic `!op.Remote` `403` enforcement. |
+| Permanently reserved legacy ports | `9271`, `9272`–`9273`, and `origin-state/ledger.json` | Permanently rejected for `network.listener.port` and `shell_origins` to prevent legacy Companion or renderer origin reuse. |
+
+**Breaking upgrade and rollback:** Before upgrading an existing `v0.1.0` (`rev 29`), `EPIC-018` (`rev 31`), or `EPIC-012` (`rev 35`) profile to `EPIC-015` (schema rev `36`), verify **Gul** `v0.1.1` (`Aquarium interface set v1` Rev `1.7.0`, commit `5624be70`) readiness and create a verified coherent backup under the old binary. First startup of the headless candidate writes a `0600` pre-migration `VACUUM INTO` snapshot (`storage/pre-migration-*.sqlite`), revokes all prior paired browser/Companion sessions (`legacy_paired`, `401`, preserving session history), strips the five retired browser/Tailscale config keys (`network.remote_enabled`, `network.external_base_url`, `network.allowed_origins`, `security.remember_device_default`, `security.pairing_expiry_seconds`) with a visible `config_migration_notice` in `GET /api/v1/status` and `haeryong doctor --json`, and preserves all documents, versions, personal records, jobs, receipts, retained sources, and confirmed retention policy verbatim. Re-authenticate CLI callers with `haeryong auth connect` and register Gul's local/remote `shell_origins` via CLI `config plan`/`config apply --confirmed`. Completed backups enforce exact schema-revision matching on restore; restoring an older pre-upgrade backup over a rev-36 profile with a prior binary (or recovering manually from `storage/pre-migration-*.sqlite`) was not executed or verified in this gate.
+
 ## Simple network baseline
+
+*(Historical pre-`EPIC-015` reference: superseded by the headless loopback + Gul Cockpit UDS baseline above; preserved for historical `EPIC-001`–`EPIC-010` traceability.)*
 
 | Endpoint | Proposed binding | Purpose |
 | --- | --- | --- |
@@ -171,6 +185,8 @@ under the subsequent owner amendment. Android Chrome and Safari remain later
 platform-support obligations.
 
 ## Current controlled private browser setup (TASK-007-01)
+
+*(Historical `TASK-007-01` reference: superseded by Gul's single external Tailscale gateway and single-port opaque-sandbox `/r/` & `/rd/` delivery in `EPIC-017` and `EPIC-015`; preserved for historical traceability.)*
 
 Use the existing one-owner daemon/profile and authenticated configuration
 plan/apply flow under the
@@ -458,19 +474,23 @@ Use the already initialized, running selected profile and its remembered owner w
 
 ## Register an external cockpit shell
 
-Register exact origins with Haeryong's local CLI or trusted local Settings
-Plan and Commit. For example, Gul.app uses `http://127.0.0.1:17425` and Gul-dev
-uses `http://127.0.0.1:17426`, both with scope `local` and Reader template
-`/cockpit/library/route/{document_id}/{version_id}`. For a private deployment,
-register the exact Tailnet Serve HTTPS shell origin with scope `remote`. Review
-the before and after registry in the plan and confirm locally.
+Register exact origins with Haeryong's local CLI (`haeryong config plan` and
+`haeryong config apply --confirmed`). Socket-side `shell_origins` mutation from
+Gul is always refused (`403 FORBIDDEN`). For example, Gul's local library origin
+uses `http://127.0.0.1:<library_port>` with scope `local` and Reader template
+`/cockpit/library/route/{document_id}/{version_id}`. For remote Tailscale access
+through Gul's single external gateway, register Gul's exact Tailnet HTTPS shell
+origin (`https://<node>.<tailnet>.ts.net:<port>`) with scope `remote` and the
+same Reader template. Review the before and after registry in the plan and
+confirm locally.
 
-Configure an exact per-version mapping to a separate served HTTPS origin on
-that same hostname and to its exclusive loopback renderer upstream. Serve
-and forward the exact renderer Host. Leave the renderer and registry origins
-out of management Host, Origin, CORS and pairing entries. Local shell ports
-must be outside the renderer pool and its permanent reservations, and clear
-of the configured and actual management listener and the Companion. Historical
-renderer aliases stay reserved after removal. A cross-site or missing map
-leaves attachment access available. The fixture evidence uses a local HTTPS
-relay. [TASK-014-03 verification scope](../testing/cockpit-renderer.md)
+Single-port opaque-sandbox delivery (`/r/{token}/...`, `/rd/{token}/...`,
+`/__haeryong/loader.js` `haeryong-loader-v3`) requires no per-version
+`renderer_mappings` and no Haeryong-hosted Tailscale Serve route; Gul proxies
+both local and remote renderer traffic while enforcing opaque-sandbox CSP and
+`!op.Remote` `403` refusals. Local shell ports must stay clear of the configured
+and actual management listener, permanently reserved port `9271` (retired
+Companion), `9272`–`9273`, and any historical `origin-state/ledger.json`
+reservations. See [EPIC-015 headless retirement gate](../testing/epic-015-headless-retirement-gate.md),
+[TASK-015-05 real-Gul gate](../testing/cockpit-real-gul-gate.md), and historical
+[TASK-014-03 verification scope](../testing/cockpit-renderer.md).

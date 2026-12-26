@@ -13,14 +13,14 @@ manifest (`compatibility.json`). Use the same `--profile` and any explicit `--da
 authenticated `haeryong doctor`.
 
 - **CLI and owned-skill authentication:** Run `haeryong auth connect` (or `haeryong auth connect new`) on the daemon host to mint a revocable local CLI owner session through the HMAC-signed loopback local-control endpoint (`POST /local/v1/owner-sessions`) and verify the remembered binding with `haeryong status`. Browser Connect pairing (`haeryong auth pairings`, `auth approve`, `auth reject`, `/api/v1/auth/pairings*`) is retired; see the [authentication contract](../contracts/authentication.md).
-- **Interactive UI via Gul:** Register Gul's exact shell origin(s) locally in Haeryong (`shell_origins`) and connect Gul to the profile's Cockpit Unix-domain socket (`cockpit.sock`). Haeryong serves no HTML UI shell on `http://127.0.0.1:9270`; any non-API / non-renderer request to the management listener returns a typed JSON `404 NOT_FOUND` (`trusted_ui_retired`).
+- **Interactive UI via Gul:** Register Gul's exact shell origin(s) locally in Haeryong (`shell_origins`) and register this Haeryong profile in Gul via a root locator (`kind: root`, profile data dir + profile name, which resolves `<data-dir>/cockpit/api.sock`). Haeryong serves no HTML UI shell on `http://127.0.0.1:9270`; any non-API / non-renderer request to the management listener returns a typed JSON `404 NOT_FOUND` (`trusted_ui_retired`).
 
 ## Removing a previously installed `Haeryong Companion.app`
 
 `Haeryong Companion.app` (`desktop/`, native reader facade, and fixed origin `http://127.0.0.1:9271`) was retired in `TASK-015-03` after Gul (`5624be70`) reached native UI parity. An old Companion binary installed on a machine **cannot attach** to a migrated Haeryong service:
 
 1. All pre-migration paired device sessions (including Companion sessions) were revoked atomically during the schema revision `35 -> 36` upgrade (`401 SESSION_REVOKED`).
-2. Browser/Companion pairing endpoints (`/api/v1/auth/pairings*` and `/local/v1/pairings*`) return typed `404 NOT_FOUND` (`browser_pairing_retired`).
+2. Browser/Companion pairing endpoints return typed JSON `404 NOT_FOUND` (`/api/v1/auth/pairings*` with `details.reason = "browser_pairing_retired"`, and `/local/v1/pairings*` as typed JSON `404 NOT_FOUND`).
 3. The management listener and renderer unconditionally reject requests carrying the former Companion origin (`http://127.0.0.1:9271`, `wails://wails.localhost`, `http://wails.localhost`, or `Haeryong-Companion-Origin`) with `403`, and port `9271` remains permanently reserved against reuse in `network.listener.port` and `shell_origins`.
 
 **Haeryong deletes nothing outside its own profile.** To remove an old Companion installation and its local credential/cache state manually on macOS:
@@ -33,19 +33,21 @@ authenticated `haeryong doctor`.
 4. Verify your headless library and CLI remain intact with `haeryong --profile default service status --json` and `haeryong --profile default status --json` (and confirm any revoked historical Companion session stays archived in `haeryong --profile default auth sessions list --json`).
 
 Use `service stop` from the owning account to stop the daemon.
-`service uninstall` unloads the selected LaunchAgent and preserves the library. For an upgrade, verify a new
-versioned archive and a coherent backup, stop the old service and reinstall with the new executable. Preserve
-the selected profile directory. LaunchAgent overrides remain in effect on reinstall. The package instructions
-describe changing those overrides and what to do when the original service binding cannot be verified.
+`service uninstall` unloads the selected LaunchAgent and preserves the library.
+
+## Breaking upgrade to headless `EPIC-015` (pre-upgrade checklist and rollback)
+
+Upgrading from `v0.1.0` (`rev 29`) or later pre-`EPIC-015` profiles (`EPIC-018` `rev 31`, `EPIC-012` `rev 35`) to the headless `EPIC-015` release (schema revision `36`) is a **breaking change**: Haeryong's trusted web UI (`http://127.0.0.1:9270`), Browser Connect pairing, `Haeryong Companion.app`, and Haeryong-hosted Tailscale exposure are retired. Complete these steps before upgrading:
+
+1. **Verify Gul parity and readiness first:** Install and verify **Gul** `v0.1.1` (`Aquarium interface set v1` Rev `1.7.0`, commit `5624be70` or later) and confirm `gul diagnose --json` reports `ok: true` (`bound`, `local_delivery: verified`). Review the [known limitations](../operations/known-limitations.md) for the surfaces retained on Haeryong CLI/API (`complete_directory_download`, `source_evidence`, `question`, `generation`, Settings `sessions`/`sources`/`backup_status`/`ai_switch`, lifecycle `archive`/`restore`, plus `Reader Context`, local `NativeReplaceDraft`, and maintenance schedule/policy settings).
+2. **Create and verify a coherent backup under the old binary:** Run `haeryong backup create` and `haeryong backup verify` before stopping the old service (`haeryong service stop`).
+3. **Install and start the headless binary:** Extract the verified headless archive, run `service install` and `service start` on the same `--profile`/`--data-dir`. Startup automatically writes a `0600` pre-migration `VACUUM INTO` snapshot (`storage/pre-migration-*.sqlite`), upgrades SQLite to schema revision `36`, revokes all prior paired browser/Companion sessions (`401 SESSION_REVOKED`, preserving their rows in session history), strips the five retired browser/Tailscale keys with a visible `config_migration_notice` in `GET /api/v1/status` and `haeryong doctor --json`, and preserves every document, version, personal record, job, receipt, retained source snapshot, and confirmed retention policy verbatim.
+4. **Reconnect CLI and attach Gul:** Authenticate local CLI callers with `haeryong auth connect --profile <PROFILE>`, register Gul's exact local and remote `shell_origins` locally via `haeryong config plan` / `config apply --confirmed`, register this Haeryong profile in Gul via a root locator (`kind: root`, profile data dir + profile name -> `<data-dir>/cockpit/api.sock`), and create a fresh schema-rev-36 verified backup.
+5. **Rollback boundary (unverified downgrade):** Completed backups enforce exact schema-revision matching on restore (`rev 29`, `31`, or `35` backups do not restore into a rev-36 binary). While Haeryong preserves the `0600` `storage/pre-migration-*.sqlite` snapshot before upgrading, **restoring an older pre-upgrade backup over a rev-36 profile with a prior `haeryong` binary (or manually recovering from `storage/pre-migration-*.sqlite` with a prior binary) was not executed or verified in this gate**. LaunchAgent overrides remain in effect on reinstall; see [the package instructions](../../packaging/INSTALL.md).
 
 ## Import, find and review an explanation
 
-Register the project with `haeryong projects register --name NAME --json`. To inspect source evidence or (when AI is opted in) allow provider reads, select the project's `원본` page and use `출처 설정 편집`. Confirm the source identity and read scope,
-approve the source, and—only when AI is opted in—explicitly allow the selected provider on it. A project default grants no
-source access by itself. Use **Import** (`가져오기`) for a complete directory or ZIP, optionally selecting a `document_purpose` (`plan`, `result_report`, `decision_request`, `investigation`, or `explanation`) directly in the web Import control or via CLI `--metadata`. Pick an individual HTML file
-when its other files are unneeded. A browser folder picker only sends the entries it represents. Native or CLI folder input and ZIP
-can preserve represented empty directories and links. An original result can have several HTML files and no
-`index.html` or manifest.
+Register the project with `haeryong projects register --name NAME --json`. To approve a source or inspect source evidence (or allow provider reads when AI is opted in), use the Haeryong CLI (`haeryong sources approve`, `haeryong sources status`, `haeryong sources observe`, `haeryong evidence show/verify`) or `/api/v1/configuration/plans`. Confirm the source identity and read scope, approve the source, and—only when AI is opted in—explicitly allow the selected provider on it. A project default grants no source access by itself. Use `haeryong import` (or Gul's local folder import) for a complete directory or ZIP, optionally setting `document_purpose` (`plan`, `result_report`, `decision_request`, `investigation`, or `explanation`) via CLI `--metadata`. Pick an individual HTML file when its other files are unneeded. CLI folder input and ZIP preserve represented empty directories and links. An original result can have several HTML files and no `index.html` or manifest.
 
 Use the Library purpose facet (`문서 목적`) and a Korean word, code symbol or exact path to find a result. For CLI access
 from the ready remembered profile, substitute the actual project and version IDs in these examples.
@@ -61,30 +63,23 @@ haeryong --profile default review show --version "$VERSION_ID" --json
 
 Set `document.purpose` to `explanation` (or another canonical purpose value) in the import metadata for this purpose-filtered example. See the [metadata contract](../contracts/cli.md#document-purpose-metadata-task-011-01).
 
-In Reader, use **Files/Pages** (`페이지 및 파일`) for exact pages and original assets. Review is a separate explicit operation on
-the entire version. Notes can keep a particular page, region and captured context. Under default AI OFF (`features.ai == false`), AI-only controls—including the Reader `Ask` tab, AI freshness badges, and the `정비` navigation item—remain hidden; `근거 패널` displays the `Evidence`, `Notes`, and `Links` tabs (and adds `Ask` once AI is enabled). **Revisit** is a document-level
-flag. Pinned references open the exact historical version and page. A revised directory gets its own immutable
-version. For profile-local editing without enabling AI, use the [authoring commands](../contracts/local-authoring.md) (`authoring open`, direct writes, `authoring submit`, `authoring release`), then open Library → **`초안`** (`features.drafts`) to preview, replace, reject or explicitly publish the complete draft. The current purpose is visible in the resulting version and filters.
+In **Gul Reader**, use **Files** (`파일`) for exact pages and single-file attachment downloads (use `haeryong files download` or `haeryong export create` for complete result-directory downloads). Review (`검토`) is a separate explicit operation on the entire version. Notes (`메모`) keep page/region anchors and captured context. **Revisit** (`다시 보기`) is a document-level flag. Pinned references open the exact historical version and page. A revised directory gets its own immutable version. For profile-local editing without enabling AI, use the [authoring commands](../contracts/local-authoring.md) (`authoring open`, direct writes, `authoring submit`, `authoring release`), then preview (`/rd/`), reject, or explicitly publish drafts in Gul (or `haeryong drafts replace|publish|reject` locally). The current purpose is visible in the resulting version and filters.
 
 The headless release archive includes byte-identical `skills/use-haeryong/SKILL.md` (version `1.4.1`), matching `haeryong version --json` (`skill_sha256`) and `compatibility.json` (`bundled_skill`). `compatibility.json` also declares the optional authoring-host companion skill `stack-diagram` (`caru-ini/stack-diagram`, `skills/stack-diagram`) in `companion_skills` (`bundled: false`, `installed_by_haeryong: false`). Aquarium-managed hosts receive `use-haeryong` updates through their separate Aquarium update bundle (`dev-setup-global`); installing and updating `stack-diagram` on Aquarium-managed hosts also belongs to Aquarium's `dev-setup-global`, registered separately in the external Aquarium repository. Standalone users can manually inspect or copy the bundled `use-haeryong` file (verifying its SHA-256 against `skill_sha256`) and optionally install `stack-diagram` on their authoring host (`npx skills add caru-ini/stack-diagram`), where its Node.js/npm (`npx`), Python 3.9+, and optional Playwright prerequisites run outside Haeryong. Neither packaging nor CLI/daemon operations modify `~/.agents/skills/` or `~/.claude/skills/`.
 
-## Connect privately with Tailscale
+## Connect privately with Tailscale (via Gul single external gateway)
 
-Inspect existing Serve routes. Preserve their ownership. Follow the [private browser setup](../operations/deployment.md#current-controlled-private-browser-setup-task-007-01)
-for the trusted HTTPS origin and a separate `network.renderer_mappings` entry for each exact version that
-needs rendering. The entry pairs that version with a private HTTPS origin and a local listener. For a fresh
-version that should open remotely first, add its mapping and dedicated upstream before any local open.
-An already-local version must use its existing sticky upstream, the local listener address permanently
-assigned to the version. Preview the revisioned
-config plan and confirm exposure. The daemon restarts on that configuration change. Check the same library's
-ready status, then add the matching private HTTPS Serve routes. Use the same trusted HTTPS origin to pair and
-remember each remote browser. A new version needs its own mapping. See the deployment guide for the
-file fallback when the renderer reports `renderer_remote_ingress`, blocked port diagnostics and exact
-owned-route removal.
+Under the [2026-12-17 owner amendment](../decisions.md#owner-amendment-2026-12-17-gul-single-ui-ownership-single-external-gateway-and-narrowed-epic-018-readiness) and `EPIC-015`, **Gul** is the sole external Tailscale gateway and Haeryong binds loopback-only (`127.0.0.1`). Haeryong's five retired browser/Tailscale exposure keys (`network.remote_enabled`, `network.external_base_url`, `network.allowed_origins`, `security.remember_device_default`, and `security.pairing_expiry_seconds`) are rejected with `400 INVALID_REQUEST` if supplied in new configuration plans; legacy per-version `network.renderer_mappings` is unneeded under single-port `/r/`/`/rd/` delivery (still accepted by configuration validation for historical compatibility checks rather than rejected `400`).
+
+To enable remote private reading and Draft Preview/Publish/Reject over Tailscale:
+
+1. Configure Tailscale Serve for **Gul** (never directly onto Haeryong's loopback port or as public Funnel).
+2. Register Gul's exact local and remote HTTPS shell origin(s) locally in Haeryong via `haeryong config plan` and `haeryong config apply --confirmed` (`shell_origins`). Socket-side `shell_origins` mutation from Gul is always refused (`403 FORBIDDEN`).
+3. Gul proxies published `/r/{token}/...`, draft preview `/rd/{token}/...`, `/__haeryong/loader.js`, and remote-eligible `/api/v1` operations over the owner-only Cockpit UDS (`<data-dir>/cockpit/api.sock`, resolved from Gul's `kind: root` profile locator), while Mac-local-only operations (`PATCH /api/v1/drafts/{id}`, `POST /api/v1/contexts`, `POST /api/v1/uploads`, `POST /api/v1/configuration/plans`, and Wiki Manager) fail closed with `403 FORBIDDEN` on remote origins.
 
 ## Configure Codex before AI work
 
-Internal AI features are disabled by default (`ai.enabled: false`). While AI is off, `/settings/ai` displays the AI-OFF state without probing the host provider, and `haeryong providers status` fails closed with `503 FEATURE_NOT_READY` (`ai_disabled`). To opt into AI features, first install the exact supported Codex binary on the service host and register its path with the LaunchAgent.
+Internal AI features are disabled by default (`ai.enabled: false`). While AI is off, `haeryong providers status` fails closed with `503 FEATURE_NOT_READY` (`ai_disabled`) and Gul's Wiki Manager displays the AI-disabled state without probing host providers. To opt into AI features, first install the exact supported Codex binary on the service host and register its path with the LaunchAgent.
 
 The supported pin is Codex 0.164.0 Darwin ARM64 with SHA-256
 `d8990e3ee7acfbc26f91265b12a1a83f0fee40d0e0f8f1f40a37d4ec21f499cf`. Verify `codex --version` and the
@@ -100,7 +95,7 @@ If a LaunchAgent is already installed without the intended provider path, stop a
 same profile, then install it again with the path and start it. An ordinary reinstall preserves the existing
 override. Uninstall preserves the library. See [the service instructions](../../packaging/INSTALL.md).
 
-Next, opt into `ai.enabled: true` through `/settings/ai` or via the revisioned CLI flow (`haeryong config plan` followed by `haeryong config apply --confirmed`), which performs a controlled daemon restart. Once the restarted daemon is ready with AI enabled, inspect host-local provider availability before submitting AI work:
+Next, opt into `ai.enabled: true` via the revisioned CLI flow (`haeryong config plan` followed by `haeryong config apply --confirmed`), which performs a controlled daemon restart. Once the restarted daemon is ready with AI enabled, inspect host-local provider availability before submitting AI work:
 
 ```sh
 haeryong providers status --profile default --json
@@ -124,8 +119,7 @@ The [accepted agent walkthrough](../testing/release-owner-walkthrough.md#owner-u
 
 AI semantic scans and the background maintenance scheduler require `ai.enabled: true`. Under default AI OFF, deterministic backlink/search index validation and rebuild (`indexes validate` / `indexes rebuild`), backup and verification, portable export, protected restore, Archive/Trash/Restore lifecycle controls, manual purge and retention execution all remain available without a provider.
 
-Configure retention explicitly in Settings (`/settings/retention`) or through a revisioned `config plan` and
-`config apply` regardless of AI mode; when AI is enabled, configure maintenance schedules and scan policy the same way.
+Configure retention explicitly in Gul (`Haeryong 설정` on Mac local) or through a revisioned CLI `config plan` and `config apply --confirmed` regardless of AI mode; when AI is enabled, configure maintenance schedules and scan policy via CLI `config plan`/`config apply`.
 Manual-only maintenance and indefinite retention are the defaults. Set an explicit current scope
 before scanning. Follow schedule occurrence, actual coverage, and pause or retry through job status. The
 [maintenance evidence](../testing/unattended-operation.md) records the selected behavior after restart and restore.
@@ -140,10 +134,9 @@ haeryong --profile default retention status --json
 
 A queued backup or export may still be working. Wait for its terminal job and verify the actual resulting copy.
 For a protected restore stop the destination service, confirm its profile and verify the set and restore plan before
-applying. Re-pair the owner after restore invalidates the previous session and delivery identities and review held source access, exposure and automation before
-resuming them. Restore accepts matching schema and migration history. The [recovery procedure](../operations/backup-recovery.md)
+applying. After restore rotates `auth_epoch`/`stream_epoch` and invalidates prior sessions, active `/r/` delivery sessions, and Gul event cursors, reconnect CLI callers with `haeryong auth connect new` (Gul automatically resyncs on `resync.required`) and review held source access and automation before resuming them. After restoring a profile that contains verified source evidence, `GET /api/v1/documents` returns `409 OPERATION_RECONCILIATION_REQUIRED` and the Gul Library stays in an error state until the owner stops the service and completes `haeryong restore review --choices ... --confirm`. Restore accepts matching schema and migration history (completed backups created at schema rev `29`, `31`, or `35` do not restore into a rev-36 binary; restoring an older backup over a rev-36 profile with a prior binary was not executed or verified in this gate). The [recovery procedure](../operations/backup-recovery.md)
 owns the exact protected commands and compatibility rules. Archive, Trash and Restore preserve their lifecycle
-distinctions. Inspect the impact plan before confirmed permanent purge, and keep independent copies when needed.
+distinctions (Trash/Purge impact plans are available in Gul and CLI; `archive` and `restore` are available via `haeryong lifecycle plan --action archive|restore` and `lifecycle commit`). Inspect the impact plan before confirmed permanent purge, and keep independent copies when needed.
 
 ## Wiki manager through Dolgorae (opt-in)
 

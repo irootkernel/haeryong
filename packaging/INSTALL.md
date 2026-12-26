@@ -54,9 +54,10 @@ through the HMAC-signed loopback local-control endpoint
 `haeryong auth pairings|approve|reject`) and Haeryong's trusted web UI shell
 on `http://127.0.0.1:9270` are retired.
 
-For interactive UI and remote Tailscale access, connect **Gul** to this
-profile's Cockpit Unix-domain socket (`cockpit.sock`) and register Gul's exact
-shell origin(s) locally in Haeryong (`shell_origins`). Haeryong binds
+For interactive UI and remote Tailscale access, register Haeryong in **Gul**
+using a root locator (`kind: root`, profile data dir + profile name, which
+resolves `<data-dir>/cockpit/api.sock`) and register Gul's exact shell origin(s)
+locally in Haeryong (`shell_origins`). Haeryong binds
 loopback-only and does not host Tailscale Serve on its own port; Gul is the
 sole external Tailscale gateway. Changing Haeryong's listening port requires
 re-authenticating the CLI with `haeryong auth connect` on the new origin and
@@ -71,6 +72,59 @@ revoked on migration, pairing routes return `404`, Companion origins return
 `403`, and port `9271` remains permanently reserved). Haeryong deletes nothing
 outside its own profile; see `docs/user/operator-guide.md` for manual removal
 of the old app bundle and `~/Library/Application Support/Haeryong/desktop/`.
+
+## Breaking upgrade from `v0.1.0` / pre-`EPIC-015` profiles (schema rev `29` / `31` / `35` -> `36`)
+
+`EPIC-015` is a **breaking change** that retires Haeryong's trusted web UI on
+`127.0.0.1:9270`, Browser Connect pairing, `Haeryong Companion.app`, and
+Haeryong-hosted Tailscale Serve. (`v0.1.0` uses SQLite schema rev `29`;
+`EPIC-018` uses rev `31`; `EPIC-012` uses rev `35`; the headless `EPIC-015`
+candidate upgrades in-place to rev `36`.) Before upgrading an existing profile:
+
+1. **Verify Gul prerequisite first:** Install and verify **Gul** `v0.1.1`
+   (`Aquarium interface set v1` Rev `1.7.0`, commit `5624be70` or later;
+   `gul diagnose --json` reports `ok: true`, `bound`, `local_delivery: verified`)
+   and confirm you are comfortable with the CLI/API-retained surfaces documented
+   in `docs/operations/known-limitations.md`.
+2. **Create a verified coherent backup under the old binary:** Run
+   `haeryong backup create` and `haeryong backup verify` on your existing
+   pre-`EPIC-015` binary, then stop the old service (`haeryong service stop`).
+3. **Install and start the headless candidate:** Extract the verified headless
+   archive to a new versioned directory, run `service install` and
+   `service start` with the same `--profile` and `--data-dir`. On first startup,
+   Haeryong creates a `0600` pre-migration snapshot (`storage/pre-migration-*.sqlite`),
+   upgrades SQLite atomically to schema revision `36`, revokes all prior paired
+   browser/Companion sessions (preserving their rows as revoked history), strips
+   the five retired browser/Tailscale config keys with a visible
+   `config_migration_notice` (preserving confirmed retention policy and all
+   library/personal/job/receipt/source records verbatim).
+4. **Reconnect CLI and register Gul:** Run `haeryong auth connect --profile <PROFILE>`,
+   register Gul's exact local/remote `shell_origins` via `haeryong config plan` /
+   `config apply --confirmed`, register this profile in Gul via a root locator
+   (`kind: root`, profile data dir + profile name -> `<data-dir>/cockpit/api.sock`),
+   and create a fresh schema-rev-36 backup once healthy.
+5. **Rollback boundary (unverified downgrade):** Completed backups enforce exact
+   schema-revision matching on restore. Haeryong writes a `0600` pre-migration
+   snapshot (`storage/pre-migration-*.sqlite`) before upgrading to rev `36`, and
+   pre-upgrade backups remain matched to their original schema revision (`29`,
+   `31`, or `35`), but **restoring an older pre-upgrade backup over a rev-36
+   profile with a prior `haeryong` binary (or manually recovering from
+   `storage/pre-migration-*.sqlite` with a prior binary) was not executed or
+   verified in this gate**. Keep your verified pre-upgrade backup and remove any
+   retired `Haeryong Companion.app` bundle only after confirming your Gul
+   cutover.
+
+**Qualification limits of this headless release:** Verified on macOS ARM64 with
+real Gul `5624be70` (`gul serve` + Chrome `159`), migrated `v0.1.0` (`rev 29`),
+`EPIC-018` (`rev 31`), and `EPIC-012` (`rev 35`) profiles, and offline
+`ai.enabled: false` canonical `make test` + `make test-deploy`. Native `Gul.app`
+WKWebView UI, AppKit manual file dialogs (including Gul directory import;
+headless `gul serve` exposes zero non-AppKit import entrypoint), rollback
+downgrade restore with a prior binary, real host Tailscale Serve transport
+(simulated via mock shim), live AI provider calls in this gate (historical
+`EPIC-012` `d480e563` stands), physical second-device/mobile/sleep-wake
+recovery, Linux/AMD64 runtime, and Apple Developer ID signing/notarization
+remain unqualified.
 
 ## Portable agent skill (`skills/use-haeryong/SKILL.md`)
 
