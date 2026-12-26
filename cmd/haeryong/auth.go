@@ -65,17 +65,13 @@ func productHandlerWithLog(core *appauth.Service, local string, configuration []
 	}
 	var inner http.Handler = authHandler
 	if facade := extractRenderFacade(next); facade != nil {
-		localHosts := []string{u.Host}
 		hosts := append([]string(nil), policy.Hosts...)
 		if localOK && localCanonicalHost != "" {
-			localHosts = append(localHosts, localCanonicalHost)
 			hosts = append(hosts, localCanonicalHost)
 		}
 		content := &httprenderer.Handler{
-			Render:           facade,
-			AllowedHosts:     func() []string { return hosts },
-			LocalHosts:       func() []string { return localHosts },
-			PublicReaderBase: func() string { return local },
+			Render:       facade,
+			AllowedHosts: func() []string { return hosts },
 		}
 		inner = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !appauth.IsCockpit(r.Context()) && content.Handles(r) {

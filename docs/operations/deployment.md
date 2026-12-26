@@ -1,14 +1,14 @@
 # Deployment and local/remote operation
 
-For initial installation and everyday use, start with the [operator guide](../user/operator-guide.md). This document covers configuration, service recovery and private ingress. The [selected distribution](#macos-arm64-distribution) includes a per-user LaunchAgent and a matching Wails companion. Shutdown drains request handlers and worker activity before releasing the profile writer lock. The [installed release qualification](../testing/installed-reader-qualification.md) records the matching package, host and private Reader results. The earlier [foreground fixture](#executed-authentication-and-private-ingress-experiment) retains its own environment and experiment scope.
+For initial installation and everyday use, start with the [operator guide](../user/operator-guide.md). This document covers configuration, service recovery and private ingress. Under [EPIC-015](../epics/EPIC-015.md) (`TASK-015-02` and `TASK-015-03`), the [selected distribution](#macos-arm64-distribution) ships **only** the headless `haeryong` archive managed by a per-user LaunchAgent (Wails Companion, native facade, trusted web UI serving, and Haeryong-hosted Tailscale exposure are retired; Gul owns interactive desktop/remote UIs and the single external Tailscale gateway). Shutdown drains request handlers and worker activity before releasing the profile writer lock. Historical [installed release qualification](../testing/installed-reader-qualification.md) and the earlier [foreground fixture](#executed-authentication-and-private-ingress-experiment) retain their original pre-retirement scopes.
 
 ## Support tiers
 
 | Tier | Scope | Gate |
 | --- | --- | --- |
-| Initial native desktop | macOS ARM64 Wails v3 with matching Go daemon | G-STACK/G-VIEW and desktop lifecycle checks |
-| Initial headless host | macOS ARM64 | Independent daemon and headless installation. Provider route verified separately |
-| Primary browser | macOS ARM64, selected desktop browser | Local operation and private Tailscale HTTPS release checks |
+| Headless host (active) | macOS ARM64 headless `haeryong` CLI/daemon + single-port opaque-sandbox renderer (`haeryong-loader-v3`) | Independent daemon, per-user LaunchAgent, Cockpit UDS + Gul integration, and headless packaging checks |
+| Interactive UI & external gateway (active, owned by Gul) | Gul desktop/web shell over Cockpit UDS and `/r/`, `/rd/`, `/__haeryong/loader.js` | Real-Gul cockpit verification (`TASK-015-05` / `TASK-015-03` / `TASK-015-04`) |
+| Retired Wails Companion & Haeryong web UI | Retired in `TASK-015-02` / `TASK-015-03` | Historical `G-STACK`/`G-VIEW`/`EPIC-010` evidence preserved at original scope |
 | Build or later targets | Linux ARM64, AMD64, Windows and mobile | Preserve historical build/device evidence at its recorded scope |
 
 Minimum versions and binary hashes are evidence recorded by TASK-001-02 and release tasks. One service host with several owner devices is not multi-daemon synchronization. The host may be a local Mac or another owner-selected machine; no host is provisioned by this document.
@@ -17,32 +17,24 @@ Minimum versions and binary hashes are evidence recorded by TASK-001-02 and rele
 
 Use a user-owned profile and supported local filesystem. On macOS, choose the default profile location or select a specific local path with `--data-dir`. A supported available local volume can be selected explicitly. Keep DB, immutable content, staging, locks and runtime discovery separate. Store the live DB/WAL on local storage. Synchronize only coherent completed backup sets.
 
-Fail clearly if a configured volume is unavailable; do not initialize an empty substitute at its mount point. The [macOS ARM64 distribution](#macos-arm64-distribution) packages compiled web assets with the headless CLI/daemon and provides a separate matching Wails companion. The bundled UI runs without a development server. Closing Wails leaves the daemon running. Stop is a separate operation. Port 9270 needs no root service.
+Fail clearly if a configured volume is unavailable; do not initialize an empty substitute at its mount point. The [macOS ARM64 distribution](#macos-arm64-distribution) packages only the headless `haeryong` CLI/daemon (embedding `internal/webassets/dist/renderer/loader.js` for `/__haeryong/loader.js`) plus `skills/use-haeryong/SKILL.md`, `compatibility.json`, `sbom.json`, `INSTALL.md`, licenses, and `SHA256SUMS`. No Wails Companion app, native facade, or web shell assets are built or shipped. Stop is an explicit local-control operation. Port 9270 needs no root service.
 
 ### macOS ARM64 distribution
 
-On the selected macOS ARM64 build host, prepare the pinned Go and repository
-module cache, Xcode, Python 3.11+ and frontend dependencies first. Run the
+On the selected macOS ARM64 build host, prepare the pinned Go toolchain and repository
+module cache plus Python 3.11+ (headless packaging requires neither Node, Xcode, nor Wails). Run the
 following from a clean checkout with a fresh absolute output path outside it:
 
 ```sh
 python3 -B packaging/build_macos.py --version "$VERSION" --go "$PINNED_GO" --output "$OUTPUT"
 ```
 
-The build verifies browser assets against the committed bundle and builds the
-native entry using the Wails production tag. It emits two tar.gz archives with matching
-headless executables and an outer checksum list. Each archive carries its
-compatibility manifest, build inventory, available dependency license files
-and own checksums. Use `--candidate` with a prerelease version to bind private
+The build verifies the committed `haeryong-loader-v3` bundle (`internal/webassets/dist/renderer/loader.js` and `assets.manifest.json`) against `frontend/` loader sources without Node, builds the pure Go headless executable (`CGO_ENABLED=0`) with zero Wails or `desktop/` dependencies, and emits **one** archive (`haeryong-<version>-darwin-arm64.tar.gz`) and an outer `SHA256SUMS`. The archive carries `compatibility.json` (including `headless_sha256`, `renderer_loader`, `bundled_skill`, and `companion_skills`), `sbom.json` (Go modules + `frontend/package-lock.json` loader lock inventory), available dependency license files, `INSTALL.md`, `skills/use-haeryong/SKILL.md`, and internal `SHA256SUMS`. Use `--candidate` with a prerelease version to bind private
 review artifacts to the exact current build-input digest. Build the final
 distribution from its clean commit and use that commit in the artifact record.
 Developer ID and notarization require their own verified distribution step.
-Reproducibility evidence applies to the observed toolchain and host. Go and
-Wails use the module pins. Node and Xcode versions are recorded in the build
-manifest. The manifest also records the exact supported Codex version and
-digest and the limits of unqualified provider hosts and upgrades. Keep the same
-Xcode developer directory selection and prepared Node dependencies when
-repeating the build. If a build leaves an incomplete output, use a new named
+Reproducibility evidence applies to the observed toolchain and host. The manifest also records the exact supported Codex version and
+digest and the limits of unqualified provider hosts and upgrades. If a build leaves an incomplete output, use a new named
 output path and preserve any directory whose ownership is unknown.
 
 After the Task01 member commit, verify the checksum and SBOM of both clean

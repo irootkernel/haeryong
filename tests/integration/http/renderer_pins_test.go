@@ -124,8 +124,7 @@ var _ = It("drains an active verified read and releases its durable pin before r
 		Expect(err).NotTo(HaveOccurred())
 		DeferCleanup(func() { Expect(core.Shutdown()).To(Succeed()) })
 		handler := &httprenderer.Handler{
-			Core:             core,
-			PublicReaderBase: func() string { return inMemoryHTTPOrigin },
+			Core: core,
 		}
 		ln := memnet.NewPipeListenerWithAddr("tcp", "127.0.0.1:9270")
 		srv := &http.Server{Handler: handler}

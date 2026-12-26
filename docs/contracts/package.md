@@ -212,7 +212,7 @@ Optional supplied metadata accepts `document.purpose` with one of `plan`, `resul
 
 ## Release compatibility manifest
 
-Each macOS ARM64 release archive (`haeryong-<version>-darwin-arm64.tar.gz` and `haeryong-companion-<version>-darwin-arm64.tar.gz`) includes a package-root `compatibility.json` built by [packaging/build_macos.py](../../packaging/build_macos.py) under `"schema": "haeryong-macos-distribution/v1"` and covered by `SHA256SUMS`.
+The headless macOS ARM64 release archive (`haeryong-<version>-darwin-arm64.tar.gz`; the former Companion archive was retired in `TASK-015-03`) includes a package-root `compatibility.json` built by [packaging/build_macos.py](../../packaging/build_macos.py) under `"schema": "haeryong-macos-distribution/v1"` and covered by `SHA256SUMS`.
 
 `compatibility.json` declares both `bundled_skill` (the archive's byte-identical copy of `skills/use-haeryong/SKILL.md`, matching `haeryong version --json` `skill` and `skill_sha256`) and the strictly additive top-level `companion_skills` array. Existing consumers ignoring unknown keys stay compatible; an absent `companion_skills` key means no companion skills are declared. `haeryong version --json` retains its flat `map[string]string` envelope.
 
@@ -246,7 +246,7 @@ Upstream commit/version pinning for companion skills belongs to downstream globa
 | `bundled` | boolean | Yes | `false` — Haeryong release archives bundle no external companion skill files. |
 | `installed_by_haeryong` | boolean | Yes | `false` — archive extraction, CLI, and daemon never install companion skills or modify `~/.agents/skills/` or `~/.claude/skills/`. |
 
-Excerpt; other `haeryong-macos-distribution/v1` fields (`artifact_metadata`, `source_commit`, `source_is_review_candidate`, `wails`, `node`, `xcode`, `build_tool_observation`, `supported_runtime`, `ai_default_enabled`, `provider_limitations`, `provider_binary_bundled`, `distribution_signing`, `notarization`, `headless_sha256`, `companion`) are omitted:
+Excerpt; other `haeryong-macos-distribution/v1` fields (`artifact_metadata`, `source_commit`, `source_is_review_candidate`, `supported_runtime`, `ai_default_enabled`, `provider_limitations`, `provider_binary_bundled`, `distribution_signing`, `notarization`, `headless_sha256`, `renderer_loader`) are omitted:
 
 ```json
 {

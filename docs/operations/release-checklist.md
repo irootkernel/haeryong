@@ -27,7 +27,7 @@ evidence are recorded above and in the gate.
 - [ ] Actual epic-handler metadata has been checked where integration is intended.
 - [ ] Under [EPIC-019 verification profile (vp-8)](../testing/epic-019-verification-profile.md), both `make test` (`!deploy`) and mandatory `make test-deploy` (`deploy`) pass with exit `0`, `-race` enabled, zero skips on required tests, and zero `-race` warnings on the frozen release candidate (historical `EPIC-010` 1-A disposition above retains its original pre-`vp-8` basis).
 - [ ] The `make test-deploy` receipt verifies all five non-empty valid workload JSON reports inside `deploy-e2e-system`'s `work` directory: `f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, and `sc16.json`.
-- [ ] The `make test-deploy` receipt verifies offline `desktop/readerfacade` (`go test -race -count=1 ./readerfacade/...`) and `-race` `internal/adapters/http/auth/browser/check_cockpit_renderer.py` (`passed=true`) inside `deploy-e2e-ui` (until `EPIC-015` retires the frozen Companion and interim trusted web UI; the permanent single-port opaque-sandbox renderer remains verified).
+- [ ] The `make test-deploy` receipt verifies `-race` `internal/adapters/http/auth/browser/check_cockpit_renderer.py` (`passed=true`) inside `deploy-e2e-ui` (the frozen Companion `desktop/readerfacade` was retired in `TASK-015-03`; the permanent single-port opaque-sandbox renderer and `haeryong-loader-v3` remain verified).
 
 ## Product and UI
 
@@ -83,7 +83,7 @@ Use the pinned Codex binary from the package manifest. Record the zero-model sta
 
 Use the [owner walkthrough worksheet](../testing/release-owner-walkthrough.md) to capture actual hands-on UAT or the owner's explicit fallback review/signoff. The UAT decision belongs to Task05. The complete release candidate and Epic closeout receive their later assessment and overall decision separately.
 
-- [ ] Headless installation requires neither Wails nor a GUI session or production development server.
+- [ ] Headless installation and release archives (`haeryong-<version>-darwin-arm64.tar.gz`) require neither Wails, Companion, Node, Xcode, nor a GUI session or production development server (zero Companion application, zero native facade, zero `desktop/` or `wails` dependency).
 - [ ] Desktop quit/crash cannot stop the daemon; explicit service control behaves separately.
 - [ ] The same configurable application listener (default 127.0.0.1:9270) serves local access and the optional private HTTPS proxy. Explicit endpoint changes, port conflicts and local recovery work without a second library or a silently exposed API listener.
 - [ ] Fresh install, upgrade, uninstall-with-data-retention choice and local recovery are exercised.
@@ -94,4 +94,4 @@ Use the [owner walkthrough worksheet](../testing/release-owner-walkthrough.md) t
 
 ## Release record
 
-Record release commit, artifact hashes, `vp-8` `make test` and mandatory `make test-deploy` pass receipts (including `f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, `sc16.json`, `desktop/readerfacade -race` (until `EPIC-015` retires Companion), and `-race` `check_cockpit_renderer.py`), actual selected devices, provider integration mode, effective-default configuration, focused host/session evidence, full acceptance outcomes, restoration evidence, known issues and final approving actor. Store only sanitized artifacts. Public distribution, signing identities and commercial/provider eligibility remain explicit decisions; this bundle does not authorize or perform publication.
+Record release commit, artifact hashes, `vp-8` `make test` and mandatory `make test-deploy` pass receipts (including `f12.json`, `f12-http.json`, `sc20.json`, `rf07-f12.json`, `sc16.json`, and `-race` `check_cockpit_renderer.py`; `desktop/readerfacade` retired in `TASK-015-03`), actual selected devices, provider integration mode, effective-default configuration, focused host/session evidence, full acceptance outcomes, restoration evidence, known issues and final approving actor. Store only sanitized artifacts. Public distribution, signing identities and commercial/provider eligibility remain explicit decisions; this bundle does not authorize or perform publication.

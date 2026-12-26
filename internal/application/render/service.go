@@ -51,20 +51,45 @@ const RendererVersion = "haeryong-loader-v3"
 // opaque-sandbox capability delivery mode (ADR-006 / TASK-017-01/02).
 const DeliverySinglePortOpaqueSandbox = "single_port_opaque_sandbox"
 
-// Fixed local native companion UI origin shared by the frozen companion binary
-// and local Companion-bound single-port render sessions exclusively.
+// Retired local native companion UI origin (TASK-015-03). Retained solely as a
+// permanent refusal and port-reservation sentinel; the renderer never allows
+// framing or handoffs from this origin.
 const (
 	CompanionUIPort   = "9271"
 	CompanionUIOrigin = "http://127.0.0.1:" + CompanionUIPort
 )
 
+func isRetiredCompanionOrigin(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return false
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "wails://") {
+		return true
+	}
+	if canonical, _, _, ok := appconfig.CanonicalOrigin(trimmed); ok {
+		if canonical == CompanionUIOrigin {
+			return true
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "wails.localhost" || strings.HasSuffix(host, ".wails.localhost") {
+		return true
+	}
+	return (host == "127.0.0.1" || host == "localhost" || host == "::1") && u.Port() == CompanionUIPort
+}
+
 // Ingress describes the trusted management endpoint context that initiated a
 // render control operation.
 type Ingress struct {
-	Remote         bool
-	ParentOrigin   string
-	ShellScope     string
-	CompanionLocal bool
+	Remote       bool
+	ParentOrigin string
+	ShellScope   string
 }
 
 // Binding is the immutable version or draft candidate identity a capability
@@ -142,7 +167,6 @@ type delivery struct {
 	Binding         Binding
 	parentOrigin    string
 	remote          bool
-	companionLocal  bool
 	OwnerSession    string
 	authorityKind   string
 	authorityID     string
@@ -164,7 +188,6 @@ type snapshot struct {
 	binding         Binding
 	parentOrigin    string
 	remote          bool
-	companionLocal  bool
 	ownerSession    string
 	authorityKind   string
 	authorityID     string
@@ -186,7 +209,6 @@ func (d *delivery) copy() snapshot {
 		binding:         d.Binding,
 		parentOrigin:    d.parentOrigin,
 		remote:          d.remote,
-		companionLocal:  d.companionLocal,
 		ownerSession:    d.OwnerSession,
 		authorityKind:   d.authorityKind,
 		authorityID:     d.authorityID,
@@ -372,6 +394,9 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 	if !validOperationKey(key) {
 		return domain.Response{}, sec.ErrInvalid
 	}
+	if isRetiredCompanionOrigin(ingress.ParentOrigin) {
+		return domain.Response{}, &Error{Reason: ReasonHandoffOrigin}
+	}
 	ref := appauth.CockpitPrincipalRef(ctx)
 	externalShell := appauth.IsCockpit(ctx)
 	var shell shellRegistration
@@ -404,7 +429,6 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 		requestBody, _ = json.Marshal(map[string]string{"page_path": candidate.Page})
 	}
 	authority := s.auth.Authority(token)
-	companionLocal := !ingress.Remote && !externalShell && ingress.CompanionLocal
 	if ingress.Remote && !externalShell {
 		if err := s.store.Write(ctx, func(tx app.WriteTx) error {
 			writer, err := s.auth.AuthenticateWrite(ctx, tx, token)
@@ -446,9 +470,6 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 			preconditions["ingress_mode"] = "remote"
 		}
 		authority = shellOpenAuthority{Authority: authority, service: s, shell: shell}
-	}
-	if companionLocal {
-		preconditions["companion_local"] = "true"
 	}
 	request := domain.Request{
 		Key:           domain.OperationKey{PrincipalID: actor.PrincipalID, OperationID: key},
@@ -527,7 +548,7 @@ func (s *Service) open(ctx context.Context, token, key, versionID string, ingres
 			binding.DraftRevision = candidate.Revision
 			binding.DraftPage = candidate.Page
 		}
-		view, rawToken, err := s.newDelivery(writer, binding, parentOrigin, ingress.Remote, companionLocal, library.RuntimeGeneration, trashGeneration, draftLifecycle, ref, shell)
+		view, rawToken, err := s.newDelivery(writer, binding, parentOrigin, ingress.Remote, library.RuntimeGeneration, trashGeneration, draftLifecycle, ref, shell)
 		if err != nil {
 			return domain.Response{}, err
 		}
@@ -645,6 +666,9 @@ func (s *Service) RenewWithIngress(ctx context.Context, token, versionID, sessio
 }
 
 func (s *Service) renew(ctx context.Context, token, versionID, draftID, sessionID string, ingress Ingress) (domain.Response, error) {
+	if isRetiredCompanionOrigin(ingress.ParentOrigin) {
+		return domain.Response{}, &Error{Reason: ReasonHandoffOrigin}
+	}
 	if appauth.IsCockpit(ctx) {
 		if _, err := s.checkShell(ctx, ingress); err != nil {
 			return domain.Response{}, err
@@ -833,7 +857,6 @@ type DeliveryView struct {
 	IsDraft          bool
 	ParentOrigin     string
 	Remote           bool
-	CompanionLocal   bool
 	OwnerSession     string
 	PrincipalID      string
 }
@@ -1031,7 +1054,7 @@ func (s *Service) authorizeCurrent(ctx context.Context, current snapshot) (autho
 	return check, refusal, registeredShells
 }
 
-func (s *Service) newDelivery(writer domain.Session, binding Binding, parentOrigin string, remote, companionLocal bool, generation string, trashGeneration int64, draftLifecycle map[string]int64, ref string, shell shellRegistration) (openView, string, error) {
+func (s *Service) newDelivery(writer domain.Session, binding Binding, parentOrigin string, remote bool, generation string, trashGeneration int64, draftLifecycle map[string]int64, ref string, shell shellRegistration) (openView, string, error) {
 	id := randomUUID()
 	rawToken, secretHash := randomToken()
 	now := s.opts.Now()
@@ -1043,7 +1066,6 @@ func (s *Service) newDelivery(writer domain.Session, binding Binding, parentOrig
 		Binding:         binding,
 		parentOrigin:    parentOrigin,
 		remote:          remote,
-		companionLocal:  companionLocal,
 		OwnerSession:    writer.ID,
 		authorityKind:   authorityKind,
 		authorityID:     authorityID,

@@ -904,7 +904,7 @@ def test_unreaped_fatal_cleanup_keeps_unknown_raw_child_status(tmp_path, monkeyp
 
 @pytest.mark.parametrize("case", [
     "approved", "ordinary", "other_path", "missing_tag", "wrong_tag",
-    "combined_tag", "wrong_entrypoint", "missing_entrypoint", "extra_entrypoint",
+    "combined_tag", "wrong_entrypoint", "legacy_task06_entrypoint", "extra_entrypoint",
     "unlabelled_scenario", "persistence_label",
 ])
 def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypatch, case):
@@ -920,7 +920,7 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
         for layer in ("unit", "integration")))
     relative = "cmd/haeryong/controlled_ui_launcher_test.go"
     tag = "//go:build haeryong_controlled_ui\n\n"
-    entrypoints = ["TestTask06ControlledUILauncher", "TestTask09BudgetControlledUILauncher"]
+    entrypoints = ["TestTask09BudgetControlledUILauncher"]
     extra = ""
     if case == "ordinary":
         relative, tag = "cmd/haeryong/ordinary_test.go", ""
@@ -933,9 +933,9 @@ def test_layer_rule_limits_controlled_ui_entrypoint_exception(tmp_path, monkeypa
     elif case == "combined_tag":
         tag = "//go:build haeryong_controlled_ui || darwin\n\n"
     elif case == "wrong_entrypoint":
-        entrypoints[1] = "TestOther"
-    elif case == "missing_entrypoint":
-        entrypoints.pop()
+        entrypoints[0] = "TestOther"
+    elif case == "legacy_task06_entrypoint":
+        entrypoints.insert(0, "TestTask06ControlledUILauncher")
     elif case == "extra_entrypoint":
         entrypoints.append("TestOther")
     elif case == "unlabelled_scenario":
@@ -1376,12 +1376,7 @@ def _write_guard2_baseline(fixture):
         "cmd/haeryong/controlled_ui_launcher_test.go": (
             '//go:build haeryong_controlled_ui\n\npackage main\n'
             'import (\n\t"os"\n\t"testing"\n)\n'
-            'func TestTask06ControlledUILauncher(t *testing.T) { _ = os.MkdirTemp("", "ui") }\n'
-        ),
-        "internal/adapters/http/auth/browser/cmd/fixture/fixture_test.go": (
-            'package main\n'
-            'import (\n\t"os"\n\t. "github.com/onsi/ginkgo/v2"\n)\n'
-            'var _ = It("fixture excluded", Label("integration"), func() { _ = os.MkdirTemp("", "fx") })\n'
+            'func TestTask09BudgetControlledUILauncher(t *testing.T) { _ = os.MkdirTemp("", "ui") }\n'
         ),
         "tests/tools/checklayers/self_test.go": (
             'package main\n'
@@ -1582,12 +1577,12 @@ def test_guard2_cross_file_tainted_helper_propagation(tmp_path):
 
 
 @pytest.mark.parametrize("case,expected", [
-    ("clean_with_fixture_exception", None),
+    ("clean_upper_layers", None),
     ("app_sqlite", "internal/adapters/sqlite"),
     ("app_foundation", "internal/adapters/foundation"),
     ("http_sqlite", "internal/adapters/sqlite"),
     ("http_modernc", "modernc.org/sqlite"),
-    ("http_fixture_sibling_dot_suffix", "modernc.org/sqlite"),
+    ("http_retired_fixture_path", "modernc.org/sqlite"),
     ("app_test_os_exec", "os/exec"),
     ("http_test_os_exec", "os/exec"),
     ("prod_app_imports_testutil", "internal/testutil/memfs"),
@@ -1609,11 +1604,6 @@ def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
         ),
         "internal/adapters/sqlite/sqlite.go": "package sqlite\nfunc Stub() {}\n",
         "internal/adapters/foundation/foundation.go": "package foundation\nfunc Stub() {}\n",
-        "internal/adapters/http/auth/browser/cmd/fixture/main.go": (
-            'package main\n'
-            'import (\n\t"haeryong.local/haeryong/internal/adapters/foundation"\n\t"haeryong.local/haeryong/internal/adapters/sqlite"\n)\n'
-            'func main() { sqlite.Stub(); foundation.Stub() }\n'
-        ),
         "internal/application/demo/demo.go": "package demo\nfunc Value() int { return 1 }\n",
         "internal/application/demo/demo_test.go": (
             'package demo\nimport (\n\t"testing"\n\t"haeryong.local/haeryong/internal/testutil/memfs"\n)\n'
@@ -1642,8 +1632,8 @@ def test_guard3_upper_layer_test_db_ban(tmp_path, case, expected):
             'package demo\nimport (\n\t"testing"\n\t_ "modernc.org/sqlite"\n)\n'
             'func TestBad(t *testing.T) {}\n'
         )
-    elif case == "http_fixture_sibling_dot_suffix":
-        files["internal/adapters/http/auth/browser/cmd/fixture.extra/main.go"] = (
+    elif case == "http_retired_fixture_path":
+        files["internal/adapters/http/auth/browser/cmd/fixture/main.go"] = (
             'package main\nimport _ "modernc.org/sqlite"\nfunc main() {}\n'
         )
     elif case == "app_test_os_exec":

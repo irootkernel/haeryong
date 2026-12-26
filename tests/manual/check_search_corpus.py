@@ -254,14 +254,7 @@ def run(receipt):
                 variants=subprocess.run(variant_command,cwd=REPO,env=env,stdout=log,stderr=subprocess.STDOUT)
             proof['variants']={'exit':variants.returncode,'label':'manual_sc19','canonical_layers':False,'report':str(variant_receipt),'spec_sha256':sha((REPO/'tests/integration/knowledge/search_corpus_manual_test.go').read_bytes())}
             if variants.returncode:proof['misses'].append({'id':'SC19-seeded-variants','report':str(variant_receipt)})
-        for label,command in [
-            ('chrome',['python3','-B','internal/adapters/http/auth/browser/check_search.py','--corpus','--browser-cli','/Users/draccoon/.nvm/versions/node/v26.7.0/bin/playwright-cli','--receipt',str(work/'chrome-corpus.json')]),
-            ('native',['python3','-B','spikes/viewer/check_reader_native.py','--stages','app,corpus','--receipt',str(work/'native-corpus.json')]),
-        ]:
-            with (work/(label+'-corpus.log')).open('w') as log:
-                result=subprocess.run(command,cwd=REPO,env=env,stdout=log,stderr=subprocess.STDOUT)
-            proof.setdefault('clients',{})[label]={'exit':result.returncode,'receipt':str(work/(label+'-corpus.json'))}
-            if result.returncode:proof['misses'].append({'id':label+'-corpus','exit':result.returncode})
+        # Legacy trusted-UI check_search.py and Wails check_reader_native.py stages were retired in TASK-015-03 (EPIC-015).
         assert fingerprints() == inputs, 'candidate product inputs changed'
 
 

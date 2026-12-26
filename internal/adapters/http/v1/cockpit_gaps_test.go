@@ -329,6 +329,16 @@ var _ = It("T-016-03 rejects raw Aquarium-Shell-Origin /evil suffix, comma-joine
 			code:   "FORBIDDEN",
 			reason: "shell_origin_scope_mismatch",
 		},
+		{
+			name: "mixed_cockpit_companion_origin",
+			hdrs: func() http.Header {
+				h := baseHeaders()
+				h.Set("Haeryong-Companion-Origin", "http://127.0.0.1:9271")
+				return h
+			}(),
+			status: http.StatusForbidden,
+			code:   "FORBIDDEN",
+		},
 	}
 
 	for _, tc := range cases {
@@ -402,6 +412,14 @@ var _ = It("T-016-07 GuardReceipt isolates external render session receipts by p
 	renewRoute := route + "/" + sessionID + "/renew"
 	bRenewStatus, bRenewBody := doCockpit(cockpitH, http.MethodPost, renewRoute, strings.NewReader("{}"), headersFor(principalB))
 	Expect(bRenewStatus).To(Equal(http.StatusNotFound), string(bRenewBody))
+
+	// T-015-03: Mixed Cockpit renew carrying Haeryong-Companion-Origin is unconditionally refused with 403.
+	mixedRenewHdrs := headersFor(principalA)
+	mixedRenewHdrs.Set("Haeryong-Companion-Origin", "http://127.0.0.1:9271")
+	mixedRenewStatus, mixedRenewBody := doCockpit(cockpitH, http.MethodPost, renewRoute, strings.NewReader("{}"), mixedRenewHdrs)
+	Expect(mixedRenewStatus).To(Equal(http.StatusForbidden), string(mixedRenewBody))
+	mixedCode, _ := decodeError(mixedRenewBody)
+	Expect(mixedCode).To(Equal("FORBIDDEN"))
 
 	// Different principal B reading receipt is refused with 403 FORBIDDEN, and
 	// replaying the same key with principal B's fingerprint returns 409 OPERATION_CONFLICT.

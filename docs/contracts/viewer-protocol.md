@@ -308,7 +308,10 @@ render at `/r/{session_token}/...` and unpublished drafts render at
   (adding frozen local Companion `http://127.0.0.1:9271` **exclusively** for local
   Companion-bound render sessions, never remote or non-Companion sessions; port
   `9271` is permanently forbidden as `network.listener.port` or `--port` so
-  `'self'` never collides with the Companion origin),
+  `'self'` never collides with the Companion origin — **amended `TASK-015-03`:**
+  Companion framing/handoff is retired and unconditionally returns `403`,
+  `http://127.0.0.1:9271` is never emitted in `frame-ancestors`, and port `9271`
+  remains permanently reserved),
   `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, and scoped read-only
   `Access-Control-Allow-Origin: *` for opaque-origin relative ES module and `fetch`

@@ -442,8 +442,7 @@ func readDryrunUnitFiles(root, dryrunPath string) (map[string]bool, error) {
 }
 
 func isExcludedPath(relPosix string) bool {
-	return strings.HasPrefix(relPosix, "internal/adapters/http/auth/browser/cmd/fixture/") ||
-		strings.HasPrefix(relPosix, "tests/tools/checklayers/")
+	return strings.HasPrefix(relPosix, "tests/tools/checklayers/")
 }
 
 func isOptInOnlyBuildFile(file *ast.File) bool {

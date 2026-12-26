@@ -10,7 +10,7 @@ Follow the [execution protocol](../execution-protocol.md), the
 [owner direction](../decisions.md#owner-amendment-2026-11-29-gul-cockpit-service-profile-and-trusted-ui-retirement)
 and the [requirements](../requirements.md#planned-gul-cockpit-service-profile-and-trusted-ui-retirement).
 
-[EPIC-014](../epics/EPIC-014.md#canonical-outcomes) is completed (`93391df`) and its durable outcomes are promoted; this dossier stays retained for [EPIC-015](../epics/EPIC-015.md), which is `in_progress` with [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) verified against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)) and [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) completed under Master's `2026-12-26` parity disposition (see [gul-parity-record.md](../testing/gul-parity-record.md) and [verification-migration.md](../testing/verification-migration.md)), with `TASK-015-02` through `TASK-015-04` remaining planned. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
+[EPIC-014](../epics/EPIC-014.md#canonical-outcomes) is completed (`93391df`) and its durable outcomes are promoted; this dossier stays retained for [EPIC-015](../epics/EPIC-015.md), which is `in_progress` with [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) verified against rebuilt Gul E32-T3 (`5624be70`; see [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)), [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) completed under Master's `2026-12-26` parity disposition (see [gul-parity-record.md](../testing/gul-parity-record.md) and [verification-migration.md](../testing/verification-migration.md)), [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) completed (see [trusted-ui-retirement.md](../testing/trusted-ui-retirement.md)), and [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) completed (see [companion-screen-retirement.md](../testing/companion-screen-retirement.md)), with only `TASK-015-04` remaining planned. [EPIC-010 Canonical Outcomes](../epics/EPIC-010.md#canonical-outcomes)
 retain their original qualifications. Execution rechecks each predecessor at
 its committed revision.
 
@@ -77,7 +77,7 @@ adds no second acceptance engine.
 | [TASK-015-05](../tasks/EPIC-015/TASK-015-05.md) | First EPIC-015 Task (done; [cockpit-real-gul-gate.md](../testing/cockpit-real-gul-gate.md)): real Gul shell observation against cleanly rebuilt Gul E32-T3 (`5624be70`), boundary checks, regression set, gate record; [testing profile](../testing/epic-019-verification-profile.md), [common test contract](../../TESTING.md) | T-015-05-01 through T-015-05-06 |
 | [TASK-015-01](../tasks/EPIC-015/TASK-015-01.md) | Inventory and move of browser-driven checks, `R2-04` parity-for-retirement record, restated common test contract (done; [verification-migration.md](../testing/verification-migration.md), [gul-parity-record.md](../testing/gul-parity-record.md)); [common test contract](../../TESTING.md) | T-015-01-01 through T-015-01-05 |
 | [TASK-015-02](../tasks/EPIC-015/TASK-015-02.md) | Removal of shell serving, browser pairing, browser-only configuration, and `EPIC-017` Tailscale switch retirement, with schema rev `35 -> 36` migration and HMAC loopback `POST /local/v1/owner-sessions` (done; [trusted-ui-retirement.md](../testing/trusted-ui-retirement.md); Option A contract pins preserved for Gul `E32-T3` `5624be70` until post-cutover `E33-T1`); [requirements](../requirements.md), [authentication](../contracts/authentication.md), [HTTP](../contracts/http-api.md), [configuration](../contracts/configuration.md) | T-015-02-01 through T-015-02-08 |
-| [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Companion and Haeryong web screen retirement after Gul native UI parity (no screen handover under `2026-12-17` amendment), retained opaque-sandbox renderer/loader protocol; [deployment](../operations/deployment.md), [release checklist](../operations/release-checklist.md), [operator guide](../user/operator-guide.md) | T-015-03-01 through T-015-03-05 |
+| [TASK-015-03](../tasks/EPIC-015/TASK-015-03.md) | Companion (`desktop/`), native facade, Companion origin allowances, Haeryong web screen sources, `frontend/consumable/`, and 33 legacy browser drivers retired after Gul `5624be70` parity (no screen handover under D53), headless-only packaging, retained `haeryong-loader-v3` (`/__haeryong/loader.js`) verified with `-race` fixture and real Gul `5624be70` (done; [companion-screen-retirement.md](../testing/companion-screen-retirement.md)); [deployment](../operations/deployment.md), [release checklist](../operations/release-checklist.md), [operator guide](../user/operator-guide.md) | T-015-03-01 through T-015-03-05 |
 | [TASK-015-04](../tasks/EPIC-015/TASK-015-04.md) | Migrated-profile proof, Gul-only walkthrough, service-side and fault sets, Epic gate record; [backup and recovery](../operations/backup-recovery.md), [known limitations](../operations/known-limitations.md) | T-015-04-01 through T-015-04-05 |
 | [EPIC-015 exit](../epics/EPIC-015.md#exit-gate) | Complete member assertions and integration seams, independent original-goal assessment, actual Master overall acceptance before closeout | Epic assembled goal and exit |
 
@@ -253,6 +253,27 @@ before acting. An open Master question is recorded and not decided here.
   unit-test coupling to `TASK-015-02`, and defers top-level `/r/` fallback
   (`renderer/handler.go:400-414`) to `TASK-015-03` (preserving `TASK-015-02`'s
   no-renderer-change scope).
+
+### TASK-015-03 resolutions
+
+- **Companion disposition & removal:** Deleted `desktop/` completely, removed
+  `Haeryong-Companion-Origin` and former Companion origin (`http://127.0.0.1:9271`,
+  `wails://`, `wails.localhost`) handoff/framing allowances while keeping port
+  `9271` permanently reserved, converted unconfigured-shell top-level `/r/`
+  deflection to inert `403 text/plain`, moved `packaging/build_macos.py` to
+  headless-only archives (zero Wails/Xcode/Node), removed `desktop/readerfacade`
+  from `deploy-e2e-ui`, and documented manual macOS Companion bundle and
+  `~/Library/Application Support/Haeryong/desktop/credential-<16hex>.json`
+  removal (noting Companion used neither macOS Keychain nor `--client-dir`)
+  in [operator-guide.md](../user/operator-guide.md#removing-a-previously-installed-haeryong-companionapp)
+  (Haeryong deletes nothing outside its own profile).
+- **Web screen retirement (D53) & retained loader:** Deleted Haeryong web screen
+  sources, `frontend/consumable/`, React dependencies, and 33 legacy browser
+  drivers without screen-source handover to Gul; retained reproducible
+  `haeryong-loader-v3` (`/__haeryong/loader.js`, SHA-256 `d310fd58b634...`) with
+  Node-free drift verification (`test_repo_drift_contracts.py`), `-race`
+  `check_cockpit_renderer.py`, and real-Gul `5624be70` multi-page render proof
+  in [companion-screen-retirement.md](../testing/companion-screen-retirement.md).
 
 ## Verification and downstream handoff
 

@@ -1,15 +1,17 @@
-"""Static repository drift contracts (moved from Go unit tests so Go unit/int stay 100% disk-free).
+"""Static repository drift contracts (Node-free; Go unit/int stay 100% disk-free).
 
 Covers:
 1. config-default.json <-> internal/application/storage/defaults.json exact byte parity.
-2. frontend/ sources <-> internal/webassets/dist/assets.manifest.json and frontend/consumable/ drift gate.
+2. frontend/ loader sources <-> internal/webassets/dist/assets.manifest.json and
+   internal/webassets/dist/renderer/loader.js drift gate (haeryong-loader-v3).
+3. Enforcement that retired Companion (desktop/), web screen sources, and
+   frontend/consumable/ remain absent (TASK-015-03 / D53).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -17,6 +19,9 @@ import pytest
 pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
+
+LOADER_REL = "renderer/loader.js"
+LOADER_VERSION = "haeryong-loader-v3"
 
 BUNDLE_FORBIDDEN = [
     "wails",
@@ -27,6 +32,9 @@ BUNDLE_FORBIDDEN = [
     "haeryongNativeCall",
     "cockpit_screens_host",
     "HAERYONG_COCKPIT_SCREENS_FIXTURE",
+    "haeryong-session-defaults",
+    "mountHaeryongScreens",
+    "mountHaeryongViewer",
 ]
 
 
@@ -40,19 +48,13 @@ def test_config_default_contract_matches_embedded_storage_defaults() -> None:
     assert decoded["ai"]["enabled"] is False
 
 
-def _frontend_inputs_digest() -> tuple[str, int]:
+def _loader_inputs_digest() -> tuple[str, int]:
     frontend = ROOT / "frontend"
     fixed = [
-        "index.html",
-        "native.html",
         "package.json",
         "package-lock.json",
         "tsconfig.json",
-        "vite.config.ts",
-        "vite.native.config.ts",
         "vite.loader.config.ts",
-        "vite.screens.config.ts",
-        "screens-interface-lock.json",
     ]
     files = [frontend / name for name in fixed]
     src_dir = frontend / "src"
@@ -72,64 +74,52 @@ def _frontend_inputs_digest() -> tuple[str, int]:
     return h.hexdigest(), len(files)
 
 
-def test_committed_webassets_and_consumable_match_frontend_inputs() -> None:
-    manifest = json.loads(
-        (ROOT / "internal/webassets/dist/assets.manifest.json").read_text(encoding="utf-8")
-    )
+def test_committed_renderer_loader_matches_frontend_inputs_and_retires_screens_and_companion() -> None:
+    dist = ROOT / "internal/webassets/dist"
+    manifest = json.loads((dist / "assets.manifest.json").read_text(encoding="utf-8"))
     assert manifest["kind"] == "haeryong-webassets/v1"
-    digest, count = _frontend_inputs_digest()
+    assert manifest["loader_version"] == LOADER_VERSION
+
+    digest, count = _loader_inputs_digest()
     assert count == manifest["input_files"]
     assert digest == manifest["inputs_digest"], (
-        "frontend sources drifted from committed dist; run frontend/check_build.py --regenerate"
+        "frontend loader sources drifted from committed dist; run frontend/check_build.py --regenerate"
     )
 
-    frontend = ROOT / "frontend"
-    output = frontend / "consumable"
-    c_manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
-    assert c_manifest["kind"] == "haeryong-consumable/v1"
-    assert c_manifest["inputs_digest"] == digest
+    loader_path = dist / LOADER_REL
+    assert loader_path.is_file()
+    raw = loader_path.read_bytes()
+    loader_sha = hashlib.sha256(raw).hexdigest()
+    assert manifest["files"] == {LOADER_REL: loader_sha}
 
-    lock = json.loads((frontend / "screens-interface-lock.json").read_text(encoding="utf-8"))
-    assert lock["version"] == c_manifest["version"]
-    assert lock["version"] in lock["interfaces"]
-    for ver, dig in lock["interfaces"].items():
-        assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", ver)
-        assert re.fullmatch(r"sha256:[0-9a-f]{64}", dig)
+    actual_dist = sorted(
+        p.relative_to(dist).as_posix()
+        for p in dist.rglob("*")
+        if p.is_file()
+    )
+    assert actual_dist == ["assets.manifest.json", LOADER_REL]
 
-    decl = (frontend / "src/client/host-contract.d.ts").read_bytes()
-    emitted = (output / "index.d.ts").read_bytes()
-    assert emitted == decl
-    iface_hash = "sha256:" + hashlib.sha256(decl).hexdigest()
-    assert lock["interfaces"][lock["version"]] == iface_hash
-    assert c_manifest["interface_sha256"] == iface_hash
+    text = raw.decode("utf-8")
+    assert "haeryong.viewer.session.v1:" in text
+    assert "context.transfer.begin" in text
+    for marker in BUNDLE_FORBIDDEN:
+        assert marker not in text, f"forbidden marker {marker} in renderer loader"
 
-    names = ["index.d.ts", "index.mjs", "screens.css", "screens.json"]
-    inventory = sorted(p.name for p in output.iterdir() if p.is_file())
-    assert inventory == ["index.d.ts", "index.mjs", "manifest.json", "screens.css", "screens.json"]
-    assert len(c_manifest["files"]) == len(names)
-
-    build_h = hashlib.sha256()
-    for name in names:
-        raw = (output / name).read_bytes()
-        dig = hashlib.sha256(raw).hexdigest()
-        assert c_manifest["files"][name] == dig, name
-        build_h.update(f"{name}\x00{dig}\n".encode("utf-8"))
-        if name == "index.mjs":
-            text = raw.decode("utf-8")
-            for marker in [*BUNDLE_FORBIDDEN, "NativeHaeryongClient"]:
-                assert marker not in text, f"forbidden marker {marker}"
-            assert not re.search(
-                r"""(^|[;{}\n])\s*import(\s|['"{*])|\bimport\s*\(|\bexport\s*(\{[^}]*\}|\*[^;\n]*)\s*from\s*['"]""",
-                text,
-            ), "consumable ESM imports external code"
-            m = re.search(r"(?m)^export\s*\{([^{}]*)\}\s*;?\s*\Z", text)
-            assert m is not None, "consumable ESM has no export list"
-            exported = {
-                part.split()[-1]
-                for part in m.group(1).split(",")
-                if part.strip()
-            }
-            assert "mountHaeryongScreens" in exported
-            assert "mountHaeryongViewer" in exported
-
-    assert c_manifest["build_sha256"] == "sha256:" + build_h.hexdigest()
+    # Retired surfaces (TASK-015-03 / D53): Companion, consumable screens, and shell assets stay absent.
+    for retired in (
+        "desktop",
+        "frontend/consumable",
+        "frontend/screens-interface-lock.json",
+        "frontend/index.html",
+        "frontend/native.html",
+        "frontend/harness.html",
+        "frontend/vite.config.ts",
+        "frontend/vite.native.config.ts",
+        "frontend/vite.harness.config.ts",
+        "frontend/vite.screens.config.ts",
+        "frontend/src/app",
+        "frontend/src/client",
+        "internal/webassets/dist/index.html",
+        "internal/webassets/dist/assets",
+    ):
+        assert not (ROOT / retired).exists(), f"retired path must remain absent: {retired}"

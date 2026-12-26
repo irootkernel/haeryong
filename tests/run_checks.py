@@ -761,10 +761,8 @@ def validate_layers(root=None):
                 and text.startswith("//go:build haeryong_controlled_ui\n\n")
                 and re.findall(r"^//go:build.*$", text, re.M) == ["//go:build haeryong_controlled_ui"]
                 and re.findall(r"\bfunc\s+(Test\w*)\s*\(", text) == [
-                    "TestTask06ControlledUILauncher",
                     "TestTask09BudgetControlledUILauncher",
                 ]
-                and "\nfunc TestTask06ControlledUILauncher(t *testing.T) {\n" in text
                 and "\nfunc TestTask09BudgetControlledUILauncher(t *testing.T) {\n" in text
             )
             checklayers_tool_test = path.relative_to(target_root).as_posix() == "tests/tools/checklayers/main_test.go"
@@ -917,13 +915,6 @@ def validate_upper_layer_deps(work, env, root=None):
         f"{module_path}/internal/adapters/foundation",
     }
     banned_test_imports = {"os/exec"}
-    fixture_pkg = f"{module_path}/internal/adapters/http/auth/browser/cmd/fixture"
-    fixture_exact = {
-        fixture_pkg,
-        f"{fixture_pkg}.test",
-        f"{fixture_pkg} [{fixture_pkg}.test]",
-        f"{fixture_pkg}_test [{fixture_pkg}.test]",
-    }
     patterns = ["./internal/application/...", "./internal/adapters/http/..."]
     if root is not None:
         patterns = [p for p in patterns if (target_root / p.removeprefix("./").removesuffix("/...")).exists()]
@@ -944,8 +935,6 @@ def validate_upper_layer_deps(work, env, root=None):
                 continue
             pkg, _, rest = line.partition("\t")
             deps_text, _, test_imports_text = rest.partition("\t")
-            if pkg in fixture_exact:
-                continue
             bad_db = sorted(set(deps_text.split()) & banned_db)
             if bad_db:
                 violations.append(f"{pkg} ({tag_name}) depends on {', '.join(bad_db)}")
@@ -1134,7 +1123,7 @@ def _stage_env(base_env, work, required_stage, substage, *, e2e_bin_dir=None):
 
 def _write_env_json(work, stage, substage, selected_go, workers, offset):
     if substage in ("deploy", "deploy-e2e", "deploy-e2e-ui"):
-        scope = "Local deploy verification including real headless Chrome fixture and offline Companion readerfacade; no provider, remote CI or AMD64 runtime claim"
+        scope = "Local deploy verification including real headless Chrome single-port renderer fixture; no Companion, provider, remote CI or AMD64 runtime claim"
     else:
         scope = "Headless local tests only; no browser, provider, remote CI or AMD64 runtime claim"
     (work / "environment.json").write_text(json.dumps({
@@ -1234,16 +1223,6 @@ def _run_e2e_pair(root, base_env, selected_go, workers, offset, keep_going, *, d
                              marker_expr=ui_marker, is_e2e=True, allow_empty=deploy),
     )
     if deploy:
-        ui_checks.run(
-            "desktop-readerfacade",
-            lambda: command(
-                ["go", "test", "-race", "-count=1", "./readerfacade/..."],
-                ui_work / "desktop-readerfacade.log",
-                ui_env,
-                timeout=300,
-                cwd=ROOT / "desktop",
-            ),
-        )
         ui_checks.run(
             "cockpit-renderer",
             lambda: _run_cockpit_renderer_check(ui_work, ui_env),
@@ -1452,16 +1431,6 @@ def main():
             if is_deploy and not is_ui:
                 checks.run(f"{requested}-reports", lambda: verify_deploy_system_reports(work))
             if is_deploy and is_ui:
-                checks.run(
-                    "desktop-readerfacade",
-                    lambda: command(
-                        ["go", "test", "-race", "-count=1", "./readerfacade/..."],
-                        work / "desktop-readerfacade.log",
-                        env,
-                        timeout=300,
-                        cwd=ROOT / "desktop",
-                    ),
-                )
                 checks.run(
                     "cockpit-renderer",
                     lambda: _run_cockpit_renderer_check(work, env),

@@ -256,7 +256,9 @@ short-lived, unguessable per-session capability path tokens on `/r/{session_toke
   library ID, `auth_epoch`, `runtime_generation`, document trash generation, exact
   immutable version or exact draft revision, and permitted parent scope (Haeryong
   origin, registered Gul shell origin, or local Companion `http://127.0.0.1:9271`
-  strictly for local Companion sessions). Every content read (including relative
+  strictly for local Companion sessions — **amended `TASK-015-03`:** local
+  Companion framing/handoff is retired and unconditionally rejected with `403`,
+  while port `9271` remains permanently reserved). Every content read (including relative
   assets and Range requests) rechecks current authority; logout, session
   revocation, `principal-end`, explicit Close, lease expiry, document Trash/Purge,
   or draft revision change/publish/reject terminates token validity immediately.
@@ -282,6 +284,11 @@ short-lived, unguessable per-session capability path tokens on `/r/{session_toke
   (`http://127.0.0.1:9271`) is permanently reserved for the frozen local
   Companion and forbidden as `network.listener.port` or `--port`, ensuring
   `'self'` can never collide with the Companion-only `frame-ancestors` origin.
+  *(Amended `TASK-015-03`: Companion is retired and its origins/headers
+  `http://127.0.0.1:9271`, `http://localhost:9271`, `wails://...`,
+  `wails.localhost`, and `Haeryong-Companion-Origin` are unconditionally refused
+  with `403`; port `9271` remains permanently reserved against reuse in
+  `network.listener.port`, `--port`, and `shell_origins`.)*
 - **Opaque-origin rejection on management APIs:** All `/api/v1/*` routes reject
   `Origin: null` unconditionally. Capability tokens grant read-only access only to
   their bound immutable version or draft revision under `/r/` or `/rd/` and never
@@ -300,4 +307,6 @@ short-lived, unguessable per-session capability path tokens on `/r/{session_toke
 | `Haeryong Tailscale` | Owner bearer over `https://<host>.ts.net:<port>` (`remote_enabled: true`) | `'self'` (+ registered Gul origins) | Allowed | Allowed | Allowed (owner; excludes `/local/v1` and host-local copy paths) | Full non-sensitive field-level `error.details` |
 | `Gul local` | Same-UID cockpit socket + registered local `shell_origins` | `'self'` + registered Gul origins (independent of Haeryong `remote_enabled`) | Allowed | Allowed | Draft publish/reject allowed; `config plan/commit` Mac-local per manifest (no `shell_origins` edits) | Local cockpit projection |
 | `Gul remote` | Same-UID cockpit socket (strict single `Aquarium-Origin: remote`; repeated/malformed -> `400 INVALID_REQUEST`) + registered remote `shell_origins` | `'self'` + registered Gul origins (independent of Haeryong `remote_enabled`; `render_origin` omitted) | Allowed (`remote: true`) | **Allowed** (`remote: true`, independent of Haeryong `remote_enabled`) | `POST /drafts/{id}/publish` and `POST /drafts/{id}/reject` **Allowed** (`remote: true`); `PATCH /drafts/{id}`, `config plan/commit`, `POST /contexts`, `uploads*`, `imports`, `DELETE /session(s)`, `providers`, `render-principal-end` **Disallowed** (`remote: false`, generic `403 FORBIDDEN`) | **Preserved** (`response-sensitivity.json`: `remote_error_fields: ["code","class","retryable"]`, `error.details.principal_id` Mac-only) |
-| `Companion` (frozen) | Local-only loopback + narrow native facade (`http://127.0.0.1:9271`) | Includes `http://127.0.0.1:9271` **exclusively** for local Companion-bound sessions; never remote or non-Companion sessions | Local-only | Local-only | Local-only (frozen; zero new features) | Local-only |
+| `Companion` (retired in `TASK-015-03`) | Local-only loopback + narrow native facade (`http://127.0.0.1:9271`) — **retired**: prior sessions revoked (`401`), pairing routes return `404`, Companion origins and `Haeryong-Companion-Origin` return `403` | Retired (`http://127.0.0.1:9271` never emitted in `frame-ancestors`; port `9271` stays permanently reserved) | Refused (`403`) | Refused (`403`) | Retired | Retired |
+
+> **`TASK-015-03` amendment:** `Haeryong Companion.app` framing and handoff now unconditionally return `403` (`companion_origin_rejected` / `handoff_origin_denied`), across both HTTP and Cockpit UDS render-session ingress, while port `9271` stays permanently reserved. (Haeryong's own trusted web UI shell and Tailscale Serve row entries above were likewise retired in `TASK-015-02`/`TASK-015-03`; Gul is the sole interactive UI and external Tailscale gateway.)

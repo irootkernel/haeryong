@@ -612,17 +612,16 @@ def export_roundtrip(product, owner, fixture):
 
 def fingerprints():
     paths = set()
-    for folder in ('cmd', 'internal', 'desktop', 'frontend/src', 'spikes/viewer/desktop'):
+    for folder in ('cmd', 'internal', 'frontend/src', 'spikes/viewer/desktop'):
         paths.update(p for p in (REPO / folder).rglob('*') if p.is_file() and 'node_modules' not in p.parts and '.git' not in p.parts)
     for relative in ('tests/e2e/harness.py', 'tests/manual/owner_records_support.py', 'tests/manual/reference_support.py',
                      'tests/manual/search_corpus_support.py', 'tests/manual/notes_confirmation_cases.js', 'tests/manual/notes_context_cases.js', 'spikes/viewer/check_reader_native.py',
                      'spikes/viewer/owner_records_native.py', 'spikes/viewer/owner_records_probe.js',
-                     'internal/adapters/http/auth/browser/check_owner_records.py', 'internal/adapters/http/auth/browser/check_owner_records.js',
-                     'go.mod', 'go.sum', 'frontend/package.json', 'frontend/package-lock.json', 'frontend/native.html',
-                     'frontend/vite.native.config.ts', 'frontend/tsconfig.json'):
+                     'go.mod', 'go.sum', 'frontend/package.json', 'frontend/package-lock.json',
+                     'frontend/tsconfig.json'):
         paths.add(REPO / relative)
-    for relative in ('frontend/index.html','frontend/vite.config.ts','frontend/vite.loader.config.ts','frontend/check_build.py',
-                     'spikes/viewer/desktop/go.mod','spikes/viewer/desktop/go.sum','.gaori/tester.yaml',
+    for relative in ('frontend/vite.loader.config.ts', 'frontend/check_build.py',
+                     'spikes/viewer/desktop/go.mod', 'spikes/viewer/desktop/go.sum', '.gaori/tester.yaml',
                      'docs/testing/epic-harmony-verification-profile.md'):
         paths.add(REPO/relative)
     paths.update(path for path in (REPO/'tests/fixtures/f12').rglob('*') if path.is_file())

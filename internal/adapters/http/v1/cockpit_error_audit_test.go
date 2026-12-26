@@ -8,13 +8,16 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"syscall"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	appauth "haeryong.local/haeryong/internal/application/auth"
 	"haeryong.local/haeryong/internal/application/query"
 	"haeryong.local/haeryong/internal/application/render"
+	app "haeryong.local/haeryong/internal/application/storage"
 	"haeryong.local/haeryong/internal/domain"
 	"haeryong.local/haeryong/internal/security/session"
 	"haeryong.local/haeryong/tests/contracts"
@@ -155,4 +158,61 @@ var _ = It("checks ServeContent seek status and the delivery error envelope help
 	// its serialization with the status captured by the real delivery writer.
 	failureCode(w, r, delivery.status, "INVALID_REQUEST", nil, false)
 	assertCockpitError(w.Code, w.Body.Bytes(), "INVALID_REQUEST", cockpitErrorBranch{500, false})
+})
+
+type cockpitIngressUnitStore struct{ app.Store }
+type cockpitIngressUnitTx struct{ app.WriteTx }
+
+func (cockpitIngressUnitStore) Write(_ context.Context, fn func(app.WriteTx) error) error {
+	return fn(cockpitIngressUnitTx{})
+}
+
+func (cockpitIngressUnitTx) AuthState() (domain.AuthState, error) {
+	return domain.AuthState{OwnerID: "owner-1", LibraryID: "lib-1", AuthEpoch: "epoch-1"}, nil
+}
+
+func (cockpitIngressUnitTx) PutCockpitRequestAudit(domain.CockpitRequestAudit) error { return nil }
+
+var _ = It("T-015-03 unconditionally rejects mixed Cockpit render-session open and renew requests carrying Haeryong-Companion-Origin", Label("unit"), func() {
+	authSvc := appauth.New(cockpitIngressUnitStore{})
+	authSvc.CockpitInstance = "inst-unit-render"
+	authSvc.CockpitAllows = func(string, string) bool { return true }
+	ref := "gul:unitPrincipal001"
+	cockpitCtx, err := authSvc.AdmitCockpit(context.Background(), domain.CockpitRequestAudit{PrincipalRef: &ref})
+	Expect(err).NotTo(HaveOccurred())
+	Expect(appauth.IsCockpit(cockpitCtx)).To(BeTrue())
+
+	h := New(nil, nil, nil)
+	const shellOrigin = "http://127.0.0.1:39312"
+
+	// Control: valid Cockpit render request without Haeryong-Companion-Origin passes renderIngress.
+	ctrlReq := httptest.NewRequest(http.MethodPost, "/api/v1/versions/ver-1/render-sessions", strings.NewReader("{}")).WithContext(cockpitCtx)
+	ctrlReq.Header.Set("Aquarium-Origin", "local")
+	ctrlReq.Header.Set("Aquarium-Shell-Origin", shellOrigin)
+	ingress, ingressErr := h.renderIngress(ctrlReq)
+	Expect(ingressErr).NotTo(HaveOccurred())
+	Expect(ingress.ParentOrigin).To(Equal(shellOrigin))
+	Expect(ingress.ShellScope).To(Equal("local"))
+
+	for _, companionVal := range []string{"http://127.0.0.1:9271", ""} {
+		for _, tc := range []struct {
+			name string
+			path string
+			segs []string
+		}{
+			{"open", "/api/v1/versions/ver-1/render-sessions", []string{"versions", "ver-1", "render-sessions"}},
+			{"renew", "/api/v1/versions/ver-1/render-sessions/rs-1/renew", []string{"versions", "ver-1", "render-sessions", "rs-1", "renew"}},
+		} {
+			req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader("{}")).WithContext(cockpitCtx)
+			req.Header.Set("Idempotency-Key", "01955555-5555-7555-8555-555555555555")
+			req.Header.Set("Aquarium-Origin", "local")
+			req.Header.Set("Aquarium-Shell-Origin", shellOrigin)
+			req.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+			w := httptest.NewRecorder()
+			h.renderSession(w, req, "", tc.segs)
+			Expect(w.Code).To(Equal(http.StatusForbidden), "%s companionVal=%q body=%s", tc.name, companionVal, w.Body.String())
+			code, _ := decodeError(w.Body.Bytes())
+			Expect(code).To(Equal("FORBIDDEN"), tc.name)
+		}
+	}
 })

@@ -9,13 +9,13 @@ The task is in review.
 
 | Field | Value |
 |---|---|
-| Repository artifact | [frontend/consumable/](../../frontend/consumable/) |
+| Repository artifact | `frontend/consumable/` *(retired in TASK-015-03)* |
 | Version | `1.0.0` |
 | `build_sha256` | `sha256:c299906fed2f448ed40a9fbd5bdfc72de2d1f58e35a22b815caf55327fca5a03` |
 | `interface_sha256` | `sha256:3290fd084e869ff19dfd7843b3ddbd830de1a249957c45783c6bab9ad676a736` |
 | `renderer/loader.js` SHA-256, base and candidate | `aae630c9dec2a2a839d6ef9324580c0f53a28276fd4da0c22e59750950eaca0b` |
 
-The [manifest](../../frontend/consumable/manifest.json) records the SHA-256 of
+The `frontend/consumable/manifest.json` manifest records the SHA-256 of
 each file. The build digest applies SHA-256 to the concatenation of
 `<relative POSIX path>\0<lowercase file SHA-256 hex>\n` records in path order,
 excluding `manifest.json`. Encode records as UTF-8 with a NUL separator and
@@ -23,9 +23,9 @@ a final LF per record. The manifest prefixes the result with `sha256:`.
 
 Vite emits a single ESM containing React and ReactDOM with both mount exports.
 Its scoped CSS targets the mount container, including the Notes confirmation
-portal. The [ABI ledger](../../frontend/screens-interface-lock.json) pins the
-exact bytes of [host-contract.d.ts](../../frontend/src/client/host-contract.d.ts)
-and the emitted [index.d.ts](../../frontend/consumable/index.d.ts). Preserve
+portal. The `frontend/screens-interface-lock.json` ABI ledger pins the
+exact bytes of `frontend/src/client/host-contract.d.ts`
+and the emitted `frontend/consumable/index.d.ts` *(all retired in TASK-015-03)*. Preserve
 historical entries on each version bump. Python verification and regeneration
 check the ledger. The Go asset test checks the declaration, lock, complete
 artifact inventory, bundle markers and both manifest digests without Node.

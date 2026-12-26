@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and inventory the matching macOS ARM64 headless and desktop packages."""
+"""Build and inventory the macOS ARM64 headless Haeryong package."""
 import argparse
 import copy
 import gzip
@@ -8,7 +8,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import plistlib
 import re
 import shutil
 import subprocess
@@ -17,7 +16,15 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "darwin-arm64"
-BUILD_PATHS = ("go.mod", "go.sum", "cmd", "internal", "desktop", "frontend", "skills", "packaging")
+BUILD_PATHS = ("go.mod", "go.sum", "cmd", "internal", "frontend", "skills", "packaging")
+LOADER_REL = "renderer/loader.js"
+LOADER_VERSION = "haeryong-loader-v3"
+FRONTEND_FIXED_INPUTS = (
+    "package.json",
+    "package-lock.json",
+    "tsconfig.json",
+    "vite.loader.config.ts",
+)
 COMPANION_SKILLS = (
     {
         "name": "stack-diagram",
@@ -39,22 +46,14 @@ def compatibility_manifest(
     artifact_metadata,
     source_commit,
     source_is_review_candidate,
-    wails_version,
-    node_version,
-    xcode_version,
     headless_sha256,
-    companion_version,
-    companion_sha256,
+    renderer_loader_sha256,
 ):
     return {
         "schema": "haeryong-macos-distribution/v1",
         "artifact_metadata": copy.deepcopy(artifact_metadata),
         "source_commit": source_commit,
         "source_is_review_candidate": bool(source_is_review_candidate),
-        "wails": wails_version,
-        "node": node_version,
-        "xcode": list(xcode_version),
-        "build_tool_observation": "Node and Xcode versions describe this build host",
         "supported_runtime": ["darwin/arm64"],
         "ai_default_enabled": False,
         "bundled_skill": {
@@ -72,10 +71,10 @@ def compatibility_manifest(
         "distribution_signing": "none",
         "notarization": "not_performed",
         "headless_sha256": headless_sha256,
-        "companion": {
-            "version": companion_version,
-            "sha256": companion_sha256,
-            "build_tags": ["production"],
+        "renderer_loader": {
+            "version": LOADER_VERSION,
+            "path": "internal/webassets/dist/" + LOADER_REL,
+            "sha256": renderer_loader_sha256,
         },
     }
 
@@ -87,6 +86,36 @@ def command(args, *, cwd=ROOT, env=None):
 def sha(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def verify_committed_loader():
+    """Verify committed renderer/loader.js matches frontend loader inputs without requiring Node."""
+    frontend = ROOT / "frontend"
+    dist = ROOT / "internal" / "webassets" / "dist"
+    manifest_path = dist / "assets.manifest.json"
+    loader_path = dist / LOADER_REL
+    if not manifest_path.is_file() or not loader_path.is_file():
+        raise ValueError("committed renderer loader or manifest is missing")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("kind") != "haeryong-webassets/v1" or manifest.get("loader_version") != LOADER_VERSION:
+        raise ValueError("committed renderer loader manifest kind/version mismatch")
+    files = [frontend / name for name in FRONTEND_FIXED_INPUTS]
+    for path in sorted((frontend / "src").rglob("*")):
+        if path.is_file() and ".omc" not in path.relative_to(frontend / "src").parts[:-1]:
+            files.append(path)
+    files.sort(key=lambda p: str(p))
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(path.relative_to(frontend).as_posix().encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(path.read_bytes())
+        digest.update(b"\x00")
+    if len(files) != manifest.get("input_files") or digest.hexdigest() != manifest.get("inputs_digest"):
+        raise ValueError("committed renderer loader drifted from frontend loader sources")
+    loader_sha = sha(loader_path)
+    if manifest.get("files") != {LOADER_REL: loader_sha}:
+        raise ValueError("committed renderer loader file inventory or SHA-256 mismatch")
+    return loader_sha
 
 
 def source_identity(candidate):
@@ -204,15 +233,16 @@ def build(args):
     if (platform.system(), platform.machine()) != ("Darwin", "arm64"):
         raise ValueError("release packaging requires macOS ARM64")
     revision, source = source_identity(args.candidate)
+    loader_sha = verify_committed_loader()
     go = str(Path(shutil.which(args.go) or args.go).resolve())
     env = {key: value for key, value in os.environ.items() if not key.startswith("CGO_")} | {
         "GOTOOLCHAIN": "local", "GOWORK": "off", "GOENV": "off", "GOFLAGS": "", "GOEXPERIMENT": "",
         "GOPROXY": "off", "GOSUMDB": "off", "GOOS": "darwin", "GOARCH": "arm64",
     }
     go_root, version = command([go, "env", "GOROOT", "GOVERSION"], env=env).decode().splitlines()
-    pins = [(path / "go.mod").read_text(encoding="utf-8") for path in (ROOT, ROOT / "desktop")]
-    if any(not re.search(rf"^go {re.escape(version.removeprefix('go'))}$", pin, re.MULTILINE) for pin in pins):
-        raise ValueError(f"Go toolchain {version} does not match both module pins")
+    pin = (ROOT / "go.mod").read_text(encoding="utf-8")
+    if not re.search(rf"^go {re.escape(version.removeprefix('go'))}$", pin, re.MULTILINE):
+        raise ValueError(f"Go toolchain {version} does not match root go.mod pin")
 
     output = args.output.resolve()
     if output.is_relative_to(ROOT):
@@ -220,34 +250,12 @@ def build(args):
     output.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(prefix="haeryong-package-", dir=output) as temp:
         work = Path(temp)
-        built = work / "frontend"
-        subprocess.run(["python3", "-B", "frontend/check_build.py", "--prepared-output-dir", str(built)], cwd=ROOT, env=env, check=True)
         headless = work / f"haeryong-{args.version}-{TARGET}"
-        desktop = work / f"haeryong-companion-{args.version}-{TARGET}"
-        app = desktop / "Haeryong Companion.app" / "Contents"
         headless.mkdir()
-        (app / "MacOS").mkdir(parents=True)
-        (app / "Resources").mkdir()
-        shutil.copytree(built / "dist-native", app / "Resources" / "dist-native")
         link = f"-X main.binaryVersion={args.version} -X main.sourceRevision={source}"
         build_flags = ["build", "-mod=readonly", "-trimpath", "-buildvcs=false"]
         head_env = env | {"CGO_ENABLED": "0"}
-        app_env = env | {"CGO_ENABLED": "1", "CC": "/usr/bin/clang"}
-        companion = app / "MacOS" / "haeryong-companion"
         subprocess.run([go, *build_flags, "-tags", "", "-ldflags", link, "-o", str(headless / "haeryong"), "./cmd/haeryong"], cwd=ROOT, env=head_env, check=True)
-        subprocess.run([go, *build_flags, "-tags", "production", "-ldflags", f"-X main.companionVersion={args.version}", "-o", str(companion), "./cmd/companion"], cwd=ROOT / "desktop", env=app_env, check=True)
-        shutil.copy2(headless / "haeryong", app / "MacOS" / "haeryong")
-        (app / "Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleDevelopmentRegion": "en",
-            "CFBundleExecutable": "haeryong-companion",
-            "CFBundleIdentifier": "local.haeryong.companion",
-            "CFBundleName": "Haeryong Companion",
-            "CFBundlePackageType": "APPL",
-            "CFBundleShortVersionString": args.version.split("-", 1)[0],
-            "CFBundleVersion": args.version.split("-", 1)[0],
-            "HaeryongPackageVersion": args.version,
-            "NSHighResolutionCapable": True,
-        }))
         actual = json.loads(command([headless / "haeryong", "version", "--json"]))["data"]
         if actual["binary"] != args.version or actual["source_revision"] != source or actual["target"] != "darwin/arm64":
             raise ValueError("built artifact metadata does not match the requested source")
@@ -256,44 +264,33 @@ def build(args):
             raise ValueError("portable skill source must be a regular file")
         if sha(skill_source) != actual["skill_sha256"]:
             raise ValueError("embedded skill SHA-256 does not match skills/use-haeryong/SKILL.md")
-        if command([companion, "--version"]).decode().strip() != args.version:
-            raise ValueError("companion version does not match the requested package")
-        native_modules = go_inventory(go, ROOT / "desktop", "./cmd/companion", app_env, tags="production")
         head_modules = go_inventory(go, ROOT, "./cmd/haeryong", head_env)
-        # The desktop package also ships the headless executable.
-        if any(name in head_modules and head_modules[name][0] != value[0] for name, value in native_modules.items()):
-            raise ValueError("desktop and headless packages have conflicting module pins")
+        if any("wails" in name.lower() for name in head_modules):
+            raise ValueError("headless binary must have zero Wails dependency")
         compatibility = compatibility_manifest(
             artifact_metadata=actual,
             source_commit=revision,
             source_is_review_candidate=args.candidate,
-            wails_version=native_modules["github.com/wailsapp/wails/v3"][0],
-            node_version=command(["node", "--version"]).decode().strip(),
-            xcode_version=command(["/usr/bin/xcodebuild", "-version"]).decode().splitlines(),
             headless_sha256=sha(headless / "haeryong"),
-            companion_version=args.version,
-            companion_sha256=sha(companion),
+            renderer_loader_sha256=loader_sha,
         )
         if source_identity(args.candidate) != (revision, source):
             raise ValueError("source changed during packaging")
-        artifacts = []
-        for package, modules in ((headless, head_modules), (desktop, head_modules | native_modules)):
-            write_json(package / "compatibility.json", compatibility)
-            inventory(package, modules, Path(go_root), version, ROOT / "frontend" / "package-lock.json")
-            shutil.copyfile(ROOT / "packaging" / "INSTALL.md", package / "INSTALL.md")
-            bundled_skill = package / "skills" / "use-haeryong" / "SKILL.md"
-            bundled_skill.parent.mkdir(parents=True)
-            shutil.copyfile(skill_source, bundled_skill)
-            if sha(bundled_skill) != actual["skill_sha256"]:
-                raise ValueError("bundled skill digest mismatch")
-            checksum_tree(package)
-            artifacts.append(archive_tree(package, work / f"{package.name}.tar.gz"))
+        write_json(headless / "compatibility.json", compatibility)
+        inventory(headless, head_modules, Path(go_root), version, ROOT / "frontend" / "package-lock.json")
+        shutil.copyfile(ROOT / "packaging" / "INSTALL.md", headless / "INSTALL.md")
+        bundled_skill = headless / "skills" / "use-haeryong" / "SKILL.md"
+        bundled_skill.parent.mkdir(parents=True)
+        shutil.copyfile(skill_source, bundled_skill)
+        if sha(bundled_skill) != actual["skill_sha256"]:
+            raise ValueError("bundled skill digest mismatch")
+        checksum_tree(headless)
+        artifact = archive_tree(headless, work / f"{headless.name}.tar.gz")
         if source_identity(args.candidate) != (revision, source):
             raise ValueError("source changed during packaging")
-        for artifact in artifacts:
-            artifact.rename(output / artifact.name)
+        artifact.rename(output / artifact.name)
         (output / "SHA256SUMS").write_text(
-            "".join(f"{sha(output / artifact.name)}  {artifact.name}\n" for artifact in artifacts),
+            f"{sha(output / artifact.name)}  {artifact.name}\n",
             encoding="utf-8",
         )
         print(f"{source}: {output}")

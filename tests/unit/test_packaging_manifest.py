@@ -1,4 +1,4 @@
-"""Unit checks for macOS release compatibility manifest and owned skill metadata."""
+"""Unit checks for headless macOS release compatibility manifest and owned skill metadata."""
 import hashlib
 import importlib.util
 from pathlib import Path
@@ -44,7 +44,7 @@ def synthetic_artifact_metadata(skill_version="1.4.1", skill_sha256=None):
         "local_control_api": "v1",
         "product_api": "v1",
         "package": "1.0",
-        "sqlite_schema_revision": "35",
+        "sqlite_schema_revision": "36",
         "skill": skill_version,
         "skill_sha256": skill_sha256 or ("a" * 64),
         "codex_version": "0.164.0",
@@ -72,17 +72,15 @@ def test_owned_skill_frontmatter_matches_companion_skills_declaration():
         ),
         source_commit="c" * 40,
         source_is_review_candidate=True,
-        wails_version="v3.0.0-alpha.0",
-        node_version="v26.7.0",
-        xcode_version=["Xcode 16.0", "Build version 16A242d"],
         headless_sha256="d" * 64,
-        companion_version="0.1.1-rc.1",
-        companion_sha256="e" * 64,
+        renderer_loader_sha256="e" * 64,
     )
     assert [entry["name"] for entry in manifest["companion_skills"]] == declared_names
+    assert "wails" not in manifest
+    assert "companion" not in manifest
 
 
-def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bundled_skill():
+def test_compatibility_manifest_emits_headless_only_metadata_and_preserves_bundled_skill():
     module = load_build_macos()
     artifact = synthetic_artifact_metadata(
         skill_version="1.4.1",
@@ -92,12 +90,8 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
         artifact_metadata=artifact,
         source_commit="1" * 40,
         source_is_review_candidate=False,
-        wails_version="v3.0.0-alpha.0",
-        node_version="v26.7.0",
-        xcode_version=["Xcode 16.0", "Build version 16A242d"],
         headless_sha256="2" * 64,
-        companion_version="0.1.1",
-        companion_sha256="3" * 64,
+        renderer_loader_sha256="3" * 64,
     )
 
     assert manifest == {
@@ -105,10 +99,6 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
         "artifact_metadata": artifact,
         "source_commit": "1" * 40,
         "source_is_review_candidate": False,
-        "wails": "v3.0.0-alpha.0",
-        "node": "v26.7.0",
-        "xcode": ["Xcode 16.0", "Build version 16A242d"],
-        "build_tool_observation": "Node and Xcode versions describe this build host",
         "supported_runtime": ["darwin/arm64"],
         "ai_default_enabled": False,
         "bundled_skill": {
@@ -139,10 +129,10 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
         "distribution_signing": "none",
         "notarization": "not_performed",
         "headless_sha256": "2" * 64,
-        "companion": {
-            "version": "0.1.1",
+        "renderer_loader": {
+            "version": "haeryong-loader-v3",
+            "path": "internal/webassets/dist/renderer/loader.js",
             "sha256": "3" * 64,
-            "build_tags": ["production"],
         },
     }
 
@@ -154,12 +144,8 @@ def test_compatibility_manifest_emits_additive_companion_skills_and_preserves_bu
         artifact_metadata=artifact,
         source_commit="1" * 40,
         source_is_review_candidate=False,
-        wails_version="v3.0.0-alpha.0",
-        node_version="v26.7.0",
-        xcode_version=["Xcode 16.0", "Build version 16A242d"],
         headless_sha256="2" * 64,
-        companion_version="0.1.1",
-        companion_sha256="3" * 64,
+        renderer_loader_sha256="3" * 64,
     )
     assert second["companion_skills"][0]["purposes"] == ["plan", "result_report"]
 
@@ -180,15 +166,12 @@ def test_owned_skill_frontmatter_metadata_and_bundled_sha256_parity():
         artifact_metadata=artifact,
         source_commit="c" * 40,
         source_is_review_candidate=True,
-        wails_version="v3.0.0-alpha.0",
-        node_version="v26.7.0",
-        xcode_version=["Xcode 16.0", "Build version 16A242d"],
         headless_sha256="d" * 64,
-        companion_version="0.1.1-rc.1",
-        companion_sha256="e" * 64,
+        renderer_loader_sha256="e" * 64,
     )
     assert manifest["bundled_skill"] == {
         "path": "skills/use-haeryong/SKILL.md",
         "version": version,
         "sha256": skill_sha,
     }
+    assert "desktop" not in module.BUILD_PATHS

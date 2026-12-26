@@ -950,7 +950,7 @@ func failure(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.As(err, &renderer) {
 		details["reason"] = renderer.Reason
 		switch renderer.Reason {
-		case render.ReasonShellUnregistered, render.ReasonShellScope, render.ReasonPrincipalEnded:
+		case render.ReasonShellUnregistered, render.ReasonShellScope, render.ReasonPrincipalEnded, render.ReasonHandoffOrigin:
 			status, code = 403, "FORBIDDEN"
 		case render.ReasonUnknownSession:
 			status, code = 404, "NOT_FOUND"

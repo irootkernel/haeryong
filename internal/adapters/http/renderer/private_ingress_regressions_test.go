@@ -94,9 +94,8 @@ var _ = It("stops private byte streaming at the next guarded write after remote_
 	transitioned := make(chan error, 1)
 	var armed atomic.Bool
 	baseHandler := &httprenderer.Handler{
-		Core:             f.core,
-		AllowedHosts:     func() []string { return f.allowedHosts },
-		PublicReaderBase: func() string { return f.redirectBase },
+		Core:         f.core,
+		AllowedHosts: func() []string { return f.allowedHosts },
 	}
 	f.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/large.bin") && armed.Load() {
@@ -146,47 +145,25 @@ var _ = It("stops private byte streaming at the next guarded write after remote_
 	Expect(staleResp.StatusCode).To(Equal(http.StatusForbidden))
 })
 
-var _ = It("F-02 restricts Companion-bound render sessions strictly to local Host and denies external Host with inert 403", Label("integration"), func() {
+var _ = It("T-015-03-01 refuses former Companion render handoffs on both local and external hosts with zero 9271 emission", Label("integration"), func() {
 	f := newFixture()
 	const parent = "https://node.private:9443"
 	f.allowedHosts = []string{"127.0.0.1:9270", "node.private:9443"}
-	f.handler.LocalHosts = func() []string { return []string{"127.0.0.1:9270"} }
-	Expect(privateNetwork(f, func(network map[string]any) {
-		network["remote_enabled"] = true
-		network["external_base_url"] = parent
-		network["allowed_origins"] = []any{"http://127.0.0.1:9270", parent}
-		network["renderer_mappings"] = []any{}
-	})).To(Succeed())
+	lazy := render.NewLazy(func() (*render.Service, error) { return f.core, nil })
+	v1 := httpv1.New(query.New(f.store, f.auth, f.store), lazy, func() (string, string) { return f.redirectBase, parent })
 
-	opened, err := f.core.OpenWithIngress(ctx, f.token, key(), f.version, render.Ingress{
-		ParentOrigin:   f.redirectBase,
-		CompanionLocal: true,
-	})
-	Expect(err).NotTo(HaveOccurred())
-	var d delivery
-	Expect(json.Unmarshal(opened.Body, &d)).To(Succeed())
+	for _, host := range []string{"127.0.0.1:9270", "node.private:9443"} {
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/api/v1/versions/"+f.version+"/render-sessions", strings.NewReader("{}"))
+		req.Host = host
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("Idempotency-Key", key())
+		req.Header.Set("Haeryong-Companion-Origin", render.CompanionUIOrigin)
+		rec := httptest.NewRecorder()
+		v1.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), host)
+		Expect(rec.Body.String()).NotTo(ContainSubstring("9271"))
+	}
 
-	// Local loopback Host succeeds and emits frame-ancestors 'self' http://127.0.0.1:9271.
-	localReq, err := http.NewRequest(http.MethodGet, f.redirectBase+d.ContentBaseURL+"hello.html", nil)
-	Expect(err).NotTo(HaveOccurred())
-	localReq.Host = "127.0.0.1:9270"
-	localReq.Header.Set("Sec-Fetch-Dest", "iframe")
-	localResp, err := f.client.Do(localReq)
-	Expect(err).NotTo(HaveOccurred())
-	localResp.Body.Close()
-	Expect(localResp.StatusCode).To(Equal(http.StatusOK))
-	Expect(localResp.Header.Get("Content-Security-Policy")).To(ContainSubstring("frame-ancestors 'self' http://127.0.0.1:9271"))
-
-	// External Host with the exact same Companion capability token is rejected with inert 403 and zero 9271 emission.
-	extReq, err := http.NewRequest(http.MethodGet, f.redirectBase+d.ContentBaseURL+"hello.html", nil)
-	Expect(err).NotTo(HaveOccurred())
-	extReq.Host = "node.private:9443"
-	extReq.Header.Set("Sec-Fetch-Dest", "iframe")
-	extResp, err := f.client.Do(extReq)
-	Expect(err).NotTo(HaveOccurred())
-	extResp.Body.Close()
-	Expect(extResp.StatusCode).To(Equal(http.StatusForbidden))
-	extCSP := extResp.Header.Get("Content-Security-Policy")
-	Expect(extCSP).To(Equal("sandbox; default-src 'none'; frame-ancestors 'none'"))
-	Expect(extCSP).NotTo(ContainSubstring("9271"))
+	_, err := f.core.OpenWithIngress(ctx, f.token, key(), f.version, render.Ingress{ParentOrigin: render.CompanionUIOrigin})
+	Expect(err).To(MatchError(&render.Error{Reason: render.ReasonHandoffOrigin}))
 })

@@ -822,6 +822,36 @@ def test_moved_single_port_renderer_delivery_protocol_without_trusted_ui(rendere
     assert pub_st == 200 and pub_body["data"]["state"] == "published"
     assert _http_raw(product, "GET", rd_base + "index.html")[0] == 403
 
-    # 5. Opaque Origin: null on /api/v1/* is unconditionally rejected 403 ORIGIN_REJECTED.
+    # 5. Opaque Origin: null and retired Companion origins on /api/v1/* are unconditionally rejected.
     null_st, null_body, _ = product.request("GET", "/api/v1/projects", client=owner, headers={"Origin": "null"})
     assert null_st == 403 and null_body["error"]["code"] == "ORIGIN_REJECTED"
+
+    # T-015-03-01 / T-015-03-04: Retired Companion cannot attach via pairing, cannot pass Companion origin, and cannot open a Companion render handoff.
+    for retired_origin in ("http://127.0.0.1:9271", "wails://wails.localhost", "http://wails.localhost"):
+        orig_st, orig_body, _ = product.request("GET", "/api/v1/capabilities", client=owner, headers={"Origin": retired_origin})
+        assert orig_st == 403 and orig_body["error"]["code"] == "ORIGIN_REJECTED", retired_origin
+    comp_st, comp_body, _ = product.request(
+        "POST", render_route, client=owner, body={},
+        headers={"Idempotency-Key": operation(), "Haeryong-Companion-Origin": "http://127.0.0.1:9271"},
+    )
+    assert comp_st == 403 and comp_body["error"]["code"] == "FORBIDDEN"
+    pair_st, pair_body, _ = product.request(
+        "POST", "/api/v1/auth/pairings", body={"device_label": "Old Companion", "origin": "http://127.0.0.1:9271"},
+        headers={"Idempotency-Key": operation()},
+    )
+    assert pair_st == 404 and pair_body["error"]["details"]["reason"] == "browser_pairing_retired"
+
+    # Unconfigured-shell top-level navigation to /r/{token}/first.html returns inert 403 (never redirecting to deleted /documents/... routes).
+    ns_st, ns_body, _ = product.request(
+        "POST", render_route, client=owner, body={}, headers={"Idempotency-Key": operation()},
+    )
+    assert ns_st == 201
+    ns_base = ns_body["data"]["content_base_url"]
+    ns_nav_st, ns_nav_hdrs, ns_nav_body = _http_raw(
+        product, "GET", ns_base + "first.html",
+        headers={"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"},
+    )
+    assert ns_nav_st == 403
+    assert ns_nav_hdrs["content-type"].startswith("text/plain")
+    assert ns_nav_hdrs["content-security-policy"] == "sandbox; default-src 'none'; frame-ancestors 'none'"
+    assert b"/documents/" not in ns_nav_body and b"First page" not in ns_nav_body

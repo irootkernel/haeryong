@@ -1295,7 +1295,9 @@ guard; a completed receipt cannot be replayed into a newly unsupported route.
 
 The handoff checks the exact canonical renderer Host and external parent Origin.
 A duplicate or foreign Origin cannot consume its secret. Headerless native and
-the fixed local companion `http://127.0.0.1:9271` handoff remain local-only; remote
+the fixed local companion `http://127.0.0.1:9271` handoff remain local-only
+*(amended `TASK-015-03`: Companion framing/handoff and `Haeryong-Companion-Origin`
+now unconditionally return `403`, while port `9271` remains permanently reserved)*; remote
 handoffs accept the selected external parent or the existing literal `null`
 Origin from the sandboxed form; neither is itself authentication without the
 one-use handoff secret. Remote delivery keeps the existing
@@ -1681,7 +1683,10 @@ actionable diagnostics:
   response (HTML, SVG, XHTML, XML, and all executable formats) sends
   `Content-Security-Policy: sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' <registered-gul-origins>`
   (adding frozen local Companion `http://127.0.0.1:9271` **exclusively** for local
-  Companion-bound render sessions, never remote or non-Companion sessions),
+  Companion-bound render sessions, never remote or non-Companion sessions —
+  **amended `TASK-015-03`:** Companion framing/handoff is retired and returns `403`,
+  `http://127.0.0.1:9271` is never emitted in `frame-ancestors`, and port `9271`
+  remains permanently reserved),
   `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`,
   `Referrer-Policy: no-referrer`, and scoped read-only
   `Access-Control-Allow-Origin: *`. Direct top-level browser navigations to `/r/`
@@ -1692,7 +1697,8 @@ actionable diagnostics:
 - **Four-environment policy boundary:** The
   [four-environment policy matrix](authentication.md#four-environment-policy-matrix-haeryong-gul-and-frozen-companion)
   governs `Haeryong local`, `Haeryong Tailscale`, `Gul local`, `Gul remote`, and
-  frozen local-only `Companion`. `tests/contracts/operation-manifest.json` and
+  frozen local-only `Companion` *(amended `TASK-015-03`: Companion framing/handoff
+  is retired and returns `403`, while port `9271` remains permanently reserved)*. `tests/contracts/operation-manifest.json` and
   `tests/contracts/response-sensitivity.json` enforce Gul's single-gateway remote
   permission ceiling (published and draft render sessions, `POST /api/v1/drafts/{id}/publish`,
   and `POST /api/v1/drafts/{id}/reject` `remote: true`; `PATCH /api/v1/drafts/{id}`,

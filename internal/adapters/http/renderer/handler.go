@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"mime"
-	"net"
 	"net/http"
 	"net/url"
 	"path"
@@ -104,13 +103,6 @@ type Handler struct {
 	// management Host values accepted on this listener. When nil, host
 	// filtering is omitted (in-memory test convenience).
 	AllowedHosts func() []string
-	// LocalHosts returns only the local loopback Host values accepted on this
-	// listener. Companion-bound render sessions are restricted strictly to
-	// loopback local hosts and rejected on external hosts.
-	LocalHosts func() []string
-	// PublicReaderBase returns the local management origin used to construct
-	// credential-free logical Reader deflection URLs for top-level navigation.
-	PublicReaderBase func() string
 }
 
 // Handles reports whether r targets a single-port renderer infrastructure path.
@@ -181,12 +173,6 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		requestmeta.SetReason(r, "capability_denied")
-		h.denyCapability(w, r, isTopLevelNavigation(r))
-		return
-	}
-
-	if delivery.CompanionLocal && !h.companionHostAllowed(r.Host) {
-		requestmeta.SetReason(r, "companion_host_denied")
 		h.denyCapability(w, r, isTopLevelNavigation(r))
 		return
 	}
@@ -274,43 +260,6 @@ func (h *Handler) loaderHostAllowed(r *http.Request) bool {
 	return false
 }
 
-func (h *Handler) companionHostAllowed(host string) bool {
-	if host == "" || !isLoopbackHost(host) {
-		return false
-	}
-	if h.LocalHosts != nil {
-		for _, allowed := range h.LocalHosts() {
-			if host == allowed {
-				return true
-			}
-		}
-		return false
-	}
-	if h.AllowedHosts != nil {
-		for _, allowed := range h.AllowedHosts() {
-			if host == allowed {
-				return true
-			}
-		}
-		return false
-	}
-	return true
-}
-
-func isLoopbackHost(host string) bool {
-	h := host
-	if split, _, err := net.SplitHostPort(host); err == nil {
-		h = split
-	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
-		h = host[1 : len(host)-1]
-	}
-	if strings.EqualFold(h, "localhost") {
-		return true
-	}
-	ip := net.ParseIP(h)
-	return ip != nil && ip.IsLoopback()
-}
-
 func (h *Handler) contentHostAllowed(host string, delivery *render.DeliveryView) bool {
 	if h.AllowedHosts == nil {
 		return true
@@ -349,16 +298,13 @@ func isTopLevelNavigation(r *http.Request) bool {
 }
 
 // contentCSP emits HTTP response-level opaque-sandbox CSP with exact
-// frame-ancestors enforcement. Frozen local Companion (http://127.0.0.1:9271)
-// is permitted EXCLUSIVELY for local Companion-bound render sessions.
+// frame-ancestors enforcement. The retired Companion origin
+// (http://127.0.0.1:9271) is never permitted in frame-ancestors.
 func contentCSP(delivery *render.DeliveryView) string {
 	ancestors := "'self'"
-	switch {
-	case delivery.Shell.Origin != "":
+	if delivery.Shell.Origin != "" {
 		ancestors += " " + delivery.Shell.Origin
-	case delivery.CompanionLocal && !delivery.Remote:
-		ancestors += " " + render.CompanionUIOrigin
-	default:
+	} else {
 		for _, origin := range delivery.RegisteredShells {
 			if origin != "" && origin != render.CompanionUIOrigin {
 				ancestors += " " + origin
@@ -400,20 +346,9 @@ func (h *Handler) deflectTopLevel(w http.ResponseWriter, r *http.Request, core *
 	target := ""
 	if delivery.Shell.Origin != "" {
 		target = delivery.Shell.ReaderURL(content.DocumentID, delivery.VersionID)
-	} else {
-		base := ""
-		if delivery.Remote && delivery.ParentOrigin != "" {
-			base = delivery.ParentOrigin
-		} else if h.PublicReaderBase != nil {
-			base = h.PublicReaderBase()
-		} else if delivery.ParentOrigin != "" {
-			base = delivery.ParentOrigin
-		}
-		if base != "" {
-			target = base + "/documents/" + content.DocumentID + "/versions/" + delivery.VersionID
-		}
 	}
 	if target == "" {
+		requestmeta.SetReason(r, "top_level_deflected")
 		w.Header().Set("Content-Security-Policy", inertCSP)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)

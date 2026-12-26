@@ -191,7 +191,7 @@ func cockpitUnitOpen(service *Service, ctx context.Context, ingress Ingress) (op
 	writer, err := service.auth.Authenticate(ctx, "")
 	Expect(err).NotTo(HaveOccurred())
 	view, rawToken, err := service.newDelivery(writer, Binding{LibraryID: testLibrary, VersionID: testVersion, DocumentID: "doc"},
-		ingress.ParentOrigin, ingress.Remote, ingress.CompanionLocal, "", 0, nil, appauth.CockpitPrincipalRef(ctx), registration)
+		ingress.ParentOrigin, ingress.Remote, "", 0, nil, appauth.CockpitPrincipalRef(ctx), registration)
 	Expect(err).NotTo(HaveOccurred())
 	return view, rawToken
 }
@@ -213,7 +213,14 @@ var _ = It("mints hash-indexed 256-bit capability tokens and never stores raw to
 	Expect(err).NotTo(HaveOccurred())
 	Expect(authorized.ID).To(Equal(opened.ID))
 	Expect(authorized.Shell.Origin).To(Equal(shell.Origin))
-	Expect(authorized.CompanionLocal).To(BeFalse())
+
+	// Retired Companion origins are refused at Open and Renew.
+	for _, retired := range []string{CompanionUIOrigin, "http://localhost:9271", "wails://wails.localhost", "http://wails.localhost"} {
+		_, err = service.OpenWithIngress(ctx, "", "00000000-0000-4000-8000-000000000091", testVersion, Ingress{ParentOrigin: retired, ShellScope: "local"})
+		Expect(err).To(MatchError(&Error{Reason: ReasonHandoffOrigin}), retired)
+		_, err = service.RenewWithIngress(ctx, "", testVersion, opened.ID, Ingress{ParentOrigin: retired, ShellScope: "local"})
+		Expect(err).To(MatchError(&Error{Reason: ReasonHandoffOrigin}), retired)
+	}
 
 	_, err = service.AuthorizeCapability(ctx, false, strings.Repeat("0", 64))
 	Expect(err).To(MatchError(&Error{Reason: ReasonDeniedDelivery}))

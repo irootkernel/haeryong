@@ -198,9 +198,8 @@ func (f *fixture) start() {
 	Expect(err).NotTo(HaveOccurred())
 	f.core = core
 	f.handler = &httprenderer.Handler{
-		Core:             core,
-		AllowedHosts:     func() []string { return f.allowedHosts },
-		PublicReaderBase: func() string { return f.redirectBase },
+		Core:         core,
+		AllowedHosts: func() []string { return f.allowedHosts },
 	}
 	ln := memnet.NewPipeListenerWithAddr("tcp", "127.0.0.1:9270")
 	srv := &http.Server{Handler: f.handler}
@@ -366,35 +365,41 @@ var _ = It("delivers verified pages, executable formats with response CSP, range
 	Expect(part).To(Equal(whole), "suffix-less navigation keeps the canonical HTML derivative byte-identical")
 })
 
-var _ = It("emits Companion 127.0.0.1:9271 in frame-ancestors exclusively for local Companion-bound render sessions", Label("integration"), func() {
+var _ = It("T-015-03-01 refuses former Companion origins on renderer handoff and never emits 9271 in frame-ancestors", Label("integration"), func() {
 	f := newFixture()
-	// Local Companion-bound session includes http://127.0.0.1:9271.
-	compResp, err := f.core.OpenWithIngress(ctx, f.token, key(), f.version, render.Ingress{ParentOrigin: f.redirectBase, CompanionLocal: true})
-	Expect(err).NotTo(HaveOccurred())
-	var comp delivery
-	Expect(json.Unmarshal(compResp.Body, &comp)).To(Succeed())
-	resp, _ := f.get(comp, "hello.html", nil)
-	Expect(resp.StatusCode).To(Equal(200))
-	Expect(resp.Header.Get("Content-Security-Policy")).To(Equal("sandbox allow-scripts allow-forms allow-popups; frame-ancestors 'self' " + render.CompanionUIOrigin))
+	// Retired Companion origins are refused directly at render.Service open/renew.
+	for _, retired := range []string{
+		render.CompanionUIOrigin,
+		"http://localhost:9271",
+		"wails://wails.localhost",
+		"http://wails.localhost",
+	} {
+		_, err := f.core.OpenWithIngress(ctx, f.token, key(), f.version, render.Ingress{ParentOrigin: retired})
+		Expect(err).To(MatchError(&render.Error{Reason: render.ReasonHandoffOrigin}), retired)
+	}
 
-	// Ordinary local browser session omits 9271.
+	// Ordinary local session omits 9271 in CSP.
 	ordinary := f.open()
-	resp, _ = f.get(ordinary, "hello.html", nil)
+	resp, _ := f.get(ordinary, "hello.html", nil)
 	Expect(resp.StatusCode).To(Equal(200))
 	Expect(resp.Header.Get("Content-Security-Policy")).NotTo(ContainSubstring(render.CompanionUIOrigin))
 
-	// Browser Spoofing Haeryong-Companion-Origin via HTTP v1 is rejected with 403.
+	// Installed old Companion presenting Haeryong-Companion-Origin (both headerless local and browser-origin spoof) is rejected 403.
 	lazy := render.NewLazy(func() (*render.Service, error) { return f.core, nil })
-	v1 := httpv1.New(query.New(f.store, f.auth, f.store), lazy, func() (string, string) { return f.redirectBase, "https://node.tailnet.ts.net" })
-	spoof := httptest.NewRequest(http.MethodPost, f.redirectBase+"/api/v1/versions/"+f.version+"/render-sessions", strings.NewReader("{}"))
-	spoof.Host = "127.0.0.1:9270"
-	spoof.Header.Set("Authorization", "Bearer "+f.token)
-	spoof.Header.Set("Idempotency-Key", key())
-	spoof.Header.Set("Origin", f.redirectBase)
-	spoof.Header.Set("Haeryong-Companion-Origin", render.CompanionUIOrigin)
-	w := httptest.NewRecorder()
-	v1.ServeHTTP(w, spoof)
-	Expect(w.Code).To(Equal(http.StatusForbidden))
+	v1 := httpv1.New(query.New(f.store, f.auth, f.store), lazy, func() (string, string) { return f.redirectBase, "" })
+	for _, originHeader := range []string{"", f.redirectBase, render.CompanionUIOrigin, "wails://wails.localhost"} {
+		req := httptest.NewRequest(http.MethodPost, f.redirectBase+"/api/v1/versions/"+f.version+"/render-sessions", strings.NewReader("{}"))
+		req.Host = "127.0.0.1:9270"
+		req.Header.Set("Authorization", "Bearer "+f.token)
+		req.Header.Set("Idempotency-Key", key())
+		if originHeader != "" {
+			req.Header.Set("Origin", originHeader)
+		}
+		req.Header.Set("Haeryong-Companion-Origin", render.CompanionUIOrigin)
+		w := httptest.NewRecorder()
+		v1.ServeHTTP(w, req)
+		Expect(w.Code).To(Equal(http.StatusForbidden), "origin="+originHeader)
+	}
 })
 
 var _ = It("preserves active progress across transient store errors and permanently retires expired tokens", Label("integration"), func() {
@@ -680,7 +685,7 @@ var _ = It("keeps authored CSS/classic script encoding rules and original bytes 
 	}
 })
 
-var _ = It("deflects top-level navigations to credential-free logical Reader route and refuses non-HTML/invalid tokens", Label("integration"), func() {
+var _ = It("deflects top-level navigations for registered shell sessions and returns inert 403 without a shell, non-HTML, or invalid tokens", Label("integration"), func() {
 	f := newFixture()
 	d := f.open()
 	top := func(fullPath string, headers map[string]string) (*http.Response, []byte) {
@@ -696,18 +701,65 @@ var _ = It("deflects top-level navigations to credential-free logical Reader rou
 		Expect(err).NotTo(HaveOccurred())
 		return response, body
 	}
-	// Sec-Fetch-Dest: document + Sec-Fetch-Mode: navigate deflects via opaque-sandboxed redirect.
+	// Without a registered shell origin, direct top-level navigation to /r/{token}/ returns inert 403 (never redirecting to deleted /documents/... shell routes).
 	response, body := top(d.ContentBaseURL+"hello.html?q=authored", map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"})
+	Expect(response.StatusCode).To(Equal(http.StatusForbidden))
+	Expect(response.Header.Get("Content-Type")).To(ContainSubstring("text/plain"))
+	Expect(response.Header.Get("Haeryong-Derivative")).To(BeEmpty())
+	Expect(response.Header.Get("Content-Security-Policy")).To(Equal("sandbox; default-src 'none'; frame-ancestors 'none'"))
+	Expect(string(body)).NotTo(ContainSubstring("/documents/"))
+	Expect(string(body)).NotTo(ContainSubstring("window.useful"))
+
+	// Headerless Accept: text/html top-level navigation without a registered shell also returns inert 403.
+	response, _ = top(d.ContentBaseURL+"hello.html", map[string]string{"Accept": "text/html,application/xhtml+xml"})
+	Expect(response.StatusCode).To(Equal(http.StatusForbidden))
+	Expect(response.Header.Get("Haeryong-Derivative")).To(BeEmpty())
+
+	// With a registered Gul shell origin, top-level navigation deflects via opaque-sandboxed redirect to the shell's Reader route and scrubs tokens.
+	const shellOrigin = "http://127.0.0.1:17425"
+	Expect(f.store.Write(ctx, func(tx app.WriteTx) error {
+		cfg, err := tx.Configuration()
+		if err != nil {
+			return err
+		}
+		var value map[string]any
+		if err = json.Unmarshal(cfg.Value, &value); err != nil {
+			return err
+		}
+		value["shell_origins"] = []any{
+			map[string]any{
+				"origin":                shellOrigin,
+				"scope":                 "local",
+				"reader_route_template": "/cockpit/library/route/{document_id}/{version_id}",
+			},
+		}
+		cfg.Value, err = json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		return tx.SetConfiguration(cfg, cfg.Revision)
+	})).To(Succeed())
+	f.coreAuth.CockpitInstance = "fixture"
+	f.coreAuth.CockpitAllows = func(string, string) bool { return true }
+	ref := "gul:topLevelDeflectRef01"
+	shellCtx, err := f.coreAuth.AdmitCockpit(ctx, domain.CockpitRequestAudit{PrincipalRef: &ref})
+	Expect(err).NotTo(HaveOccurred())
+	shellResp, err := f.core.OpenWithIngress(shellCtx, "", key(), f.version, render.Ingress{ParentOrigin: shellOrigin, ShellScope: "local"})
+	Expect(err).NotTo(HaveOccurred())
+	var sd delivery
+	Expect(json.Unmarshal(shellResp.Body, &sd)).To(Succeed())
+
+	response, body = top(sd.ContentBaseURL+"hello.html?q=authored", map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"})
 	Expect(response.StatusCode).To(Equal(200))
 	Expect(response.Header.Get("Content-Type")).To(ContainSubstring("text/html"))
 	Expect(response.Header.Get("Haeryong-Derivative")).To(BeEmpty())
 	Expect(response.Header.Get("Content-Security-Policy")).To(ContainSubstring("sandbox allow-scripts allow-top-navigation"))
-	Expect(string(body)).To(ContainSubstring(f.redirectBase + "/documents/" + f.document + "/versions/" + f.version))
+	Expect(string(body)).To(ContainSubstring(shellOrigin + "/cockpit/library/route/" + f.document + "/" + f.version))
 	Expect(string(body)).To(ContainSubstring(`"q=authored"`))
-	Expect(string(body)).NotTo(ContainSubstring(d.ContentBaseURL))
+	Expect(string(body)).NotTo(ContainSubstring(sd.ContentBaseURL))
 
 	// F-03: Top-level deflection scrubs raw, /r/<token>, genuine 8x nested percent-encoded, and 70x non-convergent queries without echoing tokens.
-	activeToken := strings.TrimSuffix(strings.TrimPrefix(d.ContentBaseURL, "/r/"), "/")
+	activeToken := strings.TrimSuffix(strings.TrimPrefix(sd.ContentBaseURL, "/r/"), "/")
 	percentEncodeAll := func(s string) string {
 		var b strings.Builder
 		for i := 0; i < len(s); i++ {
@@ -732,15 +784,15 @@ var _ = It("deflects top-level navigations to credential-free logical Reader rou
 		"ret=" + multiEncoded,
 		"ret=" + nonConvergent,
 	} {
-		taintedResp, taintedBody := top(d.ContentBaseURL+"hello.html?"+taintedQuery, map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"})
+		taintedResp, taintedBody := top(sd.ContentBaseURL+"hello.html?"+taintedQuery, map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"})
 		Expect(taintedResp.StatusCode).To(Equal(200))
 		Expect(string(taintedBody)).NotTo(ContainSubstring(activeToken))
 		Expect(string(taintedBody)).NotTo(ContainSubstring("ret="))
 		Expect(string(taintedBody)).To(ContainSubstring(`,"")` + `</script>`))
 	}
 
-	// Headerless Accept: text/html top-level navigation also deflects.
-	response, _ = top(d.ContentBaseURL+"hello.html", map[string]string{"Accept": "text/html,application/xhtml+xml"})
+	// Headerless Accept: text/html top-level navigation with a registered shell also deflects.
+	response, _ = top(sd.ContentBaseURL+"hello.html", map[string]string{"Accept": "text/html,application/xhtml+xml"})
 	Expect(response.StatusCode).To(Equal(200))
 	Expect(response.Header.Get("Haeryong-Derivative")).To(BeEmpty())
 
@@ -886,11 +938,12 @@ var _ = It("supports single-port remote HTTPS renderer lifecycle without rendere
 	Expect(loaderResp.StatusCode).To(Equal(http.StatusOK))
 	Expect(string(loaderBody)).To(ContainSubstring("context.transfer.begin"))
 
-	// Top-level navigation deflects to canonical remote parentOrigin.
+	// Top-level navigation without a registered shell returns inert 403 instead of redirecting to retired /documents/... routes.
 	navResp, navBody := getRemote(dRemote.ContentBaseURL+"hello.html", map[string]string{"Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate"})
-	Expect(navResp.StatusCode).To(Equal(http.StatusOK))
+	Expect(navResp.StatusCode).To(Equal(http.StatusForbidden))
 	Expect(navResp.Header.Get("Haeryong-Derivative")).To(BeEmpty())
-	Expect(string(navBody)).To(ContainSubstring("https://node.tailnet.ts.net/documents/" + f.document + "/versions/" + f.version))
+	Expect(navResp.Header.Get("Content-Security-Policy")).To(Equal("sandbox; default-src 'none'; frame-ancestors 'none'"))
+	Expect(string(navBody)).NotTo(ContainSubstring("/documents/"))
 
 	// Cross-endpoint renewal is denied; RenewWithIngress succeeds and extends expires_at.
 	_, err = f.core.Renew(ctx, f.token, f.version, dRemote.ID)

@@ -219,7 +219,6 @@ func (d snapshot) view(registeredShells []string) *DeliveryView {
 		IsDraft:          d.binding.IsDraft,
 		ParentOrigin:     d.parentOrigin,
 		Remote:           d.remote,
-		CompanionLocal:   d.companionLocal,
 		OwnerSession:     d.ownerSession,
 		PrincipalID:      d.principalID,
 		Shell:            d.shell.ShellOrigin,

@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 
+	"haeryong.local/haeryong/internal/adapters/http/requestmeta"
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	appconfig "haeryong.local/haeryong/internal/application/configuration"
 	"haeryong.local/haeryong/internal/application/render"
@@ -12,6 +13,10 @@ import (
 )
 
 func (h *Handler) renderIngress(r *http.Request) (render.Ingress, error) {
+	if len(r.Header.Values("Haeryong-Companion-Origin")) != 0 {
+		requestmeta.SetReason(r, "companion_origin_rejected")
+		return render.Ingress{}, domain.ErrDenied
+	}
 	if appauth.IsCockpit(r.Context()) {
 		scopes := r.Header.Values("Aquarium-Origin")
 		origins := r.Header.Values("Aquarium-Shell-Origin")
@@ -39,21 +44,7 @@ func (h *Handler) renderIngress(r *http.Request) (render.Ingress, error) {
 	}
 	local, external := h.endpoints()
 	if h.ingressRemote(r) {
-		if len(r.Header.Values("Haeryong-Companion-Origin")) != 0 {
-			return render.Ingress{}, domain.ErrDenied
-		}
 		return render.Ingress{Remote: true, ParentOrigin: external}, nil
-	}
-	companion := r.Header.Values("Haeryong-Companion-Origin")
-	if len(companion) != 0 {
-		if len(companion) != 1 || companion[0] != render.CompanionUIOrigin ||
-			r.Header.Get("Origin") != "" ||
-			r.Header.Get("Sec-Fetch-Site") != "" ||
-			r.Header.Get("Sec-Fetch-Mode") != "" ||
-			r.Header.Get("Sec-Fetch-Dest") != "" {
-			return render.Ingress{}, domain.ErrDenied
-		}
-		return render.Ingress{ParentOrigin: local, CompanionLocal: true}, nil
 	}
 	return render.Ingress{ParentOrigin: local}, nil
 }

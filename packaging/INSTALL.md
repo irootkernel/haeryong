@@ -1,28 +1,37 @@
 # Haeryong for macOS ARM64
 
-From the download directory, verify the archives against the outer checksum
+From the download directory, verify the archive against the outer checksum
 sheet with `shasum -a 256 -c SHA256SUMS` before extracting. After extraction,
-run the same command inside the selected package directory to verify its
-contents. The compatibility manifest identifies the tested Go, Wails, package,
-provider, SQLite and API versions. These archives have no Developer ID signing
-or notarization. Gatekeeper behavior on other machines is unverified.
+run the same command inside the extracted package directory to verify its
+contents. The compatibility manifest (`compatibility.json`) identifies the
+tested Go, package, embedded `haeryong-loader-v3` renderer loader, provider,
+SQLite and API versions. This archive has no Developer ID signing or
+notarization. Gatekeeper behavior on other machines is unverified.
 
-The primary release path is the headless `haeryong` binary managed by a per-user
-LaunchAgent and accessed from your local browser at `http://127.0.0.1:9270`.
-Keep the headless executable at a stable path owned by your user. Initialize a
-new library explicitly before installing its service. Use the same profile and
-any explicit data directory on every command.
+This release ships only the headless `haeryong` binary, managed by a per-user
+LaunchAgent on loopback (`127.0.0.1`). Interactive reading, search, review,
+notes, drafts, retention settings, wiki-manager views, and external Tailscale
+access are owned by **Gul** (which connects to Haeryong locally over the
+owner-only Cockpit Unix-domain socket and renders result directories through
+Haeryong's single-port opaque-sandbox renderer `/r/`, `/rd/`, and
+`/__haeryong/loader.js`). `Haeryong Companion.app`, Haeryong's trusted web UI
+shell, Browser Connect pairing, and Haeryong-hosted Tailscale Serve have been
+retired; there is no Companion archive. Keep the headless executable at a
+stable path owned by your user. Initialize a new library explicitly before
+installing its service. Use the same profile and any explicit data directory on
+every command.
 
 ```sh
-# Primary path: from the extracted headless archive.
+# From the extracted headless archive.
 HAERYONG_BIN=./haeryong
-# In the companion archive, use this path instead.
-# HAERYONG_BIN='./Haeryong Companion.app/Contents/MacOS/haeryong'
 "$HAERYONG_BIN" version --json
 "$HAERYONG_BIN" init --profile default
 "$HAERYONG_BIN" service install --profile default
 "$HAERYONG_BIN" service start --profile default
 "$HAERYONG_BIN" service status --profile default
+# Authenticate the local CLI and owned skill against the running daemon.
+"$HAERYONG_BIN" auth connect --profile default
+"$HAERYONG_BIN" status --profile default
 ```
 
 An installation stores the selected profile ID in a per-user LaunchAgent.
@@ -37,61 +46,53 @@ bounded interval. They did not exercise a separate no-GUI user session or
 another login. If a required external volume was unavailable, make it
 available and explicitly retry `service start` in the owning login session.
 
-Open `http://127.0.0.1:9270` in your local browser (or the configured listener
-port) and complete first-device pairing on the browser's Connect screen against
-the verified daemon, confirming the library identity before remembering the
-device. A configured Tailscale connection uses single-port HTTPS on the same
-configured port (`https://<host>.ts.net:<port>`) enabled through
-`network.remote_enabled: true` and `network.external_base_url` (which
-auto-reconciles `network.allowed_origins` before impact preview and commit),
-paired with persistent `tailscale serve --bg --https=<port> http://127.0.0.1:<port>`
-(unlike foreground `tailscale serve`, `--bg` survives terminal exit; never
-enable Funnel and preserve unrelated Serve routes). Changing the listening port
-or Tailscale origin requires explicit browser and CLI re-authentication on the
-new origin. AI features (`ai.enabled: false`), automatic purge, and private
-exposure are off by default, and maintenance starts in manual mode. No Codex
-executable is required for Plan/Report viewing, local drafting, review, notes,
-search, or backup.
+For CLI and owned-skill access on the daemon host, run `haeryong auth connect`
+(or `haeryong auth connect new`) to mint a revocable owner bearer session
+through the HMAC-signed loopback local-control endpoint
+(`POST /local/v1/owner-sessions`) and verify the remembered binding with
+`haeryong status`. Browser Connect pairing (`/api/v1/auth/pairings*`,
+`haeryong auth pairings|approve|reject`) and Haeryong's trusted web UI shell
+on `http://127.0.0.1:9270` are retired.
 
-`Haeryong Companion.app` is bundled alongside the headless executable in the
-companion archive and connects from its fixed app origin,
-`http://127.0.0.1:9271`. Initial first-device pairing through the Companion UI
-is unverified; pair first through Browser Connect at `http://127.0.0.1:9270`
-and protected local approval (the typed native approval flow and remembered
-Companion attach were exercised). Quitting the companion leaves the service
-running.
+For interactive UI and remote Tailscale access, connect **Gul** to this
+profile's Cockpit Unix-domain socket (`cockpit.sock`) and register Gul's exact
+shell origin(s) locally in Haeryong (`shell_origins`). Haeryong binds
+loopback-only and does not host Tailscale Serve on its own port; Gul is the
+sole external Tailscale gateway. Changing Haeryong's listening port requires
+re-authenticating the CLI with `haeryong auth connect` on the new origin and
+updating Gul's configured Haeryong endpoint if needed. AI features
+(`ai.enabled: false`) and automatic purge are off by default, and maintenance
+starts in manual mode. No Codex executable is required for Plan/Report viewing,
+local drafting, review, notes, search, or backup.
 
-The companion's explicit Start action runs its detached sibling `haeryong`
-with `daemon run` outside launchd management. It uses the companion's selected
-options and does not read the LaunchAgent's port or provider override. To
-switch that profile to installed management, verify the current instance,
-stop it with `service stop`, then use `service start` with the same selection.
-
-The companion's `Contents/MacOS/haeryong-companion --version` and the
-compatibility manifest report the full package identifier, including
-prereleases. macOS bundle version fields use the numeric part.
+If an older `Haeryong Companion.app` was previously installed on this Mac, it
+cannot attach to a migrated Haeryong service (prior paired sessions were
+revoked on migration, pairing routes return `404`, Companion origins return
+`403`, and port `9271` remains permanently reserved). Haeryong deletes nothing
+outside its own profile; see `docs/user/operator-guide.md` for manual removal
+of the old app bundle and `~/Library/Application Support/Haeryong/desktop/`.
 
 ## Portable agent skill (`skills/use-haeryong/SKILL.md`)
 
-Both the headless and companion archives include byte-identical
-`skills/use-haeryong/SKILL.md` (version `1.4.1`), covered by `SHA256SUMS` and
-matching `haeryong version --json` (`skill` and `skill_sha256`) and
-`compatibility.json` (`bundled_skill`). `compatibility.json` also declares the
-optional authoring-host companion skill `stack-diagram`
-(`https://github.com/caru-ini/stack-diagram`, `skills/stack-diagram`) in its
-additive `companion_skills` array (`bundled: false`, `installed_by_haeryong:
-false`). Aquarium-managed environments receive `use-haeryong` updates through the separate
-Aquarium update bundle (`dev-setup-global`); installing and updating
-`stack-diagram` on Aquarium-managed hosts also belongs to Aquarium's
-`dev-setup-global`, registered separately in the external Aquarium repository.
-Standalone users can manually inspect or copy the bundled
-`skills/use-haeryong/SKILL.md` (checking its digest against `haeryong version
---json` `skill_sha256`) and, optionally, install `stack-diagram` on their
-authoring host with `npx skills add caru-ini/stack-diagram` (its Node.js/npm for
-`npx`, Python 3.9+, icon-fetch network, and optional Playwright/Chromium
-prerequisites run only on the authoring host, never inside Haeryong). Neither archive extraction nor
-`init`, `service install`, or `service start` ever modifies `~/.agents/skills/`
-or `~/.claude/skills/`.
+The headless archive includes `skills/use-haeryong/SKILL.md` (version `1.4.1`),
+covered by `SHA256SUMS` and matching `haeryong version --json` (`skill` and
+`skill_sha256`) and `compatibility.json` (`bundled_skill`).
+`compatibility.json` also declares the optional authoring-host companion skill
+`stack-diagram` (`https://github.com/caru-ini/stack-diagram`,
+`skills/stack-diagram`) in its additive `companion_skills` array (`bundled:
+false`, `installed_by_haeryong: false`). Aquarium-managed environments receive
+`use-haeryong` updates through the separate Aquarium update bundle
+(`dev-setup-global`); installing and updating `stack-diagram` on
+Aquarium-managed hosts also belongs to Aquarium's `dev-setup-global`,
+registered separately in the external Aquarium repository. Standalone users can
+manually inspect or copy the bundled `skills/use-haeryong/SKILL.md` (checking
+its digest against `haeryong version --json` `skill_sha256`) and, optionally,
+install `stack-diagram` on their authoring host with `npx skills add
+caru-ini/stack-diagram` (its Node.js/npm for `npx`, Python 3.9+, icon-fetch
+network, and optional Playwright/Chromium prerequisites run only on the
+authoring host, never inside Haeryong). Neither archive extraction nor `init`,
+`service install`, or `service start` ever modifies `~/.agents/skills/` or
+`~/.claude/skills/`.
 
 ## Optional AI features (off by default)
 
@@ -102,25 +103,24 @@ absolute path readable by the owner. Check `codex --version` and
 absolute path at installation with `service install --provider-binary
 /absolute/path/to/codex` (if a LaunchAgent is already installed without it,
 stop and uninstall it first, then install again with `--provider-binary` and
-start it). Then enable `ai.enabled: true` through `/settings/ai` or
-`haeryong config plan` followed by `haeryong config apply --confirmed`, which
-performs a controlled daemon restart. The installed service checks the provider
-pin on use only after AI is enabled.
+start it). Then enable `ai.enabled: true` through `haeryong config plan`
+followed by `haeryong config apply --confirmed`, which performs a controlled
+daemon restart. The installed service checks the provider pin on use only after
+AI is enabled.
 
 Leave `--port` off the install command to use the profile's current
 configured listener (`network.listener.port`). Precedence is:
 foreground `haeryong daemon run --port` > LaunchAgent install-time `--port`
-override > persisted `network.listener.port`. Reserved ports (`9271` frozen
+override > persisted `network.listener.port`. Reserved ports (`9271` retired
 Companion, `9272..9273` legacy fixtures, and prior `origin-state/ledger.json`
 entries) are permanently rejected. For a durable port change or to migrate off
 a LaunchAgent plist that pinned `--port`, update `network.listener.port` via
 `config plan` / `config apply --confirmed`, stop the verified service, run
 `service uninstall`, run `service install` without `--port`, start the service,
-re-authenticate on the new origin, and cut over Tailscale Serve with
-`tailscale serve --bg --https=<port> http://127.0.0.1:<port>`. To roll back,
-restore the previous `network.listener.port` (or reinstall the prior `--port`
-override) and point `tailscale serve --bg` back to the restored port. Default
-LaunchAgent plists preserve scrubbed diagnostic logs under
+and re-authenticate the CLI with `haeryong auth connect` on the new origin. To
+roll back, restore the previous `network.listener.port` (or reinstall the prior
+`--port` override) and reconnect on the restored port. Default LaunchAgent
+plists preserve scrubbed diagnostic logs under
 `<data-dir>/runtime/daemon.stdout.log` and `<data-dir>/runtime/daemon.stderr.log`.
 
 Extract a new package to its own versioned directory and verify its checksums.
