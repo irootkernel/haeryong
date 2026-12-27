@@ -139,6 +139,11 @@ func NewCockpit(core *appauth.Service, product http.Handler, instance, version s
 				return
 			}
 		}
+		if len(r.Header.Values("Haeryong-Companion-Origin")) != 0 {
+			requestmeta.SetReason(r, "companion_origin_rejected")
+			fail(w, r, domain.ErrDenied)
+			return
+		}
 
 		path := r.URL.EscapedPath()
 		op, allowed := manifest.match(r.Method, path)

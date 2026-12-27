@@ -129,6 +129,11 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(r.Header.Values("Haeryong-Companion-Origin")) != 0 {
+		requestmeta.SetReason(r, "companion_origin_rejected")
+		fail(w, r, domain.ErrDenied)
+		return
+	}
 	if appauth.IsCockpit(r.Context()) {
 		requestmeta.SetIngress(r, "cockpit")
 		h.serveAPI(w, r, "")

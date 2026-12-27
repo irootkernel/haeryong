@@ -191,18 +191,20 @@ func validateCommandFlags(opt options) error {
 			add("operation-id project document new-document metadata")
 		}
 	case "documents":
-		if verb == "list" {
+		if len(args) == 2 && verb == "list" {
 			add("project lifecycle review revisit document-purpose cursor limit context-ref")
-		}
-		if verb == "show" {
+		} else if len(args) == 3 && verb == "show" {
 			add("version")
+		} else {
+			return invalid("use documents list or documents show ID")
 		}
 	case "projects":
-		switch verb {
-		case "list":
+		if len(args) == 2 && verb == "list" {
 			add("cursor limit")
-		case "register":
+		} else if len(args) == 2 && verb == "register" {
 			add("name operation-id")
+		} else {
+			return invalid("use projects list or projects register --name NAME")
 		}
 	case "jobs":
 		if verb == "list" {

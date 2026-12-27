@@ -242,4 +242,34 @@ var _ = Describe("http manager handler", Label("unit"), func() {
 		expReq.Header.Set("Authorization", "Bearer "+expTok)
 		assertErrCode(expReq, http.StatusUnauthorized, "SESSION_EXPIRED")
 	})
+
+	It("returns 503 FEATURE_NOT_READY with details.reason ai_disabled and no Retry-After on POST /api/v1/manager/runs when runsAvailable is false", func() {
+		fixedNow := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+		store := storagetest.New()
+		authSvc := appauth.New(store)
+		authSvc.Now = func() time.Time { return fixedNow }
+		ownerToken, _ := store.AddOwnerSession("owner", fixedNow)
+		mgr := appmanager.New(store, store, nil, nil, nil)
+		mgr.Now = func() time.Time { return fixedNow }
+
+		h := httpmanager.NewWithRuns(mgr, authSvc, false)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/manager/runs", nil)
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+
+		Expect(w.Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(w.Header().Get("Retry-After")).To(BeEmpty())
+		var body struct {
+			Error struct {
+				Code      string         `json:"code"`
+				Retryable bool           `json:"retryable"`
+				Details   map[string]any `json:"details"`
+			} `json:"error"`
+		}
+		Expect(json.Unmarshal(w.Body.Bytes(), &body)).To(Succeed())
+		Expect(body.Error.Code).To(Equal("FEATURE_NOT_READY"))
+		Expect(body.Error.Retryable).To(BeFalse())
+		Expect(body.Error.Details).To(HaveKeyWithValue("reason", "ai_disabled"))
+	})
 })

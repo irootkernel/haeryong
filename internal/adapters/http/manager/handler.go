@@ -181,6 +181,7 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 		status, code = http.StatusTooManyRequests, "BUDGET_EXHAUSTED"
 	case errors.Is(err, domain.ErrFeatureNotReady):
 		status, code = http.StatusServiceUnavailable, "FEATURE_NOT_READY"
+		details["reason"] = "ai_disabled"
 	case errors.Is(err, domain.ErrManagerCancelled), errors.Is(err, domain.ErrConflict), errors.Is(err, domain.ErrTransition):
 		status, code = http.StatusConflict, "INVALID_TRANSITION"
 	case errors.Is(err, domain.ErrInvalidTarget):

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -14,6 +15,7 @@ import (
 	appauth "haeryong.local/haeryong/internal/application/auth"
 	importer "haeryong.local/haeryong/internal/application/import"
 	app "haeryong.local/haeryong/internal/application/storage"
+	"haeryong.local/haeryong/internal/application/storage/storagetest"
 	"haeryong.local/haeryong/internal/contextrefs"
 	"haeryong.local/haeryong/internal/domain"
 )
@@ -445,4 +447,97 @@ var _ = It("F-09 rejects Origin: null before cockpit branching on both NewCockpi
 	Expect(directRec.Code).To(Equal(http.StatusForbidden))
 	Expect(directRec.Body.String()).To(ContainSubstring("ORIGIN_REJECTED"))
 	Expect(productCalls).To(BeZero())
+})
+
+var _ = It("F-C1-02 rejects Haeryong-Companion-Origin with 403 FORBIDDEN across unauthenticated, authenticated, root, and cockpit ingress", Label("unit"), func() {
+	fixedNow := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	store := storagetest.New()
+	ownerToken, _ := store.AddOwnerSession("owner", fixedNow)
+	core := appauth.New(store)
+	core.Now = func() time.Time { return fixedNow }
+
+	protectedCalls := 0
+	product, err := New(core, Policy{
+		Hosts:   []string{"127.0.0.1:9270"},
+		Origins: []string{"http://127.0.0.1:9270"},
+	}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		protectedCalls++
+		w.WriteHeader(http.StatusOK)
+	}))
+	Expect(err).NotTo(HaveOccurred())
+
+	// Control: authenticated GET /api/v1/capabilities without Haeryong-Companion-Origin succeeds.
+	ctrlReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9270/api/v1/capabilities", nil)
+	ctrlReq.Header.Set("Authorization", "Bearer "+ownerToken)
+	ctrlRec := httptest.NewRecorder()
+	product.ServeHTTP(ctrlRec, ctrlReq)
+	Expect(ctrlRec.Code).To(Equal(http.StatusOK))
+	Expect(protectedCalls).To(Equal(1))
+	protectedCalls = 0
+
+	cockpitHandler, err := NewCockpit(core, product, "instance", "version", nil)
+	Expect(err).NotTo(HaveOccurred())
+
+	audit := parseClientContext(nil)
+	audit.ContextSource = "aquarium"
+	audit.RequestID = "req-companion-origin"
+	audit.OperationName = "capabilities"
+	audit.Method = http.MethodGet
+	cockpitCtx, err := core.AdmitCockpit(context.Background(), audit)
+	Expect(err).NotTo(HaveOccurred())
+
+	for _, companionVal := range []string{"1", "http://127.0.0.1:9271", ""} {
+		// Unauthenticated GET /api/v1/capabilities
+		unauthReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9270/api/v1/capabilities", nil)
+		unauthReq.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+		rec := httptest.NewRecorder()
+		product.ServeHTTP(rec, unauthReq)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "unauth capabilities val=%q", companionVal)
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+
+		// Authenticated GET /api/v1/capabilities
+		authReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9270/api/v1/capabilities", nil)
+		authReq.Header.Set("Authorization", "Bearer "+ownerToken)
+		authReq.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+		rec = httptest.NewRecorder()
+		product.ServeHTTP(rec, authReq)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "auth capabilities val=%q", companionVal)
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+
+		// Root GET /
+		rootReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:9270/", nil)
+		rootReq.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+		rec = httptest.NewRecorder()
+		product.ServeHTTP(rec, rootReq)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "root val=%q", companionVal)
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+
+		// Render-session open without Idempotency-Key (must fail 403 FORBIDDEN, not 428)
+		renderReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9270/api/v1/versions/ver-1/render-sessions", nil)
+		renderReq.Header.Set("Authorization", "Bearer "+ownerToken)
+		renderReq.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+		rec = httptest.NewRecorder()
+		product.ServeHTTP(rec, renderReq)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "render-sessions val=%q", companionVal)
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+
+		// Cockpit ingress via NewCockpit (discovery + API routes)
+		for _, target := range []string{"/aquarium/v1/describe", "/api/v1/capabilities"} {
+			cReq := httptest.NewRequest(http.MethodGet, "http://localhost"+target, nil)
+			cReq.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+			rec = httptest.NewRecorder()
+			cockpitHandler.ServeHTTP(rec, cReq)
+			Expect(rec.Code).To(Equal(http.StatusForbidden), "cockpit %s val=%q", target, companionVal)
+			Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+		}
+
+		// Direct cockpit-context request into httpauth handler
+		directReq := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/capabilities", nil).WithContext(cockpitCtx)
+		directReq.Header["Haeryong-Companion-Origin"] = []string{companionVal}
+		rec = httptest.NewRecorder()
+		product.ServeHTTP(rec, directReq)
+		Expect(rec.Code).To(Equal(http.StatusForbidden), "direct cockpit val=%q", companionVal)
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"FORBIDDEN"`))
+	}
+	Expect(protectedCalls).To(BeZero())
 })

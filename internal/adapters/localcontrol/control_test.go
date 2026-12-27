@@ -224,3 +224,70 @@ var _ = It("TestLocalControlRejectsPresentEmptyOriginAndAnyForwardedHeader", Lab
 	cleanResp.Body.Close()
 	Expect(cleanResp.StatusCode).To(Equal(http.StatusCreated))
 })
+
+type logLineChan chan string
+
+func (c logLineChan) Write(p []byte) (int, error) {
+	c <- string(p)
+	return len(p), nil
+}
+
+var _ = It("HR-01 rejects Haeryong-Companion-Origin on /health/live and /local/v1/* with 403 companion_origin_rejected", Label("unit"), func() {
+	Expect(forbiddenLoopbackHeaderReason(http.Header{"Haeryong-Companion-Origin": {"http://127.0.0.1:9271"}})).To(Equal("companion_origin_rejected"))
+	Expect(forbiddenLoopbackHeaderReason(http.Header{"Haeryong-Companion-Origin": {""}})).To(Equal("companion_origin_rejected"))
+	Expect(forbiddenLoopbackHeaderReason(http.Header{"haeryong-companion-origin": {"1"}})).To(Equal("companion_origin_rejected"))
+
+	store := storagetest.New()
+	health, err := store.Health(context.Background())
+	Expect(err).NotTo(HaveOccurred())
+	ln := newLoopbackPipeListener(0)
+	logCh := make(logLineChan, 16)
+	p := service.Profile{
+		Name:         "companion-guard",
+		LibraryID:    health.Library.ID,
+		ProfileID:    health.Library.ProfileID,
+		ControlKey:   strings.Repeat("ab", 32),
+		StorageState: "ready",
+	}
+	id := service.Identity{
+		LibraryID:  p.LibraryID,
+		ProfileID:  p.ProfileID,
+		InstanceID: "instance-companion-guard",
+		API:        service.APIVersion,
+		Storage:    service.StorageState{Ready: true, State: "ready"},
+	}
+	srv := &HTTP{
+		Auth:   appauth.New(store),
+		Listen: func(string, string) (net.Listener, error) { return ln, nil },
+		Log:    logCh,
+	}
+	started, err := srv.Start(context.Background(), p, id, 0, func() {})
+	Expect(err).NotTo(HaveOccurred())
+	DeferCleanup(func() { Expect(srv.Close(context.Background())).To(Succeed()) })
+
+	client := ln.HTTPClient()
+	nonce := strings.Repeat("cd", 32)
+	idProof := requestProof(p.ControlKey, nonce, http.MethodGet, identityPath, started.InstanceID)
+
+	for _, val := range []string{"http://127.0.0.1:9271", "1", ""} {
+		liveReq, err := http.NewRequest(http.MethodGet, started.Endpoint+livePath, nil)
+		Expect(err).NotTo(HaveOccurred())
+		liveReq.Header["Haeryong-Companion-Origin"] = []string{val}
+		liveResp, err := client.Do(liveReq)
+		Expect(err).NotTo(HaveOccurred())
+		liveResp.Body.Close()
+		Expect(liveResp.StatusCode).To(Equal(http.StatusForbidden), "live val=%q", val)
+		Expect(<-logCh).To(ContainSubstring(`"reason_code":"companion_origin_rejected"`), "live val=%q", val)
+
+		idReq, err := http.NewRequest(http.MethodGet, started.Endpoint+identityPath, nil)
+		Expect(err).NotTo(HaveOccurred())
+		idReq.Header["X-Haeryong-Nonce"] = []string{nonce}
+		idReq.Header["X-Haeryong-Proof"] = []string{idProof}
+		idReq.Header["Haeryong-Companion-Origin"] = []string{val}
+		idResp, err := client.Do(idReq)
+		Expect(err).NotTo(HaveOccurred())
+		idResp.Body.Close()
+		Expect(idResp.StatusCode).To(Equal(http.StatusForbidden), "identity val=%q", val)
+		Expect(<-logCh).To(ContainSubstring(`"reason_code":"companion_origin_rejected"`), "identity val=%q", val)
+	}
+})

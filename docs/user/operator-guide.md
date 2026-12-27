@@ -152,5 +152,15 @@ confirm the controlled restart. Maintenance policy categories
 automatic publication and automatic Trash are rejected by configuration.
 Inspect provider status, gate evidence, admitted runs, proposals, and attempt
 audits through `/api/v1/manager/*` or `haeryong manager {providers,runs,proposals,notes,personas,audit}`.
+All `haeryong manager ...` CLI subcommands open the profile's single-writer lock
+(`writer.lock`) directly and therefore fail with exit `4` —
+`profile already has a writer` (`error.code: "CONFLICT"` with `--json`) — while
+the `haeryong` daemon is running; stop the daemon first (`haeryong service stop`)
+before invoking `haeryong manager ...` CLI subcommands, or use
+`/api/v1/manager/*` through Gul, the owner-only Cockpit Unix-domain socket, or
+owner-authenticated loopback HTTP (`http://127.0.0.1:<port>/api/v1/manager/...`)
+for live queries and runs while the daemon is running
+(`GET /api/v1/manager/attempts/{id}/tool-calls` is available only over
+owner-authenticated loopback HTTP).
 See [Dolgorae adapter verification](../testing/dolgorae-adapter.md) and
 [session flows](../testing/session-flows.md).

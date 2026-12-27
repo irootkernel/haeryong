@@ -31,7 +31,7 @@ This inventory covers 316 other files: all Markdown documents and Python documen
 | `contracts/README.md` | 5569 | `00d0a17fa66ee4dff10a0fe5f5d9b939995750148d750f479159def8ee0b5a45` |
 | `contracts/ai-adapter.md` | 59052 | `8446bd87c997b43c1829c20983708772da71a3dbd332369bc15e39f5d7818bc8` |
 | `contracts/authentication.md` | 40547 | `68d6a8f9289783e94aea3ce7a9410acf1b120abedffbc864f65aa4c26d4bc97a` |
-| `contracts/cli.md` | 81774 | `66615309ef8d3edc7770fe093bac90ecc5ae85071cc8b3da2000d49f9dd7d3f9` |
+| `contracts/cli.md` | 83628 | `2ff129fd93efc54e44c81eb7b962fef11867b5a19c455e23b41104f555c6c74e` |
 | `contracts/configuration.md` | 61797 | `2b3314f2aa682be804b3b21e2aeba06f79bb5700210646ef294409d1ad888dd2` |
 | `contracts/http-api.md` | 178046 | `eb85a72e05556e6755f263b24720ce44bd2bddc9831af7cda3564449fc17272f` |
 | `contracts/import-workflow.md` | 28481 | `dcd3e47cc47bff9c2aba590cc01b0e651ee3face0eab87231dfe428dfd6117ff` |
@@ -323,4 +323,4 @@ This inventory covers 316 other files: all Markdown documents and Python documen
 | `ui/information-architecture.md` | 13143 | `d6e9b4699982b5b6f990783e5448fd16409332ebb9c173e00e4a9eec16a3cb38` |
 | `ui/screens.md` | 52722 | `1c19928e9faec04905a3075b375cce8829b7324cd2d4c36a7efc385554d252a6` |
 | `ui/wireframes.md` | 12086 | `45729558bb7f9670c036b3bb27a8e8976c64aa2ac54c7f6f2a7e88e04e2ac6d8` |
-| `user/operator-guide.md` | 21423 | `5b8b1541ded4f5dce9c9dc2de1d6162a0646d6ced478fd88880d0d27a4134baa` |
+| `user/operator-guide.md` | 22114 | `ea0d83e1f4ccc407d2ecf917869ed2d5df8c7e82d54875fcb1f8026b7677875f` |

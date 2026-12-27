@@ -55,9 +55,9 @@ Exit classes are 0 success, 2 invalid input/package, 3 authentication/permission
 | haeryong init --profile default | Explicit isolated initialization; never overwrite another library |
 | haeryong daemon run | Foreground Go service using validated profile settings |
 | haeryong service install/start/stop/status/uninstall | Per-profile macOS user service lifecycle, with authenticated status and stop also available for foreground service |
-| haeryong doctor | Check identity, single listener/private HTTPS proxy, DB/schema, source availability, provider capabilities and configured origins |
+| haeryong doctor | Check local identity, single-port loopback listener, DB/schema, source availability, provider capabilities, configured origins, and migration notices (`configured`, `bound`, `local_delivery`, `not_tested`; Tailscale Serve checks retired in `TASK-015-02`) |
 | haeryong status --json | Redacted service/provider/scheduler/backup composed status (including closed `scheduler` availability, pause state, `schedules`, `recent_coalesced`, and `unchecked_windows`) |
-| haeryong auth pairings and haeryong auth approve/reject PAIRING_ID | Host-local protected queue and exact intent; verify the comparison code and origin. See the [pairing contract](authentication.md). |
+| haeryong auth connect [new] | HMAC-signed loopback local-control owner authentication (`POST /local/v1/owner-sessions`); `auth pairings`, `auth approve`, `auth reject`, and `auth pair` were retired in `TASK-015-02` with exit `2`. See the [authentication contract](authentication.md). |
 | haeryong auth sessions list/revoke | Owner-authorized device/session management |
 | haeryong auth grant create/rotate/show/revoke | Owner-authenticated local CLI/IPC issues, rotates, reads and revokes scoped credentials. A create or rotate input can carry `workflow_binding_id` for the remembered binding. Show and revoke take its ID as an argument. Trusted launchers derive requested scope automatically from remembered choices, without handing the owner bearer to the agent |
 | haeryong projects list/register | Logical project registration with remembered source/provider choices configured explicitly |
@@ -780,6 +780,17 @@ context handle. The plural `context_refs` body field holds correlation refs.
 
 ## Configurable single-port Tailscale lifecycle, 5-state doctor, and pre-auth usage guards (TASK-017-01)
 
+> **Superseded in part by `TASK-015-02` (`EPIC-015` headless retirement):**
+> `TASK-015-02` retired Haeryong-hosted Tailscale Serve management
+> (`network.remote_enabled`, `network.external_base_url`,
+> `network.allowed_origins`, `tailscale serve` hooks/guidance, and the
+> `remote_verified` doctor state) in favor of **Gul** as the sole external
+> Tailscale gateway. `network.listener.port`, LaunchAgent `--port` precedence,
+> permanently reserved ports (`9271`, `9272..9273`, and `origin-state/ledger.json`
+> entries), structured RFC 6901 JSON Pointer `config plan` errors, local
+> `haeryong doctor` states (`configured`, `bound`, `local_delivery`,
+> `not_tested`), and local exit-`2` `auth sessions` validation remain active.
+
 Under the [2026-12-16 owner amendment](../decisions.md#owner-amendment-2026-12-16-single-port-configurable-tailscale-runtime-actionable-diagnostics-and-complete-ui-redesign),
 the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
 5-state endpoint diagnostics, and local pre-auth usage validation:
@@ -860,6 +871,20 @@ the CLI governs single-port configuration, macOS LaunchAgent migration, truthful
   draft candidate through the existing `local_authoring` draft engine.
 
 ## Manager notes and personas (TASK-012-03)
+
+> **Offline single-writer CLI constraint:** All `haeryong manager ...` CLI
+> subcommands (`credential`, `calls`, `apply-correction`, `notes`, `personas`,
+> `runs`, `proposals`, `providers`, `audit`) acquire the profile's
+> single-writer lock (`writer.lock`) directly and fail with exit `4` —
+> `profile already has a writer` (`error.code: "CONFLICT"` with `--json`) —
+> while the `haeryong` daemon is running. Stop the daemon first
+> (`haeryong service stop`) before invoking `haeryong manager ...` from the CLI;
+> for live queries and runs against a running daemon, use `/api/v1/manager/*`
+> through Gul, the owner-only Cockpit Unix-domain socket, or
+> owner-authenticated loopback HTTP (`http://127.0.0.1:<port>/api/v1/manager/...`).
+> Note that `GET /api/v1/manager/attempts/{id}/tool-calls` is available only
+> over owner-authenticated loopback HTTP (not exposed through the Cockpit
+> operation manifest).
 
 - `haeryong manager notes list [--scope-kind project|projects|library|topic] [--project <id>] [--topic <slug>] [--active-only] [--cursor <c>] [--limit N]`
   lists non-deleted manager note summaries without bodies.

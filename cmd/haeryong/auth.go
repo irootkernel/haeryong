@@ -74,7 +74,7 @@ func productHandlerWithLog(core *appauth.Service, local string, configuration []
 			AllowedHosts: func() []string { return hosts },
 		}
 		inner = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !appauth.IsCockpit(r.Context()) && content.Handles(r) {
+			if !appauth.IsCockpit(r.Context()) && len(r.Header.Values("Haeryong-Companion-Origin")) == 0 && content.Handles(r) {
 				content.ServeHTTP(w, r)
 				return
 			}

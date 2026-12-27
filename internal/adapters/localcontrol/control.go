@@ -74,21 +74,28 @@ func signature(key, domain, nonce string, body []byte) string {
 }
 
 // forbiddenLoopbackHeaderReason returns a non-empty rejection reason whenever a
-// local-control request carries any Origin, Forwarded, or X-Forwarded-* header
-// key (even with an empty value, and regardless of header-name casing).
+// local-control request carries any Origin, Haeryong-Companion-Origin,
+// Forwarded, or X-Forwarded-* header key (even with an empty value, and
+// regardless of header-name casing).
 func forbiddenLoopbackHeaderReason(h http.Header) string {
 	hasOrigin := false
+	hasCompanionOrigin := false
 	hasForwarded := false
 	for name := range h {
 		lower := strings.ToLower(name)
 		if lower == "origin" {
 			hasOrigin = true
+		} else if lower == "haeryong-companion-origin" {
+			hasCompanionOrigin = true
 		} else if lower == "forwarded" || strings.HasPrefix(lower, "x-forwarded-") {
 			hasForwarded = true
 		}
 	}
 	if hasOrigin {
 		return "origin_rejected"
+	}
+	if hasCompanionOrigin {
+		return "companion_origin_rejected"
 	}
 	if hasForwarded {
 		return "forwarded_header_rejected"
